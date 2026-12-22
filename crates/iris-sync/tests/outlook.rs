@@ -342,6 +342,124 @@ fn a_stop_during_the_full_list_marks_no_message_gone() {
     assert_same(&fake, &store, account);
 }
 
+/// The label IDs of `id` in the mirror.
+fn labels_in(store: &Store, id: &str) -> Vec<String> {
+    store
+        .read(|c| {
+            let mut st = c.prepare(
+                "SELECT l.provider_id FROM message m
+                 JOIN message_label ml ON ml.message_id = m.id JOIN label l ON l.id = ml.label_id
+                 WHERE m.provider_id = ?1",
+            )?;
+            let rows = st.query_map([id], |r| r.get(0))?;
+            Ok(rows.collect::<rusqlite::Result<_>>()?)
+        })
+        .unwrap()
+}
+
+/// Issue #656: a category that the master list does not have is a label while
+/// a message has it: after a first sync, a change, a quiet sync, a verify and
+/// a full resync.
+#[test]
+fn a_category_outside_the_master_list_is_mirrored() {
+    let fake = FakeGraph::start(Mailbox::new(39, 200)).unwrap();
+    let (a, b) = (one_in(&fake, "F-inbox", 0), one_in(&fake, "F-inbox", 1));
+    fake.unlist_category("Other app");
+    fake.unlist_category("receipts");
+    assert!(fake.set_categories(&a, &["Other app"]));
+    let store = Store::open(&data_dir("o-unlisted")).unwrap();
+    let account = store.add_account("outlook", OWNER).unwrap();
+    sync(&store, &outlook(&fake), account, TOKEN).unwrap();
+    let other = "category:Other app".to_string();
+    assert!(labels_in(&store, &a).contains(&other), "the first sync");
+    assert_eq!(label_name(&store, &other).as_deref(), Some("Other app"));
+
+    // A second one, equal under case folding to a listed category.
+    assert!(fake.set_categories(&b, &["receipts"]));
+    sync(&store, &outlook(&fake), account, TOKEN).unwrap();
+    assert!(labels_in(&store, &b).contains(&"category:receipts".to_string()));
+    assert_eq!(
+        label_name(&store, "category:receipts").as_deref(),
+        Some("Categories/receipts #7265636569707473")
+    );
+    sync(&store, &outlook(&fake), account, TOKEN).unwrap();
+    assert!(labels_in(&store, &a).contains(&other), "a quiet sync");
+    assert_same(&fake, &store, account);
+
+    // The links of the last sync hold an older sequence number.
+    assert!(fake.set_read(&b, false) && fake.set_read(&b, true));
+    fake.expire_delta_before(fake.seq());
+    assert!(
+        sync(&store, &outlook(&fake), account, TOKEN)
+            .unwrap()
+            .resync
+    );
+    assert!(labels_in(&store, &a).contains(&other), "a full resync");
+    assert_same(&fake, &store, account);
+
+    // The label goes with its last message.
+    assert!(fake.set_categories(&a, &[]));
+    sync(&store, &outlook(&fake), account, TOKEN).unwrap();
+    sync(&store, &outlook(&fake), account, TOKEN).unwrap();
+    assert_eq!(label_name(&store, &other), None);
+    assert_same(&fake, &store, account);
+}
+
+/// Issue #656: a message that no page of the full list names, because it moved
+/// between the rounds of two folders, keeps a new category that only it has.
+#[test]
+fn a_new_category_of_an_unlisted_message_reaches_the_mirror() {
+    let fake = Arc::new(FakeGraph::start(Mailbox::new(41, 200)).unwrap());
+    fake.unlist_category("Other app");
+    let store = Store::open(&data_dir("o-unlisted-move")).unwrap();
+    let account = store.add_account("outlook", OWNER).unwrap();
+    let (marker, moved) = (one_in(&fake, "F-archive", 0), one_in(&fake, "F-old", 0));
+    let (f, id_of_moved, reads) = (fake.clone(), moved.clone(), Mutex::new(0));
+    let mail = hooked(&fake, move |id| {
+        if id == marker {
+            let mut reads = reads.lock().unwrap();
+            *reads += 1;
+            // The first read is the fetch. The second is the round of
+            // Archive, after the round of Inbox and before the round of Old.
+            if *reads == 2 {
+                assert!(f.move_message(&id_of_moved, "F-inbox"));
+                assert!(f.set_categories(&id_of_moved, &["Other app"]));
+            }
+        }
+    });
+    let s = sync(&store, &mail, account, TOKEN).unwrap();
+    assert_eq!((s.gone, s.failed), (0, 0));
+    let labels = labels_in(&store, &moved);
+    assert!(labels.contains(&"INBOX".to_string()), "{labels:?}");
+    assert!(
+        labels.contains(&"category:Other app".to_string()),
+        "{labels:?}"
+    );
+    assert_same(&fake, &store, account);
+}
+
+/// Issue #657: the count of list requests of a verify does not grow with the
+/// count of labels.
+#[test]
+fn a_verify_reads_the_mailbox_one_time_for_all_labels() {
+    let (fake, store, account) = synced("o-lists", 40, 200);
+    let rounds = |fake: &FakeGraph| {
+        let from = fake.requests().len();
+        assert_same(fake, &store, account);
+        fake.requests()[from..]
+            .iter()
+            .filter(|r| r.contains("/messages/delta"))
+            .count()
+    };
+    let before = rounds(&fake);
+    for i in 0..10 {
+        let id = one_in(&fake, "F-inbox", i);
+        assert!(fake.set_categories(&id, &[&format!("Color {i}")]));
+    }
+    sync(&store, &outlook(&fake), account, TOKEN).unwrap();
+    assert_eq!(rounds(&fake), before);
+}
+
 #[test]
 fn an_expired_link_starts_a_full_resync() {
     let (fake, store, account) = synced("o-expired", 33, 200);

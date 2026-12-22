@@ -165,6 +165,13 @@ pub struct MessagePage {
     pub next_page_token: Option<String>,
 }
 
+/// One page of [`Provider::labelled`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LabelledPage {
+    pub messages: Vec<HistoryMessage>,
+    pub next_page_token: Option<String>,
+}
+
 /// Only the ID and the labels of a message.
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -370,6 +377,26 @@ pub trait Provider: Send + Sync {
     fn profile(&self, token: &str) -> Result<Profile>;
     /// Each label of the mailbox.
     fn labels(&self, token: &str) -> Result<Vec<Label>>;
+    /// [`Provider::labels`], and each label that the list of the provider does
+    /// not have but a message has (an Outlook category that is not in the
+    /// master list). `mirror` holds the label IDs of the mirror and of new
+    /// changes; `used` is true if a message has the label with this ID.
+    fn labels_with(
+        &self,
+        token: &str,
+        mirror: &[String],
+        used: &dyn Fn(&str) -> bool,
+    ) -> Result<Vec<Label>> {
+        let _ = (mirror, used);
+        self.labels(token)
+    }
+    /// One page of all mail with the label set of each message, in any order,
+    /// from the first page with no `page`. `None`: the provider has no such
+    /// list, and the caller reads one list for each label.
+    fn labelled(&self, token: &str, page: Option<&str>) -> Result<Option<LabelledPage>> {
+        let _ = (token, page);
+        Ok(None)
+    }
     /// One page of all mail, spam and trash included, newest first. With
     /// `label`, only the messages with that label.
     fn messages(&self, token: &str, label: Option<&str>, page: Option<&str>)

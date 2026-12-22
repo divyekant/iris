@@ -210,14 +210,19 @@ rules:
 - `messages` with a folder label lists that one folder with a delta
   round with no link. For another label (`UNREAD`, `STARRED`, a
   category) it reads all folders that way and keeps the messages that
-  have the label. These lists are in folder order; the label lists of
-  the sync need no order. Known limit with its own issue: each such
-  label list of a full resync or a verify reads the whole mailbox.
+  have the label. These lists are in folder order.
+- `labelled` reads all folders one time that way and gives each message
+  with all its labels. A full resync and a verify use it in place of one
+  list for each label, so their cost does not grow with the count of
+  labels (#657). A message that moves during the list can be on two
+  pages: the later page has its later labels.
 - `labels` gives the system labels, the folder labels of section 6 and
   one label for each category of the master list
-  (`/me/outlook/masterCategories`, page by page). Known limit with its own issue: a
-  category that a message has, but the master list does not, is not
-  mirrored.
+  (`/me/outlook/masterCategories`, page by page). Another app can set a
+  category that the master list does not have. `labels_with` adds each such
+  category while a message of the mirror, or a change of the page, has it
+  (#656). The sync, the verify and the apply use `labels_with`. When the last
+  message loses the category, the next sync deletes the label.
 - `minimal` and `raw` read the message by ID for its labels, its thread
   and its time. `raw` then streams `$value`. The time is
   `receivedDateTime`, else `createdDateTime` (a draft can have no

@@ -3,7 +3,7 @@
 //! SQLite, with the listed IDs in `sync_seen` on disk. Memory holds only the
 //! changes of the verify time and the differences.
 
-use std::collections::{BTreeSet, HashSet};
+use std::collections::HashSet;
 use std::fmt;
 use std::io::Read;
 
@@ -176,7 +176,7 @@ fn compare(
     report: &mut Report,
 ) -> Result<()> {
     // Steps 2 to 5.
-    let before = mail.labels(token)?;
+    let before = label_list(store, mail, account, token, &[])?;
     store.write(|tx| {
         tx.execute("DELETE FROM sync_seen WHERE account_id = ?1", [account])?;
         Ok(())
@@ -184,7 +184,7 @@ fn compare(
     list_pages(store, mail, account, token, None, Mark::Seen)?;
     let ids: Vec<String> = before.iter().map(|l| l.id.clone()).collect();
     label_sets(store, mail, account, token, &ids)?;
-    let after = mail.labels(token)?;
+    let after = label_list(store, mail, account, token, &[])?;
 
     // Step 6.
     let mut changed: HashSet<String> = HashSet::new();
@@ -310,8 +310,8 @@ fn compare(
     each_page(
         store,
         "SELECT m.provider_id,
-           (SELECT coalesce(group_concat(value, ' '), '') FROM json_each(s.labels)),
-           (SELECT coalesce(group_concat(l.provider_id, ' '), '') FROM message_label ml
+           (SELECT coalesce(group_concat(value, char(31)), '') FROM json_each(s.labels)),
+           (SELECT coalesce(group_concat(l.provider_id, char(31)), '') FROM message_label ml
               JOIN label l ON l.id = ml.label_id WHERE ml.message_id = m.id)
          FROM message m JOIN sync_seen s
            ON s.account_id = m.account_id AND s.message_id = m.provider_id
@@ -322,7 +322,8 @@ fn compare(
         account,
         |id, gmail_labels, mirror_labels| {
             let set = |text: &str| -> BTreeSet<String> {
-                text.split(' ')
+                // A category ID can have a space (Outlook).
+                text.split('\u{1f}')
                     .filter(|l| !l.is_empty() && !label_changed.contains(*l))
                     .map(str::to_string)
                     .collect()
@@ -334,7 +335,7 @@ fn compare(
             // A label list can miss a message when a delete moves its
             // pages. The label set of the message itself has the last word.
             match mail.minimal(token, &id) {
-                Ok(m) if set(&m.label_ids.join(" ")) != mirror => {
+                Ok(m) if set(&m.label_ids.join("\u{1f}")) != mirror => {
                     report.push(Difference::Labels(id))
                 }
                 // Gmail deleted it during verify: the next sync marks it gone.

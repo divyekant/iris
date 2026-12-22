@@ -522,7 +522,9 @@ pub fn apply(
     if let Some(id) = undo_label {
         // A label that the person deleted at Gmail stays deleted: the undo
         // is denied, with no write call.
-        let labels = run.call(|g, t| g.labels(t)).map_err(Error::Provider)?;
+        let labels = run
+            .call(|g, t| iris_sync::label_list(store, g, account, t, &[]))
+            .map_err(Error::Provider)?;
         let Some(l) = labels.iter().find(|l| l.id == id) else {
             let reason = "The label of the entry is not at Gmail now.";
             decide(store, action, "denied", reason)?;
@@ -540,7 +542,9 @@ pub fn apply(
     // undo (section 7.2).
     let label = label.filter(|_| change.add.is_empty() && change.remove.is_empty());
     if let Some(name) = &label {
-        let labels = run.call(|g, t| g.labels(t)).map_err(Error::Provider)?;
+        let labels = run
+            .call(|g, t| iris_sync::label_list(store, g, account, t, &[]))
+            .map_err(Error::Provider)?;
         let id = match find_label(&labels, name) {
             Err(reason) => {
                 decide(store, action, "denied", &reason)?;
@@ -1351,7 +1355,10 @@ impl Run<'_, '_> {
         let label = match self.call(|g, t| g.create_label(t, name)) {
             Ok(l) => l,
             Err(e) => {
-                let labels = self.call(|g, t| g.labels(t)).map_err(Error::Provider)?;
+                let (store, account) = (self.store, self.account);
+                let labels = self
+                    .call(|g, t| iris_sync::label_list(store, g, account, t, &[]))
+                    .map_err(Error::Provider)?;
                 match find_label(&labels, name) {
                     Ok(Some(l)) => l.clone(),
                     _ => {

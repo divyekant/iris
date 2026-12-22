@@ -13,8 +13,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 
 use iris_provider::{
-    Change as Record, Draft, DraftRaw, History, HistoryMessage, HistoryPage, Label, MessagePage,
-    MessageRef, Metadata, Minimal, Profile, RawMessage, Sent,
+    Change as Record, Draft, DraftRaw, History, HistoryMessage, HistoryPage, Label, LabelledPage,
+    MessagePage, MessageRef, Metadata, Minimal, Profile, RawMessage, Sent,
 };
 use serde::{Deserialize, Serialize};
 use unicase::UniCase;
@@ -201,6 +201,46 @@ impl Outlook {
             .into_iter()
             .find(|(_, n)| *n == name)
             .map(|(id, _)| id))
+    }
+
+    /// One delta page, with no stored link, of the folders that a list of
+    /// `label` reads (each folder with no `label`). `each` gets each message
+    /// of the page. Gives the token of the next page.
+    fn folder_page(
+        &self,
+        token: &str,
+        label: Option<&str>,
+        page: Option<&str>,
+        mut each: impl FnMut(&Message, &HashMap<String, &'static str>) -> iris_provider::Result<()>,
+    ) -> iris_provider::Result<Option<String>> {
+        let mut at: Page = match page {
+            Some(p) => token_of(p, "page token")?,
+            None => Page {
+                ids: self.list_folders(token, label).map_err(map)?,
+                ..Page::default()
+            },
+        };
+        let Some(folder) = at.ids.get(at.i).cloned() else {
+            return Ok(None);
+        };
+        let known = self.label_view(token)?;
+        let delta = self
+            .graph
+            .delta(token, &folder, at.next.as_deref())
+            .map_err(map)?;
+        for c in &delta.changes {
+            if let Change::Message(m) = c {
+                each(m, &known)?;
+            }
+        }
+        match delta.next {
+            Next::More(l) => at.next = Some(l),
+            Next::Done(_) => {
+                at.next = None;
+                at.i += 1;
+            }
+        }
+        Ok((at.i < at.ids.len()).then(|| text_of(&at)))
     }
 
     /// The folders that a list of `label` reads: one folder for a folder
@@ -726,9 +766,46 @@ impl iris_provider::Provider for Outlook {
     }
 
     fn labels(&self, token: &str) -> iris_provider::Result<Vec<Label>> {
+        self.labels_with(token, &[], &|_| false)
+    }
+
+    /// Another app can set a category that the master list does not have
+    /// (#656). Such a category is a label while a message has it.
+    fn labels_with(
+        &self,
+        token: &str,
+        mirror: &[String],
+        used: &dyn Fn(&str) -> bool,
+    ) -> iris_provider::Result<Vec<Label>> {
         let folders = self.folders(token).map_err(map)?;
-        let categories = self.graph.categories(token).map_err(map)?;
+        let mut categories = self.graph.categories(token).map_err(map)?;
+        let listed: HashSet<String> = categories.iter().cloned().collect();
+        for id in mirror {
+            if let Some(name) = id.strip_prefix("category:") {
+                if !listed.contains(name) && used(id) {
+                    categories.push(name.to_string());
+                }
+            }
+        }
         Ok(label_list(&folders, &categories))
+    }
+
+    /// One delta page of one folder with no stored link, for each folder of
+    /// the mailbox: each message with its labels now.
+    fn labelled(
+        &self,
+        token: &str,
+        page: Option<&str>,
+    ) -> iris_provider::Result<Option<LabelledPage>> {
+        let mut messages = Vec::new();
+        let next_page_token = self.folder_page(token, None, page, |m, known| {
+            messages.push(history(m, self.labels(m, known)?));
+            Ok(())
+        })?;
+        Ok(Some(LabelledPage {
+            messages,
+            next_page_token,
+        }))
     }
 
     /// With no `label`: one page of all mail, newest first. With `label`:
@@ -752,53 +829,25 @@ impl iris_provider::Provider for Outlook {
                 next_page_token: next,
             });
         }
-        let mut at: Page = match page {
-            Some(p) => token_of(p, "page token")?,
-            None => Page {
-                ids: self.list_folders(token, label).map_err(map)?,
-                ..Page::default()
-            },
-        };
-        let Some(folder) = at.ids.get(at.i).cloned() else {
-            return Ok(MessagePage {
-                messages: Vec::new(),
-                next_page_token: None,
-            });
-        };
-        let known = self.label_view(token)?;
-        let delta = self
-            .graph
-            .delta(token, &folder, at.next.as_deref())
-            .map_err(map)?;
         let mut messages = Vec::new();
-        for c in &delta.changes {
-            let Change::Message(m) = c else { continue };
+        let next_page_token = self.folder_page(token, label, page, |m, known| {
             if let Some(l) = label {
                 // Only `SENT` asks the sent source.
                 let ids = if l == "SENT" {
-                    self.labels(m, &known)?
+                    self.labels(m, known)?
                 } else {
-                    label_ids(m, &known)
+                    label_ids(m, known)
                 };
                 if !ids.iter().any(|x| x == l) {
-                    continue;
+                    return Ok(());
                 }
             }
-            messages.push(MessageRef {
-                id: m.id.clone(),
-                thread_id: m.conversation_id.clone(),
-            });
-        }
-        match delta.next {
-            Next::More(l) => at.next = Some(l),
-            Next::Done(_) => {
-                at.next = None;
-                at.i += 1;
-            }
-        }
+            messages.push(reference(m.id.clone(), m.conversation_id.clone()));
+            Ok(())
+        })?;
         Ok(MessagePage {
             messages,
-            next_page_token: (at.i < at.ids.len()).then(|| text_of(&at)),
+            next_page_token,
         })
     }
 
