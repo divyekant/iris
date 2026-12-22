@@ -347,20 +347,26 @@ fn a_code_approves_one_time_for_its_model_version_only() {
             .to_string()
     };
     assert!(
-        iris::cost::approve(&store, "0000", 5, now).is_err(),
+        iris::cost::approve(&store, "0000", 5, Duration::ZERO, &|| now).is_err(),
         "unknown code"
     );
     let c = code(&store);
     assert!(
-        iris::cost::approve(&store, &c, 5, now + iris::cost::RECEIPT_MS + 1).is_err(),
+        iris::cost::approve(&store, &c, 5, Duration::ZERO, &|| now
+            + iris::cost::RECEIPT_MS
+            + 1)
+        .is_err(),
         "old code"
     );
-    iris::cost::approve(&store, &c, 5_000_000, now).unwrap();
+    iris::cost::approve(&store, &c, 5_000_000, Duration::ZERO, &|| now).unwrap();
     assert_eq!(
         col(&store, "SELECT budget_micro_usd FROM model_setting"),
         Some(5_000_000)
     );
-    assert!(iris::cost::approve(&store, &c, 9, now).is_err(), "one time");
+    assert!(
+        iris::cost::approve(&store, &c, 9, Duration::ZERO, &|| now).is_err(),
+        "one time"
+    );
     // A new model version refuses the code of the old one, and clears the budget.
     let c = code(&store);
     iris::cost::set_model(&store, &local("https://api.anthropic.com"), Duration::ZERO).unwrap();
@@ -369,7 +375,7 @@ fn a_code_approves_one_time_for_its_model_version_only() {
         None
     );
     assert!(
-        iris::cost::approve(&store, &c, 5, now).is_err(),
+        iris::cost::approve(&store, &c, 5, Duration::ZERO, &|| now).is_err(),
         "other version"
     );
 }
@@ -388,10 +394,10 @@ fn model_set_waits_for_the_run_lock() {
     };
     let held = iris_understand::batch::lock(&store).unwrap();
     let err = iris::cost::set_model(&store, &local, Duration::ZERO).unwrap_err();
-    assert!(err.contains("a run is in progress"), "{err}");
+    assert!(err.to_string().contains("a run is in progress"), "{err}");
     let (ok, _, err) = iris(&store, &["understand"]);
     assert!(!ok);
-    assert!(err.contains("a run is in progress"), "{err}");
+    assert!(err.to_string().contains("a run is in progress"), "{err}");
     // The holder stops when the command waits, as a run does.
     let s = store.clone();
     let holder = std::thread::spawn(move || {
@@ -467,7 +473,7 @@ fn a_new_model_keeps_the_key_of_the_same_server_only() {
         m
     };
     let err = set(hosted(ANTHROPIC, "a", None)).unwrap_err();
-    assert!(err.contains("needs an API key"), "{err}");
+    assert!(err.to_string().contains("no API key"), "{err}");
     assert_eq!(col(&store, "SELECT count(*) FROM model_setting"), Some(0));
 
     assert_eq!(set(hosted(ANTHROPIC, "a", Some(KEY))), Ok(1));
@@ -481,9 +487,13 @@ fn a_new_model_keeps_the_key_of_the_same_server_only() {
 
     // The key changes between the check and the save: nothing is written.
     let checked = keep(ANTHROPIC, "c");
-    iris::cost::set_key(&store, "key-2", 2, Duration::ZERO, 1_000).unwrap();
+    let row = iris::cost::hosted_row(&store).unwrap();
+    iris::cost::set_key(&store, "key-2", &row, Duration::ZERO, &|| 1_000).unwrap();
     let err = set(checked).unwrap_err();
-    assert!(err.contains("changed during this command"), "{err}");
+    assert!(
+        err.to_string().contains("changed during this command"),
+        "{err}"
+    );
     assert_eq!(stored(&store, ANTHROPIC).as_deref(), Some("key-2"));
     assert_eq!(col(&store, "SELECT version FROM model_setting"), Some(2));
 
@@ -505,9 +515,8 @@ fn a_new_model_keeps_the_key_of_the_same_server_only() {
 #[test]
 fn a_new_key_keeps_the_model_and_the_budget_and_ends_the_wait() {
     let store = empty_store("new-key");
-    let set_key = |v| iris::cost::set_key(&store, "key-2", v, Duration::ZERO, 1_000);
+    let set_key = |row: &_, key| iris::cost::set_key(&store, key, row, Duration::ZERO, &|| 1_000);
     assert!(iris::cost::hosted_row(&store).is_err(), "no model");
-    assert!(set_key(1).is_err(), "no model");
     iris::cost::set_model(&store, &hosted(ANTHROPIC, "a", Some(KEY)), Duration::ZERO).unwrap();
     store
         .write(|tx| {
@@ -518,9 +527,14 @@ fn a_new_key_keeps_the_model_and_the_budget_and_ends_the_wait() {
         })
         .unwrap();
     // The key was checked against another model: refused.
-    assert!(set_key(2).is_err());
+    let row = iris::cost::hosted_row(&store).unwrap();
+    let mut other = iris::cost::hosted_row(&store).unwrap();
+    other.version = 2;
+    assert!(set_key(&other, "key-2").is_err());
     assert_eq!(stored(&store, ANTHROPIC).as_deref(), Some(KEY));
-    set_key(1).unwrap();
+    set_key(&row, "key-2").unwrap();
+    // A second command that read the old key replaces nothing (#1211).
+    assert!(set_key(&row, "key-3").is_err());
     assert_eq!(stored(&store, ANTHROPIC).as_deref(), Some("key-2"));
     assert_eq!(
         col(
@@ -537,9 +551,9 @@ fn the_check_refuses_only_a_definite_answer() {
     let check = |url: &str| iris::cost::check_hosted(url, "m", KEY);
     assert_eq!(check(&one_answer("200 OK", "{}")), Ok(None));
     let err = check(&one_answer("401 Unauthorized", "{}")).unwrap_err();
-    assert!(err.contains("refused the API key"), "{err}");
+    assert!(err.to_string().contains("refused the API key"), "{err}");
     let err = check(&one_answer("404 Not Found", "{}")).unwrap_err();
-    assert!(err.contains("no model"), "{err}");
+    assert!(err.to_string().contains("no model"), "{err}");
     for url in [
         one_answer("403 Forbidden", "{}"),
         one_answer("500 Internal Server Error", "{}"),
@@ -781,7 +795,7 @@ fn mail_refused_for_the_budget_waits_until_an_approval() {
         .and_then(|r| r.split_whitespace().next())
         .unwrap()
         .to_string();
-    iris::cost::approve(&store, &code, 5_000_000, now).unwrap();
+    iris::cost::approve(&store, &code, 5_000_000, Duration::ZERO, &|| now).unwrap();
     assert_eq!(
         col(&store, "SELECT count(*) FROM message WHERE waits_model = 1"),
         Some(0),

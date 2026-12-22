@@ -2065,30 +2065,17 @@ fn model_set(
             max_tokens,
             timeout,
         } => {
-            let price = match (price_in, price_out) {
-                (Some(i), Some(o)) => (
-                    cost::parse_usd(i, cost::MAX_PRICE_USD)?,
-                    cost::parse_usd(o, cost::MAX_PRICE_USD)?,
-                ),
-                _ => {
-                    let p = iris_model::known_price(model).ok_or_else(|| {
-                        format!(
-                            "Iris does not know the price of {model:?}: give --price-in and \
-                             --price-out from {}",
-                            iris_model::PRICES_URL
-                        )
-                    })?;
-                    let (i, o) = (p.input_micro_usd_per_mtok, p.output_micro_usd_per_mtok);
-                    notes += &format!(
-                        "\nPrice: {} USD in, {} USD out, for one million tokens (from {} on {}).",
-                        cost::usd(i as i64),
-                        cost::usd(o as i64),
-                        iris_model::PRICES_URL,
-                        iris_model::PRICES_DATE
-                    );
-                    (i, o)
-                }
-            };
+            let given = price_in.as_deref().zip(price_out.as_deref());
+            let price = cost::price(model, given)?;
+            if given.is_none() {
+                notes += &format!(
+                    "\nPrice: {} USD in, {} USD out, for one million tokens (from {} on {}).",
+                    cost::usd(price.0 as i64),
+                    cost::usd(price.1 as i64),
+                    iris_model::PRICES_URL,
+                    iris_model::PRICES_DATE
+                );
+            }
             let stored = match new_key {
                 true => None,
                 false => cost::stored_key(store, anthropic)?,
@@ -2157,22 +2144,14 @@ fn model_key(
     no_check: bool,
     read_key: &dyn Fn() -> Result<String, String>,
 ) -> Result<String, String> {
-    let row = cost::hosted_row(store)?;
+    cost::hosted_row(store)?;
     let key = read_key()?;
-    let mut out = "API key changed. The model and the budget stay.".to_string();
-    if !no_check {
-        if let Some(why) = cost::check_hosted(&row.base_url, &row.model, &key)? {
-            out += &not_checked(&why);
-        }
-    }
-    cost::set_key(
-        store,
-        &key,
-        row.version,
-        iris_understand::batch::WAIT,
-        engine::now_ms(),
-    )?;
-    Ok(out)
+    let wait = iris_understand::batch::WAIT;
+    let unchecked = cost::change_key(store, &key, !no_check, wait, &engine::now_ms)?;
+    let note = unchecked.map_or(String::new(), |why| not_checked(&why));
+    Ok(format!(
+        "API key changed. The model and the budget stay.{note}"
+    ))
 }
 
 fn not_checked(why: &str) -> String {
