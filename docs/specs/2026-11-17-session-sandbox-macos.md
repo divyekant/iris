@@ -382,6 +382,8 @@ its clients only from the socket pair of its session (Linux sandbox spec,
   dependency of the crate already.
 - Endpoint Security, `coalition_create` or `pid_suspend`: each one needs
   root or an Apple entitlement.
+- A library for the descriptor handoff: see "Options not chosen" of
+  `2026-11-17-session-sandbox.md`. The same functions run on macOS.
 
 ## Failure list
 
