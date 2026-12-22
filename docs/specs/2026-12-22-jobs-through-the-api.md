@@ -64,8 +64,9 @@ The job model is separate from the reading model. Reading needs a cheap model
 for many small calls. A job needs a strong model for few calls. The job model
 must have a built-in price, because the limit needs all four prices (input,
 cache write, cache read, output). The key is the key of the model setting. If
-the model setting has another provider than Anthropic, or no key, the start
-fails with a text that names `iris model key`.
+the model setting has another provider than Anthropic, the start fails with a
+text that names `iris model set anthropic <model>`. If only the key is missing,
+the text names `iris model key`.
 
 The limit of a job does not come out of the reading budget. The reading budget
 is the approval of a measured estimate for the mail, and a job must not stop

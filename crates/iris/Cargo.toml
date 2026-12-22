@@ -27,6 +27,7 @@ iris-imap = { version = "0.0.0", path = "../iris-imap" }
 iris-graph = { version = "0.0.0", path = "../iris-graph" }
 libc = "=0.2.191"
 iris-provider = { version = "0.0.0", path = "../iris-provider" }
+iris-agent = { version = "0.0.0", path = "../iris-agent" }
 iris-mcp = { version = "0.0.0", path = "../iris-mcp" }
 iris-matters = { version = "0.0.0", path = "../iris-matters" }
 iris-job = { version = "0.0.0", path = "../iris-job" }

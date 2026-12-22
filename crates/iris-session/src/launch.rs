@@ -135,9 +135,9 @@ pub struct Running {
     pub notes: Option<String>,
 }
 
-/// The result of [`Launcher::finish`].
-pub enum Outcome {
-    Running(Running),
+/// The result of [`Launcher::finish`] and of `ApiLauncher::finish`.
+pub enum Outcome<R = Running> {
+    Running(R),
     /// The launch ended with no agent. `session` is the last session of the
     /// launch (a revoke registers a second one).
     Ended {
@@ -168,7 +168,7 @@ enum Attempt {
     Open(String),
 }
 
-enum Gate {
+pub(crate) enum Gate {
     Ended(EndReason),
     /// A stop of the job came, but the store may have no end.
     Stopped,
@@ -239,29 +239,14 @@ impl Launcher<'_> {
 
     fn attempt(&self, job: i64, session: i64, adapter: &Adapter) -> Attempt {
         let dir = iris_workspace::default_dir(self.data_dir, job);
-        // 3. Build. A revoke during the build changes the revoke count.
-        let mut tries = 0;
-        let built = loop {
-            tries += 1;
-            let built = match iris_workspace::build(self.store, job, &dir) {
-                Ok(b) => b,
-                Err(e) => return self.fail(session, format!("the build failed: {e}"), None, None),
-            };
-            (self.after)(Step::Built, session);
-            if let Some(a) = self.check_end(session, None, None) {
-                return a;
+        // 3. Build.
+        let built = match build(self.store, job, session, &dir, self.after) {
+            Ok(b) => b,
+            Err(NoBuild::Ended(end)) => {
+                let tail = self.cleanup(session, None, None);
+                return Attempt::Ended(end, format!("{}{tail}", ended_during(end)));
             }
-            match iris_job::revoked_count(self.store, job) {
-                Ok(n) if n == built.revoked => break built,
-                Ok(_) if tries < BUILD_TRIES => {}
-                Ok(_) => {
-                    let why = format!("the scope changed during each of {BUILD_TRIES} builds");
-                    return self.fail(session, why, None, None);
-                }
-                Err(e) => {
-                    return self.fail(session, format!("cannot read the scope: {e}"), None, None)
-                }
-            }
+            Err(NoBuild::Failed(why)) => return self.fail(session, why, None, None),
         };
         // 4. Bind the session socket.
         let socket_path = dir.join(".iris").join("socket");
@@ -326,53 +311,10 @@ impl Launcher<'_> {
             // An Err rolls the transaction back. The launch acts on
             // `result`, not on this placeholder.
             let rollback = || iris_store::Error::Query(String::new());
-            // Take the write lock first, as BEGIN IMMEDIATE does: an UPDATE
-            // takes it at its start, also when it changes no row. So no
-            // writer of another process comes between the check and the
-            // spawn.
-            tx.execute(
-                "UPDATE job_session SET id = id WHERE id = ?1 AND 0",
-                [session],
-            )?;
-            let s = match iris_job::session_in(tx, session) {
-                Ok(s) => s,
-                Err(e) => {
-                    result = Some(Err(Gate::Failed(format!("cannot read the session: {e}"))));
-                    return Err(rollback());
-                }
-            };
-            if let Some(end) = s.end {
-                result = Some(Err(Gate::Ended(end)));
+            let start = (job, session, built.comment, now);
+            if let Err(g) = open_gate(tx, self.stop_marks, &mut marks, start)? {
+                result = Some(Err(g));
                 return Err(rollback());
-            }
-            let m = marks.insert(self.stop_marks.lock().unwrap_or_else(|e| e.into_inner()));
-            if m.contains(&job) {
-                result = Some(Err(Gate::Stopped));
-                return Err(rollback());
-            }
-            match iris_job::start_in(tx, session, now) {
-                Ok(true) => {}
-                Ok(false) => {
-                    result = Some(Err(Gate::Failed(
-                        "the start move found no open session".into(),
-                    )));
-                    return Err(rollback());
-                }
-                Err(e) => {
-                    result = Some(Err(Gate::Failed(format!("the start move failed: {e}"))));
-                    return Err(rollback());
-                }
-            }
-            // The build of this session read each comment up to `comment`
-            // (docs/specs/2026-11-17-review-comments.md, section 5).
-            if let Some(id) = built.comment {
-                if let Err(e) = tx.execute(
-                    "INSERT INTO comment_delivery (session_id, comment_id) VALUES (?1, ?2)",
-                    [session, id],
-                ) {
-                    result = Some(Err(Gate::Failed(format!("cannot write the delivery: {e}"))));
-                    return Err(rollback());
-                }
             }
             if helper
                 .pipe
@@ -550,13 +492,7 @@ impl Launcher<'_> {
         match iris_job::session(self.store, session) {
             Ok(s) => s.end.map(|end| {
                 let tail = self.cleanup(session, helper, socket);
-                Attempt::Ended(
-                    end,
-                    format!(
-                        "the session ended during the launch ({}){tail}",
-                        end.as_str()
-                    ),
-                )
+                Attempt::Ended(end, format!("{}{tail}", ended_during(end)))
             }),
             Err(e) => Some(self.fail(
                 session,
@@ -589,23 +525,8 @@ impl Launcher<'_> {
         helper: Option<Helper>,
         socket: Option<&Path>,
     ) -> Attempt {
-        let mut written = Err(iris_job::Error::NotFound);
-        for i in 0..END_TRIES {
-            if i > 0 {
-                thread::sleep(Duration::from_millis(100));
-            }
-            written = iris_job::end(self.store, session, reason, None, (self.now)());
-            if written.is_ok() {
-                break;
-            }
-        }
-        let end = match written {
-            Ok(true) => reason,
-            // An earlier end (a stop, a revoke) stays.
-            Ok(false) => iris_job::session(self.store, session)
-                .ok()
-                .and_then(|s| s.end)
-                .unwrap_or(EndReason::LaunchFailed),
+        let end = match write_end(self.store, session, reason, self.now) {
+            Ok(end) => end,
             Err(e) => {
                 // The store has no end: never report one. The supervisor
                 // ends an open session with no launch and no helper.
@@ -647,6 +568,126 @@ impl Launcher<'_> {
             Err(why) => format!("; the session stays live: {why}"),
         }
     }
+}
+
+/// Why the workspace of a launch has no build.
+pub(crate) enum NoBuild {
+    /// The session ended (a stop, a revoke or a job move).
+    Ended(EndReason),
+    Failed(String),
+}
+
+pub(crate) fn ended_during(end: EndReason) -> String {
+    format!("the session ended during the launch ({})", end.as_str())
+}
+
+/// Step 3: builds the workspace until no revoke comes during the build. A
+/// revoke during the build changes the revoke count.
+pub(crate) fn build(
+    store: &Store,
+    job: i64,
+    session: i64,
+    dir: &Path,
+    after: &dyn Fn(Step, i64),
+) -> Result<iris_workspace::Built, NoBuild> {
+    let failed = |why: String| Err(NoBuild::Failed(why));
+    for _ in 0..BUILD_TRIES {
+        let built = match iris_workspace::build(store, job, dir) {
+            Ok(b) => b,
+            Err(e) => return failed(format!("the build failed: {e}")),
+        };
+        after(Step::Built, session);
+        match iris_job::session(store, session) {
+            Ok(s) => {
+                if let Some(end) = s.end {
+                    return Err(NoBuild::Ended(end));
+                }
+            }
+            Err(e) => return failed(format!("cannot read the session: {e}")),
+        }
+        match iris_job::revoked_count(store, job) {
+            Ok(n) if n == built.revoked => return Ok(built),
+            Ok(_) => {}
+            Err(e) => return failed(format!("cannot read the scope: {e}")),
+        }
+    }
+    failed(format!(
+        "the scope changed during each of {BUILD_TRIES} builds"
+    ))
+}
+
+/// The checks and the start move of the gate, for `(job, session, comment,
+/// now)`. The caller rolls the transaction back after a [`Gate`], and holds
+/// `marks` until the end of the transaction.
+pub(crate) fn open_gate<'m>(
+    tx: &rusqlite::Transaction,
+    stop_marks: &'m Mutex<HashSet<i64>>,
+    marks: &mut Option<MutexGuard<'m, HashSet<i64>>>,
+    (job, session, comment, now): (i64, i64, Option<i64>, i64),
+) -> iris_store::Result<Result<(), Gate>> {
+    let failed = |why: String| Ok(Err(Gate::Failed(why)));
+    // Take the write lock first, as BEGIN IMMEDIATE does: an UPDATE takes it
+    // at its start, also when it changes no row. So no writer of another
+    // process comes between the check and the spawn.
+    tx.execute(
+        "UPDATE job_session SET id = id WHERE id = ?1 AND 0",
+        [session],
+    )?;
+    match iris_job::session_in(tx, session) {
+        Ok(s) => {
+            if let Some(end) = s.end {
+                return Ok(Err(Gate::Ended(end)));
+            }
+        }
+        Err(e) => return failed(format!("cannot read the session: {e}")),
+    }
+    let m = marks.insert(stop_marks.lock().unwrap_or_else(|e| e.into_inner()));
+    if m.contains(&job) {
+        return Ok(Err(Gate::Stopped));
+    }
+    match iris_job::start_in(tx, session, now) {
+        Ok(true) => {}
+        Ok(false) => return failed("the start move found no open session".into()),
+        Err(e) => return failed(format!("the start move failed: {e}")),
+    }
+    // The build of this session read each comment up to `comment`
+    // (docs/specs/2026-11-17-review-comments.md, section 5).
+    if let Some(id) = comment {
+        if let Err(e) = tx.execute(
+            "INSERT INTO comment_delivery (session_id, comment_id) VALUES (?1, ?2)",
+            [session, id],
+        ) {
+            return failed(format!("cannot write the delivery: {e}"));
+        }
+    }
+    Ok(Ok(()))
+}
+
+/// Ends the session with `reason`, with some tries, and gives the end that
+/// the store holds: an earlier end (a stop, a revoke) stays.
+pub(crate) fn write_end(
+    store: &Store,
+    session: i64,
+    reason: EndReason,
+    now: &dyn Fn() -> i64,
+) -> iris_job::Result<EndReason> {
+    let mut written = Err(iris_job::Error::NotFound);
+    for i in 0..END_TRIES {
+        if i > 0 {
+            thread::sleep(Duration::from_millis(100));
+        }
+        written = iris_job::end(store, session, reason, None, now());
+        if written.is_ok() {
+            break;
+        }
+    }
+    Ok(match written? {
+        true => reason,
+        false => iris_job::session(store, session)
+            .ok()
+            .and_then(|s| s.end)
+            .unwrap_or(EndReason::LaunchFailed),
+    })
 }
 
 /// The longest path of a socket on this system, with no NUL byte.
