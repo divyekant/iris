@@ -263,6 +263,7 @@ impl<'a> Budgeted<'a> {
             }
             Err(
                 iris_model::Error::Transport(_)
+                | iris_model::Error::NoConnection(_)
                 | iris_model::Error::Server(_)
                 | iris_model::Error::RateLimited { .. },
             ) => {

@@ -19,6 +19,9 @@ use std::time::Duration;
 
 use serde_json::{json, Value};
 
+mod turn;
+pub use turn::{ToolCall, Transcript, Turn, TurnPrice, TurnStop, TurnUsage, TURN_POLL};
+
 /// The base URL of the Anthropic API.
 pub const ANTHROPIC_URL: &str = "https://api.anthropic.com";
 /// The first line of the data block.
@@ -209,6 +212,9 @@ pub enum Error {
     NoKey,
     /// No answer: no connection, a time-out, or a lost connection.
     Transport(String),
+    /// No connection was made, so no request went out. Only [`Client::turn`]
+    /// gives it; [`Client::ask`] gives [`Error::Transport`] for this case.
+    NoConnection(String),
     /// HTTP 429. `retry_after` comes from the `retry-after` header (seconds or an HTTP date).
     RateLimited { retry_after: Option<Duration> },
     /// HTTP 5xx (Anthropic also uses 529 for "overloaded").
@@ -233,7 +239,10 @@ impl Error {
     pub fn is_retryable(&self) -> bool {
         matches!(
             self,
-            Error::Transport(_) | Error::RateLimited { .. } | Error::Server(_)
+            Error::Transport(_)
+                | Error::NoConnection(_)
+                | Error::RateLimited { .. }
+                | Error::Server(_)
         )
     }
 }
@@ -243,6 +252,7 @@ impl fmt::Display for Error {
         match self {
             Error::NoKey => write!(f, "the model needs an API key and there is none"),
             Error::Transport(e) => write!(f, "no answer from the model server: {e}"),
+            Error::NoConnection(e) => write!(f, "no connection to the model server: {e}"),
             Error::RateLimited {
                 retry_after: Some(d),
             } => {
@@ -327,21 +337,32 @@ impl Client {
         data: &str,
         cancel: &dyn Fn() -> bool,
     ) -> Result<Reply, Error> {
+        let (instruction, data) = (instruction.to_string(), data.to_string());
+        self.cancelable(CANCEL_POLL, cancel, move |c| c.ask(&instruction, &data))
+    }
+
+    /// Runs `call` on its own thread with a client of its own, and stops the
+    /// wait when `cancel` gives true ([`Client::ask_cancel`]).
+    fn cancelable<T: Send + 'static>(
+        &self,
+        poll: Duration,
+        cancel: &dyn Fn() -> bool,
+        call: impl FnOnce(&Client) -> Result<T, Error> + Send + 'static,
+    ) -> Result<T, Error> {
         let (tx, rx) = std::sync::mpsc::sync_channel(1);
         // A shutdown closes each connection of the agent and its clones, so
         // this call gets an agent of its own, with no pooled connection.
         let client = Client::new(self.config.clone());
         let agent = client.agent.clone();
-        let (instruction, data) = (instruction.to_string(), data.to_string());
         std::thread::Builder::new()
             .name("iris-model-call".into())
             .spawn(move || {
                 // The receiver is gone after a cancel: the answer is dropped.
-                let _ = tx.send(client.ask(&instruction, &data));
+                let _ = tx.send(call(&client));
             })
             .map_err(|e| Error::Transport(format!("no thread for the call: {e}")))?;
         loop {
-            match rx.recv_timeout(CANCEL_POLL) {
+            match rx.recv_timeout(poll) {
                 Ok(r) => return r,
                 Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
                     return Err(Error::Transport("the call thread stopped".into()))
