@@ -204,17 +204,17 @@ def replies(actions):
     return texts
 
 
-def read_paths(program, more):
-    """The folders that the sandbox must let Claude Code read: its own, and the
-    ones of Node, which some installations use."""
-    found = set(more)
-    node = shutil.which("node")
-    for p in [program] + ([node] if node else []):
-        found |= {os.path.dirname(p), os.path.dirname(os.path.realpath(p))}
-    if node:
-        # `<folder>/bin/node` reads `<folder>/lib` too.
-        found.add(os.path.dirname(os.path.dirname(os.path.realpath(node))))
-    return sorted(found - {"/", "/usr", os.path.expanduser("~")})
+def claude_command(program, node):
+    """The command of Claude Code, and the paths that the sandbox must let it
+    read. Never the folder of a program: it can be `/usr/local/bin` or hold files
+    that the sandbox refuses."""
+    program = os.path.realpath(program)
+    with open(program, "rb") as f:
+        if f.read(2) != b"#!":
+            return [program], [program]
+    # An older Claude Code is a script of Node, in a folder of its own.
+    node = os.path.realpath(node or fail("no program node"))
+    return [node, program], [node, os.path.dirname(program)]
 
 
 def summary(mine):
@@ -348,7 +348,8 @@ def measure(iris, data, engine, agent, model):
 
 def compare(iris, key, model, limit, runs, agents, more_paths=(), keep=False, url=None, claude=None):
     """Runs the job `runs` times with each agent, and gives the results. Only the
-    self-check gives `url`, the server that gets the key, and `claude`."""
+    self-check gives `url`, the server that gets the key, and `claude`, the programs
+    in place of Claude Code and Node."""
     results = []
     for _ in range(runs):
         # One after the other, so a slow hour of the provider meets both.
@@ -379,11 +380,10 @@ def sample(iris, key, model, limit, agent, more_paths, keep, url, claude):
         # The adapter `claude-code`, with the same model. A shell puts the
         # answer, with the cost, in a file. Iris adds the prompt as `$0`.
         if agent == CLAUDE:
-            paths = []
-            if not claude:
-                program = shutil.which("claude") or fail("no program claude")
-                claude, paths = [program], read_paths(program, more_paths)
-            words = [*claude, "--model", model, "--max-budget-usd", limit]
+            program, node = claude or (shutil.which("claude"), shutil.which("node"))
+            command, paths = claude_command(program or fail("no program claude"), node)
+            paths += more_paths
+            words = [*command, "--model", model, "--max-budget-usd", limit]
             words += ["--output-format", "stream-json", "--verbose", "--allowedTools"]
             words += ["Bash(iris:*)", "Read", "Write", "Edit", "Glob", "Grep"]
             line = f'exec {shlex.join(words)} -p "$0" > {OUT}'
@@ -485,22 +485,35 @@ def self_check(iris):
     assert (s["usd_low"], s["usd_high"], s["submitted_one_reply"]) == (1, None, 2)
     assert summary([result(None, None)])["usd_low"] is None
 
-    paths = read_paths("/opt/x/bin/claude", ["/opt/more"])
-    assert {"/opt/x/bin", "/opt/more"} <= set(paths) and "/" not in paths
+    native = os.path.realpath(sys.executable)
+    assert claude_command(native, None) == ([native], [native])
     if iris:
         server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), FakeAnthropic)
         threading.Thread(target=server.serve_forever, daemon=True).start()
         url = f"http://127.0.0.1:{server.server_address[1]}"
         # In place of Claude Code. It needs the prompt, the model and the job.
-        claude = """for last; do :; done
+        text = """#!/usr/bin/env node
+for last; do :; done
 case "$last" in *JOB.md*) ;; *) exit 3;; esac
 case "$*" in *"--model claude-opus-5-6 --max-budget-usd 0.5"*) ;; *) exit 4;; esac
 grep -q "Dana asks for a date" JOB.md || exit 5
 echo '{"type":"result","total_cost_usd":0.25,"num_turns":2}'
 """
-        claude = ["sh", "-c", claude, "claude"]
         agents = ["iris", CLAUDE]
-        done = compare(iris, "test-key-not-real", model, "0.5", 2, agents, url=url, claude=claude)
+        # Not in /tmp: the sandbox refuses it as a read path.
+        with tempfile.TemporaryDirectory(dir=os.path.dirname(iris), prefix="probe-") as home:
+            home = os.path.realpath(home)
+            node, claude = os.path.join(home, "bin", "node"), os.path.join(home, "claude", "cli.js")
+            for path, words in (node, '#!/bin/sh\nexec /bin/sh "$@"\n'), (claude, text):
+                os.mkdir(os.path.dirname(path))
+                with open(path, "w", encoding="utf-8") as f:
+                    f.write(words)
+                os.chmod(path, 0o755)
+            # The folder of Node can hold a thing that the sandbox refuses.
+            os.mkfifo(os.path.join(home, "bin", "other"))
+            done = compare(
+                iris, "test-key-not-real", model, "0.5", 2, agents, url=url, claude=(claude, node)
+            )
         one, two = done[:2]
         # An earlier run does not hide the memory of a later one.
         assert [r["agent"] for r in done] == agents * 2, done
@@ -527,7 +540,7 @@ def main():
         "--read-path",
         action="append",
         default=[],
-        help="one more folder that Claude Code needs, if it does not start",
+        help="one more file or folder that Claude Code needs, if it does not start",
     )
     a.add_argument("--keep", action="store_true", help="keep the data folder, with the logs")
     o = a.parse_args()
