@@ -2,9 +2,9 @@
 //! "Tools"). Each one is a verb of the session socket, or reads the workspace.
 
 use std::ffi::{CStr, CString};
-use std::fs::{self, File, OpenOptions};
+use std::fs::{File, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom, Write};
-use std::os::fd::{AsRawFd, FromRawFd};
+use std::os::fd::{AsRawFd, FromRawFd, IntoRawFd};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 
@@ -213,34 +213,42 @@ impl Files {
             .read(true)
             .custom_flags(flags)
             .open(dir)?;
+        Files::scan(root)
+    }
+
+    /// The list starts at the open folder `dir`, as each read and write does.
+    fn scan(dir: File) -> io::Result<Files> {
         let mut list = Vec::new();
         let mut folders = vec![String::new()];
         while let Some(folder) = folders.pop() {
-            for e in fs::read_dir(dir.join(&folder))? {
-                let e = e?;
+            let open = match folder.as_str() {
+                "" => dir.try_clone()?,
+                f => open_inside(&dir, f)?,
+            };
+            for entry in entries(&open)? {
                 // A name that is not UTF-8 is not a name of Iris.
-                let Some(name) = e.file_name().to_str().map(str::to_string) else {
+                let Ok(name) = entry.to_str() else {
                     continue;
                 };
                 if name.starts_with('.') || name.chars().any(char::is_control) {
                     continue;
                 }
                 let name = match folder.as_str() {
-                    "" => name,
+                    "" => name.to_string(),
                     f => format!("{f}/{name}"),
                 };
                 // The type of the entry itself: a link is not a folder and not
-                // a file here, so the scan never leaves `dir`.
-                let m = fs::symlink_metadata(e.path())?;
-                if m.is_dir() {
-                    folders.push(name);
-                } else if m.is_file() {
-                    list.push((name, m.len()));
+                // a file here.
+                let m = stat_at(&open, &entry)?;
+                match m.st_mode & libc::S_IFMT {
+                    libc::S_IFDIR => folders.push(name),
+                    libc::S_IFREG => list.push((name, m.st_size as u64)),
+                    _ => {}
                 }
             }
         }
         list.sort();
-        Ok(Files { dir: root, list })
+        Ok(Files { dir, list })
     }
 
     /// One part of a file of the list, with its place in the file, in at most
@@ -350,6 +358,67 @@ fn open_at(dir: &File, name: &CStr, flags: libc::c_int) -> io::Result<File> {
     Ok(unsafe { File::from_raw_fd(fd) })
 }
 
+/// The names in the open folder `dir`, without `.` and `..`.
+fn entries(dir: &File) -> io::Result<Vec<CString>> {
+    // A new descriptor, so the list starts at the first entry.
+    let fd = open_at(dir, c".", libc::O_DIRECTORY | libc::O_RDONLY)?;
+    // SAFETY: `fd` is an open folder.
+    let stream = unsafe { libc::fdopendir(fd.as_raw_fd()) };
+    if stream.is_null() {
+        return Err(io::Error::last_os_error());
+    }
+    // The stream owns the descriptor now, and closes it.
+    let _ = fd.into_raw_fd();
+    let mut names = Vec::new();
+    let end = loop {
+        // SAFETY: `errno` belongs to this thread. `readdir` gives null at the
+        // end and after an error, and only an error sets it.
+        unsafe { *errno() = 0 };
+        // SAFETY: the stream is open, and only this thread uses it.
+        let entry = unsafe { libc::readdir(stream) };
+        if entry.is_null() {
+            break io::Error::last_os_error();
+        }
+        // SAFETY: `d_name` ends with a NUL, and lives until the next `readdir`.
+        let name = unsafe { CStr::from_ptr((*entry).d_name.as_ptr()) };
+        if name != c"." && name != c".." {
+            names.push(name.to_owned());
+        }
+    };
+    // SAFETY: the stream is open, and nothing uses it after this.
+    unsafe { libc::closedir(stream) };
+    match end.raw_os_error() {
+        Some(0) | None => Ok(names),
+        Some(_) => Err(end),
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+use libc::__errno_location as errno;
+#[cfg(target_os = "macos")]
+use libc::__error as errno;
+
+/// The facts of the entry `name` of the open folder `dir`, not of the target
+/// of a link.
+fn stat_at(dir: &File, name: &CStr) -> io::Result<libc::stat> {
+    let mut m = std::mem::MaybeUninit::uninit();
+    // SAFETY: `name` is a valid C string, `dir` is an open folder and `m` has
+    // room for the result.
+    let r = unsafe {
+        libc::fstatat(
+            dir.as_raw_fd(),
+            name.as_ptr(),
+            m.as_mut_ptr(),
+            libc::AT_SYMLINK_NOFOLLOW,
+        )
+    };
+    match r {
+        // SAFETY: the call filled `m`.
+        0 => Ok(unsafe { m.assume_init() }),
+        _ => Err(io::Error::last_os_error()),
+    }
+}
+
 /// The start of `bytes` as at most `max` bytes of text, and how many bytes it
 /// uses. The text ends at a character. A byte that is not UTF-8 is shown as the
 /// replacement character, which is longer.
@@ -397,6 +466,7 @@ pub fn cut(mut text: String) -> String {
 mod tests {
     use super::*;
     use serde_json::Map;
+    use std::fs;
     use std::os::unix::fs::MetadataExt;
     use std::path::PathBuf;
 
@@ -778,9 +848,15 @@ mod tests {
         std::os::unix::fs::symlink(&other, d.0.join("link")).unwrap();
         assert!(Files::of(&d.0.join("link")).is_err());
 
-        let f = Files::of(&ws).unwrap();
+        fs::write(other.join("outside.md"), "x").unwrap();
+        fs::write(ws.join("threads/t-1.md"), "mail").unwrap();
+        // The link comes after the open and before the list.
+        let root = File::open(&ws).unwrap();
         fs::rename(&ws, d.0.join("moved")).unwrap();
         std::os::unix::fs::symlink(&other, &ws).unwrap();
+        let f = Files::scan(root).unwrap();
+        let list = [("JOB.md".into(), 7), ("threads/t-1.md".into(), 4)];
+        assert_eq!(f.list, list);
         assert_eq!(f.read("JOB.md", 0, RESULT_MAX).unwrap(), "the job");
         f.save_notes("mine").unwrap();
         assert!(!other.join("notes.md").exists());
