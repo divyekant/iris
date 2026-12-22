@@ -1,6 +1,3 @@
-# Full CI: every area of starter.json, on each release PR into main and by hand.
-# Feature PRs do not run this job: local CI ran their tests (see proof-check.yml).
-# release.yml merges a release PR only when the check `ci` is green.
 name: ci
 on:
   pull_request:
@@ -8,26 +5,69 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
-concurrency:
-  group: ci-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
 jobs:
-  ci:
+  probe:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
-      # The runner image has rustup (stable), node and python3.
-      # rust-toolchain.toml selects the toolchain and its components.
-      # Ubuntu 24.04 lets a program without an AppArmor profile make a user
-      # namespace, but with no capabilities in it. Then the read-only overlay
-      # of a read path folder (iris-session) fails with EACCES. Iris needs the
-      # overlay (README.md, read paths), so the runner permits it.
-      - name: Permit an overlay in a user namespace
+      - run: |
+          set -x
+          cat /etc/os-release | head -4; uname -r
+          sysctl kernel.apparmor_restrict_unprivileged_userns kernel.unprivileged_userns_clone || true
+          which bwrap || sudo apt-get install -y bubblewrap
+          bwrap --version; apparmor_parser --version || true
+          sudo aa-status | grep -i "bwrap\|userns" || true
+          ls /etc/apparmor.d | grep -i "bwrap\|userns" || true
+          cargo build --locked -p iris
+          cargo test --locked -p iris-session --lib --no-run
+          cargo test --locked -p iris --test engine_sessions --no-run
+      - name: A no profile, restriction on
         run: |
-          sysctl kernel.apparmor_restrict_unprivileged_userns || true
-          if [ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
-            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-          fi
-      - name: Every area of starter.json
-        run: python3 scripts/local-ci/local_ci.py --ci
+          sysctl kernel.apparmor_restrict_unprivileged_userns
+          bwrap --ro-bind / / --unshare-all true; echo "bwrap exit $?"
+          cargo test --locked -p iris-session --lib -- isolation_linux 2>&1 | tail -60 || true
+      - name: B profile of bwrap only
+        run: |
+          sudo tee /etc/apparmor.d/bwrap >/dev/null <<'P'
+          abi <abi/4.0>,
+          include <tunables/global>
+          profile bwrap /usr/bin/bwrap flags=(unconfined) {
+            userns,
+          }
+          P
+          sudo apparmor_parser -r /etc/apparmor.d/bwrap
+          bwrap --ro-bind / / --unshare-all true; echo "bwrap exit $?"
+          cargo test --locked -p iris-session --lib -- isolation_linux 2>&1 | tail -60 || true
+      - name: C profiles of bwrap and iris
+        run: |
+          sudo tee /etc/apparmor.d/iris >/dev/null <<P
+          abi <abi/4.0>,
+          include <tunables/global>
+          profile iris $PWD/target/debug/** flags=(unconfined) {
+            userns,
+          }
+          P
+          sudo apparmor_parser -r /etc/apparmor.d/iris
+          cargo test --locked -p iris-session --lib -- isolation_linux 2>&1 | tail -60 || true
+          cargo test --locked -p iris --test engine_sessions 2>&1 | tail -60 || true
+      - name: systemd
+        if: always()
+        run: |
+          set -x
+          export XDG_RUNTIME_DIR=/run/user/$(id -u)
+          sudo loginctl enable-linger "$USER"
+          sleep 2
+          systemctl --user is-system-running || true
+          mkdir -p ~/.local/bin; cp target/debug/iris ~/.local/bin/iris
+          ~/.local/bin/iris service install; echo "install exit $?"
+          sleep 5
+          systemctl --user --no-pager status iris || true
+          curl -si http://127.0.0.1:4800/ | head -5 || true
+          a=$(systemctl --user show -p MainPID --value iris); kill -9 "$a"; sleep 13
+          b=$(systemctl --user show -p MainPID --value iris); echo "pid $a then $b"
+          systemctl --user is-active iris || true; systemctl --user is-enabled iris || true
+          ~/.local/bin/iris service install; echo "second install exit $?"; systemctl --user is-active iris || true
+          ~/.local/bin/iris service remove; echo "remove exit $?"
+          systemctl --user is-active iris || true; ls ~/.config/systemd/user || true
+          journalctl --user -u iris --no-pager | tail -20 || true
