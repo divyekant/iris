@@ -9,7 +9,9 @@ use axum::body::Bytes;
 use axum::http::{HeaderMap, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 use axum::Router;
-use iris_model::{ApiKey, Client, Config, Error, Price, Provider, Stop, DATA_END, DATA_START};
+use iris_model::{
+    known_price, ApiKey, Client, Config, Error, Price, Provider, Stop, DATA_END, DATA_START,
+};
 use serde_json::{json, Value};
 
 const KEY: &str = "test-key-not-real-0123456789";
@@ -46,7 +48,7 @@ fn start(fake: Arc<Fake>) -> SocketAddr {
                 let fake = fake.clone();
                 async move {
                     fake.seen.lock().unwrap().push(Seen {
-                        path: uri.path().to_string(),
+                        path: uri.path_and_query().unwrap().to_string(),
                         headers,
                         body: serde_json::from_slice(&body).unwrap_or(Value::Null),
                     });
@@ -560,4 +562,89 @@ fn ask_cancel_closes_the_connection() {
         .expect("the server thread reports");
     assert!(end, "the connection stays open after the cancel");
     assert!(at.duration_since(cancelled) < Duration::from_secs(5));
+}
+
+#[test]
+fn the_model_list_gives_ids_and_names() {
+    for p in PROVIDERS {
+        let body = json!({"data": [
+            {"id": "m-1", "display_name": "Model One\u{1b}[31m"},
+            {"id": "m-2"},
+        ]});
+        let (client, fake) = setup(p, vec![(200, vec![], body.to_string().into())]);
+        let models = client.models().unwrap();
+        let seen: Vec<_> = models.iter().map(|m| (&*m.id, &*m.name)).collect();
+        // No control character reaches the terminal of the person.
+        assert_eq!(seen, [("m-1", "Model One[31m"), ("m-2", "m-2")], "{p:?}");
+        let req = &fake.seen.lock().unwrap()[0];
+        match p {
+            Provider::Anthropic => {
+                assert_eq!(req.path, "/v1/models?limit=1000");
+                assert_eq!(req.headers["x-api-key"], KEY);
+            }
+            Provider::OpenAiCompatible => assert_eq!(req.path, "/v1/models"),
+        }
+        assert_eq!(req.body, Value::Null, "no text goes out");
+        for bad in ["{}", "not json", r#"{"data": [{"name": "x"}]}"#] {
+            let (client, _) = setup(p, vec![(200, vec![], bad.into())]);
+            assert!(matches!(client.models(), Err(Error::BadAnswer(_))), "{bad}");
+        }
+    }
+}
+
+/// The model ID is one path segment for each text, so the check never asks
+/// for another path, such as the list of the models.
+#[test]
+fn the_model_check_asks_for_that_model_only() {
+    let check = |model: &str, answer: Vec<Answer>| {
+        let fake = Arc::new(Fake::default());
+        fake.answers.lock().unwrap().extend(answer);
+        let addr = start(fake.clone());
+        let r = Client::new(Config {
+            base_url: format!("http://{addr}"),
+            ..Config::anthropic(model, ApiKey::new(KEY))
+        })
+        .check_model();
+        let path = fake.seen.lock().unwrap().first().map(|s| s.path.clone());
+        (r, path)
+    };
+    let ok = || vec![(200, vec![], b"{}".to_vec())];
+    for (model, path) in [
+        ("claude-opus-5-6", "/v1/models/claude-opus-5-6"),
+        ("a/../b?c#d e", "/v1/models/a%2F..%2Fb%3Fc%23d%20e"),
+        ("\u{e9}", "/v1/models/%C3%A9"),
+    ] {
+        let (r, seen) = check(model, ok());
+        r.unwrap();
+        assert_eq!(seen.as_deref(), Some(path));
+    }
+    for model in ["", ".", ".."] {
+        let (r, seen) = check(model, ok());
+        assert!(
+            matches!(r, Err(Error::Rejected { status: 404, .. })),
+            "{model}"
+        );
+        assert_eq!(seen, None, "{model}: no request");
+    }
+    for status in [401, 404] {
+        let body = format!(r#"{{"error": {{"message": "no {KEY}"}}}}"#);
+        let (r, _) = check("m", vec![(status, vec![], body.into())]);
+        let e = r.unwrap_err();
+        assert!(matches!(e, Error::Rejected { status: s, .. } if s == status));
+        assert!(!format!("{e} {e:?}").contains(KEY));
+    }
+}
+
+#[test]
+fn a_price_is_known_for_an_exact_id_only() {
+    assert_eq!(
+        known_price("claude-opus-5-6"),
+        Some(Price {
+            input_micro_usd_per_mtok: 4_000_000,
+            output_micro_usd_per_mtok: 20_000_000,
+        })
+    );
+    for other in ["", "claude-opus-5", "claude-opus-5-6-fast", "opus"] {
+        assert_eq!(known_price(other), None, "{other}");
+    }
 }

@@ -67,6 +67,47 @@ pub struct Price {
     pub output_micro_usd_per_mtok: u64,
 }
 
+/// The date of the prices of [`known_price`].
+pub const PRICES_DATE: &str = "2026-12-22";
+/// The page that the prices of [`known_price`] come from.
+pub const PRICES_URL: &str = "https://platform.claude.com/docs/en/about-claude/pricing";
+
+/// USD for one million tokens (input, output) of the Anthropic API, on
+/// [`PRICES_DATE`], for the exact model ID.
+const PRICES: [(&str, Price); 7] = [
+    ("claude-opus-5-6", usd(4_000_000, 20_000_000)),
+    ("claude-opus-5-5", usd(4_000_000, 20_000_000)),
+    ("claude-sonnet-5-6", usd(2_000_000, 10_000_000)),
+    ("claude-sonnet-5-5", usd(2_000_000, 10_000_000)),
+    ("claude-fable-5-2", usd(8_000_000, 40_000_000)),
+    // shortcut: the price of a prompt up to 100,000 tokens. A larger prompt
+    // costs 5 times as much. Change this when a prompt of Iris can be larger.
+    ("claude-haiku-5-5", usd(100_000, 500_000)),
+    ("claude-haiku-4-5", usd(1_000_000, 5_000_000)),
+];
+
+const fn usd(input: u64, output: u64) -> Price {
+    Price {
+        input_micro_usd_per_mtok: input,
+        output_micro_usd_per_mtok: output,
+    }
+}
+
+/// The price of an Anthropic model that Iris knows. `None` for each other ID:
+/// the person gives its price.
+pub fn known_price(model: &str) -> Option<Price> {
+    PRICES.iter().find(|(id, _)| *id == model).map(|(_, p)| *p)
+}
+
+/// One model of [`Client::models`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ModelInfo {
+    /// The ID for the config.
+    pub id: String,
+    /// The name for a person. The ID when the server gives no name.
+    pub name: String,
+}
+
 /// The settings of one model. The engine makes it from the config and the store secrets.
 #[derive(Clone, Debug)]
 pub struct Config {
@@ -351,28 +392,94 @@ impl Client {
         (url, body)
     }
 
-    fn send(&self, url: &str, body: Value) -> Result<Reply, Error> {
-        let c = &self.config;
-        let mut req = self
-            .agent
-            .post(url)
-            .header("content-type", "application/json");
-        match (c.provider, &c.api_key) {
-            (Provider::Anthropic, Some(k)) => {
-                req = req
-                    .header("x-api-key", &k.0)
-                    .header("anthropic-version", "2023-06-01");
-            }
+    /// The models that the server offers, in its order. It sends no mail
+    /// text, and Anthropic does not charge for it.
+    pub fn models(&self) -> Result<Vec<ModelInfo>, Error> {
+        let base = self.config.base_url.trim_end_matches('/');
+        let url = match self.config.provider {
+            // The largest page of the API. One page holds each model.
+            Provider::Anthropic => format!("{base}/v1/models?limit=1000"),
+            Provider::OpenAiCompatible => format!("{base}/models"),
+        };
+        let text = self.get(&url)?;
+        let v: Value = serde_json::from_str(&text).map_err(|e| Error::BadAnswer(e.to_string()))?;
+        let bad = || Error::BadAnswer("no list of models".into());
+        v["data"]
+            .as_array()
+            .ok_or_else(bad)?
+            .iter()
+            .map(|m| {
+                let id = m["id"].as_str().ok_or_else(bad)?;
+                let name = m["display_name"].as_str().unwrap_or(id);
+                // The text goes to a terminal: no control character.
+                let plain = |s: &str| s.chars().filter(|c| !c.is_control()).collect();
+                Ok(ModelInfo {
+                    id: plain(id),
+                    name: plain(name),
+                })
+            })
+            .collect()
+    }
+
+    /// Asks Anthropic for the model of the config. It tests the key and the
+    /// model ID, sends no mail text and has no charge. A wrong key is a
+    /// [`Error::Rejected`] with status 401, an unknown model one with 404.
+    pub fn check_model(&self) -> Result<(), Error> {
+        let model = &self.config.model;
+        // These forms would ask for another path, such as the list.
+        if model.is_empty() || model == "." || model == ".." {
+            return Err(Error::Rejected {
+                status: 404,
+                message: "the model ID is empty".into(),
+            });
+        }
+        let id: String = model
+            .bytes()
+            .map(|b| match b {
+                b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'-' | b'.' | b'_' => {
+                    char::from(b).to_string()
+                }
+                b => format!("%{b:02X}"),
+            })
+            .collect();
+        let base = self.config.base_url.trim_end_matches('/');
+        self.get(&format!("{base}/v1/models/{id}")).map(|_| ())
+    }
+
+    fn get(&self, url: &str) -> Result<String, Error> {
+        let resp = self
+            .sign(self.agent.get(url))?
+            .call()
+            .map_err(|e| Error::Transport(self.scrub(e.to_string())))?;
+        self.read(resp)
+    }
+
+    /// Adds the key and the API version of the provider.
+    fn sign<B>(&self, req: ureq::RequestBuilder<B>) -> Result<ureq::RequestBuilder<B>, Error> {
+        Ok(match (self.config.provider, &self.config.api_key) {
+            (Provider::Anthropic, Some(k)) => req
+                .header("x-api-key", &k.0)
+                .header("anthropic-version", "2023-06-01"),
             (Provider::Anthropic, None) => return Err(Error::NoKey),
             (Provider::OpenAiCompatible, Some(k)) => {
-                req = req.header("authorization", format!("Bearer {}", k.0))
+                req.header("authorization", format!("Bearer {}", k.0))
             }
-            (Provider::OpenAiCompatible, None) => {}
-        }
+            (Provider::OpenAiCompatible, None) => req,
+        })
+    }
 
-        let mut resp = req
+    fn send(&self, url: &str, body: Value) -> Result<Reply, Error> {
+        let resp = self
+            .sign(self.agent.post(url))?
+            .header("content-type", "application/json")
             .send(body.to_string().as_bytes())
             .map_err(|e| Error::Transport(self.scrub(e.to_string())))?;
+        let text = self.read(resp)?;
+        parse_answer(self.config.provider, self.config.price, &text)
+    }
+
+    /// The body of a 2xx answer, or the error of the status.
+    fn read(&self, mut resp: ureq::http::Response<ureq::Body>) -> Result<String, Error> {
         let status = resp.status().as_u16();
         let retry_after = resp
             .headers()
@@ -407,22 +514,17 @@ impl Client {
             }
         }
 
-        let text = match resp
-            .body_mut()
+        resp.body_mut()
             .with_config()
             .limit(MAX_ANSWER_BYTES)
             .read_to_string()
-        {
-            Ok(t) => t,
-            // The same call gives the same large answer again, so a retry does not help.
-            Err(ureq::Error::BodyExceedsLimit(_)) => {
-                return Err(Error::BadAnswer(format!(
+            .map_err(|e| match e {
+                // The same call gives the same large answer again, so a retry does not help.
+                ureq::Error::BodyExceedsLimit(_) => Error::BadAnswer(format!(
                     "the answer is larger than {MAX_ANSWER_BYTES} bytes"
-                )))
-            }
-            Err(e) => return Err(Error::Transport(self.scrub(e.to_string()))),
-        };
-        parse_answer(c.provider, c.price, &text)
+                )),
+                e => Error::Transport(self.scrub(e.to_string())),
+            })
     }
 
     /// Removes the key from a text that came from the server or the network.
