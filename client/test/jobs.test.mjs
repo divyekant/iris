@@ -6,14 +6,14 @@ import { load, render } from "./render.mjs";
 const fx = await load("/dev/fixtures.ts");
 const j = await load("/src/jobs.ts");
 const { access } = await load("/src/access.svelte.ts");
-const { parse, href, NAV, JOB_ID } = await load("/src/route.ts");
+const { parse, href, MORE, JOB_ID } = await load("/src/route.ts");
 const text = (html) => html.replace(/<!--[^>]*-->/g, "").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
 
 test("the routes of the jobs", () => {
   assert.deepEqual(parse("#/jobs"), { view: "jobs" });
   assert.deepEqual(parse("#/jobs/j-12"), { view: "job", id: "j-12" });
   assert.equal(href.job("j-12"), "#/jobs/j-12");
-  assert.ok(NAV.some(([link]) => link === "#/jobs"));
+  assert.ok(MORE.some((g) => g.views.some(([link]) => link === "#/jobs")));
   assert.deepEqual(parse("#/jobs/"), { view: "jobs" });
   for (const bad of ["#/jobs/j-12/extra", "#/jobs/j-012", "#/jobs/12", "#/jobs/j-", "#/jobs/j-1%2F2", "#/jobs//j-1"]) assert.deepEqual(parse(bad), { view: "home" }, bad);
 });

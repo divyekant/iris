@@ -145,7 +145,7 @@ test("a job notice opens the job and never says that a mail left", async () => {
   try {
     const [j, g] = cards(view);
     assert.equal(j.querySelector("a").getAttribute("href"), "#/jobs/j-7");
-    assert.match(text(j), /Job due j-7: Renew the passport\./);
+    assert.match(text(j), /j-7: Renew the passport\. Job due/);
     assert.doesNotMatch(text(j), /left your mailbox/);
     // A notice by rule whose mail is gone still says so.
     assert.equal(g.querySelector("a"), null);
