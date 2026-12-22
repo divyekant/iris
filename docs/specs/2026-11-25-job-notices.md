@@ -138,10 +138,11 @@ Mac app does not cut it. `/api/notices` gives the full goal.
 
 ### The web client
 
-The notice list shows a job row as a rule row: the name (`Job due` or
-`Job question`), then a link `j-<n>: <goal>` to the job page. The count line
-says "notices", not "notices by your rules", because a job row comes from a
-job. No new token and no new part.
+The notice list shows a job row as a rule row: a link `j-<n>: <goal>` to the
+job page, then the name (`Job due` or `Job question`) and the time in one muted
+line under it. The first words say what the notice is about, and the name says
+why it came (card R6-19). The count line says "notices", not "notices by your
+rules", because a job row comes from a job. No new token and no new part.
 
 ## Options not chosen
 
