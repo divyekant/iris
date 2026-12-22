@@ -212,6 +212,9 @@ impl Client {
     /// Sends the conversation and gives the next answer, with at most
     /// `max_tokens` output tokens. It makes one HTTP call, with no retry, and
     /// stops the wait when `cancel` gives true, as [`Client::ask_cancel`].
+    /// A cancel waits for the thread of the call: at once for an open
+    /// connection, and at most the time limits of the name resolution and the
+    /// connect before that (issue #1182). So no call runs after the return.
     /// [`Error::NoConnection`] says that no request went out.
     pub fn turn(
         &self,
@@ -227,7 +230,7 @@ impl Client {
         }
         let url = format!("{}/v1/messages", self.config.base_url.trim_end_matches('/'));
         let body = talk.body(&self.config.model, max_tokens);
-        self.cancelable(TURN_POLL, cancel, move |c| {
+        self.cancelable(TURN_POLL, cancel, true, move |c| {
             let resp = c
                 .sign(c.agent.post(&url))?
                 .header("content-type", "application/json")
@@ -399,6 +402,25 @@ mod tests {
             200_000
         );
         assert_eq!(TurnPrice::known("another-model"), None);
+    }
+
+    /// A call that a cancel cannot stop, for example in a connect, has ended
+    /// when `turn` returns.
+    #[test]
+    fn a_cancel_waits_for_the_end_of_the_call() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let c = Client::new(crate::Config::anthropic("m", crate::ApiKey::new("k")));
+        for join in [true, false] {
+            let ended = std::sync::Arc::new(AtomicBool::new(false));
+            let e = ended.clone();
+            let r = c.cancelable(Duration::from_millis(5), &|| true, join, move |_| {
+                std::thread::sleep(Duration::from_millis(500));
+                e.store(true, Ordering::SeqCst);
+                Ok(())
+            });
+            assert!(matches!(r, Err(Error::Cancelled)), "{r:?}");
+            assert_eq!(ended.load(Ordering::SeqCst), join);
+        }
     }
 
     /// A body with a broken block gives an error, for each stop. Each other

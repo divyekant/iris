@@ -926,6 +926,9 @@ version = "0.0.0"
 dependencies = [
  "iris-job",
  "iris-mcp",
+ "iris-model",
+ "iris-setting",
+ "iris-store",
  "iris-workspace",
  "libc",
  "serde_json",
