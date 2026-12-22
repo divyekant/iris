@@ -22,7 +22,7 @@ pub const DEFAULT_MAX_TOKENS: u32 = 4096;
 pub const DEFAULT_TIMEOUT_S: u32 = 120;
 
 /// A note that each command that shows a cost prints.
-const PRICE_NOTE: &str = "Iris computes the cost from the price that you gave. \
+const PRICE_NOTE: &str = "Iris computes the cost from the price of the model setting. \
 If the price is too low, the provider can charge more.";
 
 /// A decimal USD amount from 0 to `max_usd`, with at most 6 decimals, as
