@@ -267,7 +267,8 @@ Then it fails with "a run is in progress", as before.
 - While a waiter holds `understand.want`, `batch::lock` gives "a run is in
   progress". `batch::lock` holds a shared lock on `understand.want` through
   its take of the run lock, so a waiter cannot signal during a take. So the run after a sync, the nudge and summary steps of the
-  engine and `iris model set` do not take the lock before the waiter.
+  engine do not take the lock before the waiter. `iris model set` and
+  `iris model key` are waiters too (card R6-29).
 - A holder that works in a loop probes `understand.want` (a shared lock
   try) before each unit of work and stops: the batch runner before each
   message and before each row of the link and fixed checks (`stop =
@@ -314,8 +315,9 @@ approval).
   the call, like a budget that is too small. So a worst case is never
   negative and never wraps.
 - `iris model set` takes the run lock too. It writes a new row and sets
-  `budget_micro_usd` to NULL. While a run holds the lock, it fails with "a
-  run is in progress". So the row cannot change during a run, and a budget
+  `budget_micro_usd` to NULL. While a run holds the lock, it waits as a
+  waiter (`batch::lock_wait`), and after 60 seconds it fails with "a run is
+  in progress". So the row cannot change during a run, and a budget
   always belongs to the model and the price that make the calls.
 - A model with no price (a local model) needs no budget.
 - With a price, the budget is the money that the person approved for all
@@ -588,9 +590,29 @@ Which items a rebuild deletes, and when, is a decision of the rebuild card
 
 ### Commands
 
-- `iris model set anthropic <model> --price-in <usd> --price-out <usd>`
-  reads the API key from standard input with no echo. It never takes the
-  key as an argument.
+- `iris model set anthropic <model>` uses the stored key of the old row, if
+  that row is an Anthropic row with the same URL. Else, or with
+  `--new-key`, it reads the API key from standard input with no echo. It
+  never takes the key as an argument. A stored key goes to no other server,
+  and a change to a local model deletes it (card R6-29).
+- The price: `--price-in <usd> --price-out <usd>`, both or none. With none,
+  the command takes the price of a table in `iris-model`
+  (`known_price`), which holds the exact IDs of the current models, and
+  prints the price with its date and its source. An ID that is not in the
+  table needs both options.
+- The check: before it writes, the command asks Anthropic for the model
+  (`GET /v1/models/<id>`). The request holds no mail text and has no charge.
+  HTTP 401 (the key) and 404 (the model) refuse the change. Each other
+  failure saves the row and prints that the check gave no answer, so a
+  provider problem does not stop the setup. `--no-check` skips the check.
+- `iris model key` reads a new key, checks it with the model of the row,
+  and writes only the key. The model, the price, the version and the budget
+  stay: the budget is an amount of money for that model and price, and the
+  person who changes the key owns both. It writes only if the row still has
+  the version of the check. It ends the wait after a model error, because
+  the old key can be its cause.
+- `iris model list` prints the models of the server of the row and the known
+  prices. It sends no mail text.
 - `iris model set local <base-url> <model>`: no key, no price. The scheme
   of `<base-url>` must be `http`: TLS on loopback adds nothing, and the run
   connects to an IP literal, which a certificate for `localhost` does not
@@ -658,7 +680,7 @@ more calls.
 | A crash after the call, before write 3 | The model ran, no items | The message stays pending; the next run pays for it again (one message). | Fake model, stop after the call. |
 | A crash between the reservation and the settle write of a call | The call can be charged, nothing is settled | No item is saved for that call (write 3 comes later). The worst case stays taken from the budget. The run row misses the counts of the call. | Limit #113 (counts only); batch test of the reservation. |
 | The budget covers one call but not two | A second try outside the budget | The wrapper reserves each call; it refuses the second call. | Batch test. |
-| `iris model set` during a run | Calls on an old row with a new budget | `iris model set` needs the run lock and fails. | Command test. |
+| `iris model set` during a run | Calls on an old row with a new budget | `iris model set` needs the run lock: the run stops before its next message, or the command fails after 60 seconds. | Command test. |
 | `iris model set` between the estimate and the approval | A budget for a model the person did not see | The approval code is the row version; a changed row refuses the approval. | Command test. |
 | `iris model set local https://remote.example/v1 m` | Mail text leaves the machine | Refused: the host is not a loopback address. | Command test. |
 | A local server answers 307 or 308 to a remote host | The client sends the mail to the remote host | No redirect is followed: the call fails. | Model client test with a redirecting fake server. |

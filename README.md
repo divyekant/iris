@@ -423,11 +423,21 @@ understood is not read again, so a second run makes no model call.
 | Command | Does |
 |---|---|
 | `iris model set local <base-url> <model>` | Uses a model server on this machine, for example `http://localhost:11434/v1`. No key, no cost. |
-| `iris model set anthropic <model> --price-in <usd> --price-out <usd>` | Uses Anthropic. Reads the API key from standard input. The prices are USD for each million tokens. |
+| `iris model set anthropic <model>` | Uses Anthropic, for example with `claude-opus-5-6`. The first time, it reads the API key from standard input. Later, it uses the stored key. `--new-key` reads a new key. |
+| `iris model key` | Changes only the API key. The model and the budget stay. |
+| `iris model list` | The models of the provider that is set, with the prices that Iris knows. |
 | `iris model show` | The model, the prices and the budget that is left. It never shows the key. |
 | `iris understand --estimate` | The count of messages, the tokens and the cost. It makes no call. It prints an approval code. |
 | `iris understand --approve <code> --budget <usd>` | Sets the budget. It needs a terminal and asks you to type the budget again. |
 | `iris understand` | Reads the messages that are not understood yet, inside the budget. |
+
+Iris asks Anthropic if the key and the model are valid before it saves them.
+This request has no mail text and no cost. `--no-check` skips it. If Anthropic
+gives no answer, Iris saves the settings and tells you.
+
+Iris fills in the price of the current Anthropic models. For another model or
+another price, give `--price-in <usd>` and `--price-out <usd>`, in USD for each
+million tokens. A change to a local model deletes the stored API key.
 
 A hosted model makes no call before you approve a budget. Each
 `iris model set` clears the budget, so a new estimate and a new approval are
