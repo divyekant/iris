@@ -124,15 +124,15 @@
 {/if}
 
 {#if place === "band"}
-  {#if shared.error}<p class="band failed" role="alert">{shared.error}</p>{/if}
+  {#if shared.error}<p class="say error" role="alert">{shared.error}</p>{/if}
   {#if !shared.known}
     <section class="band" role="status" aria-label="Stop state not known">
       <p class="words">{shared.busyAction ? "Iris waits for the answer of the engine." : "Iris does not know if agent work is stopped now."}</p>
       <div class="actions">
         {#if shared.error && !shared.busyAction && pending()}
-          <button class="again" type="button" disabled={shared.busyAction !== ""} onclick={() => act(pending() || "stop")}>{pending() === "stop" ? "Stop again" : "Resume again"}</button>
+          <button class="btn again" type="button" disabled={shared.busyAction !== ""} onclick={() => act(pending() || "stop")}>{pending() === "stop" ? "Stop again" : "Resume again"}</button>
         {/if}
-        <button class="again" type="button" disabled={shared.busyAction !== ""} onclick={() => reread()}>Check again</button>
+        <button class="btn again" type="button" disabled={shared.busyAction !== ""} onclick={() => reread()}>Check again</button>
       </div>
     </section>
   {:else if shared.stopped}
@@ -154,13 +154,13 @@
       <div class="actions">
         {#if shared.live > 0 || shared.busy}
           <button
-            class="again"
+            class="btn again"
             type="button"
             disabled={shared.busyAction !== ""}
             onclick={() => act("stop")}>Stop again</button>
         {/if}
         <button
-          class="resume"
+          class="btn primary resume"
           type="button"
           disabled={shared.busyAction !== ""}
           onclick={() => act("resume")}>{shared.busyAction === "resume" ? "Resuming" : "Resume"}</button>
@@ -173,25 +173,29 @@
 
 <style>
   .stop-all {
-    margin-left: auto;
     flex: none;
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    width: calc(var(--space-8) + var(--space-1));
-    height: calc(var(--space-8) + var(--space-1));
+    width: 36px;
+    height: 36px;
     padding: 0;
-    background: none;
-    border: 1px solid var(--color-border);
+    border: 0;
     border-radius: var(--radius-full);
+    background: var(--tint-text);
     cursor: pointer;
-    transition: border-color var(--transition-fast), background var(--transition-fast);
+    transition: background var(--transition-fast);
   }
+  /* Quiet until you point at it: a stop must be in reach, not in the way. */
   .stop-all svg {
-    fill: var(--color-error);
+    fill: var(--color-text-muted);
+    transition: fill var(--transition-fast);
   }
-  .stop-all:hover {
-    border-color: var(--color-error);
+  .stop-all:is(:hover, :focus-visible) {
+    background: var(--tint-error);
+  }
+  .stop-all:is(:hover, :focus-visible) svg {
+    fill: var(--color-error);
   }
   .stop-all:disabled {
     cursor: default;
@@ -203,20 +207,14 @@
     align-items: center;
     justify-content: space-between;
     gap: var(--space-3) var(--space-6);
-    margin: 0 0 var(--space-8);
-    padding: var(--space-3) var(--space-4);
-    border: 1px solid var(--color-border);
-    border-left: 4px solid var(--color-error);
-    border-radius: var(--radius-md);
-    background: var(--color-background-surface);
+    margin: 0 0 var(--space-6);
+    padding: var(--space-3) var(--space-3) var(--space-3) var(--space-6);
+    border-radius: var(--radius-xl);
+    background: var(--tint-error);
   }
   .band p {
     margin: 0;
   }
-  .band.failed {
-    display: block;
-  }
-  .muted,
   .since {
     color: var(--color-text-muted);
   }
@@ -227,40 +225,19 @@
     display: flex;
     gap: var(--space-2);
   }
-  .actions button {
-    font: inherit;
-    font-weight: 600;
-    border-radius: var(--radius-md);
-    padding: var(--space-2) var(--space-4);
-    cursor: pointer;
-  }
-  .resume {
-    color: var(--color-on-primary);
-    background: var(--color-primary);
-    border: 1px solid var(--color-primary);
-  }
-  .again {
-    color: var(--color-text);
-    background: none;
-    border: 1px solid var(--color-border);
-  }
-  .actions button:disabled {
-    opacity: 0.6;
-    cursor: default;
-  }
   .note {
-    margin: 0 0 var(--space-8);
+    margin: 0 0 var(--space-6);
     color: var(--color-text-muted);
   }
   @media (max-width: 600px), (any-pointer: coarse) {
-    .stop-all,
-    .actions button {
-      min-height: var(--size-touch);
-      min-width: var(--size-touch);
+    .stop-all {
+      width: var(--size-touch);
+      height: var(--size-touch);
     }
   }
   @media (prefers-reduced-motion: reduce) {
-    .stop-all {
+    .stop-all,
+    .stop-all svg {
       transition: none;
     }
   }

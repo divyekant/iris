@@ -127,11 +127,43 @@ test("on a phone, More opens the other views and a tap goes to one", async () =>
   await tabs.getByRole("button", { name: "More" }).tap();
   const box = await more.boundingBox();
   assert.ok(box.y >= 0, `More starts at ${box.y} px`);
-  const last = more.getByRole("link", { name: "Signals" });
+  const last = more.getByRole("link", { name: "Measures" });
   await last.scrollIntoViewIfNeeded();
   await last.tap();
-  await page.waitForURL(/#\/signals$/);
+  await page.waitForURL(/#\/measures$/);
   assert.equal(await tabs.getByRole("button", { name: "More" }).evaluate((b) => b.classList.contains("current")), true);
+});
+
+// The bar and the menu of More, at each window width from the smallest of the Mac app, and in a short window.
+test("the top bar, Stop and the menu of More stay inside the window at each size", async () => {
+  const { base, browser } = await serve();
+  const height = 400;
+  await Promise.all([[false, ""], [true, ""], [false, "mac"]].map(async ([touch, shell]) => {
+    const page = await browser.newPage({ viewport: { width: 1200, height }, hasTouch: touch, reducedMotion: "reduce" });
+    await page.goto(base + "#/review");
+    const stop = page.getByRole("button", { name: "Stop all agent work" });
+    await stop.waitFor();
+    if (shell) await page.evaluate((s) => (document.documentElement.dataset.shell = s), shell);
+    for (const width of [420, 600, 601, 640, 700, 721, 768, 959, 960, 1200]) {
+      const at = `at ${width} px${touch ? ", touch" : ""}${shell ? `, ${shell}` : ""}`;
+      await page.setViewportSize({ width, height });
+      const inside = (box, what) => assert.ok(box && box.x >= 0 && box.y >= 0 && box.x + box.width <= width && box.y + box.height <= height, `${what} leaves the window ${at}: ${JSON.stringify(box)}`);
+      inside(await stop.boundingBox(), "Stop");
+      const open = page.getByRole("button", { name: "More" });
+      await open.scrollIntoViewIfNeeded();
+      inside(await open.boundingBox(), "More");
+      await open.click();
+      const more = page.locator("#more");
+      inside(await more.boundingBox(), "the menu");
+      for (const link of [more.getByRole("link").first(), more.getByRole("link").last()]) {
+        await link.scrollIntoViewIfNeeded();
+        inside(await link.boundingBox(), "a view of the menu");
+      }
+      await page.keyboard.press("Escape");
+      await more.waitFor({ state: "hidden", timeout: 2000 });
+    }
+    await page.close();
+  }));
 });
 
 test("on a phone, the notices fold to one line with a count, and a tap opens them", async () => {
@@ -159,13 +191,17 @@ test("on a phone, the notices fold to one line with a count, and a tap opens the
       await line.waitFor({ state: "visible", timeout: 2000 });
       assert.equal(await shown(), 0, `notice cards stay open after a view change at ${width} px`);
     } else {
-      // Show more holds for one view only.
+      // On a wide screen the brief shows three notices. Show more holds for one view only.
+      assert.equal(await line.isVisible(), false, `the line shows on the brief at ${width} px`);
       await notices.getByRole("button", { name: "Show 1 more" }).click();
       await page.waitForFunction(() => document.querySelectorAll("article.notice").length === 4);
+      assert.equal(await shown(), 4);
+      // Each other view starts at its top: the notices fold to the line there too.
       await page.evaluate(() => (location.hash = "#/review"));
-      await page.waitForFunction(() => document.querySelectorAll("article.notice").length === 3);
-      assert.equal(await line.isVisible(), false, `the line shows at ${width} px`);
-      assert.equal(await shown(), 3);
+      await line.waitFor({ state: "visible", timeout: 2000 });
+      assert.equal(await shown(), 0, `notice cards show on the review at ${width} px`);
+      await line.click();
+      await page.waitForFunction(() => [...document.querySelectorAll("article.notice")].filter((e) => e.checkVisibility()).length === 4);
     }
     await page.close();
   }
