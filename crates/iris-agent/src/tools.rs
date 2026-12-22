@@ -15,6 +15,9 @@ use serde_json::{json, Value};
 pub const RESULT_MAX: usize = 32 * 1024;
 /// The room for the line that ends a part of a file.
 const TAIL_MAX: usize = 128;
+/// The smallest part of a file: that line, and one character of any size. So
+/// each part goes on in the file.
+pub const PART_MIN: usize = TAIL_MAX + 4;
 
 /// The verbs that change the mailbox or the state. `iris-mcp` has their
 /// schemas and their requests, so a verb has one form for each agent.
@@ -237,11 +240,14 @@ impl Files {
     }
 
     /// One part of a file of the list, with its place in the file, in at most
-    /// `max` bytes (128 or more). `JOB.md` ends before its rules: they are for
+    /// `max` bytes ([`PART_MIN`] or more). `JOB.md` ends before its rules: they are for
     /// an agent with a command line.
     pub fn read(&self, name: &str, offset: u64, max: usize) -> Result<String, String> {
         if !self.list.iter().any(|(n, _)| n == name) {
             return Err(format!("{name} is not in the list of files"));
+        }
+        if max < PART_MIN {
+            return Err(format!("a part has at least {PART_MIN} bytes"));
         }
         let error = |e: io::Error| format!("cannot read {name}: {e}");
         let mut f = open_inside(&self.dir, name).map_err(error)?;
@@ -265,7 +271,7 @@ impl Files {
         let start = offset.min(size);
         f.seek(SeekFrom::Start(start)).map_err(error)?;
         let mut bytes = Vec::new();
-        let max = max.saturating_sub(TAIL_MAX);
+        let max = max - TAIL_MAX;
         f.take((size - start).min(max as u64))
             .read_to_end(&mut bytes)
             .map_err(error)?;
@@ -610,6 +616,72 @@ mod tests {
         fs::remove_file(ws.join("JOB.md")).unwrap();
         std::os::unix::fs::symlink(d.0.join("outside"), ws.join("JOB.md")).unwrap();
         assert!(f.read("JOB.md", 0, RESULT_MAX).is_err());
+    }
+
+    /// Any bytes, in parts of any allowed size: each part goes on in the file
+    /// and is not too long, and all parts together are the text of the file.
+    #[test]
+    fn property_the_parts_of_any_file_give_its_text() {
+        let d = workspace("bytes");
+        let ws = d.0.join("ws");
+        let mut state = 0x9E37_79B9_7F4A_7C15_u64;
+        let mut below = |n: usize| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            (state % n as u64) as usize
+        };
+        // Whole characters, and the bytes that start, go on or break one.
+        let pieces: [&[u8]; 12] = [
+            b"a",
+            b"\n[",
+            "\u{e9}".as_bytes(),
+            "\u{20ac}".as_bytes(),
+            "\u{1f600}".as_bytes(),
+            b"\xff",
+            b"\x80",
+            b"\xc3",
+            b"\xe2\x82",
+            b"\xf0\x9f\x98",
+            b"\xed\xa0\x80",
+            b"\0",
+        ];
+        for _ in 0..1_500 {
+            let mut bytes = Vec::new();
+            for _ in 0..below(120) {
+                match below(4) {
+                    0 => bytes.push(below(256) as u8),
+                    _ => bytes.extend_from_slice(pieces[below(pieces.len())]),
+                }
+            }
+            fs::write(ws.join("threads/t-9.md"), &bytes).unwrap();
+            let f = Files::of(&ws).unwrap();
+            let max = PART_MIN + below(24);
+            let (mut all, mut at) = (String::new(), 0);
+            loop {
+                let part = f.read("threads/t-9.md", at, max).unwrap();
+                assert!(part.len() <= max, "{bytes:?} {max}");
+                if let Some((text, tail)) = part.rsplit_once("\n[Byte ") {
+                    let next = tail.rsplit_once("offset ").unwrap().1;
+                    let next = next.trim_end_matches(".]").parse().unwrap();
+                    assert!(next > at, "{bytes:?} {max} {at}");
+                    (all, at) = (all + text, next);
+                } else {
+                    // Only a file in one part has no line at its end.
+                    let end = if at == 0 {
+                        ""
+                    } else {
+                        "\n[The end of the file.]"
+                    };
+                    all.push_str(part.strip_suffix(end).unwrap());
+                    break;
+                }
+            }
+            assert_eq!(all, String::from_utf8_lossy(&bytes), "{bytes:?} {max}");
+        }
+        let f = Files::of(&ws).unwrap();
+        assert!(f.read("JOB.md", 0, PART_MIN).is_ok());
+        assert!(f.read("JOB.md", 0, PART_MIN - 1).is_err());
     }
 
     #[test]
