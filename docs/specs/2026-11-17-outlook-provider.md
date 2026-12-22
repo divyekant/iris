@@ -222,7 +222,10 @@ rules:
   category that the master list does not have. `labels_with` adds each such
   category while a message of the mirror, or a change of the page, has it
   (#656). The sync, the verify and the apply use `labels_with`. When the last
-  message loses the category, the next sync deletes the label.
+  message loses the category, the sync that applies the change keeps the
+  label row with no message, and the sync after it deletes the row. The
+  label list comes before the changes of a page, and a second list in each
+  sync costs two more calls to Graph.
 - `minimal` and `raw` read the message by ID for its labels, its thread
   and its time. `raw` then streams `$value`. The time is
   `receivedDateTime`, else `createdDateTime` (a draft can have no
