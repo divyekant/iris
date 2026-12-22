@@ -300,7 +300,7 @@ fails at its first call.
 | A link takes the path of an inner read path folder after the checks of step 2 | No session starts (`ELOOP`); no overlay goes outside the outer folder | overlay step test with a link at the inner path |
 | Any count of open descriptors in the engine | The overlay steps take free numbers only; the session starts | Linux sandbox test that takes each number below 20 to 44 |
 | A kernel that refuses an overlay or the mount API in a user namespace | No session starts with a read path folder; a session with none is not changed | not testable in CI (the CI kernel permits it) |
-| An AppArmor rule that limits user namespaces to programs with a profile (Ubuntu 24.04), and no profile for `iris` | The `unshare` gives a namespace with no capabilities, the mount fails, and no session starts with a read path folder; the error names the overlay | not tested: CI turns the rule off (`ci.yml`) to run the overlay tests; known limit #518 |
+| An AppArmor rule that limits user namespaces to programs with a profile (Ubuntu 24.04), and no profile for `iris` | The `unshare` gives a namespace with no capabilities, the mount fails, and no session starts with a read path folder; the error names the overlay | checked on Ubuntu 24.04 and 26.04 (session sandbox spec, assumptions; issue #518). CI keeps the rule on and loads a profile for the test programs (`ci.yml`) |
 | A connection to a local port other than `allow_local` | Refused: no listener in the namespace (Linux), the profile denies it (macOS) | Linux sandbox test |
 | `allow_local` with no server on the port | The relay closes the connection | Linux sandbox test |
 | `allow_local` 0 or above 65535, or not an integer | The parse refuses the file, with the line | config test |

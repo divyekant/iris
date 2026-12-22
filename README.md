@@ -347,7 +347,8 @@ read_paths = ["/home/me/.nvm/versions/node/v22.11.0", "/home/me/tools"]
 - On Linux, a folder in a read path needs a kernel that permits an
   overlay in a user namespace (Linux 5.11 or later). If the system limits
   user namespaces to programs with an AppArmor profile (Ubuntu 24.04 and
-  later), give the `iris` program a profile with `userns`, as for `bwrap`.
+  later), give the `iris` program a profile with `userns`, as for `bwrap`
+  (`docs/DEPLOYMENT.md`, "AppArmor on Ubuntu 24.04 and later").
   Else a session with a read path folder does not start. A socket that a
   program makes in the folder during a session is not reachable from the
   session.

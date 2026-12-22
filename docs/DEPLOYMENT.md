@@ -102,6 +102,55 @@ an agent:
 If `bwrap` is not installed, or the system does not permit a user
 namespace, `iris job run` stops with the reason, and no agent runs.
 
+#### AppArmor on Ubuntu 24.04 and later
+
+Ubuntu 24.04 and later let a program use a user namespace only if the
+program has an AppArmor profile with `userns`. AppArmor is the access
+control of the kernel for each program. Do these steps one time:
+
+1. On Ubuntu 24.04, load the profile that Ubuntu has for `bwrap`. Ubuntu
+   26.04 loads this profile by default, so go to step 2.
+
+   ```bash
+   sudo apt install apparmor-profiles
+   sudo cp /usr/share/apparmor/extra-profiles/bwrap-userns-restrict /etc/apparmor.d/
+   sudo apparmor_parser -r /etc/apparmor.d/bwrap-userns-restrict
+   ```
+
+2. If an agent in `agents.toml` has `read_paths`, load a profile for `iris`.
+   An agent with no `read_paths` does not need this step.
+
+   CAUTION: This profile lets `iris` make a user namespace. It does not
+   limit `iris` in another way.
+
+   ```bash
+   sudo tee /etc/apparmor.d/iris >/dev/null <<'EOF'
+   abi <abi/4.0>,
+   include <tunables/global>
+   profile iris @{HOME}/.local/bin/iris flags=(unconfined) {
+     userns,
+   }
+   EOF
+   sudo apparmor_parser -r /etc/apparmor.d/iris
+   ```
+
+   If `iris` is in another folder, write its path in place of
+   `@{HOME}/.local/bin/iris`.
+
+3. Start the engine again, so that it runs with the new profile:
+
+   ```bash
+   systemctl --user restart iris
+   ```
+
+The profiles load again when the computer starts. Do not set
+`kernel.apparmor_restrict_unprivileged_userns` to 0. That setting removes the
+limit for all programs.
+
+With no profile for `bwrap`, no agent runs. With a profile for `bwrap` only,
+a session with no `read_paths` runs, and a session with a folder in
+`read_paths` stops with an error that names the overlay.
+
 ### Agent sessions on macOS
 
 On macOS, an agent session runs in a Seatbelt sandbox (`sandbox-exec`) in
