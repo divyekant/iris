@@ -152,7 +152,7 @@
     {:else if route.view === "bundle"}
       {@const rule = route.rule}
       {#await Promise.all([get<Page>(`brief/bundle-${rule}?limit=50`), get<Policy>("policy").catch(() => null)]) then [page, policy]}
-        <List title={policy?.rules.find((r) => r.id === rule)?.name ?? `Rule ${rule}`} {page} more={`brief/bundle-${rule}?limit=50`} cursor="after" act />
+        <List title={policy?.rules.find((r) => r.id === rule)?.name ?? `Rule ${rule}`} theirs {page} more={`brief/bundle-${rule}?limit=50`} cursor="after" act />
       {:catch error}{@render failed(error)}{/await}
     {:else if route.view === "handled"}
       {#await Promise.all([get<HandledPage>("handled?limit=50"), get<Page & { count: number }>("brief/hidden?limit=50")]) then [changes, hidden]}
@@ -235,36 +235,12 @@
 </footer>
 
 <style>
-  :global(body) {
-    margin: 0;
-    background: var(--color-background);
-    color: var(--color-text);
-    font-family: var(--font-family);
-    font-size: var(--font-size-0);
-    line-height: 1.5;
-    -webkit-font-smoothing: antialiased;
-  }
-  :global(a) {
-    color: var(--color-text);
-    text-underline-offset: 3px;
-  }
-  :global(:focus-visible) {
-    outline: 2px solid var(--color-primary);
-    outline-offset: 2px;
-  }
-  :global(code) {
-    font-family: var(--font-family-mono);
-    font-size: var(--font-size--1);
-    background: var(--color-background-surface);
-    padding: 0 var(--space-1);
-    border-radius: var(--radius-sm);
-  }
   .problem {
     margin: 0 0 var(--space-8);
     border-left: 4px solid var(--color-warning);
     padding-left: var(--space-3);
   }
-  :global([role="alert"]) {
+  :global([role="alert"]:not(.say)) {
     border-left: 4px solid var(--color-error);
     padding-left: var(--space-3);
   }

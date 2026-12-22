@@ -15,6 +15,24 @@ edit an old entry. If a decision changes, add a new entry that names the old one
 - Links: <card, spec, PR, before/after page>
 ```
 
+## D13 (2026-12-22): One new look for the web client
+
+- Decided by: dk (standing approval of each recommended option, 2026-11-25)
+- Why: The client had 26 views and each one had its own buttons, boxes and
+  headings, so nothing told you where to look first. Now Iris has a voice: a
+  serif typeface for the words that Iris says, and the main font for the mail
+  and the controls. Shared classes give each part one look. Soft tints take the
+  place of colored lines at the left edge.
+- Effect: The type scale goes from 1.25 to 1.2, because the detail lines were
+  too small (12.8px, now 13.3px) and the titles too large. The voice font adds
+  31 KB to the program. The palette (D4) does not change.
+- Options not chosen: One sans-serif font for all (nothing separates the words
+  of Iris from the words of the mail). A font from a font server (the page must
+  load nothing from another server). A larger family with more weights (each
+  weight adds about 20 KB).
+- Links: cards R6-18 to R6-28, before/after page
+  https://claude.ai/artifact/Tv5wgWesbCwhSmBVRQBS7c
+
 ## D12 (2026-11-24): The answers to 38 open product questions
 
 - Decided by: dk (accepted each recommended option)

@@ -6,19 +6,37 @@
  * The dark palette is the default (active brand). The light palette applies
  * when the system asks for light.
  */
+
+/* The font of the voice of Iris: Hedvig Letters Serif (SIL Open Font License, src/fonts/OFL.txt).
+   The program embeds the files, so no request leaves the machine. */
+@font-face {
+  font-family: 'Hedvig Letters Serif';
+  font-display: swap;
+  src: url('./fonts/hedvig-letters-serif-latin-400-normal.woff2') format('woff2');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: 'Hedvig Letters Serif';
+  font-display: swap;
+  src: url('./fonts/hedvig-letters-serif-latin-ext-400-normal.woff2') format('woff2');
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+20A0-20AB, U+20AD-20C4, U+2113;
+}
+
 :root {
   /* Fonts */
   --font-family: Inter, system-ui, sans-serif;
   --font-family-mono: 'SF Mono', 'Cascadia Mono', 'Menlo', monospace;
+  /* The voice of Iris: the words that Iris says (the opening, titles, section names). Mail text and controls never use it. */
+  --font-family-voice: 'Hedvig Letters Serif', ui-serif, Georgia, serif;
 
-  /* Type scale: ratio 1.25 from a 16px base */
-  --font-size--2: 0.64rem;
-  --font-size--1: 0.8rem;
+  /* Type scale: ratio 1.2 from a 16px base */
+  --font-size--2: 0.6944rem;
+  --font-size--1: 0.8333rem;
   --font-size-0: 1rem;
-  --font-size-1: 1.25rem;
-  --font-size-2: 1.5625rem;
-  --font-size-3: 1.9531rem;
-  --font-size-4: 2.4414rem;
+  --font-size-1: 1.2rem;
+  --font-size-2: 1.44rem;
+  --font-size-3: 1.728rem;
+  --font-size-4: 2.0736rem;
 
   /* Spacing: multiples of the 4px base unit. --space-N = N x 4px */
   --space-0: 0;
@@ -41,11 +59,20 @@
   --radius-sm: 4px;
   --radius-md: 8px;
   --radius-lg: 12px;
+  --radius-xl: 16px;
   --radius-full: 9999px;
 
   /* Transitions */
   --transition-fast: 120ms ease;
   --transition-normal: 200ms ease;
+
+  /* Tints: a color of the palette over the surface below it. They add no color to the palette. */
+  --tint-primary: color-mix(in srgb, var(--color-primary) 12%, transparent);
+  --tint-primary-strong: color-mix(in srgb, var(--color-primary) 18%, transparent);
+  --tint-text: color-mix(in srgb, var(--color-text) 6%, transparent);
+  --tint-text-strong: color-mix(in srgb, var(--color-text) 11%, transparent);
+  --tint-warning: color-mix(in srgb, var(--color-warning) 12%, transparent);
+  --tint-error: color-mix(in srgb, var(--color-error) 12%, transparent);
 }
 
 /* palette: dark */

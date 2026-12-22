@@ -23,31 +23,17 @@
 </script>
 
 {#if current?.error}
-  <p class="notice bad">Iris cannot use its rules: line {current.error.line} of the policy has an error. <a href="#/rules">Open the rules</a></p>
+  <p class="say error">Iris cannot use its rules: line {current.error.line} of the policy has an error. <a href="#/rules">Open the rules</a></p>
 {:else if file?.state === "invalid"}
-  <p class="notice bad">
+  <p class="say error">
     Your policy file has an error{file.error.line ? ` on line ${file.error.line}` : ""}. Iris uses the rules from before. <a href="#/rules">Open the rules</a>
   </p>
 {:else if file?.state === "missing" && current?.version !== null}
-  <p class="notice">Your policy file is missing. Iris uses the rules from before. <a href="#/rules">Open the rules</a></p>
+  <p class="say warning">Your policy file is missing. Iris uses the rules from before. <a href="#/rules">Open the rules</a></p>
 {:else if file?.state === "changed"}
-  <p class="notice">Your policy file changed. Iris uses it after you confirm the change. <a href="#/rules">Review the change</a></p>
+  <p class="say warning">Your policy file changed. Iris uses it after you confirm the change. <a href="#/rules">Review the change</a></p>
 {:else if current?.proposals?.length}
-  <p class="notice idea">
+  <p class="say">
     Iris suggests {current.proposals.length === 1 ? "a rule" : `${current.proposals.length} rules`} from {from}. <a href="#/rules">See the suggestions</a>
   </p>
 {/if}
-
-<style>
-  .notice {
-    margin: 0 0 var(--space-8);
-    border-left: 4px solid var(--color-warning);
-    padding-left: var(--space-3);
-  }
-  .notice.bad {
-    border-left-color: var(--color-error);
-  }
-  .notice.idea {
-    border-left-color: var(--color-primary);
-  }
-</style>
