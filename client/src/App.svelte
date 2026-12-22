@@ -235,30 +235,6 @@
 </footer>
 
 <style>
-  :global(body) {
-    margin: 0;
-    background: var(--color-background);
-    color: var(--color-text);
-    font-family: var(--font-family);
-    font-size: var(--font-size-0);
-    line-height: 1.5;
-    -webkit-font-smoothing: antialiased;
-  }
-  :global(a) {
-    color: var(--color-text);
-    text-underline-offset: 3px;
-  }
-  :global(:focus-visible) {
-    outline: 2px solid var(--color-primary);
-    outline-offset: 2px;
-  }
-  :global(code) {
-    font-family: var(--font-family-mono);
-    font-size: var(--font-size--1);
-    background: var(--color-background-surface);
-    padding: 0 var(--space-1);
-    border-radius: var(--radius-sm);
-  }
   .problem {
     margin: 0 0 var(--space-8);
     border-left: 4px solid var(--color-warning);

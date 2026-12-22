@@ -36,7 +36,7 @@ serves a fallback page that tells you to build the client.
 ## Design tokens
 
 `src/tokens.css` holds the design tokens from `.kalos.yaml`: the dark and light
-palettes, the type scale (1.25 from 16px), the 4px spacing, the radii and the
+palettes, the type scale (1.2 from 16px), the 4px spacing, the radii and the
 transitions. The dark palette is the default. The light palette applies when
 the system asks for light.
 

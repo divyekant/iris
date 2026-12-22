@@ -157,7 +157,9 @@
   article {
     max-width: 680px;
   }
+  /* The subject is the word of the sender, so it is not in the voice of Iris. */
   h1 {
+    font-family: var(--font-family);
     font-size: var(--font-size-2);
     font-weight: 500;
     line-height: 1.3;
