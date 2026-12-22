@@ -423,6 +423,17 @@ def sample(iris, key, model, limit, agent, more_paths, keep, url, claude):
             shutil.rmtree(data, ignore_errors=True)
 
 
+def stand_in_root(iris):
+    """A folder for the stand-ins that the sandbox accepts as a read path: beside
+    `iris`, or in `~/.cache` if `iris` is in a folder of temporary files."""
+    root = os.path.dirname(os.path.realpath(iris))
+    state = ("/tmp/", "/var/tmp/", "/run/", "/dev/", "/private/tmp/", "/private/var/", "/Volumes/")
+    if (root + "/").startswith(state):
+        root = os.path.expanduser("~/.cache")
+        os.makedirs(root, exist_ok=True)
+    return root
+
+
 def self_check(iris):
     """Checks with no key and no other computer, for local CI."""
 
@@ -487,6 +498,7 @@ def self_check(iris):
 
     native = os.path.realpath(sys.executable)
     assert claude_command(native, None) == ([native], [native])
+    assert stand_in_root("/tmp/x/iris") == os.path.expanduser("~/.cache")
     if iris:
         server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), FakeAnthropic)
         threading.Thread(target=server.serve_forever, daemon=True).start()
@@ -500,8 +512,7 @@ grep -q "Dana asks for a date" JOB.md || exit 5
 echo '{"type":"result","total_cost_usd":0.25,"num_turns":2}'
 """
         agents = ["iris", CLAUDE]
-        # Not in /tmp: the sandbox refuses it as a read path.
-        with tempfile.TemporaryDirectory(dir=os.path.dirname(iris), prefix="probe-") as home:
+        with tempfile.TemporaryDirectory(dir=stand_in_root(iris), prefix="iris-probe-") as home:
             home = os.path.realpath(home)
             node, claude = os.path.join(home, "bin", "node"), os.path.join(home, "claude", "cli.js")
             for path, words in (node, '#!/bin/sh\nexec /bin/sh "$@"\n'), (claude, text):
