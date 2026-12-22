@@ -606,6 +606,8 @@ Which items a rebuild deletes, and when, is a decision of the rebuild card
   HTTP 401 (the key) and 404 (the model) refuse the change. Each other
   failure saves the row and prints that the check gave no answer, so a
   provider problem does not stop the setup. `--no-check` skips the check.
+  The write takes a stored key only if the row still has the same sealed
+  key as at the check. If another command changed the key, nothing changes.
 - `iris model key` reads a new key, checks it with the model of the row,
   and writes only the key. The model, the price, the version and the budget
   stay: the budget is an amount of money for that model and price, and the

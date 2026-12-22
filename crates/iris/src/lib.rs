@@ -1866,8 +1866,13 @@ fn command(cli: &Cli, open: &dyn Fn() -> Result<Store, String>) -> Result<(), St
         Command::Model { command } => {
             let text = match command {
                 ModelCommand::Show => cost::show_model(&open()?)?,
-                ModelCommand::Set { provider } => model_set(&open()?, provider)?,
-                ModelCommand::Key { no_check } => model_key(&open()?, *no_check)?,
+                ModelCommand::Set { provider } => model_set(
+                    &open()?,
+                    provider,
+                    iris_model::ANTHROPIC_URL,
+                    &cost::read_key,
+                )?,
+                ModelCommand::Key { no_check } => model_key(&open()?, *no_check, &cost::read_key)?,
                 ModelCommand::List => cost::list_models(&open()?)?,
             };
             println!("{text}");
@@ -2041,10 +2046,16 @@ fn zone_text(store: &Store) -> iris_store::Result<String> {
 }
 
 /// `iris model set`: checks the input first, then reads the key, then asks
-/// the provider about the key and the model, then writes the row.
-fn model_set(store: &Store, provider: &SetModel) -> Result<String, String> {
+/// the provider about the key and the model, then writes the row. `anthropic`
+/// is the URL of the Anthropic API.
+fn model_set(
+    store: &Store,
+    provider: &SetModel,
+    anthropic: &str,
+    read_key: &dyn Fn() -> Result<String, String>,
+) -> Result<String, String> {
     let mut notes = String::new();
-    let (m, hosted_check) = match provider {
+    let (m, check) = match provider {
         SetModel::Anthropic {
             model,
             price_in,
@@ -2080,27 +2091,26 @@ fn model_set(store: &Store, provider: &SetModel) -> Result<String, String> {
             };
             let stored = match new_key {
                 true => None,
-                false => cost::stored_key(store, iris_model::ANTHROPIC_URL)?,
+                false => cost::stored_key(store, anthropic)?,
             };
-            let api_key = match &stored {
-                Some(_) => {
+            let key = match stored {
+                Some(k) => {
                     notes += "\nIris uses the stored API key. To change it, run `iris model key`.";
-                    None
+                    cost::Key::Stored(k)
                 }
-                None => Some(cost::read_key()?),
+                None => cost::Key::New(read_key()?),
             };
-            let key = stored.or_else(|| api_key.clone());
             (
                 cost::NewModel {
                     local: false,
-                    base_url: iris_model::ANTHROPIC_URL.into(),
+                    base_url: anthropic.into(),
                     model: model.clone(),
                     price: Some(price),
-                    api_key,
+                    api_key: Some(key),
                     max_tokens: *max_tokens,
                     timeout_s: *timeout,
                 },
-                key.filter(|_| !no_check),
+                !no_check,
             )
         }
         SetModel::Local {
@@ -2120,19 +2130,17 @@ fn model_set(store: &Store, provider: &SetModel) -> Result<String, String> {
                     max_tokens: *max_tokens,
                     timeout_s: *timeout,
                 },
-                None,
+                false,
             )
         }
     };
     if m.max_tokens == 0 || m.timeout_s == 0 {
         return Err("--max-tokens and --timeout must be larger than 0".into());
     }
-    if let Some(key) = hosted_check {
-        if let Some(why) = cost::check_hosted(&m.base_url, &m.model, &key)? {
-            notes += &not_checked(&why);
-        }
+    let (version, unchecked) = cost::save(store, &m, check, iris_understand::batch::WAIT)?;
+    if let Some(why) = unchecked {
+        notes += &not_checked(&why);
     }
-    let version = cost::set_model(store, &m, iris_understand::batch::WAIT)?;
     let next = match m.local {
         true => "A local model needs no budget.",
         false => "The budget is cleared: run `iris understand --estimate`.",
@@ -2144,9 +2152,13 @@ fn model_set(store: &Store, provider: &SetModel) -> Result<String, String> {
 }
 
 /// `iris model key`: a new key for the model that is set.
-fn model_key(store: &Store, no_check: bool) -> Result<String, String> {
+fn model_key(
+    store: &Store,
+    no_check: bool,
+    read_key: &dyn Fn() -> Result<String, String>,
+) -> Result<String, String> {
     let row = cost::hosted_row(store)?;
-    let key = cost::read_key()?;
+    let key = read_key()?;
     let mut out = "API key changed. The model and the budget stay.".to_string();
     if !no_check {
         if let Some(why) = cost::check_hosted(&row.base_url, &row.model, &key)? {
@@ -2700,6 +2712,88 @@ mod tests {
             2,
             "{t}"
         );
+    }
+
+    /// `iris model set anthropic` and `iris model key` with their default
+    /// options ask the provider first. A refusal of the key (401) or of the
+    /// model (404) leaves the whole row as it was.
+    #[test]
+    fn a_refused_key_or_model_changes_nothing() {
+        use std::io::{Read, Write};
+        let dir = std::env::temp_dir().join(format!("iris-model-refused-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let store = Store::open(&dir).unwrap();
+        // Answers with the status in `status`, and counts the requests.
+        let status = Arc::new(std::sync::atomic::AtomicU16::new(200));
+        let asked = Arc::new(std::sync::atomic::AtomicU16::new(0));
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", l.local_addr().unwrap());
+        let (st, n) = (status.clone(), asked.clone());
+        std::thread::spawn(move || {
+            for s in l.incoming() {
+                let (mut s, mut head, mut b) = (s.unwrap(), Vec::new(), [0; 1024]);
+                while !head.windows(4).any(|w| w == b"\r\n\r\n") {
+                    match s.read(&mut b) {
+                        Ok(k) if k > 0 => head.extend_from_slice(&b[..k]),
+                        _ => break,
+                    }
+                }
+                n.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                let code = st.load(std::sync::atomic::Ordering::SeqCst);
+                let _ = write!(
+                    s,
+                    "HTTP/1.1 {code} X\r\ncontent-length: 2\r\nconnection: close\r\n\r\n{{}}"
+                );
+            }
+        });
+        let run = |args: &[&str], key: &str| {
+            let cli = Cli::try_parse_from([&["iris", "model"], args].concat()).unwrap();
+            let read = || Ok(key.to_string());
+            match cli.command {
+                Command::Model { command } => match command {
+                    ModelCommand::Set { provider } => model_set(&store, &provider, &url, &read),
+                    ModelCommand::Key { no_check } => model_key(&store, no_check, &read),
+                    _ => unreachable!(),
+                },
+                _ => unreachable!(),
+            }
+        };
+        let row = || {
+            store
+                .read(|c| {
+                    Ok(c.query_row(
+                        "SELECT version, model, api_key, budget_micro_usd FROM model_setting",
+                        [],
+                        |r| {
+                            Ok((
+                                r.get::<_, i64>(0)?,
+                                r.get::<_, String>(1)?,
+                                r.get::<_, Vec<u8>>(2)?,
+                                r.get::<_, Option<i64>>(3)?,
+                            ))
+                        },
+                    )?)
+                })
+                .unwrap()
+        };
+        let opus = ["set", "anthropic", "claude-opus-5-6"];
+        run(&opus, "key-1").unwrap();
+        store
+            .write(|tx| Ok(tx.execute("UPDATE model_setting SET budget_micro_usd = 7", [])?))
+            .unwrap();
+        let before = row();
+        let sonnet = ["set", "anthropic", "claude-sonnet-5-6"];
+        let new_key = [&sonnet[..], &["--new-key"]].concat();
+        for (code, why) in [(401, "refused the API key"), (404, "no model")] {
+            status.store(code, std::sync::atomic::Ordering::SeqCst);
+            for args in [&sonnet[..], &new_key[..], &["key"][..]] {
+                let err = run(args, "key-2").unwrap_err();
+                assert!(err.contains(why), "{args:?}: {err}");
+                assert!(row() == before, "{args:?}");
+            }
+        }
+        assert_eq!(asked.load(std::sync::atomic::Ordering::SeqCst), 7);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

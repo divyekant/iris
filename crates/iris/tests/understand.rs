@@ -11,6 +11,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use common::*;
+use iris::cost::Key;
 use iris::engine::Worker;
 use iris_fakegmail::FakeGmail;
 use iris_store::Store;
@@ -332,7 +333,7 @@ fn a_code_approves_one_time_for_its_model_version_only() {
         base_url: url.into(),
         model: "m".into(),
         price: Some((1_000_000, 1_000_000)),
-        api_key: Some(KEY.into()),
+        api_key: Some(Key::New(KEY.into())),
         max_tokens: 100,
         timeout_s: 10,
     };
@@ -441,31 +442,53 @@ fn hosted(url: &str, model: &str, key: Option<&str>) -> iris::cost::NewModel {
         base_url: url.into(),
         model: model.into(),
         price: Some((1_000_000, 1_000_000)),
-        api_key: key.map(String::from),
+        api_key: key.map(|k| Key::New(k.into())),
         max_tokens: 100,
         timeout_s: 10,
     }
 }
 
+/// The text of the stored key for `url`.
+fn stored(store: &Store, url: &str) -> Option<String> {
+    iris::cost::stored_key(store, url).unwrap().map(|k| k.text)
+}
+
+/// Invariant: the key of a new row is the key that the caller checked, or
+/// nothing is written.
 #[test]
 fn a_new_model_keeps_the_key_of_the_same_server_only() {
     let store = empty_store("keep-key");
     let set = |m| iris::cost::set_model(&store, &m, Duration::ZERO);
-    let key = |url| iris::cost::stored_key(&store, url).unwrap();
+    let keep = |url: &str, model: &str| {
+        let mut m = hosted(url, model, None);
+        m.api_key = iris::cost::stored_key(&store, ANTHROPIC)
+            .unwrap()
+            .map(Key::Stored);
+        m
+    };
     let err = set(hosted(ANTHROPIC, "a", None)).unwrap_err();
-    assert!(err.contains("no API key"), "{err}");
+    assert!(err.contains("needs an API key"), "{err}");
     assert_eq!(col(&store, "SELECT count(*) FROM model_setting"), Some(0));
 
     assert_eq!(set(hosted(ANTHROPIC, "a", Some(KEY))), Ok(1));
-    assert_eq!(set(hosted(ANTHROPIC, "b", None)), Ok(2));
-    assert_eq!(key(ANTHROPIC).as_deref(), Some(KEY));
+    assert_eq!(set(keep(ANTHROPIC, "b")), Ok(2));
+    assert_eq!(stored(&store, ANTHROPIC).as_deref(), Some(KEY));
 
     // Another URL never gets the key.
-    assert_eq!(key("https://other.example"), None);
-    assert!(set(hosted("https://other.example", "a", None)).is_err());
-    assert_eq!(key(ANTHROPIC).as_deref(), Some(KEY), "nothing changed");
+    assert_eq!(stored(&store, "https://other.example"), None);
+    assert!(set(keep("https://other.example", "a")).is_err());
+    assert_eq!(stored(&store, ANTHROPIC).as_deref(), Some(KEY));
+
+    // The key changes between the check and the save: nothing is written.
+    let checked = keep(ANTHROPIC, "c");
+    iris::cost::set_key(&store, "key-2", 2, Duration::ZERO, 1_000).unwrap();
+    let err = set(checked).unwrap_err();
+    assert!(err.contains("changed during this command"), "{err}");
+    assert_eq!(stored(&store, ANTHROPIC).as_deref(), Some("key-2"));
+    assert_eq!(col(&store, "SELECT version FROM model_setting"), Some(2));
 
     // A local model gets no key, and the key is gone.
+    let checked = keep(ANTHROPIC, "c");
     let mut local = hosted("http://127.0.0.1:9/v1", "m", None);
     (local.local, local.price) = (true, None);
     assert_eq!(set(local), Ok(3));
@@ -476,7 +499,7 @@ fn a_new_model_keeps_the_key_of_the_same_server_only() {
         ),
         Some(1)
     );
-    assert!(set(hosted(ANTHROPIC, "a", None)).is_err());
+    assert!(set(checked).is_err(), "the key is not there now");
 }
 
 #[test]
@@ -496,19 +519,9 @@ fn a_new_key_keeps_the_model_and_the_budget_and_ends_the_wait() {
         .unwrap();
     // The key was checked against another model: refused.
     assert!(set_key(2).is_err());
-    assert_eq!(
-        iris::cost::stored_key(&store, ANTHROPIC)
-            .unwrap()
-            .as_deref(),
-        Some(KEY)
-    );
+    assert_eq!(stored(&store, ANTHROPIC).as_deref(), Some(KEY));
     set_key(1).unwrap();
-    assert_eq!(
-        iris::cost::stored_key(&store, ANTHROPIC)
-            .unwrap()
-            .as_deref(),
-        Some("key-2")
-    );
+    assert_eq!(stored(&store, ANTHROPIC).as_deref(), Some("key-2"));
     assert_eq!(
         col(
             &store,
@@ -594,7 +607,7 @@ fn model_set_needs_the_key_one_time_and_fills_in_a_known_price() {
     let (ok, out, err) = run(&["key", "--no-check"], "key-2\n");
     assert!(ok, "{err}");
     assert!(!out.contains("key-2"), "{out}");
-    let key = || iris::cost::stored_key(&store, ANTHROPIC).unwrap();
+    let key = || stored(&store, ANTHROPIC);
     assert_eq!(key().as_deref(), Some("key-2"));
     let new_key = [&set[..], &["--new-key"]].concat();
     assert!(run(&new_key, &format!("{KEY}\n")).0);
@@ -609,7 +622,7 @@ fn a_receipt_that_gets_old_while_the_prompt_waits_does_not_approve() {
         base_url: "https://api.anthropic.com".into(),
         model: "m".into(),
         price: Some((1_000_000, 1_000_000)),
-        api_key: Some(KEY.into()),
+        api_key: Some(Key::New(KEY.into())),
         max_tokens: 100,
         timeout_s: 10,
     };
@@ -741,7 +754,7 @@ fn mail_refused_for_the_budget_waits_until_an_approval() {
         base_url: "http://127.0.0.1:9".into(),
         model: "m".into(),
         price: Some((1_000_000, 1_000_000)),
-        api_key: Some(KEY.into()),
+        api_key: Some(Key::New(KEY.into())),
         max_tokens: 100,
         timeout_s: 1,
     };

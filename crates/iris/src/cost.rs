@@ -163,6 +163,30 @@ fn reachable(addrs: &[SocketAddr]) -> SocketAddr {
         .to_owned()
 }
 
+/// The key of a hosted model. It has no `Debug`, so no log can hold it.
+pub enum Key {
+    /// A key that the person gave.
+    New(String),
+    /// The key of the row, from [`stored_key`].
+    Stored(StoredKey),
+}
+
+impl Key {
+    pub fn text(&self) -> &str {
+        match self {
+            Key::New(k) => k,
+            Key::Stored(k) => &k.text,
+        }
+    }
+}
+
+/// A key as the row held it. A write keeps it only if the row still holds the
+/// same key, so the key that the check used is always the key of the new row.
+pub struct StoredKey {
+    sealed: Vec<u8>,
+    pub text: String,
+}
+
 /// What `iris model set` writes.
 pub struct NewModel {
     pub local: bool,
@@ -170,8 +194,8 @@ pub struct NewModel {
     pub model: String,
     /// Micro-USD for one million tokens; `None` for a local model.
     pub price: Option<(u64, u64)>,
-    /// A new key. `None` keeps the stored key of the same provider and URL.
-    pub api_key: Option<String>,
+    /// The key that the check used. `None` only for a local model.
+    pub api_key: Option<Key>,
     pub max_tokens: u32,
     pub timeout_s: u32,
 }
@@ -179,30 +203,49 @@ pub struct NewModel {
 /// The time limit of a request that reads the models of a server.
 const CHECK_TIMEOUT: Duration = Duration::from_secs(20);
 
+/// Asks the provider about the key and the model of a hosted `m` (with
+/// `check`), then writes the row with [`set_model`]. Gives the new version,
+/// and why the check gave no answer.
+pub fn save(
+    store: &Store,
+    m: &NewModel,
+    check: bool,
+    wait: Duration,
+) -> Result<(i64, Option<String>), String> {
+    let unchecked = match &m.api_key {
+        Some(k) if check => check_hosted(&m.base_url, &m.model, k.text())?,
+        _ => None,
+    };
+    Ok((set_model(store, m, wait)?, unchecked))
+}
+
 /// Writes the model row with a larger version and no budget. It takes the
 /// run lock as a waiter: a run stops before its next message, and the wait
-/// ends after `wait`. A new Anthropic row with no key takes the key of the
-/// old row, in the same write, only if the provider and the URL are the
-/// same: a key goes to no other server.
+/// ends after `wait`. A stored key stays only if the old row still has it,
+/// with the same provider and URL: a key goes to no other server, and a
+/// change of the key after the check stops the write.
 pub fn set_model(store: &Store, m: &NewModel, wait: Duration) -> Result<i64, String> {
     if m.local {
         local_host(&m.base_url)?;
     }
     let _lock = batch::lock_wait(store, wait).map_err(|e| e.to_string())?;
-    let sealed = match &m.api_key {
-        Some(k) => Some(store.seal(k.as_bytes()).map_err(|e| e.to_string())?),
-        None => None,
+    let (sealed, stored) = match &m.api_key {
+        None if m.local => (None, false),
+        Some(_) if m.local => return Err("a local model uses no key".into()),
+        None => return Err("a hosted model needs an API key".into()),
+        Some(Key::New(k)) => (
+            Some(store.seal(k.as_bytes()).map_err(|e| e.to_string())?),
+            false,
+        ),
+        Some(Key::Stored(k)) => (Some(k.sealed.clone()), true),
     };
     store
         .write(|tx| {
             let old = model_row(tx)?;
-            let sealed = match sealed {
-                None if !m.local => match old.as_ref().and_then(|o| kept_key(o, &m.base_url)) {
-                    Some(k) => Some(k.to_vec()),
-                    None => return Ok(None),
-                },
-                k => k,
-            };
+            let kept = old.as_ref().and_then(|o| kept_key(o, &m.base_url));
+            if stored && kept != sealed.as_deref() {
+                return Ok(None);
+            }
             let version = old.map_or(0, |o| o.version) + 1;
             tx.execute(
                 "INSERT OR REPLACE INTO model_setting(id, provider, base_url, model, version,
@@ -223,7 +266,9 @@ pub fn set_model(store: &Store, m: &NewModel, wait: Duration) -> Result<i64, Str
             Ok(Some(version))
         })
         .map_err(|e| e.to_string())?
-        .ok_or_else(|| "no API key is stored for this provider: give the key".into())
+        .ok_or_else(|| {
+            "the API key changed during this command: nothing changed. Run it again".into()
+        })
 }
 
 /// The sealed key of `row`, if a hosted model at `base_url` can use it.
@@ -233,13 +278,16 @@ fn kept_key<'a>(row: &'a ModelRow, base_url: &str) -> Option<&'a [u8]> {
         .flatten()
 }
 
-/// The stored key for a hosted model at `base_url`, in plain text.
-pub fn stored_key(store: &Store, base_url: &str) -> Result<Option<String>, String> {
+/// The stored key for a hosted model at `base_url`.
+pub fn stored_key(store: &Store, base_url: &str) -> Result<Option<StoredKey>, String> {
     let row = store
         .read(|c| Ok(model_row(c)?))
         .map_err(|e| e.to_string())?;
     match row.as_ref().and_then(|r| kept_key(r, base_url)) {
-        Some(k) => plain_key(store, k).map(Some),
+        Some(k) => Ok(Some(StoredKey {
+            sealed: k.to_vec(),
+            text: plain_key(store, k)?,
+        })),
         None => Ok(None),
     }
 }
