@@ -15,6 +15,19 @@ edit an old entry. If a decision changes, add a new entry that names the old one
 - Links: <card, spec, PR, before/after page>
 ```
 
+## D14 (2026-12-22): Iris runs a job itself, through the model API
+
+- Decided by: dk
+- Why: A job needed a second program (Claude Code or Codex), its sign-in and a
+  sandbox. Iris did not know the cost, so it could not limit it. With its own
+  loop, Iris gives the model only the verbs of a job, and no call starts above
+  the spending limit of the job (1 USD by default).
+- Effect: The agent `iris` becomes the default after a measurement (card R6-36).
+  Claude Code, Codex and the agents of `agents.toml` stay as an option.
+- Options not chosen: `claude -p` with an API key, the SDK of Anthropic, and
+  Managed Agents. The spec gives the reasons.
+- Links: cards R6-31 to R6-36, `docs/specs/2026-12-22-jobs-through-the-api.md`
+
 ## D13 (2026-12-22): One new look for the web client
 
 - Decided by: dk (standing approval of each recommended option, 2026-11-25)
