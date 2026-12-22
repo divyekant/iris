@@ -152,9 +152,20 @@ pub struct NewModel {
     pub timeout_s: u32,
 }
 
+/// Refuses a text that is not a model ID. Each function that takes a model
+/// from the person calls it first, so a bad ID never shows as a wrong price.
+fn check_id(model: &str) -> Result<()> {
+    let long = model.chars().count() > MAX_MODEL;
+    if model.trim().is_empty() || long || model.chars().any(char::is_control) {
+        return input(Field::Model, "the model ID is empty, too long or not text");
+    }
+    Ok(())
+}
+
 /// The price of a hosted model, in micro-USD: the two amounts that the person
 /// gave, or the price that Iris knows.
 pub fn price(model: &str, given: Option<(&str, &str)>) -> Result<(u64, u64)> {
+    check_id(model)?;
     if let Some((i, o)) = given {
         let parse = |t| parse_usd(t, MAX_PRICE_USD).or_else(|e| input(Field::Price, e));
         return Ok((parse(i)?, parse(o)?));
@@ -196,6 +207,7 @@ pub fn save(
     check: bool,
     wait: Duration,
 ) -> Result<(i64, Option<String>)> {
+    check_id(&m.model)?;
     let mut unchecked = None;
     if !m.local {
         let key = m.api_key.as_ref().ok_or_else(no_key)?;
@@ -230,10 +242,7 @@ pub fn set_model(store: &Store, m: &NewModel, wait: Duration) -> Result<i64> {
     if m.local {
         local_host(&m.base_url).or_else(|e| input(Field::BaseUrl, e))?;
     }
-    let id = &m.model;
-    if id.trim().is_empty() || id.chars().count() > MAX_MODEL || id.chars().any(char::is_control) {
-        return input(Field::Model, "the model ID is empty, too long or not text");
-    }
+    check_id(&m.model)?;
     let _lock = batch::lock_wait(store, wait)?;
     let (sealed, stored) = match &m.api_key {
         None if m.local => (None, false),
@@ -387,6 +396,8 @@ pub fn check_hosted(base_url: &str, model: &str, key: &str) -> Result<Option<Str
                  After a model is set, `iris model list` shows the models"
             ),
         ),
+        // Also a 403: a proxy can give it, and the key can be good. The
+        // setting is saved with this text.
         Err(e) => Ok(Some(e.to_string())),
     }
 }
@@ -445,6 +456,10 @@ fn listed(client: iris_model::Client, hosted: bool) -> Result<Vec<Listed>> {
             })
             .collect()),
         Err(iris_model::Error::Rejected { status: 401, .. }) if hosted => Err(refused_key()),
+        Err(iris_model::Error::Rejected { status: 403, .. }) if hosted => input(
+            Field::Key,
+            "Anthropic does not give the models for this API key (HTTP 403)",
+        ),
         Err(e) => Err(Error::Server(e.to_string())),
     }
 }

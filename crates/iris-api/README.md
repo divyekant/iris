@@ -132,7 +132,8 @@ is for one million tokens.
 An input that is not valid, or that the provider refused, is a 400
 `{"error", "field"}`. `field` is the name of the field of the body that is
 wrong or missing. It is `price` for `price_in` and `price_out`, and null when
-the body is not a JSON object. No model, a code that approves nothing, or a run that did not end in
+the body is not a JSON object. An HTTP 403 of the provider at a save is not
+definite, because a proxy can give it: it goes into `unchecked`. No model, a code that approves nothing, or a run that did not end in
 60 seconds is a 409. A server that gives no list is a 502. After an error,
 nothing changed.
 

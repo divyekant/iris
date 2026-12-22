@@ -187,9 +187,11 @@ pub(crate) async fn save(State(s): State<Arc<Store>>, b: Input) -> Answer {
     let mut b = Fields::read(b, &known)?;
     let (provider, model) = (b.provider()?, b.need("model")?);
     let local = provider == Provider::Local;
-    let (base_url, api_key) = server(provider, b.text("base_url")?, b.text("key")?)?;
+    let (base_url, key) = (b.text("base_url")?, b.text("key")?);
     // USD for one million tokens, as text. Both or none.
     let prices = (b.text("price_in")?, b.text("price_out")?);
+    // Each field has its form now. The rules come after it.
+    let (base_url, api_key) = server(provider, base_url, key)?;
     let given = match (&prices.0, &prices.1) {
         (Some(i), Some(o)) if !local => Some((i.as_str(), o.as_str())),
         (None, None) => None,

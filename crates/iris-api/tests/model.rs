@@ -16,6 +16,10 @@ use tower::ServiceExt;
 const KEY: &str = "sk-test-very-secret";
 
 async fn call(store: &Arc<Store>, uri: &str, body: Option<Value>) -> (StatusCode, Value) {
+    call_text(store, uri, body.map(|b| b.to_string())).await
+}
+
+async fn call_text(store: &Arc<Store>, uri: &str, body: Option<String>) -> (StatusCode, Value) {
     let auth = Arc::new(Auth::new("127.0.0.1:4800".parse().unwrap()).unwrap());
     let req = match body {
         Some(_) => Request::post(uri),
@@ -24,7 +28,7 @@ async fn call(store: &Arc<Store>, uri: &str, body: Option<Value>) -> (StatusCode
     .header("host", "127.0.0.1:4800")
     .header("content-type", "application/json")
     .header("authorization", auth.bearer())
-    .body(body.map_or(Body::empty(), |b| Body::from(b.to_string())))
+    .body(body.map_or(Body::empty(), Body::from))
     .unwrap();
     let res = iris_api::router(store.clone(), auth)
         .oneshot(req)
@@ -172,6 +176,15 @@ async fn a_bad_input_names_its_field_and_changes_nothing() {
             json!({ "provider": "local", "model": " ", "base_url": "http://127.0.0.1:1/v1" }),
             "model",
         ),
+        (
+            json!({ "provider": "anthropic", "model": "", "key": KEY }),
+            "model",
+        ),
+        (
+            json!({ "provider": "anthropic", "model": " ", "key": KEY,
+                    "price_in": "1", "price_out": "1" }),
+            "model",
+        ),
     ];
     for (body, field) in cases {
         let (code, v) = call(&s, "/api/model", Some(body)).await;
@@ -194,6 +207,21 @@ async fn a_new_key_is_checked_and_keeps_the_budget() {
     let key = || Some(json!({ "key": format!(" {KEY}-2 ") }));
     let stored = |url: &str| iris_setting::stored_key(&s, url).unwrap().unwrap().text;
 
+    // A wrong key, and a key that cannot list the models.
+    for status in [401, 403] {
+        let bad = server(status, "{}");
+        hosted(&s, &bad);
+        for list in [
+            iris_setting::hosted_models(&s, &bad, None),
+            iris_setting::models(&s),
+        ] {
+            let e = list.err().unwrap();
+            assert!(
+                matches!(e, iris_setting::Error::Input(iris_setting::Field::Key, _)),
+                "HTTP {status}: {e}"
+            );
+        }
+    }
     let bad = server(401, "{}");
     hosted(&s, &bad);
     let (code, v) = call(&s, "/api/model/key", key()).await;
@@ -307,4 +335,120 @@ async fn each_wrong_body_names_its_field() {
     }
     let (_, v) = call(&s, "/api/model", None).await;
     assert_eq!(v, json!({ "model": null }));
+}
+
+/// Property: a body with a defect (an unknown field, a value that is not a
+/// text, a missing field) is a 400 that names one of the defects, and it
+/// changes nothing. A body with no defect is never refused for its form.
+#[tokio::test]
+async fn a_random_body_is_read_or_refused_by_field() {
+    let (s, _dir) = store("random");
+    // Route, fields, needed fields.
+    let routes: [(&str, &[&str], &[&str]); 5] = [
+        (
+            "/api/model",
+            &[
+                "provider",
+                "model",
+                "base_url",
+                "key",
+                "price_in",
+                "price_out",
+            ],
+            &["provider", "model"],
+        ),
+        ("/api/model/key", &["key"], &["key"]),
+        (
+            "/api/model/list",
+            &["provider", "base_url", "key"],
+            &["provider"],
+        ),
+        ("/api/model/estimate", &[], &[]),
+        (
+            "/api/model/budget",
+            &["code", "budget"],
+            &["code", "budget"],
+        ),
+    ];
+    let mut seed: u64 = 0x9e37_79b9_7f4a_7c15;
+    let mut random = move |n: usize| {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        (seed % n as u64) as usize
+    };
+    let (mut good, mut bad) = (0, 0);
+    for i in 0..1_500 {
+        let (uri, known, needed) = routes[i % routes.len()];
+        let mut body = serde_json::Map::new();
+        let mut defects = Vec::new();
+        let public = |name: &str| match name {
+            "price_in" | "price_out" => "price".to_string(),
+            name => name.to_string(),
+        };
+        for &name in known {
+            let v = match random(8) {
+                0 => None,
+                1 => Some(Value::Null),
+                2 => {
+                    defects.push(public(name));
+                    let wrong = [json!(1), json!(true), json!(["x"]), json!({ "x": "y" })];
+                    Some(wrong[random(4)].clone())
+                }
+                // No key is valid, so no test asks Anthropic. The local
+                // server does not run.
+                _ => Some(json!(match name {
+                    "provider" => ["local", "anthropic"][random(2)],
+                    "base_url" => "http://127.0.0.1:1/v1",
+                    "key" => ["", "a b", "\u{e9}"][random(3)],
+                    _ => ["", "1", "x\u{0}", "\u{1f600}"][random(4)],
+                })),
+            };
+            if v.as_ref().is_none_or(Value::is_null) && needed.contains(&name) {
+                defects.push(public(name));
+            }
+            if let Some(v) = v {
+                body.insert(name.into(), v);
+            }
+        }
+        if random(6) == 0 {
+            let name = ["", "Provider", "budget_left", "key ", "\u{e9}"][random(5)];
+            body.insert(name.into(), json!("x"));
+            defects.push(name.into());
+        }
+        let (_, before) = call(&s, "/api/model", None).await;
+        let text = Value::Object(body).to_string();
+        let (code, v) = call_text(&s, uri, Some(text.clone())).await;
+        let why = v["error"].as_str().unwrap_or_default();
+        if defects.is_empty() {
+            good += 1;
+            for form in [
+                "is missing",
+                "is not a text",
+                "is not a field of this request",
+            ] {
+                assert!(!why.ends_with(form), "{uri} {text}: {v}");
+            }
+        } else {
+            bad += 1;
+            assert_eq!(code, StatusCode::BAD_REQUEST, "{uri} {text}: {v}");
+            let field = v["field"].as_str().unwrap_or("no field");
+            assert!(defects.iter().any(|d| d == field), "{uri} {text}: {v}");
+        }
+        if code != StatusCode::OK {
+            assert_eq!(call(&s, "/api/model", None).await.1, before, "{uri} {text}");
+        }
+        // A part of the text is not JSON.
+        let cut = text
+            .char_indices()
+            .nth(random(text.chars().count()))
+            .unwrap()
+            .0;
+        let (code, v) = call_text(&s, uri, Some(text[..cut].into())).await;
+        assert_eq!(
+            (code, v.get("field")),
+            (StatusCode::BAD_REQUEST, Some(&Value::Null))
+        );
+    }
+    assert!(good > 100 && bad > 100, "{good} good, {bad} bad");
 }
