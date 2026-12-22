@@ -7,40 +7,43 @@ permissions:
   contents: read
 jobs:
   probe:
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-26.04]
     steps:
       - uses: actions/checkout@v4
-      - run: |
-          sudo aa-status --json | jq -r '.profiles|to_entries[]|"\(.key) \(.value)"' | grep -i "bwrap\|userns"
-          cat /etc/apparmor.d/bwrap-userns-restrict; dpkg -S /etc/apparmor.d/bwrap-userns-restrict || true
+      - name: state
+        run: |
+          grep PRETTY /etc/os-release; uname -r
+          which bwrap || sudo apt-get install -y bubblewrap
+          bwrap --version; dpkg -l | grep -iE "apparmor|bubblewrap"
+          ls /etc/apparmor.d | grep -iE "bwrap|userns" || true
+          dpkg -S bwrap-userns-restrict || true
+          sudo aa-status | grep -iE "bwrap|userns" || true
           cargo build --locked -p iris
           cargo test --locked -p iris-session --lib --no-run
+          cargo test --locked -p iris --test engine_sessions --no-run
           cat > /tmp/t.sh <<'P'
           sysctl kernel.apparmor_restrict_unprivileged_userns
           bwrap --ro-bind / / --unshare-all --cap-drop ALL true; echo "bwrap exit $?"
           cargo test --locked -p iris-session --lib 2>&1 | grep -v "\.\.\. ok" | tail -90
           true
           P
-      - name: A0 image profiles
+      - name: S1 image state
         run: bash /tmp/t.sh
-      - name: A1 no profile of bwrap (stock Ubuntu)
+      - name: S2 the Ubuntu profile of bwrap
         run: |
-          sudo apparmor_parser -R /etc/apparmor.d/bwrap-userns-restrict
-          sudo mv /etc/apparmor.d/bwrap-userns-restrict /tmp/
+          if [ ! -e /etc/apparmor.d/bwrap-userns-restrict ]; then
+            sudo apt-get update -q; sudo apt-get install -y apparmor-profiles
+            dpkg -S bwrap-userns-restrict
+            sudo cp /usr/share/apparmor/extra-profiles/bwrap-userns-restrict /etc/apparmor.d/
+            sudo apparmor_parser -r /etc/apparmor.d/bwrap-userns-restrict
+          fi
           bash /tmp/t.sh
-      - name: B profile of bwrap only
-        run: |
-          sudo tee /etc/apparmor.d/bwrap >/dev/null <<'P'
-          abi <abi/4.0>,
-          include <tunables/global>
-          profile bwrap /usr/bin/bwrap flags=(unconfined) {
-            userns,
-          }
-          P
-          sudo apparmor_parser -r /etc/apparmor.d/bwrap
-          bash /tmp/t.sh
-      - name: C profiles of bwrap and iris
+      - name: S3 plus the profile of iris
         run: |
           sudo tee /etc/apparmor.d/iris >/dev/null <<P
           abi <abi/4.0>,
@@ -51,3 +54,16 @@ jobs:
           P
           sudo apparmor_parser -r /etc/apparmor.d/iris
           bash /tmp/t.sh
+          cargo test --locked -p iris --test engine_sessions 2>&1 | tail -40
+      - name: S4 the profile lines of the docs
+        run: |
+          sudo tee /etc/apparmor.d/iris >/dev/null <<'P'
+          abi <abi/4.0>,
+          include <tunables/global>
+          profile iris @{HOME}/.local/bin/iris flags=(unconfined) {
+            userns,
+          }
+          P
+          sudo apparmor_parser -r /etc/apparmor.d/iris
+          mkdir -p ~/.local/bin; cp $(which cat) ~/.local/bin/iris
+          ~/.local/bin/iris /proc/self/attr/current
