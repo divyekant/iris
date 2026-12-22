@@ -712,6 +712,9 @@ pub fn profile(p: &Paths, ports: &[u16]) -> (String, Vec<(String, PathBuf)>) {
     for n in SYSCTL_NAMES {
         s.push_str(&format!(" (sysctl-name \"{n}\")"));
     }
+    // The `sysctl` command asks for the name and the format of a setting
+    // first (issue #671). These two give no value of a setting.
+    s.push_str(" (sysctl-name-prefix \"sysctl.name.\") (sysctl-name-prefix \"sysctl.oidfmt.\")");
     s.push_str(")\n");
     let mut reads: Vec<String> = SYSTEM_READS
         .iter()

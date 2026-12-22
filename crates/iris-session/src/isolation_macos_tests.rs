@@ -838,6 +838,17 @@ fn the_real_profile_starts_programs_and_hides_launchd() {
     assert!(out.status.success(), "{out:?}");
     assert!(!run("cat /etc/master.passwd").status.success());
     assert!(!run("ls ~/.ssh /Users").status.success());
+    // The `sysctl` command gives the listed names, and no other value.
+    let out = run("sysctl -n hw.ncpu kern.osrelease");
+    assert_eq!(
+        out.stdout.iter().filter(|b| **b == b'\n').count(),
+        2,
+        "{out:?}"
+    );
+    for hidden in ["kern.bootargs", "kern.procargs2", "kern.proc.all"] {
+        let out = run(&format!("sysctl -n {hidden}"));
+        assert!(out.stdout.is_empty(), "{hidden}: {out:?}");
+    }
     let out = run("launchctl print gui/$(id -u)");
     assert!(!out.status.success(), "{out:?}");
     let out = run("launchctl list");
