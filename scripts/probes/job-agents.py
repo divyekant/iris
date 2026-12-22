@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Measurement of card R6-36: the same job with the agent `iris` and with
+"""Measurement for card R6-37: the same job with the agent `iris` and with
 Claude Code.
 
 It runs the same job some times with each agent. Each run gets a new data folder
@@ -452,7 +452,6 @@ def stand_in_root(iris):
     state = ("/tmp/", "/var/tmp/", "/run/", "/dev/", "/private/tmp/", "/private/var/", "/Volumes/")
     if (root + "/").startswith(state):
         root = os.path.expanduser("~/.cache")
-        os.makedirs(root, exist_ok=True)
     return root
 
 
@@ -564,6 +563,7 @@ iris submit "$changeset" --why "The reply to Dana."
 echo '{"type":"result","total_cost_usd":0.25,"num_turns":2}'
 """
         agents = ["iris", CLAUDE]
+        os.makedirs(stand_in_root(iris), exist_ok=True)
         with tempfile.TemporaryDirectory(dir=stand_in_root(iris), prefix="iris-probe-") as home:
             home = os.path.realpath(home)
             node, claude = os.path.join(home, "bin", "node"), os.path.join(home, "claude", "cli.js")

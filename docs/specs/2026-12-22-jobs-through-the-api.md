@@ -24,7 +24,7 @@ Iris cannot limit it.
   (Assumption 7). If it is wrong, one call can pass the limit, and it is the last
   call of the job.
 - Claude Code, Codex and the agents of `agents.toml` work as before.
-- After a measurement (card 5), `iris` is the default agent.
+- After a measurement (card 6), `iris` is the default agent.
 
 ## Not in scope
 
@@ -345,7 +345,7 @@ holds no mail text, no tool input and no key. It goes after 30 days, as today.
 
 ### Which agent is the default
 
-In cards 1 to 4, `iris job run` still needs `--agent`. Card 5 measures. Then
+In cards 1 to 5, `iris job run` still needs `--agent`. Card 6 measures. Then
 `--agent` gets the default `iris` if the model setting has an Anthropic key,
 else `claude-code`. A wake still uses the agent of the last session of the job.
 
@@ -460,7 +460,7 @@ policy rule that it needs today.
 
 ## Open questions
 
-- Is `medium` effort (the default of the model) the best value for a job? Card 5
+- Is `medium` effort (the default of the model) the best value for a job? Card 6
   measures it.
 - Is 32 KiB for one tool result the best cut?
 
@@ -486,7 +486,7 @@ policy rule that it needs today.
 6. The key is not in the log, the store in clear text, a question or an error.
 7. The memory of the engine grows by less than 5 MB during a session with
    100,000 tokens of messages. Red if the loop keeps copies of the messages.
-8. Card 5 gives the time, the memory and the cost of the same job with `iris`
+8. Card 6 gives the time, the memory and the cost of the same job with `iris`
    and with `claude-code`.
 
 ## Verify
@@ -524,15 +524,15 @@ and 5.
    third one.
 4. R6-35: the local API: the job settings in `/api/model`, the limit and the cost
    in the job document, and `POST /api/jobs/{id}/run` for the agent `iris`.
-5. R6-36, in two PRs: the script of the measurement (`scripts/probes/job-agents.py`),
-   then the result and the default agent. The measurement needs a real key, so
-   the owner runs the script between the two.
+5. R6-36: the script of the measurement (`scripts/probes/job-agents.py`).
+6. R6-37: the result of the measurement and the default agent. The measurement
+   needs a real key, so the owner runs the script of R6-36 first.
 
 ## Test plan
 
 A fake Anthropic server in the tests gives a script of answers, counts what it
 charges, and can delay, cut or refuse an answer. The loop test uses the
-synthetic mailbox. No test uses a real key. The measurement of card 5 with the
+synthetic mailbox. No test uses a real key. The measurement of card 6 with the
 real API runs only with a key of the owner on the owner's Mac.
 
 ## Spec checks
