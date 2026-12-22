@@ -164,7 +164,8 @@ pending state that the store gives. Each one has an issue:
   calls the model. `iris understand` does not wait: it clears the marks 2 in the write
   that starts it, under the lock, and keeps the marks 1 (#155).
 - The estimate on a screen of the web client.
-- Prices from the network. The person gives the price of the model.
+- Prices from the network. The price comes from the table of the program or
+  from the person (see "Commands").
 
 ## Design
 
@@ -557,8 +558,8 @@ CREATE TABLE understand_estimate (
   byte count of the request before it sends, so an error needs no byte
   count. `Decision`, `Outcome` and `Error::Model` keep their counts for
   one message only; the run row does not use them.
-- The cost is the cost that Iris computes from the price that the person
-  gave. A price that is too low lets the provider charge more. The commands
+- The cost is the cost that Iris computes from the price of the row (from
+  the table of the program or from the person). A price that is too low lets the provider charge more. The commands
   say this. The run row keeps the tokens, so the person can check them
   against the bill of the provider.
 
@@ -659,7 +660,11 @@ Which items a rebuild deletes, and when, is a decision of the rebuild card
 - A budget for each run: automatic runs after each sync could each spend it
   again.
 - Counts in memory: a crash loses them.
-- Built-in prices: they go out of date.
+- Only prices that the person types: this was the first design. Card R6-29
+  replaced it with a table of the current models, because a person copied
+  the same numbers by hand. A price in the table can go out of date, so the
+  command prints its date and source, and `--price-in` and `--price-out`
+  win over the table.
 
 The model client is `iris-model`. Two parsers of command input are new
 in `crates/iris`: the local model URL uses `http::Uri` (already in the build

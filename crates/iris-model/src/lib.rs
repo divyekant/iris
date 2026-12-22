@@ -401,24 +401,7 @@ impl Client {
             Provider::Anthropic => format!("{base}/v1/models?limit=1000"),
             Provider::OpenAiCompatible => format!("{base}/models"),
         };
-        let text = self.get(&url)?;
-        let v: Value = serde_json::from_str(&text).map_err(|e| Error::BadAnswer(e.to_string()))?;
-        let bad = || Error::BadAnswer("no list of models".into());
-        v["data"]
-            .as_array()
-            .ok_or_else(bad)?
-            .iter()
-            .map(|m| {
-                let id = m["id"].as_str().ok_or_else(bad)?;
-                let name = m["display_name"].as_str().unwrap_or(id);
-                // The text goes to a terminal: no control character.
-                let plain = |s: &str| s.chars().filter(|c| !c.is_control()).collect();
-                Ok(ModelInfo {
-                    id: plain(id),
-                    name: plain(name),
-                })
-            })
-            .collect()
+        parse_models(&self.get(&url)?)
     }
 
     /// Asks Anthropic for the model of the config. It tests the key and the
@@ -549,6 +532,36 @@ fn parse_retry_after(v: &str) -> Option<Duration> {
     )
 }
 
+/// Reads the list of models of a server. The IDs and the names go to a
+/// terminal, so each one has a visible text and no control character: an ID
+/// without this form is an error, and a name loses the characters.
+fn parse_models(text: &str) -> Result<Vec<ModelInfo>, Error> {
+    let bad = || Error::BadAnswer("no list of models".into());
+    let v: Value = serde_json::from_str(text).map_err(|e| Error::BadAnswer(e.to_string()))?;
+    let list = v["data"].as_array().ok_or_else(bad)?;
+    list.iter()
+        .map(|m| {
+            let id = m["id"]
+                .as_str()
+                .filter(|id| !id.trim().is_empty() && !id.chars().any(char::is_control))
+                .ok_or_else(bad)?;
+            let name: String = m["display_name"]
+                .as_str()
+                .unwrap_or("")
+                .chars()
+                .filter(|c| !c.is_control())
+                .collect();
+            Ok(ModelInfo {
+                id: id.into(),
+                name: match name.trim() {
+                    "" => id.into(),
+                    n => n.into(),
+                },
+            })
+        })
+        .collect()
+}
+
 /// The cost in micro-USD, rounded up so that many small calls do not count as 0.
 /// Reads an HTTP 200 answer of the provider. The usage is known only when
 /// the answer gives both token counts as integers that are not negative.
@@ -646,6 +659,76 @@ mod tests {
             let t = Client::new(config).agent.config().timeouts();
             assert_eq!((t.resolve, t.connect), (Some(want), Some(want)));
         }
+    }
+
+    /// Each body of a server gives an error, or models with a visible ID and
+    /// name that hold no control character, one for each entry of the list.
+    #[test]
+    fn property_model_lists() {
+        // A small xorshift generator with a fixed seed, so a failure repeats.
+        let mut state = 0x9E37_79B9_7F4A_7C15_u64;
+        let mut below = |n: usize| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            (state % n as u64) as usize
+        };
+        const PARTS: &[&str] = &[
+            "claude",
+            "-",
+            "é",
+            " ",
+            "\u{1b}[2J",
+            "\n",
+            "\0",
+            "\"",
+            "\u{9b}",
+            "/",
+            "模",
+        ];
+        const ODD: &[&str] = &["null", "7", "true", "[]", "{}", "[{}]", "-1e400"];
+        let (mut good, mut refused) = (0, 0);
+        for _ in 0..20_000 {
+            let value = |below: &mut dyn FnMut(usize) -> usize| {
+                if below(12) == 0 {
+                    return ODD[below(ODD.len())].to_string();
+                }
+                let n = below(4);
+                let text: String = (0..n).map(|_| PARTS[below(PARTS.len())]).collect();
+                Value::from(text).to_string()
+            };
+            let count = below(4);
+            let entries: Vec<String> = (0..count)
+                .map(|_| match below(10) {
+                    0 => ODD[below(ODD.len())].to_string(),
+                    1 => format!(r#"{{"id":{}}}"#, value(&mut below)),
+                    _ => format!(
+                        r#"{{"id":{},"display_name":{}}}"#,
+                        value(&mut below),
+                        value(&mut below)
+                    ),
+                })
+                .collect();
+            let mut body = format!(r#"{{"data":[{}]}}"#, entries.join(","));
+            if below(8) == 0 {
+                // A body that is cut, at a character boundary.
+                let at = below(body.len());
+                body.truncate((0..=at).rev().find(|i| body.is_char_boundary(*i)).unwrap());
+            }
+            match parse_models(&body) {
+                Ok(models) => {
+                    good += 1;
+                    assert_eq!(models.len(), count, "{body}");
+                    for text in models.iter().flat_map(|m| [&m.id, &m.name]) {
+                        assert!(!text.trim().is_empty(), "{body}");
+                        assert!(!text.chars().any(char::is_control), "{body}");
+                    }
+                }
+                Err(Error::BadAnswer(_)) => refused += 1,
+                Err(e) => panic!("{e:?} for {body}"),
+            }
+        }
+        assert!(good > 1_000 && refused > 1_000, "{good} {refused}");
     }
 
     #[test]
