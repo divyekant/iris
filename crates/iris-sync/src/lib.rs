@@ -645,8 +645,9 @@ fn labels_of<'c>(changes: impl IntoIterator<Item = &'c Change>) -> Vec<String> {
 }
 
 /// The labels of the mailbox, with each label that only a message names
-/// ([`Provider::labels_with`]): a message of the mirror, or a change of `named`
-/// that the mirror does not have yet.
+/// ([`Provider::labels_with`]): a message of the mirror that is not gone, or
+/// the caller with `named` (a change that the mirror does not have yet, or the
+/// label of an undo).
 pub fn label_list(
     store: &Store,
     mail: &dyn Provider,
@@ -669,7 +670,8 @@ pub fn label_list(
             || store
                 .read(|c| {
                     Ok(c.query_row(
-                        "SELECT EXISTS (SELECT 1 FROM message_label ml JOIN label l ON l.id = ml.label_id
+                        "SELECT EXISTS (SELECT 1 FROM label l JOIN message_label ml ON ml.label_id = l.id
+                           JOIN message m ON m.id = ml.message_id AND m.gone_at IS NULL
                          WHERE l.account_id = ?1 AND l.provider_id = ?2)",
                         params![account, id],
                         |r| r.get(0),

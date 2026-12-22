@@ -424,9 +424,12 @@ section 4 on these rules:
   archive. `untrash` moves it to the inbox, only from `deleteditems`.
   Each move has `If-Match` on the etag of the check read (A17).
 - `create_label` gives a definite refusal: Iris makes no category,
-  because the master list needs `MailboxSettings.ReadWrite` and a
-  category that is not on the list is not mirrored. The person makes the
-  category in Outlook first. Known limit with its own issue.
+  because a write of the master list needs `MailboxSettings.ReadWrite`,
+  and Outlook shows a category that is not on the list with no color. The
+  person makes the category in Outlook first. Known limit with its own
+  issue. A category that a message has already is not a new one, on the
+  list or not (section 3.1): `label` and `unlabel` can use it, and the undo
+  of its last `unlabel` puts it back.
 - `moves_folders()` of the provider trait is true for Outlook. After a
   successful `modify` that changes `INBOX` (a move) on such a provider, the apply
   reads the labels of each message (`minimal`) and writes them to the

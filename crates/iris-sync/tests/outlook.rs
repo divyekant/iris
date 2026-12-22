@@ -403,6 +403,15 @@ fn a_category_outside_the_master_list_is_mirrored() {
     sync(&store, &outlook(&fake), account, TOKEN).unwrap();
     assert_eq!(label_name(&store, &other), None);
     assert_same(&fake, &store, account);
+
+    // Also when its last message is deleted.
+    let receipts = "category:receipts";
+    assert!(label_name(&store, receipts).is_some());
+    assert!(fake.delete_message(&b));
+    sync(&store, &outlook(&fake), account, TOKEN).unwrap();
+    sync(&store, &outlook(&fake), account, TOKEN).unwrap();
+    assert_eq!(label_name(&store, receipts), None);
+    assert_same(&fake, &store, account);
 }
 
 /// Issue #656: a message that no page of the full list names, because it moved

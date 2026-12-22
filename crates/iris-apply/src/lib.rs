@@ -521,9 +521,12 @@ pub fn apply(
     };
     if let Some(id) = undo_label {
         // A label that the person deleted at Gmail stays deleted: the undo
-        // is denied, with no write call.
+        // is denied, with no write call. An Outlook category that is not on
+        // the master list is there only while a message has it: the undo of
+        // its last `unlabel` makes it again.
+        let named = [id.clone()];
         let labels = run
-            .call(|g, t| iris_sync::label_list(store, g, account, t, &[]))
+            .call(|g, t| iris_sync::label_list(store, g, account, t, &named))
             .map_err(Error::Provider)?;
         let Some(l) = labels.iter().find(|l| l.id == id) else {
             let reason = "The label of the entry is not at Gmail now.";
