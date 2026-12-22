@@ -140,11 +140,15 @@ control of the kernel for each program. Do these steps one time:
    folder of that user in place of `$HOME`. If `iris` is in another folder,
    write its path in place of `$HOME/.local/bin/iris`.
 
-3. Start the engine again, so that it runs with the new profile:
+3. Start the engine again, so that it runs with the new profile. If the
+   background service runs the engine, use this command:
 
    ```bash
    systemctl --user restart iris
    ```
+
+   If you started `iris serve` by hand, stop it with Ctrl+C, then run it
+   again.
 
 The profiles load again when the computer starts. Do not set
 `kernel.apparmor_restrict_unprivileged_userns` to 0. That setting removes the
