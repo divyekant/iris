@@ -41,7 +41,7 @@ background.
 ## Type
 
 - Font: `Inter, system-ui, sans-serif`. Mono font: `'SF Mono', 'Cascadia Mono', 'Menlo', monospace`.
-- Voice font: `'Hedvig Letters Serif', ui-serif, Georgia, serif` (`--font-family-voice`, decision D13). Iris speaks in it: the opening of the brief, the title of a view (`h1`) and the name of a section (`h2`). The words of other people, for example the subject of a mail, stay in the main font, and so do controls. The font has one weight, so size and space give the order, not bold.
+- Voice font: `'Hedvig Letters Serif', ui-serif, Georgia, serif` (`--font-family-voice`, decision D13). Iris speaks in it: the opening of the brief, the title of a view (`h1`) and the name of a section (`h2`). Only fixed words of the program use it. Words from a mail, from a model or from you (the subject of a mail, the title of an item, the name of a matter, the goal of a job) stay in the main font, so a mail can never look as if Iris speaks. A name inside a sentence of Iris stays in the voice font. Controls use the main font. The font has one weight, so size and space give the order, not bold.
 - The voice font is in the program: two `woff2` files in `client/src/fonts/`, 31 KB in total, with their license (SIL Open Font License 1.1). A browser loads the second file only for the extended Latin letters. No font comes from another server.
 - Scale: 1.2, from a 16px base: 11.1, 13.3, 16, 19.2, 23, 27.6 and 33.2px. At most 3 font families.
 
@@ -82,6 +82,7 @@ group at a time.
 | Class | Use |
 |---|---|
 | `voice` | Words in the voice font that are not an `h1` or an `h2`. |
+| `theirs` | An `h1` or an `h2` with words from a mail, a model or you: the main font at `font-size-3`. `tokens.test.mjs` checks each heading that shows a value. |
 | `lead` | One or two sentences under the title that say what the view is for. |
 | `btn` | A button or a link that acts: a `tint-text` pill, 36px high. `primary`: the one main action of a screen. `accent`: `primary` words on `tint-primary`. `quiet`: a word with no fill. `small`: 28px high. On a touch screen each one is 44px high. |
 | `badge` | A short fact on a tint. `accent`: what Iris prepared. |

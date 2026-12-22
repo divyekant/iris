@@ -138,6 +138,33 @@ test("the views use no color literal", () => {
   }
 });
 
+// The voice font is for the fixed words of the program (docs/DESIGN.md, "Type"). A heading or a
+// `voice` element that shows a value is either a sentence of Iris, listed here, or it has `theirs`.
+test("a mail, a model or a person never speaks in the voice font", () => {
+  const OF_IRIS = [
+    /^(title|opening|headline|part\.title|group\.title|g\.day)$/, // Fixed titles, and the words of the brief and of Review with their counts.
+    /(\.count|\.length|\.actions|b\.count, 0\))$/, // A count.
+    /^\w+(\.\w+)* === 1 \? "[^"]*" : "[^"]*"$/, // One or many: two fixed words.
+    /^(who|account\.address)$/, // A name inside a sentence of Iris.
+  ];
+  const dir = new URL("../src/", import.meta.url);
+  let theirs = 0;
+  for (const f of readdirSync(dir, { recursive: true }).filter((f) => f.endsWith(".svelte"))) {
+    const text = readFileSync(new URL(f, dir), "utf8").replace(/<(script|style)[\s\S]*?<\/\1>/g, "");
+    const heads = [...text.matchAll(/<(h1|h2)\b([^>]*)>(.*?)<\/\1>/gs), ...text.matchAll(/<(\w+)\b([^>]*class="[^"]*\bvoice\b[^>]*)>(.*?)<\/\1>/gs)];
+    for (const [all, , attributes, inner] of heads) {
+      if (/\btheirs\b/.test(attributes)) {
+        theirs++;
+        continue;
+      }
+      for (const [, value] of inner.matchAll(/\{([^{}#:/@][^{}]*)\}/g)) {
+        assert.ok(OF_IRIS.some((r) => r.test(value)), `${f}: ${all}\nIf these are not fixed words of Iris, add the class "theirs".`);
+      }
+    }
+  }
+  assert.ok(theirs >= 6, `${theirs} titles from a mail, a model or a person`);
+});
+
 test("spacing tokens are the .kalos.yaml scale times the 4px base", () => {
   const scale = JSON.parse(kalos.match(/^ {4}scale: (\[.*\])$/m)[1]);
   for (const n of scale) {

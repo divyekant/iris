@@ -171,6 +171,32 @@ test("on a phone, the notices fold to one line with a count, and a tap opens the
   }
 });
 
+// A notice with the shared look (`say`) has a dot at the left, and no other rule of the
+// page moves its text over the dot or adds a line of another tone.
+test("the text of a notice starts after its dot, also when the notice is an alert", async () => {
+  const { base, browser } = await serve();
+  const page = await browser.newPage({ viewport: { width: 1280, height: 800 }, reducedMotion: "reduce" });
+  await page.route("**/api/status", async (route) => {
+    const status = await (await route.fetch()).json();
+    status.accounts[0].state = "needs_sign_in";
+    await route.fulfill({ json: status });
+  });
+  await page.goto(base + "#/brief");
+  const notice = page.locator(".say", { hasText: "stopped the sign-in of" });
+  await notice.waitFor();
+  assert.equal(await notice.getAttribute("role"), "alert");
+  const wrong = await page.locator(".say").evaluateAll((all) =>
+    all
+      .map((e) => {
+        const [box, dot] = [getComputedStyle(e), getComputedStyle(e, "::before")];
+        return { text: e.textContent.trim().slice(0, 40), gap: parseFloat(box.paddingLeft) - parseFloat(dot.left) - parseFloat(dot.width), line: parseFloat(box.borderLeftWidth) };
+      })
+      .filter((n) => !(n.gap >= 4) || n.line > 0),
+  );
+  assert.deepEqual(wrong, []);
+  await page.close();
+});
+
 // Each control and line of text that is in the visible area keeps out of the safe-area
 // insets (the notch, the rounded corners and the home indicator).
 // At the end of the page (atEnd), nothing is under the tabs or the home indicator.

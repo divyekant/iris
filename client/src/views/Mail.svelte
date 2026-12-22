@@ -79,7 +79,7 @@
 </script>
 
 <article>
-  <h1>{message.subject || "No subject"}</h1>
+  <h1 class="theirs">{message.subject || "No subject"}</h1>
 
   {#if marks.length > 0 || sender.sender_kind === "hostile"}
     <p class="danger" role="alert">
@@ -157,9 +157,7 @@
   article {
     max-width: 680px;
   }
-  /* The subject is the word of the sender, so it is not in the voice of Iris. */
   h1 {
-    font-family: var(--font-family);
     font-size: var(--font-size-2);
     font-weight: 500;
     line-height: 1.3;

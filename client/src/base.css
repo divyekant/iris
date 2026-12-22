@@ -35,7 +35,9 @@ code {
   border-radius: var(--radius-sm);
 }
 
-/* The voice of Iris: titles and section names. The font has one weight. */
+/* The voice of Iris: titles and section names. The font has one weight. Only
+   fixed words of the program use it: words from a mail, from a model or from
+   the person are `theirs`, so a mail can never look as if Iris speaks. */
 h1,
 h2,
 .voice {
@@ -55,6 +57,13 @@ h2 {
   margin: 0;
   font-size: var(--font-size-1);
   line-height: 1.3;
+}
+h1.theirs,
+h2.theirs {
+  font-family: var(--font-family);
+  font-size: var(--font-size-3);
+  font-weight: 500;
+  line-height: 1.25;
 }
 /* One or two sentences under the title that say what the view is for. */
 .lead {

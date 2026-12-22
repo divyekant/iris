@@ -495,7 +495,7 @@
 </script>
 
 {#if reply}
-  <h1 class="title">{reply.topic.replace(/^(\s*re\s*:\s*)+/i, "") || "No subject"}</h1>
+  <h1 class="title theirs">{reply.topic.replace(/^(\s*re\s*:\s*)+/i, "") || "No subject"}</h1>
   {#if reply.earlier > 0}
     <p class="earlier">{reply.earlier === 1 ? "1 earlier mail is" : `${reply.earlier} earlier mails are`} not shown.</p>
   {/if}
@@ -521,7 +521,7 @@
     </article>
   {/each}
 {:else}
-  <h1 class="title">{write ? sent_.subject : "New mail"}</h1>
+  <h1 class="title" class:theirs={write}>{write ? sent_.subject : "New mail"}</h1>
 {/if}
 
 {#if write}

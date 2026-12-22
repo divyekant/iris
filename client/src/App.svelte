@@ -240,7 +240,7 @@
     border-left: 4px solid var(--color-warning);
     padding-left: var(--space-3);
   }
-  :global([role="alert"]) {
+  :global([role="alert"]:not(.say)) {
     border-left: 4px solid var(--color-error);
     padding-left: var(--space-3);
   }
