@@ -138,7 +138,7 @@ test("a send with Bcc says that it waits for the Bcc check, with no time line", 
     app.flushSync();
     assert.match(text(app.target), /Waits for the Bcc check of Gmail\./);
     assert.doesNotMatch(text(app.target), /Leaves now/);
-    assert.equal(app.target.querySelector(".state .meter"), null);
+    assert.equal(app.target.querySelector(".state .bar"), null);
   } finally {
     app.destroy();
     net.restore();

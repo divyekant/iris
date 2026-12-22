@@ -134,6 +134,38 @@ test("on a phone, More opens the other views and a tap goes to one", async () =>
   assert.equal(await tabs.getByRole("button", { name: "More" }).evaluate((b) => b.classList.contains("current")), true);
 });
 
+// The bar and the menu of More, at each window width from the smallest of the Mac app, and in a short window.
+test("the top bar, Stop and the menu of More stay inside the window at each size", async () => {
+  const { base, browser } = await serve();
+  const height = 400;
+  await Promise.all([[false, ""], [true, ""], [false, "mac"]].map(async ([touch, shell]) => {
+    const page = await browser.newPage({ viewport: { width: 1200, height }, hasTouch: touch, reducedMotion: "reduce" });
+    await page.goto(base + "#/review");
+    const stop = page.getByRole("button", { name: "Stop all agent work" });
+    await stop.waitFor();
+    if (shell) await page.evaluate((s) => (document.documentElement.dataset.shell = s), shell);
+    for (const width of [420, 600, 601, 640, 700, 721, 768, 959, 960, 1200]) {
+      const at = `at ${width} px${touch ? ", touch" : ""}${shell ? `, ${shell}` : ""}`;
+      await page.setViewportSize({ width, height });
+      const inside = (box, what) => assert.ok(box && box.x >= 0 && box.y >= 0 && box.x + box.width <= width && box.y + box.height <= height, `${what} leaves the window ${at}: ${JSON.stringify(box)}`);
+      inside(await stop.boundingBox(), "Stop");
+      const open = page.getByRole("button", { name: "More" });
+      await open.scrollIntoViewIfNeeded();
+      inside(await open.boundingBox(), "More");
+      await open.click();
+      const more = page.locator("#more");
+      inside(await more.boundingBox(), "the menu");
+      for (const link of [more.getByRole("link").first(), more.getByRole("link").last()]) {
+        await link.scrollIntoViewIfNeeded();
+        inside(await link.boundingBox(), "a view of the menu");
+      }
+      await page.keyboard.press("Escape");
+      await more.waitFor({ state: "hidden", timeout: 2000 });
+    }
+    await page.close();
+  }));
+});
+
 test("on a phone, the notices fold to one line with a count, and a tap opens them", async () => {
   const { base, browser } = await serve();
   for (const [width, phone] of [[360, true], [600, true], [601, false], [1024, false]]) {

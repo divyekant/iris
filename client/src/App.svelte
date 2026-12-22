@@ -336,8 +336,28 @@
   }
   .tools {
     display: flex;
+    flex: none;
     align-items: center;
     gap: var(--space-2);
+    margin-left: auto;
+  }
+  /* A narrow window: the views move closer together. If they still do not fit,
+     they scroll, so Write and Stop always stay inside the window. */
+  @media (min-width: 601px) and (max-width: 720px) {
+    header {
+      gap: var(--space-4);
+    }
+    nav {
+      min-width: 0;
+      gap: 0;
+      padding-block: var(--space-1);
+      overflow-x: auto;
+      scrollbar-width: none;
+    }
+    nav a,
+    nav button {
+      padding-inline: var(--space-2);
+    }
   }
   .write[aria-current="page"] {
     background: var(--tint-text-strong);
@@ -460,8 +480,13 @@
   }
   @media (min-width: 601px) {
     #more {
-      inset: calc(var(--space-16) - var(--space-1)) auto auto min(var(--x, 0px), calc(100vw - 736px - var(--space-4)));
-      width: min(736px, calc(100vw - var(--space-8)));
+      --width: min(736px, calc(100vw - var(--space-8)));
+      --top: calc(env(safe-area-inset-top) + var(--space-16) - var(--space-1));
+      inset: var(--top) auto auto max(var(--space-4), min(var(--x, 0px), calc(100vw - var(--width) - var(--space-4))));
+      width: var(--width);
+      /* A short window: the menu scrolls, so each view stays in reach. */
+      max-height: calc(100dvh - var(--top) - var(--space-4));
+      overflow-y: auto;
       padding: var(--space-3);
     }
     #more:popover-open {
@@ -496,6 +521,7 @@
     }
     header nav :is(a, button) {
       justify-content: center;
+      box-sizing: border-box;
       min-width: var(--size-touch);
       min-height: var(--size-touch);
     }
