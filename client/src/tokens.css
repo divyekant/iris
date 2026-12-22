@@ -66,6 +66,12 @@
   --transition-fast: 120ms ease;
   --transition-normal: 200ms ease;
 
+  /* The page: a margin for section names, a gap, and one column of text (docs/DESIGN.md, "The page") */
+  --page-margin: 168px;
+  --page-gap: 40px;
+  --page-column: 680px;
+  --page-width: calc(var(--page-margin) + var(--page-gap) + var(--page-column));
+
   /* Tints: a color of the palette over the surface below it. They add no color to the palette. */
   --tint-primary: color-mix(in srgb, var(--color-primary) 12%, transparent);
   --tint-primary-strong: color-mix(in srgb, var(--color-primary) 18%, transparent);

@@ -127,10 +127,10 @@ test("on a phone, More opens the other views and a tap goes to one", async () =>
   await tabs.getByRole("button", { name: "More" }).tap();
   const box = await more.boundingBox();
   assert.ok(box.y >= 0, `More starts at ${box.y} px`);
-  const last = more.getByRole("link", { name: "Signals" });
+  const last = more.getByRole("link", { name: "Measures" });
   await last.scrollIntoViewIfNeeded();
   await last.tap();
-  await page.waitForURL(/#\/signals$/);
+  await page.waitForURL(/#\/measures$/);
   assert.equal(await tabs.getByRole("button", { name: "More" }).evaluate((b) => b.classList.contains("current")), true);
 });
 
@@ -159,13 +159,17 @@ test("on a phone, the notices fold to one line with a count, and a tap opens the
       await line.waitFor({ state: "visible", timeout: 2000 });
       assert.equal(await shown(), 0, `notice cards stay open after a view change at ${width} px`);
     } else {
-      // Show more holds for one view only.
+      // On a wide screen the brief shows three notices. Show more holds for one view only.
+      assert.equal(await line.isVisible(), false, `the line shows on the brief at ${width} px`);
       await notices.getByRole("button", { name: "Show 1 more" }).click();
       await page.waitForFunction(() => document.querySelectorAll("article.notice").length === 4);
+      assert.equal(await shown(), 4);
+      // Each other view starts at its top: the notices fold to the line there too.
       await page.evaluate(() => (location.hash = "#/review"));
-      await page.waitForFunction(() => document.querySelectorAll("article.notice").length === 3);
-      assert.equal(await line.isVisible(), false, `the line shows at ${width} px`);
-      assert.equal(await shown(), 3);
+      await line.waitFor({ state: "visible", timeout: 2000 });
+      assert.equal(await shown(), 0, `notice cards show on the review at ${width} px`);
+      await line.click();
+      await page.waitForFunction(() => [...document.querySelectorAll("article.notice")].filter((e) => e.checkVisibility()).length === 4);
     }
     await page.close();
   }

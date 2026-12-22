@@ -92,7 +92,7 @@ test("the routes of the write view", () => {
   assert.deepEqual(route.parse(route.href.change("d-9")), { view: "write", thread: null, draft: "d-9" });
   assert.deepEqual(route.parse("#/write/d-0"), { view: "home" });
   assert.deepEqual(route.parse("#/write/d-9/x"), { view: "home" });
-  assert.ok(route.NAV.some(([link]) => link === "#/write"));
+  assert.ok(route.MORE.some((g) => g.views.some(([link]) => link === "#/write")));
 });
 
 test("a typed address becomes a chip, and Send waits for a valid one and for text", async () => {
@@ -138,7 +138,7 @@ test("a send with Bcc says that it waits for the Bcc check, with no time line", 
     app.flushSync();
     assert.match(text(app.target), /Waits for the Bcc check of Gmail\./);
     assert.doesNotMatch(text(app.target), /Leaves now/);
-    assert.equal(app.target.querySelector(".state .bar"), null);
+    assert.equal(app.target.querySelector(".state .meter"), null);
   } finally {
     app.destroy();
     net.restore();

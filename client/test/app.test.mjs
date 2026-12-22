@@ -1,18 +1,21 @@
 // The app shell shows the Iris name and the navigation to each view.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { render } from "./render.mjs";
+import { load, render } from "./render.mjs";
+
+const { MORE } = await load("/src/route.ts");
 
 test("the app shows the Iris name and the views", async () => {
   const html = await render("/src/App.svelte");
   assert.match(html, /<a class="name[^"]*" href="#\/brief">[\s\S]*?Iris\s*<\/a>/);
-  for (const view of ["Brief", "Commitments", "Conversations", "Records", "Feed", "Signals", "Measures"]) {
-    assert.match(html, new RegExp(`>${view}</a>`));
-  }
+  // The top row has the four main views. More has each other view, with one line that says what it holds.
+  const row = html.match(/<nav aria-label="Views"[^>]*>([\s\S]*?)<\/nav>/)?.[1] ?? "";
+  assert.deepEqual([...row.matchAll(/<a[^>]*>([^<]+)<\/a>/g)].map((m) => m[1]), ["Brief", "Matters", "Ask", "Review"]);
+  assert.match(row, /<button[^>]*popovertarget="more"[^>]*>\s*More/);
+  for (const [link, label, hint] of MORE.flatMap((g) => g.views)) assert.ok(html.includes(`href="${link}"`) && html.includes(label) && html.includes(hint), label);
 });
 
 test("the app shows the access problem above each view", async () => {
-  const { load } = await import("./render.mjs");
   const { access } = await load("/src/access.svelte.ts");
   // The views start API calls while they render. Keep them pending, so they do not change the state.
   const saved = globalThis.fetch;
@@ -20,9 +23,9 @@ test("the app shows the access problem above each view", async () => {
   access.problem = "Open the sign-in address that iris serve printed.";
   try {
     const html = await render("/src/App.svelte");
-    assert.match(html, /<p[^>]*class="problem[^"]*"[^>]*role="alert"[^>]*>Open the sign-in address that iris serve printed\.<\/p>|<p[^>]*role="alert"[^>]*class="problem[^"]*"[^>]*>Open the sign-in address/);
+    assert.match(html, /<p class="say warning[^"]*" role="alert"[^>]*>Open the sign-in address that iris serve printed\.<\/p>/);
     access.problem = "";
-    assert.doesNotMatch(await render("/src/App.svelte"), /class="problem/);
+    assert.doesNotMatch(await render("/src/App.svelte"), /class="say warning/);
   } finally {
     globalThis.fetch = saved;
     access.problem = "";
@@ -37,7 +40,7 @@ test("the app has the phone tabs and a More popover with the other views", async
   assert.deepEqual([...tabs.matchAll(/href="([^"]+)"/g)].map((m) => m[1]), ["#/brief", "#/matters", "#/ask", "#/review"]);
   assert.match(tabs, /<button[^>]*popovertarget="more"[^>]*>[\s\S]*More/);
   const more = html.match(/<div id="more" popover[^>]*>([\s\S]*?)<\/div>/)?.[1] ?? "";
-  assert.deepEqual([...more.matchAll(/href="([^"]+)"/g)].map((m) => m[1]), ["#/write", "#/outbox", "#/history", "#/jobs", "#/commitments", "#/conversations", "#/records", "#/feed", "#/signals"]);
+  assert.deepEqual([...more.matchAll(/href="([^"]+)"/g)].map((m) => m[1]), ["#/write", "#/outbox", "#/jobs", "#/history", "#/commitments", "#/conversations", "#/records", "#/feed", "#/signals", "#/rules", "#/accounts", "#/measures"]);
 });
 
 // Card R6-06: the Mac app sets data-shell="mac". The window buttons sit at the left of the top bar,
