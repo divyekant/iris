@@ -10,6 +10,7 @@
 mod tools;
 
 use std::cell::Cell;
+use std::io::{self, Write};
 use std::path::Path;
 use std::time::{Duration, Instant};
 
@@ -82,6 +83,9 @@ largest size.";
 const SAVE_NOW: &str = "This session is almost at its largest size. Save your notes with \
 `save_notes`, then end the session with `wait`, `ask` or `done`.";
 
+/// Writes the answer line of one request line.
+pub type Verb<'a> = dyn Fn(&[u8], &mut dyn Write) -> io::Result<()> + 'a;
+
 /// One session of the agent.
 pub struct Agent<'a> {
     pub store: &'a Store,
@@ -91,9 +95,10 @@ pub struct Agent<'a> {
     pub session: i64,
     /// The workspace of the job, after its build.
     pub dir: &'a Path,
-    /// The session socket with no socket: it takes one request line and gives
-    /// one answer line, for the author of this session.
-    pub verb: &'a dyn Fn(&[u8]) -> Vec<u8>,
+    /// The session socket with no socket: it takes one request line and writes
+    /// one answer line, for the author of this session. An answer can be
+    /// large, so write it in parts: the loop keeps only its start.
+    pub verb: &'a Verb<'a>,
     /// One line for each call. It gets no mail text and no key.
     pub log: &'a dyn Fn(&str),
     /// The length of one second of a wait after an error. Shorter in a test.
@@ -315,12 +320,17 @@ impl Agent<'_> {
         (tools::cut(result.unwrap_or_else(|e| e)), failed)
     }
 
-    /// One request on the session socket: the answer line, and if it is ok.
+    /// One request on the session socket: the answer line, and if it is ok. A
+    /// result above [`RESULT_MAX`] comes back with only its start.
     fn ask_verb(&self, verb: &str, args: Value) -> (String, bool) {
         let line = json!({ "v": 1, "verb": verb, "args": args }).to_string();
-        let answer = (self.verb)(line.as_bytes());
-        let ok = answer.starts_with(b"{\"ok\":true");
-        (String::from_utf8_lossy(&answer).trim_end().into(), ok)
+        let mut out = Head(Vec::new());
+        // An answer can fail after its first part.
+        if (self.verb)(line.as_bytes(), &mut out).is_err() {
+            return ("the answer was cut: try again".into(), false);
+        }
+        let ok = out.0.starts_with(b"{\"ok\":true");
+        (String::from_utf8_lossy(&out.0).trim_end().into(), ok)
     }
 
     /// The next answer of the model, with a reservation for each try. A retry
@@ -495,6 +505,22 @@ fn now_ms() -> i64 {
         .map_or(0, |d| d.as_millis() as i64)
 }
 
+/// Keeps the start of an answer, a little more than one tool result, and drops
+/// the rest: a list or the document of a changeset has no largest size.
+struct Head(Vec<u8>);
+
+impl Write for Head {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        let room = (RESULT_MAX + 1024).saturating_sub(self.0.len());
+        self.0.extend_from_slice(&bytes[..bytes.len().min(room)]);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
 /// The question at the limit. The limit that it offers pays a call of `least`,
 /// and one of `full` where the largest limit permits it. If no permitted limit
 /// pays `least`, it names what the person can do in its place.
@@ -529,6 +555,18 @@ fn limit_question(job: i64, c: &cost::JobCost, least: u64, full: u64) -> String 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_answer_of_a_verb_has_a_largest_size_in_memory() {
+        let mut h = Head(Vec::new());
+        h.write_all(b"{\"ok\":true").unwrap();
+        for _ in 0..1_000 {
+            h.write_all(&[b'x'; 5_000]).unwrap();
+        }
+        assert_eq!(h.0.len(), RESULT_MAX + 1024);
+        assert!(h.0.starts_with(b"{\"ok\":true"));
+        assert!(h.0.capacity() < 4 * RESULT_MAX);
+    }
 
     /// The limit that the question offers is a real way to go on.
     #[test]

@@ -166,7 +166,7 @@ fn run_with(
     });
     let verbs = RefCell::new(Vec::new());
     let log = RefCell::new(String::new());
-    let verb = |line: &[u8]| {
+    let verb = |line: &[u8], out: &mut dyn Write| {
         let r: Value = serde_json::from_slice(line).unwrap();
         assert_eq!(r["v"], 1);
         let name = r["verb"].as_str().unwrap().to_string();
@@ -175,8 +175,20 @@ fn run_with(
         }
         verbs.borrow_mut().push((name.clone(), r["args"].clone()));
         match name.as_str() {
-            "show" => b"{\"ok\":false,\"code\":4,\"error\":\"no such thing\"}\n".to_vec(),
-            _ => format!("{{\"ok\":true,\"result\":\"{MAIL}\"}}\n").into_bytes(),
+            "show" => out.write_all(b"{\"ok\":false,\"code\":4,\"error\":\"no such thing\"}\n"),
+            "list" => {
+                out.write_all(b"{\"ok\":true,\"result\":\"")?;
+                for _ in 0..5_000 {
+                    out.write_all(&[b'x'; 1_000])?;
+                }
+                out.write_all(b"\"}\n")
+            }
+            // The answer fails after its first part.
+            "search" => {
+                out.write_all(b"{\"ok\":true,\"result\":\"a part")?;
+                Err(std::io::Error::other("cut"))
+            }
+            _ => writeln!(out, "{{\"ok\":true,\"result\":\"{MAIL}\"}}"),
         }
     };
     Agent {
@@ -277,6 +289,57 @@ fn no_tool_runs_after_the_end_of_the_session() {
         ],
     );
     assert_eq!((o.seen.len(), o.verbs.len()), (1, 1));
+}
+
+/// A stop closes the connection of a call that has no answer. The loop comes
+/// back only after the end of the call, and no tool runs.
+#[test]
+fn a_stop_during_a_call_ends_the_loop_at_once() {
+    let (closed, when) = mpsc::channel();
+    let o = run_with("pending", None, move |l, tx| {
+        let (mut s, _) = l.accept().unwrap();
+        tx.send(read_request(&mut s)).unwrap();
+        let root =
+            std::env::temp_dir().join(format!("iris-agent-loop-pending-{}", std::process::id()));
+        let store = Store::open(&root.join("data")).unwrap();
+        let stop = std::time::Instant::now();
+        end(&store, 1, EndReason::Stop, None, 4).unwrap();
+        // No answer goes out: the read ends when the loop closes the call.
+        s.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
+        let read = s.read(&mut [0; 1]);
+        closed.send((read, stop.elapsed())).unwrap();
+    });
+    let (read, time) = when.recv_timeout(Duration::from_secs(20)).unwrap();
+    // The end of the connection, or a reset, and not the time-out of the read.
+    match read {
+        Ok(n) => assert_eq!(n, 0),
+        Err(e) => assert_eq!(e.kind(), std::io::ErrorKind::ConnectionReset),
+    }
+    assert!(time < Duration::from_secs(2), "{time:?}");
+    assert_eq!((o.seen.len(), o.verbs.len()), (1, 0));
+    // The provider can charge a call that Iris stopped.
+    assert!(o.cost.unknown_micro_usd > 0 && o.cost.cost_micro_usd == 0);
+}
+
+#[test]
+fn a_large_or_cut_answer_of_a_verb_stays_small_and_clear() {
+    let o = run(
+        "answers",
+        None,
+        vec![
+            tools(
+                &[("list", json!({})), ("search", json!({"text": "x"}))],
+                1_000,
+            ),
+            tools(&[("done", json!({"why": "ready"}))], 2_000),
+        ],
+    );
+    let results = o.seen[1]["messages"][2]["content"].as_array().unwrap();
+    let text = |i: usize| results[i]["content"].as_str().unwrap();
+    assert!(results[0]["is_error"] != true && text(0).starts_with("{\"ok\":true"));
+    assert!(text(0).len() <= iris_agent::RESULT_MAX, "{}", text(0).len());
+    assert!(results[1]["is_error"] == true);
+    assert_eq!(text(1), "the answer was cut: try again");
 }
 
 #[test]
