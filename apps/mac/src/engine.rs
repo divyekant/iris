@@ -280,6 +280,35 @@ fn plain_id(id: &str) -> bool {
         && n.bytes().all(|b| b.is_ascii_digit())
 }
 
+/// The command of "Start Iris": `iris service install` for the data folder
+/// of the app.
+pub fn install(iris: &Path, data: Option<&Path>) -> Command {
+    let mut c = Command::new(iris);
+    c.args(["service", "install"]);
+    if let Some(data) = data {
+        c.arg("--data").arg(data);
+    }
+    c.stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    c
+}
+
+/// Show one notice. `add` gives it to the notice center of macOS, and is
+/// `None` when the app has no center. If macOS does not take it, `script`
+/// shows it, but not when the person turned the notices of Iris off.
+pub fn deliver(
+    n: &Notice,
+    add: Option<impl FnOnce(&Notice) -> bool>,
+    turned_off: impl FnOnce() -> bool,
+    script: impl FnOnce(Command),
+) {
+    let shown = add.is_some_and(|add| add(n) || turned_off());
+    if !shown {
+        script(osascript(&n.title, &n.body));
+    }
+}
+
 /// The system notice when the notice API of the app fails: the fixed script
 /// of the engine (`crates/iris/src/notify.rs`). The words are arguments,
 /// never part of the script.
@@ -378,12 +407,61 @@ mod tests {
     }
 
     #[test]
+    fn start_iris_installs_the_service_for_the_data_folder_of_the_app() {
+        let args = |data: Option<&str>| {
+            let c = install(Path::new("/x/iris"), data.map(Path::new));
+            assert_eq!(c.get_program(), "/x/iris");
+            c.get_args()
+                .map(|a| a.to_string_lossy().into_owned())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(args(None), ["service", "install"]);
+        assert_eq!(
+            args(Some("/d/my iris")),
+            ["service", "install", "--data", "/d/my iris"]
+        );
+        // The wiring in mac.rs: the setting goes to the command.
+        let mac = include_str!("mac.rs");
+        assert!(mac.contains("engine::install(&iris, shell.data.as_deref())"));
+    }
+
+    #[test]
+    fn the_script_shows_a_notice_only_when_macos_refuses_it() {
+        let n = Notice {
+            id: "n-1".into(),
+            title: "T".into(),
+            body: "B".into(),
+            route: "#/brief".into(),
+        };
+        // (the answer of the center, notices turned off, the script runs)
+        for (center, off, script) in [
+            (Some(true), false, false),
+            (Some(false), false, true),
+            (Some(false), true, false),
+            (None, false, true),
+        ] {
+            let mut ran = None;
+            let add = center.map(|taken| {
+                move |got: &Notice| {
+                    assert_eq!(got.id, "n-1");
+                    taken
+                }
+            });
+            deliver(&n, add, || off, |c| ran = Some(c));
+            assert_eq!(ran.is_some(), script, "{center:?} {off}");
+            if let Some(c) = ran {
+                let words: Vec<_> = c.get_args().skip(6).collect();
+                assert_eq!(words, ["Iris: T", "B"]);
+            }
+        }
+    }
+
+    #[test]
     fn the_notice_thread_never_waits_for_osascript_without_a_limit() {
         let mac = include_str!("mac.rs");
-        let all = mac.matches("engine::osascript(").count();
-        let limited = mac.matches("engine::run(engine::osascript(").count();
-        assert!(all > 0);
-        assert_eq!(all, limited);
+        // The script of `deliver` runs in `run`, and no other call makes one.
+        assert!(!mac.contains("osascript("));
+        assert!(mac.contains("engine::run(script, engine::SHOW_WAIT)"));
         assert!(mac.contains("engine::next_poll("));
     }
 

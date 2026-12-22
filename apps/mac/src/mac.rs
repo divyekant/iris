@@ -13,8 +13,9 @@ use objc2::{define_class, msg_send, AnyThread, DefinedClass};
 use objc2_foundation::{ns_string, NSBundle, NSDictionary, NSError, NSString, NSUserDefaults};
 use objc2_user_notifications::{
     UNAuthorizationOptions, UNAuthorizationStatus, UNMutableNotificationContent, UNNotification,
-    UNNotificationPresentationOptions, UNNotificationRequest, UNNotificationResponse,
-    UNNotificationSettings, UNUserNotificationCenter, UNUserNotificationCenterDelegate,
+    UNNotificationContent, UNNotificationPresentationOptions, UNNotificationRequest,
+    UNNotificationResponse, UNNotificationSettings, UNUserNotificationCenter,
+    UNUserNotificationCenterDelegate,
 };
 use tauri::image::Image;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
@@ -239,16 +240,7 @@ fn start(app: AppHandle) {
     std::thread::spawn(move || {
         let shell = app.state::<Shell>();
         if let Some(iris) = engine::program(&shell.home, |p| p.exists()) {
-            let mut c = std::process::Command::new(iris);
-            c.args(["service", "install"]);
-            if let Some(data) = &shell.data {
-                c.arg("--data").arg(data);
-            }
-            let _ = c
-                .stdin(std::process::Stdio::null())
-                .stdout(std::process::Stdio::null())
-                .stderr(std::process::Stdio::null())
-                .status();
+            let _ = engine::install(&iris, shell.data.as_deref()).status();
         }
         // The engine needs a moment to bind its socket.
         for _ in 0..20 {
@@ -381,11 +373,7 @@ define_class!(
             response: &UNNotificationResponse,
             done: &DynBlock<dyn Fn()>,
         ) {
-            let info = response.notification().request().content().userInfo();
-            let route = info
-                .objectForKey(ns_string!("route"))
-                .and_then(|r| r.downcast::<NSString>().ok())
-                .map(|r| r.to_string());
+            let route = route(&response.notification().request().content());
             let app = self.ivars().clone();
             let h = app.clone();
             let _ = app.run_on_main_thread(move || show(&h, route));
@@ -440,17 +428,9 @@ impl Center {
         })
     }
 
-    /// Give one notice to macOS. False when macOS did not take the notice,
-    /// but not when the person turned the notices of Iris off: that person
-    /// gets no notice another way.
-    fn show(&self, n: &engine::Notice) -> bool {
-        let content = UNMutableNotificationContent::new();
-        content.setTitle(&NSString::from_str(&n.title));
-        content.setBody(&NSString::from_str(&n.body));
-        let info =
-            NSDictionary::from_slices(&[ns_string!("route")], &[&*NSString::from_str(&n.route)]);
-        // SAFETY: a dictionary of strings is a property list.
-        unsafe { content.setUserInfo(info.cast_unchecked()) };
+    /// Give one notice to macOS. False when macOS did not take the notice.
+    fn add(&self, n: &engine::Notice) -> bool {
+        let content = content(n);
         let id = NSString::from_str(&n.id);
         let request =
             UNNotificationRequest::requestWithIdentifier_content_trigger(&id, &content, None);
@@ -460,7 +440,7 @@ impl Center {
         });
         self.center
             .addNotificationRequest_withCompletionHandler(&request, Some(&added));
-        rx.recv_timeout(engine::SHOW_WAIT).unwrap_or(false) || self.turned_off()
+        rx.recv_timeout(engine::SHOW_WAIT).unwrap_or(false)
     }
 
     /// True when the person turned the notices of Iris off.
@@ -477,11 +457,55 @@ impl Center {
     }
 }
 
+/// The words of a notice, with its route in `userInfo`.
+fn content(n: &engine::Notice) -> Retained<UNMutableNotificationContent> {
+    let content = UNMutableNotificationContent::new();
+    content.setTitle(&NSString::from_str(&n.title));
+    content.setBody(&NSString::from_str(&n.body));
+    let info = NSDictionary::from_slices(&[ns_string!("route")], &[&*NSString::from_str(&n.route)]);
+    // SAFETY: a dictionary of strings is a property list.
+    unsafe { content.setUserInfo(info.cast_unchecked()) };
+    content
+}
+
+/// The route that [`content`] wrote.
+fn route(content: &UNNotificationContent) -> Option<String> {
+    let route = content.userInfo().objectForKey(ns_string!("route"))?;
+    Some(route.downcast::<NSString>().ok()?.to_string())
+}
+
 /// Show one notice through the notice center, and a click opens its route.
 /// If the center refuses the app, the fixed `osascript` of the engine shows
 /// the notice, with no click action.
 fn notify(n: engine::Notice, center: Option<&Center>) {
-    if !center.is_some_and(|c| c.show(&n)) {
-        let _ = engine::run(engine::osascript(&n.title, &n.body), engine::SHOW_WAIT);
+    engine::deliver(
+        &n,
+        center.map(|c| |n: &engine::Notice| c.add(n)),
+        || center.is_some_and(Center::turned_off),
+        |script| {
+            let _ = engine::run(script, engine::SHOW_WAIT);
+        },
+    );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_click_finds_the_route_of_the_notice() {
+        let n = engine::Notice {
+            id: "n-1".into(),
+            title: "T".into(),
+            body: "B".into(),
+            route: "#/mail/m-1".into(),
+        };
+        let c = content(&n);
+        assert_eq!(route(&c), Some(n.route));
+        assert_eq!(
+            (c.title().to_string(), c.body().to_string()),
+            (n.title, n.body)
+        );
+        assert_eq!(route(&UNMutableNotificationContent::new()), None);
     }
 }
