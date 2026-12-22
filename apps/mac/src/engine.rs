@@ -9,6 +9,7 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
@@ -62,9 +63,14 @@ pub fn run(mut c: Command, wait: Duration) -> Result<(), String> {
     }
 }
 
-/// The engine socket in the default data folder of macOS (issue #541).
-pub fn socket(home: &Path) -> PathBuf {
-    home.join("Library/Application Support/iris/iris.sock")
+/// The engine socket in the data folder: `data`, else the default data
+/// folder of macOS. Only an absolute path counts: a Mac app has no useful
+/// working folder.
+pub fn socket(home: &Path, data: Option<&Path>) -> PathBuf {
+    match data {
+        Some(d) if d.is_absolute() => d.join("iris.sock"),
+        _ => home.join("Library/Application Support/iris/iris.sock"),
+    }
 }
 
 /// The `iris` program. A Mac app gets no `PATH` of a shell, so the app looks
@@ -151,6 +157,8 @@ pub fn kept_view(value: &str) -> Option<String> {
 /// One notice to show.
 #[derive(Debug, PartialEq)]
 pub struct Notice {
+    /// The ID of the notice, for example `n-12`.
+    pub id: String,
     pub title: String,
     pub body: String,
     /// The route of the web client that a click opens.
@@ -256,6 +264,7 @@ fn notice(v: &Value) -> Option<Notice> {
     // The engine cuts the text of a job notice for the system notice; the
     // body of a rule notice stays whole (`docs/specs/2026-11-16-notices.md`).
     Some(Notice {
+        id: s("id")?.to_string(),
         title: s("rule_name")?.to_string(),
         body: format!("{}: {}", s("title")?, s("text")?),
         route,
@@ -270,6 +279,55 @@ fn plain_id(id: &str) -> bool {
         && kind.bytes().all(|b| b.is_ascii_lowercase())
         && !n.is_empty()
         && n.bytes().all(|b| b.is_ascii_digit())
+}
+
+/// The command of "Start Iris": `iris service install` for the data folder
+/// of the app.
+pub fn install(iris: &Path, data: Option<&Path>) -> Command {
+    let mut c = Command::new(iris);
+    c.args(["service", "install"]);
+    if let Some(data) = data {
+        c.arg("--data").arg(data);
+    }
+    c.stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    c
+}
+
+/// The answer of the notice center of macOS to one notice.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Added {
+    /// macOS took the notice.
+    Yes,
+    /// macOS gave an error, or the app has no notice center.
+    No,
+    /// No answer in [`SHOW_WAIT`]: macOS can still show the notice.
+    Unknown,
+}
+
+/// Show one notice, at most one time. If `add` says that macOS refused it,
+/// `script` shows it, but not when the person turned the notices of Iris off.
+/// After an unknown answer, nothing shows it again: the menu bar dot and the
+/// brief still have it.
+pub fn deliver(
+    n: &Notice,
+    add: impl FnOnce(&Notice) -> Added,
+    turned_off: impl FnOnce() -> bool,
+    script: impl FnOnce(Command),
+) {
+    if add(n) == Added::No && !turned_off() {
+        script(osascript(&n.title, &n.body));
+    }
+}
+
+/// Wait for the answer of the notice center: `true` if it took the notice.
+pub fn added(answer: &Receiver<bool>, wait: Duration) -> Added {
+    match answer.recv_timeout(wait) {
+        Ok(true) => Added::Yes,
+        Ok(false) => Added::No,
+        Err(_) => Added::Unknown,
+    }
 }
 
 /// The system notice when the notice API of the app fails: the fixed script
@@ -370,12 +428,70 @@ mod tests {
     }
 
     #[test]
+    fn start_iris_installs_the_service_for_the_data_folder_of_the_app() {
+        let args = |data: Option<&str>| {
+            let c = install(Path::new("/x/iris"), data.map(Path::new));
+            assert_eq!(c.get_program(), "/x/iris");
+            c.get_args()
+                .map(|a| a.to_string_lossy().into_owned())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(args(None), ["service", "install"]);
+        assert_eq!(
+            args(Some("/d/my iris")),
+            ["service", "install", "--data", "/d/my iris"]
+        );
+        // The wiring in mac.rs: the setting goes to the command.
+        let mac = include_str!("mac.rs");
+        assert!(mac.contains("engine::install(&iris, shell.data.as_deref())"));
+    }
+
+    #[test]
+    fn the_script_shows_a_notice_only_when_macos_refuses_it() {
+        let n = Notice {
+            id: "n-1".into(),
+            title: "T".into(),
+            body: "B".into(),
+            route: "#/brief".into(),
+        };
+        // (the answer of the center, notices turned off, the script runs)
+        for (center, off, script) in [
+            (Added::Yes, false, false),
+            (Added::No, false, true),
+            (Added::No, true, false),
+            (Added::Unknown, false, false),
+        ] {
+            let mut ran = None;
+            let add = |got: &Notice| {
+                assert_eq!(got.id, "n-1");
+                center
+            };
+            deliver(&n, add, || off, |c| ran = Some(c));
+            assert_eq!(ran.is_some(), script, "{center:?} {off}");
+            if let Some(c) = ran {
+                let words: Vec<_> = c.get_args().skip(6).collect();
+                assert_eq!(words, ["Iris: T", "B"]);
+            }
+        }
+    }
+
+    #[test]
+    fn a_late_answer_of_the_notice_center_shows_no_second_notice() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        assert_eq!(added(&rx, Duration::from_millis(20)), Added::Unknown);
+        // The late answer finds no reader, and the next notice has its own.
+        tx.send(true).unwrap();
+        assert_eq!(added(&rx, SHOW_WAIT), Added::Yes);
+        tx.send(false).unwrap();
+        assert_eq!(added(&rx, SHOW_WAIT), Added::No);
+    }
+
+    #[test]
     fn the_notice_thread_never_waits_for_osascript_without_a_limit() {
         let mac = include_str!("mac.rs");
-        let all = mac.matches("engine::osascript(").count();
-        let limited = mac.matches("engine::run(engine::osascript(").count();
-        assert!(all > 0);
-        assert_eq!(all, limited);
+        // The script of `deliver` runs in `run`, and no other call makes one.
+        assert!(!mac.contains("osascript("));
+        assert!(mac.contains("engine::run(script, engine::SHOW_WAIT)"));
         assert!(mac.contains("engine::next_poll("));
     }
 
@@ -535,9 +651,15 @@ mod tests {
         );
         assert_eq!(program(home, |_| false), None);
         assert_eq!(
-            socket(home),
+            socket(home, None),
             PathBuf::from("/Users/p/Library/Application Support/iris/iris.sock")
         );
+        // The app setting `data`. A relative path has no meaning in an app.
+        assert_eq!(
+            socket(home, Some(Path::new("/Volumes/x/iris"))),
+            PathBuf::from("/Volumes/x/iris/iris.sock")
+        );
+        assert_eq!(socket(home, Some(Path::new("iris"))), socket(home, None));
     }
 
     fn page(ids: &[u64], last: u64) -> Value {
@@ -570,6 +692,7 @@ mod tests {
         assert_eq!(
             full.notices[0],
             Notice {
+                id: "n-8".into(),
                 title: "Clinic".into(),
                 body: "Dr Lee: Results".into(),
                 route: "#/mail/m-8".into()
@@ -659,7 +782,7 @@ mod tests {
     #[test]
     fn a_click_opens_the_mail_or_the_brief() {
         let n = |message: Value| {
-            notice(&json!({ "rule_name": "r", "title": "t", "text": "x", "message": message }))
+            notice(&json!({ "id": "n-1", "rule_name": "r", "title": "t", "text": "x", "message": message }))
                 .unwrap()
                 .route
         };
@@ -674,7 +797,7 @@ mod tests {
     fn a_click_on_a_job_notice_opens_the_job() {
         let job = |id: Value| {
             notice(
-                &json!({ "rule_name": "Job due", "title": "j-7", "text": "x".repeat(500),
+                &json!({ "id": "n-1", "rule_name": "Job due", "title": "j-7", "text": "x".repeat(500),
                 "message": null, "job": id }),
             )
             .unwrap()
@@ -682,8 +805,10 @@ mod tests {
         assert_eq!(job(json!("j-7")).route, "#/jobs/j-7");
         // A rule notice keeps its whole body.
         let long = "s".repeat(200);
-        let rule = notice(&json!({ "rule_name": "r", "title": "Ann", "text": long,
-            "message": null, "job": null }))
+        let rule = notice(
+            &json!({ "id": "n-1", "rule_name": "r", "title": "Ann", "text": long,
+            "message": null, "job": null }),
+        )
         .unwrap();
         assert_eq!(rule.body, format!("Ann: {long}"));
         for odd in ["j-", "j-7/../x", "m-7", "J-7"] {
