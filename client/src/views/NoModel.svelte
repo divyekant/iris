@@ -4,7 +4,7 @@
   show this note while mail waits for a model. Spec 1 section 7.4: the note says
   that a hosted model receives the mail text (issue 826).
 -->
-<div class="no-model" role="status">
+<div class="panel no-model" role="status">
   <p><strong>Iris needs a model to read the rest of your mail.</strong> Until you set one, the brief stays almost empty.</p>
   <p>At the terminal, run one of these commands:</p>
   <ul>
@@ -19,26 +19,26 @@
 
 <style>
   .no-model {
-    border: 1px solid var(--color-border);
-    border-radius: var(--radius-md);
-    padding: var(--space-4);
-    margin: var(--space-6) 0;
+    margin: 0 0 var(--space-12);
   }
-  .no-model p {
-    margin: 0 0 var(--space-2);
+  p {
+    margin: 0 0 var(--space-3);
   }
-  .no-model p:last-child {
+  p:last-child {
     margin: 0;
+    color: var(--color-text-muted);
   }
   ul {
-    margin: 0 0 var(--space-2);
+    margin: 0 0 var(--space-3);
     padding-left: var(--space-6);
   }
   li {
     margin-bottom: var(--space-2);
   }
+  li::marker {
+    color: var(--color-primary);
+  }
   code {
-    font-family: var(--font-family-mono);
     overflow-wrap: anywhere;
   }
 </style>

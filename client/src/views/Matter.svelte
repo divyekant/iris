@@ -122,7 +122,7 @@
   </label>
 {:else}
   <div class="head">
-    <h1>{matter.title}</h1>
+    <h1 class="theirs">{matter.title}</h1>
     {#if confirmed && !gone}<button class="quiet edit" type="button" onclick={start}>Edit</button>{/if}
   </div>
 {/if}

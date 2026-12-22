@@ -716,7 +716,14 @@ fn a_slow_rebuild_does_not_hold_a_stop_of_another_job() {
         });
     }
     let stopped = rx.recv_timeout(Duration::from_secs(20));
-    let a_reaped = session(&f.store, a).unwrap().reaped_ms.is_some();
+    // The stop comes back at the reap of B. A can need one more turn.
+    let end = Instant::now() + Duration::from_secs(20);
+    let reaped = || session(&f.store, a).unwrap().reaped_ms.is_some();
+    while !reaped() && Instant::now() < end {
+        s.turn(now());
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let a_reaped = reaped();
     let built_early = !marker.exists();
     drop(held);
     assert_eq!(stopped.expect("the stop came back").unwrap(), (b, Ok(())));

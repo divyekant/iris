@@ -16,6 +16,13 @@ use tower::ServiceExt;
 
 const NOW: i64 = 1_794_787_200_000;
 
+/// The real time, for a changeset that the API decides on: the API reads the
+/// clock, and a changeset submitted at [`NOW`] expires after a time.
+fn now() -> i64 {
+    let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+    t.unwrap().as_millis() as i64
+}
+
 struct TempDir(PathBuf);
 
 impl Drop for TempDir {
@@ -355,7 +362,7 @@ fn the_ids_parser_accepts_only_message_ids_and_keeps_their_order() {
 async fn approves_and_denies_the_actions_of_one_changeset_together() {
     let dir = temp("decide");
     let s = store(&dir);
-    let cs = changeset(&s, "Clean up.", &[&["t-1"], &["m-3"]], NOW);
+    let cs = changeset(&s, "Clean up.", &[&["t-1"], &["m-3"]], now());
     let (_, doc) = get(&s, &format!("/api/changesets/cs-{cs}")).await;
     let hash = |i: usize| doc["actions"][i]["hash"].as_str().unwrap().to_string();
     let uri = format!("/api/changesets/cs-{cs}/decide");
@@ -583,7 +590,7 @@ async fn lists_each_action_that_a_rule_decided() {
 async fn the_person_withdraws_an_open_changeset() {
     let dir = temp("withdraw");
     let s = store(&dir);
-    let cs = changeset(&s, "Clean up.", &[&["t-1"], &["m-3"]], NOW);
+    let cs = changeset(&s, "Clean up.", &[&["t-1"], &["m-3"]], now());
     let (_, doc) = get(&s, &format!("/api/changesets/cs-{cs}")).await;
     let hash = doc["actions"][0]["hash"].as_str().unwrap().to_string();
     // One action approved (it waits for apply), one waits for the person.
@@ -616,7 +623,7 @@ async fn withdraws_each_changeset_once() {
     let dir = temp("withdraw-states");
     let s = store(&dir);
     // A changeset with a new revision that is a draft: the open action and the draft action are cancelled.
-    let draft = changeset(&s, "Clean up.", &[&["t-1"]], NOW);
+    let draft = changeset(&s, "Clean up.", &[&["t-1"]], now());
     revise(&s, draft, &agent()).unwrap();
     add_action(
         &s,
@@ -641,7 +648,7 @@ async fn withdraws_each_changeset_once() {
     assert_eq!(all, ["cancelled", "cancelled"], "{after}");
 
     // A closed changeset: the person denied its only action. The denial stays.
-    let closed = changeset(&s, "Read.", &[&["m-3"]], NOW);
+    let closed = changeset(&s, "Read.", &[&["m-3"]], now());
     let deny = json!({ "actions": [{ "revision": 1, "n": 1, "approve": false }] }).to_string();
     assert_eq!(
         post(&s, &format!("/api/changesets/cs-{closed}/decide"), &deny)

@@ -5,7 +5,7 @@ import { load } from "./render.mjs";
 
 const fx = await load("/dev/fixtures.ts");
 const l = await load("/src/ledger.ts");
-const { parse, NAV } = await load("/src/route.ts");
+const { parse, MORE } = await load("/src/route.ts");
 const base = fx.ledger.entries[1];
 const e = (x) => ({ ...base, ...x });
 
@@ -111,5 +111,5 @@ test("the entries group by the local day, in the order of the list", () => {
 
 test("the History link opens the view", () => {
   assert.deepEqual(parse("#/history"), { view: "history" });
-  assert.ok(NAV.some(([link, label]) => link === "#/history" && label === "History"));
+  assert.ok(MORE.some((g) => g.views.some(([link, label]) => link === "#/history" && label === "History")));
 });

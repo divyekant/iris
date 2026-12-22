@@ -79,7 +79,7 @@
 </script>
 
 <article>
-  <h1>{message.subject || "No subject"}</h1>
+  <h1 class="theirs">{message.subject || "No subject"}</h1>
 
   {#if marks.length > 0 || sender.sender_kind === "hostile"}
     <p class="danger" role="alert">

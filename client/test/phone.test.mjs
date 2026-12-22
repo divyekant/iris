@@ -127,11 +127,43 @@ test("on a phone, More opens the other views and a tap goes to one", async () =>
   await tabs.getByRole("button", { name: "More" }).tap();
   const box = await more.boundingBox();
   assert.ok(box.y >= 0, `More starts at ${box.y} px`);
-  const last = more.getByRole("link", { name: "Signals" });
+  const last = more.getByRole("link", { name: "Measures" });
   await last.scrollIntoViewIfNeeded();
   await last.tap();
-  await page.waitForURL(/#\/signals$/);
+  await page.waitForURL(/#\/measures$/);
   assert.equal(await tabs.getByRole("button", { name: "More" }).evaluate((b) => b.classList.contains("current")), true);
+});
+
+// The bar and the menu of More, at each window width from the smallest of the Mac app, and in a short window.
+test("the top bar, Stop and the menu of More stay inside the window at each size", async () => {
+  const { base, browser } = await serve();
+  const height = 400;
+  await Promise.all([[false, ""], [true, ""], [false, "mac"]].map(async ([touch, shell]) => {
+    const page = await browser.newPage({ viewport: { width: 1200, height }, hasTouch: touch, reducedMotion: "reduce" });
+    await page.goto(base + "#/review");
+    const stop = page.getByRole("button", { name: "Stop all agent work" });
+    await stop.waitFor();
+    if (shell) await page.evaluate((s) => (document.documentElement.dataset.shell = s), shell);
+    for (const width of [420, 600, 601, 640, 700, 721, 768, 959, 960, 1200]) {
+      const at = `at ${width} px${touch ? ", touch" : ""}${shell ? `, ${shell}` : ""}`;
+      await page.setViewportSize({ width, height });
+      const inside = (box, what) => assert.ok(box && box.x >= 0 && box.y >= 0 && box.x + box.width <= width && box.y + box.height <= height, `${what} leaves the window ${at}: ${JSON.stringify(box)}`);
+      inside(await stop.boundingBox(), "Stop");
+      const open = page.getByRole("button", { name: "More" });
+      await open.scrollIntoViewIfNeeded();
+      inside(await open.boundingBox(), "More");
+      await open.click();
+      const more = page.locator("#more");
+      inside(await more.boundingBox(), "the menu");
+      for (const link of [more.getByRole("link").first(), more.getByRole("link").last()]) {
+        await link.scrollIntoViewIfNeeded();
+        inside(await link.boundingBox(), "a view of the menu");
+      }
+      await page.keyboard.press("Escape");
+      await more.waitFor({ state: "hidden", timeout: 2000 });
+    }
+    await page.close();
+  }));
 });
 
 test("on a phone, the notices fold to one line with a count, and a tap opens them", async () => {
@@ -159,16 +191,86 @@ test("on a phone, the notices fold to one line with a count, and a tap opens the
       await line.waitFor({ state: "visible", timeout: 2000 });
       assert.equal(await shown(), 0, `notice cards stay open after a view change at ${width} px`);
     } else {
-      // Show more holds for one view only.
+      // On a wide screen the brief shows three notices. Show more holds for one view only.
+      assert.equal(await line.isVisible(), false, `the line shows on the brief at ${width} px`);
       await notices.getByRole("button", { name: "Show 1 more" }).click();
       await page.waitForFunction(() => document.querySelectorAll("article.notice").length === 4);
+      assert.equal(await shown(), 4);
+      // Each other view starts at its top: the notices fold to the line there too.
       await page.evaluate(() => (location.hash = "#/review"));
-      await page.waitForFunction(() => document.querySelectorAll("article.notice").length === 3);
-      assert.equal(await line.isVisible(), false, `the line shows at ${width} px`);
-      assert.equal(await shown(), 3);
+      await line.waitFor({ state: "visible", timeout: 2000 });
+      assert.equal(await shown(), 0, `notice cards show on the review at ${width} px`);
+      await line.click();
+      await page.waitForFunction(() => [...document.querySelectorAll("article.notice")].filter((e) => e.checkVisibility()).length === 4);
     }
     await page.close();
   }
+});
+
+// A notice with the shared look (`say`) has a dot at the left, and no other rule of the
+// page moves its text over the dot or adds a line of another tone.
+test("the text of a notice starts after its dot, also when the notice is an alert", async () => {
+  const { base, browser } = await serve();
+  const page = await browser.newPage({ viewport: { width: 1280, height: 800 }, reducedMotion: "reduce" });
+  await page.route("**/api/status", async (route) => {
+    const status = await (await route.fetch()).json();
+    status.accounts[0].state = "needs_sign_in";
+    await route.fulfill({ json: status });
+  });
+  await page.goto(base + "#/brief");
+  const notice = page.locator(".say", { hasText: "stopped the sign-in of" });
+  await notice.waitFor();
+  assert.equal(await notice.getAttribute("role"), "alert");
+  const wrong = await page.locator(".say").evaluateAll((all) =>
+    all
+      .map((e) => {
+        const [box, dot] = [getComputedStyle(e), getComputedStyle(e, "::before")];
+        return { text: e.textContent.trim().slice(0, 40), gap: parseFloat(box.paddingLeft) - parseFloat(dot.left) - parseFloat(dot.width), line: parseFloat(box.borderLeftWidth) };
+      })
+      .filter((n) => !(n.gap >= 4) || n.line > 0),
+  );
+  assert.deepEqual(wrong, []);
+  await page.close();
+});
+
+// The words of Iris use the voice font. A title, a subject, a goal, the name of a rule and each
+// other text from a mail, a model or a person use the main font (docs/DESIGN.md, "Type").
+test("no view shows words from the data in the voice font", async () => {
+  const { base, browser } = await serve();
+  let seen = 0;
+  const routes = [...ROUTES, ...MORE];
+  // Four pages at a time, so that the test is short.
+  const walkRoutes = async () => {
+    const page = await browser.newPage({ viewport: { width: 1280, height: 800 }, reducedMotion: "reduce" });
+    for (let route = routes.shift(); route; route = routes.shift()) await look(page, route);
+    await page.close();
+  };
+  const look = async (page, route) => {
+    await page.goto("about:blank");
+    await page.goto(base + route, { waitUntil: "networkidle" });
+    await page.waitForSelector("main h1, main h2");
+    const [voice, wrong] = await page.evaluate(async () => {
+      const data = new Set();
+      const walk = (value, key = "") => {
+        if (typeof value === "string") /^(title|subject|topic|goal|quote|snippet|summary|question|why|text|body)$/.test(key) && data.add(value.trim());
+        else if (value && typeof value === "object") for (const [k, v] of Object.entries(value)) walk(v, Array.isArray(value) ? key : k);
+      };
+      const fixtures = await import("/dev/fixtures.ts");
+      walk({ ...fixtures });
+      for (const rule of fixtures.policy.rules) data.add(rule.name);
+      const face = getComputedStyle(document.documentElement).getPropertyValue("--font-family-voice").trim();
+      const first = (family) => family.split(",")[0].replace(/["']/g, "");
+      const spoken = [...document.querySelectorAll("body *")]
+        .filter((e) => first(getComputedStyle(e).fontFamily) === first(face))
+        .flatMap((e) => [...e.childNodes].filter((n) => n.nodeType === Node.TEXT_NODE).map((n) => n.textContent.trim()))
+        .filter(Boolean);
+      return [spoken.length, spoken.filter((text) => data.has(text))];
+    });
+    seen += voice;
+    assert.deepEqual(wrong, [], `${route} shows words from the data in the voice font`);
+  };
+  await Promise.all([1, 2, 3, 4].map(walkRoutes));
+  assert.ok(seen > 20, `${seen} texts in the voice font`);
 });
 
 // Each control and line of text that is in the visible area keeps out of the safe-area
@@ -210,8 +312,11 @@ test("the page keeps out of the notch and the home indicator", async () => {
     await cdp.send("Emulation.setSafeAreaInsetsOverride", { insets });
     const edges = [insets.top, insets.right, insets.bottom, insets.left, false];
     for (const route of ["#/brief", "#/review"]) {
-      await page.goto(base + route);
+      // A full load of each view, with its data and its fonts, so that the page does not grow after the scroll.
+      await page.goto("about:blank");
+      await page.goto(base + route, { waitUntil: "networkidle" });
       await page.waitForSelector("main h1, main h2");
+      await page.evaluate(() => document.fonts.ready.then(() => {}));
       assert.deepEqual(await page.evaluate(unsafe, edges), [], `${route} at ${width} x ${height}, top of the page`);
       // At the end of the page, the footer is above the tabs or the home indicator.
       await page.evaluate(() => scrollTo(0, document.documentElement.scrollHeight));

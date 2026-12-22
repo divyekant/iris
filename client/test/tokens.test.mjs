@@ -46,6 +46,10 @@ export function contrast(a, b) {
   return (hi + 0.05) / (lo + 0.05);
 }
 
+// `part` of the color `a` over the color `b`, as color-mix with transparent gives it.
+const blend = (a, b, part) =>
+  `#${[1, 3, 5].map((i) => Math.round(parseInt(a.slice(i, i + 2), 16) * part + parseInt(b.slice(i, i + 2), 16) * (1 - part)).toString(16).padStart(2, "0")).join("")}`;
+
 test("contrast gives the WCAG values for black and white", () => {
   assert.equal(contrast("#000000", "#ffffff"), 21);
   assert.equal(contrast("#777777", "#777777"), 1);
@@ -90,6 +94,24 @@ for (const name of ["dark", "light"]) {
     }
   });
 
+  // A tint is a part of a color over a background, so its own contrast is not in the palette. Text, muted
+  // text and primary words go on each tint. Faint text goes only on the light tints of text and primary.
+  test(`${name} palette text on each tint meets WCAG AA contrast`, () => {
+    const colors = cssPalette(name);
+    const tints = [...css.matchAll(/--tint-([\w-]+): color-mix\(in srgb, var\(--color-(\w+)\) (\d+)%, transparent\);/g)];
+    assert.equal(tints.length, 6);
+    for (const [, tint, color, part] of tints) {
+      const on = ["text", "primary"].includes(tint) ? ["text", "text_muted", "primary", "text_faint"] : ["text", "text_muted", "primary"];
+      for (const bg of ["background", "background_elevated"]) {
+        const mixed = blend(colors[color], colors[bg], part / 100);
+        for (const text of on) {
+          const ratio = contrast(colors[text], mixed);
+          assert.ok(ratio >= MIN_CONTRAST, `${text} on tint-${tint} over ${bg}: ${ratio.toFixed(2)}`);
+        }
+      }
+    }
+  });
+
   test(`${name} palette has at most 12 unique colors`, () => {
     const unique = new Set(Object.values(cssPalette(name)));
     assert.ok(unique.size <= 12, `${unique.size} colors: ${[...unique].join(" ")}`);
@@ -116,6 +138,33 @@ test("the views use no color literal", () => {
   }
 });
 
+// The voice font is for the fixed words of the program (docs/DESIGN.md, "Type"). A heading or a
+// `voice` element that shows a value is either a sentence of Iris, listed here, or it has `theirs`.
+test("a mail, a model or a person never speaks in the voice font", () => {
+  const OF_IRIS = [
+    /^(title|opening|headline|part\.title|group\.title|g\.day)$/, // Fixed titles, and the words of the brief and of Review with their counts. phone.test.mjs checks what they show.
+    /(\.count|\.length|\.actions|b\.count, 0\))$/, // A count.
+    /^\w+(\.\w+)* === 1 \? "[^"]*" : "[^"]*"$/, // One or many: two fixed words.
+    /^(who|account\.address)$/, // A name inside a sentence of Iris.
+  ];
+  const dir = new URL("../src/", import.meta.url);
+  let theirs = 0;
+  for (const f of readdirSync(dir, { recursive: true }).filter((f) => f.endsWith(".svelte"))) {
+    const text = readFileSync(new URL(f, dir), "utf8").replace(/<(script|style)[\s\S]*?<\/\1>/g, "");
+    const heads = [...text.matchAll(/<(h1|h2)\b([^>]*)>(.*?)<\/\1>/gs), ...text.matchAll(/<(\w+)\b([^>]*class="[^"]*\bvoice\b[^>]*)>(.*?)<\/\1>/gs)];
+    for (const [all, , attributes, inner] of heads) {
+      if (/\btheirs\b/.test(attributes)) {
+        theirs++;
+        continue;
+      }
+      for (const [, value] of inner.matchAll(/\{([^{}#:/@][^{}]*)\}/g)) {
+        assert.ok(OF_IRIS.some((r) => r.test(value)), `${f}: ${all}\nIf these are not fixed words of Iris, add the class "theirs".`);
+      }
+    }
+  }
+  assert.ok(theirs >= 6, `${theirs} titles from a mail, a model or a person`);
+});
+
 test("spacing tokens are the .kalos.yaml scale times the 4px base", () => {
   const scale = JSON.parse(kalos.match(/^ {4}scale: (\[.*\])$/m)[1]);
   for (const n of scale) {
@@ -125,11 +174,11 @@ test("spacing tokens are the .kalos.yaml scale times the 4px base", () => {
   }
 });
 
-test("type scale is 1.25 from a 16px base", () => {
+test("type scale is 1.2 from a 16px base", () => {
   for (let step = -2; step <= 4; step++) {
     const m = css.match(new RegExp(`--font-size-${step}: ([\\d.]+)rem;`));
     assert.ok(m, `--font-size-${step}`);
-    assert.ok(Math.abs(Number(m[1]) - 1.25 ** step) < 0.0001, `--font-size-${step}`);
+    assert.ok(Math.abs(Number(m[1]) - 1.2 ** step) < 0.0001, `--font-size-${step}`);
   }
 });
 

@@ -367,7 +367,8 @@ that permits `bwrap` but not the `iris` program to make a user namespace
 (the AppArmor rule of Ubuntu 24.04, with a profile for `bwrap` only)
 passes the probe. Then a session with a read path folder does not start,
 and the spawn error names the overlay (fail closed). A session with no
-read path folder is not changed. Known limit, issue #518.
+read path folder is not changed. `docs/DEPLOYMENT.md` gives the two
+profiles (issue #518).
 
 ## Options not chosen
 
@@ -515,9 +516,17 @@ the files of the agent in it count as memory until the session ends.
 - The init of a PID namespace becomes a zombie only after each process of
   the namespace ended. Evidence: `pid_namespaces(7)`. The Linux lifetime
   test proves it.
-- `bwrap` of Ubuntu 24.04 can make a user namespace under the AppArmor rule
-  of that release. Evidence: pending. If not, `check` fails with the reason
-  and no agent runs (fail closed).
+- `bwrap` of Ubuntu 24.04 cannot make a user namespace with capabilities
+  under the AppArmor rule of that release until a profile permits it: then
+  `check` fails with the reason and no agent runs (fail closed). Evidence
+  (issue #518, GitHub runners of 2026-12-22, the rule on, the tests of
+  `iris-session`):
+
+  | Profiles | Ubuntu 24.04.5, `bwrap` 0.9.0 | Ubuntu 26.04.1, `bwrap` 0.11.1 |
+  |---|---|---|
+  | None | `bwrap` fails, no session runs | `bwrap` fails, no session runs |
+  | The Ubuntu profile `bwrap-userns-restrict` | Only the tests of read path folders fail | The same. This is the default state |
+  | That profile and one for `iris` | All pass | All pass |
 - `claude -p` runs with an empty home and `ANTHROPIC_API_KEY` or
   `CLAUDE_CODE_OAUTH_TOKEN`. Evidence: pending, the check of the
   launcher spec (issue #404). If not, the session ends with the error of
