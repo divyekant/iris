@@ -236,8 +236,11 @@ test("the page keeps out of the notch and the home indicator", async () => {
     await cdp.send("Emulation.setSafeAreaInsetsOverride", { insets });
     const edges = [insets.top, insets.right, insets.bottom, insets.left, false];
     for (const route of ["#/brief", "#/review"]) {
-      await page.goto(base + route);
+      // A full load of each view, with its data and its fonts, so that the page does not grow after the scroll.
+      await page.goto("about:blank");
+      await page.goto(base + route, { waitUntil: "networkidle" });
       await page.waitForSelector("main h1, main h2");
+      await page.evaluate(() => document.fonts.ready.then(() => {}));
       assert.deepEqual(await page.evaluate(unsafe, edges), [], `${route} at ${width} x ${height}, top of the page`);
       // At the end of the page, the footer is above the tabs or the home indicator.
       await page.evaluate(() => scrollTo(0, document.documentElement.scrollHeight));
