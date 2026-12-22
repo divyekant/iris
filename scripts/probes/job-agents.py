@@ -138,27 +138,38 @@ def rows(db, sql, *args):
         c.close()
 
 
-def memory_kb(engine, helper, group):
+def memory_kb(engine, helper, group, data):
     """The memory of the engine, and of the processes of the session."""
     out = subprocess.run(
-        ["ps", "-axo", "pid=,ppid=,pgid=,rss="], capture_output=True, text=True, check=True
-    ).stdout
-    table = [tuple(map(int, line.split())) for line in out.splitlines()]
-    return memory_of(table, engine, helper, group)
+        ["ps", "-axww", "-o", "pid=,ppid=,pgid=,rss=,args="], capture_output=True, check=True
+    ).stdout.decode(errors="replace")
+    return memory_of(processes(out), engine, helper, group, data)
 
 
-def memory_of(table, engine, helper, group):
+def processes(text):
+    """The rows of `ps`. A row that is not four numbers and a command is left out."""
+    table = []
+    for line in text.splitlines():
+        words = line.split(None, 4)
+        if len(words) >= 4 and all(w.isascii() and w.isdigit() for w in words[:4]):
+            table.append((*map(int, words[:4]), words[4] if len(words) > 4 else ""))
+    return table
+
+
+def memory_of(table, engine, helper, group, data):
     tree = {engine, helper}
+    # On macOS, launchd starts the process that starts the agent, so it is not
+    # below the engine. Its command, `iris session-job <data dir> ...`, names it:
+    # the data folder of a run has a name of its own.
+    name = os.path.basename(data)
+    tree |= {p for p, _, _, _, args in table if " session-job " in args and name in args}
     if group:
-        tree |= {p for p, _, g, _ in table if g == group}
-        # On macOS, launchd starts the process that starts the agent, so it is
-        # not below the engine. Process 1 is the system.
-        tree |= {parent for _, parent, g, _ in table if g == group and parent > 1}
+        tree |= {p for p, _, g, _, _ in table if g == group}
     size = 0
     while len(tree) != size:
         size = len(tree)
-        tree |= {p for p, parent, _, _ in table if parent in tree}
-    kb = {p: rss for p, _, _, rss in table}
+        tree |= {p for p, parent, _, _, _ in table if parent in tree}
+    kb = {p: rss for p, _, _, rss, _ in table}
     return kb.get(engine, 0), sum(kb.get(p, 0) for p in tree if p != engine)
 
 
@@ -280,7 +291,7 @@ class FakeAnthropic(http.server.BaseHTTPRequestHandler):
 def measure(iris, data, engine, agent, model):
     db = os.path.join(data, "iris.db")
     job = new_job(db)
-    rest = memory_kb(engine, None, None)[0]
+    rest = memory_kb(engine, None, None, data)[0]
     start = time.monotonic()
     # The session can work before this command ends, so the samples start now.
     command = subprocess.Popen(
@@ -300,7 +311,7 @@ def measure(iris, data, engine, agent, model):
         ) or (None,) * 6
         if command.poll():
             fail(f"iris job run: {command.stderr.read().strip()}")
-        own, processes = memory_kb(engine, s[1], s[2])
+        own, processes = memory_kb(engine, s[1], s[2], data)
         most, other = max(most, own), max(other, processes)
         if s[3] and seconds is None:
             seconds = time.monotonic() - start
@@ -365,6 +376,8 @@ def compare(iris, key, model, limit, runs, agents, more_paths=(), keep=False, ur
         for agent in agents:
             r = sample(iris, key, model, limit, agent, more_paths, keep, url, claude)
             results.append(r)
+            if len(r["replies"]) != 1:
+                print(f"This run of {agent} did not do the job: not one submitted reply.", file=sys.stderr)
             print(json.dumps({k: v for k, v in r.items() if k != "log" or keep}), flush=True)
     return results
 
@@ -505,16 +518,32 @@ def self_check(iris):
     assert (s["usd_low"], s["usd_high"], s["submitted_one_reply"]) == (1, None, 2)
     assert summary([result(None, None)])["usd_low"] is None
 
-    # The process, its parent, its group and its memory: the system, another
-    # program, the engine, the helper, the job process of launchd, the agent, its
-    # child in the group, and a child out of it.
-    table = [(1, 0, 1, 1), (2, 1, 2, 2), (10, 1, 10, 100), (11, 10, 11, 1000)]
-    table += [(12, 1, 12, 10_000), (13, 12, 13, 20_000), (14, 13, 13, 40_000), (15, 14, 15, 80_000)]
-    assert memory_of(table, 10, 11, 13) == (100, 151_000)
-    # Before the start of the agent, and after the end of its leader.
-    assert memory_of(table, 10, None, None) == (100, 1000)
-    late = [(p, 1 if parent == 13 else parent, g, kb) for p, parent, g, kb in table if p != 13]
-    assert memory_of(late, 10, 11, 13) == (100, 121_000)
+    # The system, another program with a child, the engine, the helper, the job
+    # process of launchd, the agent, its child in the group, and one out of it.
+    ps = """    1     0     1      1 /sbin/launchd
+        2     1     2      2 other session-job /x/iris-measure-b 1 -
+        3     1     3      4 login
+       10     1    10    100 iris serve --data /x/iris-measure-a
+       11    10    11   1000 iris hold
+       12     1    12  10000 /x/iris session-job /private/x/iris-measure-a 1 -
+       13    12    13  20000 sh -c claude
+       14    13    13  40000 claude
+       15    14    15  80000
+    """
+    table = processes(ps)
+    assert len(table) == 9, table
+    assert memory_of(table, 10, 11, 13, "/x/iris-measure-a") == (100, 151_000)
+    assert memory_of(table[:5], 10, None, None, "/x/iris-measure-a") == (100, 1000)
+    # The leader ended, and the system or another program has its child.
+    for parent in 1, 3:
+        late = [(p, parent if up == 13 else up, *more) for p, up, *more in table if p != 13]
+        assert memory_of(late, 10, 11, 13, "/x/iris-measure-a") == (100, 131_000)
+    # No row stops the measurement, and a bad row changes no other row.
+    for _ in range(20_000):
+        row = "".join(dice.choice("0129 -.x\t\u0663\ud800") for _ in range(dice.randrange(20)))
+        more = processes(f"{row}\n{ps}")
+        assert more[-9:] == table and len(more) <= 10, row
+        assert all(isinstance(n, int) and n >= 0 for m in more for n in m[:4]), row
 
     native = os.path.realpath(sys.executable)
     assert claude_command(native, None) == ([native], [native])
@@ -529,6 +558,9 @@ for last; do :; done
 case "$last" in *JOB.md*) ;; *) exit 3;; esac
 case "$*" in *"--model claude-opus-5-6 --max-budget-usd 0.5"*) ;; *) exit 4;; esac
 grep -q "Dana asks for a date" JOB.md || exit 5
+echo '{"to":["dana@example.com"],"body":"Yes, 13 March."}' > mail.json
+changeset=$(iris draft t-1 mail.json | grep -o 'cs-[0-9]*' | head -n 1)
+iris submit "$changeset" --why "The reply to Dana."
 echo '{"type":"result","total_cost_usd":0.25,"num_turns":2}'
 """
         agents = ["iris", CLAUDE]
@@ -551,7 +583,7 @@ echo '{"type":"result","total_cost_usd":0.25,"num_turns":2}'
         assert done[2]["engine_mb"] > one["engine_mb"] / 2 > 0, done
         assert (two["usd_low"], two["usd_high"], two["calls"]) == (0.25, 0.25, 2), two
         assert two["processes_mb"] > 0, two
-        assert two["agent"] == CLAUDE and two["end"] == "exit" and two["replies"] == [], two
+        assert two["agent"] == CLAUDE and two["end"] == "exit" and two["replies"] == ["Yes, 13 March."], two
         assert one["replies"] == ["Yes, the 13th."] and one["calls"] == 4, one
         assert one["job"] == "waiting" and one["end"] == "job_state", one
         # Four answers with 1,000 input and 100 output tokens.
