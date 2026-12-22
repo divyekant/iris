@@ -9,6 +9,7 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
@@ -294,18 +295,38 @@ pub fn install(iris: &Path, data: Option<&Path>) -> Command {
     c
 }
 
-/// Show one notice. `add` gives it to the notice center of macOS, and is
-/// `None` when the app has no center. If macOS does not take it, `script`
-/// shows it, but not when the person turned the notices of Iris off.
+/// The answer of the notice center of macOS to one notice.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Added {
+    /// macOS took the notice.
+    Yes,
+    /// macOS gave an error, or the app has no notice center.
+    No,
+    /// No answer in [`SHOW_WAIT`]: macOS can still show the notice.
+    Unknown,
+}
+
+/// Show one notice, at most one time. If `add` says that macOS refused it,
+/// `script` shows it, but not when the person turned the notices of Iris off.
+/// After an unknown answer, nothing shows it again: the menu bar dot and the
+/// brief still have it.
 pub fn deliver(
     n: &Notice,
-    add: Option<impl FnOnce(&Notice) -> bool>,
+    add: impl FnOnce(&Notice) -> Added,
     turned_off: impl FnOnce() -> bool,
     script: impl FnOnce(Command),
 ) {
-    let shown = add.is_some_and(|add| add(n) || turned_off());
-    if !shown {
+    if add(n) == Added::No && !turned_off() {
         script(osascript(&n.title, &n.body));
+    }
+}
+
+/// Wait for the answer of the notice center: `true` if it took the notice.
+pub fn added(answer: &Receiver<bool>, wait: Duration) -> Added {
+    match answer.recv_timeout(wait) {
+        Ok(true) => Added::Yes,
+        Ok(false) => Added::No,
+        Err(_) => Added::Unknown,
     }
 }
 
@@ -435,18 +456,16 @@ mod tests {
         };
         // (the answer of the center, notices turned off, the script runs)
         for (center, off, script) in [
-            (Some(true), false, false),
-            (Some(false), false, true),
-            (Some(false), true, false),
-            (None, false, true),
+            (Added::Yes, false, false),
+            (Added::No, false, true),
+            (Added::No, true, false),
+            (Added::Unknown, false, false),
         ] {
             let mut ran = None;
-            let add = center.map(|taken| {
-                move |got: &Notice| {
-                    assert_eq!(got.id, "n-1");
-                    taken
-                }
-            });
+            let add = |got: &Notice| {
+                assert_eq!(got.id, "n-1");
+                center
+            };
             deliver(&n, add, || off, |c| ran = Some(c));
             assert_eq!(ran.is_some(), script, "{center:?} {off}");
             if let Some(c) = ran {
@@ -454,6 +473,17 @@ mod tests {
                 assert_eq!(words, ["Iris: T", "B"]);
             }
         }
+    }
+
+    #[test]
+    fn a_late_answer_of_the_notice_center_shows_no_second_notice() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        assert_eq!(added(&rx, Duration::from_millis(20)), Added::Unknown);
+        // The late answer finds no reader, and the next notice has its own.
+        tx.send(true).unwrap();
+        assert_eq!(added(&rx, SHOW_WAIT), Added::Yes);
+        tx.send(false).unwrap();
+        assert_eq!(added(&rx, SHOW_WAIT), Added::No);
     }
 
     #[test]

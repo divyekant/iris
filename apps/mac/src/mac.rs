@@ -2,7 +2,7 @@
 //! (`docs/specs/2026-11-17-mac-app.md`, shape A).
 
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{mpsc, Mutex};
 use std::time::Instant;
 
@@ -54,6 +54,8 @@ struct Shell {
     /// The origin of the engine of the last sign-in address, for example
     /// `http://127.0.0.1:4800`. Only this origin loads in the window.
     origin: Mutex<Option<String>>,
+    /// True while the window shows a loaded page of the engine.
+    loaded: AtomicBool,
     /// The menu item with the count of notices.
     count: Mutex<Option<MenuItem<tauri::Wry>>>,
     /// The last count that the menu bar shows. `u64::MAX` before the first.
@@ -73,10 +75,14 @@ pub fn run() {
             socket,
             route: Mutex::new(None),
             origin: Mutex::new(None),
+            loaded: AtomicBool::new(false),
             count: Mutex::new(None),
             open: AtomicU64::new(u64::MAX),
         })
         .setup(|app| {
+            // Before the launch ends: a click on an earlier notice can start
+            // the app, and macOS then gives the click at the end of the launch.
+            let native = take_clicks(app.handle());
             let open = MenuItem::with_id(app, "open", "Open Iris", true, None::<&str>)?;
             let count = MenuItem::with_id(app, "notices", "No notices", true, None::<&str>)?;
             let quit = MenuItem::with_id(app, "quit", "Quit Iris", true, None::<&str>)?;
@@ -110,7 +116,7 @@ pub fn run() {
             let handle = app.handle().clone();
             std::thread::Builder::new()
                 .name("notices".into())
-                .spawn(move || notices(handle))?;
+                .spawn(move || notices(handle, native))?;
             Ok(())
         })
         .build(tauri::generate_context!())
@@ -136,8 +142,14 @@ pub fn run() {
 /// Open the window, or bring it to the front. With a route, show that view.
 fn show(app: &AppHandle, route: Option<String>) {
     if let Some(w) = app.get_webview_window(MAIN) {
-        if let Some(r) = route {
-            let _ = w.eval(format!("location.hash = {}", serde_json::Value::from(r)));
+        let shell = app.state::<Shell>();
+        match route {
+            Some(r) if shell.loaded.load(Ordering::Relaxed) => {
+                let _ = w.eval(format!("location.hash = {}", serde_json::Value::from(r)));
+            }
+            // The page load handler opens the route.
+            Some(r) => *shell.route.lock().unwrap() = Some(r),
+            None => {}
         }
         let _ = w.unminimize();
         let _ = w.show();
@@ -145,6 +157,7 @@ fn show(app: &AppHandle, route: Option<String>) {
         return;
     }
     let shell = app.state::<Shell>();
+    shell.loaded.store(false, Ordering::Relaxed);
     *shell.route.lock().unwrap() = route;
     let _ = app.set_activation_policy(ActivationPolicy::Regular);
     let handle = app.clone();
@@ -160,7 +173,9 @@ fn show(app: &AppHandle, route: Option<String>) {
         .on_navigation(move |url| navigate(&handle, url))
         .on_page_load(|w, p| {
             let engine = is_engine(&w.state::<Shell>(), p.url());
-            if p.event() == PageLoadEvent::Finished && engine {
+            let loaded = p.event() == PageLoadEvent::Finished && engine;
+            w.state::<Shell>().loaded.store(loaded, Ordering::Relaxed);
+            if loaded {
                 let route = w.state::<Shell>().route.lock().unwrap().take();
                 if let Some(r) = route {
                     let _ = w.eval(format!("location.hash = {}", serde_json::Value::from(r)));
@@ -264,8 +279,8 @@ fn start(app: AppHandle) {
 
 /// The notice thread: ask the engine each [`engine::POLL`], show each new
 /// notice, and keep the menu bar dot current.
-fn notices(app: AppHandle) {
-    let center = Center::start(&app);
+fn notices(app: AppHandle, native: bool) {
+    let center = native.then(UNUserNotificationCenter::currentNotificationCenter);
     let socket = app.state::<Shell>().socket.clone();
     let mut poll = engine::Poll::default();
     loop {
@@ -282,7 +297,7 @@ fn notices(app: AppHandle) {
             }
             menu_bar(&app, page.open);
             for n in page.notices {
-                notify(n, center.as_ref());
+                notify(n, center.as_deref());
             }
             if page.more {
                 continue;
@@ -395,66 +410,51 @@ define_class!(
     }
 );
 
-/// The notice center of macOS. One delegate gets the click of each notice,
-/// so no thread waits for a click (issue #590).
-struct Center {
-    center: Retained<UNUserNotificationCenter>,
-    /// The center holds its delegate weakly.
-    _clicks: Retained<Clicks>,
+/// Take the click of each notice, and ask for the permission to show notices.
+/// One delegate gets each click, so no thread waits for one (issue #590).
+/// False when the program does not run from its app bundle: the notice center
+/// then stops the process.
+fn take_clicks(app: &AppHandle) -> bool {
+    let id = NSBundle::mainBundle().bundleIdentifier();
+    if id.is_none_or(|id| id.to_string() != ID) {
+        return false;
+    }
+    let center = UNUserNotificationCenter::currentNotificationCenter();
+    let clicks = Clicks::alloc().set_ivars(app.clone());
+    // SAFETY: `init` of NSObject.
+    let clicks: Retained<Clicks> = unsafe { msg_send![super(clicks), init] };
+    center.setDelegate(Some(ProtocolObject::from_ref(&*clicks)));
+    // The center holds its delegate weakly: keep it until the app ends.
+    std::mem::forget(clicks);
+    // The answer does not matter here: `turned_off` reads the setting.
+    let asked = RcBlock::new(|_granted: Bool, _error: *mut NSError| {});
+    center.requestAuthorizationWithOptions_completionHandler(UNAuthorizationOptions::Alert, &asked);
+    true
 }
 
-impl Center {
-    /// `None` when the program does not run from its app bundle: the notice
-    /// center then stops the process.
-    fn start(app: &AppHandle) -> Option<Center> {
-        let id = NSBundle::mainBundle().bundleIdentifier()?;
-        if id.to_string() != ID {
-            return None;
-        }
-        let center = UNUserNotificationCenter::currentNotificationCenter();
-        let clicks = Clicks::alloc().set_ivars(app.clone());
-        // SAFETY: `init` of NSObject.
-        let clicks: Retained<Clicks> = unsafe { msg_send![super(clicks), init] };
-        center.setDelegate(Some(ProtocolObject::from_ref(&*clicks)));
-        // The answer does not matter here: `show` reads the setting.
-        let asked = RcBlock::new(|_granted: Bool, _error: *mut NSError| {});
-        center.requestAuthorizationWithOptions_completionHandler(
-            UNAuthorizationOptions::Alert,
-            &asked,
-        );
-        Some(Center {
-            center,
-            _clicks: clicks,
-        })
-    }
+/// Give one notice to macOS.
+fn add(center: &UNUserNotificationCenter, n: &engine::Notice) -> engine::Added {
+    let id = NSString::from_str(&n.id);
+    let request =
+        UNNotificationRequest::requestWithIdentifier_content_trigger(&id, &content(n), None);
+    let (tx, rx) = mpsc::channel();
+    let done = RcBlock::new(move |e: *mut NSError| {
+        let _ = tx.send(e.is_null());
+    });
+    center.addNotificationRequest_withCompletionHandler(&request, Some(&done));
+    engine::added(&rx, engine::SHOW_WAIT)
+}
 
-    /// Give one notice to macOS. False when macOS did not take the notice.
-    fn add(&self, n: &engine::Notice) -> bool {
-        let content = content(n);
-        let id = NSString::from_str(&n.id);
-        let request =
-            UNNotificationRequest::requestWithIdentifier_content_trigger(&id, &content, None);
-        let (tx, rx) = mpsc::channel();
-        let added = RcBlock::new(move |e: *mut NSError| {
-            let _ = tx.send(e.is_null());
-        });
-        self.center
-            .addNotificationRequest_withCompletionHandler(&request, Some(&added));
-        rx.recv_timeout(engine::SHOW_WAIT).unwrap_or(false)
-    }
-
-    /// True when the person turned the notices of Iris off.
-    fn turned_off(&self) -> bool {
-        let (tx, rx) = mpsc::channel();
-        let read = RcBlock::new(move |s: std::ptr::NonNull<UNNotificationSettings>| {
-            // SAFETY: the center gives a valid object for the call.
-            let status = unsafe { s.as_ref() }.authorizationStatus();
-            let _ = tx.send(status == UNAuthorizationStatus::Denied);
-        });
-        self.center
-            .getNotificationSettingsWithCompletionHandler(&read);
-        rx.recv_timeout(engine::SHOW_WAIT).unwrap_or(false)
-    }
+/// True when the person turned the notices of Iris off.
+fn turned_off(center: &UNUserNotificationCenter) -> bool {
+    let (tx, rx) = mpsc::channel();
+    let read = RcBlock::new(move |s: std::ptr::NonNull<UNNotificationSettings>| {
+        // SAFETY: the center gives a valid object for the call.
+        let status = unsafe { s.as_ref() }.authorizationStatus();
+        let _ = tx.send(status == UNAuthorizationStatus::Denied);
+    });
+    center.getNotificationSettingsWithCompletionHandler(&read);
+    rx.recv_timeout(engine::SHOW_WAIT).unwrap_or(false)
 }
 
 /// The words of a notice, with its route in `userInfo`.
@@ -477,11 +477,11 @@ fn route(content: &UNNotificationContent) -> Option<String> {
 /// Show one notice through the notice center, and a click opens its route.
 /// If the center refuses the app, the fixed `osascript` of the engine shows
 /// the notice, with no click action.
-fn notify(n: engine::Notice, center: Option<&Center>) {
+fn notify(n: engine::Notice, center: Option<&UNUserNotificationCenter>) {
     engine::deliver(
         &n,
-        center.map(|c| |n: &engine::Notice| c.add(n)),
-        || center.is_some_and(Center::turned_off),
+        |n| center.map_or(engine::Added::No, |c| add(c, n)),
+        || center.is_some_and(turned_off),
         |script| {
             let _ = engine::run(script, engine::SHOW_WAIT);
         },
