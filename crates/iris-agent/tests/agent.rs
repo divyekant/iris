@@ -392,10 +392,23 @@ fn an_error_costs_what_it_can_cost_and_stops_the_loop() {
     let o = run("key", None, vec![bad("401 Unauthorized"), end_turn()]);
     assert_eq!((o.seen.len(), o.cost.unknown_micro_usd), (1, 0));
     assert!(o.question().contains("iris model key"));
-    // Another refusal: one call, which can have a cost.
-    let o = run("form", None, vec![bad("400 Bad Request"), end_turn()]);
-    assert_eq!(o.seen.len(), 1);
-    assert!(o.cost.unknown_micro_usd > 0);
+    // Another refusal: one call, which can have a cost. The question names a
+    // repair, because the same request fails again.
+    for (status, repair) in [
+        ("403 Forbidden", "cannot use the model"),
+        ("404 Not Found", "cannot use the model"),
+        ("400 Bad Request", "(HTTP 400). Look at the credit"),
+        ("402 Payment Required", "(HTTP 402). Look at the credit"),
+    ] {
+        let o = run("form", None, vec![bad(status), end_turn()]);
+        assert_eq!(o.seen.len(), 1);
+        assert_eq!(o.cost.unknown_micro_usd > 0, !status.starts_with("403"));
+        let q = o.question();
+        assert!(
+            q.contains(repair) && q.contains("iris model jobs --model"),
+            "{q}"
+        );
+    }
     // A rate limit and an error of the server can cost their worst case:
     // three calls at most, and never more than the limit.
     for status in ["429 Busy", "500 Down"] {

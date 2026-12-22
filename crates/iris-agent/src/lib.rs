@@ -123,7 +123,11 @@ enum Cause {
         least: u64,
         full: u64,
     },
+    /// The key is refused, or it has no access to the model.
     Key,
+    /// The provider refuses the request with this HTTP status. The same
+    /// request fails again.
+    Rejected(u16),
     Provider,
     Refused,
     Other,
@@ -172,6 +176,11 @@ impl Agent<'_> {
                            jobs. Set a new key with `iris model key`, or another model with \
                            `iris model jobs --model`, then answer."
                 .into(),
+            Cause::Rejected(status) => format!(
+                "Anthropic refused the request (HTTP {status}). Look at the credit and the \
+                 limits of your Anthropic account, or set another model with \
+                 `iris model jobs --model`, then answer."
+            ),
             Cause::Provider => {
                 "The model did not answer after some tries. Answer to try again.".into()
             }
@@ -371,9 +380,11 @@ impl Agent<'_> {
                 Err(
                     Error::NoKey
                     | Error::Rejected {
-                        status: 401 | 403, ..
+                        status: 401 | 403 | 404,
+                        ..
                     },
                 ) => return Err(Cause::Key),
+                Err(Error::Rejected { status, .. }) => return Err(Cause::Rejected(status)),
                 Err(Error::NoConnection(_)) => None,
                 Err(
                     ref e @ (Error::RateLimited { .. } | Error::Transport(_) | Error::Server(_)),

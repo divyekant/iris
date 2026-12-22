@@ -297,7 +297,8 @@ ends with `job_state`. An answer of the person starts a new session, as today.
 |---|---|
 | The limit | "This job used $0.93 of its limit of $1.00, and the next step can cost more than the rest. To go on, set a larger limit with `iris job limit j-4 --usd 2`, then answer." |
 | The limit, when 100 USD does not pay the next step | "This job used $99.98 of its limit of $100.00, and the next step can cost more than the rest. The largest limit of a job is $100.00. Close this job and make a new job for the rest, or use another agent, for example with `iris job run j-4 --agent claude-code`." |
-| The key was refused (401, 403) | "Anthropic refused the API key, or the key cannot use the model for jobs. Set a new key with `iris model key`, or another model with `iris model jobs --model`, then answer." |
+| The key was refused, or it has no access to the model (401, 403, 404) | "Anthropic refused the API key, or the key cannot use the model for jobs. Set a new key with `iris model key`, or another model with `iris model jobs --model`, then answer." |
+| Another refusal of the request, for example 400 when the account has no credit | "Anthropic refused the request (HTTP 400). Look at the credit and the limits of your Anthropic account, or set another model with `iris model jobs --model`, then answer." |
 | The provider fails | "The model did not answer after some tries. Answer to try again." |
 | A refusal of the model | "The model refused this job. Change the goal, or use another agent." |
 | Each other cause | "The agent stopped with no result. Answer to try again." |
