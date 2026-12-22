@@ -7,8 +7,8 @@ reads only, except the policy changes of the web client (see
 (see [Review](#review)), the state verbs of the person (see
 [State verbs](#state-verbs)), the cancel of a send in the outbox (see
 [Outbox](#outbox)), the days of use of the measures page (see
-[Measures](#measures)), and the press of Send in the write view (see
-[Write](#write)).
+[Measures](#measures)), the press of Send in the write view (see
+[Write](#write)), and the model setting (see [Model](#model)).
 
 ## Use
 
@@ -51,7 +51,7 @@ UTC. IDs have the format of specification 1, section 5.7 (`m-42`).
 | `/api/items/{id}/joinable` | `{"joinable": bool}`: true when the item (`c-`, `v-`, `r-` or `s-`) can join a matter now. The item is live (the rule of `matter_live`) and in no open matter. Another kind of ID is a 400. |
 | `/api/items/{id}/job` | The mail that a start of a job from the commitment or conversation `id` grants now: `{"messages": [...]}`. Each entry is the summary of a message (`id`, `thread`, `date`, `from`, `subject`) with `readable`: true when the message can go into a workspace now. The list holds each source message of the item and each message of the thread of each source, in the order of the thread and then the date. The checks and the error codes are those of `POST /api/jobs`. |
 | `POST /api/jobs` | Body `{"item", "goal", "due", "messages"}`: starts a job from one commitment (`c-4`) or conversation (`v-2`) for the person ("Handle this", `docs/specs/2026-11-17-start-job.md`). `goal` is 1 to 2,000 characters after the trim. `due` is an RFC 3339 time, or null. `messages` is the list of message IDs of `/api/items/{id}/job` that the person saw; if it is not the grant of now as a set, the answer is a 409 and no job starts. The scope of the job is the item and the thread of each source message of the item. The answer is 201 with the job document. Another kind of ID, a goal or a due date that is not valid, or another field is a 400. An ID that no item of that form has is a 404. A gone item, an item with no source, or a source that an agent cannot read (hostile mail, a draft, gone, not understood, the source of a signal) is a 409. If a job that is not done has the item in its scope, the answer is a 409 `{"error", "job"}` with that job ID, and no job starts. |
-| `/api/jobs/{id}` | One job (`j-12`): `{"job", "changesets", "threads", "session"}`. `job` is the job document with its events. `changesets` holds each submitted changeset whose author names the job, the first submit first: `{"id", "at", "state", "why", "actions"}`, where `at` is the first submit and `actions` counts the actions of the newest revision in each state (`{"applied": 2}`). A changeset that was never submitted is not in the list. `threads` has one entry for each thread of a wait of the job: the summary of the newest message of the thread that is not gone, with `"gone": false`, or `{"id", "gone": true}`. `session` is the newest session of the job, or null: `{"id", "agent", "state", "end", "exit", "ended"}`. `state` is `starting`, `running`, `ending` (ended, with its processes not reaped yet) or `ended`. `end` is the end reason (`exit`, `stop`, `revoke`, `job_state`, `time_limit`, `engine`, `launch_failed` or `helper_failed`) or null, `exit` is the exit code of an `exit` end or null, and `ended` is the end time or null. The answer streams. If a row of the job does not parse, the answer is a 500 with no part of the job. An ID that no job has is a 404. |
+| `/api/jobs/{id}` | One job (`j-12`): `{"job", "changesets", "threads", "scope", "session", "cost"}`. `job` is the job document with its events. `changesets` holds each submitted changeset whose author names the job, the first submit first: `{"id", "at", "state", "why", "actions"}`, where `at` is the first submit and `actions` counts the actions of the newest revision in each state (`{"applied": 2}`). A changeset that was never submitted is not in the list. `threads` has one entry for each thread of a wait of the job: the summary of the newest message of the thread that is not gone, with `"gone": false`, or `{"id", "gone": true}`. `session` is the newest session of the job, or null: `{"id", "agent", "state", "end", "exit", "ended"}`. `state` is `starting`, `running`, `ending` (ended, with its processes not reaped yet) or `ended`. `end` is the end reason (`exit`, `stop`, `revoke`, `job_state`, `time_limit`, `engine`, `launch_failed` or `helper_failed`) or null, `exit` is the exit code of an `exit` end or null, and `ended` is the end time or null. `cost` is the cost of the sessions of the agent `iris` on the job, in USD as text: `{"limit_usd", "cost_usd", "unknown_usd", "left_usd", "calls", "sessions"}`. `unknown_usd` is the worst case of the calls whose cost is not known, also of a call that runs now. `sessions` is 0 for a job that only other agents worked on. The answer streams. If a row of the job does not parse, the answer is a 500 with no part of the job. An ID that no job has is a 404. |
 | `/api/watches` | `[watch]`, newest first. A watch is `{"id", "text", "created", "state", "arrived", "message"}`. `state` is `waits`, or `arrived` after its one notice. `message` is the summary of the first new message that matched, or `null` while the watch waits or when the message is gone. See [Watches](#watches). |
 | `/api/notices` | `[notice]`, newest first, at most 50: the notices by rule that are not done (card R5-08). A notice is `{"id", "rule", "rule_name", "title", "text", "created", "message"}`. `title` is the sender and `text` the subject, one line each. `rule` and `rule_name` are the `notify` rule at the time of the notice. `message` is the summary of the mail, or `null` when the mail is gone. |
 
@@ -112,6 +112,33 @@ missing, the bundle of its rule when it is `bundled`, and only the count
 `hidden` when it is `hidden`. The feed sorts by the address of
 the sender row of the publisher, so the items of one publisher stay together. A sender with no sender row, or with no kind yet, is
 a stranger.
+
+## Model
+
+The model setting (card R6-30, `docs/specs/2026-11-16-cost-control.md`). The
+crate `iris-setting` holds the rules, and `iris model` uses the same rules.
+No answer holds the key. An amount is USD as decimal text (`"1.25"`). A price
+is for one million tokens.
+
+| Endpoint | Does |
+|---|---|
+| `GET /api/model` | `{"model": {"provider", "base_url", "model", "version", "has_key", "price_in", "price_out", "budget_left", "retry_at"}}`, or `{"model": null}` with no model. Both also have `jobs`: `{"model", "limit_usd"}`, the model of the agent `iris` and the limit of each new job. `provider` is `anthropic` or `local`. The prices are null for a local model. `budget_left` is null with no approved budget, and can be below zero. `retry_at` is the end of the wait after a model error, or null. |
+| `POST /api/model` | Body `{"provider", "model", "base_url", "key", "price_in", "price_out"}`. Saves the model and clears the budget. `base_url` is only for `local`, and must be on this computer. `key` is only for `anthropic`; with no `key`, the stored key stays. Give both prices or none: with none, Iris uses the price that it knows. Before the save, Iris asks the provider about the key and the model. The answer is that of `GET /api/model` with `unchecked`: why the server did not confirm the setting, or null. The setting is saved in both cases. |
+| `POST /api/model/key` | Body `{"key"}`. Checks and changes only the key. The model and the budget stay. The answer is that of `POST /api/model`. |
+| `POST /api/model/jobs` | Body `{"model", "limit_usd"}`, one or both. Changes the model of the agent `iris` and the limit of the next jobs (USD as text, 0.01 to 100). The model must have a price that Iris knows, and the stored key must have access to it. The answer is that of `POST /api/model`. |
+| `POST /api/jobs/{id}/limit` | Body `{"limit_usd"}`. Sets the limit of one job. The answer is that of `GET /api/jobs/{id}`. |
+| `POST /api/jobs/{id}/run` | Body `{"agent": "iris"}`. Starts a session of the agent `iris` on the job. No other agent starts from the web client. The answer is that of `GET /api/jobs/{id}`. 409 with the reason if no session can start: no key, a local model, a job that is not `working`, or a live session. |
+| `POST /api/model/list` | Body `{"provider", "base_url", "key"}`, as in `POST /api/model`. Saves nothing. Gives `{"models": [{"id", "name", "price_in", "price_out"}], "prices_from"}`. The prices are null for a model whose price Iris does not know. `prices_from` is the date of the prices. |
+| `POST /api/model/estimate` | Body `{}`. Gives `{"messages", "recent", "input_tokens", "output_tokens", "cost", "code"}` for the mail that waits. `cost` and `code` are null when no budget is necessary. The code approves one budget for this model version, for 24 hours. |
+| `POST /api/model/budget` | Body `{"code", "budget"}`. The budget replaces what is left. The answer is that of `GET /api/model`. |
+
+An input that is not valid, or that the provider refused, is a 400
+`{"error", "field"}`. `field` is the name of the field of the body that is
+wrong or missing. It is `price` for `price_in` and `price_out`, and null when
+the body is not a JSON object. An HTTP 403 of the provider at a save is not
+definite, because a proxy can give it: it goes into `unchecked`. No model, a code that approves nothing, or a run that did not end in
+60 seconds is a 409. A server that gives no list is a 502. After an error,
+nothing changed.
 
 ## Policy
 

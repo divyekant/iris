@@ -1145,7 +1145,7 @@ write to the local store, but none of them changes the mailbox:
 | `mirror sync` | Messages, content files and the sync log. Then one run of understanding: headers, bodies, items, senders, the run row, and the cost of model calls from the approved budget | Specification 1, sections 4.2 to 4.7; `docs/specs/2026-11-16-cost-control.md` |
 | `mirror verify` | Repairs of the mirror, and the sync log | Specification 1, section 4.8 |
 | `backup` | A copy of the data folder at the given path | Specification 1, section 5.1 |
-| `model set` | The model setting and its sealed key | `docs/specs/2026-11-16-cost-control.md` |
+| `model set`, `model key` | The model setting and its sealed key | `docs/specs/2026-11-16-cost-control.md` |
 | `understand` | Items, run rows, estimate receipts and the budget | `docs/specs/2026-11-16-cost-control.md`. The budget approval needs an estimate receipt and a terminal (a TTY). It is not a mailbox action. See the exception below. |
 
 The policy governs mailbox actions (sections 4 to 6). The writes in
@@ -1190,8 +1190,9 @@ Release 1 exception: `iris understand --approve` approves a model budget in
 the terminal. Release 1 has no web write path, and the budget limits money,
 not the mailbox. Host mode is the OS user that owns the data folder, which
 is the person. In release 1, the person gives no agent host access to that
-folder (an agent with host access could approve a budget). Release 2 moves
-the approval to the web client (section 8.6).
+folder (an agent with host access could approve a budget). The web client
+can approve a budget too (`POST /api/model/budget`, card R6-30), behind the
+web secret of section 8.6.
 
 Release 3 exception: `iris write` (card R3-05) opens the data folder
 directly, as `understand` does, and needs no running engine. It writes one
@@ -1221,7 +1222,9 @@ and goes through the policy as an agent changeset does. A rule with
 | `iris mirror sync` | Runs an incremental sync now, then one run of understanding inside the approved budget. If another run holds the run lock, it waits for that run to end. | host | 1 |
 | `iris mirror verify` | Compares the mirror with Gmail (specification 1, section 4.8). | host | 1 |
 | `iris rebuild [--since-prompt <v>]` | Runs understanding again. | host | 1 |
-| `iris model set`, `iris model show` | Sets the model of understanding and its key (read from standard input), or shows the settings without the key (`docs/specs/2026-11-16-cost-control.md`). | host | 1 |
+| `iris model set`, `iris model key`, `iris model list`, `iris model show` | Sets the model of understanding and its key (read from standard input), changes only the key, lists the models of the provider, or shows the settings without the key (`docs/specs/2026-11-16-cost-control.md`). | host | 1 |
+| `iris model jobs [--model <id>] [--limit-usd <n>]` | Shows or changes the model of the agent `iris` and the spending limit of each new job (`docs/specs/2026-12-22-jobs-through-the-api.md`). | host | 6 |
+| `iris job limit <job> --usd <n>` | Sets the spending limit of one job, 0.01 to 100 USD. | host | 6 |
 | `iris zone [<name>]`, `iris zone --computer` | Shows or sets the time zone of defer dates and due dates: an IANA name, for example `Europe/Berlin`. `--computer` uses the time zone of the computer again (the default). Decision D1. | host | 1 |
 | `iris understand --estimate`, `iris understand --approve <code> --budget <usd>`, `iris understand [--max-cost <usd>] [--max-messages <n>]` | Shows the estimate and its approval code, approves a budget for paid runs after the estimate, and runs understanding on the pending messages. | host | 1 |
 | `iris backup <path>` | Copies the data folder while the engine runs. | host | 1 |

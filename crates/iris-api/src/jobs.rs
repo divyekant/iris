@@ -224,7 +224,27 @@ fn write_job_in(c: &Connection, row: i64, out: &mut impl Write) -> Result<()> {
     out.write_all(b",\"session\":").map_err(io)?;
     let session = newest_session(c, row)?;
     serde_json::to_writer(&mut *out, &session).map_err(|e| io(std::io::Error::other(e)))?;
+    out.write_all(b",\"cost\":").map_err(io)?;
+    let cost = cost(c, row).map_err(job_error)?;
+    serde_json::to_writer(&mut *out, &cost).map_err(|e| io(std::io::Error::other(e)))?;
     out.write_all(b"}").map_err(io)
+}
+
+/// The cost of the sessions of the agent `iris` on `job`, in USD as text:
+/// `{"limit_usd", "cost_usd", "unknown_usd", "left_usd", "calls", "sessions"}`.
+/// Other agents have no cost here.
+fn cost(c: &Connection, job: i64) -> iris_job::Result<Value> {
+    let j = iris_job::cost::job_cost_in(c, job)?;
+    let usd = iris_setting::usd;
+    Ok(json!({
+        "limit_usd": usd(j.limit_micro_usd),
+        "cost_usd": usd(j.cost_micro_usd),
+        // A call that runs now can still cost its worst case.
+        "unknown_usd": usd(j.unknown_micro_usd + j.reserved_micro_usd),
+        "left_usd": usd(j.left()),
+        "calls": j.calls,
+        "sessions": j.sessions,
+    }))
 }
 
 /// The newest session of `job` (issue #742), or null:

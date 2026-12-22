@@ -1,0 +1,18 @@
+[package]
+name = "iris-setting"
+description = "The model setting of Iris: the provider, the model, the sealed key, the price and the approval of a budget, for the command and the local API."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+http = "1"
+iris-job = { version = "0.0.0", path = "../iris-job" }
+iris-matters = { version = "0.0.0", path = "../iris-matters" }
+iris-model = { version = "0.0.0", path = "../iris-model" }
+iris-store = { version = "0.0.0", path = "../iris-store" }
+iris-understand = { version = "0.0.0", path = "../iris-understand" }
+# Same version as iris-store, so the program has one copy of SQLite.
+rusqlite = "=0.43.0"

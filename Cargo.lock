@@ -883,6 +883,7 @@ dependencies = [
  "chrono",
  "clap",
  "http",
+ "iris-agent",
  "iris-api",
  "iris-apply",
  "iris-auth",
@@ -902,6 +903,7 @@ dependencies = [
  "iris-provider",
  "iris-service",
  "iris-session",
+ "iris-setting",
  "iris-spec",
  "iris-store",
  "iris-summary",
@@ -917,6 +919,20 @@ dependencies = [
  "serde",
  "serde_json",
  "tokio",
+]
+
+[[package]]
+name = "iris-agent"
+version = "0.0.0"
+dependencies = [
+ "iris-job",
+ "iris-mcp",
+ "iris-model",
+ "iris-setting",
+ "iris-store",
+ "iris-workspace",
+ "libc",
+ "serde_json",
 ]
 
 [[package]]
@@ -936,6 +952,7 @@ dependencies = [
  "iris-observe",
  "iris-policy",
  "iris-senders",
+ "iris-setting",
  "iris-spec",
  "iris-store",
  "iris-summary",
@@ -1157,6 +1174,7 @@ version = "0.0.0"
 dependencies = [
  "axum",
  "httpdate",
+ "serde",
  "serde_json",
  "tokio",
  "ureq",
@@ -1245,6 +1263,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "iris-setting"
+version = "0.0.0"
+dependencies = [
+ "http",
+ "iris-job",
+ "iris-matters",
+ "iris-model",
+ "iris-store",
+ "iris-understand",
+ "rusqlite",
+]
+
+[[package]]
 name = "iris-spec"
 version = "0.0.0"
 dependencies = [
@@ -1293,6 +1324,7 @@ dependencies = [
  "iris-store",
  "iris-synth",
  "rusqlite",
+ "serde_json",
  "sha2",
 ]
 

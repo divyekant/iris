@@ -7,6 +7,8 @@
 //! limit, stops a session that ended in the store (a stop, a revoke, a job
 //! move), and runs the reap check until it passes.
 
+mod api;
+
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::ffi::OsString;
@@ -20,6 +22,7 @@ use std::sync::{mpsc, Arc, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 
 use iris_changeset::{Author, AuthorKind};
+use iris_job::cost::api_model;
 use iris_job::{format_session_id, EndReason, Session};
 use iris_session::config::Adapter;
 #[cfg(not(target_os = "linux"))]
@@ -29,7 +32,7 @@ use iris_session::egress::sandbox_port;
 use iris_session::egress::{Endpoint, Proxy, SystemResolver};
 use iris_session::isolation::Isolation;
 use iris_session::launch::{Egress, Launcher, Outcome, Step};
-use iris_session::reap::reap_check;
+use iris_session::reap::{reap_api, reap_check};
 use iris_store::Store;
 
 use crate::engine::now_ms;
@@ -224,6 +227,10 @@ struct State {
     parked: HashMap<i64, Proxy>,
     /// The sessions with a reap thread.
     busy: HashSet<i64>,
+    /// The API sessions whose loop runs, with their time limit in
+    /// milliseconds. The thread of the loop takes its session out at its
+    /// end, so a session that is not here has no loop.
+    api: HashMap<i64, i64>,
 }
 
 struct Live {
@@ -376,28 +383,12 @@ impl Sessions {
     /// `job.run`: steps 1 and 2 of the launch, then the other steps on a
     /// launch thread. Gives the session ID after the register.
     pub fn run(self: &Arc<Self>, job: i64, agent: &str) -> Result<i64, String> {
+        if agent == iris_agent::AGENT {
+            return self.run_api(job);
+        }
         let isolation = self.isolation.clone()?;
-        // A second run names the live session (a retry after a lost answer).
-        let refuse = |live: Option<i64>| match live {
-            Some(id) => format!("{}: a session of this job is live", format_session_id(id)),
-            None => "a launch of this job starts".into(),
-        };
-        if !self.state().launching.insert(job) {
-            return Err(refuse(self.live_of(job)));
-        }
-        if let Some(id) = self.live_of(job) {
-            self.launch_over(job);
-            return Err(refuse(Some(id)));
-        }
-        let hook = self.hook();
-        let after = |step: Step, s: i64| {
-            if step == Step::Registered {
-                self.registered(job, s);
-            }
-            if let Some(h) = &hook {
-                h(step, s);
-            }
-        };
+        self.claim(job)?;
+        let after = self.after_step(job);
         let begun = self
             .launcher(&*isolation, &|_, _| Ok(None), &after)
             .begin(job, agent);
@@ -424,6 +415,36 @@ impl Sessions {
             return Err(format!("the launch thread did not start: {e}"));
         }
         Ok(session)
+    }
+
+    /// Marks `job` as launching, or gives why no launch can start.
+    fn claim(&self, job: i64) -> Result<(), String> {
+        // A second run names the live session (a retry after a lost answer).
+        let refuse = |live: Option<i64>| match live {
+            Some(id) => format!("{}: a session of this job is live", format_session_id(id)),
+            None => "a launch of this job starts".into(),
+        };
+        if !self.state().launching.insert(job) {
+            return Err(refuse(self.live_of(job)));
+        }
+        if let Some(id) = self.live_of(job) {
+            self.launch_over(job);
+            return Err(refuse(Some(id)));
+        }
+        Ok(())
+    }
+
+    /// What the engine does after each step of a launch of `job`.
+    fn after_step(&self, job: i64) -> impl Fn(Step, i64) + '_ {
+        let hook = self.hook();
+        move |step, session| {
+            if step == Step::Registered {
+                self.registered(job, session);
+            }
+            if let Some(h) = &hook {
+                h(step, session);
+            }
+        }
     }
 
     /// Each register of a launch (the first and a revoke retry): if a stop
@@ -488,15 +509,7 @@ impl Sessions {
         let job = begun.job();
         let agent = begun.agent().to_string();
         let limit_ms = i64::from(begun.max_minutes()) * 60_000;
-        let hook = self.hook();
-        let after = |step: Step, s: i64| {
-            if step == Step::Registered {
-                self.registered(job, s);
-            }
-            if let Some(h) = &hook {
-                h(step, s);
-            }
-        };
+        let after = self.after_step(job);
         // One proxy for each session of the launch: the first, and the one
         // of a revoke retry. Each has the log and the peer address of its
         // session.
@@ -677,6 +690,14 @@ impl Sessions {
             if st.launching.contains(&s.job_id) || st.busy.contains(&s.id) {
                 continue;
             }
+            if let Some(&limit_ms) = st.api.get(&s.id) {
+                // The loop sees the end and stops. A later turn reaps the
+                // session, after the end of the thread.
+                if s.ended_ms.is_none() && s.started_ms.is_some_and(|t| now - t >= limit_ms) {
+                    let _ = iris_job::end(&self.store, s.id, EndReason::TimeLimit, None, now);
+                }
+                continue;
+            }
             let helper_reaped = match st.running.get_mut(&s.id) {
                 Some(l) => match self.supervise(&s, l, now) {
                     Some(reaped) => reaped,
@@ -758,12 +779,7 @@ impl Sessions {
     /// session). If its thread does not start, the session ends with
     /// `launch_failed`: an agent with no socket cannot do its job.
     fn serve(&self, session: i64, socket: UnixListener, job: i64, agent: String) -> Option<Server> {
-        let me = Author {
-            kind: AuthorKind::Agent,
-            name: Some(agent),
-            session: Some(format_session_id(session)),
-            job: Some(iris_job::format_job_id(job)),
-        };
+        let me = author(session, job, &agent);
         let store = self.store.clone();
         let handler: Arc<Handler> =
             Arc::new(move |line, mut out| crate::socket::answer_as(&store, &me, line, &mut out));
@@ -818,7 +834,7 @@ impl Sessions {
             s.shutdown(DRAIN_WAIT);
         }
         drop(pipe);
-        if let Ok(iso) = &self.isolation {
+        if let (Ok(iso), Ok(None)) = (&self.isolation, api_model(&self.store, session)) {
             let _ = iso.stop(session);
         }
         let result = self.reap(session, helper_reaped, now_ms());
@@ -846,12 +862,20 @@ impl Sessions {
     }
 
     fn reap(&self, session: i64, helper_reaped: bool, now: i64) -> Result<(), String> {
-        let iso = self
-            .isolation
-            .as_ref()
-            .map_err(|e| format!("no isolation: {e}"))?;
         let s = iris_job::session(&self.store, session).map_err(|e| e.to_string())?;
-        match reap_check(&self.store, &**iso, &s, helper_reaped, now) {
+        let checked = if api_model(&self.store, session)
+            .map_err(|e| e.to_string())?
+            .is_some()
+        {
+            reap_api(&self.store, &s, now)
+        } else {
+            let iso = self
+                .isolation
+                .as_ref()
+                .map_err(|e| format!("no isolation: {e}"))?;
+            reap_check(&self.store, &**iso, &s, helper_reaped, now)
+        };
+        match checked {
             Ok(notes) => {
                 if let Some(p) = notes.problem() {
                     say!("iris: {}: {p}", iris_job::format_job_id(s.job_id));
@@ -900,7 +924,7 @@ impl Sessions {
                 }
                 r.next_ms = i64::MAX;
             }
-            if let Err(e) = self.run(job, &agent) {
+            if let Err(e) = self.run_again(job, last, &agent) {
                 let id = iris_job::format_job_id(job);
                 // A wake for a review comment gets one try for each comment
                 // (docs/specs/2026-11-17-review-comments.md): the next try
@@ -1004,7 +1028,26 @@ impl Sessions {
     /// review comment, R4-08).
     pub fn resume(self: &Arc<Self>, job: i64) -> Result<i64, String> {
         let last = last_session(&self.store, job)?.ok_or("the job has no session")?;
-        self.run(job, &last.agent)
+        self.run_again(job, last.id, &last.agent)
+    }
+
+    /// [`Sessions::run`] with the agent of the session `last`. An old
+    /// `agents.toml` can hold an agent with the name of the agent of Iris: its
+    /// job does not go to the API without the person.
+    fn run_again(self: &Arc<Self>, job: i64, last: i64, agent: &str) -> Result<i64, String> {
+        if agent == iris_agent::AGENT
+            && iris_job::cost::api_model(&self.store, last)
+                .map_err(|e| e.to_string())?
+                .is_none()
+        {
+            return Err(format!(
+                "the last agent of the job was the agent {agent} of agents.toml, and this is now \
+                 the name of the agent of Iris. Give your agent another name, then run \
+                 `iris job run {} --agent <the new name>`",
+                iris_job::format_job_id(job)
+            ));
+        }
+        self.run(job, agent)
     }
 
     /// The supervisor thread: one turn and one wake each [`TURN`].
@@ -1067,6 +1110,16 @@ fn build_done(store: &Store, job: i64) -> BuildEnd {
             say!("iris: {id}: the workspace of the done job was not built again: {e}. Iris tries again later.");
             BuildEnd::Failed
         }
+    }
+}
+
+/// The author of each verb of a session.
+fn author(session: i64, job: i64, agent: &str) -> Author {
+    Author {
+        kind: AuthorKind::Agent,
+        name: Some(agent.into()),
+        session: Some(format_session_id(session)),
+        job: Some(iris_job::format_job_id(job)),
     }
 }
 

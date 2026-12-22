@@ -337,7 +337,21 @@ fn changes_run(
         after(n);
         match p.next_page_token {
             Some(t) => page = Some(t),
-            None => return (records, p.cursor),
+            None => {
+                // As the sync does: the messages that left a folder get
+                // their read after the last page.
+                let left: Vec<String> = records
+                    .iter()
+                    .filter_map(|r| match r {
+                        iris_provider::Change::Left(id) => Some(id.clone()),
+                        _ => None,
+                    })
+                    .collect();
+                for id in left {
+                    records.push(outlook.after_left(TOKEN, &id).unwrap());
+                }
+                return (records, p.cursor);
+            }
         }
     }
 }
@@ -412,10 +426,10 @@ fn the_reads_after_the_last_round_give_moves_and_deletes() {
     assert_eq!(last_labels(&records, gone), None);
 }
 
-/// Past 1,000 removed IDs in one sync, a `Removed` gets its read at once.
-/// Each moved message still ends with its folder now.
+/// More than 1,000 removals in one run: each moved message ends with its
+/// folder now, and the page token holds no message ID (#761).
 #[test]
-fn more_removals_than_the_page_token_keeps_still_give_each_move() {
+fn many_removals_give_each_move() {
     let fake = FakeGraph::start(Mailbox::new(3, 1_300)).unwrap();
     let outlook = Outlook::new(graph(&fake));
     let start = outlook.profile(TOKEN).unwrap().cursor;

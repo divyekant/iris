@@ -462,7 +462,9 @@ fn a_large_document_streams_and_a_stalled_reader_frees_its_slot() {
     use std::time::Duration;
     let limits = socket::Limits {
         read_wait: Duration::from_secs(5),
-        write_wait: Duration::from_millis(300),
+        // The deadline is for a whole answer. A debug build needs about
+        // 0.3 seconds for the large document.
+        write_wait: Duration::from_secs(1),
         connections: 1,
     };
     let (store, d) = engine_with("large", limits);

@@ -11,6 +11,8 @@
 //! the job row. So no caller can make a move that the spec does not allow,
 //! and this crate does not check the moves again.
 
+pub mod cost;
+
 use std::fmt;
 use std::io::Write;
 
@@ -1241,7 +1243,8 @@ pub fn reap_in(c: &Connection, session: i64, now_ms: i64) -> Result<()> {
         "reaped_at IS NULL AND ended_at IS NOT NULL",
         &[&now_ms],
     )?;
-    must(done, "a session is reaped once, after its end")
+    must(done, "a session is reaped once, after its end")?;
+    cost::close_in(c, session)
 }
 
 /// One session by row ID.

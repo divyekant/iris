@@ -1,220 +1,118 @@
 //! The commands of cost control (docs/specs/2026-11-16-cost-control.md,
-//! "Commands"): `iris model set`, `iris model show`, and `iris understand`
-//! with the estimate, the approval of a budget and the run.
+//! "Commands"): `iris model set`, `iris model key`, `iris model list`,
+//! `iris model show`, and `iris understand` with the estimate, the approval of
+//! a budget and the run. The crate `iris-setting` holds the rules; this module
+//! holds the text and the terminal.
 
-use std::io::{BufRead, IsTerminal, Read, Write};
-use std::net::{IpAddr, SocketAddr, TcpStream, ToSocketAddrs};
-use std::time::Duration;
+use std::io::{BufRead, IsTerminal, Write};
 
+pub use iris_setting::{
+    approve, change_key, check_hosted, check_receipt, connect, hosted_row, local_host, parse_usd,
+    price, save, set_key, set_model, stored_key, usd, Key, NewModel, DEFAULT_MAX_TOKENS,
+    DEFAULT_TIMEOUT_S, MAX_BUDGET_USD, RECEIPT_MS,
+};
 use iris_store::Store;
 use iris_understand::batch::{self, Limits, Report};
 use iris_understand::budget::{model_row, ModelRow};
-use rusqlite::{params, OptionalExtension};
-
-/// The most USD for one million tokens.
-pub const MAX_PRICE_USD: u64 = 1_000;
-/// The most USD of one budget.
-pub const MAX_BUDGET_USD: u64 = 100_000;
-/// How long an estimate receipt approves a budget.
-pub const RECEIPT_MS: i64 = 24 * 60 * 60 * 1000;
-pub const DEFAULT_MAX_TOKENS: u32 = 4096;
-pub const DEFAULT_TIMEOUT_S: u32 = 120;
 
 /// A note that each command that shows a cost prints.
-const PRICE_NOTE: &str = "Iris computes the cost from the price that you gave. \
+const PRICE_NOTE: &str = "Iris computes the cost from the price of the model setting. \
 If the price is too low, the provider can charge more.";
 
-/// A decimal USD amount from 0 to `max_usd`, with at most 6 decimals, as
-/// micro-USD. It refuses a sign, an exponent, `inf` and `NaN`.
-pub fn parse_usd(text: &str, max_usd: u64) -> Result<u64, String> {
-    let bad =
-        || format!("`{text}` is not an amount from 0 to {max_usd} USD with at most 6 decimals");
-    let (whole, frac) = text.split_once('.').unwrap_or((text, ""));
-    let digits = |s: &str| s.bytes().all(|b| b.is_ascii_digit());
-    if whole.is_empty() || whole.len() > 12 || frac.len() > 6 || !digits(whole) || !digits(frac) {
-        return Err(bad());
+/// `iris model list`: the models of the server of the row, with the prices
+/// that Iris knows.
+pub fn list_models(store: &Store) -> Result<String, String> {
+    let row = iris_setting::current(store)?;
+    let used = row.map(|r| r.model).unwrap_or_default();
+    let models = iris_setting::models(store)?;
+    let mut out = String::new();
+    for (m, price) in &models {
+        let mark = if m.id == used { "* " } else { "  " };
+        out += &format!("{mark}{}", m.id);
+        if m.name != m.id {
+            out += &format!("  {}", m.name);
+        }
+        if let Some(p) = price {
+            out += &format!(
+                "  {} USD in, {} USD out",
+                usd(p.input_micro_usd_per_mtok as i64),
+                usd(p.output_micro_usd_per_mtok as i64)
+            );
+        }
+        out += "\n";
     }
-    if text.ends_with('.') {
-        return Err(bad());
+    if models.is_empty() {
+        out += "The server gives no model.\n";
     }
-    let whole: u64 = whole.parse().map_err(|_| bad())?;
-    let frac: u64 = format!("{frac:0<6}").parse().map_err(|_| bad())?;
-    let micro = whole
-        .checked_mul(1_000_000)
-        .and_then(|w| w.checked_add(frac))
-        .ok_or_else(bad)?;
-    if micro > max_usd * 1_000_000 {
-        return Err(bad());
-    }
-    Ok(micro)
-}
-
-/// Micro-USD as USD text, for example `1.25`.
-pub fn usd(micro: i64) -> String {
-    let sign = if micro < 0 { "-" } else { "" };
-    let m = micro.unsigned_abs();
-    let frac = format!("{:06}", m % 1_000_000);
-    let frac = frac.trim_end_matches('0');
-    if frac.is_empty() {
-        format!("{sign}{}", m / 1_000_000)
-    } else {
-        format!("{sign}{}.{frac}", m / 1_000_000)
-    }
-}
-
-/// The parts of a local model URL: the host (`localhost` or a loopback IP
-/// literal, IPv6 in brackets), the port and the path with the query.
-struct LocalUrl {
-    host: String,
-    port: u16,
-    path: String,
-}
-
-/// Parses a local model URL with `http::Uri`. Only `http` is accepted: TLS
-/// on loopback adds nothing, and the run connects to an IP literal (see
-/// `pin_local_url`), which a certificate for `localhost` does not match.
-fn parse_local(url: &str) -> Result<LocalUrl, String> {
-    // No error holds the URL text: a user part, a query or a fragment can
-    // hold a secret, and the command prints the error.
-    let refuse = || {
-        "the model URL is not on this machine: use http:// with localhost, 127.0.0.1 or [::1]"
-            .to_string()
-    };
-    // The model client adds `/chat/completions` to the URL text, so a query
-    // or a fragment would change the request path (#135).
-    if url.contains(['?', '#']) {
-        return Err(
-            "the model URL has a query or a fragment: give the base URL only, \
-             for example http://localhost:8080/v1"
-                .to_string(),
+    out += "* is the model that Iris uses.";
+    if models.iter().any(|(_, p)| p.is_some()) {
+        out += &format!(
+            "\nThe prices are for one million tokens, from {} on {}.",
+            iris_model::PRICES_URL,
+            iris_model::PRICES_DATE
         );
     }
-    let uri: http::Uri = url.parse().map_err(|_| refuse())?;
-    if uri.scheme_str() != Some("http") {
-        return Err(refuse());
-    }
-    let authority = uri.authority().ok_or_else(refuse)?;
-    if authority.as_str().contains('@') {
-        return Err(refuse());
-    }
-    let host = authority.host().to_ascii_lowercase();
-    let bare = host.trim_start_matches('[').trim_end_matches(']');
-    let loopback = host == "localhost" || bare.parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback());
-    if !loopback {
-        return Err(refuse());
-    }
-    // `Authority::port` gives `None` for a port that is not a u16, so read
-    // the port text after the host.
-    let port_text = &authority.as_str()[authority.host().len()..];
-    let port = match port_text.strip_prefix(':') {
-        None if port_text.is_empty() => 80,
-        Some(p) if !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()) => {
-            p.parse::<u16>().map_err(|_| refuse())?
-        }
-        _ => return Err(refuse()),
-    };
-    let path = uri.path_and_query().map_or("", |p| p.as_str()).to_string();
-    Ok(LocalUrl { host, port, path })
+    Ok(out)
 }
 
-/// The host of a local model URL, if it is `localhost` or a loopback IP
-/// literal (`127.0.0.0/8`, `::1`). Any other host gives an error, so the
-/// mail text stays on the machine.
-pub fn local_host(url: &str) -> Result<String, String> {
-    parse_local(url).map(|u| u.host)
-}
-
-/// The local URL with its host replaced by a loopback IP literal. Each
-/// address of the host must be a loopback address, also after the name
-/// lookup of `localhost`. The client connects to the checked address only,
-/// so a later lookup cannot give another address.
-fn pin_local_url(url: &str) -> Result<String, String> {
-    let u = parse_local(url)?;
-    let bare = u.host.trim_start_matches('[').trim_end_matches(']');
-    let addrs: Vec<_> = (bare, u.port)
-        .to_socket_addrs()
-        .map_err(|e| format!("cannot find {}: {e}", u.host))?
-        .collect();
-    if addrs.is_empty() || addrs.iter().any(|a| !a.ip().is_loopback()) {
-        return Err(format!(
-            "{} has an address that is not on this machine",
-            u.host
-        ));
+/// `iris model jobs`: shows the model and the limit of the agent `iris`, after
+/// a change if one is given. The key of the model setting must have access to
+/// a new model; no answer of the provider is a note, not an error.
+pub fn jobs(store: &Store, model: Option<&str>, limit: Option<&str>) -> Result<String, String> {
+    let mut out = String::new();
+    if let Some(why) = iris_setting::jobs::change(store, model, limit)? {
+        out += &format!("The model was not checked: {why}\n");
     }
-    let ip = match reachable(&addrs).ip() {
-        IpAddr::V4(v4) => v4.to_string(),
-        IpAddr::V6(v6) => format!("[{v6}]"),
-    };
-    Ok(format!("http://{ip}:{}{}", u.port, u.path))
+    let s = iris_job::cost::setting(store).map_err(|e| e.to_string())?;
+    out += &format!(
+        "Model for jobs: {}\nLimit of each new job: {} USD",
+        s.model,
+        usd(s.limit_micro_usd)
+    );
+    Ok(out)
 }
 
-/// The first address of the checked loopback set that accepts a TCP
-/// connection, else the first address. `localhost` can give `::1` and
-/// `127.0.0.1`, and a server can listen on one of them only.
-fn reachable(addrs: &[SocketAddr]) -> SocketAddr {
-    if addrs.len() == 1 {
-        return addrs[0]; // An IP literal: no probe connection.
+/// `iris job limit`.
+pub fn set_job_limit(store: &Store, job: i64, limit: &str) -> Result<String, String> {
+    iris_setting::jobs::set_limit(store, job, limit)?;
+    let c = iris_job::cost::job_cost(store, job).map_err(|e| e.to_string())?;
+    Ok(format!(
+        "{}: the limit is {} USD. {} USD is left.",
+        iris_job::format_job_id(job),
+        usd(c.limit_micro_usd),
+        usd(c.left())
+    ))
+}
+
+/// The lines of `iris job session` for a job with an API session: the cost of
+/// the job, also after a later session of another agent, and the model if
+/// `session` is an API session. `None` for a job with no API session.
+pub fn session_cost(store: &Store, job: i64, session: i64) -> Result<Option<String>, String> {
+    let text = |e: iris_job::Error| e.to_string();
+    let c = iris_job::cost::job_cost(store, job).map_err(text)?;
+    if c.sessions == 0 {
+        return Ok(None);
     }
-    addrs
-        .iter()
-        .find(|a| TcpStream::connect_timeout(a, Duration::from_secs(1)).is_ok())
-        .unwrap_or(&addrs[0])
-        .to_owned()
-}
-
-/// What `iris model set` writes.
-pub struct NewModel {
-    pub local: bool,
-    pub base_url: String,
-    pub model: String,
-    /// Micro-USD for one million tokens; `None` for a local model.
-    pub price: Option<(u64, u64)>,
-    pub api_key: Option<String>,
-    pub max_tokens: u32,
-    pub timeout_s: u32,
-}
-
-/// Writes the model row with a larger version and no budget. It takes the
-/// run lock, so it fails while a run is in progress.
-pub fn set_model(store: &Store, m: &NewModel) -> Result<i64, String> {
-    if m.local {
-        local_host(&m.base_url)?;
+    let model = iris_job::cost::api_model(store, session).map_err(text)?;
+    let mut out = model.map_or(String::new(), |m| format!("Model: {m}\n"));
+    out += &format!(
+        "Cost of the job: {} USD of {} USD, {} calls",
+        usd(c.cost_micro_usd),
+        usd(c.limit_micro_usd),
+        c.calls
+    );
+    let unknown = c.unknown_micro_usd + c.reserved_micro_usd;
+    if unknown > 0 {
+        out += &format!(
+            "\nCalls with an unknown cost: at most {} USD. The limit counts them",
+            usd(unknown)
+        );
     }
-    let _lock = batch::lock(store).map_err(|e| e.to_string())?;
-    let sealed = match &m.api_key {
-        Some(k) => Some(store.seal(k.as_bytes()).map_err(|e| e.to_string())?),
-        None => None,
-    };
-    store
-        .write(|tx| {
-            let version: i64 = tx.query_row(
-                "SELECT coalesce(max(version), 0) + 1 FROM model_setting",
-                [],
-                |r| r.get(0),
-            )?;
-            tx.execute(
-                "INSERT OR REPLACE INTO model_setting(id, provider, base_url, model, version,
-                   price_in, price_out, api_key, max_tokens, timeout_s, budget_micro_usd)
-                 VALUES (1, ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, NULL)",
-                params![
-                    if m.local { "local" } else { "anthropic" },
-                    m.base_url,
-                    m.model,
-                    version,
-                    m.price.map(|p| p.0 as i64),
-                    m.price.map(|p| p.1 as i64),
-                    sealed,
-                    m.max_tokens,
-                    m.timeout_s
-                ],
-            )?;
-            Ok(version)
-        })
-        .map_err(|e| e.to_string())
+    Ok(Some(out))
 }
 
-/// `iris model set anthropic`: reads the key from standard input, with no
-/// echo on a terminal. The key is never an argument.
+/// `iris model set` and `iris model key`: reads the key from standard input,
+/// with no echo on a terminal. The key is never an argument.
 pub fn read_key() -> Result<String, String> {
     let stdin = std::io::stdin();
     // The guard turns the echo on again on each path out of this function.
@@ -234,6 +132,7 @@ pub fn read_key() -> Result<String, String> {
     if key.is_empty() {
         return Err("no API key on standard input".into());
     }
+    iris_setting::check_key(&key)?;
     Ok(key)
 }
 
@@ -268,10 +167,7 @@ fn stty(arg: &str) -> bool {
 
 /// `iris model show`: the settings and the budget left, never the key.
 pub fn show_model(store: &Store) -> Result<String, String> {
-    let row = store
-        .read(|c| Ok(model_row(c)?))
-        .map_err(|e| e.to_string())?;
-    let Some(r) = row else {
+    let Some(r) = iris_setting::current(store)? else {
         return Ok("No model is set. Use `iris model set`.".into());
     };
     let mut out = format!(
@@ -302,24 +198,15 @@ pub fn show_model(store: &Store) -> Result<String, String> {
     Ok(out)
 }
 
-/// 16 random bytes as hex, from the random device of the system.
-fn random_code() -> Result<String, String> {
-    let mut b = [0u8; 16];
-    std::fs::File::open("/dev/urandom")
-        .and_then(|mut f| f.read_exact(&mut b))
-        .map_err(|e| format!("no random bytes: {e}"))?;
-    Ok(b.iter().map(|x| format!("{x:02x}")).collect())
-}
-
 /// `iris understand --estimate`: the estimate, and a receipt whose code
 /// approves a budget for this model version for 24 hours. No model call.
 pub fn estimate(store: &Store, now_ms: i64) -> Result<String, String> {
-    let e = batch::estimate(store, now_ms).map_err(|e| e.to_string())?;
+    let (e, code) = iris_setting::estimate(store, now_ms)?;
     let mut out = format!(
         "Messages to understand: {} ({} in the last 90 days)\nTokens: about {} in, {} out\n",
         e.messages, e.recent, e.input_tokens, e.output_tokens
     );
-    let (Some(cost), Some(version)) = (e.cost_micro_usd, e.model_version) else {
+    let (Some(cost), Some(code)) = (e.cost_micro_usd, code) else {
         out += if e.model_version.is_some() {
             "Cost: none (a local model needs no budget)"
         } else {
@@ -327,30 +214,6 @@ pub fn estimate(store: &Store, now_ms: i64) -> Result<String, String> {
         };
         return Ok(out);
     };
-    let code = random_code()?;
-    store
-        .write(|tx| {
-            tx.execute(
-                "DELETE FROM understand_estimate WHERE created_at < ?1",
-                [now_ms - RECEIPT_MS],
-            )?;
-            tx.execute(
-                "INSERT INTO understand_estimate(code, model_version, messages, input_tokens,
-                   output_tokens, cost_micro_usd, created_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-                params![
-                    code,
-                    version,
-                    e.messages as i64,
-                    e.input_tokens as i64,
-                    e.output_tokens as i64,
-                    cost as i64,
-                    now_ms
-                ],
-            )?;
-            Ok(())
-        })
-        .map_err(|e| e.to_string())?;
     out += &format!(
         "Cost: about {} USD (one call for each message)\n{PRICE_NOTE}\n\n\
          To approve a budget, type in a terminal:\n  iris understand --approve {code} --budget <usd>\n\
@@ -358,75 +221,6 @@ pub fn estimate(store: &Store, now_ms: i64) -> Result<String, String> {
         usd(cost as i64)
     );
     Ok(out)
-}
-
-/// A receipt of `--estimate`.
-#[derive(Debug)]
-pub struct Receipt {
-    pub messages: i64,
-    pub cost_micro_usd: i64,
-    pub budget_left: Option<i64>,
-}
-
-/// The receipt of `code`, if it approves now: it exists, its model version
-/// is the version of the row, and it is not older than 24 hours.
-fn receipt(c: &rusqlite::Connection, code: &str, now_ms: i64) -> rusqlite::Result<Option<Receipt>> {
-    c.query_row(
-        "SELECT e.messages, coalesce(e.cost_micro_usd, 0), m.budget_micro_usd
-         FROM understand_estimate e JOIN model_setting m ON m.version = e.model_version
-         WHERE e.code = ?1 AND e.created_at >= ?2",
-        params![code, now_ms - RECEIPT_MS],
-        |r| {
-            Ok(Receipt {
-                messages: r.get(0)?,
-                cost_micro_usd: r.get(1)?,
-                budget_left: r.get(2)?,
-            })
-        },
-    )
-    .optional()
-}
-
-/// Reads the receipt of `code` for the confirmation, or refuses.
-pub fn check_receipt(store: &Store, code: &str, now_ms: i64) -> Result<Receipt, String> {
-    store
-        .read(|c| Ok(receipt(c, code, now_ms)?))
-        .map_err(|e| e.to_string())?
-        .ok_or_else(refused_code)
-}
-
-fn refused_code() -> String {
-    "no estimate approves this code: it is unknown, used, older than 24 hours, or for another \
-     model version. Run `iris understand --estimate` again"
-        .into()
-}
-
-/// Sets the budget to `budget` (it replaces what is left) and deletes the
-/// receipt, in one write, under the run lock. The checks of the receipt run
-/// again in the write.
-pub fn approve(store: &Store, code: &str, budget: u64, now_ms: i64) -> Result<(), String> {
-    let _lock = batch::lock(store).map_err(|e| e.to_string())?;
-    let ok = store
-        .write(|tx| {
-            if receipt(tx, code, now_ms)?.is_none() {
-                return Ok(false);
-            }
-            tx.execute(
-                "UPDATE model_setting SET budget_micro_usd = ?1 WHERE id = 1",
-                [budget as i64],
-            )?;
-            tx.execute("DELETE FROM understand_estimate WHERE code = ?1", [code])?;
-            // The approval is the new input of each call that the budget
-            // refused.
-            batch::clear_waiting(tx)?;
-            Ok(true)
-        })
-        .map_err(|e| e.to_string())?;
-    if ok {
-        Ok(())
-    } else {
-        Err(refused_code())
-    }
 }
 
 /// `iris understand --approve`: needs a terminal, shows the receipt and the
@@ -474,45 +268,8 @@ pub fn confirm(
     if parse_usd(line.trim(), MAX_BUDGET_USD) != Ok(new) {
         return Err("the two budgets are not the same: nothing changed".into());
     }
-    approve(store, code, new, clock())?;
+    approve(store, code, new, batch::WAIT, clock)?;
     Ok(format!("Budget approved: {} USD.", usd(new as i64)))
-}
-
-/// Makes the `iris-model` client of the row. A local model must be on this
-/// machine, also after the name lookup.
-pub fn connect(store: &Store, row: &ModelRow) -> Result<Box<dyn iris_understand::Model>, String> {
-    let local = row.provider == "local";
-    let base_url = if local {
-        pin_local_url(&row.base_url)?
-    } else {
-        row.base_url.clone()
-    };
-    let api_key = match &row.api_key {
-        Some(sealed) => {
-            let plain = store.unseal(sealed).map_err(|e| e.to_string())?;
-            let key =
-                String::from_utf8(plain).map_err(|_| "the stored key is not text".to_string())?;
-            Some(iris_model::ApiKey::new(key))
-        }
-        None => None,
-    };
-    let client = iris_model::Client::new(iris_model::Config {
-        provider: if local {
-            iris_model::Provider::OpenAiCompatible
-        } else {
-            iris_model::Provider::Anthropic
-        },
-        base_url,
-        model: row.model.clone(),
-        api_key,
-        max_tokens: row.max_tokens,
-        timeout: Duration::from_secs(row.timeout_s.max(1) as u64),
-        price: row.price,
-    });
-    Ok(Box::new(iris_understand::Named {
-        client,
-        name: row.model.clone(),
-    }))
 }
 
 /// `iris understand`: one run of the batch runner with the budget left.
@@ -668,240 +425,5 @@ mod tests {
             "Matters: 1 new proposals, 3 items to add, 2 dropped. \
              4 proposals that were not valid now are gone."
         );
-    }
-
-    #[test]
-    fn amounts_parse_with_bounds() {
-        assert_eq!(parse_usd("0", 1000), Ok(0));
-        assert_eq!(parse_usd("4", 1000), Ok(4_000_000));
-        assert_eq!(parse_usd("0.000001", 1000), Ok(1));
-        assert_eq!(parse_usd("1000", 1000), Ok(1_000_000_000));
-        assert_eq!(parse_usd("12.5", 1000), Ok(12_500_000));
-        for bad in [
-            "-1",
-            "+1",
-            "1e3",
-            "1e309",
-            "inf",
-            "NaN",
-            "",
-            ".5",
-            "5.",
-            "1.1234567",
-            "1000.000001",
-            "1001",
-            "1 0",
-            "0x10",
-            "99999999999999999999",
-        ] {
-            assert!(parse_usd(bad, 1000).is_err(), "{bad}");
-        }
-    }
-
-    #[test]
-    fn usd_text() {
-        assert_eq!(usd(0), "0");
-        assert_eq!(usd(1_250_000), "1.25");
-        assert_eq!(usd(1), "0.000001");
-        assert_eq!(usd(-5_000_000), "-5");
-    }
-
-    #[test]
-    fn only_a_loopback_host_is_local() {
-        for ok in [
-            "http://localhost:8080/v1",
-            "http://127.0.0.1:1234/v1",
-            "http://127.9.9.9/v1",
-            "http://[::1]:8443/v1",
-            "http://LOCALHOST/v1",
-        ] {
-            assert!(local_host(ok).is_ok(), "{ok}");
-        }
-        for bad in [
-            "https://remote.example/v1",
-            "http://10.0.0.1/v1",
-            "http://127.0.0.1@remote.example/v1",
-            "http://localhost.remote.example/v1",
-            "ftp://127.0.0.1/v1",
-            "127.0.0.1:8080",
-            "http://[::2]/v1",
-            "http://0.0.0.0/v1",
-            "https://localhost/v1",
-            "https://[::1]:8443/v1",
-            "http://[::1/v1",
-            "http://[::1",
-            "http://localhost:/v1",
-            "http://localhost:99999/v1",
-            "http://[::ffff:10.0.0.1]/v1",
-            "http://localhost:8080/v1?token=x",
-            "http://localhost:8080/v1?",
-            "http://localhost:8080/v1#x",
-        ] {
-            assert!(local_host(bad).is_err(), "{bad}");
-        }
-    }
-
-    #[test]
-    fn a_local_url_is_pinned_to_a_loopback_literal() {
-        assert_eq!(
-            pin_local_url("http://127.0.0.1:9/v1").unwrap(),
-            "http://127.0.0.1:9/v1"
-        );
-        assert_eq!(
-            pin_local_url("http://[::1]:9/v1").unwrap(),
-            "http://[::1]:9/v1"
-        );
-        // `localhost` can give `::1` first (as on CI runners), and an IPv6
-        // host comes in `[]`, as in a URL.
-        for url in ["http://[::1]:9/v1", "http://LocalHost:9/v1"] {
-            let pinned = pin_local_url(url).unwrap();
-            let host = local_host(&pinned).unwrap();
-            let bare = host.trim_start_matches('[').trim_end_matches(']');
-            assert!(bare.parse::<IpAddr>().unwrap().is_loopback(), "{pinned}");
-            assert!(pinned.ends_with(":9/v1"), "{pinned}");
-        }
-    }
-
-    /// A small xorshift generator with a fixed seed, so a failure repeats.
-    struct Rng(u64);
-
-    impl Rng {
-        fn below(&mut self, n: u64) -> u64 {
-            self.0 ^= self.0 << 13;
-            self.0 ^= self.0 >> 7;
-            self.0 ^= self.0 << 17;
-            self.0 % n.max(1)
-        }
-        fn pick<'a>(&mut self, items: &[&'a str]) -> &'a str {
-            items[self.below(items.len() as u64) as usize]
-        }
-    }
-
-    /// Property: a URL is local if and only if its scheme is `http`, it has
-    /// no user part, no query and no fragment, and its host is `localhost`
-    /// or a loopback literal. A
-    /// pinned URL keeps the port and the path and has a loopback IP host.
-    #[test]
-    fn property_local_urls() {
-        // (host text, true if the host is loopback)
-        const HOSTS: &[(&str, bool)] = &[
-            ("localhost", true),
-            ("LocalHost", true),
-            ("127.0.0.1", true),
-            ("127.200.0.9", true),
-            ("[::1]", true),
-            ("[0:0:0:0:0:0:0:1]", true),
-            ("localhost.evil.example", false),
-            ("127.0.0.1.evil.example", false),
-            ("evil.example", false),
-            ("10.0.0.1", false),
-            ("0.0.0.0", false),
-            ("[::]", false),
-            ("[::ffff:127.0.0.1]", false),
-            ("[::1", false),
-            ("", false),
-        ];
-        const SCHEMES: &[&str] = &["http://", "https://", "ftp://", "", "HTTP://"];
-        const USERS: &[&str] = &["", "", "", "user@", "127.0.0.1@", "a:b@"];
-        const PORTS: &[&str] = &["", ":1", ":8080", ":65535", ":", ":65536", ":x"];
-        const PATHS: &[&str] = &["", "/", "/v1", "/v1?x=1", "/a/b#f", "/@evil.example"];
-        let mut rng = Rng(0x9E37_79B9_7F4A_7C15);
-        for _ in 0..20_000 {
-            let (host, loopback) = HOSTS[rng.below(HOSTS.len() as u64) as usize];
-            let scheme = rng.pick(SCHEMES);
-            let user = rng.pick(USERS);
-            let port = rng.pick(PORTS);
-            let path = rng.pick(PATHS);
-            let url = format!("{scheme}{user}{host}{port}{path}");
-            let port_ok = !matches!(port, ":" | ":65536" | ":x");
-            let scheme_ok = scheme.eq_ignore_ascii_case("http://");
-            let plain = !path.contains(['?', '#']);
-            let expect = loopback && scheme_ok && user.is_empty() && port_ok && plain;
-            let got = parse_local(&url);
-            assert_eq!(got.is_ok(), expect, "{url}");
-            if let Err(e) = &got {
-                // No secret of the URL goes to the error text.
-                for part in ["x=1", "#f", "a:b", "127.0.0.1@", "user@", "evil"] {
-                    assert!(!e.contains(part), "{url}: {e}");
-                }
-            }
-            if let Ok(u) = got {
-                let bare = u.host.trim_start_matches('[').trim_end_matches(']');
-                assert!(u.host == "localhost" || bare.parse::<IpAddr>().unwrap().is_loopback());
-                if u.host != "localhost" {
-                    let pinned = pin_local_url(&url).unwrap();
-                    let p = parse_local(&pinned).unwrap();
-                    let ip = |h: &str| {
-                        h.trim_start_matches('[')
-                            .trim_end_matches(']')
-                            .parse::<IpAddr>()
-                            .unwrap()
-                    };
-                    assert_eq!(ip(&p.host), ip(&u.host), "{url}");
-                    assert_eq!((p.port, p.path), (u.port, u.path), "{url}");
-                }
-            }
-        }
-        // Random bytes never panic, and each accepted URL has a loopback host.
-        let bytes = b"htp:/[]@.:1lochst?#%0";
-        for _ in 0..20_000 {
-            let n = rng.below(24) as usize;
-            let s: String = (0..n)
-                .map(|_| bytes[rng.below(bytes.len() as u64) as usize] as char)
-                .collect();
-            if let Ok(h) = local_host(&s) {
-                let bare = h.trim_start_matches('[').trim_end_matches(']');
-                assert!(
-                    h == "localhost" || bare.parse::<IpAddr>().unwrap().is_loopback(),
-                    "{s}"
-                );
-            }
-        }
-    }
-
-    /// Property: each amount in micro-USD gives back the same amount through
-    /// its text, inside the bound only; random text gives an amount inside
-    /// the bound or an error.
-    #[test]
-    fn property_amounts() {
-        let mut rng = Rng(0x2545_F491_4F6C_DD1D);
-        for _ in 0..20_000 {
-            let max = rng.below(100_001);
-            let micro = rng.below(max * 1_000_000 + 2_000_000);
-            let got = parse_usd(&usd(micro as i64), max);
-            if micro <= max * 1_000_000 {
-                assert_eq!(got, Ok(micro), "{micro} {max}");
-            } else {
-                assert!(got.is_err(), "{micro} {max}");
-            }
-        }
-        let chars = b"0123456789.-+e ";
-        for _ in 0..20_000 {
-            let n = rng.below(16) as usize;
-            let s: String = (0..n)
-                .map(|_| chars[rng.below(chars.len() as u64) as usize] as char)
-                .collect();
-            if let Ok(v) = parse_usd(&s, 1000) {
-                assert!(v <= 1_000_000_000, "{s}");
-                assert!(s.bytes().all(|b| b.is_ascii_digit() || b == b'.'), "{s}");
-                assert_eq!(parse_usd(&usd(v as i64), 1000), Ok(v), "{s}");
-            }
-        }
-    }
-
-    #[test]
-    fn the_pinned_address_is_one_that_listens() {
-        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let port = l.local_addr().unwrap().port();
-        // 127.0.0.2 is loopback too, and nothing listens there on this port.
-        let dead: SocketAddr = format!("127.0.0.2:{port}").parse().unwrap();
-        let live: SocketAddr = format!("127.0.0.1:{port}").parse().unwrap();
-        assert_eq!(reachable(&[dead, live]), live);
-        assert_eq!(reachable(&[live, dead]), live);
-        // Another test can bind the freed port on 127.0.0.1 (#325), so the
-        // case "none listens" uses two addresses where no test binds.
-        let other: SocketAddr = format!("127.0.0.3:{port}").parse().unwrap();
-        assert_eq!(reachable(&[dead, other]), dead, "none listens: the first");
-        drop(l);
     }
 }
