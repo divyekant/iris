@@ -214,8 +214,9 @@ The loop adds the one check that the session socket does: the session is open.
 - A `tool_result` above 32 KiB is cut at a character, with a text that says so.
 - The answer of a verb can fail after its first part, when a write is already in
   the store. The result is then unknown. The `tool_result` is an error that says
-  this, and tells the model to check with `status` first. The loop does not send
-  the verb again.
+  this, and tells the model to read its changeset first (`changeset`, and
+  `drafts` for the ID of the open draft). It must not repeat a proposal of a
+  matter, because no tool shows one. The loop does not send the verb again.
 
 ### Cost
 

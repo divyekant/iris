@@ -343,7 +343,7 @@ fn a_large_or_cut_answer_of_a_verb_stays_small_and_clear() {
     assert!(text(0).len() <= iris_agent::RESULT_MAX, "{}", text(0).len());
     assert!(results[1]["is_error"] == true);
     // The changeset is submitted: the agent must not simply submit it again.
-    assert!(text(1).contains("unknown") && text(1).contains("Check with `status`"));
+    assert!(text(1).contains("unknown") && text(1).contains("with `changeset`"));
     let names: Vec<&str> = o.verbs.iter().map(|(v, _)| v.as_str()).collect();
     assert_eq!(names, ["list", "submit", "done"]);
 }

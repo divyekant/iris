@@ -87,7 +87,8 @@ const SAVE_NOW: &str = "This session is almost at its largest size. Save your no
 `save_notes`, then end the session with `wait`, `ask` or `done`.";
 
 const CUT_ANSWER: &str = "The answer was cut, so its result is unknown: the change can be done \
-already. Check with `status` before you do it again.";
+already. Before you do it again, read your changeset with `changeset`. If you do not have its ID, \
+`drafts` gives your open draft. Do not repeat a proposal of a matter.";
 
 /// Writes the answer line of one request line.
 pub type Verb<'a> = dyn Fn(&[u8], &mut dyn Write) -> io::Result<()> + 'a;
