@@ -212,6 +212,10 @@ The loop adds the one check that the session socket does: the session is open.
   gives an error text as a `tool_result` with `is_error`. The schemas are not
   `strict`, because Iris checks each input.
 - A `tool_result` above 32 KiB is cut at a character, with a text that says so.
+- The answer of a verb can fail after its first part, when a write is already in
+  the store. The result is then unknown. The `tool_result` is an error that says
+  this, and tells the model to check with `status` first. The loop does not send
+  the verb again.
 
 ### Cost
 

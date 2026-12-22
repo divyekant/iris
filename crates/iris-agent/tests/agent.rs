@@ -183,8 +183,8 @@ fn run_with(
                 }
                 out.write_all(b"\"}\n")
             }
-            // The answer fails after its first part.
-            "search" => {
+            // The change is done, and the answer fails after its first part.
+            "submit" => {
                 out.write_all(b"{\"ok\":true,\"result\":\"a part")?;
                 Err(std::io::Error::other("cut"))
             }
@@ -328,7 +328,10 @@ fn a_large_or_cut_answer_of_a_verb_stays_small_and_clear() {
         None,
         vec![
             tools(
-                &[("list", json!({})), ("search", json!({"text": "x"}))],
+                &[
+                    ("list", json!({})),
+                    ("submit", json!({"changeset": "cs-1", "why": "x"})),
+                ],
                 1_000,
             ),
             tools(&[("done", json!({"why": "ready"}))], 2_000),
@@ -339,7 +342,10 @@ fn a_large_or_cut_answer_of_a_verb_stays_small_and_clear() {
     assert!(results[0]["is_error"] != true && text(0).starts_with("{\"ok\":true"));
     assert!(text(0).len() <= iris_agent::RESULT_MAX, "{}", text(0).len());
     assert!(results[1]["is_error"] == true);
-    assert_eq!(text(1), "the answer was cut: try again");
+    // The changeset is submitted: the agent must not simply submit it again.
+    assert!(text(1).contains("unknown") && text(1).contains("Check with `status`"));
+    let names: Vec<&str> = o.verbs.iter().map(|(v, _)| v.as_str()).collect();
+    assert_eq!(names, ["list", "submit", "done"]);
 }
 
 #[test]

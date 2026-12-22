@@ -83,6 +83,9 @@ largest size.";
 const SAVE_NOW: &str = "This session is almost at its largest size. Save your notes with \
 `save_notes`, then end the session with `wait`, `ask` or `done`.";
 
+const CUT_ANSWER: &str = "The answer was cut, so its result is unknown: the change can be done \
+already. Check with `status` before you do it again.";
+
 /// Writes the answer line of one request line.
 pub type Verb<'a> = dyn Fn(&[u8], &mut dyn Write) -> io::Result<()> + 'a;
 
@@ -325,9 +328,11 @@ impl Agent<'_> {
     fn ask_verb(&self, verb: &str, args: Value) -> (String, bool) {
         let line = json!({ "v": 1, "verb": verb, "args": args }).to_string();
         let mut out = Head(Vec::new());
-        // An answer can fail after its first part.
+        // An answer can fail after its first part, and then a write is already
+        // in the store. The text is the same for each verb, so no list of the
+        // verbs that change nothing can be wrong.
         if (self.verb)(line.as_bytes(), &mut out).is_err() {
-            return ("the answer was cut: try again".into(), false);
+            return (CUT_ANSWER.into(), false);
         }
         let ok = out.0.starts_with(b"{\"ok\":true");
         (String::from_utf8_lossy(&out.0).trim_end().into(), ok)
