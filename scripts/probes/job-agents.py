@@ -144,11 +144,20 @@ def memory_kb(engine, helper, group):
         ["ps", "-axo", "pid=,ppid=,pgid=,rss="], capture_output=True, text=True, check=True
     ).stdout
     table = [tuple(map(int, line.split())) for line in out.splitlines()]
+    return memory_of(table, engine, helper, group)
+
+
+def memory_of(table, engine, helper, group):
     tree = {engine, helper}
+    if group:
+        tree |= {p for p, _, g, _ in table if g == group}
+        # On macOS, launchd starts the process that starts the agent, so it is
+        # not below the engine. Process 1 is the system.
+        tree |= {parent for _, parent, g, _ in table if g == group and parent > 1}
     size = 0
     while len(tree) != size:
         size = len(tree)
-        tree |= {p for p, parent, g, _ in table if parent in tree or (group and g == group)}
+        tree |= {p for p, parent, _, _ in table if parent in tree}
     kb = {p: rss for p, _, _, rss in table}
     return kb.get(engine, 0), sum(kb.get(p, 0) for p in tree if p != engine)
 
@@ -495,6 +504,17 @@ def self_check(iris):
     s = summary([result(1, 1), result(1, None)])
     assert (s["usd_low"], s["usd_high"], s["submitted_one_reply"]) == (1, None, 2)
     assert summary([result(None, None)])["usd_low"] is None
+
+    # The process, its parent, its group and its memory: the system, another
+    # program, the engine, the helper, the job process of launchd, the agent, its
+    # child in the group, and a child out of it.
+    table = [(1, 0, 1, 1), (2, 1, 2, 2), (10, 1, 10, 100), (11, 10, 11, 1000)]
+    table += [(12, 1, 12, 10_000), (13, 12, 13, 20_000), (14, 13, 13, 40_000), (15, 14, 15, 80_000)]
+    assert memory_of(table, 10, 11, 13) == (100, 151_000)
+    # Before the start of the agent, and after the end of its leader.
+    assert memory_of(table, 10, None, None) == (100, 1000)
+    late = [(p, 1 if parent == 13 else parent, g, kb) for p, parent, g, kb in table if p != 13]
+    assert memory_of(late, 10, 11, 13) == (100, 121_000)
 
     native = os.path.realpath(sys.executable)
     assert claude_command(native, None) == ([native], [native])
