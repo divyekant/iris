@@ -16,10 +16,29 @@ use tower::ServiceExt;
 const KEY: &str = "sk-test-very-secret";
 
 async fn call(store: &Arc<Store>, uri: &str, body: Option<Value>) -> (StatusCode, Value) {
-    call_text(store, uri, body.map(|b| b.to_string())).await
+    call_with(store, uri, body, None).await
 }
 
 async fn call_text(store: &Arc<Store>, uri: &str, body: Option<String>) -> (StatusCode, Value) {
+    send(store, uri, body, None).await
+}
+
+/// `run` is the engine part of `POST /api/jobs/{id}/run`.
+async fn call_with(
+    store: &Arc<Store>,
+    uri: &str,
+    body: Option<Value>,
+    run: Option<iris_api::RunJob>,
+) -> (StatusCode, Value) {
+    send(store, uri, body.map(|b| b.to_string()), run).await
+}
+
+async fn send(
+    store: &Arc<Store>,
+    uri: &str,
+    body: Option<String>,
+    run: Option<iris_api::RunJob>,
+) -> (StatusCode, Value) {
     let auth = Arc::new(Auth::new("127.0.0.1:4800".parse().unwrap()).unwrap());
     let req = match body {
         Some(_) => Request::post(uri),
@@ -30,10 +49,14 @@ async fn call_text(store: &Arc<Store>, uri: &str, body: Option<String>) -> (Stat
     .header("authorization", auth.bearer())
     .body(body.map_or(Body::empty(), Body::from))
     .unwrap();
-    let res = iris_api::router(store.clone(), auth)
-        .oneshot(req)
-        .await
-        .unwrap();
+    let router = match run {
+        Some(run) => {
+            let no_model: iris_api::Connect = Arc::new(|_| Err("no model".into()));
+            iris_api::router_with_engine(store.clone(), auth, no_model, run)
+        }
+        None => iris_api::router(store.clone(), auth),
+    };
+    let res = router.oneshot(req).await.unwrap();
     let code = res.status();
     let body = to_bytes(res.into_body(), 1 << 20).await.unwrap();
     let text = String::from_utf8(body.to_vec()).unwrap();
@@ -99,7 +122,11 @@ const LIST: &str = r#"{"data":[{"id":"small"},{"id":"big"}]}"#;
 async fn a_local_model_is_listed_and_saved() {
     let (s, _dir) = store("local");
     let (code, v) = call(&s, "/api/model", None).await;
-    assert_eq!((code, v), (StatusCode::OK, json!({ "model": null })));
+    let jobs = json!({ "model": "claude-opus-5-6", "limit_usd": "1" });
+    assert_eq!(
+        (code, v),
+        (StatusCode::OK, json!({ "model": null, "jobs": jobs }))
+    );
 
     let url = server(200, LIST);
     let ask = json!({ "provider": "local", "base_url": url });
@@ -295,6 +322,16 @@ async fn each_wrong_body_names_its_field() {
         ),
         ("/api/model/estimate", json!({}), vec![]),
         (
+            "/api/model/jobs",
+            json!({ "model": "claude-opus-5-6", "limit_usd": "2" }),
+            vec![],
+        ),
+        (
+            "/api/jobs/j-1/limit",
+            json!({ "limit_usd": "2" }),
+            vec!["limit_usd"],
+        ),
+        (
             "/api/model/budget",
             json!({ "code": "c", "budget": "1" }),
             vec!["code", "budget"],
@@ -334,7 +371,91 @@ async fn each_wrong_body_names_its_field() {
         }
     }
     let (_, v) = call(&s, "/api/model", None).await;
-    assert_eq!(v, json!({ "model": null }));
+    let jobs = json!({ "model": "claude-opus-5-6", "limit_usd": "1" });
+    assert_eq!(v, json!({ "model": null, "jobs": jobs }));
+}
+
+#[tokio::test]
+async fn the_model_and_the_limit_of_jobs_change_only_with_good_values() {
+    let (s, _dir) = store("jobs");
+    let sonnet = json!({ "model": "claude-sonnet-5-6", "limit_usd": "2.5" });
+    // No key: nothing changes, also not the limit.
+    let (code, v) = call(&s, "/api/model/jobs", Some(sonnet.clone())).await;
+    assert_eq!(code, StatusCode::CONFLICT, "{v}");
+    hosted(&s, &server(200, "{}"));
+    for (bad, field) in [
+        (json!({ "model": "claude-new" }), json!("model")),
+        (json!({ "limit_usd": "0" }), json!("limit_usd")),
+        (json!({ "limit_usd": "101" }), json!("limit_usd")),
+        (json!({ "limit_usd": "much" }), json!("limit_usd")),
+        (json!({}), Value::Null),
+    ] {
+        let (code, v) = call(&s, "/api/model/jobs", Some(bad)).await;
+        assert_eq!(
+            (code, &v["field"]),
+            (StatusCode::BAD_REQUEST, &field),
+            "{v}"
+        );
+    }
+    let (_, v) = call(&s, "/api/model", None).await;
+    assert_eq!(v["jobs"]["limit_usd"], "1");
+    let (code, v) = call(&s, "/api/model/jobs", Some(sonnet.clone())).await;
+    assert_eq!((code, &v["jobs"]), (StatusCode::OK, &sonnet), "{v}");
+
+    // A key with no access to the model changes nothing.
+    hosted(&s, &server(404, "{}"));
+    let opus = json!({ "model": "claude-opus-5-6" });
+    let (code, v) = call(&s, "/api/model/jobs", Some(opus)).await;
+    assert_eq!(
+        (code, &v["field"]),
+        (StatusCode::BAD_REQUEST, &json!("model"))
+    );
+    let (_, v) = call(&s, "/api/model", None).await;
+    assert_eq!(v["jobs"], sonnet);
+}
+
+#[tokio::test]
+async fn a_job_shows_its_cost_and_starts_only_the_agent_iris() {
+    let (s, _dir) = store("run");
+    let job = iris_job::create(&s, "a goal", None, 1).unwrap();
+    let cost = |limit: &str| {
+        json!({ "limit_usd": limit, "cost_usd": "0", "unknown_usd": "0",
+                "left_usd": limit, "calls": 0, "sessions": 0 })
+    };
+    let (_, v) = call(&s, "/api/jobs/j-1", None).await;
+    assert_eq!(v["cost"], cost("1"));
+    let limit = |t: &str| Some(json!({ "limit_usd": t }));
+    let (code, v) = call(&s, "/api/jobs/j-1/limit", limit("3")).await;
+    assert_eq!((code, &v["cost"]), (StatusCode::OK, &cost("3")));
+    let (code, _) = call(&s, "/api/jobs/j-1/limit", limit("0.001")).await;
+    assert_eq!(code, StatusCode::BAD_REQUEST);
+    let (code, _) = call(&s, "/api/jobs/j-9/limit", limit("3")).await;
+    assert_eq!(code, StatusCode::NOT_FOUND);
+
+    let agent = |a: &str| Some(json!({ "agent": a }));
+    let (code, _) = call(&s, "/api/jobs/j-1/run", agent("iris")).await;
+    assert_eq!(code, StatusCode::SERVICE_UNAVAILABLE, "no engine");
+    let store = s.clone();
+    let run: iris_api::RunJob = Arc::new(move |job| {
+        iris_job::cost::register_api(&store, job, "iris", 2)
+            .map(|r| r.0)
+            .map_err(|e| e.to_string())
+    });
+    let run = || Some(run.clone());
+    let (code, _) = call_with(&s, "/api/jobs/j-9/run", agent("iris"), run()).await;
+    assert_eq!(code, StatusCode::NOT_FOUND);
+    let (code, _) = call_with(&s, "/api/jobs/j-1/run", agent("codex"), run()).await;
+    assert_eq!(code, StatusCode::BAD_REQUEST);
+    assert!(iris_job::live_sessions(&s).unwrap().is_empty());
+    let (code, v) = call_with(&s, "/api/jobs/j-1/run", agent("iris"), run()).await;
+    assert_eq!(code, StatusCode::OK, "{v}");
+    assert_eq!(
+        (&v["session"]["agent"], &v["cost"]["sessions"]),
+        (&json!("iris"), &json!(1))
+    );
+    let (code, _) = call_with(&s, "/api/jobs/j-1/run", agent("iris"), run()).await;
+    assert_eq!(code, StatusCode::CONFLICT);
+    assert_eq!(iris_job::live_sessions(&s).unwrap()[0].job_id, job);
 }
 
 /// Property: a body with a defect (an unknown field, a value that is not a
@@ -344,7 +465,7 @@ async fn each_wrong_body_names_its_field() {
 async fn a_random_body_is_read_or_refused_by_field() {
     let (s, _dir) = store("random");
     // Route, fields, needed fields.
-    let routes: [(&str, &[&str], &[&str]); 5] = [
+    let routes: [(&str, &[&str], &[&str]); 6] = [
         (
             "/api/model",
             &[
@@ -364,6 +485,7 @@ async fn a_random_body_is_read_or_refused_by_field() {
             &["provider"],
         ),
         ("/api/model/estimate", &[], &[]),
+        ("/api/model/jobs", &["model", "limit_usd"], &[]),
         (
             "/api/model/budget",
             &["code", "budget"],
@@ -451,4 +573,90 @@ async fn a_random_body_is_read_or_refused_by_field() {
         );
     }
     assert!(good > 100 && bad > 100, "{good} good, {bad} bad");
+}
+
+/// Property: only `{"agent":"iris"}` starts a session, and only a body with one
+/// good limit changes the limit of a job. Each other body is refused with 4xx.
+#[tokio::test]
+async fn a_random_body_starts_no_session_and_changes_no_limit() {
+    let (s, _dir) = store("random-job");
+    iris_job::create(&s, "a goal", None, 1).unwrap();
+    let started = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let count = started.clone();
+    let run: iris_api::RunJob = Arc::new(move |_| {
+        count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Ok(1)
+    });
+    let mut seed: u64 = 0x2545_f491_4f6c_dd1d;
+    let mut random = move |n: usize| {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        (seed % n as u64) as usize
+    };
+    let values = [
+        json!("iris"),
+        json!("Iris"),
+        json!("claude-code"),
+        json!("2"),
+        json!("0"),
+        json!("1e9"),
+        json!("\u{1f600}\u{0}"),
+        json!(2),
+        json!(null),
+        json!(["iris"]),
+        json!({ "agent": "iris" }),
+    ];
+    let mut good = [0, 0];
+    for i in 0..1_000 {
+        let (uri, field, want) = [
+            ("/api/jobs/j-1/run", "agent", json!({ "agent": "iris" })),
+            (
+                "/api/jobs/j-1/limit",
+                "limit_usd",
+                json!({ "limit_usd": "2" }),
+            ),
+        ][i % 2]
+            .clone();
+        let mut body = serde_json::Map::new();
+        if random(8) > 0 {
+            body.insert(field.into(), values[random(values.len())].clone());
+        }
+        if random(4) == 0 {
+            let name = ["", "job", "Agent", "agent", "limit_usd"][random(5)];
+            body.insert(name.into(), values[random(values.len())].clone());
+        }
+        let body = Value::Object(body);
+        let mut text = body.to_string();
+        let mut ok = body == want;
+        match random(6) {
+            // A part of the text is not JSON.
+            0 => {
+                let n = random(text.chars().count());
+                text = text.chars().take(n).collect();
+                ok = false;
+            }
+            1 => {
+                text = format!("[{text}]");
+                ok = false;
+            }
+            _ => {}
+        }
+        iris_job::cost::set_limit(&s, 1, 3_000_000).unwrap();
+        let before = started.load(std::sync::atomic::Ordering::SeqCst);
+        let (code, v) = send(&s, uri, Some(text.clone()), Some(run.clone())).await;
+        let runs = started.load(std::sync::atomic::Ordering::SeqCst) - before;
+        let limit = iris_job::cost::job_cost(&s, 1).unwrap().limit_micro_usd;
+        if ok {
+            good[i % 2] += 1;
+            assert_eq!(code, StatusCode::OK, "{uri} {text}: {v}");
+        } else {
+            assert!(code.is_client_error(), "{uri} {text}: {code} {v}");
+        }
+        let (run_ok, limit_ok) = (ok && i % 2 == 0, ok && i % 2 == 1);
+        assert_eq!(runs, usize::from(run_ok), "{uri} {text}");
+        assert_eq!(limit == 2_000_000, limit_ok, "{uri} {text}");
+        assert!(limit_ok || limit == 3_000_000, "{uri} {text}");
+    }
+    assert!(good[0] > 10 && good[1] > 10, "{good:?}");
 }

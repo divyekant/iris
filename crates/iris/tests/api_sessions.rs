@@ -423,3 +423,55 @@ fn a_large_changeset_comes_back_cut() {
     assert!(*ok && text.ends_with("Iris cut it here.]"), "{r:?}");
     assert!(text.len() <= iris_agent::RESULT_MAX);
 }
+
+/// The routes of the real engine start the agent: the router of `iris::app`
+/// has the sessions of `iris::start_sessions`.
+#[test]
+fn the_run_route_of_the_engine_starts_the_agent() {
+    let f = fixture("route", vec![Some(vec![("done", json!({}))])]);
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let l = rt
+        .block_on(tokio::net::TcpListener::bind("127.0.0.1:0"))
+        .unwrap();
+    let addr = l.local_addr().unwrap();
+    let auth = Arc::new(iris_api::Auth::new(addr).unwrap());
+    let bearer = auth.bearer().to_string();
+    let app = iris::app(f.store.clone(), auth);
+    std::thread::spawn(move || rt.block_on(async { axum::serve(l, app).await }));
+    let run = || {
+        let mut s = TcpStream::connect(addr).unwrap();
+        let body = r#"{"agent":"iris"}"#;
+        write!(
+            s,
+            "POST /api/jobs/j-{}/run HTTP/1.1\r\nhost: {addr}\r\nauthorization: {bearer}\r\n\
+             content-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+            f.job,
+            body.len()
+        )
+        .unwrap();
+        let mut answer = String::new();
+        s.read_to_string(&mut answer).unwrap();
+        answer
+    };
+    // With no sessions, the route starts nothing.
+    assert!(!run().starts_with("HTTP/1.1 200"));
+    iris::start_sessions(f.store.clone()).unwrap();
+    let answer = run();
+    assert!(answer.starts_with("HTTP/1.1 200"), "{answer}");
+    let row = iris::sessions::last_session(&f.store, f.job)
+        .unwrap()
+        .unwrap();
+    assert_eq!(row.agent, "iris");
+    assert!(answer.contains(&format!("se-{}", row.id)), "{answer}");
+    f.seen.recv_timeout(Duration::from_secs(20)).unwrap();
+    // The supervisor of the engine reaps the session.
+    let end = Instant::now() + Duration::from_secs(20);
+    while session(&f.store, row.id).unwrap().reaped_ms.is_none() {
+        assert!(Instant::now() < end, "no reap");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert_eq!(iris_job::get(&f.store, f.job).unwrap().state, State::Done);
+}

@@ -9,6 +9,7 @@ publish.workspace = true
 
 [dependencies]
 http = "1"
+iris-job = { version = "0.0.0", path = "../iris-job" }
 iris-matters = { version = "0.0.0", path = "../iris-matters" }
 iris-model = { version = "0.0.0", path = "../iris-model" }
 iris-store = { version = "0.0.0", path = "../iris-store" }

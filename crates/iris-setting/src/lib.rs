@@ -6,6 +6,7 @@
 //! No result and no error holds a key.
 
 mod amount;
+pub mod jobs;
 mod local;
 
 use std::fmt;
@@ -41,6 +42,7 @@ pub enum Field {
     Price,
     BaseUrl,
     Budget,
+    Limit,
 }
 
 impl Field {
@@ -52,6 +54,7 @@ impl Field {
             Field::Price => "price",
             Field::BaseUrl => "base_url",
             Field::Budget => "budget",
+            Field::Limit => "limit_usd",
         }
     }
 }
