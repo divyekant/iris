@@ -103,8 +103,12 @@ changes its agent, and no mail goes to another provider, without the person.
 
 `Sessions::run` with the agent `iris` does these steps:
 
-1. Check the model setting, the key and the job model. Read `max_minutes` of
-   `agents.toml`. It makes no isolation check.
+1. Check that the model setting is a model of Anthropic with a key, and that the
+   job model has a price. Read `max_minutes` of `agents.toml`. It makes no
+   isolation check, and no request to the provider: the wake of a job runs on
+   the thread that also ends the sessions, and an access can go at any time. If
+   the key lost its access to the job model, the first call gets HTTP 401 or
+   403. It costs 0, and the job asks the person.
 2. Register the session, and write `job_limit` (if it has no row) and
    `job_api_session`, in one transaction.
 3. On the launch thread, build the workspace, with the same tries after a
@@ -134,7 +138,9 @@ The loop reads both files as `read_file` does (see "Tools"): only a regular file
 through no link, and at most 32 KiB. A cut part ends with a text that gives the
 size of the file and the offset of the next part for `read_file`. An agent of an
 earlier session can leave a link in place of `notes.md`. The first message then
-has no notes.
+has no notes. The loop makes the largest part of `JOB.md`, of the notes and of
+the list smaller until the bound of the first call is below 85,000 tokens (see
+"Cost"). `read_file` also reads a file that is not in a cut list.
 
 The part `## Rules` of `JOB.md` is for a process session: it names the folder
 `drafts/`, the command line and the hosts of `agents.toml`. An API session has
@@ -206,6 +212,11 @@ The loop adds the one check that the session socket does: the session is open.
   gives an error text as a `tool_result` with `is_error`. The schemas are not
   `strict`, because Iris checks each input.
 - A `tool_result` above 32 KiB is cut at a character, with a text that says so.
+- The answer of a verb can fail after its first part, when a write is already in
+  the store. The result is then unknown. The `tool_result` is an error that says
+  this, and tells the model to read its changeset first (`changeset`, and
+  `drafts` for the ID of the open draft). It must not repeat a proposal of a
+  matter, because no tool shows one. The loop does not send the verb again.
 
 ### Cost
 
@@ -253,7 +264,13 @@ a larger limit, if the cost is above the limit.
 
 The loop stops before a call whose input bound is above 100,000 tokens. At
 80,000, it adds one text to the tool results: save the notes, and end with
-`wait`, `ask` or `done`. This keeps the memory small and needs no summary step. A
+`wait`, `ask` or `done`. A tool result that takes the bound above 85,000 is left
+out, and a text says so. The bound counts that text for each tool of the answer
+before the first one runs. If the texts alone take the bound above 100,000, no
+tool of the answer runs, except in an answer with only `save_notes`, `wait`, `ask`
+and `done`. So no other verb runs in an answer after which no call is possible,
+also when the end of the session fails. The model
+has room to end the session. This keeps the memory small and needs no summary step. A
 prompt of Haiku 5.5 above 100,000 tokens costs 5 times as much, and the bound can
 be above that number, so the worst case and the real cost use that factor.
 
@@ -266,8 +283,10 @@ be above that number, so the worst case and the real cost use that factor.
 | Each other error | Stop. |
 
 A `retry-after` above 60 seconds stops the loop. A wait looks at the session
-each 250 ms. A retry sends the same request. It repeats no verb, because no verb
-ran for the failed call.
+each 250 ms. A retry sends the same conversation. Its `max_tokens` can be lower
+(2,000 or more), because the failed call counts with its worst case: with the
+same `max_tokens`, one or two errors would use up a limit of 1 USD. A retry
+repeats no verb, because no verb ran for the failed call.
 
 ### When the loop cannot go on
 
@@ -278,7 +297,9 @@ ends with `job_state`. An answer of the person starts a new session, as today.
 | Cause | Question |
 |---|---|
 | The limit | "This job used $0.93 of its limit of $1.00, and the next step can cost more than the rest. To go on, set a larger limit with `iris job limit j-4 --usd 2`, then answer." |
-| The key was refused (401, 403) | "Anthropic refused the API key. Set a new key with `iris model key`, then answer." |
+| The limit, when 100 USD does not pay the next step | "This job used $99.98 of its limit of $100.00, and the next step can cost more than the rest. The largest limit of a job is $100.00. Close this job and make a new job for the rest, or use another agent, for example with `iris job run j-4 --agent claude-code`." |
+| The key was refused, or it has no access to the model (401, 403, 404) | "Anthropic refused the API key, or the key cannot use the model for jobs. Set a new key with `iris model key`, or another model with `iris model jobs --model`, then answer." |
+| Another refusal of the request, for example 400 when the account has no credit | "Anthropic refused the request (HTTP 400). Look at the credit and the limits of your Anthropic account, or set another model with `iris model jobs --model`, then answer." |
 | The provider fails | "The model did not answer after some tries. Answer to try again." |
 | A refusal of the model | "The model refused this job. Change the goal, or use another agent." |
 | Each other cause | "The agent stopped with no result. Answer to try again." |
@@ -298,6 +319,9 @@ transaction moves a reservation that is left to the unknown cost.
 
 - A stop, a revoke, a move of the job or the time limit ends the session in the
   store. The thread sees it at most 250 ms later, or after the verb that runs.
+  A stop closes the connection of a call at once. It cannot stop a name
+  resolution or a connect (#1182): the thread waits for its end, at most 10
+  seconds for each, and the reap waits for the thread.
 - The loop reads the session before each tool, as the session socket does
   before each request. A verb that runs at the time of the end can commit
   after it. This is so today too: the socket answers the requests that it
@@ -427,7 +451,7 @@ goes to Anthropic, as it does for the reading step and for Claude Code.
 - Definite rejection (401, 403): the cost is 0. No tool runs.
 - Unknown result (each other HTTP error, a time-out, a lost answer, a crash): the worst case stays
   counted. No tool runs.
-- Retry: the same request. Two charges for one step are possible, and both are
+- Retry: the same conversation, with the same or a lower `max_tokens`. Two charges for one step are possible, and both are
   counted before they happen.
 
 A verb writes only to the store. A changeset still needs the approval or the
@@ -451,8 +475,11 @@ policy rule that it needs today.
    above the limit. Red if a path misses a reservation. An answer with more
    tokens than that is the last call, and its real cost is counted. Red if the
    loop goes on, or if the cost is cut to the reservation.
-4. A stop during a call that hangs ends and reaps the session in less than 2
-   seconds. Red if the thread waits for the answer.
+4. A stop during a call that waits for its answer ends and reaps the session in
+   less than 2 seconds. Red if the thread waits for the answer. A stop during a
+   name resolution or a connect ends the session at once, and the reap follows
+   after at most 20 seconds, the end of these two steps. Red if the reap comes
+   before the end of the thread.
 5. A job at its limit is in `needs_you`, and its question names the limit. After
    a larger limit and an answer, it goes on.
 6. The key is not in the log, the store in clear text, a question or an error.
@@ -491,6 +518,9 @@ and 5.
    reservation and the settle write, `iris model jobs` and `iris job limit`.
 3. R6-34: the loop, the tools, the start, the reap and the log
    (`iris-agent`, `iris-session`, `sessions.rs`).
+   It has three PRs, so that each one stays small: the tools, the loop, then the
+   start and the reap. The command `iris job run --agent iris` works after the
+   third one.
 4. R6-35: the local API: the job settings in `/api/model`, the limit and the cost
    in the job document, and `POST /api/jobs/{id}/run` for the agent `iris`.
 5. R6-36: the measurement against Claude Code, and the default agent.

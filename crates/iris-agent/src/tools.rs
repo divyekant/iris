@@ -77,7 +77,7 @@ pub fn definitions() -> Value {
             json!({ "text": text("The full new text.") }),
             &["text"],
         ),
-        tool("status", "Show the job, its state and its changesets.", json!({}), &[]),
+        tool("status", "Show the goal and the state of the job, and how many threads, messages and items it has. `drafts` and `changeset` show your changes.", json!({}), &[]),
         tool(
             "search",
             "Search the mail of this job, newest first.",

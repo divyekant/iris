@@ -338,15 +338,19 @@ impl Client {
         cancel: &dyn Fn() -> bool,
     ) -> Result<Reply, Error> {
         let (instruction, data) = (instruction.to_string(), data.to_string());
-        self.cancelable(CANCEL_POLL, cancel, move |c| c.ask(&instruction, &data))
+        self.cancelable(CANCEL_POLL, cancel, false, move |c| {
+            c.ask(&instruction, &data)
+        })
     }
 
     /// Runs `call` on its own thread with a client of its own, and stops the
-    /// wait when `cancel` gives true ([`Client::ask_cancel`]).
+    /// wait when `cancel` gives true ([`Client::ask_cancel`]). With `join`, it
+    /// gives [`Error::Cancelled`] only after `call` ended.
     fn cancelable<T: Send + 'static>(
         &self,
         poll: Duration,
         cancel: &dyn Fn() -> bool,
+        join: bool,
         call: impl FnOnce(&Client) -> Result<T, Error> + Send + 'static,
     ) -> Result<T, Error> {
         let (tx, rx) = std::sync::mpsc::sync_channel(1);
@@ -369,6 +373,10 @@ impl Client {
                 }
                 Err(std::sync::mpsc::RecvTimeoutError::Timeout) if cancel() => {
                     agent.shutdown();
+                    if join {
+                        // The answer, or the end of the thread.
+                        let _ = rx.recv();
+                    }
                     return Err(Error::Cancelled);
                 }
                 Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
