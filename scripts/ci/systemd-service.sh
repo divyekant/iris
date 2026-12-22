@@ -46,9 +46,11 @@ old="$(pid)"
 kill -9 "$old"
 restarted() { active && [ "$(pid)" != "$old" ] && [ "$(pid)" != 0 ]; }
 wait_for restarted || fail "systemd did not start the engine again"
+wait_for answers || fail "the engine does not answer after its new start"
 
 "$bin" service install
 wait_for active || fail "a second install did not leave the service active"
+wait_for answers || fail "the engine does not answer after a second install"
 
 "$bin" service remove
 if active; then fail "the remove did not stop the service"; fi
