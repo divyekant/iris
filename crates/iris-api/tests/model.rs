@@ -246,3 +246,65 @@ async fn an_estimate_approves_one_budget() {
     let (_, v) = call(&s, "/api/model", None).await;
     assert_eq!(v["model"]["budget_left"], Value::Null);
 }
+
+/// Each 400 of a model route names the field: for each field of each body, a
+/// wrong type, a missing value and an unknown name.
+#[tokio::test]
+async fn each_wrong_body_names_its_field() {
+    let (s, _dir) = store("fields");
+    let routes = [
+        (
+            "/api/model",
+            json!({ "provider": "anthropic", "model": "claude-opus-5-6", "base_url": null,
+                    "key": "k", "price_in": "1", "price_out": "2" }),
+            vec!["provider", "model"],
+        ),
+        ("/api/model/key", json!({ "key": "k" }), vec!["key"]),
+        (
+            "/api/model/list",
+            json!({ "provider": "anthropic", "base_url": null, "key": "k" }),
+            vec!["provider"],
+        ),
+        ("/api/model/estimate", json!({}), vec![]),
+        (
+            "/api/model/budget",
+            json!({ "code": "c", "budget": "1" }),
+            vec!["code", "budget"],
+        ),
+    ];
+    for (uri, good, needed) in routes {
+        let mut cases = vec![(json!([]), Value::Null), (json!("x"), Value::Null)];
+        let mut case = |name: &str, v: Option<Value>| {
+            let mut b = good.clone();
+            match v {
+                Some(v) => b[name] = v,
+                None => drop(b.as_object_mut().unwrap().remove(name)),
+            }
+            let field = if name.starts_with("price") {
+                "price"
+            } else {
+                name
+            };
+            cases.push((b, json!(field)));
+        };
+        case("other", Some(json!("x")));
+        for name in good.as_object().unwrap().keys() {
+            case(name, Some(json!(7)));
+            case(name, Some(json!({ "a": [] })));
+        }
+        for name in needed {
+            case(name, None);
+        }
+        if good.get("provider").is_some() {
+            case("provider", Some(json!("unknown")));
+        }
+        for (b, field) in cases {
+            let (code, v) = call(&s, uri, Some(b.clone())).await;
+            assert_eq!(code, StatusCode::BAD_REQUEST, "{uri} {b}: {v}");
+            assert_eq!(v.get("field"), Some(&field), "{uri} {b}: {v}");
+            assert!(v["error"].is_string(), "{uri} {b}: {v}");
+        }
+    }
+    let (_, v) = call(&s, "/api/model", None).await;
+    assert_eq!(v, json!({ "model": null }));
+}

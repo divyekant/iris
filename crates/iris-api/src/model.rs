@@ -13,23 +13,18 @@ use iris_model::{Price, ANTHROPIC_URL};
 use iris_setting::{self as setting, usd, Error as E, Field, Key, NewModel};
 use iris_store::Store;
 use iris_understand::batch;
-use serde::Deserialize;
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
 
-use crate::{body, error, now_ms, read::rfc3339, NoBody};
+use crate::{body, error, now_ms, read::rfc3339};
 
 type Answer = Result<Response, Refusal>;
-type Input<T> = std::result::Result<Json<T>, JsonRejection>;
+type Input = std::result::Result<Json<Value>, JsonRejection>;
 
 pub(crate) enum Refusal {
-    Api(crate::Error),
+    /// The body of the request is wrong: the field, if one field is the
+    /// cause, and why.
+    Body(Option<String>, String),
     Setting(E),
-}
-
-impl From<crate::Error> for Refusal {
-    fn from(e: crate::Error) -> Refusal {
-        Refusal::Api(e)
-    }
 }
 
 impl From<E> for Refusal {
@@ -40,22 +35,73 @@ impl From<E> for Refusal {
 
 impl IntoResponse for Refusal {
     fn into_response(self) -> Response {
+        let bad = |field: Option<&str>, text: &str| {
+            let v = json!({ "error": text, "field": field });
+            (StatusCode::BAD_REQUEST, Json(v)).into_response()
+        };
         let e = match self {
-            Refusal::Api(e) => return e.into_response(),
+            Refusal::Body(field, why) => return bad(field.as_deref(), &why),
             Refusal::Setting(e) => e,
         };
         let text = e.to_string();
         let code = match e {
-            E::Input(field, _) => {
-                let v = json!({ "error": text, "field": field.name() });
-                return (StatusCode::BAD_REQUEST, Json(v)).into_response();
-            }
+            E::Input(field, _) => return bad(Some(field.name()), &text),
             E::Busy | E::Conflict(_) => StatusCode::CONFLICT,
             E::Server(_) => StatusCode::BAD_GATEWAY,
             E::Store(_) => StatusCode::INTERNAL_SERVER_ERROR,
         };
         error(code, &text)
     }
+}
+
+/// The fields of a request body. Each refusal names the field, so the client
+/// can show it at the right place. Serde gives only a text.
+struct Fields(Map<String, Value>);
+
+impl Fields {
+    /// Refuses a body that is not a JSON object with only `known` fields.
+    fn read(b: Input, known: &[&str]) -> Result<Fields, Refusal> {
+        let map = match body(b) {
+            Ok(Value::Object(map)) => map,
+            Ok(_) => return Err(Refusal::Body(None, "the body is not a JSON object".into())),
+            Err(e) => return Err(Refusal::Body(None, e.to_string())),
+        };
+        match map.keys().find(|k| !known.contains(&k.as_str())) {
+            Some(k) => Err(refuse(k, "is not a field of this request")),
+            None => Ok(Fields(map)),
+        }
+    }
+
+    /// The text of a field, or none if it is absent or null.
+    fn text(&mut self, name: &str) -> Result<Option<String>, Refusal> {
+        match self.0.remove(name) {
+            None | Some(Value::Null) => Ok(None),
+            Some(Value::String(t)) => Ok(Some(t)),
+            Some(_) => Err(refuse(name, "is not a text")),
+        }
+    }
+
+    fn need(&mut self, name: &str) -> Result<String, Refusal> {
+        self.text(name)?.ok_or_else(|| refuse(name, "is missing"))
+    }
+
+    fn provider(&mut self) -> Result<Provider, Refusal> {
+        match self.need("provider")?.as_str() {
+            "anthropic" => Ok(Provider::Anthropic),
+            "local" => Ok(Provider::Local),
+            _ => Err(refuse("provider", "is not `anthropic` or `local`")),
+        }
+    }
+}
+
+/// The two prices have one name in each refusal, `price`, as in
+/// `iris-setting`.
+fn refuse(name: &str, why: &str) -> Refusal {
+    let field = match name {
+        "price_in" | "price_out" => Field::Price.name(),
+        name => name,
+    };
+    Refusal::Body(Some(field.into()), format!("`{name}` {why}"))
 }
 
 /// The setting, with no key: `{"model": null}` or `{"model": {...}}`.
@@ -103,8 +149,7 @@ pub(crate) async fn get(State(s): State<Arc<Store>>) -> Answer {
 }
 
 /// The server of a request. `local` needs `base_url`; `anthropic` takes none.
-#[derive(Deserialize, Clone, Copy, PartialEq)]
-#[serde(rename_all = "lowercase")]
+#[derive(Clone, Copy, PartialEq)]
 enum Provider {
     Anthropic,
     Local,
@@ -128,25 +173,24 @@ fn server(
     }
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct SaveBody {
-    provider: Provider,
-    model: String,
-    base_url: Option<String>,
-    key: Option<String>,
-    /// USD for one million tokens, as text. Both or none.
-    price_in: Option<String>,
-    price_out: Option<String>,
-}
-
 /// Saves the model. The wait for a run and the check of the provider run on
 /// the blocking thread of the request.
-pub(crate) async fn save(State(s): State<Arc<Store>>, b: Input<SaveBody>) -> Answer {
-    let b = body(b)?;
-    let local = b.provider == Provider::Local;
-    let (base_url, api_key) = server(b.provider, b.base_url, b.key)?;
-    let given = match (&b.price_in, &b.price_out) {
+pub(crate) async fn save(State(s): State<Arc<Store>>, b: Input) -> Answer {
+    let known = [
+        "provider",
+        "model",
+        "base_url",
+        "key",
+        "price_in",
+        "price_out",
+    ];
+    let mut b = Fields::read(b, &known)?;
+    let (provider, model) = (b.provider()?, b.need("model")?);
+    let local = provider == Provider::Local;
+    let (base_url, api_key) = server(provider, b.text("base_url")?, b.text("key")?)?;
+    // USD for one million tokens, as text. Both or none.
+    let prices = (b.text("price_in")?, b.text("price_out")?);
+    let given = match (&prices.0, &prices.1) {
         (Some(i), Some(o)) if !local => Some((i.as_str(), o.as_str())),
         (None, None) => None,
         _ => {
@@ -156,7 +200,7 @@ pub(crate) async fn save(State(s): State<Arc<Store>>, b: Input<SaveBody>) -> Ans
     };
     let price = match local {
         true => None,
-        false => Some(setting::price(&b.model, given)?),
+        false => Some(setting::price(&model, given)?),
     };
     // With no key in the request, the stored key of the same server stays.
     let api_key = match api_key {
@@ -167,7 +211,7 @@ pub(crate) async fn save(State(s): State<Arc<Store>>, b: Input<SaveBody>) -> Ans
     let m = NewModel {
         local,
         base_url,
-        model: b.model,
+        model,
         price,
         api_key,
         max_tokens: setting::DEFAULT_MAX_TOKENS,
@@ -177,33 +221,20 @@ pub(crate) async fn save(State(s): State<Arc<Store>>, b: Input<SaveBody>) -> Ans
     saved(&s, unchecked)
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct KeyBody {
-    key: String,
-}
-
 /// Changes only the key. The model and the budget stay.
-pub(crate) async fn key(State(s): State<Arc<Store>>, b: Input<KeyBody>) -> Answer {
-    let b = body(b)?;
-    let unchecked = setting::change_key(&s, b.key.trim(), true, batch::WAIT, &now_ms)?;
+pub(crate) async fn key(State(s): State<Arc<Store>>, b: Input) -> Answer {
+    let key = Fields::read(b, &["key"])?.need("key")?;
+    let unchecked = setting::change_key(&s, key.trim(), true, batch::WAIT, &now_ms)?;
     saved(&s, unchecked)
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct ListBody {
-    provider: Provider,
-    base_url: Option<String>,
-    key: Option<String>,
 }
 
 /// The models of a server, before a save. It is a `POST` because the body
 /// can hold a key. It saves nothing.
-pub(crate) async fn list(State(s): State<Arc<Store>>, b: Input<ListBody>) -> Answer {
-    let b = body(b)?;
-    let (url, key) = server(b.provider, b.base_url, b.key)?;
-    let models = match b.provider {
+pub(crate) async fn list(State(s): State<Arc<Store>>, b: Input) -> Answer {
+    let mut b = Fields::read(b, &["provider", "base_url", "key"])?;
+    let provider = b.provider()?;
+    let (url, key) = server(provider, b.text("base_url")?, b.text("key")?)?;
+    let models = match provider {
         Provider::Anthropic => setting::hosted_models(&s, &url, key.as_deref())?,
         Provider::Local => setting::local_models(&url)?,
     };
@@ -219,7 +250,8 @@ pub(crate) async fn list(State(s): State<Arc<Store>>, b: Input<ListBody>) -> Ans
 }
 
 /// The estimate of the mail that waits, and the code that approves a budget.
-pub(crate) async fn estimate(State(s): State<Arc<Store>>, _: NoBody) -> Answer {
+pub(crate) async fn estimate(State(s): State<Arc<Store>>, b: Input) -> Answer {
+    Fields::read(b, &[])?;
     let (e, code) = setting::estimate(&s, now_ms())?;
     Ok(Json(json!({
         "messages": e.messages,
@@ -232,18 +264,12 @@ pub(crate) async fn estimate(State(s): State<Arc<Store>>, _: NoBody) -> Answer {
     .into_response())
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct BudgetBody {
-    code: String,
-    /// USD as text. It replaces the budget that is left.
-    budget: String,
-}
-
-pub(crate) async fn budget(State(s): State<Arc<Store>>, b: Input<BudgetBody>) -> Answer {
-    let b = body(b)?;
-    let budget = setting::parse_usd(&b.budget, setting::MAX_BUDGET_USD)
+/// Approves a budget: USD as text. It replaces the budget that is left.
+pub(crate) async fn budget(State(s): State<Arc<Store>>, b: Input) -> Answer {
+    let mut b = Fields::read(b, &["code", "budget"])?;
+    let (code, budget) = (b.need("code")?, b.need("budget")?);
+    let budget = setting::parse_usd(&budget, setting::MAX_BUDGET_USD)
         .map_err(|e| E::Input(Field::Budget, e))?;
-    setting::approve(&s, &b.code, budget, batch::WAIT, &now_ms)?;
+    setting::approve(&s, &code, budget, batch::WAIT, &now_ms)?;
     Ok(Json(view(&s)?).into_response())
 }

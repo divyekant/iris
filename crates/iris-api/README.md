@@ -130,8 +130,9 @@ is for one million tokens.
 | `POST /api/model/budget` | Body `{"code", "budget"}`. The budget replaces what is left. The answer is that of `GET /api/model`. |
 
 An input that is not valid, or that the provider refused, is a 400
-`{"error", "field"}`. `field` is `key`, `model`, `price`, `base_url` or
-`budget`. No model, a code that approves nothing, or a run that did not end in
+`{"error", "field"}`. `field` is the name of the field of the body that is
+wrong or missing. It is `price` for `price_in` and `price_out`, and null when
+the body is not a JSON object. No model, a code that approves nothing, or a run that did not end in
 60 seconds is a 409. A server that gives no list is a 502. After an error,
 nothing changed.
 
