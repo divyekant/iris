@@ -290,12 +290,34 @@ address of the job page ends with the job ID, for example `#/jobs/j-1`. Then sta
 agent with this command:
 
 ```bash
+iris job run --agent iris <job ID>
+```
+
+The agent `iris` is a part of Iris. It needs no other program and no sandbox. It
+uses your Anthropic API key (`iris model set anthropic <model>` stores it) and
+can do only the actions of Iris on the mail of the job. The mail that it reads
+goes to Anthropic. Each job has a spending limit, 1 USD by default. Iris starts
+no call that can cost more than the rest of the limit. The job then asks you.
+
+| Command | Does |
+|---|---|
+| `iris model jobs` | Shows the model of the agent `iris` and the limit of each new job. |
+| `iris model jobs --model <id> --limit-usd <n>` | Changes one or both. The limit is from 0.01 to 100 USD. |
+| `iris job limit <job ID> --usd <n>` | Changes the limit of one job. |
+| `iris job session <job ID>` | Shows the last session, its model and the cost of the job. |
+
+The first model is `claude-opus-5-6`. Anthropic keeps the data of this model for
+30 days. If your organization has zero data retention, use `claude-opus-5-5`.
+
+To use another agent tool in place of `iris`, give its name:
+
+```bash
 iris job run --agent claude-code <job ID>
 ```
 
 `iris job session <job ID>` shows the state of the last session. Its log is
-`sessions/<session>.log` in the data folder. The session runs in a sandbox
-with only the workspace of the job and no login file of yours. It gets only
+`sessions/<session>.log` in the data folder. The session of another agent tool
+runs in a sandbox with only the workspace of the job and no login file of yours. It gets only
 the variables and the hosts of its adapter:
 
 | Agent | Program | Variables | Hosts |
@@ -321,7 +343,8 @@ allow_hosts = ["api.example.com"]
 max_minutes = 60
 ```
 
-Iris adds the fixed prompt as the last argument of `command`.
+Iris adds the fixed prompt as the last argument of `command`. The name `iris`
+is not free. The time limit is also the limit of the agent `iris`.
 
 CAUTION: The agent can read each file in a read path and send it to its
 hosts. List only folders of programs. Do not list a folder with keys,

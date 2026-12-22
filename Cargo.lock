@@ -883,6 +883,7 @@ dependencies = [
  "chrono",
  "clap",
  "http",
+ "iris-agent",
  "iris-api",
  "iris-apply",
  "iris-auth",
