@@ -74,8 +74,9 @@ pub fn reap_check(
 }
 
 /// `kill(target, 0)`: a process ID, or a group ID as a negative number.
-/// Only `ESRCH` means that it is gone. Each other error keeps the session
-/// live (a false "still runs", never a false "ended").
+/// Only `ESRCH` means that it is gone. `EPERM` means that a process is there:
+/// macOS gives it for a group that has only zombies. Each other error keeps
+/// the session live (a false "still runs", never a false "ended").
 fn alive(target: i32) -> Result<bool, String> {
     // A value of 0, 1 or -1 is never a session process: kill() would reach
     // the group of the engine or each process of the user.
@@ -89,6 +90,7 @@ fn alive(target: i32) -> Result<bool, String> {
     let e = io::Error::last_os_error();
     match e.raw_os_error() {
         Some(libc::ESRCH) => Ok(false),
+        Some(libc::EPERM) => Ok(true),
         _ => Err(format!("kill({target}, 0) failed: {e}")),
     }
 }

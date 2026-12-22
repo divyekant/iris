@@ -1430,6 +1430,8 @@ fn a_thread_is_late_only_while_each_rule_holds() {
     ];
     for (name, sql, now, want) in cases {
         let (b, t) = asked(&format!("late-{}", name.replace(' ', "-")));
+        // The day cases are days in UTC, not in the zone of the computer.
+        b.store.set_time_zone(Some("UTC")).unwrap();
         b.store
             .write(|tx| {
                 tx.execute(
