@@ -7,9 +7,9 @@
 use std::io::{BufRead, IsTerminal, Write};
 
 pub use iris_setting::{
-    approve, change_key, check_hosted, check_receipt, connect, hosted_row, local_host, parse_usd,
-    price, save, set_key, set_model, stored_key, usd, Key, NewModel, DEFAULT_MAX_TOKENS,
-    DEFAULT_TIMEOUT_S, MAX_BUDGET_USD, RECEIPT_MS,
+    approve, change_key, check_access, check_hosted, check_receipt, connect, hosted_row,
+    local_host, parse_usd, price, save, set_key, set_model, stored_key, usd, Key, NewModel,
+    DEFAULT_MAX_TOKENS, DEFAULT_TIMEOUT_S, MAX_BUDGET_USD, RECEIPT_MS,
 };
 use iris_store::Store;
 use iris_understand::batch::{self, Limits, Report};
@@ -53,6 +53,88 @@ pub fn list_models(store: &Store) -> Result<String, String> {
         );
     }
     Ok(out)
+}
+
+/// A job limit from its text in USD.
+fn job_limit(text: &str) -> Result<i64, String> {
+    let micro = parse_usd(text, iris_job::cost::LIMIT_MAX as u64 / 1_000_000)? as i64;
+    match micro >= iris_job::cost::LIMIT_MIN {
+        true => Ok(micro),
+        false => Err("the smallest limit is 0.01 USD".into()),
+    }
+}
+
+/// `iris model jobs`: shows the model and the limit of the agent `iris`, after
+/// a change if one is given. The key of the model setting must have access to
+/// a new model; no answer of the provider is a note, not an error.
+pub fn jobs(store: &Store, model: Option<&str>, limit: Option<&str>) -> Result<String, String> {
+    let limit = limit.map(job_limit).transpose()?;
+    let mut out = String::new();
+    let mut checked = None;
+    if let Some(m) = model {
+        if iris_model::TurnPrice::known(m).is_none() {
+            return Err(format!(
+                "Iris does not know the prices of {m:?}, so it cannot hold a limit: nothing \
+                 changed. `iris model list` shows a price for each model that it knows"
+            ));
+        }
+        let row = hosted_row(store)?;
+        let key = stored_key(store, &row.base_url)?.ok_or("no API key is set")?;
+        if let Some(why) = check_access(&row.base_url, m, &key.text)? {
+            out += &format!("The model was not checked: {why}\n");
+        }
+        checked = Some(key.sealed);
+    }
+    if model.is_some() || limit.is_some() {
+        iris_job::cost::change_setting(store, model, checked.as_deref(), limit)
+            .map_err(|e| e.to_string())?;
+    }
+    let s = iris_job::cost::setting(store).map_err(|e| e.to_string())?;
+    out += &format!(
+        "Model for jobs: {}\nLimit of each new job: {} USD",
+        s.model,
+        usd(s.limit_micro_usd)
+    );
+    Ok(out)
+}
+
+/// `iris job limit`.
+pub fn set_job_limit(store: &Store, job: i64, limit: &str) -> Result<String, String> {
+    iris_job::cost::set_limit(store, job, job_limit(limit)?).map_err(|e| e.to_string())?;
+    let c = iris_job::cost::job_cost(store, job).map_err(|e| e.to_string())?;
+    Ok(format!(
+        "{}: the limit is {} USD. {} USD is left.",
+        iris_job::format_job_id(job),
+        usd(c.limit_micro_usd),
+        usd(c.left())
+    ))
+}
+
+/// The lines of `iris job session` for a job with an API session: the cost of
+/// the job, also after a later session of another agent, and the model if
+/// `session` is an API session. `None` for a job with no API session.
+pub fn session_cost(store: &Store, job: i64, session: i64) -> Result<Option<String>, String> {
+    let text = |e: iris_job::Error| e.to_string();
+    let c = iris_job::cost::job_cost(store, job).map_err(text)?;
+    if c.sessions == 0 {
+        return Ok(None);
+    }
+    let model = iris_job::cost::api_model(store, session).map_err(text)?;
+    let mut out = model.map_or(String::new(), |m| format!("Model: {m}\n"));
+    out += &format!(
+        "Cost of the job: {} USD of {} USD, {} calls",
+        usd(c.cost_micro_usd),
+        usd(c.limit_micro_usd),
+        c.calls
+    );
+    let unknown = c.unknown_micro_usd + c.reserved_micro_usd;
+    if unknown > 0 {
+        out += &format!(
+            "\nCalls with an unknown cost: at most {} USD. The limit counts them",
+            usd(unknown)
+        );
+    }
+    Ok(Some(out))
 }
 
 /// `iris model set` and `iris model key`: reads the key from standard input,

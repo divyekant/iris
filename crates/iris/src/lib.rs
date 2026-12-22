@@ -418,6 +418,14 @@ pub enum JobCommand {
         /// The answer, at most 10000 characters.
         text: String,
     },
+    /// Set the most that all sessions of the agent `iris` on the job can
+    /// cost.
+    Limit {
+        id: String,
+        /// The limit in USD, 0.01 to 100.
+        #[arg(long)]
+        usd: String,
+    },
     /// End the job as complete, or with `--cancel` as cancelled. A session
     /// of the job ends, and Iris removes the mail files of its workspace.
     Finish {
@@ -579,6 +587,16 @@ pub enum ModelCommand {
     },
     /// List the models of the provider of the model that is set.
     List,
+    /// Show or change the model of the agent `iris` and the spending limit
+    /// of a job. It uses the API key of the model that is set.
+    Jobs {
+        /// The model for jobs: one whose price Iris knows.
+        #[arg(long)]
+        model: Option<String>,
+        /// The limit of each new job in USD, 0.01 to 100.
+        #[arg(long)]
+        limit_usd: Option<String>,
+    },
 }
 
 #[derive(Subcommand)]
@@ -760,6 +778,7 @@ pub fn run(cli: Cli) -> Result<(), socket::Failure> {
         | JobCommand::Stop { id }
         | JobCommand::Session { id }
         | JobCommand::Answer { id, .. }
+        | JobCommand::Limit { id, .. }
         | JobCommand::Finish { id, .. }) = command;
         if iris_job::parse_job_id(id).is_none() {
             return Err(socket::Failure {
@@ -1159,9 +1178,10 @@ fn job_request(dir: &std::path::Path, c: &JobCommand) -> Option<Result<(), socke
             serde_json::json!({ "job": id, "agent": agent }),
         ),
         JobCommand::Stop { id } => ("job.stop", id, serde_json::json!({ "job": id })),
-        JobCommand::Session { .. } | JobCommand::Answer { .. } | JobCommand::Finish { .. } => {
-            return None
-        }
+        JobCommand::Session { .. }
+        | JobCommand::Answer { .. }
+        | JobCommand::Limit { .. }
+        | JobCommand::Finish { .. } => return None,
     };
     Some(
         match socket::request_with(
@@ -1785,10 +1805,20 @@ fn command(cli: &Cli, open: &dyn Fn() -> Result<Store, String>) -> Result<(), St
                         s.agent,
                         sessions::state(&s)
                     );
+                    if let Some(text) = cost::session_cost(&store, job, s.id)? {
+                        println!("{text}");
+                    }
                     Ok(())
                 }
                 None => Err(format!("{id} has no session")),
             }
+        }
+        Command::Job {
+            command: JobCommand::Limit { id, usd },
+        } => {
+            let job = iris_job::parse_job_id(id).ok_or(format!("{id} is not a job ID"))?;
+            println!("{}", cost::set_job_limit(&open()?, job, usd)?);
+            Ok(())
         }
         Command::Job {
             command: JobCommand::Answer { id, text },
@@ -1874,6 +1904,9 @@ fn command(cli: &Cli, open: &dyn Fn() -> Result<Store, String>) -> Result<(), St
                 )?,
                 ModelCommand::Key { no_check } => model_key(&open()?, *no_check, &cost::read_key)?,
                 ModelCommand::List => cost::list_models(&open()?)?,
+                ModelCommand::Jobs { model, limit_usd } => {
+                    cost::jobs(&open()?, model.as_deref(), limit_usd.as_deref())?
+                }
             };
             println!("{text}");
             Ok(())

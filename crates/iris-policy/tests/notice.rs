@@ -925,7 +925,7 @@ fn migration_73_settles_an_old_notice_with_no_message_row() {
     assert_eq!(notices_now(&s), [m]);
     s.write(|tx| {
         tx.execute("DELETE FROM message WHERE id = ?1", [m])?;
-        tx.execute_batch("PRAGMA user_version = 72")?;
+        tx.execute_batch("DROP TABLE IF EXISTS job_api_session; DROP TABLE IF EXISTS job_limit; DROP TABLE IF EXISTS job_setting; PRAGMA user_version = 72")?;
         Ok(())
     })
     .unwrap();
