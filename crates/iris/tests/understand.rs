@@ -8,8 +8,10 @@ use std::net::TcpListener;
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
+use std::time::Duration;
 
 use common::*;
+use iris::cost::Key;
 use iris::engine::Worker;
 use iris_fakegmail::FakeGmail;
 use iris_store::Store;
@@ -331,11 +333,11 @@ fn a_code_approves_one_time_for_its_model_version_only() {
         base_url: url.into(),
         model: "m".into(),
         price: Some((1_000_000, 1_000_000)),
-        api_key: Some(KEY.into()),
+        api_key: Some(Key::New(KEY.into())),
         max_tokens: 100,
         timeout_s: 10,
     };
-    iris::cost::set_model(&store, &local("https://api.anthropic.com")).unwrap();
+    iris::cost::set_model(&store, &local("https://api.anthropic.com"), Duration::ZERO).unwrap();
     let code = |store: &Store| {
         let out = iris::cost::estimate(store, now).unwrap();
         out.split("--approve ")
@@ -361,7 +363,7 @@ fn a_code_approves_one_time_for_its_model_version_only() {
     assert!(iris::cost::approve(&store, &c, 9, now).is_err(), "one time");
     // A new model version refuses the code of the old one, and clears the budget.
     let c = code(&store);
-    iris::cost::set_model(&store, &local("https://api.anthropic.com")).unwrap();
+    iris::cost::set_model(&store, &local("https://api.anthropic.com"), Duration::ZERO).unwrap();
     assert_eq!(
         col(&store, "SELECT budget_micro_usd FROM model_setting"),
         None
@@ -373,26 +375,243 @@ fn a_code_approves_one_time_for_its_model_version_only() {
 }
 
 #[test]
-fn model_set_fails_while_a_run_holds_the_lock() {
+fn model_set_waits_for_the_run_lock() {
     let (store, _fake) = synced("lock");
+    let local = iris::cost::NewModel {
+        local: true,
+        base_url: "http://127.0.0.1:9/v1".into(),
+        model: "m".into(),
+        price: None,
+        api_key: None,
+        max_tokens: 100,
+        timeout_s: 10,
+    };
     let held = iris_understand::batch::lock(&store).unwrap();
-    let (ok, _, err) = iris(
-        &store,
-        &["model", "set", "local", "http://127.0.0.1:9/v1", "m"],
-    );
-    assert!(!ok);
+    let err = iris::cost::set_model(&store, &local, Duration::ZERO).unwrap_err();
     assert!(err.contains("a run is in progress"), "{err}");
     let (ok, _, err) = iris(&store, &["understand"]);
     assert!(!ok);
     assert!(err.contains("a run is in progress"), "{err}");
-    drop(held);
-    assert!(
-        iris(
-            &store,
-            &["model", "set", "local", "http://127.0.0.1:9/v1", "m"]
-        )
-        .0
+    // The holder stops when the command waits, as a run does.
+    let s = store.clone();
+    let holder = std::thread::spawn(move || {
+        while !iris_understand::batch::wanted(&s) {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        drop(held);
+    });
+    let (ok, _, err) = iris(
+        &store,
+        &["model", "set", "local", "http://127.0.0.1:9/v1", "m"],
     );
+    assert!(ok, "{err}");
+    holder.join().unwrap();
+}
+
+/// A server that gives the same answer to each request.
+fn one_answer(status: &'static str, body: &'static str) -> String {
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", l.local_addr().unwrap());
+    std::thread::spawn(move || {
+        for s in l.incoming() {
+            let Ok(mut s) = s else { continue };
+            let mut r = BufReader::new(s.try_clone().unwrap());
+            let mut line = String::new();
+            while r.read_line(&mut line).unwrap_or(0) > 0 && line != "\r\n" {
+                line.clear();
+            }
+            let _ = write!(
+                s,
+                "HTTP/1.1 {status}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                body.len()
+            );
+        }
+    });
+    url
+}
+
+fn empty_store(name: &str) -> Arc<Store> {
+    Arc::new(Store::open(&data_dir(name)).unwrap())
+}
+
+const ANTHROPIC: &str = "https://api.anthropic.com";
+
+fn hosted(url: &str, model: &str, key: Option<&str>) -> iris::cost::NewModel {
+    iris::cost::NewModel {
+        local: false,
+        base_url: url.into(),
+        model: model.into(),
+        price: Some((1_000_000, 1_000_000)),
+        api_key: key.map(|k| Key::New(k.into())),
+        max_tokens: 100,
+        timeout_s: 10,
+    }
+}
+
+/// The text of the stored key for `url`.
+fn stored(store: &Store, url: &str) -> Option<String> {
+    iris::cost::stored_key(store, url).unwrap().map(|k| k.text)
+}
+
+/// Invariant: the key of a new row is the key that the caller checked, or
+/// nothing is written.
+#[test]
+fn a_new_model_keeps_the_key_of_the_same_server_only() {
+    let store = empty_store("keep-key");
+    let set = |m| iris::cost::set_model(&store, &m, Duration::ZERO);
+    let keep = |url: &str, model: &str| {
+        let mut m = hosted(url, model, None);
+        m.api_key = iris::cost::stored_key(&store, ANTHROPIC)
+            .unwrap()
+            .map(Key::Stored);
+        m
+    };
+    let err = set(hosted(ANTHROPIC, "a", None)).unwrap_err();
+    assert!(err.contains("needs an API key"), "{err}");
+    assert_eq!(col(&store, "SELECT count(*) FROM model_setting"), Some(0));
+
+    assert_eq!(set(hosted(ANTHROPIC, "a", Some(KEY))), Ok(1));
+    assert_eq!(set(keep(ANTHROPIC, "b")), Ok(2));
+    assert_eq!(stored(&store, ANTHROPIC).as_deref(), Some(KEY));
+
+    // Another URL never gets the key.
+    assert_eq!(stored(&store, "https://other.example"), None);
+    assert!(set(keep("https://other.example", "a")).is_err());
+    assert_eq!(stored(&store, ANTHROPIC).as_deref(), Some(KEY));
+
+    // The key changes between the check and the save: nothing is written.
+    let checked = keep(ANTHROPIC, "c");
+    iris::cost::set_key(&store, "key-2", 2, Duration::ZERO, 1_000).unwrap();
+    let err = set(checked).unwrap_err();
+    assert!(err.contains("changed during this command"), "{err}");
+    assert_eq!(stored(&store, ANTHROPIC).as_deref(), Some("key-2"));
+    assert_eq!(col(&store, "SELECT version FROM model_setting"), Some(2));
+
+    // A local model gets no key, and the key is gone.
+    let checked = keep(ANTHROPIC, "c");
+    let mut local = hosted("http://127.0.0.1:9/v1", "m", None);
+    (local.local, local.price) = (true, None);
+    assert_eq!(set(local), Ok(3));
+    assert_eq!(
+        col(
+            &store,
+            "SELECT count(*) FROM model_setting WHERE api_key IS NULL"
+        ),
+        Some(1)
+    );
+    assert!(set(checked).is_err(), "the key is not there now");
+}
+
+#[test]
+fn a_new_key_keeps_the_model_and_the_budget_and_ends_the_wait() {
+    let store = empty_store("new-key");
+    let set_key = |v| iris::cost::set_key(&store, "key-2", v, Duration::ZERO, 1_000);
+    assert!(iris::cost::hosted_row(&store).is_err(), "no model");
+    assert!(set_key(1).is_err(), "no model");
+    iris::cost::set_model(&store, &hosted(ANTHROPIC, "a", Some(KEY)), Duration::ZERO).unwrap();
+    store
+        .write(|tx| {
+            Ok(tx.execute(
+                "UPDATE model_setting SET budget_micro_usd = 7, retry_failures = 3, retry_at = 9000",
+                [],
+            )?)
+        })
+        .unwrap();
+    // The key was checked against another model: refused.
+    assert!(set_key(2).is_err());
+    assert_eq!(stored(&store, ANTHROPIC).as_deref(), Some(KEY));
+    set_key(1).unwrap();
+    assert_eq!(stored(&store, ANTHROPIC).as_deref(), Some("key-2"));
+    assert_eq!(
+        col(
+            &store,
+            "SELECT count(*) FROM model_setting WHERE model = 'a' AND version = 1
+               AND budget_micro_usd = 7 AND retry_failures = 0 AND retry_at = 1000"
+        ),
+        Some(1)
+    );
+}
+
+#[test]
+fn the_check_refuses_only_a_definite_answer() {
+    let check = |url: &str| iris::cost::check_hosted(url, "m", KEY);
+    assert_eq!(check(&one_answer("200 OK", "{}")), Ok(None));
+    let err = check(&one_answer("401 Unauthorized", "{}")).unwrap_err();
+    assert!(err.contains("refused the API key"), "{err}");
+    let err = check(&one_answer("404 Not Found", "{}")).unwrap_err();
+    assert!(err.contains("no model"), "{err}");
+    for url in [
+        one_answer("403 Forbidden", "{}"),
+        one_answer("500 Internal Server Error", "{}"),
+        one_answer("429 Too Many Requests", "{}"),
+        "http://127.0.0.1:9".into(),
+    ] {
+        assert!(matches!(check(&url), Ok(Some(_))), "{url}");
+    }
+}
+
+#[test]
+fn model_list_marks_the_model_and_gives_the_known_prices() {
+    let store = empty_store("list");
+    let (ok, _, err) = iris(&store, &["model", "list"]);
+    assert!(!ok && err.contains("No model is set"), "{err}");
+    let url = one_answer(
+        "200 OK",
+        r#"{"data": [{"id": "claude-opus-5-6", "display_name": "Claude Opus 5.6"}, {"id": "new-1"}]}"#,
+    );
+    let m = hosted(&url, "claude-opus-5-6", Some(KEY));
+    iris::cost::set_model(&store, &m, Duration::ZERO).unwrap();
+    let (ok, out, err) = iris(&store, &["model", "list"]);
+    assert!(ok, "{err}");
+    assert!(
+        out.contains("* claude-opus-5-6  Claude Opus 5.6  4 USD in, 20 USD out\n"),
+        "{out}"
+    );
+    assert!(out.contains("\n  new-1\n"), "{out}");
+}
+
+#[test]
+fn model_set_needs_the_key_one_time_and_fills_in_a_known_price() {
+    let store = empty_store("set-hosted");
+    let run = |args: &[&str], stdin: &str| {
+        let (ok, out, err) = iris_in(&store, &[&["model"], args].concat(), stdin);
+        assert!(!out.contains(KEY) && !err.contains(KEY), "{out} {err}");
+        (ok, out, err)
+    };
+    let set = ["set", "anthropic", "claude-opus-5-6", "--no-check"];
+    let (ok, _, err) = run(&set, "");
+    assert!(!ok && err.contains("no API key"), "{err}");
+    let (ok, _, err) = run(&set, "two words\n");
+    assert!(!ok && err.contains("has a space"), "{err}");
+    let (ok, out, err) = run(&set, &format!("{KEY}\n"));
+    assert!(ok, "{err}");
+    assert!(out.contains("Price: 4 USD in, 20 USD out"), "{out}");
+
+    // Another model: no key, and the output says so.
+    let (ok, out, err) = run(&["set", "anthropic", "claude-haiku-5-5", "--no-check"], "");
+    assert!(ok, "{err}");
+    assert!(out.contains("uses the stored API key"), "{out}");
+    let prices = |i, o| format!("SELECT price_in = {i} AND price_out = {o} FROM model_setting");
+    assert_eq!(col(&store, &prices(100_000, 500_000)), Some(1));
+
+    // A price that Iris does not know, and a price that the person gives.
+    let (ok, _, err) = run(&["set", "anthropic", "new-1", "--no-check"], "");
+    assert!(!ok && err.contains("--price-in"), "{err}");
+    let priced = ["set", "anthropic", "new-1", "--no-check", "--price-in", "3"];
+    assert!(!run(&priced, "").0, "one price only");
+    let (ok, _, err) = run(&[&priced[..], &["--price-out", "9"]].concat(), "");
+    assert!(ok, "{err}");
+    assert_eq!(col(&store, &prices(3_000_000, 9_000_000)), Some(1));
+
+    // A new key.
+    let (ok, out, err) = run(&["key", "--no-check"], "key-2\n");
+    assert!(ok, "{err}");
+    assert!(!out.contains("key-2"), "{out}");
+    let key = || stored(&store, ANTHROPIC);
+    assert_eq!(key().as_deref(), Some("key-2"));
+    let new_key = [&set[..], &["--new-key"]].concat();
+    assert!(run(&new_key, &format!("{KEY}\n")).0);
+    assert_eq!(key().as_deref(), Some(KEY));
 }
 
 #[test]
@@ -403,11 +622,11 @@ fn a_receipt_that_gets_old_while_the_prompt_waits_does_not_approve() {
         base_url: "https://api.anthropic.com".into(),
         model: "m".into(),
         price: Some((1_000_000, 1_000_000)),
-        api_key: Some(KEY.into()),
+        api_key: Some(Key::New(KEY.into())),
         max_tokens: 100,
         timeout_s: 10,
     };
-    iris::cost::set_model(&store, &model).unwrap();
+    iris::cost::set_model(&store, &model, Duration::ZERO).unwrap();
     let t0 = iris::engine::now_ms();
     let out = iris::cost::estimate(&store, t0).unwrap();
     let code = out
@@ -535,11 +754,11 @@ fn mail_refused_for_the_budget_waits_until_an_approval() {
         base_url: "http://127.0.0.1:9".into(),
         model: "m".into(),
         price: Some((1_000_000, 1_000_000)),
-        api_key: Some(KEY.into()),
+        api_key: Some(Key::New(KEY.into())),
         max_tokens: 100,
         timeout_s: 1,
     };
-    iris::cost::set_model(&store, &model).unwrap();
+    iris::cost::set_model(&store, &model, Duration::ZERO).unwrap();
     let now = iris::engine::now_ms();
     // New mail: the free steps run, the paid calls are refused, and the
     // mail waits.

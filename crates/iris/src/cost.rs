@@ -1,6 +1,7 @@
 //! The commands of cost control (docs/specs/2026-11-16-cost-control.md,
-//! "Commands"): `iris model set`, `iris model show`, and `iris understand`
-//! with the estimate, the approval of a budget and the run.
+//! "Commands"): `iris model set`, `iris model key`, `iris model list`,
+//! `iris model show`, and `iris understand` with the estimate, the approval of
+//! a budget and the run.
 
 use std::io::{BufRead, IsTerminal, Read, Write};
 use std::net::{IpAddr, SocketAddr, TcpStream, ToSocketAddrs};
@@ -21,7 +22,7 @@ pub const DEFAULT_MAX_TOKENS: u32 = 4096;
 pub const DEFAULT_TIMEOUT_S: u32 = 120;
 
 /// A note that each command that shows a cost prints.
-const PRICE_NOTE: &str = "Iris computes the cost from the price that you gave. \
+const PRICE_NOTE: &str = "Iris computes the cost from the price of the model setting. \
 If the price is too low, the provider can charge more.";
 
 /// A decimal USD amount from 0 to `max_usd`, with at most 6 decimals, as
@@ -162,6 +163,30 @@ fn reachable(addrs: &[SocketAddr]) -> SocketAddr {
         .to_owned()
 }
 
+/// The key of a hosted model. It has no `Debug`, so no log can hold it.
+pub enum Key {
+    /// A key that the person gave.
+    New(String),
+    /// The key of the row, from [`stored_key`].
+    Stored(StoredKey),
+}
+
+impl Key {
+    pub fn text(&self) -> &str {
+        match self {
+            Key::New(k) => k,
+            Key::Stored(k) => &k.text,
+        }
+    }
+}
+
+/// A key as the row held it. A write keeps it only if the row still holds the
+/// same key, so the key that the check used is always the key of the new row.
+pub struct StoredKey {
+    sealed: Vec<u8>,
+    pub text: String,
+}
+
 /// What `iris model set` writes.
 pub struct NewModel {
     pub local: bool,
@@ -169,29 +194,59 @@ pub struct NewModel {
     pub model: String,
     /// Micro-USD for one million tokens; `None` for a local model.
     pub price: Option<(u64, u64)>,
-    pub api_key: Option<String>,
+    /// The key that the check used. `None` only for a local model.
+    pub api_key: Option<Key>,
     pub max_tokens: u32,
     pub timeout_s: u32,
 }
 
+/// The time limit of a request that reads the models of a server.
+const CHECK_TIMEOUT: Duration = Duration::from_secs(20);
+
+/// Asks the provider about the key and the model of a hosted `m` (with
+/// `check`), then writes the row with [`set_model`]. Gives the new version,
+/// and why the check gave no answer.
+pub fn save(
+    store: &Store,
+    m: &NewModel,
+    check: bool,
+    wait: Duration,
+) -> Result<(i64, Option<String>), String> {
+    let unchecked = match &m.api_key {
+        Some(k) if check => check_hosted(&m.base_url, &m.model, k.text())?,
+        _ => None,
+    };
+    Ok((set_model(store, m, wait)?, unchecked))
+}
+
 /// Writes the model row with a larger version and no budget. It takes the
-/// run lock, so it fails while a run is in progress.
-pub fn set_model(store: &Store, m: &NewModel) -> Result<i64, String> {
+/// run lock as a waiter: a run stops before its next message, and the wait
+/// ends after `wait`. A stored key stays only if the old row still has it,
+/// with the same provider and URL: a key goes to no other server, and a
+/// change of the key after the check stops the write.
+pub fn set_model(store: &Store, m: &NewModel, wait: Duration) -> Result<i64, String> {
     if m.local {
         local_host(&m.base_url)?;
     }
-    let _lock = batch::lock(store).map_err(|e| e.to_string())?;
-    let sealed = match &m.api_key {
-        Some(k) => Some(store.seal(k.as_bytes()).map_err(|e| e.to_string())?),
-        None => None,
+    let _lock = batch::lock_wait(store, wait).map_err(|e| e.to_string())?;
+    let (sealed, stored) = match &m.api_key {
+        None if m.local => (None, false),
+        Some(_) if m.local => return Err("a local model uses no key".into()),
+        None => return Err("a hosted model needs an API key".into()),
+        Some(Key::New(k)) => (
+            Some(store.seal(k.as_bytes()).map_err(|e| e.to_string())?),
+            false,
+        ),
+        Some(Key::Stored(k)) => (Some(k.sealed.clone()), true),
     };
     store
         .write(|tx| {
-            let version: i64 = tx.query_row(
-                "SELECT coalesce(max(version), 0) + 1 FROM model_setting",
-                [],
-                |r| r.get(0),
-            )?;
+            let old = model_row(tx)?;
+            let kept = old.as_ref().and_then(|o| kept_key(o, &m.base_url));
+            if stored && kept != sealed.as_deref() {
+                return Ok(None);
+            }
+            let version = old.map_or(0, |o| o.version) + 1;
             tx.execute(
                 "INSERT OR REPLACE INTO model_setting(id, provider, base_url, model, version,
                    price_in, price_out, api_key, max_tokens, timeout_s, budget_micro_usd)
@@ -208,13 +263,153 @@ pub fn set_model(store: &Store, m: &NewModel) -> Result<i64, String> {
                     m.timeout_s
                 ],
             )?;
-            Ok(version)
+            Ok(Some(version))
         })
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| {
+            "the API key changed during this command: nothing changed. Run it again".into()
+        })
 }
 
-/// `iris model set anthropic`: reads the key from standard input, with no
-/// echo on a terminal. The key is never an argument.
+/// The sealed key of `row`, if a hosted model at `base_url` can use it.
+fn kept_key<'a>(row: &'a ModelRow, base_url: &str) -> Option<&'a [u8]> {
+    (row.provider == "anthropic" && row.base_url == base_url)
+        .then_some(row.api_key.as_deref())
+        .flatten()
+}
+
+/// The stored key for a hosted model at `base_url`.
+pub fn stored_key(store: &Store, base_url: &str) -> Result<Option<StoredKey>, String> {
+    let row = store
+        .read(|c| Ok(model_row(c)?))
+        .map_err(|e| e.to_string())?;
+    match row.as_ref().and_then(|r| kept_key(r, base_url)) {
+        Some(k) => Ok(Some(StoredKey {
+            sealed: k.to_vec(),
+            text: plain_key(store, k)?,
+        })),
+        None => Ok(None),
+    }
+}
+
+fn plain_key(store: &Store, sealed: &[u8]) -> Result<String, String> {
+    let plain = store.unseal(sealed).map_err(|e| e.to_string())?;
+    String::from_utf8(plain).map_err(|_| "the stored key is not text".to_string())
+}
+
+/// `iris model key`: puts `key` in the row of version `version`. The model,
+/// the price, the version and the budget stay. The wait after a model error
+/// ends, because the old key can be its cause.
+pub fn set_key(
+    store: &Store,
+    key: &str,
+    version: i64,
+    wait: Duration,
+    now_ms: i64,
+) -> Result<(), String> {
+    let _lock = batch::lock_wait(store, wait).map_err(|e| e.to_string())?;
+    let sealed = store.seal(key.as_bytes()).map_err(|e| e.to_string())?;
+    let changed = store
+        .write(|tx| {
+            let n = tx.execute(
+                "UPDATE model_setting SET api_key = ?1, retry_failures = 0
+                 WHERE provider = 'anthropic' AND version = ?2",
+                params![sealed, version],
+            )?;
+            if n == 1 {
+                iris_matters::propose::try_now(tx, now_ms)?;
+            }
+            Ok(n == 1)
+        })
+        .map_err(|e| e.to_string())?;
+    if changed {
+        Ok(())
+    } else {
+        Err("the model changed during this command: nothing changed. Run it again".into())
+    }
+}
+
+/// `iris model key`: the row of the hosted model, or why it takes no key.
+pub fn hosted_row(store: &Store) -> Result<ModelRow, String> {
+    let row = store
+        .read(|c| Ok(model_row(c)?))
+        .map_err(|e| e.to_string())?;
+    match row {
+        Some(r) if r.provider == "local" => Err("a local model uses no key".into()),
+        Some(r) => Ok(r),
+        None => Err("no model is set. Use `iris model set`.".into()),
+    }
+}
+
+/// Asks Anthropic if `key` can use `model`. It sends no mail text and has no
+/// charge. An error is a definite answer: a wrong key or an unknown model.
+/// `Ok(Some(why))`: the check gave no answer, for example with no network.
+pub fn check_hosted(base_url: &str, model: &str, key: &str) -> Result<Option<String>, String> {
+    let client = iris_model::Client::new(iris_model::Config {
+        base_url: base_url.into(),
+        timeout: CHECK_TIMEOUT,
+        ..iris_model::Config::anthropic(model, iris_model::ApiKey::new(key))
+    });
+    match client.check_model() {
+        Ok(()) => Ok(None),
+        Err(iris_model::Error::Rejected { status: 401, .. }) => {
+            Err("Anthropic refused the API key: nothing changed".into())
+        }
+        Err(iris_model::Error::Rejected { status: 404, .. }) => Err(format!(
+            "Anthropic has no model {model:?} for this key: nothing changed. \
+             After a model is set, `iris model list` shows the models"
+        )),
+        Err(e) => Ok(Some(e.to_string())),
+    }
+}
+
+/// `iris model list`: the models of the server of the row, with the prices
+/// that Iris knows. It sends no mail text and has no charge.
+pub fn list_models(store: &Store) -> Result<String, String> {
+    let row = store
+        .read(|c| Ok(model_row(c)?))
+        .map_err(|e| e.to_string())?
+        .ok_or("No model is set. Use `iris model set`.")?;
+    let mut config = config(store, &row)?;
+    config.timeout = CHECK_TIMEOUT;
+    let models = iris_model::Client::new(config)
+        .models()
+        .map_err(|e| e.to_string())?;
+    let mut out = String::new();
+    let mut priced = false;
+    for m in &models {
+        let mark = if m.id == row.model { "* " } else { "  " };
+        out += &format!("{mark}{}", m.id);
+        if m.name != m.id {
+            out += &format!("  {}", m.name);
+        }
+        let price = (row.provider != "local").then(|| iris_model::known_price(&m.id));
+        if let Some(Some(p)) = price {
+            priced = true;
+            out += &format!(
+                "  {} USD in, {} USD out",
+                usd(p.input_micro_usd_per_mtok as i64),
+                usd(p.output_micro_usd_per_mtok as i64)
+            );
+        }
+        out += "\n";
+    }
+    if models.is_empty() {
+        out += "The server gives no model.\n";
+    }
+    out += "* is the model that Iris uses.";
+    if priced {
+        out += &format!(
+            "\nThe prices are for one million tokens, from {} on {}.",
+            iris_model::PRICES_URL,
+            iris_model::PRICES_DATE
+        );
+    }
+    Ok(out)
+}
+
+/// `iris model set` and `iris model key`: reads the key from standard input,
+/// with no echo on a terminal. The key is never an argument.
 pub fn read_key() -> Result<String, String> {
     let stdin = std::io::stdin();
     // The guard turns the echo on again on each path out of this function.
@@ -233,6 +428,10 @@ pub fn read_key() -> Result<String, String> {
     let key = line.trim().to_string();
     if key.is_empty() {
         return Err("no API key on standard input".into());
+    }
+    // An HTTP header cannot hold another character.
+    if !key.bytes().all(|b| b.is_ascii_graphic()) {
+        return Err("the API key has a space or a character that is not ASCII".into());
     }
     Ok(key)
 }
@@ -481,6 +680,13 @@ pub fn confirm(
 /// Makes the `iris-model` client of the row. A local model must be on this
 /// machine, also after the name lookup.
 pub fn connect(store: &Store, row: &ModelRow) -> Result<Box<dyn iris_understand::Model>, String> {
+    Ok(Box::new(iris_understand::Named {
+        client: iris_model::Client::new(config(store, row)?),
+        name: row.model.clone(),
+    }))
+}
+
+fn config(store: &Store, row: &ModelRow) -> Result<iris_model::Config, String> {
     let local = row.provider == "local";
     let base_url = if local {
         pin_local_url(&row.base_url)?
@@ -488,15 +694,10 @@ pub fn connect(store: &Store, row: &ModelRow) -> Result<Box<dyn iris_understand:
         row.base_url.clone()
     };
     let api_key = match &row.api_key {
-        Some(sealed) => {
-            let plain = store.unseal(sealed).map_err(|e| e.to_string())?;
-            let key =
-                String::from_utf8(plain).map_err(|_| "the stored key is not text".to_string())?;
-            Some(iris_model::ApiKey::new(key))
-        }
+        Some(sealed) => Some(iris_model::ApiKey::new(plain_key(store, sealed)?)),
         None => None,
     };
-    let client = iris_model::Client::new(iris_model::Config {
+    Ok(iris_model::Config {
         provider: if local {
             iris_model::Provider::OpenAiCompatible
         } else {
@@ -508,11 +709,7 @@ pub fn connect(store: &Store, row: &ModelRow) -> Result<Box<dyn iris_understand:
         max_tokens: row.max_tokens,
         timeout: Duration::from_secs(row.timeout_s.max(1) as u64),
         price: row.price,
-    });
-    Ok(Box::new(iris_understand::Named {
-        client,
-        name: row.model.clone(),
-    }))
+    })
 }
 
 /// `iris understand`: one run of the batch runner with the budget left.
