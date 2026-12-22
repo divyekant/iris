@@ -5,7 +5,7 @@
 use std::sync::Arc;
 
 use axum::extract::rejection::JsonRejection;
-use axum::extract::State;
+use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::Json;
@@ -25,6 +25,13 @@ pub(crate) enum Refusal {
     /// cause, and why.
     Body(Option<String>, String),
     Setting(E),
+    Api(crate::Error),
+}
+
+impl From<crate::Error> for Refusal {
+    fn from(e: crate::Error) -> Refusal {
+        Refusal::Api(e)
+    }
 }
 
 impl From<E> for Refusal {
@@ -41,6 +48,7 @@ impl IntoResponse for Refusal {
         };
         let e = match self {
             Refusal::Body(field, why) => return bad(field.as_deref(), &why),
+            Refusal::Api(e) => return e.into_response(),
             Refusal::Setting(e) => e,
         };
         let text = e.to_string();
@@ -104,10 +112,13 @@ fn refuse(name: &str, why: &str) -> Refusal {
     Refusal::Body(Some(field.into()), format!("`{name}` {why}"))
 }
 
-/// The setting, with no key: `{"model": null}` or `{"model": {...}}`.
+/// The setting, with no key: `{"model": null, "jobs"}` or
+/// `{"model": {...}, "jobs"}`. `jobs` is the setting of the agent `iris`.
 fn view(store: &Store) -> Result<Value, E> {
+    let j = iris_job::cost::setting(store).map_err(|e| E::Store(e.to_string()))?;
+    let jobs = json!({ "model": j.model, "limit_usd": usd(j.limit_micro_usd) });
     let Some(r) = setting::current(store)? else {
-        return Ok(json!({ "model": null }));
+        return Ok(json!({ "model": null, "jobs": jobs }));
     };
     let now = now_ms();
     let retry_at = store
@@ -125,7 +136,7 @@ fn view(store: &Store) -> Result<Value, E> {
         "price_out": price_out,
         "budget_left": r.budget_micro_usd.map(usd),
         "retry_at": retry_at,
-    }}))
+    }, "jobs": jobs }))
 }
 
 fn price_text(p: Option<Price>) -> (Option<String>, Option<String>) {
@@ -228,6 +239,31 @@ pub(crate) async fn key(State(s): State<Arc<Store>>, b: Input) -> Answer {
     let key = Fields::read(b, &["key"])?.need("key")?;
     let unchecked = setting::change_key(&s, key.trim(), true, batch::WAIT, &now_ms)?;
     saved(&s, unchecked)
+}
+
+/// Changes the model or the limit of the agent `iris` of a job, or both.
+pub(crate) async fn jobs(State(s): State<Arc<Store>>, b: Input) -> Answer {
+    let mut b = Fields::read(b, &["model", "limit_usd"])?;
+    let (model, limit) = (b.text("model")?, b.text("limit_usd")?);
+    if model.is_none() && limit.is_none() {
+        return Err(Refusal::Body(None, "give `model` or `limit_usd`".into()));
+    }
+    let unchecked = setting::jobs::change(&s, model.as_deref(), limit.as_deref())?;
+    saved(&s, unchecked)
+}
+
+/// Sets the limit of one job. The answer is the job page.
+pub(crate) async fn job_limit(
+    State(s): State<Arc<Store>>,
+    Path(id): Path<String>,
+    b: Input,
+) -> Answer {
+    let limit = Fields::read(b, &["limit_usd"])?.need("limit_usd")?;
+    let Some(row) = crate::job_row(&s, &id)? else {
+        return Ok(crate::not_found());
+    };
+    setting::jobs::set_limit(&s, row, &limit)?;
+    Ok(crate::get_job(State(s), Path(id)).await?)
 }
 
 /// The models of a server, before a save. It is a `POST` because the body

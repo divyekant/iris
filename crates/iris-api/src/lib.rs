@@ -124,7 +124,7 @@ fn not_found() -> Response {
 /// The routes of the API, under `/api`, with no model: `POST /api/ask`
 /// answers 503. See [`router_with_model`].
 pub fn router(store: Arc<Store>, auth: Arc<Auth>) -> Router {
-    routes(store, auth, None)
+    routes(store, auth, None, None)
 }
 
 /// The routes of the API, under `/api`. Merge them before the fallback of
@@ -132,10 +132,32 @@ pub fn router(store: Arc<Store>, auth: Arc<Auth>) -> Router {
 /// of `auth` (see [`Auth`]). `connect` makes the model client of
 /// `POST /api/ask`.
 pub fn router_with_model(store: Arc<Store>, auth: Arc<Auth>, connect: Connect) -> Router {
-    routes(store, auth, Some(connect))
+    routes(store, auth, Some(connect), None)
 }
 
-fn routes(store: Arc<Store>, auth: Arc<Auth>, connect: Option<Connect>) -> Router {
+/// Starts a session of the agent `iris` on a job, and gives the session.
+pub type RunJob = Arc<dyn Fn(i64) -> std::result::Result<i64, String> + Send + Sync>;
+
+/// [`router_with_model`] of the engine: `run` starts the sessions of
+/// `POST /api/jobs/{id}/run`. With the other routers, it answers 503.
+pub fn router_with_engine(
+    store: Arc<Store>,
+    auth: Arc<Auth>,
+    connect: Connect,
+    run: RunJob,
+) -> Router {
+    routes(store, auth, Some(connect), Some(run))
+}
+
+fn routes(
+    store: Arc<Store>,
+    auth: Arc<Auth>,
+    connect: Option<Connect>,
+    run: Option<RunJob>,
+) -> Router {
+    let engine = Router::new()
+        .route("/api/jobs/{id}/run", post(post_job_run))
+        .with_state((store.clone(), run));
     let ask = Router::new()
         .route("/api/ask", post(post_ask))
         .route("/api/threads/{id}/draft", post(post_draft))
@@ -191,6 +213,7 @@ fn routes(store: Arc<Store>, auth: Arc<Auth>, connect: Option<Connect>) -> Route
         .route("/api/jobs/{id}/answer", post(post_job_answer))
         .route("/api/jobs/{id}/finish", post(post_job_finish))
         .route("/api/jobs/{id}/wake", post(post_job_wake))
+        .route("/api/jobs/{id}/limit", post(model::job_limit))
         .route("/api/jobs/{id}/edit", post(post_job_edit))
         .route("/api/jobs/{id}/scope", post(post_scope_add))
         .route("/api/jobs/{id}/scope/remove", post(post_scope_remove))
@@ -206,6 +229,7 @@ fn routes(store: Arc<Store>, auth: Arc<Auth>, connect: Option<Connect>) -> Route
         .route("/api/resume", post(post_resume))
         .route("/api/model", get(model::get).post(model::save))
         .route("/api/model/key", post(model::key))
+        .route("/api/model/jobs", post(model::jobs))
         .route("/api/model/list", post(model::list))
         .route("/api/model/estimate", post(model::estimate))
         .route("/api/model/budget", post(model::budget))
@@ -233,6 +257,7 @@ fn routes(store: Arc<Store>, auth: Arc<Auth>, connect: Option<Connect>) -> Route
         .route("/api/{*rest}", any(|| async { not_found() }))
         .with_state(store.clone())
         .merge(ask)
+        .merge(engine)
         // The code exchange has no handler: the guard answers it.
         .route(SIGN_IN, any(|| async { not_found() }))
         // Inside the guard: only a request with the sign-in counts.
@@ -1218,6 +1243,32 @@ struct JobWakeBody {
     /// two events have the same time. A wake of another wait, or of a job
     /// that does not wait, gets 409.
     events: u64,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RunBody {
+    agent: String,
+}
+
+/// Start a session of the agent `iris` on a job, with the key and the limit of
+/// the person. The web client starts no other agent. 409 with the reason if no
+/// session can start now. The answer is the job page.
+async fn post_job_run(
+    State((s, run)): State<(Arc<Store>, Option<RunJob>)>,
+    Path(id): Path<String>,
+    b: std::result::Result<Json<RunBody>, JsonRejection>,
+) -> Result<Response> {
+    let b = body(b)?;
+    if b.agent != "iris" {
+        return Err(Error::Query("`agent` must be `iris`".into()));
+    }
+    let Some(row) = job_row(&s, &id)? else {
+        return Ok(not_found());
+    };
+    let run = run.ok_or_else(|| Error::Unavailable("The engine starts no session here.".into()))?;
+    run(row).map_err(Error::Conflict)?;
+    get_job(State(s), Path(id)).await
 }
 
 /// The person ends the wait of a job early (issue #959). The answer is the

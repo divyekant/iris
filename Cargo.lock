@@ -1267,6 +1267,7 @@ name = "iris-setting"
 version = "0.0.0"
 dependencies = [
  "http",
+ "iris-job",
  "iris-matters",
  "iris-model",
  "iris-store",
