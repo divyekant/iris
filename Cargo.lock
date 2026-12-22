@@ -921,6 +921,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "iris-agent"
+version = "0.0.0"
+dependencies = [
+ "iris-job",
+ "iris-mcp",
+ "iris-workspace",
+ "libc",
+ "serde_json",
+]
+
+[[package]]
 name = "iris-api"
 version = "0.0.0"
 dependencies = [

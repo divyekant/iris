@@ -364,6 +364,13 @@ fn schema(spec: &Spec) -> Map<String, Value> {
     s.as_object().cloned().expect("an object")
 }
 
+/// The description and the argument schema of one tool, for the agent `iris`
+/// of a job (`crates/iris-agent`).
+pub fn schema_of(name: &str) -> Option<(&'static str, Value)> {
+    let spec = SPECS.iter().find(|s| s.name == name)?;
+    Some((spec.about, Value::Object(schema(spec))))
+}
+
 /// The tools of the server.
 pub fn tools() -> Vec<Tool> {
     SPECS
@@ -376,14 +383,19 @@ pub fn tools() -> Vec<Tool> {
 /// schema that `tools/list` publishes, so the check accepts each value that
 /// the schema allows, and only those values.
 fn check(spec: &Spec, args: &Map<String, Value>) -> Result<(), String> {
-    let schema = Value::Object(schema(spec));
+    fits(spec.name, &Value::Object(schema(spec)), args)
+}
+
+/// Check `args` with the schema of the tool `name`. The schema is text of this
+/// program: it must be valid.
+pub fn fits(name: &str, schema: &Value, args: &Map<String, Value>) -> Result<(), String> {
     let validator = jsonschema::options()
         .with_draft(jsonschema::Draft::Draft202012)
-        .build(&schema)
+        .build(schema)
         .expect("a valid tool schema");
     validator
         .validate(&Value::Object(args.clone()))
-        .map_err(|e| format!("{}: {e}", spec.name))
+        .map_err(|e| format!("{name}: {e}"))
 }
 
 /// Turn a tool call into its request. `None`: no tool has this name. An
