@@ -12,21 +12,23 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: |
-          set -x
-          cat /etc/os-release | head -4; uname -r
-          sysctl kernel.apparmor_restrict_unprivileged_userns kernel.unprivileged_userns_clone || true
-          which bwrap || sudo apt-get install -y bubblewrap
-          bwrap --version; apparmor_parser --version || true
-          sudo aa-status | grep -i "bwrap\|userns" || true
-          ls /etc/apparmor.d | grep -i "bwrap\|userns" || true
+          sudo aa-status --json | jq -r '.profiles|to_entries[]|"\(.key) \(.value)"' | grep -i "bwrap\|userns"
+          cat /etc/apparmor.d/bwrap-userns-restrict; dpkg -S /etc/apparmor.d/bwrap-userns-restrict || true
           cargo build --locked -p iris
           cargo test --locked -p iris-session --lib --no-run
-          cargo test --locked -p iris --test engine_sessions --no-run
-      - name: A no profile, restriction on
-        run: |
+          cat > /tmp/t.sh <<'P'
           sysctl kernel.apparmor_restrict_unprivileged_userns
-          bwrap --ro-bind / / --unshare-all true; echo "bwrap exit $?"
-          cargo test --locked -p iris-session --lib -- isolation_linux 2>&1 | tail -60 || true
+          bwrap --ro-bind / / --unshare-all --cap-drop ALL true; echo "bwrap exit $?"
+          cargo test --locked -p iris-session --lib 2>&1 | grep -v "\.\.\. ok" | tail -90
+          true
+          P
+      - name: A0 image profiles
+        run: bash /tmp/t.sh
+      - name: A1 no profile of bwrap (stock Ubuntu)
+        run: |
+          sudo apparmor_parser -R /etc/apparmor.d/bwrap-userns-restrict
+          sudo mv /etc/apparmor.d/bwrap-userns-restrict /tmp/
+          bash /tmp/t.sh
       - name: B profile of bwrap only
         run: |
           sudo tee /etc/apparmor.d/bwrap >/dev/null <<'P'
@@ -37,8 +39,7 @@ jobs:
           }
           P
           sudo apparmor_parser -r /etc/apparmor.d/bwrap
-          bwrap --ro-bind / / --unshare-all true; echo "bwrap exit $?"
-          cargo test --locked -p iris-session --lib -- isolation_linux 2>&1 | tail -60 || true
+          bash /tmp/t.sh
       - name: C profiles of bwrap and iris
         run: |
           sudo tee /etc/apparmor.d/iris >/dev/null <<P
@@ -49,25 +50,4 @@ jobs:
           }
           P
           sudo apparmor_parser -r /etc/apparmor.d/iris
-          cargo test --locked -p iris-session --lib -- isolation_linux 2>&1 | tail -60 || true
-          cargo test --locked -p iris --test engine_sessions 2>&1 | tail -60 || true
-      - name: systemd
-        if: always()
-        run: |
-          set -x
-          export XDG_RUNTIME_DIR=/run/user/$(id -u)
-          sudo loginctl enable-linger "$USER"
-          sleep 2
-          systemctl --user is-system-running || true
-          mkdir -p ~/.local/bin; cp target/debug/iris ~/.local/bin/iris
-          ~/.local/bin/iris service install; echo "install exit $?"
-          sleep 5
-          systemctl --user --no-pager status iris || true
-          curl -si http://127.0.0.1:4800/ | head -5 || true
-          a=$(systemctl --user show -p MainPID --value iris); kill -9 "$a"; sleep 13
-          b=$(systemctl --user show -p MainPID --value iris); echo "pid $a then $b"
-          systemctl --user is-active iris || true; systemctl --user is-enabled iris || true
-          ~/.local/bin/iris service install; echo "second install exit $?"; systemctl --user is-active iris || true
-          ~/.local/bin/iris service remove; echo "remove exit $?"
-          systemctl --user is-active iris || true; ls ~/.config/systemd/user || true
-          journalctl --user -u iris --no-pager | tail -20 || true
+          bash /tmp/t.sh
