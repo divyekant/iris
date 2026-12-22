@@ -613,6 +613,37 @@ mod tests {
     }
 
     #[test]
+    fn the_job_text_ends_before_the_rules_of_a_process_session() {
+        let d = workspace("rules");
+        let ws = d.0.join("ws");
+        let job = "the goal é ".repeat(300);
+        let with_rules = format!("{job}{}", iris_workspace::RULES);
+        for name in ["JOB.md", "threads/t-3.md"] {
+            fs::write(ws.join(name), &with_rules).unwrap();
+        }
+        let f = Files::of(&ws).unwrap();
+        assert_eq!(f.read("JOB.md", 0, RESULT_MAX).unwrap(), job);
+        // The parts end at the same place, and the sizes do not count the rules.
+        let (mut all, mut at) = (String::new(), 0);
+        loop {
+            let part = f.read("JOB.md", at, 1024).unwrap();
+            let (text, tail) = part.rsplit_once("\n[").unwrap();
+            all.push_str(text);
+            let Some((_, n)) = tail.rsplit_once("offset ") else {
+                break;
+            };
+            assert!(tail.contains(&format!(" of {}.", job.len())), "{tail}");
+            at = n.trim_end_matches(".]").parse().unwrap();
+        }
+        assert_eq!(all, job);
+        let past = f.read("JOB.md", job.len() as u64 + 1, RESULT_MAX);
+        assert_eq!(past.unwrap(), "\n[The end of the file.]");
+        // Only the job text has these rules. The same text in a mail stays.
+        let mail = f.read("threads/t-3.md", 0, RESULT_MAX).unwrap();
+        assert_eq!(mail, with_rules);
+    }
+
+    #[test]
     fn notes_replace_the_file_and_follow_no_link() {
         let d = workspace("notes");
         let ws = d.0.join("ws");
