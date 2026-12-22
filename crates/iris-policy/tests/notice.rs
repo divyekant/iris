@@ -934,3 +934,144 @@ fn migration_73_settles_an_old_notice_with_no_message_row() {
     set_model(&s);
     assert!(s.read(notice::list).unwrap().is_empty());
 }
+
+/// Issue #1179: the notice of a sign-in code that the fixed rule completed
+/// names the domain of the sender when the provider proved it. It shows no
+/// words of the mail, and each other unread mail keeps the neutral words.
+#[test]
+fn a_code_notice_names_only_a_proved_sender_domain() {
+    let (_d, s) = store("code-domain");
+    activate(
+        &s,
+        &ANN.replace("sender = \"ann@friends.example\"", "label = \"INBOX\""),
+    );
+    s.write(|tx| {
+        tx.execute_batch(
+            "INSERT INTO model_setting(id, provider, base_url, model, version, max_tokens, timeout_s)
+             VALUES (1, 'local', 'http://127.0.0.1:1', 'fake', 1, 1000, 30);
+             INSERT INTO sender(address, kind) VALUES
+               ('no-reply@id.shop.example', 'service'), ('\"a@shop.example\"@evil.example', 'service'),
+               ('pay now@bad domain.example', 'service');",
+        )?;
+        Ok(())
+    })
+    .unwrap();
+    let pass = |d: &str| {
+        format!(
+            r#"{{"spf":"pass","dkim":[["other.example","pass"],["{d}","pass"]],"dmarc":"pass"}}"#
+        )
+    };
+    let fail = r#"{"spf":"pass","dkim":[["shop.example","fail"]],"dmarc":"pass"}"#.to_string();
+    // (From address, fixed rules, authentication results, the named domain)
+    type Case<'a> = (&'a str, Option<&'a str>, Option<String>, Option<&'a str>);
+    let code = Some(r#"["code"]"#);
+    let cases: Vec<Case> = vec![
+        (
+            "news@shop.example",
+            code,
+            Some(pass("shop.example")),
+            Some("shop.example"),
+        ),
+        // A parent domain signs.
+        (
+            "no-reply@id.shop.example",
+            code,
+            Some(pass("shop.example")),
+            Some("id.shop.example"),
+        ),
+        // The domain is the text after the last `@`.
+        (
+            "\"a@shop.example\"@evil.example",
+            code,
+            Some(pass("evil.example")),
+            Some("evil.example"),
+        ),
+        (
+            "\"a@shop.example\"@evil.example",
+            code,
+            Some(pass("shop.example")),
+            None,
+        ),
+        // A suffix that is not a parent domain, and a subdomain of the domain.
+        ("news@shop.example", code, Some(pass("op.example")), None),
+        (
+            "news@shop.example",
+            code,
+            Some(pass("id.shop.example")),
+            None,
+        ),
+        ("news@shop.example", code, Some(pass("")), None),
+        // No pass, and a provider with no trusted results.
+        ("news@shop.example", code, Some(fail), None),
+        ("news@shop.example", code, None, None),
+        // Not a domain.
+        (
+            "pay now@bad domain.example",
+            code,
+            Some(pass("bad domain.example")),
+            None,
+        ),
+        // Not a sign-in code of the fixed rule.
+        (
+            "news@shop.example",
+            Some("unknown"),
+            Some(pass("shop.example")),
+            None,
+        ),
+        // Not a `service`.
+        (
+            "ann@friends.example",
+            code,
+            Some(pass("friends.example")),
+            None,
+        ),
+    ];
+    let mut want = Vec::new();
+    for (n, (from, rules, auth, domain)) in cases.iter().enumerate() {
+        let id = put(
+            &s,
+            &Mail {
+                subject: "Your code is 123456".into(),
+                understood_ago: Some(0),
+                ..mail()
+            },
+            n,
+        );
+        s.write(|tx| {
+            tx.execute(
+                "UPDATE message SET fixed_rules = ?2 WHERE id = ?1",
+                params![id, rules],
+            )?;
+            tx.execute(
+                "UPDATE header SET from_addr = ?2, auth = ?3 WHERE message_id = ?1",
+                params![id, from, auth],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+        want.push((
+            id,
+            match domain {
+                Some(d) => (
+                    "Sign-in code".to_string(),
+                    format!("From {d}. Open Iris to see the code."),
+                ),
+                None => (
+                    notice::UNCHECKED_TITLE.to_string(),
+                    notice::UNCHECKED_TEXT.to_string(),
+                ),
+            },
+        ));
+    }
+    let shown = |list: Vec<notice::Notice>| {
+        let mut l: Vec<_> = list
+            .into_iter()
+            .inspect(|n| assert!(!n.checked, "{n:?}"))
+            .map(|n| (n.message_id.unwrap(), (n.title, n.text)))
+            .collect();
+        l.sort();
+        l
+    };
+    assert_eq!(shown(notice::refresh(&s, NOW).unwrap()), want);
+    assert_eq!(shown(s.read(notice::list).unwrap()), want);
+}

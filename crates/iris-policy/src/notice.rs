@@ -29,6 +29,10 @@ pub const MODEL_WAIT_MS: i64 = 5 * 60_000;
 pub const UNCHECKED_TITLE: &str = "Mail not checked by the model";
 /// The text of a notice of a mail that the model did not read.
 pub const UNCHECKED_TEXT: &str = "Open Iris to see the sender and the subject.";
+/// The title of a notice of a sign-in code that the model did not read, when
+/// the provider proved the domain of the sender ([`code_domain_sql`]). The
+/// text is [`code_text`].
+pub const CODE_TITLE: &str = "Sign-in code";
 
 /// The most characters of the title and of the text of a notice.
 pub const WORDS_MAX: usize = 200;
@@ -56,7 +60,8 @@ pub struct Notice {
     pub created_at: i64,
     /// False for a rule notice whose mail is not checked now
     /// ([`checked_sql`], issues #1045, #1163): `title` and `text` are then
-    /// [`UNCHECKED_TITLE`] and [`UNCHECKED_TEXT`], and each output that adds
+    /// words of Iris ([`UNCHECKED_TITLE`] and [`UNCHECKED_TEXT`], or
+    /// [`CODE_TITLE`] and [`code_text`]), and each output that adds
     /// words of the mail to the notice (a sender, a subject) must leave them
     /// out. True for a job notice.
     pub checked: bool,
@@ -139,29 +144,13 @@ pub fn refresh(store: &Store, now_ms: i64) -> Result<Vec<Notice>> {
             // The row keeps the words of the mail. Each read shows them only
             // while the mail is checked ([`shown_words`]).
             let (title, text) = words(tx, id)?;
-            let checked = checked_mail(tx, id)?;
-            let (shown_title, shown_text) = if checked {
-                (title.clone(), text.clone())
-            } else {
-                (UNCHECKED_TITLE.to_string(), UNCHECKED_TEXT.to_string())
-            };
             let added = tx.execute(
                 "INSERT INTO notice(message_id, rule, rule_name, policy_version, title, text, created_at)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7) ON CONFLICT(message_id) DO NOTHING",
                 params![id, rule, rule_name, version, title, text, now_ms],
             )?;
             if added > 0 {
-                out.push(Notice {
-                    id: tx.last_insert_rowid(),
-                    message_id: Some(id),
-                    rule: Some(rule),
-                    job_id: None,
-                    rule_name,
-                    title: shown_title,
-                    text: shown_text,
-                    created_at: now_ms,
-                    checked,
-                });
+                out.extend(select(tx, "WHERE id = ?1", [tx.last_insert_rowid()])?);
             }
         }
         Ok(out)
@@ -170,11 +159,11 @@ pub fn refresh(store: &Store, now_ms: i64) -> Result<Vec<Notice>> {
 
 /// The SQL condition "the notice of the message with the row ID `id` (an
 /// SQL term) can show the words of the mail": no model is set, or the
-/// model read the mail (`iris_store::model_read!`). [`shown_words`] and
-/// [`checked_mail`] read it. Mail that a fixed rule completes, or whose
+/// model read the mail (`iris_store::model_read!`). [`shown_words`]
+/// reads it. Mail that a fixed rule completes, or whose
 /// sender is a declined stranger, gets no model `phishing` check (spec 1
-/// section 7.3, decision D29), so its notice shows no words while a model
-/// is set (issue #1163).
+/// section 7.3, decision D29), so its notice shows no words of the mail
+/// while a model is set (issue #1163).
 ///
 /// A notice whose message row is gone shows its words: before the content
 /// cleanup deletes the row of gone mail, it marks done each open notice of
@@ -188,10 +177,43 @@ fn checked_sql(id: &str) -> String {
     )
 }
 
-/// True if the notice of message `id` can show the words of the mail
-/// ([`checked_sql`]).
-fn checked_mail(tx: &Connection, id: i64) -> Result<bool> {
-    Ok(tx.query_row(&format!("SELECT {}", checked_sql("?1")), [id], |r| r.get(0))?)
+/// The SQL term "the domain of the sender, if the message with the row ID
+/// `id` (an SQL term) is a sign-in code whose sender the provider proved",
+/// else NULL (issue #1179). All of these are true:
+///
+/// - The fixed rule `code` completed the mail.
+/// - The sender is of the kind `service` now.
+/// - A DKIM signature of the domain of the `From` address, or of a parent
+///   domain of it, passes. `header.auth` holds only the results of the
+///   provider, so mail of a provider with no trusted results gives NULL.
+/// - The domain has only letters, digits, `.` and `-`.
+///
+/// So the notice can name the domain, with no text that the sender wrote.
+fn code_domain_sql(id: &str) -> String {
+    // `rtrim` with all characters of the address except `@` leaves the part
+    // to the last `@`.
+    format!(
+        "(SELECT a.domain FROM
+            (SELECT h.auth AS auth, lower(substr(h.from_addr,
+                    length(rtrim(h.from_addr, replace(h.from_addr, '@', ''))) + 1)) AS domain
+               FROM message cm JOIN header h ON h.message_id = cm.id
+               JOIN sender cs ON cs.address = h.from_addr AND cs.kind = 'service'
+              WHERE cm.id = {id} AND cm.understood_at IS NOT NULL
+                AND cm.fixed_rules = '[\"code\"]' AND instr(h.from_addr, '@') > 0) a
+          WHERE a.domain != '' AND a.domain NOT GLOB '*[^a-z0-9.-]*'
+            AND EXISTS (SELECT 1 FROM
+                 (SELECT lower(json_extract(k.value, '$[0]')) AS signer,
+                         json_extract(k.value, '$[1]') AS result
+                    FROM json_each(a.auth, '$.dkim') k) d
+                WHERE d.result = 'pass' AND d.signer != ''
+                  AND (d.signer = a.domain
+                       OR substr(a.domain, -length(d.signer) - 1) = '.' || d.signer)))"
+    )
+}
+
+/// The text of a notice with the title [`CODE_TITLE`].
+pub fn code_text(domain: &str) -> String {
+    line(&format!("From {domain}. Open Iris to see the code."))
 }
 
 /// The sender and the subject of a message, one line each.
@@ -322,15 +344,17 @@ pub fn counts(conn: &Connection) -> Result<(i64, i64)> {
 }
 
 /// The columns of the title and the text that a read of the notices shows: the words of
-/// the row while the mail of a rule notice is [`checked_sql`] now, else
-/// [`UNCHECKED_TITLE`] and [`UNCHECKED_TEXT`]. The check runs at each read,
+/// the row while the mail of a rule notice is [`checked_sql`] now, else the
+/// words of Iris: [`CODE_TITLE`] and [`code_text`] with a
+/// [`code_domain_sql`], or [`UNCHECKED_TITLE`] and [`UNCHECKED_TEXT`]. The check runs at each read,
 /// so a model that is set after the notice, or a notice from before
 /// issue #1045, shows no words of a mail whose understanding did not finish.
 /// A job notice shows its words.
 fn shown_words() -> String {
     format!(
-        "(notice.message_id IS NULL OR {}), title, text",
-        checked_sql("notice.message_id")
+        "(notice.message_id IS NULL OR {}), title, text, {}",
+        checked_sql("notice.message_id"),
+        code_domain_sql("notice.message_id")
     )
 }
 
@@ -349,6 +373,8 @@ fn select(conn: &Connection, rest: &str, p: impl rusqlite::Params) -> Result<Vec
             let checked: bool = r.get(5)?;
             let (title, text) = if checked {
                 (one(r.get(6)?), one(r.get(7)?))
+            } else if let Some(domain) = r.get::<_, Option<String>>(8)? {
+                (CODE_TITLE.to_string(), code_text(&domain))
             } else {
                 (UNCHECKED_TITLE.to_string(), UNCHECKED_TEXT.to_string())
             };
@@ -360,7 +386,7 @@ fn select(conn: &Connection, rest: &str, p: impl rusqlite::Params) -> Result<Vec
                 rule_name: r.get(4)?,
                 title,
                 text,
-                created_at: r.get(8)?,
+                created_at: r.get(9)?,
                 checked,
             })
         })?
