@@ -1075,3 +1075,109 @@ fn a_code_notice_names_only_a_proved_sender_domain() {
     assert_eq!(shown(notice::refresh(&s, NOW).unwrap()), want);
     assert_eq!(shown(s.read(notice::list).unwrap()), want);
 }
+
+/// The property of issue #1179 for each `From` address and each set of DKIM
+/// results: a notice names a domain only if it is the text after the last
+/// `@`, has only domain characters, and has a signature that passes for it or
+/// for a parent domain. Each other mail gets the neutral words.
+#[test]
+fn property_a_code_notice_names_the_from_domain_only_with_a_matching_pass() {
+    let (_d, s) = store("code-domain-property");
+    activate(&s, ANN);
+    let id = put(&s, &mail(), 0);
+    assert_eq!(notices_now(&s), [id]);
+    s.write(|tx| {
+        tx.execute(
+            "INSERT INTO model_setting(id, provider, base_url, model, version, max_tokens, timeout_s)
+             VALUES (1, 'local', 'http://127.0.0.1:1', 'fake', 1, 1000, 30)",
+            [],
+        )?;
+        tx.execute(
+            "UPDATE message SET understood_at = ?2, fixed_rules = '[\"code\"]' WHERE id = ?1",
+            params![id, NOW],
+        )?;
+        Ok(())
+    })
+    .unwrap();
+    let mut rng = Rng(0x1179);
+    // Short parts, so that suffixes, parents and equal names occur often.
+    let parts = [
+        "a", "b", "ab", ".", ".", "@", "@", "-", "1", " ", "\"", "%", "_", "*", "[", "'", "é", "\n",
+    ];
+    let mut text = |max: u64| -> String {
+        let n = rng.next() % (max + 1);
+        (0..n).map(|_| rng.pick(&parts)).collect()
+    };
+    let (mut named, mut neutral) = (0, 0);
+    for i in 0..3_000 {
+        // The store keeps `from_addr` in ASCII lowercase.
+        let from = match i % 4 {
+            0 => text(8),
+            1 => format!("a@{}", text(5)),
+            _ => format!("{}@b.{}", text(3), ["a", "ab.a", "a.b.a"][i % 3]),
+        };
+        let domain = from.rsplit_once('@').map(|(_, d)| d.to_string());
+        let dkim: Vec<(String, &str)> = (0..i % 3)
+            .map(|k| {
+                let d = domain.clone().unwrap_or_default();
+                let signer = match (i / 5 + k) % 5 {
+                    0 => d,
+                    1 => d.split_once('.').map_or(String::new(), |(_, p)| p.into()),
+                    2 => d.chars().skip(1).collect(),
+                    3 => format!("a.{d}"),
+                    _ => text(4),
+                };
+                (signer, ["pass", "pass", "fail"][(i / 7 + k) % 3])
+            })
+            .collect();
+        let want = domain.filter(|d| {
+            !d.is_empty()
+                && d.chars()
+                    .all(|c| matches!(c, 'a'..='z' | '0'..='9' | '.' | '-'))
+                && dkim.iter().any(|(signer, result)| {
+                    *result == "pass"
+                        && !signer.is_empty()
+                        && (signer == d || d.ends_with(&format!(".{signer}")))
+                })
+        });
+        s.write(|tx| {
+            // Each address is a `service`, so only the domain decides.
+            tx.execute(
+                "INSERT OR IGNORE INTO sender(address, kind) VALUES (?1, 'service')",
+                [&from],
+            )?;
+            tx.execute(
+                "UPDATE header SET from_addr = ?2, auth = json_object('dkim', json('[]')) WHERE message_id = ?1",
+                params![id, from],
+            )?;
+            for (signer, result) in &dkim {
+                tx.execute(
+                    "UPDATE header SET auth = json_insert(auth, '$.dkim[#]', json_array(?2, ?3))
+                     WHERE message_id = ?1",
+                    params![id, signer, result],
+                )?;
+            }
+            Ok(())
+        })
+        .unwrap();
+        let n = s.read(notice::list).unwrap().remove(0);
+        assert!(!n.checked);
+        let got = (n.title, n.text);
+        match want {
+            Some(d) => {
+                named += 1;
+                assert_eq!(
+                    got,
+                    (notice::CODE_TITLE.to_string(), notice::code_text(&d)),
+                    "{from:?} {dkim:?}"
+                );
+            }
+            None => {
+                neutral += 1;
+                assert_eq!(got.0, notice::UNCHECKED_TITLE, "{from:?} {dkim:?}");
+                assert_eq!(got.1, notice::UNCHECKED_TEXT);
+            }
+        }
+    }
+    assert!(named > 300 && neutral > 300, "{named} {neutral}");
+}
