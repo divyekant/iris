@@ -240,14 +240,14 @@ impl Files {
     }
 
     /// One part of a file of the list, with its place in the file, in at most
-    /// `max` bytes ([`PART_MIN`] or more). `JOB.md` ends before its rules: they are for
+    /// `max` bytes, from [`PART_MIN`] to [`RESULT_MAX`]. `JOB.md` ends before its rules: they are for
     /// an agent with a command line.
     pub fn read(&self, name: &str, offset: u64, max: usize) -> Result<String, String> {
         if !self.list.iter().any(|(n, _)| n == name) {
             return Err(format!("{name} is not in the list of files"));
         }
-        if max < PART_MIN {
-            return Err(format!("a part has at least {PART_MIN} bytes"));
+        if !(PART_MIN..=RESULT_MAX).contains(&max) {
+            return Err(format!("a part has {PART_MIN} to {RESULT_MAX} bytes"));
         }
         let error = |e: io::Error| format!("cannot read {name}: {e}");
         let mut f = open_inside(&self.dir, name).map_err(error)?;
@@ -344,6 +344,8 @@ pub fn save_notes(dir: &Path, text: &str) -> Result<(), String> {
     if text.len() > NOTES_MAX {
         return Err(format!("the notes are larger than {NOTES_MAX} bytes"));
     }
+    // The build of the workspace makes `.iris` new for each session, so no
+    // earlier agent can leave a link there.
     let part = dir.join(".iris").join("notes.part");
     let error = |e: io::Error| format!("the notes were not saved: {e}");
     let _ = fs::remove_file(&part);
@@ -681,7 +683,14 @@ mod tests {
         }
         let f = Files::of(&ws).unwrap();
         assert!(f.read("JOB.md", 0, PART_MIN).is_ok());
-        assert!(f.read("JOB.md", 0, PART_MIN - 1).is_err());
+        // No other size gives a part, so no result is larger than the limit.
+        fs::write(ws.join("threads/t-9.md"), "a".repeat(40_000)).unwrap();
+        let f = Files::of(&ws).unwrap();
+        for bad in [0, PART_MIN - 1, RESULT_MAX + 1, 65_536, usize::MAX] {
+            assert!(f.read("threads/t-9.md", 0, bad).is_err(), "{bad}");
+        }
+        let most = f.read("threads/t-9.md", 0, RESULT_MAX).unwrap();
+        assert!(most.len() <= RESULT_MAX, "{}", most.len());
     }
 
     #[test]
