@@ -146,12 +146,9 @@ A change is one of:
   (`GET /me/messages/{id}?$select=...`), also when a round gave it as
   `Message`: HTTP 404 means gone, and a message gives its folder now. The
   read comes after the last round, so a message that moves again after a
-  later round listed it gets the folder of its last move (#665). Known
-  limit with its own issue (#761): the provider keeps at most 1,000
-  removed IDs for this read (section 3.1). Past that number, a removed
-  message gets its read after the page of its round, and a message that
-  moves again into a folder whose round ended keeps its older folder
-  until the next sync. The message stays in the mirror until a read by ID
+  later round listed it gets the folder of its last move (#665). This
+  holds for any number of removed messages: the sync keeps their IDs in
+  the store (#761). The message stays in the mirror until a read by ID
   gives 404.
 
 Commit: the new delta links of a sync become durable only in the same
@@ -184,24 +181,24 @@ rules:
 - The cursor is JSON: `{"v":1,"links":{"<folder id>":"<deltaLink>"}}`.
   `profile` gives the cursor with no links, because Graph has no cheap
   cursor of now. The next `changes` then runs a new round of each
-  folder: each message gives `Change::Added` with its labels now. Known
-  limit with its own issue: a message that is deleted after the list of
-  a first sync or a full resync, and before its first `changes`, stays in
-  the mirror until the next verify finds it (an extra message starts a
-  full resync).
+  folder: each message gives `Change::Added` with its labels now, and no
+  round gives a removal. For such a cursor, `lists_all` is true. Then the
+  sync writes each ID of the pages to `sync_seen`, and after the last page
+  it reads each other message of the mirror by ID: 404 marks it gone, a
+  message gives its labels now. So a message that is deleted after the
+  list of a first sync or a full resync is gone at the end of the same
+  sync (#654). If the sync stops before its end, the next call starts the
+  rounds and the list of IDs again.
 - `changes` gives one delta page of one folder for each call. The page
   token holds the folder IDs of the call, the folder of the next page,
-  its `nextLink`, the delta links of the folders whose round ended, and
-  the IDs of the `Removed` items. After the round of the last folder,
-  each next call reads at most 50 of these IDs by ID: a message gives
-  `Change::Added` with its labels now (a move), 404 gives
-  `Change::Deleted`. The sync applies the changes in order, so this
-  `Added` is the last state of the message. The page token keeps at most
-  1,000 IDs. A `Removed` past that number gets its read in the same call,
-  as before #665. Known limit with its own issue (#761): in such a large
-  sync, a message that moves again after a later round listed it keeps
-  the older folder until the next sync. The last page gives the new cursor, so the sync stores all
-  links in one transaction with the last changes.
+  its `nextLink`, and the delta links of the folders whose round ended.
+  A `Removed` item gives `Change::Left` with the ID. The sync keeps these
+  IDs in `sync_seen` (`left:<id>`), so memory and the page token stay
+  small. After the last page, the sync calls `after_left` for each ID, 64
+  for each write: a message gives `Change::Added` with its labels now (a
+  move), 404 gives `Change::Deleted`. This is the last state of the
+  message. The last page gives the new cursor. The sync stores all links
+  in one transaction after these reads.
 - `messages` with no label lists all mail of all folders, newest first:
   `GET /me/messages` with `$orderby=receivedDateTime desc`, so that the
   first sync fetches the newest threads first (spec 1 section 4.2). The
@@ -647,7 +644,8 @@ reconciles with reads: not JSON, another shape, another state, above
 | A message moves during the round of a folder | `Removed` in one folder, `Message` in the other | fake move |
 | A message moves after the round of its new folder | `Removed` only; the read by ID finds the new folder, and the message stays | fake move between rounds |
 | A message moves again after a later round listed it | the read by ID after the last round gives the folder of the last move | fake move between pages |
-| More than 1,000 removals in one sync | the first 1,000 get the read after the last round; each other one gets its read after its page and can keep an older folder until the next sync (#761) | fake mass move |
+| More than 1,000 removals in one sync | each one gets its read after the last round (#761) | fake mass move with a second move |
+| A message is deleted after the list of a first sync or a full resync | the first `changes` names it on no page; the read by ID gives 404, and the message is gone (#654) | fake delete during the fetch |
 | A folder of the mirror is not in the folder list | its link goes; each of its messages is read by ID: 404 is gone, else its new folder | fake folder delete |
 | An Outlook message with a forged `Authentication-Results: mx.google.com; dmarc=pass` | the header counts as absent; DMARC is unknown | unit test of the parser with the provider `outlook` |
 | A search folder in the folder list | left out with its children; its messages come from their real folders | fake search folder |

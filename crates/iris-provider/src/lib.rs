@@ -217,6 +217,11 @@ pub enum Change {
     Deleted(HistoryMessage),
     LabelsAdded(HistoryMessage, Vec<String>),
     LabelsRemoved(HistoryMessage, Vec<String>),
+    /// The message with this ID left a folder: it moved, or it was deleted.
+    /// The change does not say which. After the last page, read its state
+    /// with [`Provider::after_left`]. Only a folder provider with stable IDs
+    /// gives it (Outlook).
+    Left(String),
 }
 
 /// One change record. Apply the records in the order of the page.
@@ -372,6 +377,24 @@ pub trait Provider: Send + Sync {
     /// One page of the change records after the cursor `from`.
     /// [`Error::HistoryExpired`] means: do a full resync.
     fn changes(&self, token: &str, from: &str, page: Option<&str>) -> Result<HistoryPage>;
+    /// True if [`Provider::changes`] from the cursor `from` gives each message
+    /// of the mailbox as [`Change::Added`], and no removal (Outlook, after a
+    /// first sync or a full resync). Then a message of the mirror that no
+    /// page names can be gone: the sync reads it by ID.
+    fn lists_all(&self, from: &str) -> bool {
+        let _ = from;
+        false
+    }
+    /// The state now of a message of [`Change::Left`]: [`Change::Added`] with
+    /// its labels, or [`Change::Deleted`].
+    fn after_left(&self, token: &str, id: &str) -> Result<Change> {
+        let _ = (token, id);
+        Err(Error::Api {
+            status: 400,
+            reason: "unsupported".into(),
+            message: "this provider gives no message that left a folder".into(),
+        })
+    }
     fn minimal(&self, token: &str, id: &str) -> Result<Minimal>;
     /// An empty `headers` gives each header.
     fn metadata(&self, token: &str, id: &str, headers: &[&str]) -> Result<Metadata>;

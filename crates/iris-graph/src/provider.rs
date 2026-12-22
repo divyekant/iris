@@ -7,7 +7,7 @@
 //! (spec section 5.1). The draft calls and the send give a definite
 //! rejection before any request until card R6-17 adds them.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::Write;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
@@ -45,9 +45,8 @@ struct Cursor {
 
 /// The page token of [`iris_provider::Provider::changes`] and of
 /// [`iris_provider::Provider::messages`]: the folders of the call, the folder
-/// of the next page, its `nextLink`, the delta links of the folders whose
-/// round ended, and the removed messages that `changes` reads by ID after
-/// the rounds of all folders.
+/// of the next page, its `nextLink`, and the delta links of the folders whose
+/// round ended.
 #[derive(Default, Serialize, Deserialize)]
 struct Page {
     ids: Vec<String>,
@@ -55,17 +54,7 @@ struct Page {
     next: Option<String>,
     #[serde(default)]
     done: BTreeMap<String, String>,
-    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
-    removed: BTreeSet<String>,
 }
-
-/// The most removed IDs that the page token of `changes` keeps for the read
-/// after the last round. A `Removed` past this number gets its read at once.
-// shortcut: past 1,000 removals in one sync, a message that moves again during the sync can keep an older folder until the next sync (#761); keep the IDs in the store if the release gate shows such syncs.
-const PENDING_REMOVED: usize = 1_000;
-
-/// The most reads by ID of one `changes` call after the last round.
-const READS_PER_PAGE: usize = 50;
 
 /// The Outlook provider. One value serves one mailbox: it keeps the IDs of
 /// the well-known folders after the first read.
@@ -197,25 +186,6 @@ impl Outlook {
     }
 
     /// The folders of the mailbox. Also refreshes the cache of well-known IDs.
-    /// The read by ID of a message that left a folder: a message gives its
-    /// labels now (a move), HTTP 404 gives `Deleted`.
-    fn read_removed(
-        &self,
-        token: &str,
-        id: String,
-        known: &HashMap<String, &'static str>,
-    ) -> iris_provider::Result<Record> {
-        Ok(match self.graph.message(token, &id) {
-            Ok(m) => Record::Added(history(&m, self.labels(&m, known)?)),
-            Err(Error::NotFound) => Record::Deleted(HistoryMessage {
-                id,
-                thread_id: String::new(),
-                label_ids: Vec::new(),
-            }),
-            Err(e) => return Err(map(e)),
-        })
-    }
-
     fn folders(&self, token: &str) -> Result<Vec<Folder>, Error> {
         let folders = self.graph.folders(token)?;
         *self.known.lock().unwrap() = folders
@@ -832,11 +802,10 @@ impl iris_provider::Provider for Outlook {
         })
     }
 
-    /// One delta page of one folder (spec section 3), or, after the last
-    /// round, the reads by ID of the removed messages: a message gives its
-    /// labels now (a move), HTTP 404 gives `Deleted`. A folder of the cursor that the mailbox lost, and a link
-    /// that Graph does not accept, give `HistoryExpired`: the sync then does
-    /// a full resync.
+    /// One delta page of one folder (spec section 3). A removed message gives
+    /// `Left`: the sync reads it by ID after the rounds of all folders. A
+    /// folder of the cursor that the mailbox lost, and a link that Graph does
+    /// not accept, give `HistoryExpired`: the sync then does a full resync.
     fn changes(
         &self,
         token: &str,
@@ -885,15 +854,7 @@ impl iris_provider::Provider for Outlook {
                     Change::Message(m) => {
                         changes.push(Record::Added(history(&m, self.labels(&m, &known)?)))
                     }
-                    // The read by ID waits for the end of all rounds, so it
-                    // gives the folder after the last move of the sync.
-                    Change::Removed(id) if at.removed.len() < PENDING_REMOVED => {
-                        at.removed.insert(id);
-                    }
-                    Change::Removed(id) if !at.removed.contains(&id) => {
-                        changes.push(self.read_removed(token, id, &known)?)
-                    }
-                    Change::Removed(_) => {}
+                    Change::Removed(id) => changes.push(Record::Left(id)),
                 }
             }
             match delta.next {
@@ -904,15 +865,8 @@ impl iris_provider::Provider for Outlook {
                     at.i += 1;
                 }
             }
-        } else {
-            for _ in 0..READS_PER_PAGE {
-                let Some(id) = at.removed.pop_first() else {
-                    break;
-                };
-                changes.push(self.read_removed(token, id, &known)?);
-            }
         }
-        let last = at.i >= at.ids.len() && at.removed.is_empty();
+        let last = at.i >= at.ids.len();
         Ok(HistoryPage {
             history: vec![History { changes }],
             cursor: if last {
@@ -924,6 +878,26 @@ impl iris_provider::Provider for Outlook {
                 from.to_string()
             },
             next_page_token: (!last).then(|| text_of(&at)),
+        })
+    }
+
+    /// A cursor with no link starts a new round of each folder.
+    fn lists_all(&self, from: &str) -> bool {
+        token_of::<Cursor>(from, "cursor").is_ok_and(|c| c.v == 1 && c.links.is_empty())
+    }
+
+    /// The read by ID of a message that left a folder: a message gives its
+    /// labels now (a move), HTTP 404 gives `Deleted`.
+    fn after_left(&self, token: &str, id: &str) -> iris_provider::Result<Record> {
+        let known = self.label_view(token)?;
+        Ok(match self.graph.message(token, id) {
+            Ok(m) => Record::Added(history(&m, self.labels(&m, &known)?)),
+            Err(Error::NotFound) => Record::Deleted(HistoryMessage {
+                id: id.to_string(),
+                thread_id: String::new(),
+                label_ids: Vec::new(),
+            }),
+            Err(e) => return Err(map(e)),
         })
     }
 

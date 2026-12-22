@@ -193,11 +193,12 @@ fn compare(
         let page = mail.changes(token, v, page_token.as_deref())?;
         for record in &page.history {
             for change in &record.changes {
-                let m = match change {
-                    Change::Added(m) | Change::Deleted(m) => m,
-                    Change::LabelsAdded(m, _) | Change::LabelsRemoved(m, _) => m,
+                let id = match change {
+                    Change::Added(m) | Change::Deleted(m) => &m.id,
+                    Change::LabelsAdded(m, _) | Change::LabelsRemoved(m, _) => &m.id,
+                    Change::Left(id) => id,
                 };
-                changed.insert(m.id.clone());
+                changed.insert(id.clone());
             }
         }
         match page.next_page_token {

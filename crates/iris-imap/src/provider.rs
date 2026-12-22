@@ -686,6 +686,7 @@ fn record_bytes(c: &Change) -> usize {
     let (m, extra) = match c {
         Change::Added(m) | Change::Deleted(m) => (m, &[][..]),
         Change::LabelsAdded(m, l) | Change::LabelsRemoved(m, l) => (m, &l[..]),
+        Change::Left(id) => return id.len(),
     };
     let labels = |l: &[String]| l.iter().map(String::len).sum::<usize>();
     m.id.len() + m.thread_id.len() + labels(&m.label_ids) + labels(extra)
