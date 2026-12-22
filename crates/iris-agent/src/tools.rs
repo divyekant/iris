@@ -19,6 +19,9 @@ const TAIL_MAX: usize = 128;
 /// each part goes on in the file.
 pub const PART_MIN: usize = TAIL_MAX + 4;
 
+/// The job, with its rules for an agent with a command line at the end.
+const JOB: &str = "JOB.md";
+
 /// The verbs that change the mailbox or the state. `iris-mcp` has their
 /// schemas and their requests, so a verb has one form for each agent.
 const CHANGES: [&str; 18] = [
@@ -200,7 +203,7 @@ pub struct Files {
     /// The folder, open for the full session: each read and write starts here,
     /// also when something else gets its name.
     dir: File,
-    /// The names, sorted, with the size in bytes.
+    /// The names, sorted, with the bytes that [`Files::read`] gives.
     pub list: Vec<(String, u64)>,
 }
 
@@ -248,6 +251,9 @@ impl Files {
             }
         }
         list.sort();
+        if let Some((name, size)) = list.iter_mut().find(|(n, _)| n == JOB) {
+            *size = readable(&mut open_inside(&dir, name)?, name)?;
+        }
         Ok(Files { dir, list })
     }
 
@@ -267,19 +273,7 @@ impl Files {
         if !m.is_file() {
             return Err(format!("{name} is not a file"));
         }
-        let mut size = m.len();
-        let rules = iris_workspace::RULES.as_bytes();
-        if let ("JOB.md", Some(start)) = (name, size.checked_sub(rules.len() as u64)) {
-            let mut end = Vec::new();
-            f.seek(SeekFrom::Start(start)).map_err(error)?;
-            (&mut f)
-                .take(rules.len() as u64)
-                .read_to_end(&mut end)
-                .map_err(error)?;
-            if end == rules {
-                size = start;
-            }
-        }
+        let size = readable(&mut f, name).map_err(error)?;
         let start = offset.min(size);
         f.seek(SeekFrom::Start(start)).map_err(error)?;
         let mut bytes = Vec::new();
@@ -356,6 +350,20 @@ fn open_at(dir: &File, name: &CStr, flags: libc::c_int) -> io::Result<File> {
     }
     // SAFETY: `fd` is a new descriptor that nothing else owns.
     Ok(unsafe { File::from_raw_fd(fd) })
+}
+
+/// How many bytes of the file `name` the agent can read: all of them, but
+/// `JOB.md` ends before its rules.
+fn readable(f: &mut File, name: &str) -> io::Result<u64> {
+    let size = f.metadata()?.len();
+    let rules = iris_workspace::RULES.as_bytes();
+    let (JOB, Some(start)) = (name, size.checked_sub(rules.len() as u64)) else {
+        return Ok(size);
+    };
+    let mut end = Vec::new();
+    f.seek(SeekFrom::Start(start))?;
+    f.take(rules.len() as u64).read_to_end(&mut end)?;
+    Ok(if end == rules { start } else { size })
 }
 
 /// The names in the open folder `dir`, without `.` and `..`.
@@ -794,6 +802,11 @@ mod tests {
         }
         let f = Files::of(&ws).unwrap();
         assert_eq!(f.read("JOB.md", 0, RESULT_MAX).unwrap(), job);
+        let sizes = [
+            ("JOB.md".to_string(), job.len() as u64),
+            ("threads/t-3.md".into(), with_rules.len() as u64),
+        ];
+        assert_eq!(f.list, sizes);
         // The parts end at the same place, and the sizes do not count the rules.
         let (mut all, mut at) = (String::new(), 0);
         loop {
