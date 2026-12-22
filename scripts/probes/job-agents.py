@@ -8,9 +8,10 @@ the time, the largest memory, the cost and the end of the job. The time ends
 when the agent ends its work. It does not read or change your own data folder,
 and it sends no mail.
 
-CAUTION: Each run uses the API with your key and costs money. A run of `iris`
-costs at most --limit-usd. Claude Code has the same limit
-(`--max-budget-usd`).
+CAUTION: Each run uses the API with your key and costs money. --limit-usd is the
+limit of each run, for `iris` and for Claude Code (`--max-budget-usd`). It is not
+exact: a call that uses more tokens than estimated can pass it. Then `iris` makes
+no more calls. For a hard limit, set a spending limit for the key at the provider.
 
 The key comes from the variable ANTHROPIC_API_KEY. The script does not print it.
 
@@ -596,7 +597,7 @@ def main():
     a.add_argument("--iris", help="the program iris")
     a.add_argument("--model", default="claude-opus-5-6", choices=sorted(PRICES))
     a.add_argument("--runs", type=int, default=3, help="the runs of each agent")
-    a.add_argument("--limit-usd", default="0.5", help="the limit of one run")
+    a.add_argument("--limit-usd", default="0.5", help="the limit of one run; one call can pass it")
     a.add_argument("--agents", default=f"iris,{CLAUDE}")
     a.add_argument("--self-check", action="store_true", help="test the script itself")
     a.add_argument(
