@@ -303,29 +303,30 @@ fn parse_turn(text: &str) -> Result<Turn, Error> {
         Some("refusal") => TurnStop::Refused,
         _ => TurnStop::Other,
     };
+    // Each tool call is checked before the stop reason counts.
     let mut calls = Vec::new();
-    if stop == TurnStop::Tools {
-        let mut ids = HashSet::new();
-        for mut b in blocks {
-            if b["type"] != "tool_use" {
-                continue;
-            }
-            let word = |v: &Value| v.as_str().filter(|s| !s.is_empty()).map(str::to_string);
-            let (Some(id), Some(name)) = (word(&b["id"]), word(&b["name"])) else {
-                return Err(bad("a tool call with no ID or name"));
-            };
-            let input = b["input"].take();
-            if !input.is_object() {
-                return Err(bad("the input of a tool call is not an object"));
-            }
-            if !ids.insert(id.clone()) {
-                return Err(bad("two tool calls with one ID"));
-            }
-            calls.push(ToolCall { id, name, input });
+    let mut ids = HashSet::new();
+    for mut b in blocks {
+        if b["type"] != "tool_use" {
+            continue;
         }
-        if calls.is_empty() {
-            return Err(bad("tool_use with no tool call"));
+        let word = |v: &Value| v.as_str().filter(|s| !s.is_empty()).map(str::to_string);
+        let (Some(id), Some(name)) = (word(&b["id"]), word(&b["name"])) else {
+            return Err(bad("a tool call with no ID or name"));
+        };
+        let input = b["input"].take();
+        if !input.is_object() {
+            return Err(bad("the input of a tool call is not an object"));
         }
+        if !ids.insert(id.clone()) {
+            return Err(bad("two tool calls with one ID"));
+        }
+        calls.push(ToolCall { id, name, input });
+    }
+    match stop {
+        TurnStop::Tools if calls.is_empty() => return Err(bad("tool_use with no tool call")),
+        TurnStop::Tools => {}
+        _ => calls.clear(),
     }
     let usage = a.usage.and_then(|u| {
         let n = |name: &str| u.get(name).and_then(Value::as_u64);
@@ -400,7 +401,8 @@ mod tests {
         assert_eq!(TurnPrice::known("another-model"), None);
     }
 
-    /// Each body gives an error, or an answer whose tool calls are complete.
+    /// A body with a broken block gives an error, for each stop. Each other
+    /// body gives an answer whose tool calls are complete.
     /// No answer with another stop gives a tool call, and a usage is there
     /// only with all four counts.
     #[test]
@@ -430,24 +432,30 @@ mod tests {
                 0 => ODD[below(ODD.len())].to_string(),
                 _ => good,
             };
+            // Each block, and if the parser must take it.
             let mut blocks = Vec::new();
             for i in 0..3 {
-                let id = pick(format!("\"tu_{i}\""), 15);
-                blocks.push(format!(
-                    r#"{{"type":"tool_use","id":{},"name":{},"input":{}}}"#,
-                    id,
-                    pick("\"show\"".into(), 15),
-                    pick(r#"{"id":"t-1"}"#.into(), 15)
+                let good_id = format!("\"tu_{i}\"");
+                let id = pick(good_id.clone(), 20);
+                let name = pick("\"show\"".into(), 20);
+                let input = pick(r#"{"id":"t-1"}"#.into(), 20);
+                blocks.push((
+                    format!(r#"{{"type":"tool_use","id":{id},"name":{name},"input":{input}}}"#),
+                    id == good_id && name == "\"show\"" && input.starts_with('{'),
                 ));
-                blocks.push(format!(
-                    r#"{{"type":"thinking","thinking":"","signature":{}}}"#,
-                    pick("\"s\"".into(), 30)
+                let sign = pick("\"s\"".into(), 30);
+                blocks.push((
+                    format!(r#"{{"type":"thinking","thinking":"","signature":{sign}}}"#),
+                    sign.starts_with('"'),
                 ));
-                blocks.push(format!(
-                    r#"{{"type":{},"x":[1]}}"#,
-                    pick("\"new_kind\"".into(), 30)
+                let kind = pick("\"new_kind\"".into(), 30);
+                blocks.push((
+                    format!(r#"{{"type":{kind},"x":[1]}}"#),
+                    kind == "\"new_kind\"",
                 ));
-                blocks.push(pick(r#"{"type":"text","text":"t"}"#.into(), 30));
+                let text = pick(r#"{"type":"text","text":"t"}"#.into(), 30);
+                let good = text.contains("type");
+                blocks.push((text, good));
             }
             let counts = [
                 "input_tokens",
@@ -458,24 +466,22 @@ mod tests {
             .map(|n| format!("\"{n}\":{}", pick("5".into(), 20)));
             blocks.truncate(below(blocks.len() + 1));
             let stop = STOPS[below(STOPS.len())];
+            let good = blocks.iter().all(|b| b.1)
+                && (stop != STOPS[0] || blocks.iter().any(|b| b.0.contains("tool_use")));
+            let blocks: Vec<_> = blocks.into_iter().map(|b| b.0).collect();
             let content = format!("[{}]", blocks.join(","));
             let mut body = format!(
                 r#"{{"content":{content},"stop_reason":{stop},"usage":{{{}}}}}"#,
                 counts.join(",")
             );
-            if below(10) == 0 {
+            let cut = below(10) == 0;
+            if cut {
                 body.truncate(below(body.len()));
             }
             match parse_turn(&body) {
                 Ok(t) => {
-                    // No block of a good answer is broken, also beside a
-                    // good tool call.
-                    let sent: Vec<Value> = serde_json::from_str(&content).unwrap();
-                    for b in &sent {
-                        let kind = b["type"].as_str().unwrap_or_default();
-                        assert!(!kind.is_empty(), "{body}");
-                        assert!(kind != "thinking" || b["signature"].is_string(), "{body}");
-                    }
+                    // One broken block refuses the answer, for each stop.
+                    assert!(good && !cut, "{body}");
                     assert_eq!(t.stop == TurnStop::Tools, !t.calls.is_empty(), "{body}");
                     let mut ids = HashSet::new();
                     for c in &t.calls {
@@ -497,7 +503,10 @@ mod tests {
                         _ => other += 1,
                     }
                 }
-                Err(Error::BadAnswer(_)) => refused += 1,
+                Err(Error::BadAnswer(_)) => {
+                    assert!(!good || cut, "{body}");
+                    refused += 1;
+                }
                 Err(e) => panic!("{e:?} for {body}"),
             }
         }
