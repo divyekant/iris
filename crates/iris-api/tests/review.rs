@@ -397,7 +397,7 @@ async fn approves_and_denies_the_actions_of_one_changeset_together() {
 async fn a_refused_decision_writes_nothing() {
     let dir = temp("decide-refused");
     let s = store(&dir);
-    let cs = changeset(&s, "Clean up.", &[&["t-1"], &["m-3"]], NOW);
+    let cs = changeset(&s, "Clean up.", &[&["t-1"], &["m-3"]], now());
     let uri = format!("/api/changesets/cs-{cs}/decide");
     // The deny comes first and is valid. The approval names a hash that the
     // review did not show, so the whole decision rolls back.
@@ -429,7 +429,7 @@ async fn a_refused_decision_writes_nothing() {
 async fn refuses_a_decision_that_is_not_valid() {
     let dir = temp("decide-bad");
     let s = store(&dir);
-    let cs = changeset(&s, "Clean up.", &[&["t-1"]], NOW);
+    let cs = changeset(&s, "Clean up.", &[&["t-1"]], now());
     let uri = format!("/api/changesets/cs-{cs}/decide");
     let many: Vec<Value> = (1..=501)
         .map(|n| json!({ "revision": 1, "n": n, "approve": false }))
