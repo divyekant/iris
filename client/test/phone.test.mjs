@@ -197,6 +197,46 @@ test("the text of a notice starts after its dot, also when the notice is an aler
   await page.close();
 });
 
+// The words of Iris use the voice font. A title, a subject, a goal, the name of a rule and each
+// other text from a mail, a model or a person use the main font (docs/DESIGN.md, "Type").
+test("no view shows words from the data in the voice font", async () => {
+  const { base, browser } = await serve();
+  let seen = 0;
+  const routes = [...ROUTES, ...MORE];
+  // Four pages at a time, so that the test is short.
+  const walkRoutes = async () => {
+    const page = await browser.newPage({ viewport: { width: 1280, height: 800 }, reducedMotion: "reduce" });
+    for (let route = routes.shift(); route; route = routes.shift()) await look(page, route);
+    await page.close();
+  };
+  const look = async (page, route) => {
+    await page.goto("about:blank");
+    await page.goto(base + route, { waitUntil: "networkidle" });
+    await page.waitForSelector("main h1, main h2");
+    const [voice, wrong] = await page.evaluate(async () => {
+      const data = new Set();
+      const walk = (value, key = "") => {
+        if (typeof value === "string") /^(title|subject|topic|goal|quote|snippet|summary|question|why|text|body)$/.test(key) && data.add(value.trim());
+        else if (value && typeof value === "object") for (const [k, v] of Object.entries(value)) walk(v, Array.isArray(value) ? key : k);
+      };
+      const fixtures = await import("/dev/fixtures.ts");
+      walk({ ...fixtures });
+      for (const rule of fixtures.policy.rules) data.add(rule.name);
+      const face = getComputedStyle(document.documentElement).getPropertyValue("--font-family-voice").trim();
+      const first = (family) => family.split(",")[0].replace(/["']/g, "");
+      const spoken = [...document.querySelectorAll("body *")]
+        .filter((e) => first(getComputedStyle(e).fontFamily) === first(face))
+        .flatMap((e) => [...e.childNodes].filter((n) => n.nodeType === Node.TEXT_NODE).map((n) => n.textContent.trim()))
+        .filter(Boolean);
+      return [spoken.length, spoken.filter((text) => data.has(text))];
+    });
+    seen += voice;
+    assert.deepEqual(wrong, [], `${route} shows words from the data in the voice font`);
+  };
+  await Promise.all([1, 2, 3, 4].map(walkRoutes));
+  assert.ok(seen > 20, `${seen} texts in the voice font`);
+});
+
 // Each control and line of text that is in the visible area keeps out of the safe-area
 // insets (the notch, the rounded corners and the home indicator).
 // At the end of the page (atEnd), nothing is under the tabs or the home indicator.

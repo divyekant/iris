@@ -82,7 +82,7 @@ group at a time.
 | Class | Use |
 |---|---|
 | `voice` | Words in the voice font that are not an `h1` or an `h2`. |
-| `theirs` | An `h1` or an `h2` with words from a mail, a model or you: the main font at `font-size-3`. `tokens.test.mjs` checks each heading that shows a value. |
+| `theirs` | An `h1` or an `h2` with words from a mail, a model or you: the main font at `font-size-3`. `tokens.test.mjs` reads each heading that shows a value, and `phone.test.mjs` reads the voice font on each view. |
 | `lead` | One or two sentences under the title that say what the view is for. |
 | `btn` | A button or a link that acts: a `tint-text` pill, 36px high. `primary`: the one main action of a screen. `accent`: `primary` words on `tint-primary`. `quiet`: a word with no fill. `small`: 28px high. On a touch screen each one is 44px high. |
 | `badge` | A short fact on a tint. `accent`: what Iris prepared. |
