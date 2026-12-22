@@ -13,14 +13,16 @@ concurrency:
   cancel-in-progress: true
 jobs:
   ci:
-    runs-on: ubuntu-latest
+    # Not `ubuntu-latest`: the sandbox tests need the AppArmor profile of
+    # `bwrap` that this image has. Ubuntu 24.04 does not have it.
+    runs-on: ubuntu-26.04
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       # The runner image has rustup (stable), node and python3.
       # rust-toolchain.toml selects the toolchain and its components.
       # Ubuntu lets only a program with an AppArmor profile use a user
-      # namespace. The image has the profile of `bwrap`. The read-only overlay
+      # namespace. The image loads the profile of `bwrap`. The read-only overlay
       # of a read path folder (iris-session) needs one for the test programs
       # too, as docs/DEPLOYMENT.md says for the installed `iris`. The first
       # command sets the limit to on, and fails if the kernel does not have it.
