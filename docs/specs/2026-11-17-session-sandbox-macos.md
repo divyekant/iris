@@ -164,9 +164,8 @@ with no agent. Its record names a coalition that ends with it, so a later
 `stop(session)`:
 
 `stop` holds the lock file `<data dir>/sessions/se-<id>.stop.lock`
-(`iris_store::FileLock`, an exclusive `flock`) for its whole run: the
-journal recovery, each signal and each journal write. The helper and the
-engine both call `stop`, so the lock serializes them. A second caller
+(`iris_store::FileLock`, an exclusive `flock`) for its whole run. The helper
+and the engine both call `stop`, so the lock serializes them. A second caller
 waits for the lock, then sees the result of the first.
 
 0. If the caller is in the coalition of the record (the hold helper in
@@ -184,65 +183,35 @@ waits for the lock, then sees the result of the first.
 2. Until `ended` is true or the 5 seconds of the stop pass, do a freeze,
    then a kill:
    1. Freeze: scan the processes (`proc_listallpids`). For each process
-      in the coalition of the record, send `SIGSTOP`, then read its
-      coalition again. If the process is not in the coalition now (its
-      process ID went to another process between the reads), send
-      `SIGCONT` to it. Before each `SIGSTOP`, append the process ID to the
-      journal
-      `<data dir>/sessions/se-<id>.stops` (with `fsync`). Repeat the scan until one scan finds each live
-      member stopped (`pbi_status` is `SSTOP`), the count of these
-      members equals `tasks_started - tasks_exited`, and `tasks_started`
-      did not change during the scan. Then no member of the coalition can
-      run, fork or send a signal.
-   2. Kill: for each member of the frozen set, read its status, its
-      coalition and its unique ID (`PROC_PIDUNIQIDENTIFIERINFO`) again,
-      and send `SIGKILL` only if it is still stopped, in the coalition and
-      has the same unique ID. A stopped process cannot exit by itself, and
-      no member runs to signal it.
-      Invariant: no process of the session can make `stop` send a signal
-      to a process outside the session. Each member is stopped, and the
-      profile denies signals outside the sandbox.
+      in the coalition of the record, send `SIGSTOP`. Repeat the scan until
+      one scan finds each live member stopped (`pbi_status` is `SSTOP`), the
+      count of these members equals `tasks_started - tasks_exited`, and
+      `tasks_started` did not change during the scan. Then no member of the
+      coalition can run, fork or send a signal.
+   2. Kill: send `SIGKILL` to each member of the frozen set.
 
-   Recovery of the journal: at the start of each `stop` (also the `stop`
-   of a new engine after a crash), and before `stop` returns, `stop`
-   resolves each entry of the journal of the session. If there is no
-   record, or the record is of an earlier boot, `stop` removes the journal
-   and resolves nothing: each process of an earlier boot is gone, and its
-   process ID can belong to another process now. A journal with no record
-   cannot exist, because a freeze needs the record.
+   Each signal goes to one exact process: the process ID and its version
+   (`p_idversion`), with `proc_signal_with_audittoken` of `<libproc.h>`. The
+   version is one counter of 32 bits for all processes, so two processes get
+   the same ID and version only after about 4 billion new versions. If the
+   process is gone, also when its ID belongs to a new process, the call gives
+   `ESRCH` and no process gets the signal. The scan reads the version before
+   the coalition, so a version never goes with the coalition of a later
+   process.
 
-   | State of the entry | Result |
-   |---|---|
-   | No process has the process ID | Resolved: no process can be stopped by the entry |
-   | The process is in the coalition of the session | Resolved: it is a process of the session |
-   | Another coalition, and its status is not `SSTOP` | Resolved: it runs |
-   | Another coalition, stopped | Send `SIGCONT`, then read the status again. Not `SSTOP`: resolved. Else, or if the signal or a read fails: not resolved |
+   An `exec` changes the version. If a member runs an `exec` between the read
+   and the signal, the signal fails and the next scan reads the member again.
 
-   The recovery reads the process that has the process ID now, not the
-   process of the journal time. The process ID can go to another process
-   between the journal write and the `SIGSTOP`, and then that other
-   process is the one that Iris can have stopped. So each stopped process
-   with a journaled process ID that is not in the session gets `SIGCONT`.
+   Invariant: `stop` never sends a signal to a process outside the session.
+   So it needs no `SIGCONT`, no journal of the stopped processes and no
+   recovery after a crash (the design before 2026-12-21 had them; issue
+   #600). If the engine crashes during a freeze, the stopped processes are
+   members of the session, and the next `stop` kills them.
 
-   `stop` rewrites the journal with the entries that are not resolved
-   (temporary file, `fsync`, `rename`). It returns `Ok` only if `ended`
-   is true and the journal is empty. Else it returns an error, so the
-   reap check fails and the engine tries again at its next turn. The reap
-   removes the journal file only after `stop` returned `Ok`. So no
-   process that Iris stopped by mistake stays stopped with no record, also
-   after a crash between the `SIGSTOP` and the `SIGCONT`. A process that
-   the person had stopped on purpose, and whose process ID Iris read in
-   the same moment, continues: see the known limit below.
-
-   macOS gives no signal by process identity (no `pidfd`). So one race
-   stays, which the session cannot cause: between the last read and the
-   `SIGKILL`, a process outside the sandbox kills the stopped member,
-   launchd reaps it, and the system gives the same process ID to a new
-   process. The window is one system call. Known limit (issue).
-3. Return `Ok` only if `ended` is true and the journal is empty (see the
-   recovery of the journal below). Else return an error that names the
-   count of
-   live processes.
+   An earlier macOS does not have the call. There `check` gives an error, so
+   no session starts.
+3. Return `Ok` only if `ended` is true. Else return an error that names the
+   count of live processes.
 
 `name(session)` is the label of the job.
 
@@ -399,8 +368,8 @@ before the agent runs, or `ended` is false.
 | The agent reads the data folder, the home folder, `~/.ssh`, or another workspace | Refused | Mac acceptance 1 |
 | The agent reads the store key or a home file through `/System/Volumes/Data/...` | Refused | Mac acceptance 1 |
 | The job of a session starts with the environment of launchd, not of the launch | The handoff gives the agent environment and the workspace; the job sets both before the hold | Mac acceptance 2 (the tool finds its key and its token, and runs in the workspace) |
-| The engine crashes between a `SIGSTOP` to a reused process ID and the `SIGCONT` | The journal names the process; the next `stop` sends `SIGCONT` to it | Unit test: a journal entry of a stopped process of another coalition gets `SIGCONT` |
-| `SIGCONT` to a journal entry fails, or the process stays stopped | The entry stays; `stop` returns an error and the reap waits | Unit test: an entry whose read fails stays in the journal, and `stop` gives an error |
+| The engine crashes during a freeze | Only members of the session are stopped. The next `stop` kills them | Unit test of `stop` with a member that is stopped before |
+| This macOS has no `proc_signal_with_audittoken` | `check` gives an error; `run` is refused | Unit test of `check` |
 | The agent reads the arguments or the environment of another process (`sysctl kern.procargs2`, `ps`) | Refused | Mac acceptance 1 |
 | The hold helper calls `stop` from inside the coalition | `Ok` with no action; the stop of the engine, outside the coalition, freezes and kills, the helper too | Unit test: `stop` from a process in the coalition of the record sends no signal |
 | The shim ends after the job process got the descriptors, before the agent starts | The record exists (it comes before the handoff), so `ended` reads the coalition | Unit test: the shim refuses the handoff with no record |
@@ -415,7 +384,7 @@ before the agent runs, or `ended` is false.
 | The system starts again | The boot time differs: `ended` is true | Unit test with a record of another boot time |
 | The record cannot be written | `spawn` fails; the agent did not run | Unit test with a read-only sessions folder |
 | The engine crashes while an escaped process of session A lives, and a new engine (of the same or another data folder) gets the old port of A for the proxy of session B | The proxy of B answers `407` (`not_session`): the process has the token of A | Proxy test: no header, a wrong token and the token of another session each get `407`; the right token gets `200` |
-| A process ID goes to another process during `stop` | The freeze reads the coalition after `SIGSTOP` and sends `SIGCONT` to a process of another coalition; `SIGKILL` goes only to the frozen set | Unit test of the freeze with a process of another coalition: it gets `SIGCONT` and lives |
+| A process ID goes to another process during `stop` | The signal has the version of the ID, so the kernel gives `ESRCH` and the other process gets no signal | Unit test of a reuse before `SIGSTOP` and before `SIGKILL`; Mac test `a_real_signal_reaches_only_the_exact_version` |
 | A program file in a folder of the person (for example `~/.local/bin/claude`) | Only that file is readable | Mac acceptance 1 |
 
 ## Impact
@@ -519,10 +488,6 @@ Close issue #508.
 
 - A hostile agent that forks in a loop can hold one CPU core until a stop
   catches it. Known limit (issue).
-- `SIGSTOP` can reach another process of the person for a moment, if its
-  process ID was reused between two reads. The `SIGCONT` follows at once.
-  A process that the person stopped on purpose (for example with Ctrl-Z)
-  then continues. Known limit (issue).
 - `sandbox-exec` is deprecated. Rollback: make `system()` return the error
   again on macOS.
 
@@ -532,7 +497,7 @@ Close issue #508.
 2. R4-05m code, in three PRs, so that each one stays small:
    1. The egress token and peer (PR #611).
    2. The isolation logic (`isolation_macos.rs`): the profile, the
-      record, `ended`, `stop` with the freeze and the journal, and
+      record, `ended`, `stop` with the freeze, and
       `check`, with the real process facts (`isolation_macos_sys.rs`).
       `system()` still refuses macOS after this PR, because no code makes
       the launchd job and the record yet.
