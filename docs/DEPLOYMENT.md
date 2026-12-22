@@ -120,22 +120,25 @@ control of the kernel for each program. Do these steps one time:
 2. If an agent in `agents.toml` has `read_paths`, load a profile for `iris`.
    An agent with no `read_paths` does not need this step.
 
-   CAUTION: This profile lets `iris` make a user namespace. It does not
-   limit `iris` in another way.
+   CAUTION: This profile lets each program at that path use a user namespace.
+   It does not limit the program in another way. Write the full path of the
+   program of one user. Do not use `@{HOME}` or a wildcard: then each user of
+   the computer can give the permission to a program of their own.
 
    ```bash
-   sudo tee /etc/apparmor.d/iris >/dev/null <<'EOF'
+   sudo tee /etc/apparmor.d/iris >/dev/null <<EOF
    abi <abi/4.0>,
    include <tunables/global>
-   profile iris @{HOME}/.local/bin/iris flags=(unconfined) {
+   profile iris "$HOME/.local/bin/iris" flags=(unconfined) {
      userns,
    }
    EOF
    sudo apparmor_parser -r /etc/apparmor.d/iris
    ```
 
-   If `iris` is in another folder, write its path in place of
-   `@{HOME}/.local/bin/iris`.
+   Run the command as the user of Iris, because the shell puts the home
+   folder of that user in place of `$HOME`. If `iris` is in another folder,
+   write its path in place of `$HOME/.local/bin/iris`.
 
 3. Start the engine again, so that it runs with the new profile:
 

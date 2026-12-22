@@ -22,15 +22,16 @@ jobs:
       # Ubuntu lets only a program with an AppArmor profile use a user
       # namespace. The image has the profile of `bwrap`. The read-only overlay
       # of a read path folder (iris-session) needs one for the test programs
-      # too, as docs/DEPLOYMENT.md says for the installed `iris`. The limit
-      # stays on, so the tests run as on the computer of a person.
+      # too, as docs/DEPLOYMENT.md says for the installed `iris`. The first
+      # command sets the limit to on, and fails if the kernel does not have it.
+      # So the tests run as on the computer of a person.
       - name: Load the AppArmor profile of iris
         run: |
-          sysctl kernel.apparmor_restrict_unprivileged_userns
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=1
           sudo tee /etc/apparmor.d/iris >/dev/null <<EOF
           abi <abi/4.0>,
           include <tunables/global>
-          profile iris $GITHUB_WORKSPACE/target/** flags=(unconfined) {
+          profile iris "$GITHUB_WORKSPACE/target/**" flags=(unconfined) {
             userns,
           }
           EOF
