@@ -163,7 +163,6 @@ pending state that the store gives. Each one has an issue:
   and clears the marks in the write that starts it, under the lock, then
   calls the model. `iris understand` does not wait: it clears the marks 2 in the write
   that starts it, under the lock, and keeps the marks 1 (#155).
-- The estimate on a screen of the web client.
 - Prices from the network. The price comes from the table of the program or
   from the person (see "Commands").
 
@@ -655,6 +654,19 @@ Which items a rebuild deletes, and when, is a decision of the rebuild card
   budget, the free steps run and paid calls are refused (see
   "Reservation").
 
+### The local API
+
+The web client sets the model, the key and the budget through `/api/model`
+(card R6-30, `crates/iris-api/README.md`). The crate `iris-setting` holds the
+rules of the commands above, and the commands and the API both call it. Two
+rules are different:
+
+- The approval of a budget needs no terminal. It needs the web secret, which
+  an agent in a sandbox does not have (spec 2 section 8.6), and a code of an
+  estimate.
+- `POST /api/model` also asks a local server for its models. A server that
+  gives no answer, or that does not list the model, does not stop the save.
+
 ## Options not chosen
 
 - Batch API of the provider: cheaper, but answers can take 24 hours and a
@@ -668,8 +680,8 @@ Which items a rebuild deletes, and when, is a decision of the rebuild card
   command prints its date and source, and `--price-in` and `--price-out`
   win over the table.
 
-The model client is `iris-model`. Two parsers of command input are new
-in `crates/iris`: the local model URL uses `http::Uri` (already in the build
+The model client is `iris-model`. Two parsers of command input are in
+`crates/iris-setting`: the local model URL uses `http::Uri` (already in the build
 through `ureq`), and a USD amount is parsed as decimal text to whole
 micro-USD by a short parser with a property test. A decimal crate
 (`rust_decimal`, `bigdecimal`) gives more than a bounded amount with 6

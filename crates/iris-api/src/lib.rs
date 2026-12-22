@@ -32,6 +32,7 @@ mod jobs;
 mod ledger;
 mod matters;
 pub mod measures;
+mod model;
 mod notice;
 mod outbox;
 pub mod policy;
@@ -203,6 +204,11 @@ fn routes(store: Arc<Store>, auth: Arc<Auth>, connect: Option<Connect>) -> Route
         .route("/api/accounts/{id}/remove", post(post_account_remove))
         .route("/api/stop", get(get_stop).post(post_stop))
         .route("/api/resume", post(post_resume))
+        .route("/api/model", get(model::get).post(model::save))
+        .route("/api/model/key", post(model::key))
+        .route("/api/model/list", post(model::list))
+        .route("/api/model/estimate", post(model::estimate))
+        .route("/api/model/budget", post(model::budget))
         .route("/api/model/try", post(post_model_try))
         .route("/api/zone", post(post_zone))
         .route("/api/outbox", get(get_outbox))
