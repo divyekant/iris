@@ -524,7 +524,9 @@ and 5.
    third one.
 4. R6-35: the local API: the job settings in `/api/model`, the limit and the cost
    in the job document, and `POST /api/jobs/{id}/run` for the agent `iris`.
-5. R6-36: the measurement against Claude Code, and the default agent.
+5. R6-36, in two PRs: the script of the measurement (`scripts/probes/job-agents.py`),
+   then the result and the default agent. The measurement needs a real key, so
+   the owner runs the script between the two.
 
 ## Test plan
 
