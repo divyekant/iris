@@ -125,8 +125,10 @@ The first request has these parts, in this order:
    block, and the list of the workspace files with their sizes.
 
 The loop reads both files as `read_file` does (see "Tools"): only a regular file,
-through no link, and at most 32 KiB. An agent of an earlier session can leave a
-link in place of `notes.md`. The first message then has no notes.
+through no link, and at most 32 KiB. A cut part ends with a text that gives the
+size of the file and the offset of the next part for `read_file`. An agent of an
+earlier session can leave a link in place of `notes.md`. The first message then
+has no notes.
 
 The part `## Rules` of `JOB.md` is for a process session: it names the folder
 `drafts/`, the command line and the hosts of `agents.toml`. An API session has
