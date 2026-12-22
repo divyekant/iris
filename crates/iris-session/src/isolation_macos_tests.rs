@@ -149,6 +149,7 @@ impl Sys for Fake {
         };
         match sig {
             libc::SIGSTOP => p.stopped = true,
+            libc::SIGCONT => p.stopped = false,
             libc::SIGKILL => {
                 let c = p.coalition;
                 w.procs.remove(&pid);
@@ -308,6 +309,30 @@ fn a_reused_process_id_gets_no_signal() {
         assert_eq!(to_pid.len(), usize::from(sig == libc::SIGKILL));
         assert!(!w.procs.contains_key(&q));
     }
+}
+
+/// An upgrade after a crash of an earlier version: its journal names a
+/// process of the person that it stopped.
+#[test]
+fn a_stop_resumes_the_processes_of_an_old_journal() {
+    let (_d, s, f) = setup("old-journal");
+    s.write_record(1, &rec(50)).unwrap();
+    let a = f.add(60, false);
+    let cut = f.add(60, false);
+    for p in [a, cut] {
+        f.w().procs.get_mut(&p).unwrap().stopped = true;
+    }
+    // One entry of a process that is gone, and a cut last line.
+    fs::write(s.file(1, "stops"), format!("{a}\n99999\n{cut}")).unwrap();
+    // While the entry cannot be read, the stop fails and keeps the journal.
+    f.w().read_fails.insert(a);
+    s.stop(1).unwrap_err();
+    assert!(s.file(1, "stops").exists());
+    f.w().read_fails.clear();
+    s.stop(1).unwrap();
+    assert!(!f.w().procs[&a].stopped);
+    assert!(f.w().procs[&cut].stopped);
+    assert!(!s.file(1, "stops").exists());
 }
 
 #[test]

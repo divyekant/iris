@@ -203,10 +203,15 @@ waits for the lock, then sees the result of the first.
    and the signal, the signal fails and the next scan reads the member again.
 
    Invariant: `stop` never sends a signal to a process outside the session.
-   So it needs no `SIGCONT`, no journal of the stopped processes and no
+   So it needs no journal of the stopped processes and no
    recovery after a crash (the design before 2026-12-21 had them; issue
    #600). If the engine crashes during a freeze, the stopped processes are
    members of the session, and the next `stop` kills them.
+
+   After an upgrade, a journal `se-<id>.stops` of the earlier design can still
+   exist. If the record is of this boot, `stop` sends `SIGCONT` to each stopped
+   process of the journal that is not in the session, then removes the journal.
+   If a read or a signal fails, `stop` returns an error and keeps the journal.
 
    An earlier macOS does not have the call. There `check` gives an error, so
    no session starts.

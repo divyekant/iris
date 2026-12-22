@@ -267,6 +267,28 @@ impl Seatbelt {
         })
     }
 
+    /// An earlier version of Iris wrote a journal of the process IDs that it
+    /// stopped, and could stop a process outside the session. Let each such
+    /// process run again, then remove the journal. An error keeps the journal,
+    /// so the stop fails and the next one tries again.
+    fn resume_old_stops(&self, session: i64, cid: u64) -> io::Result<()> {
+        let file = self.file(session, "stops");
+        let text = match fs::read_to_string(&file) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+            r => r?,
+        };
+        // No signal followed a last line that has no end.
+        for line in text.split_inclusive('\n').filter(|l| l.ends_with('\n')) {
+            let pid: i32 = line.trim_end().parse().map_err(io::Error::other)?;
+            if let Some(p) = self.sys.proc(pid)? {
+                if p.stopped && p.coalition != cid {
+                    self.sys.signal(pid, p.version, libc::SIGCONT)?;
+                }
+            }
+        }
+        fs::remove_file(&file)
+    }
+
     /// One scan of the freeze: it stops each member of `cid` that runs.
     /// Gives the frozen set (process ID to version) when the scan finds
     /// each live member stopped, their count equals the live count of the
@@ -350,6 +372,7 @@ impl Seatbelt {
             // can leave the job loaded: remove it, with no signal.
             return self.bootout(session, end);
         };
+        self.resume_old_stops(session, rec.coalition)?;
         // 1. The job, inside the time limit of the stop.
         self.bootout(session, end)?;
         // 2. Freeze, then kill, until the coalition holds no process.
