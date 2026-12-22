@@ -364,6 +364,12 @@ fn schema(spec: &Spec) -> Map<String, Value> {
     s.as_object().cloned().expect("an object")
 }
 
+/// If this tool adds an action to a draft changeset. Each other tool that
+/// writes does it at once.
+pub fn adds_action(name: &str) -> bool {
+    SPECS.iter().any(|t| t.name == name && t.adds)
+}
+
 /// The description and the argument schema of one tool, for the agent `iris`
 /// of a job (`crates/iris-agent`).
 pub fn schema_of(name: &str) -> Option<(&'static str, Value)> {
