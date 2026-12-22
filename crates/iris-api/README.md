@@ -7,8 +7,8 @@ reads only, except the policy changes of the web client (see
 (see [Review](#review)), the state verbs of the person (see
 [State verbs](#state-verbs)), the cancel of a send in the outbox (see
 [Outbox](#outbox)), the days of use of the measures page (see
-[Measures](#measures)), and the press of Send in the write view (see
-[Write](#write)).
+[Measures](#measures)), the press of Send in the write view (see
+[Write](#write)), and the model setting (see [Model](#model)).
 
 ## Use
 
@@ -112,6 +112,30 @@ missing, the bundle of its rule when it is `bundled`, and only the count
 `hidden` when it is `hidden`. The feed sorts by the address of
 the sender row of the publisher, so the items of one publisher stay together. A sender with no sender row, or with no kind yet, is
 a stranger.
+
+## Model
+
+The model setting (card R6-30, `docs/specs/2026-11-16-cost-control.md`). The
+crate `iris-setting` holds the rules, and `iris model` uses the same rules.
+No answer holds the key. An amount is USD as decimal text (`"1.25"`). A price
+is for one million tokens.
+
+| Endpoint | Does |
+|---|---|
+| `GET /api/model` | `{"model": {"provider", "base_url", "model", "version", "has_key", "price_in", "price_out", "budget_left", "retry_at"}}`, or `{"model": null}` with no model. `provider` is `anthropic` or `local`. The prices are null for a local model. `budget_left` is null with no approved budget, and can be below zero. `retry_at` is the end of the wait after a model error, or null. |
+| `POST /api/model` | Body `{"provider", "model", "base_url", "key", "price_in", "price_out"}`. Saves the model and clears the budget. `base_url` is only for `local`, and must be on this computer. `key` is only for `anthropic`; with no `key`, the stored key stays. Give both prices or none: with none, Iris uses the price that it knows. Before the save, Iris asks the provider about the key and the model. The answer is that of `GET /api/model` with `unchecked`: why the server did not confirm the setting, or null. The setting is saved in both cases. |
+| `POST /api/model/key` | Body `{"key"}`. Checks and changes only the key. The model and the budget stay. The answer is that of `POST /api/model`. |
+| `POST /api/model/list` | Body `{"provider", "base_url", "key"}`, as in `POST /api/model`. Saves nothing. Gives `{"models": [{"id", "name", "price_in", "price_out"}], "prices_from"}`. The prices are null for a model whose price Iris does not know. `prices_from` is the date of the prices. |
+| `POST /api/model/estimate` | Body `{}`. Gives `{"messages", "recent", "input_tokens", "output_tokens", "cost", "code"}` for the mail that waits. `cost` and `code` are null when no budget is necessary. The code approves one budget for this model version, for 24 hours. |
+| `POST /api/model/budget` | Body `{"code", "budget"}`. The budget replaces what is left. The answer is that of `GET /api/model`. |
+
+An input that is not valid, or that the provider refused, is a 400
+`{"error", "field"}`. `field` is the name of the field of the body that is
+wrong or missing. It is `price` for `price_in` and `price_out`, and null when
+the body is not a JSON object. An HTTP 403 of the provider at a save is not
+definite, because a proxy can give it: it goes into `unchecked`. No model, a code that approves nothing, or a run that did not end in
+60 seconds is a 409. A server that gives no list is a 502. After an error,
+nothing changed.
 
 ## Policy
 

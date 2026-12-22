@@ -1190,8 +1190,9 @@ Release 1 exception: `iris understand --approve` approves a model budget in
 the terminal. Release 1 has no web write path, and the budget limits money,
 not the mailbox. Host mode is the OS user that owns the data folder, which
 is the person. In release 1, the person gives no agent host access to that
-folder (an agent with host access could approve a budget). Release 2 moves
-the approval to the web client (section 8.6).
+folder (an agent with host access could approve a budget). The web client
+can approve a budget too (`POST /api/model/budget`, card R6-30), behind the
+web secret of section 8.6.
 
 Release 3 exception: `iris write` (card R3-05) opens the data folder
 directly, as `understand` does, and needs no running engine. It writes one

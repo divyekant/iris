@@ -902,6 +902,7 @@ dependencies = [
  "iris-provider",
  "iris-service",
  "iris-session",
+ "iris-setting",
  "iris-spec",
  "iris-store",
  "iris-summary",
@@ -936,6 +937,7 @@ dependencies = [
  "iris-observe",
  "iris-policy",
  "iris-senders",
+ "iris-setting",
  "iris-spec",
  "iris-store",
  "iris-summary",
@@ -1242,6 +1244,18 @@ dependencies = [
  "sha2",
  "socket2",
  "toml",
+]
+
+[[package]]
+name = "iris-setting"
+version = "0.0.0"
+dependencies = [
+ "http",
+ "iris-matters",
+ "iris-model",
+ "iris-store",
+ "iris-understand",
+ "rusqlite",
 ]
 
 [[package]]
