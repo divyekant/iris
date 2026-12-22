@@ -211,7 +211,8 @@ waits for the lock, then sees the result of the first.
    After an upgrade, a journal `se-<id>.stops` of the earlier design can still
    exist. If the record is of this boot, `stop` sends `SIGCONT` to each stopped
    process of the journal that is not in the session, then removes the journal.
-   If a read or a signal fails, `stop` returns an error and keeps the journal.
+   If a read or a signal fails, or a process stays stopped, `stop` returns an
+   error and keeps the journal.
 
    An earlier macOS does not have the call. There `check` gives an error, so
    no session starts.

@@ -30,6 +30,8 @@ struct World {
     /// Just before a signal of the given number, this process ID goes to a new
     /// process of the given coalition.
     reuse_on: BTreeMap<(i32, i32), u64>,
+    /// A `SIGCONT` leaves these process IDs stopped.
+    stay_stopped: BTreeSet<i32>,
     /// A read of these process IDs fails.
     read_fails: BTreeSet<i32>,
     /// The exit code of each program for `run`, or an error if absent.
@@ -130,6 +132,7 @@ impl Sys for Fake {
             };
         }
         let mut w = self.w();
+        let stay = w.stay_stopped.contains(&pid);
         if let Some(coalition) = w.reuse_on.remove(&(pid, sig)) {
             let old = w.procs[&pid].coalition;
             w.counts.get_mut(&old).unwrap().1 += 1;
@@ -149,7 +152,7 @@ impl Sys for Fake {
         };
         match sig {
             libc::SIGSTOP => p.stopped = true,
-            libc::SIGCONT => p.stopped = false,
+            libc::SIGCONT => p.stopped = stay,
             libc::SIGKILL => {
                 let c = p.coalition;
                 w.procs.remove(&pid);
@@ -329,10 +332,58 @@ fn a_stop_resumes_the_processes_of_an_old_journal() {
     s.stop(1).unwrap_err();
     assert!(s.file(1, "stops").exists());
     f.w().read_fails.clear();
+    // The same while the process stays stopped after the signal.
+    f.w().stay_stopped.insert(a);
+    s.stop(1).unwrap_err();
+    assert!(s.file(1, "stops").exists());
+    f.w().stay_stopped.clear();
     s.stop(1).unwrap();
     assert!(!f.w().procs[&a].stopped);
     assert!(f.w().procs[&cut].stopped);
     assert!(!s.file(1, "stops").exists());
+}
+
+/// Random text: the journal parses only as one positive process ID on each
+/// whole line.
+#[test]
+fn no_random_text_is_a_journal_but_the_valid_form() {
+    let mut seed = 5u64;
+    let mut next = |n: u64| {
+        seed = seed
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        (seed >> 33) % n
+    };
+    let alphabet = b"0123456789\n -x";
+    for _ in 0..50_000 {
+        let t: String = if next(2) == 0 {
+            let len = next(20);
+            (0..len)
+                .map(|_| alphabet[next(alphabet.len() as u64) as usize] as char)
+                .collect()
+        } else {
+            (0..next(4))
+                .map(|_| format!("{}\n", next(1 << 31)))
+                .collect()
+        };
+        let lines: Option<Vec<i32>> = match t.rfind('\n') {
+            None => Some(Vec::new()),
+            Some(i) => Some(&t[..i]).and_then(|b| {
+                b.split('\n')
+                    .map(|l| {
+                        (!l.is_empty() && l.bytes().all(|c| c.is_ascii_digit()))
+                            .then(|| l.parse::<i32>().ok().filter(|p| *p > 0))
+                            .flatten()
+                    })
+                    .collect()
+            }),
+        };
+        assert_eq!(parse_journal(&t), lines, "{t:?}");
+        if let Some(p) = &lines {
+            let back: String = p.iter().map(|x| format!("{x}\n")).collect();
+            assert_eq!(parse_journal(&back).as_ref(), Some(p));
+        }
+    }
 }
 
 #[test]

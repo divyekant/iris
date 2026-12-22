@@ -277,12 +277,22 @@ impl Seatbelt {
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
             r => r?,
         };
-        // No signal followed a last line that has no end.
-        for line in text.split_inclusive('\n').filter(|l| l.ends_with('\n')) {
-            let pid: i32 = line.trim_end().parse().map_err(io::Error::other)?;
-            if let Some(p) = self.sys.proc(pid)? {
-                if p.stopped && p.coalition != cid {
-                    self.sys.signal(pid, p.version, libc::SIGCONT)?;
+        let pids = parse_journal(&text)
+            .ok_or_else(|| io::Error::other("the stop journal is not valid"))?;
+        // A stopped process outside the session, as Iris can have left it.
+        let other = |pid| -> io::Result<Option<Proc>> {
+            Ok(self
+                .sys
+                .proc(pid)?
+                .filter(|p| p.stopped && p.coalition != cid))
+        };
+        for pid in pids {
+            if let Some(p) = other(pid)? {
+                self.sys.signal(pid, p.version, libc::SIGCONT)?;
+                if other(pid)?.is_some() {
+                    return Err(io::Error::other(format!(
+                        "the process {pid} of the stop journal does not run again"
+                    )));
                 }
             }
         }
@@ -545,6 +555,25 @@ fn sandbox_args(paths: &Paths, ports: &[u16]) -> Vec<OsString> {
     }
     a.extend(["-p".into(), text.into()]);
     a
+}
+
+/// The stop journal of an earlier version: one process ID (greater than 0) on each line, each
+/// line with its end. A last line with no end is a write that a crash cut:
+/// it was not synced, so no `SIGSTOP` followed it, and it is left out.
+/// `None` for each other text.
+fn parse_journal(text: &str) -> Option<Vec<i32>> {
+    let whole = match text.rfind('\n') {
+        Some(i) => &text[..i],
+        None => return Some(Vec::new()),
+    };
+    whole
+        .split('\n')
+        .map(|l| {
+            let ok = !l.is_empty() && l.bytes().all(|b| b.is_ascii_digit());
+            ok.then(|| l.parse::<i32>().ok().filter(|p| *p > 0))
+                .flatten()
+        })
+        .collect()
 }
 
 /// The system folders that the agent can read (never all of `/System`,
