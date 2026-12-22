@@ -1,12 +1,12 @@
 //! The tools of the loop (docs/specs/2026-12-22-jobs-through-the-api.md,
 //! "Tools"). Each one is a verb of the session socket, or reads the workspace.
 
-use std::ffi::CString;
+use std::ffi::{CStr, CString};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::os::fd::{AsRawFd, FromRawFd};
 use std::os::unix::fs::OpenOptionsExt;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use iris_job::NOTES_MAX;
 use serde_json::{json, Value};
@@ -197,15 +197,22 @@ fn whole_number(v: &Value) -> Value {
 /// The files of a workspace at the start of a session: the only names that
 /// `read_file` takes. So no text of the model is ever a path.
 pub struct Files {
-    dir: PathBuf,
+    /// The folder, open for the full session: each read and write starts here,
+    /// also when something else gets its name.
+    dir: File,
     /// The names, sorted, with the size in bytes.
     pub list: Vec<(String, u64)>,
 }
 
 impl Files {
-    /// Lists the regular files of `dir` and its folders. It follows no link
-    /// and leaves out names that start with a dot.
+    /// Lists the regular files of `dir` and its folders. It follows no link,
+    /// also not `dir` itself, and leaves out names that start with a dot.
     pub fn of(dir: &Path) -> io::Result<Files> {
+        let flags = libc::O_DIRECTORY | libc::O_NOFOLLOW;
+        let root = OpenOptions::new()
+            .read(true)
+            .custom_flags(flags)
+            .open(dir)?;
         let mut list = Vec::new();
         let mut folders = vec![String::new()];
         while let Some(folder) = folders.pop() {
@@ -233,10 +240,7 @@ impl Files {
             }
         }
         list.sort();
-        Ok(Files {
-            dir: dir.into(),
-            list,
-        })
+        Ok(Files { dir: root, list })
     }
 
     /// One part of a file of the list, with its place in the file, in at most
@@ -285,30 +289,65 @@ impl Files {
             }
         })
     }
+
+    /// Replaces `notes.md` of the workspace in one step, and follows no link.
+    pub fn save_notes(&self, text: &str) -> Result<(), String> {
+        if text.len() > NOTES_MAX {
+            return Err(format!("the notes are larger than {NOTES_MAX} bytes"));
+        }
+        let write = || -> io::Result<()> {
+            let dot = open_at(&self.dir, c".iris", libc::O_DIRECTORY | libc::O_RDONLY)?;
+            let part = c"notes.part";
+            // SAFETY: `part` is a valid C string and `dot` is an open folder.
+            // An error means that no old part is there, or the next step fails.
+            unsafe { libc::unlinkat(dot.as_raw_fd(), part.as_ptr(), 0) };
+            let new = libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL;
+            let mut f = open_at(&dot, part, new)?;
+            f.write_all(text.as_bytes())?;
+            f.sync_all()?;
+            let (from, to) = (dot.as_raw_fd(), self.dir.as_raw_fd());
+            // SAFETY: both names are valid C strings and both folders are open.
+            match unsafe { libc::renameat(from, part.as_ptr(), to, c"notes.md".as_ptr()) } {
+                0 => Ok(()),
+                _ => Err(io::Error::last_os_error()),
+            }
+        };
+        write().map_err(|e| format!("the notes were not saved: {e}"))
+    }
 }
 
-/// Opens the file `name` of the folder `dir`, and follows no link in any part
-/// of `name`: an agent of an earlier session can leave a link, and this loop
-/// runs with no sandbox.
-fn open_inside(dir: &Path, name: &str) -> io::Result<File> {
-    let mut at = File::open(dir)?;
+/// Opens the file `name` of the open folder `dir`, and follows no link in any
+/// part of `name`: an agent of an earlier session can leave a link, and this
+/// loop runs with no sandbox.
+fn open_inside(dir: &File, name: &str) -> io::Result<File> {
+    let mut at = dir.try_clone()?;
     let mut parts = name.split('/').peekable();
     while let Some(part) = parts.next() {
-        let c = CString::new(part).map_err(|_| io::ErrorKind::InvalidInput)?;
         let kind = match parts.peek() {
             Some(_) => libc::O_DIRECTORY,
             None => libc::O_NONBLOCK,
         };
-        let flags = kind | libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_CLOEXEC;
-        // SAFETY: `c` is a valid C string and `at` is an open folder.
-        let fd = unsafe { libc::openat(at.as_raw_fd(), c.as_ptr(), flags) };
-        if fd < 0 {
-            return Err(io::Error::last_os_error());
-        }
-        // SAFETY: `fd` is a new descriptor that nothing else owns.
-        at = unsafe { File::from_raw_fd(fd) };
+        at = open_at(&at, &c_name(part)?, kind | libc::O_RDONLY)?;
     }
     Ok(at)
+}
+
+fn c_name(name: &str) -> io::Result<CString> {
+    CString::new(name).map_err(|_| io::ErrorKind::InvalidInput.into())
+}
+
+/// Opens the entry `name` of the open folder `dir`. A link is an error. A new
+/// file has the mode 0600.
+fn open_at(dir: &File, name: &CStr, flags: libc::c_int) -> io::Result<File> {
+    let flags = flags | libc::O_NOFOLLOW | libc::O_CLOEXEC;
+    let mode: libc::c_uint = 0o600;
+    // SAFETY: `name` is a valid C string and `dir` is an open folder.
+    let fd = unsafe { libc::openat(dir.as_raw_fd(), name.as_ptr(), flags, mode) };
+    if fd < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: `fd` is a new descriptor that nothing else owns.
+    Ok(unsafe { File::from_raw_fd(fd) })
 }
 
 /// The start of `bytes` as at most `max` bytes of text, and how many bytes it
@@ -339,27 +378,6 @@ fn whole(bytes: &[u8], max: usize) -> (String, usize) {
     (text, used)
 }
 
-/// Replaces `notes.md` of the workspace in one step.
-pub fn save_notes(dir: &Path, text: &str) -> Result<(), String> {
-    if text.len() > NOTES_MAX {
-        return Err(format!("the notes are larger than {NOTES_MAX} bytes"));
-    }
-    // The build of the workspace makes `.iris` new for each session, so no
-    // earlier agent can leave a link there.
-    let part = dir.join(".iris").join("notes.part");
-    let error = |e: io::Error| format!("the notes were not saved: {e}");
-    let _ = fs::remove_file(&part);
-    let mut f = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(&part)
-        .map_err(error)?;
-    f.write_all(text.as_bytes()).map_err(error)?;
-    f.sync_all().map_err(error)?;
-    fs::rename(&part, dir.join("notes.md")).map_err(error)
-}
-
 /// `text` with at most [`RESULT_MAX`] bytes, cut at a character. The text that
 /// says so counts too.
 pub fn cut(mut text: String) -> String {
@@ -379,6 +397,8 @@ pub fn cut(mut text: String) -> String {
 mod tests {
     use super::*;
     use serde_json::Map;
+    use std::os::unix::fs::MetadataExt;
+    use std::path::PathBuf;
 
     struct Dir(PathBuf);
 
@@ -729,12 +749,43 @@ mod tests {
         let d = workspace("notes");
         let ws = d.0.join("ws");
         std::os::unix::fs::symlink(d.0.join("outside"), ws.join("notes.md")).unwrap();
-        save_notes(&ws, "one").unwrap();
+        // A part that a crash left, as a link.
+        std::os::unix::fs::symlink(d.0.join("outside"), ws.join(".iris/notes.part")).unwrap();
+        let f = Files::of(&ws).unwrap();
+        f.save_notes("one").unwrap();
         assert_eq!(fs::read_to_string(d.0.join("outside")).unwrap(), "x");
-        save_notes(&ws, "two").unwrap();
+        f.save_notes("two").unwrap();
         assert_eq!(fs::read_to_string(ws.join("notes.md")).unwrap(), "two");
-        assert!(save_notes(&ws, &"x".repeat(NOTES_MAX + 1)).is_err());
+        let mode = fs::metadata(ws.join("notes.md")).unwrap().mode();
+        assert_eq!(mode & 0o777, 0o600);
+        assert!(f.save_notes(&"x".repeat(NOTES_MAX + 1)).is_err());
         assert_eq!(fs::read_to_string(ws.join("notes.md")).unwrap(), "two");
+        // A link in place of `.iris`.
+        fs::rename(ws.join(".iris"), d.0.join("dot")).unwrap();
+        std::os::unix::fs::symlink(d.0.join("dot"), ws.join(".iris")).unwrap();
+        assert!(f.save_notes("three").is_err());
+        assert!(!d.0.join("dot/notes.part").exists());
+    }
+
+    /// No read and no write goes to another folder that gets the name of the
+    /// workspace, before the list or after it.
+    #[test]
+    fn a_link_in_place_of_the_workspace_leads_nowhere() {
+        let d = workspace("root");
+        let (ws, other) = (d.0.join("ws"), d.0.join("other"));
+        fs::create_dir_all(other.join(".iris")).unwrap();
+        fs::write(other.join("JOB.md"), "outside").unwrap();
+        std::os::unix::fs::symlink(&other, d.0.join("link")).unwrap();
+        assert!(Files::of(&d.0.join("link")).is_err());
+
+        let f = Files::of(&ws).unwrap();
+        fs::rename(&ws, d.0.join("moved")).unwrap();
+        std::os::unix::fs::symlink(&other, &ws).unwrap();
+        assert_eq!(f.read("JOB.md", 0, RESULT_MAX).unwrap(), "the job");
+        f.save_notes("mine").unwrap();
+        assert!(!other.join("notes.md").exists());
+        let notes = fs::read_to_string(d.0.join("moved/notes.md")).unwrap();
+        assert_eq!(notes, "mine");
     }
 
     #[test]
