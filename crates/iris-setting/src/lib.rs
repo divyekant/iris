@@ -135,7 +135,7 @@ impl Key {
 /// A key as the row held it. A write keeps it only if the row still holds the
 /// same key, so the key that the check used is always the key of the new row.
 pub struct StoredKey {
-    sealed: Vec<u8>,
+    pub sealed: Vec<u8>,
     pub text: String,
 }
 
@@ -386,10 +386,30 @@ fn refused_key() -> Error {
 /// charge. An error is a definite answer: a wrong key or an unknown model.
 /// `Ok(Some(why))`: the check gave no answer, for example with no network.
 pub fn check_hosted(base_url: &str, model: &str, key: &str) -> Result<Option<String>> {
-    match hosted_client(base_url, model, key).check_model() {
-        Ok(()) => Ok(None),
-        Err(iris_model::Error::Rejected { status: 401, .. }) => Err(refused_key()),
-        Err(iris_model::Error::Rejected { status: 404, .. }) => input(
+    said(
+        model,
+        hosted_client(base_url, model, key).check_model().err(),
+    )
+}
+
+/// [`check_hosted`] for a model that `key` must be able to use now: a 403 is
+/// an error too.
+pub fn check_access(base_url: &str, model: &str, key: &str) -> Result<Option<String>> {
+    match hosted_client(base_url, model, key).check_model().err() {
+        Some(iris_model::Error::Rejected { status: 403, .. }) => input(
+            Field::Model,
+            format!("the API key has no access to the model {model:?} (HTTP 403): nothing changed"),
+        ),
+        e => said(model, e),
+    }
+}
+
+/// What the error of the model check says, or `None` with no error.
+fn said(model: &str, e: Option<iris_model::Error>) -> Result<Option<String>> {
+    match e {
+        None => Ok(None),
+        Some(iris_model::Error::Rejected { status: 401, .. }) => Err(refused_key()),
+        Some(iris_model::Error::Rejected { status: 404, .. }) => input(
             Field::Model,
             format!(
                 "Anthropic has no model {model:?} for this key: nothing changed. \
@@ -398,7 +418,7 @@ pub fn check_hosted(base_url: &str, model: &str, key: &str) -> Result<Option<Str
         ),
         // Also a 403: a proxy can give it, and the key can be good. The
         // setting is saved with this text.
-        Err(e) => Ok(Some(e.to_string())),
+        Some(e) => Ok(Some(e.to_string())),
     }
 }
 

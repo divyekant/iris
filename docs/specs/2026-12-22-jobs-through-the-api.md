@@ -76,12 +76,18 @@ Commands:
 | Command | Effect |
 |---|---|
 | `iris model jobs` | Shows the job model and the default limit. |
-| `iris model jobs --model <id> --limit-usd <n>` | Changes one or both. The model must have a built-in price, and the key must have access to it. |
+| `iris model jobs --model <id> --limit-usd <n>` | Changes one or both. The model must have a built-in price, and the key must have access to it. HTTP 401, 403 or 404 changes nothing. |
 | `iris job run <job> --agent iris` | Starts an API session. |
 | `iris job limit <job> --usd <n>` | Sets the limit of one job. The new limit can be below the cost so far; then no call starts. |
 | `iris job session <job>` | Also shows the model, the calls, the cost and the limit. |
 
 The limit is from 0.01 to 100 USD.
+
+If the provider gives no clear answer to the check of a new model (a time-out,
+no network, HTTP 429 or 5xx), the command saves the model and prints that it was
+not checked, as `iris model set` does. If the key then has no access, the first
+call of the next job gets HTTP 401 or 403. It costs 0, and the job asks the
+person.
 
 The name `iris` in `agents.toml` is an error of the file, with its line. A person
 with such an agent gives it another name after the update. Until then, no
