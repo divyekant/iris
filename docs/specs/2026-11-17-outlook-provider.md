@@ -186,8 +186,9 @@ rules:
   sync writes each ID of the pages to `sync_seen`, and after the last page
   it reads each other message of the mirror by ID: 404 marks it gone, a
   message gives its labels now. So a message that is deleted after the
-  list of a first sync or a full resync is gone at the end of the same
-  sync (#654). If the sync stops before its end, the next call starts the
+  list of a first sync or a full resync, and before the round of its
+  folder, is gone at the end of the same sync (#654). A delete after the
+  page of that round gives `Removed` in the next sync. If the sync stops before its end, the next call starts the
   rounds and the list of IDs again.
 - `changes` gives one delta page of one folder for each call. The page
   token holds the folder IDs of the call, the folder of the next page,
