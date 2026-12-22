@@ -62,9 +62,14 @@ pub fn run(mut c: Command, wait: Duration) -> Result<(), String> {
     }
 }
 
-/// The engine socket in the default data folder of macOS (issue #541).
-pub fn socket(home: &Path) -> PathBuf {
-    home.join("Library/Application Support/iris/iris.sock")
+/// The engine socket in the data folder: `data`, else the default data
+/// folder of macOS. Only an absolute path counts: a Mac app has no useful
+/// working folder.
+pub fn socket(home: &Path, data: Option<&Path>) -> PathBuf {
+    match data {
+        Some(d) if d.is_absolute() => d.join("iris.sock"),
+        _ => home.join("Library/Application Support/iris/iris.sock"),
+    }
 }
 
 /// The `iris` program. A Mac app gets no `PATH` of a shell, so the app looks
@@ -151,6 +156,8 @@ pub fn kept_view(value: &str) -> Option<String> {
 /// One notice to show.
 #[derive(Debug, PartialEq)]
 pub struct Notice {
+    /// The ID of the notice, for example `n-12`.
+    pub id: String,
     pub title: String,
     pub body: String,
     /// The route of the web client that a click opens.
@@ -256,6 +263,7 @@ fn notice(v: &Value) -> Option<Notice> {
     // The engine cuts the text of a job notice for the system notice; the
     // body of a rule notice stays whole (`docs/specs/2026-11-16-notices.md`).
     Some(Notice {
+        id: s("id")?.to_string(),
         title: s("rule_name")?.to_string(),
         body: format!("{}: {}", s("title")?, s("text")?),
         route,
@@ -535,9 +543,15 @@ mod tests {
         );
         assert_eq!(program(home, |_| false), None);
         assert_eq!(
-            socket(home),
+            socket(home, None),
             PathBuf::from("/Users/p/Library/Application Support/iris/iris.sock")
         );
+        // The app setting `data`. A relative path has no meaning in an app.
+        assert_eq!(
+            socket(home, Some(Path::new("/Volumes/x/iris"))),
+            PathBuf::from("/Volumes/x/iris/iris.sock")
+        );
+        assert_eq!(socket(home, Some(Path::new("iris"))), socket(home, None));
     }
 
     fn page(ids: &[u64], last: u64) -> Value {
@@ -570,6 +584,7 @@ mod tests {
         assert_eq!(
             full.notices[0],
             Notice {
+                id: "n-8".into(),
                 title: "Clinic".into(),
                 body: "Dr Lee: Results".into(),
                 route: "#/mail/m-8".into()
@@ -659,7 +674,7 @@ mod tests {
     #[test]
     fn a_click_opens_the_mail_or_the_brief() {
         let n = |message: Value| {
-            notice(&json!({ "rule_name": "r", "title": "t", "text": "x", "message": message }))
+            notice(&json!({ "id": "n-1", "rule_name": "r", "title": "t", "text": "x", "message": message }))
                 .unwrap()
                 .route
         };
@@ -674,7 +689,7 @@ mod tests {
     fn a_click_on_a_job_notice_opens_the_job() {
         let job = |id: Value| {
             notice(
-                &json!({ "rule_name": "Job due", "title": "j-7", "text": "x".repeat(500),
+                &json!({ "id": "n-1", "rule_name": "Job due", "title": "j-7", "text": "x".repeat(500),
                 "message": null, "job": id }),
             )
             .unwrap()
@@ -682,8 +697,10 @@ mod tests {
         assert_eq!(job(json!("j-7")).route, "#/jobs/j-7");
         // A rule notice keeps its whole body.
         let long = "s".repeat(200);
-        let rule = notice(&json!({ "rule_name": "r", "title": "Ann", "text": long,
-            "message": null, "job": null }))
+        let rule = notice(
+            &json!({ "id": "n-1", "rule_name": "r", "title": "Ann", "text": long,
+            "message": null, "job": null }),
+        )
         .unwrap();
         assert_eq!(rule.body, format!("Ann: {long}"));
         for odd in ["j-", "j-7/../x", "m-7", "J-7"] {
