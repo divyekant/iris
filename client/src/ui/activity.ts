@@ -1,6 +1,6 @@
 // What stands in Activity: the jobs, the mails that leave, and what Iris did (card R6-39). Pure
 // functions: from the answers of the engine to the rows of the lists.
-import type { Job, JobPage, JobState, LedgerEntry, Outbox, OutboxSend } from "../api";
+import type { HandledAction, Item, Job, JobPage, JobState, LedgerEntry, Outbox, OutboxSend } from "../api";
 import { capital, daysFrom, PROVIDER } from "../format";
 import { idle } from "../jobs";
 import { FLAGS } from "../review";
@@ -8,11 +8,13 @@ import { change, question, stalled, type Change, type Thing } from "./brief";
 import { agentName, ago, clockTime, dueChip, number, shortDay } from "./say";
 import type { FaceLook } from "./parts/types";
 
-/** A row. `job`: the job that asks, because one job can have two requests. */
-export type Row = Thing & { job?: string };
+/** A row. `job`: the job that asks, because one job can have two requests. `did`: the action of a rule that it shows. `item`: what a rule hides. */
+export type Row = Thing & { job?: string; did?: HandledAction; item?: Item };
 /** The rows under one title. `asks`: each row of it waits for the person. */
 export type Group = { name: string; things: Row[]; asks?: boolean };
 
+/** The one row of what the rules keep out of the brief. */
+export const keptRow = (n: number): Row => ({ id: "hidden", title: `${things(n, "thing")} hidden from your brief`, sub: "By your rules", face: { icon: "mail", square: true } });
 export const things = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString("en-US")} ${n === 1 ? one : many}`;
 const iris: FaceLook = { icon: "iris", square: true };
 const agent: FaceLook = { icon: "agent", square: true };
@@ -151,8 +153,8 @@ export function did(e: LedgerEntry): string {
 }
 
 /** The name that a rule had when it decided (spec 2, section 6.3). The engine writes "Rule 5 (Old newsletters) allows archive." */
-export const rule = (e: Pick<LedgerEntry, "reason" | "rule">): string => {
-  const name = /^Rule \d+ \((.+)\) allows [a-z_]+\.$/.exec(e.reason ?? "")?.[1];
+export const rule = (e: { reason: string | null; rule: number | null }): string => {
+  const name = /^Rule \d+ \((.+)\) (?:allows|denies) [a-z_]+\.$/.exec(e.reason ?? "")?.[1];
   return name ? `Your rule “${name}”` : `Your rule ${e.rule ?? ""}`.trim();
 };
 /** Who decided it. */
@@ -204,7 +206,7 @@ export function history(entries: LedgerEntry[], hidden = 0, now = new Date()): G
   if (today) out.unshift(...out.splice(out.indexOf(today), 1));
   if (hidden) {
     if (!today) out.unshift((today = { name: "Today", things: [] }));
-    today.things.push({ id: "hidden", title: `${things(hidden, "thing")} hidden from your brief`, sub: "By your rules", face: { icon: "mail", square: true } });
+    today.things.push(keptRow(hidden));
   }
   return out;
 }

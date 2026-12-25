@@ -22,6 +22,8 @@ export type Step = {
   /** The words say what the press does. */
   label: string;
   act: () => void;
+  /** The step is a page outside Iris: the browser opens it, and `act` does nothing. */
+  href?: string;
   /** `go`: the next step, at most one on a page. `danger`: a step with no way back. */
   tone?: "go" | "danger";
   icon?: IconName;

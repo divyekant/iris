@@ -340,8 +340,11 @@ export type HandledAction = {
   n: number;
   verb: string;
   args: Record<string, unknown>;
-  /** The count of messages of the action. */
+  /** The count of messages of the action. For an action on items: the mails that the items come from. */
   messages: number;
+  /** The items of a state verb, and the title of the first one. */
+  items?: number;
+  title?: string | null;
   /** The state after the rule decision. A failed action can have changed some of its messages. */
   state: "approved" | "held" | "applied" | "failed" | "undone" | "denied";
   rule: number;
@@ -349,6 +352,8 @@ export type HandledAction = {
   why: string | null;
   reason: string | null;
   at: string | null;
+  /** The entry of the ledger (`l-12`), after the apply started. */
+  ledger?: string | null;
 };
 
 /** GET /api/ledger: one change that Iris made, with who decided it and if an undo can start (card R2-07). */
@@ -403,6 +408,9 @@ export type LedgerMessage = ListedMail & {
   state: "changed" | "returning" | "back" | "unchanged" | "unknown";
   can_undo: boolean;
 };
+
+/** GET /api/ledger/{id}/unknown: a message that Iris could not confirm. `gmail` is the way to it at Gmail, or null for another provider. */
+export type LedgerUnknown = { messages: (ListedMail & { gmail: { account: string; thread: string } | null })[]; next: string | null };
 
 export type LedgerMessages = { messages: LedgerMessage[]; next: string | null };
 
