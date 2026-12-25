@@ -384,7 +384,7 @@ export type LedgerMessage = ListedMail & {
 };
 
 /** GET /api/ledger/{id}/unknown: a message that Iris could not confirm. `gmail` is the way to it at Gmail, or null for another provider. */
-export type LedgerUnknown = { messages: (ListedMail & { gmail: { account: string; id: string } | null })[]; next: string | null };
+export type LedgerUnknown = { messages: (ListedMail & { gmail: { account: string; thread: string } | null })[]; next: string | null };
 
 export type LedgerMessages = { messages: LedgerMessage[]; next: string | null };
 

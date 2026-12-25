@@ -462,7 +462,7 @@ pub fn dismiss_unconfirmed(store: &Store, ids: &[String], now: i64) -> Result<us
 /// /api/messages`. `after` is the `next` value of the page before (an
 /// `m-<n>` ID): a keyset on the message row ID, so a page does not repeat
 /// or skip a message. `gmail` is the account and the Gmail ID of the
-/// message, so that the client can open it at Gmail, or null for another
+/// thread, because Gmail opens a mail in its thread. It is null for another
 /// provider. Gives `None` when no entry has the ID.
 pub fn unknown_messages(
     store: &Store,
@@ -521,7 +521,8 @@ pub fn unknown_messages(
     };
     store.read(|c| {
         let mut st = c.prepare(
-            "SELECT a.address, m.provider_id FROM message m JOIN account a ON a.id = m.account_id
+            "SELECT a.address, t.provider_id FROM message m
+             JOIN account a ON a.id = m.account_id JOIN thread t ON t.id = m.thread_id
              WHERE m.id = ?1 AND a.provider = 'gmail'",
         )?;
         for (message, row) in messages.iter_mut().zip(&rows) {
@@ -529,7 +530,7 @@ pub fn unknown_messages(
                 .query_row([row], |r| {
                     Ok(serde_json::json!({
                         "account": r.get::<_, String>(0)?,
-                        "id": r.get::<_, String>(1)?,
+                        "thread": r.get::<_, String>(1)?,
                     }))
                 })
                 .optional()?

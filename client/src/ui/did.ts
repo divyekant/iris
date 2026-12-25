@@ -102,8 +102,8 @@ function line(m: ListedMail, now: Date): MailRow {
 
 // A change that Iris could not confirm.
 
-/** The mail at Gmail, in the mailbox that has it. */
-const atGmail = ({ account, id }: { account: string; id: string }) => `https://mail.google.com/mail/?authuser=${encodeURIComponent(account)}#all/${encodeURIComponent(id)}`;
+/** The thread of the mail at Gmail, in the mailbox that has it. */
+const atGmail = ({ account, thread }: { account: string; thread: string }) => `https://mail.google.com/mail/?authuser=${encodeURIComponent(account)}#all/${encodeURIComponent(thread)}`;
 /** A mail to check, with the way to it at Gmail. */
 export const unsureRow = (m: LedgerUnknown["messages"][number], now = new Date()): MailRow => ({ ...line(m, now), ...(m.gone && { sub: "Look for it in your mailbox" }), ...(m.gmail && { href: atGmail(m.gmail) }) });
 /** What the person has to know before they look. */

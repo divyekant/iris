@@ -11,7 +11,7 @@ const entry = (id, more = {}) => ({
   id, verb: "trash", args: {}, state: "failed", at: "2026-11-16T14:10:00Z", error: null, messages: 1, changed: 0, unknown: 1, returned: 0, items: 0, title: null, changeset: "cs-1",
   author: { kind: "person", name: null, job: null, goal: null }, decided_by: "person", rule: null, policy: null, reason: null, why: null, can_undo: false, undo_open: false, undone_by: null, undo_of: null, skipped: 0, tried: 0, retry: false, ...more,
 });
-const mail = (n, gmail = { account: "me+x@example.com", id: `g${n}` }) => ({ id: `m-${n}`, thread: `t-${n}`, gone: false, date: "2026-11-15T08:00:00Z", from: { name: `Shop ${n}`, address: `s${n}@example.com` }, subject: `Offer ${n}`, labels: [], gmail });
+const mail = (n, gmail = { account: "me+x@example.com", thread: `g${n}` }) => ({ id: `m-${n}`, thread: `t-${n}`, gone: false, date: "2026-11-15T08:00:00Z", from: { name: `Shop ${n}`, address: `s${n}@example.com` }, subject: `Offer ${n}`, labels: [], gmail });
 const unsure = (entries, messages = entries.length, more = {}) => ({ unconfirmed: { entries, messages, more: 0, waiting: 0, ...more } });
 
 async function start(options, hash, answers) {
@@ -282,7 +282,7 @@ test("an answer that got lost: the page shows what the engine has", async () => 
 
 test("a mail to check that is not in Iris any more can still be in the mailbox, and a dangerous one keeps its words", async () => {
   const bad = mail(2);
-  const page = await start(PHONE, "#/brief/check", { brief: unsure(["l-50"], 2), "ledger/l-50": entry("l-50", { messages: 2, unknown: 2 }), "ledger/l-50/unknown": { messages: [{ id: "m-1", gone: true, gmail: { account: "me@example.com", id: "g1" } }, { ...bad, hostile: true }], next: null } });
+  const page = await start(PHONE, "#/brief/check", { brief: unsure(["l-50"], 2), "ledger/l-50": entry("l-50", { messages: 2, unknown: 2 }), "ledger/l-50/unknown": { messages: [{ id: "m-1", gone: true, gmail: { account: "me@example.com", thread: "g1" } }, { ...bad, hostile: true }], next: null } });
   await page.locator("[data-k='m:m-2']").waitFor();
   const [gone, danger] = await rows(page);
   assert.equal(gone, "This mail is not in Iris any more | Look for it in your mailbox | Gmail");

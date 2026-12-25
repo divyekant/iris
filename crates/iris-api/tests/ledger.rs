@@ -1258,10 +1258,19 @@ async fn an_entry_lists_its_unconfirmed_messages() {
     assert_eq!(ids(&all), ["m-1", "m-2"]);
     assert_eq!(all["next"], Value::Null);
     assert_eq!(all["messages"][0]["subject"], "Hi");
-    // The way to the mail at Gmail (card R6-39). Another provider has none.
+    // The way to the mail at Gmail (card R6-39). Gmail opens the thread, and a reply
+    // has another ID than its thread. Another provider has no way.
+    s.write(|tx| {
+        Ok(tx.execute(
+            "UPDATE thread SET provider_id = 'first' WHERE id = (SELECT thread_id FROM message WHERE id = 2)",
+            [],
+        )?)
+    })
+    .unwrap();
+    let (_, all) = call(&s, false, &format!("/api/ledger/l-{l}/unknown")).await;
     assert_eq!(
         all["messages"][1]["gmail"],
-        json!({"account": "owner@example.com", "id": "g2"})
+        json!({"account": "owner@example.com", "thread": "first"})
     );
     s.write(|tx| Ok(tx.execute("UPDATE account SET provider = 'outlook'", [])?))
         .unwrap();
