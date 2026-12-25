@@ -32,6 +32,10 @@ export const fullDay = (value: string): string => words(value, { weekday: "long"
 /** "9:41 AM". */
 export const clockTime = (value: string, zone?: Zone): string => words(value, { hour: "numeric", minute: "2-digit" }, zone);
 
+const NUMBERS = "no one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty".split(" ");
+/** A count in a title: "twelve", and from 21 the digits. */
+export const number = (n: number): string => NUMBERS[n] ?? n.toLocaleString("en-US");
+
 /** When a mail came, in a row: "9:41 AM", "Yesterday", "Nov 9", or "Nov 9, 2025" for another year. */
 export function ago(value: string | null | undefined, now = new Date(), zone: Zone = access.zone): string {
   if (!value) return "";

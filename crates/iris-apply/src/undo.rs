@@ -129,7 +129,7 @@ fn part(c: &Connection, ledger: i64, messages: &[i64]) -> iris_changeset::Result
 
 /// Make the undo of the messages `part` of the entry ([`part`]), or of the
 /// entry: each message, or the messages that no open undo has.
-fn make(
+pub(crate) fn make(
     c: &Connection,
     ledger: i64,
     part: Option<&[i64]>,
