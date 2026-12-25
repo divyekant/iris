@@ -196,7 +196,7 @@ const entryMails = (id?: string): LedgerMessage[] | undefined =>
  * POST /api/ledger/{id}/undo: the entry with its open undo. With `messages`, the undo of these
  * mails only: the fixtures apply it at once, and the other mails keep their undo.
  */
-export function undoEntry(id: string, messages?: string[]): LedgerEntry | undefined {
+function undoEntry(id: string, messages?: string[]): LedgerEntry | undefined {
   const e = ledger.entries.find((x) => x.id === id);
   const mails = entryMails(id);
   if (messages) {
@@ -210,6 +210,22 @@ export function undoEntry(id: string, messages?: string[]): LedgerEntry | undefi
   for (const m of mails ?? []) if (m.state === "changed") Object.assign(m, { state: "returning", can_undo: false });
   Object.assign(e, { can_undo: false, undo_open: true });
   return e;
+}
+
+/** The answer of the undo for one body, with the checks of the API: a wrong body never undoes the entry. */
+export function undoPost(id: string, text: string): [number, unknown] {
+  let body: unknown;
+  try {
+    body = JSON.parse(text || "{}");
+  } catch {
+    return [400, { error: "The body is not JSON." }];
+  }
+  const keys = body && typeof body === "object" && !Array.isArray(body) ? Object.keys(body) : null;
+  const messages = (body as { messages?: unknown } | null)?.messages;
+  const part = Array.isArray(messages) && messages.length > 0 && messages.length <= 200 && messages.every((m) => typeof m === "string" && /^m-[1-9]\d*$/.test(m));
+  if (!keys || (keys.length > 0 && !(keys.length === 1 && part))) return [400, { error: "messages must have 1 to 200 message IDs" }];
+  const done = undoEntry(id, keys.length ? (messages as string[]) : undefined);
+  return done ? [200, done] : [409, { error: "This change has no undo now." }];
 }
 
 export function message(id: string): Message | undefined {
