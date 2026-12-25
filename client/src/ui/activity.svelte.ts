@@ -1,6 +1,6 @@
 // What Activity reads from the engine, and the list that stays in its place while the person looks at it (card R6-39).
 import { untrack } from "svelte";
-import { get, type Job, type JobPage, type JobSession, type LedgerEntry, type LedgerPage, type Outbox, type OutboxSend } from "../api";
+import { get, type Job, type JobPage, type JobSession, type LedgerEntry, type LedgerMessage, type LedgerMessages, type LedgerPage, type Outbox, type OutboxSend } from "../api";
 import { hold, type Group } from "./activity";
 import type { Change } from "./brief";
 import { live, type Live } from "./load.svelte.ts";
@@ -34,11 +34,23 @@ export const jobsOf = (state: "open" | "done"): Live<JobPage> =>
     return { jobs: things, next, sessions };
   });
 const LEDGER = "ledger?";
+let steps: Live<LedgerPage> | undefined;
 /** What happened, the newest first. */
 export const ledger = (): Live<LedgerPage> =>
-  live(LEDGER, 10 * SECOND, async () => {
+  (steps = live(LEDGER, 10 * SECOND, async () => {
     const { things, next } = await first<LedgerEntry>(LEDGER, () => false, (url) => get<LedgerPage>(url).then((p) => ({ things: p.entries, next: p.next })));
     return { entries: things, next };
+  }));
+/** One change, as the list has it: its page shows it at once. */
+export const inList = (id: string): LedgerEntry | undefined => steps?.data?.entries.find((e) => e.id === id);
+/** The person changed something on a page, so the row in the list reads its words again. */
+export const changed = (): void => steps?.tick();
+
+/** The mails of one change. */
+export const mailsOf = (id: string): Live<LedgerMessages> =>
+  live(`ledger/${id}/messages?`, 10 * SECOND, async () => {
+    const { things, next } = await first<LedgerMessage>(`ledger/${id}/messages?`, () => false, (url) => get<LedgerMessages>(url).then((p) => ({ things: p.messages, next: p.next })));
+    return { messages: things, next };
   });
 /** Read one part more of a list that has more. */
 export function more(list: Live<unknown>): Promise<void> {
