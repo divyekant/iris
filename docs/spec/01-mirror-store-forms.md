@@ -463,10 +463,12 @@ is always present and each system has the same SQLite version.
 | `cache_size` | `-2048` (2 MiB) for each connection | Keeps the memory budget. |
 | `mmap_size` | `0` | Memory-mapped pages count in resident memory on some systems. |
 | `temp_store` | `FILE` | Large sorts use disk, not memory. |
-| `busy_timeout` | `5000` | A reader waits for a checkpoint. |
+| `busy_timeout` | `5000` | A reader waits for a checkpoint. A writer waits for the writer of another process. |
 
 The engine has one write connection and at most 2 read connections. All writes
-go through the write connection.
+go through the write connection. A write transaction is `IMMEDIATE`: it takes the
+write lock before its first read. So the engine and a command of `iris` can write at
+the same time, and what a transaction reads is still true when it writes.
 
 ### 5.3 Content folder
 
@@ -531,6 +533,7 @@ Times are integers: milliseconds since the Unix epoch, UTC.
 | `sender_decision` | `id` INTEGER PK AUTOINCREMENT, `sender_id` INTEGER, `decision` TEXT, `at` INTEGER | Migration 77 (card R6-41, `docs/specs/2026-12-25-later-and-decisions.md`): each answer of the person to a sender (`accept`, `decline`, `trust` or `reopen`) that changed the sender. The rows go with the sender. |
 | `matter_decision` | `id` INTEGER PK AUTOINCREMENT, `matter_id` INTEGER UNIQUE, `decision` TEXT, `at` INTEGER | Migration 77 (card R6-41, `docs/specs/2026-12-25-later-and-decisions.md`): the answer of the person (`accept` or `decline`) to each topic that Iris or an agent proposed. The trigger `matter_decision_add` writes it. It stays when the topic goes. |
 | `later` | `id` INTEGER PK AUTOINCREMENT, `kind` TEXT, `row_id` INTEGER, `until` TEXT, `mark` INTEGER, `since` INTEGER, `ended_at` INTEGER, `back` INTEGER, `entry` INTEGER | Migration 76 (card R6-41, `docs/specs/2026-12-25-later-and-decisions.md`): the things that the person set aside until the day `until`. `kind` is the ID prefix, and `mark` is the newest event of the thing at `since`. A larger value brings the thing back. At most one row of each thing has no `ended_at`. The other rows are the record. The triggers `later_item`, `later_sender`, `later_action`, `later_watch_gone` and `later_watch` (migration 77) end the row when a conversation leaves `active`, the kind or the decline of a sender changes, an action of a change starts or stops to wait for the person, or the person removes the watch. A step of the engine ends it when an event is newer than `mark`, so the thing stays back (issue 1243). `back` is 1 when the person brought the thing back. `entry` (migration 80) is the ledger entry of the answer to a commitment that also ended this conversation. The trigger `later_entry_undone` ends the row when the ledger marks this entry as undone. A commitment has no row: its status is `deferred`. |
+| `watch_mail` | `search` INTEGER, `message_id` INTEGER, PK of both | Migration 81 (card R6-38, `docs/specs/2026-11-16-watch.md`): the mails that gave a notice for a search. `search` is the number in the column `watch.search`, the same for each watch for the same search. The rows go with the last watch of the search. |
 | `model_setting` | `id` INTEGER PK (one row), `version` INTEGER, `provider` TEXT, `base_url` TEXT, `model` TEXT, `price_in`, `price_out`, `api_key` BLOB (encrypted), `max_tokens`, `timeout_s`, `budget_micro_usd` | The model of understanding, and the budget that the person approved for paid runs (`docs/specs/2026-11-16-cost-control.md`). |
 
 The `message`, `thread`, `sender` and `item` tables use `INTEGER PRIMARY KEY
