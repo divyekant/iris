@@ -176,6 +176,9 @@ pub struct Message {
     pub gone: bool,
     /// The hostile marks of the message (specification 1, section 6.7).
     pub hostile: Vec<String>,
+    /// Why Iris keeps the message out now, with no reason that the person
+    /// released. Empty: the message is not held. See [`holds`].
+    pub holds: Vec<String>,
     /// The kind of the sender row of the `From` address: `person`,
     /// `service`, `stranger` or `hostile` (specification 1, section 6.7). A
     /// sender with no row or no kind yet is a `stranger`. A hostile sender can
@@ -502,6 +505,43 @@ pub fn message(store: &Store, id: &str) -> Result<Option<Message>> {
     Ok(store.read(|c| Ok(message_in(c, row)?))?)
 }
 
+/// The reasons that hold message `row` now: each mark of `hostile` that the
+/// person did not release, `spam` for the label `SPAM` (also before the
+/// engine sets the mark), `sender` for a `hostile` sender, and `check` while
+/// the message waits for its link check. A reason that has no name here is
+/// `other`, so the list is empty only when no gate of hostile mail
+/// ([`iris_store::hostile_mail!`], [`iris_store::may_be_hostile!`]) holds the
+/// message, or when the person released each mark that holds it.
+fn holds(c: &Connection, row: i64, m: &Message) -> rusqlite::Result<Vec<String>> {
+    let (held, spam, check): (bool, bool, bool) = c
+        .prepare_cached(concat!(
+            "SELECT ",
+            iris_store::hostile_mail!(),
+            " OR ",
+            iris_store::may_be_hostile!(),
+            ", EXISTS (SELECT 1 FROM message_label ml JOIN label l ON l.id = ml.label_id
+                 WHERE ml.message_id = m.id AND l.provider_id = 'SPAM'),
+               EXISTS (SELECT 1 FROM link_check lc WHERE lc.message_id = m.id)
+             FROM message m WHERE m.id = ?1"
+        ))?
+        .query_row([row], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+    let mut all = m.hostile.clone();
+    if spam && !all.iter().any(|mark| mark == "spam") {
+        all.push("spam".into());
+    }
+    if m.sender_kind == "hostile" {
+        all.push("sender".into());
+    }
+    if check {
+        all.push("check".into());
+    }
+    if held && all.is_empty() {
+        all.push("other".into());
+    }
+    all.retain(|reason| !m.released.contains(reason));
+    Ok(all)
+}
+
 /// One message by its row ID, in the transaction of `c`.
 pub(crate) fn message_in(c: &Connection, row: i64) -> rusqlite::Result<Option<Message>> {
     let Some((summary, mut more)) = message_row(c, row)? else {
@@ -510,6 +550,7 @@ pub(crate) fn message_in(c: &Connection, row: i64) -> rusqlite::Result<Option<Me
     more.sender_kind = sender_kind(c, summary.from.address.as_deref())?;
     more.near_copy = near_copy(c, summary.from.address.as_deref())?;
     more.trusted_sender = trusted_sender(c, summary.from.address.as_deref())?;
+    more.holds = holds(c, row, &more)?;
     // The same items as `GET /api/items/{id}` shows: none of hostile mail.
     let mut st = c.prepare_cached(concat!(
         "SELECT i.id, i.form FROM item_source s JOIN item i ON i.id = s.item_id
@@ -1368,6 +1409,7 @@ pub(crate) fn message_row(
                         hostile: hostile
                             .and_then(|h| serde_json::from_str(&h).ok())
                             .unwrap_or_default(),
+                        holds: Vec::new(),
                         sender_kind: String::new(),
                         near_copy: None,
                         released: released

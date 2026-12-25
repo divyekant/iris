@@ -1956,6 +1956,93 @@ async fn status_counts_only_live_mail_that_waits_for_a_model() {
     assert_eq!(v["waits_model"], 2, "messages 5 and 6 only");
 }
 
+/// Card R6-38: `holds` of a message is empty exactly when no gate of hostile
+/// mail holds it, for each mix of a mark, the label of spam, a hostile sender
+/// and a link check that waits, also on a message whose text is there. A
+/// released mark is no reason.
+#[tokio::test]
+async fn the_holds_of_a_message_agree_with_the_gates_of_hostile_mail() {
+    let dir = temp("holds");
+    let (store, _) = filled(&dir);
+    exec(
+        &store,
+        "INSERT INTO label(account_id, provider_id, name, kind)
+         SELECT account_id, 'SPAM', 'Junk', 'system' FROM message WHERE id = 3
+         ON CONFLICT DO NOTHING",
+        [],
+    );
+    exec(
+        &store,
+        "UPDATE header SET from_addr = 'x@holds.example' WHERE message_id = 3",
+        [],
+    );
+    sender(&store, "X@holds.example", None);
+    exec(&store, "DELETE FROM message_label WHERE message_id = 3", []);
+    let gates = concat!(
+        "UPDATE message SET tries = (SELECT ",
+        iris_store::hostile_mail!(),
+        " OR ",
+        iris_store::may_be_hostile!(),
+        " FROM message m WHERE m.id = 3) WHERE id = 3"
+    );
+    for marks in [None, Some("[]"), Some("[\"dmarc\"]"), Some("not JSON")] {
+        for mix in 0..8 {
+            let (spam, hostile, check) = (mix & 1 > 0, mix & 2 > 0, mix & 4 > 0);
+            exec(
+                &store,
+                "UPDATE message SET hostile = ?1, released = NULL WHERE id = 3",
+                [marks],
+            );
+            exec(&store, "DELETE FROM message_label WHERE message_id = 3", []);
+            if spam {
+                exec(
+                    &store,
+                    "INSERT INTO message_label(message_id, label_id)
+                     SELECT 3, id FROM label WHERE provider_id = 'SPAM'",
+                    [],
+                );
+            }
+            exec(
+                &store,
+                "UPDATE sender SET kind = ?1 WHERE address = 'X@holds.example'",
+                [if hostile { "hostile" } else { "service" }],
+            );
+            exec(&store, "DELETE FROM link_check WHERE message_id = 3", []);
+            if check {
+                exec(&store, "INSERT INTO link_check(message_id) VALUES (3)", []);
+            }
+            let mut want: Vec<&str> = Vec::new();
+            want.extend((marks == Some("[\"dmarc\"]")).then_some("dmarc"));
+            want.extend(spam.then_some("spam"));
+            want.extend(hostile.then_some("sender"));
+            want.extend(check.then_some("check"));
+            if marks == Some("not JSON") && want.is_empty() {
+                want.push("other");
+            }
+            let (_, m) = get(&store, "/api/messages/m-3").await;
+            let case = format!("{marks:?} spam {spam} sender {hostile} check {check}");
+            assert_eq!(m["holds"], json!(want), "{case}");
+            assert!(m["text"].is_string(), "{case}");
+            exec(&store, gates, []);
+            let held: i64 = store
+                .read(|c| {
+                    Ok(c.query_row("SELECT tries FROM message WHERE id = 3", [], |r| r.get(0))?)
+                })
+                .unwrap();
+            assert_eq!(held == 1, !want.is_empty(), "{case}");
+
+            exec(
+                &store,
+                "UPDATE message SET released = '[\"dmarc\"]' WHERE id = 3",
+                [],
+            );
+            want.retain(|reason| *reason != "dmarc");
+            let (_, m) = get(&store, "/api/messages/m-3").await;
+            assert_eq!(m["holds"], json!(want), "{case}, released");
+        }
+    }
+}
+
 /// Issue 112: an item whose origin message is hostile mail (a hostile
 /// mark, the label `SPAM` or a hostile sender) is in no read of the API,
 /// also when it stays in the store. It shows again when the state clears.
