@@ -71,8 +71,8 @@ export const LISTS: Record<string, List> = {
 type Bundles = NonNullable<Brief["bundles"]>;
 /** A shelf with all things that Iris read for it, in their order. The first `most` of them are the rows, and one more says that there are more. */
 export type Shown = { title: string; items: Item[]; most: number; fold: boolean; /** Rows that are no items. */ things?: Thing[] };
-/** `mailed`: the day when the mail of each thing arrived. `bundles`: what the rules put together when Iris read the list, and `together`: the IDs of the letters of them that Iris read. `gaps`: why a thing can be missing. It moved while Iris read, or there are more than `MOST`. */
-export type Answer = { shelves: Shown[]; mailed: Mailed; bundles: Bundles; together: string[]; gaps?: "moving" | "many" };
+/** `mailed`: the day when the mail of each thing arrived. `bundles`: what the rules put together when Iris read the list, and `together`: the IDs of the letters of them that Iris read. `moving`: a thing can be missing, because it moved while Iris read. `many`: there are more things than `MOST`. */
+export type Answer = { shelves: Shown[]; mailed: Mailed; bundles: Bundles; together: string[]; moving?: boolean; many?: boolean };
 
 /** Reads one page of the engine, or the groups of the brief. */
 type Ask = <T = Page>(path: string) => Promise<T>;
@@ -103,22 +103,23 @@ async function pull(ask: Ask, form: string, status: string, mailed: Mailed, enou
  * A list comes from many answers, and a thing can go from one to another between them: new mail moves a conversation to
  * the first page, and a done thing is open again. So Iris asks for each answer a second time. When all are the
  * same as before, nothing moved, and no thing is missing. Else it reads the list again. A mailbox that never
- * stands still, such as in the first copy, gives the third list, and `gaps` says that a thing can be missing.
+ * stands still, such as in the first copy, gives the third list, and `moving` says that a thing can be missing.
+ * `old` is the list that the person sees now. With groups of letters, Iris reads "New" at least as far as its rows.
  */
-export async function read(name: string, rows: Record<string, number>, now = new Date()): Promise<Answer> {
+export async function read(name: string, rows: Record<string, number>, now = new Date(), old?: Answer): Promise<Answer> {
   for (let turn = 1; ; turn += 1) {
     const got = new Map<string, Promise<unknown>>();
     // Two shelves can need the same page. Both get the same answer.
-    const answer = await put(name, rows, now, <T>(path: string) => (got.get(path) ?? got.set(path, look(path)).get(path)) as Promise<T>);
+    const answer = await put(name, rows, now, old, <T>(path: string) => (got.get(path) ?? got.set(path, look(path)).get(path)) as Promise<T>);
     const same = await Promise.all([...got].map(async ([path, was]) => JSON.stringify(await look(path)) === JSON.stringify(await was)));
     const moving = !same.every(Boolean);
     if (!moving) return answer;
-    if (turn === 3) return { ...answer, gaps: "moving" };
+    if (turn === 3) return { ...answer, moving: true };
   }
 }
 
 /** One try to put the list together. */
-async function put(name: string, rows: Record<string, number>, now: Date, ask: Ask): Promise<Answer> {
+async function put(name: string, rows: Record<string, number>, now: Date, old: Answer | undefined, ask: Ask): Promise<Answer> {
   const { form, shelves } = LISTS[name];
   const mailed: Mailed = {};
   // A thing stands on the first shelf that has it. So the shelves come one after the other, and each one reads on until
@@ -129,8 +130,11 @@ async function put(name: string, rows: Record<string, number>, now: Date, ask: A
   const grouped = (item: Item) => item.status === "new" && item.attention?.state === "bundled" && bundles.some((b) => b.rule === item.attention?.rule);
   const together = new Set<string>();
   const most = (title: string) => rows[title] ?? FIRST;
-  let gaps: Answer["gaps"];
-  const many = () => (gaps = "many");
+  let full = false;
+  const many = () => (full = true);
+  // New letters can come before the rows that the person sees. Only a read as far as these rows says which ones a rule has now.
+  const last = old && bundles.length ? Math.min(...letters(old).map((i) => Date.parse(mailDate(i, old.mailed)))) : Infinity;
+  const passed = (status: string, all: Item[]) => status !== "new" || !all.length || Date.parse(mailDate(all[all.length - 1], mailed)) < last;
 
   /** Two shelves of one status. The engine gives the newest mail first, so the first shelf is complete when the second one has its rows. */
   const byWeek = async (status: string, title: string, older: string): Promise<Shown[]> => {
@@ -151,7 +155,7 @@ async function put(name: string, rows: Record<string, number>, now: Date, ask: A
       for (const item of all) if (grouped(item)) together.add(item.id);
       return all.filter((i) => keep(i, now) && !above.has(i.id) && !together.has(i.id));
     };
-    const from = of.map(async (status) => mine(await pull(ask, form, status, mailed, (all) => !order && mine(all).length > most(title), many)));
+    const from = of.map(async (status) => mine(await pull(ask, form, status, mailed, (all) => !order && mine(all).length > most(title) && passed(status, all), many)));
     let items = [...new Map((await Promise.all(from)).flat().map((i) => [i.id, i])).values()];
     if (order) {
       // Two things with no date are both at the end: Infinity - Infinity is no number.
@@ -168,7 +172,7 @@ async function put(name: string, rows: Record<string, number>, now: Date, ask: A
     const title = "Grouped";
     shown.splice(shown.findIndex((s) => s.fold), 0, { title, items: [], things: bundles.filter((b) => b.count).map(bundle), most: most(title), fold: false });
   }
-  return { shelves: shown, mailed, bundles, together: [...together], gaps };
+  return { shelves: shown, mailed, bundles, together: [...together], many: full };
 }
 
 /** The time of a code can end while the list is open. Then it goes to the shelf of what is over, to its place by the date of its mail. */
@@ -188,16 +192,19 @@ function ended({ shelves, mailed }: Answer, now: Date): Shown[] {
   });
 }
 
+/** The new letters that the person sees as rows. */
+const letters = ({ shelves }: Answer): Item[] => shelves.flatMap((s) => s.items.slice(0, s.most)).filter((i) => i.form === "feed" && i.status === "new");
+
 /**
- * A rule put other letters together since. The engine names 20 letters of a group at most, so a group can look the same
- * with other letters. Then a letter that stood as a row is on no shelf now, or one that was in a group is on a shelf.
+ * A group has other letters now. The engine names 20 letters of a group at most, so a group can look the same with
+ * other ones. Then a letter that stood as a row is in a group, or one that was in a group is new on a shelf. A letter
+ * that somebody read since is no reason.
  */
 function regrouped(old: Answer, fresh: Answer): boolean {
   if (JSON.stringify(old.bundles) !== JSON.stringify(fresh.bundles)) return true;
   if (!old.bundles.length) return false;
-  const now = new Set(fresh.shelves.flatMap((s) => s.items.map((i) => i.id)));
-  const rows = old.shelves.flatMap((s) => s.items.slice(0, s.most)).filter((i) => i.status === "new");
-  return rows.some((i) => !now.has(i.id)) || old.together.some((id) => now.has(id));
+  const free = fresh.shelves.flatMap((s) => s.items).filter((i) => i.status === "new");
+  return letters(old).some((i) => fresh.together.includes(i.id)) || free.some((i) => old.together.includes(i.id));
 }
 
 /**
@@ -218,7 +225,7 @@ export function grown(old: Answer, fresh: Answer, title: string, now = new Date(
     if (s.title !== title) return { ...s, items: s.items.filter((i) => !added.some((a) => a.id === i.id)) };
     return { ...s, items: [...s.items.slice(0, s.most), ...added], things: mine?.things ?? s.things, most: mine?.most ?? s.most };
   });
-  return { ...old, gaps: fresh.gaps, shelves, mailed: { ...fresh.mailed, ...old.mailed } };
+  return { ...old, moving: fresh.moving, many: fresh.many, shelves, mailed: { ...fresh.mailed, ...old.mailed } };
 }
 
 const ENDS: Record<string, string> = { declined: "You said no", cancelled: "Not needed" };

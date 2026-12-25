@@ -198,7 +198,7 @@ test("a thing that changes its status while Iris reads the list is there one tim
   globalThis.fetch = async (path) => (await calm(path), more.unshift(todo(n)), Response.json({ items: String(path).includes("status=open") ? more : [], next: null }));
   const got = await read("todo", {}, NOW).finally(close);
   assert.equal(groups(got, NOW)[0].title, "For you");
-  assert.equal(got.gaps, "moving", "The list says that a thing can be missing.");
+  assert.equal(got.moving, true, "The list says that a thing can be missing.");
 });
 
 test("more rows on one shelf move no row that is there", async () => {
@@ -334,12 +334,17 @@ test("a mailbox of many years opens with few requests, and the list says what it
     const { asked, close } = engine(Array.from({ length: 3000 }, (_, i) => make(i + 1)));
     const got = await read(name, {}, NOW).finally(close);
     assert.ok(asked.length < 40, `${name}: ${asked.length} requests`);
-    assert.equal(got.gaps, make(1).status === "done" ? undefined : "many");
+    assert.equal(got.many, make(1).status !== "done");
     assert.deepEqual(groups(got, NOW).map((g) => [g.things.length, g.more]), [[12, true]]);
   }
   // Also when nearly nothing of a state belongs to a group.
   const { close } = engine(Array.from({ length: 3000 }, (_, i) => todo(i + 1)));
-  assert.equal((await read("todo", { "You wait for": 48 }, NOW).finally(close)).gaps, "many");
+  assert.equal((await read("todo", { "You wait for": 48 }, NOW).finally(close)).many, true);
+  // Mail comes in all the time too. The list says both.
+  const items = Array.from({ length: 3000 }, (_, i) => todo(i + 1));
+  const { close: end } = engine(items, {}, {}, () => (items[0] = { ...items[0], title: `${items[0].title}!` }));
+  const both = await read("todo", {}, NOW).finally(end);
+  assert.deepEqual([both.moving, both.many], [true, true]);
 });
 
 test("a letter that a rule takes while the list is open is in one group, and never in none", async () => {
@@ -378,6 +383,22 @@ test("a letter that a rule takes while the list is open is in one group, and nev
     const names = groups(next, NOW)[0].things.map((t) => t.id);
     assert.deepEqual([names.includes(items[came].id), names.includes(items[gone].id)], [false, true], `${gone} for ${came}`);
   }
+  // Also when many new letters came before the ones that the person sees.
+  const fill = Array.from({ length: 130 }, (_, i) => ({ ...letter(i + 200, "new"), published: `2026-11-01T08:00:${String(i % 60).padStart(2, "0")}Z` }));
+  const [was, group] = rule(items, many);
+  const calm = { bundles: [{ ...group.bundles[0], items: [] }] };
+  const [is] = rule(items, [0, ...many.slice(1)]);
+  const first = await take(was, calm, {});
+  const { close } = engine([...fill, ...is], {}, calm);
+  const after = grown(first, await read("reading", { New: 48 }, NOW, first).finally(close), "New", NOW);
+  assert.ok(!groups(after, NOW)[0].things.some((t) => t.id === items[0].id), "The rule has it.");
+  // Another tab read a letter, and it is far down under "Read before". No rule did that, so no row moves.
+  const past = Array.from({ length: 140 }, (_, i) => ({ ...letter(i + 400, "read"), published: `2026-11-02T08:00:${String(i % 60).padStart(2, "0")}Z` }));
+  const [here, one] = rule([...items, ...past], [25]);
+  const start = await take(here, one, {});
+  const gone = here.map((i, n) => (n === 3 ? { ...i, status: "read" } : i));
+  const kept = grown(start, await take(gone, one, { New: 48 }), "New", NOW);
+  assert.deepEqual(groups(kept, NOW)[0].things.slice(0, 12), groups(start, NOW)[0].things);
   // With the same groups, a press on "Read before" moves nothing above it.
   const same = grown(old, await take(before, brief, { "Read before": 48 }), "Read before", NOW);
   assert.deepEqual(count(same), { ...count(old), "Read before": 30 });

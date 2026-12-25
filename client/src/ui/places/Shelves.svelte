@@ -18,7 +18,7 @@
   const list: Live<Answer> = live<Answer>(`list:${name}`, BACK, async () => {
     // A press on "Show more" while this read waits is for the next read, so this one keeps its own numbers.
     const [old, shelf, most] = [list.data, grows[name], { ...rows[name] }];
-    const fresh = await read(name, most);
+    const fresh = await read(name, most, new Date(), shelf ? old : undefined);
     return old && shelf ? grown(old, fresh, shelf) : fresh;
   });
 
@@ -72,14 +72,13 @@
     {#if list.error}
       <p class="fine">Iris could not read this list. {list.error}</p>
       <Btn label="Try again" tiny act={() => (failed ? more(failed) : void list.again())} />
-    {:else if list.data?.gaps === "many"}
-      <p class="fine muted">This list has the newest {MOST.toLocaleString("en-US")} of each kind. To find an older one, search for its mail.</p>
-    {:else if list.data?.gaps}
+    {:else if list.data?.moving}
       <p class="fine">Much mail comes in now, so a row can be missing here.</p>
       <Btn label="Read again" tiny act={() => void list.again()} />
     {:else if list.data && !all.length}
       <p class="muted">{LISTS[name].none}</p>
     {/if}
+    {#if list.data?.many}<p class="fine muted">This list has the newest {MOST.toLocaleString("en-US")} of each kind. To find an older one, search for its mail.</p>{/if}
   </div>
 </div>
 
