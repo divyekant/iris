@@ -96,7 +96,8 @@ fn sources() -> [(&'static str, String); 7] {
         ),
         (
             "later",
-            "SELECT since AS at, id AS row FROM later".to_string(),
+            // A row with an entry is a part of the answer in `item`.
+            "SELECT since AS at, id AS row FROM later WHERE entry IS NULL".to_string(),
         ),
     ]
 }
@@ -312,7 +313,7 @@ fn one(
                 undone: back,
                 undo: crate::later::is_away(c, now, row)?.then(|| WayBack {
                     path: "/api/later/remove".into(),
-                    body: Some(json!({ "id": id })),
+                    body: Some(json!({ "id": id, "record": row })),
                 }),
                 id: Some(id),
                 ..base

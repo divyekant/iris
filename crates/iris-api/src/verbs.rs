@@ -20,6 +20,9 @@ use crate::{item, Error, Result};
 pub struct VerbBody {
     pub reason: Option<String>,
     pub date: Option<String>,
+    /// For a commitment that you owe: the mails (`m-103`) that the person saw.
+    /// The conversation of the same mail ends with it ([`crate::later::rest_with`]).
+    pub seen: Option<Vec<String>>,
 }
 
 /// The most characters of a reason: the limit of submit.
@@ -29,7 +32,10 @@ pub use iris_changeset::MAX_REASON;
 /// the item `id`. Gives the item after the change, or `None` when no item
 /// has the ID. A body that is not valid is [`Error::Query`]. An item that
 /// the verb cannot change (for example, a commitment that is `done`) is
-/// [`Error::Conflict`] with the reason of the failed ledger entry.
+/// [`Error::Conflict`] with the reason of the failed ledger entry. `entry` of
+/// the answer is the ledger entry (`l-<n>`) of this change: [`undo_decision`]
+/// takes it back. `changed` is false when the item had this decision already
+/// (the same `defer` again): then `entry` can be the decision of another window.
 pub fn apply_verb(
     store: &iris_store::Store,
     id: &str,
@@ -38,51 +44,70 @@ pub fn apply_verb(
     now_ms: i64,
 ) -> Result<Option<Value>> {
     let (verb, args, why) = parse(verb, b)?;
-    if item(store, id)?.is_none() {
+    let seen = crate::later::seen_mails(b.seen.as_deref().unwrap_or_default())?;
+    let Some(row) = row(store, id)? else {
         return Ok(None);
-    }
-    // One transaction: the changeset, the submit and the approval. If the
-    // submit denies the action, nothing stays.
-    let (_, actions) =
-        iris_changeset::transaction(store, |c| approve_in(c, &[id], verb, &args, &why, now_ms))
-            .map_err(|e| match e {
-                iris_changeset::Error::Store(e) => Error::Store(e),
-                other => Error::Query(other.to_string()),
-            })?;
-    let action = actions[0];
-    // The tick can apply the action first: then this apply finds it not
-    // approved. The ledger entry gives the result in both cases.
-    match iris_apply::apply_state(store, action) {
-        Ok(_) | Err(iris_apply::Error::NotApproved(_)) => {}
-        Err(iris_apply::Error::Store(e)) => return Err(Error::Store(e)),
-        Err(e) => return Err(Error::Store(iris_store::Error::Query(e.to_string()))),
-    }
-    let entry: Option<(String, Option<String>)> = store.read(|c| {
-        Ok(c.query_row(
-            "SELECT state, error FROM ledger WHERE action_id = ?1",
-            [action],
-            |r| Ok((r.get(0)?, r.get(1)?)),
-        )
-        .optional()?)
-    })?;
-    match entry {
-        Some((state, _)) if state == "applied" => item(store, id),
-        Some((_, error)) => Err(Error::Conflict(
-            error.unwrap_or_else(|| "the change failed".into()),
-        )),
-        None => {
-            let reason: Option<String> = store.read(|c| {
-                Ok(c.query_row(
+    };
+    // One transaction: the changeset, the submit, the approval, the change and
+    // what ends with it. If the submit denies the action, nothing stays. An
+    // entry that failed stays.
+    let mut refused = None;
+    let done = store.write(|tx| {
+        // An `Err` rolls back what each step wrote.
+        let no = || iris_store::Error::Query(String::new());
+        // A reason is new words of the person, so it makes a new entry.
+        if let (Verb::Defer, Some(day), None) = (verb, &b.date, &b.reason) {
+            if let Some(entry) = crate::later::deferred_by(tx, row, day, now_ms)? {
+                return Ok(Ok((entry, false)));
+            }
+        }
+        let (_, actions) = match approve_in(tx, &[id], verb, &args, &why, now_ms) {
+            Ok(made) => made,
+            Err(iris_changeset::Error::Store(e)) => return Err(e),
+            Err(e) => {
+                refused = Some(Error::Query(e.to_string()));
+                return Err(no());
+            }
+        };
+        let action = actions[0];
+        match iris_apply::apply_state_in(tx, action) {
+            Ok(_) | Err(iris_apply::Error::NotApproved(_)) => {}
+            Err(iris_apply::Error::Store(e)) => return Err(e),
+            Err(e) => return Err(iris_store::Error::Query(e.to_string())),
+        }
+        let entry: Option<(i64, String, Option<String>)> = tx
+            .query_row(
+                "SELECT id, state, error FROM ledger WHERE action_id = ?1",
+                [action],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .optional()?;
+        Ok(match entry {
+            Some((entry, state, _)) if state == "applied" => {
+                if b.seen.is_some() {
+                    crate::later::rest_with(tx, row, entry, &seen, now_ms)?;
+                }
+                Ok((entry, true))
+            }
+            Some((_, _, error)) => Err(error.unwrap_or_else(|| "the change failed".into())),
+            None => Err(tx
+                .query_row(
                     "SELECT reason FROM changeset_action WHERE id = ?1",
                     [action],
-                    |r| r.get(0),
-                )?)
-            })?;
-            Err(Error::Conflict(
-                reason.unwrap_or_else(|| "the change did not apply".into()),
-            ))
-        }
+                    |r| r.get::<_, Option<String>>(0),
+                )?
+                .unwrap_or_else(|| "the change did not apply".into())),
+        })
+    });
+    if let Some(e) = refused {
+        return Err(e);
     }
+    let (entry, changed) = done?.map_err(Error::Conflict)?;
+    Ok(item(store, id)?.map(|mut doc| {
+        doc["entry"] = format!("l-{entry}").into();
+        doc["changed"] = changed.into();
+        doc
+    }))
 }
 
 /// The row of the item `id`, or `None` when [`item`] does not show it.

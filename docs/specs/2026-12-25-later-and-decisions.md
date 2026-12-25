@@ -104,7 +104,8 @@ CREATE TABLE later (
   mark INTEGER NOT NULL,
   since INTEGER NOT NULL,
   ended_at INTEGER,     -- brought back, set aside again, or decided
-  back INTEGER NOT NULL -- 1: the person brought it back
+  back INTEGER NOT NULL, -- 1: the person brought it back
+  entry INTEGER         -- the ledger entry of the answer that it is a part of
 );
 CREATE UNIQUE INDEX later_now ON later(kind, row_id) WHERE ended_at IS NULL;
 ```
@@ -127,6 +128,26 @@ count, because the conversation does not show it. A retry changes nothing.
 `POST /api/later/remove` takes it back, and `GET /api/items/{id}/undo` says how the
 conversation is away.
 
+**A task and its conversation.** The brief shows a task that you owe and the conversation of
+its mail as one row. So one answer ends both. `close`, `decline` and `defer` of a commitment
+take the optional field `seen`: each mail of the conversation that the person saw. In the
+transaction of the answer, the engine adds the row of "Done" for each conversation of a mail
+of the commitment, with the ledger entry of the answer in `entry` (migration 80). The answer
+of the verb has this ledger entry too. The rules are:
+
+- The answer to the task never fails because of the conversation. A conversation stays in the
+  brief if it has a mail of another person that is not in `seen`. It stays as it is if it is
+  away or does not wait.
+- A conversation with another task that waits stays: it is one row with that task now. The
+  answer to the last of them ends it.
+- With no `seen`, the conversation stays: an agent and an old client change the task only.
+- The trigger `later_entry_undone` ends the rows of an entry when the ledger marks the entry
+  as undone. So each way to undo the answer brings back both: the undo of the item, the undo
+  in the ledger, `/api/later/remove` for a deferred task, and `/api/later/remove` for the
+  conversation. When the task changed after the answer, the answer stands, and
+  `/api/later/remove` for the conversation brings back the conversation only.
+- One press is one decision, so the list of decisions leaves out the rows with an `entry`.
+
 A commitment has no row. Its status `deferred` and its field `deferred_until` are the one
 source, as now.
 
@@ -135,7 +156,12 @@ source, as now.
 `POST /api/later {"id", "until"}`. `until` is a day (`YYYY-MM-DD`) after today in the time
 zone of the owner. In one write transaction, the engine checks that the thing waits, reads
 "newest" as the mark, ends the row that is not ended, and adds the new row. If the thing is
-away already with the same day, nothing changes. The answer is the entry of the list below.
+away already with the same day, nothing changes. The answer is the entry of the list below,
+with `record`: the ID of the new row, or `null` when nothing changed. A client gives it to
+`POST /api/later/remove`, so its undo takes back its own decision, and never a later one from
+another window (409). A client that lost the answer reads the number again: it is in `away` of
+`GET /api/items/{id}/undo` and `GET /api/senders/{id}`, and in the undo of the list of
+decisions.
 
 For `c-`, one write transaction holds the check of the day, the approval and the apply of
 `defer`. If the commitment is deferred to the same day already, the engine adds no changeset
@@ -161,7 +187,8 @@ The answer is `{"id"}`.
 | Remove: the undo of a `defer` is refused | 409 |
 
 `GET /api/later?limit=&after=` gives `{"count", "things", "next"}`, the first day first.
-A thing is `{"id", "title", "until", "since"}`. The title is the title of the item or the
+A thing is `{"id", "title", "until", "since"}`, and a commitment also has `direction`
+(`you_owe` or `owed_to_you`). The title is the title of the item or the
 topic, the reason of the change, the goal of the job, the name or the address of the sender,
 the text of the watch, or the name of the rule. `since` is `null` for a commitment with no
 `defer` entry in the ledger. The list has the deferred commitments too.
@@ -176,10 +203,12 @@ in Later or in the brief as before.
 - `conversations`, `gate` and `review` leave out what is away: their lists, counts and pages
   (`/api/brief/conversations`, `/api/gate`).
 - `later` is new: the first 20 things of `GET /api/later`, with `count` and `next`, and
-  `away`: a map from the ID to the day of each `cs-`, `j-`, `g-`, `rp-` and `w-` that is
-  away. The client reads these five kinds from endpoints that other places show too
+  `away`: a map from the ID to the day of each `cs-`, `j-`, `p-`, `g-`, `rp-` and `w-` that
+  is away. The client reads five of these kinds from endpoints that other places show too
   (`/api/changesets`, `/api/jobs`, `/api/matters`, `/api/policy`, `/api/watches`), so
   those answers do not change, and the client leaves the IDs of `away` out of the brief.
+  `/api/gate` leaves out a sender that is away. But the client reads it at another moment
+  than the brief, so its answer can be older, and `away` has the `p-` too.
 - The section `strangers` lists items, not senders, and does not change. The new look
   reads `gate`.
 - An answer to a sender checks the gate with the senders that are away. So the person can
@@ -206,7 +235,7 @@ that takes the decision back now.
 | `topic` | `accept`, `decline` | the new table `matter_decision`: the answer to a matter that Iris or an agent proposed | `null` |
 | `rule` | `accept`, `dismiss` | `rule_proposal.updated_at` | `/api/policy/remove` for an accepted rule that the active policy has, while `policy.toml` is the active policy |
 | `watch` | `close` | the new column `watch.removed_at` | `/api/watches/{id}/restore` |
-| `later` | `later`, or `done` for a conversation that is done until a new mail comes (`until` is `null`) | `later.since` | `/api/later/remove`, while the thing is away |
+| `later` | `later`, or `done` for a conversation that is done until a new mail comes (`until` is `null`) | `later.since` | `/api/later/remove` with the `record` of this decision, while it hides the thing |
 
 - `sender_decision(id, sender_id, decision, at)` gets one row in the transaction of each
   answer that changes a sender. An answer that changes nothing adds no row. Its foreign key
@@ -256,9 +285,12 @@ or 409, and nothing changes.
 |---|---|---|
 | A mail arrives between the look of the person and the POST | The mark covers the mail, so the thing stays away. The day still brings it back. A limit issue records it | `later_mark_is_of_the_write` |
 | Two tabs set the same thing aside | The writes run one after the other. The last day wins, and one row is not ended | `later_twice_keeps_one_row` |
-| A POST is sent again after a lost answer, or two come at the same time | No second row or ledger entry, the same answer | `later_twice_keeps_one_row`, `the_same_request_at_the_same_time_is_one_decision` |
+| A POST is sent again after a lost answer, or two come at the same time | No second row or ledger entry. The answer has the same thing, with `record: null`. For a `defer` of the page of a task, it has the same `entry` | `later_twice_keeps_one_row`, `the_same_request_at_the_same_time_is_one_decision`, `the_same_defer_again_is_one_decision` |
 | A rule approved one action of a change that is away. Its policy changes, and the action goes back to review | The change shows, with no new revision | `an_action_that_goes_back_to_review_shows_the_change` |
 | The person declines a sender that is away, then reopens it | The sender is at the gate again. The same for a mute and its undo | `a_decision_that_is_taken_back_shows_the_thing` |
+| The answer to a task gets lost on the way back, or the undo comes from another window | The task and its conversation change in one transaction, so both have the new state or none has it. The undo needs only the ledger entry | `an_answer_to_a_task_ends_its_conversation_and_undo_brings_back_both` |
+| A mail comes between the look of the person and the answer to the task | The task gets the answer. The conversation stays | `an_answer_to_a_task_leaves_a_conversation_with_news` |
+| A mail comes after the answer to the task, and the person then takes the answer back | The conversation is back since the mail. The undo changes the task only | `a_new_mail_after_the_answer_brings_the_conversation_back` |
 | A new mail brings a thing back, and Iris then deletes or moves the mail | The thing stays in the brief | `a_thing_that_came_back_stays_back` |
 | One `defer` of an agent holds two commitments, and the person removes one from Later | 409, and both stay deferred | `an_undo_of_a_shared_defer_is_refused` |
 | An agent removes a watch | The row is deleted, and the list of decisions does not have it | `only_the_person_removes_with_a_record` |
@@ -267,12 +299,13 @@ or 409, and nothing changes.
 | Understanding makes the item again with a new ID | The old ID does not wait. The new item shows in the brief | `a_gone_thing_is_not_in_later` |
 | The person decides a thing that is away | It does not wait, so it leaves Later | `a_decided_thing_leaves_later` |
 | A crash | Each POST is one transaction, also for a commitment: all of it stays, or nothing | `an_undo_of_defer_is_full_or_nothing` |
+| An undo with `record` after another window set the thing aside again | 409, and the later decision stays | `a_step_is_taken_back_only_while_it_stands` |
 | The undo of `defer` after the item changed | 409, and the commitment stays deferred until its day | `an_undo_of_defer_is_full_or_nothing` |
 | Two decisions with the same time at the end of a page | The keys have the source and the row ID, so no decision is lost | `decisions_page_with_equal_times` |
 
 ## Impact
 
-- `crates/iris-store`: two migrations, `watch.rs`.
+- `crates/iris-store`: three migrations, `watch.rs`.
 - `crates/iris-senders/src/gate.rs`: the rows of `sender_decision`.
 - `crates/iris-api`: `later.rs` and `decisions.rs` (new), `read.rs`, `gate.rs`, `review.rs`,
   `watch.rs`, the README.
