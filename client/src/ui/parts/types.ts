@@ -1,4 +1,6 @@
-// What a view gives to the shared parts.
+// What a view gives to the shared parts. A view describes its page as data, and the desktop and
+// the phone each draw it in their own way.
+import type { Snippet } from "svelte";
 import type { IconName } from "../icons";
 
 /** The mark in front of a row: the letters of a sender, or an icon. */
@@ -26,4 +28,42 @@ export type Step = {
   off?: boolean;
   /** The words while the step runs. A second press does nothing. */
   busy?: string;
+};
+
+/** One line of a menu, with a few quiet words at its end. */
+export type Item = { label: string; act: () => void; note?: string; chip?: ChipLook };
+
+/** The field for the words of the person. */
+export type Words = {
+  /** What the field asks for while it is empty, for example "Reply to Dana". */
+  hint: string;
+  /** The words. A view gives a getter and a setter, so that they stay when the page closes. */
+  text: string;
+  /** Sends the words. The label is "Send" for a mail. */
+  send: Step;
+  /** What the field says after a press on Send with no words: "Write your reply first." */
+  empty: string;
+  /** The line above the words: who gets them, or the fields for people. */
+  top?: string | Snippet;
+  /** What to check before Send, such as a day that Iris chose. */
+  check?: string;
+  /** Small buttons under the words, such as Attach, and the files. */
+  tools?: Snippet;
+};
+
+/** The answers of one page. The desktop shows them under the page, the phone in its bar. */
+export type Bar = {
+  /** Brings the thing back on a day (`YYYY-MM-DD`). */
+  later?: { act: (day: string) => void; due?: string };
+  /** The seldom steps beside Later. */
+  small?: Step[];
+  words?: Words;
+  /** Done, or No. It stands at the left of the main step. */
+  no?: Step;
+  /** The main step, at the right end. */
+  main?: Step;
+  /** One line that says what the next press does. */
+  tell?: string;
+  /** A question of Iris before a step with no way back. It takes the place of the steps. */
+  ask?: { title: string; text?: string; no: Step; yes: Step };
 };

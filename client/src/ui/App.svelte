@@ -6,9 +6,9 @@
 <script lang="ts">
   import { access } from "../access.svelte.ts";
   import type { IconName } from "./icons";
-  import { back, backName, go, nav, open } from "./nav.svelte.ts";
+  import { go, nav, open } from "./nav.svelte.ts";
   import Icon from "./parts/Icon.svelte";
-  import { LISTS } from "./places";
+  import { LISTS, PAGES } from "./places";
   import NotYet from "./places/NotYet.svelte";
   import { address, NAMES, PLACES, type Place } from "./route";
   import { screen } from "./screen.svelte.ts";
@@ -17,6 +17,7 @@
   const top = PLACES.filter((name) => name !== "settings");
   const list = $derived([nav.place, nav.list].filter(Boolean).join("/"));
   const List = $derived(LISTS[list]);
+  const View = $derived(PAGES.find(([pattern]) => pattern.test(nav.page))?.[1]);
   // Write is a page over the place, not a place. A reply and a draft have their own addresses.
   const writing = $derived(/^write(\/|$)/.test(nav.page));
   const write = () => writing || open("write");
@@ -59,12 +60,8 @@
     </section>
   {/if}
   {#if nav.page || !screen.small}
-    <main class="pane">
-      {#if nav.page && (screen.small || nav.trail.length)}
-        <div class="strip"><button type="button" class="back" onclick={back}><Icon name="back" line={2} /><span>{backName()}</span></button></div>
-      {/if}
-      <NotYet />
-    </main>
+    <!-- Each page starts new. What must stay, such as the words of the person, is not in the component. -->
+    <main class="pane">{#key address(nav)}{#if View}<View id={nav.page} />{:else}<NotYet />{/if}{/key}</main>
   {/if}
 </div>
 {#if screen.small}
@@ -182,14 +179,8 @@
   .pane {
     grid-row: 2;
     grid-column: 3;
-    overflow: hidden auto;
+    overflow: hidden;
     background: var(--color-page);
-  }
-  .strip {
-    display: flex;
-    align-items: center;
-    min-height: 48px;
-    padding: 0 8px;
   }
 
   @media (max-width: 880px) {
@@ -204,9 +195,12 @@
       flex: 1;
       min-height: 0;
     }
-    .roll,
-    .pane {
+    .roll {
       padding-bottom: calc(112px + env(safe-area-inset-bottom));
+    }
+    .pane {
+      display: flex;
+      flex-direction: column;
     }
     .band {
       padding: 8px 16px;

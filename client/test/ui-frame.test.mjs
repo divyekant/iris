@@ -259,7 +259,7 @@ test("phone: one part at a time, and the bar with the places", async () => {
 test("each control is at least 44 px and nothing scrolls sideways, from 320 px on", async () => {
   for (const width of [320, 360, 390, 768, 880, 881, 1024]) {
     const page = await start({ ...PHONE, viewport: { width, height: 740 } }, "#/find/todo/c-1");
-    await page.locator("main h2").waitFor();
+    await page.locator("main h1").waitFor();
     const cut = await page.evaluate(() => [...document.querySelectorAll("nav button")].filter((e) => e.scrollWidth > e.clientWidth + 1).map((e) => e.innerText));
     assert.deepEqual([await misfits(page), cut], [[], []], `${width} px`);
     await page.close();

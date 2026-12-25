@@ -1,5 +1,5 @@
 // The shared parts of the new look in headless Chromium, on the page dev/parts.html of the dev
-// server: rows and groups.
+// server: rows, groups, a page with its answers, the menus and the field for words.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { DESKTOP, misfits, PHONE, serve } from "./ui-page.mjs";
@@ -7,7 +7,7 @@ import { DESKTOP, misfits, PHONE, serve } from "./ui-page.mjs";
 const { start: open } = await serve("ui-parts");
 async function start(options, hash = "#/brief") {
   const page = await open(options, hash, "dev/parts.html");
-  await page.locator(".list, main").first().waitFor();
+  await page.locator(hash === "#/brief" ? ".list" : "main article").waitFor();
   return page;
 }
 const button = (page, name) => page.getByRole("button", { name, exact: true });
@@ -19,6 +19,7 @@ test("a row opens its page and shows that it is open, and its own button opens n
   assert.equal(await row.getAttribute("aria-current"), null);
   await row.click();
   assert.equal(await row.getAttribute("aria-current"), "true");
+  await page.getByRole("heading", { level: 1, name: "Review contract section 4" }).waitFor();
   await button(page, "481 920").click();
   assert.equal(await page.evaluate(() => location.hash), "#/brief/c-2");
   // The face says nothing that the words do not say: a screen reader does not read its letters.
@@ -43,10 +44,6 @@ test("a quiet group opens and closes, and a title with an arrow opens the full l
   assert.equal(await page.evaluate(() => location.hash), "#/find/topics");
   await page.close();
 });
-
-
-
-
 
 test("a list whose rows come late still goes back to where you left it, until you scroll", async () => {
   const page = await start({ ...DESKTOP, viewport: { width: 1280, height: 400 } });
@@ -111,12 +108,107 @@ test("a list that you come back to stands where you left it, and one that you op
   }
 });
 
+test("Send with no words says what is missing, and the words stay when the page closes", async () => {
+  const page = await start(DESKTOP, "#/brief/c-2");
+  const field = page.getByRole("textbox", { name: "Reply to Dana" });
+  assert.equal(await button(page, "Send").count(), 0, "A field that nobody uses is one line.");
+  await field.click();
+  // Send says that it waits (aria-disabled), and a press still answers.
+  await button(page, "Send").click({ force: true });
+  await page.getByRole("alert").filter({ hasText: "Write your reply first." }).waitFor();
+  assert.equal(await field.getAttribute("aria-invalid"), "true");
+  assert.equal(await page.evaluate(() => document.activeElement.tagName), "TEXTAREA");
+  await field.fill("Hi Dana, the 60 days are fine for us.");
+  assert.equal(await page.getByRole("alert").count(), 0);
+  await page.getByText("comes from Iris, not from the mail").waitFor();
+  await page.getByRole("button", { name: /Send the signed form/ }).click();
+  await page.getByRole("heading", { level: 1, name: "Send the signed form for the office" }).waitFor();
+  await page.getByRole("button", { name: /Review contract/ }).click();
+  assert.equal(await field.inputValue(), "Hi Dana, the 60 days are fine for us.");
+  await button(page, "Send").click();
+  await page.getByRole("status").getByText("Your reply leaves in one minute").waitFor();
+  await button(page, "Undo").click();
+  assert.equal(await page.getByRole("status").count(), 0);
+  await page.close();
+});
+
+test("the keyboard walks through a menu, and Escape gives it back to the button", async () => {
+  const page = await start(DESKTOP, "#/brief/c-2");
+  await button(page, "Later").focus();
+  await page.keyboard.press("Enter");
+  const menu = page.getByRole("group", { name: /Bring it back/ });
+  await menu.waitFor();
+  await page.waitForFunction(() => document.activeElement?.textContent?.startsWith("Tomorrow"));
+  await page.keyboard.press("Escape");
+  await menu.waitFor({ state: "detached" });
+  assert.equal(await focus(page), "Later");
+  // A press outside closes it too. A second press on its button does not open it again.
+  await button(page, "Later").click();
+  await menu.waitFor();
+  await button(page, "Later").click();
+  await menu.waitFor({ state: "detached" });
+  await button(page, "Later").click();
+  await page.locator("main h1").click();
+  await menu.waitFor({ state: "detached" });
+  // Any day: the first open day is tomorrow, and a press sets it.
+  await button(page, "Later").click();
+  await button(page, "Pick a date").click();
+  const days = page.locator("[data-day]:not([disabled])");
+  const first = await days.first().getAttribute("aria-label");
+  // The button is gone, so the keyboard stands on the first open day.
+  await page.waitForFunction(() => document.activeElement?.matches("[data-day]"));
+  assert.equal(await page.evaluate(() => document.activeElement.getAttribute("aria-label")), first);
+  const tomorrow = await page.evaluate(() => new Date(Date.now() + 864e5).toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric" }));
+  assert.equal(first, tomorrow);
+  await button(page, "The next weeks").click();
+  assert.equal(await page.locator(".days button[disabled]").count(), 0);
+  await days.first().click();
+  await page.getByRole("status").getByText(/^Back on \d{4}-/).waitFor();
+  await page.close();
+});
+
+test("a question of Iris takes the place of the steps, and the keyboard starts at the answer that changes nothing", async () => {
+  const page = await start(DESKTOP, "#/brief/c-3");
+  await button(page, "No").focus();
+  await page.keyboard.press("Enter");
+  const ask = page.getByRole("group", { name: "End this job?" });
+  await ask.waitFor();
+  assert.equal(await focus(page), "Keep it");
+  assert.equal(await button(page, "Approve").count(), 0);
+  await page.keyboard.press("Enter");
+  await ask.waitFor({ state: "detached" });
+  await button(page, "Approve").waitFor();
+  assert.equal(await page.evaluate(() => document.activeElement.tagName), "ARTICLE", "The keyboard stays in the page.");
+  await page.close();
+});
+
+test("a page opens at its top, and the way back finds the place where you were", async () => {
+  for (const options of [DESKTOP, PHONE]) {
+    const page = await start(options, "#/brief/c-1");
+    const top = () => page.locator("main .scroll").evaluate((e) => e.scrollTop);
+    await page.locator("main .scroll").evaluate((e) => (e.scrollTop = 600));
+    await page.waitForTimeout(50);
+    await page.evaluate(async () => (await import("/src/ui/nav.svelte.ts")).open("c-3"));
+    await page.getByRole("heading", { level: 1, name: "The thing c-3" }).waitFor();
+    assert.equal(await top(), 0);
+    await button(page, "Send the signed form for the office").first().click();
+    await page.getByText("Line 40 of a long mail").waitFor();
+    assert.equal(await top(), 600);
+    // The answers are always in view, below the words.
+    await button(page, "Approve").waitFor();
+    const box = await button(page, "Approve").boundingBox();
+    assert.ok(box.y + box.height <= options.viewport.height, "The next step is in the window.");
+    await page.close();
+  }
+});
+
 test("on each width nothing scrolls sideways, and each control is at least 44 px", async () => {
-  const cases = [320, 360, 390, 760, 900, 1100, 1440].flatMap((width) => [[width, "#/brief"], [width, "#/find/todo"]]);
+  const cases = [320, 360, 390, 760, 900, 1100, 1440].flatMap((width) => ["#/brief", "#/brief/c-2", "#/brief/c-3", "#/brief/m-9"].map((hash) => [width, hash]));
   await Promise.all([0, 1, 2, 3].map(async (n) => {
     for (const [width, hash] of cases.filter((_, i) => i % 4 === n)) {
       const small = width <= 880;
       const page = await start({ ...(small ? PHONE : DESKTOP), viewport: { width, height: 800 } }, hash);
+      if (await button(page, "Later").count()) await button(page, "Later").click();
       assert.deepEqual(await misfits(page), [], `${width} px, ${hash}`);
       await page.close();
     }

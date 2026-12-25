@@ -219,6 +219,32 @@ code {
   }
 }
 
+/* A box in a page: what you must know before you go on. `look`: check this first. `bad`: do not trust this. */
+.box {
+  display: grid;
+  gap: 8px;
+  margin: 16px 0 0;
+  padding: 16px;
+  border-radius: var(--radius-lg);
+  background: var(--tint-text);
+}
+.box.look {
+  background: var(--tint-warning);
+}
+.box.bad {
+  background: var(--tint-error);
+}
+.box.bad > b {
+  color: var(--color-error);
+}
+/* Two answers beside each other. The next step is at the right end. */
+.two {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-content: flex-end;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
