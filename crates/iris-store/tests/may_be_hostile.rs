@@ -27,7 +27,11 @@ const ALLOWED: [(&str, usize, &str); 10] = [
         13,
         "the writer of the marks, the queue of the link check (also the move of old mail with a deceptive link from link_recheck, issue 1121), the fixed check that compares the stored marks, and the release that reads the marks of the person",
     ),
-    ("iris-api/src/read.rs", 1, "shows the marks"),
+    (
+        "iris-api/src/read.rs",
+        3,
+        "shows the marks, and shows why a message is held (`holds`), which reads may_be_hostile and hostile_mail for the decision",
+    ),
     (
         "iris-observe/src/lib.rs",
         3,
