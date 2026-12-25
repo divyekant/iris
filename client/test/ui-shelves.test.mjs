@@ -457,6 +457,24 @@ test("Show more while Iris reads the list again: the next rows come after the ro
   await page.close();
 });
 
+test("a row that goes to another shelf, below the rows of that shelf, stays where the person sees it", async () => {
+  const talk = (n, turn, at) => base(n, "conversation", "active", { your_turn: turn, participants: [{ kind: "self" }, dana], latest: { at, from: dana, snippet: "Hello" } });
+  const at = (day, n) => `2026-11-${day}T08:${String(n % 60).padStart(2, "0")}:00Z`;
+  const quiet = Array.from({ length: 5 }, (_, i) => talk(i + 1, false, at("01", i)));
+  const mine = Array.from({ length: 14 }, (_, i) => talk(i + 20, true, at("02", i)));
+  const take = async (all, rows) => {
+    const { close } = engine(all);
+    return read("conversations", rows, NOW).finally(close);
+  };
+  const old = await take([...quiet, ...mine], {});
+  // It is the turn of the person in one of the quiet ones, and 50 newer ones came.
+  const now = [{ ...quiet[0], your_turn: true }, ...quiet.slice(1), ...mine, ...Array.from({ length: 50 }, (_, i) => talk(i + 100, true, at("10", i)))];
+  const next = grown(old, await take(now, { "Your turn": 48 }), "Your turn", NOW);
+  const all = groups(next, NOW).flatMap((g) => g.things.map((t) => t.id));
+  assert.equal(all.filter((id) => id === quiet[0].id).length, 1);
+  assert.equal(new Set(all).size, all.length);
+});
+
 test("a list is read again when the person comes back to the window, and not before", async () => {
   const page = await start(DESKTOP, "#/find/todo");
   const side = list(page, "To do");
