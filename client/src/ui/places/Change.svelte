@@ -10,8 +10,9 @@
   type Step = { key: string; yes: string[]; no: string[]; words: string; unsure?: boolean; part?: boolean; end?: boolean };
   const steps: Record<string, Step> = $state({});
   const off: Record<string, boolean> = $state({});
-  // One key for one text on one version: the engine keeps a text that goes out twice only once.
-  const sent = new Map<string, string>();
+  // The last words that went out with no answer that they arrived. The same words again keep their key, and the engine
+  // writes one comment for one key. Other words, and the same words after an answer, are new words with a new key.
+  const tries: Record<string, { revision: number; text: string; key: string }> = {};
   let count = 0;
 </script>
 
@@ -101,10 +102,13 @@
   });
 
   // What the person wants from the author, while it goes out and after it.
-  const says = $derived(busy && now.words ? now.words : c ? wanted(c) : "");
+  const pending = $derived(busy && !!now.words);
+  const says = $derived(pending ? now.words : c ? wanted(c) : "");
+  /** Iris does not know that the last words arrived, so the person goes on with this version and with the words. */
+  const doubt = $derived(goes?.state === "failed" && !!now.words);
   /** The person decides this version, also after they asked for another one. */
   let anyway = $state(false);
-  const asking = $derived(!!says && !anyway && (busy || c?.state === "open"));
+  const asking = $derived(!!says && !anyway && !doubt && (busy || c?.state === "open"));
 
   /** The request after the answer that goes out now. */
   function after(r: Read, step: Step): Read {
@@ -135,6 +139,7 @@
     steps[id].unsure = unsure(e);
     if (steps[id].part) return "Iris took a part of your answer. The changes with a tick still wait for you.";
     if (code === 409) return "The request changed, so Iris did not do it. Here is the request as it is now.";
+    if (steps[id].unsure && steps[id].words) return `Iris does not know if your words arrived. If you send them again, ${by} gets them only one time.`;
     if (steps[id].unsure) return "Iris got no answer from its engine. Here is the request as it is now.";
     return own(e) || "This did not work.";
   }
@@ -171,23 +176,23 @@
   async function wish() {
     const text = mine.text.trim();
     const revision = c?.revision ?? 0;
-    const name = `${id}:${revision}:${text}`;
-    if (!sent.has(name)) sent.set(name, crypto.randomUUID());
-    // No read says which words came with this key. So after no answer, the same call goes out one more time: its answer says it.
-    const send = () => post(`${path}/comments`, { revision, text, key: sent.get(name) });
-    const twice = () => send().catch((e) => (unsure(e) ? send() : Promise.reject(e)));
+    const send = () => post(`${path}/comments`, tries[id]);
     mine.text = "";
     const was = anyway;
     anyway = false;
-    const gone = await run({ words: text }, () => doc.write(async () => void (await twice())), HOLD);
-    // The same words later are new words, so they get their own key.
-    if (gone) sent.delete(name);
+    const work = async () => {
+      if (tries[id]?.text !== text || tries[id].revision !== revision) tries[id] = { revision, text, key: crypto.randomUUID() };
+      // No read says which words came with this key. So after no answer, the same call goes out one more time: its answer says it.
+      await send().catch((e) => (unsure(e) ? send() : Promise.reject(e)));
+      delete tries[id];
+    };
+    if (await run({ words: text }, () => doc.write(work), HOLD)) return;
     // Undo, or it did not work: the page is as before, with the words in the field.
-    if (!gone) anyway = was;
-    if (!gone && !mine.text) mine.text = text;
+    anyway = was;
+    if (!mine.text) mine.text = text;
   }
   // With no answer, the read after it says if the engine did it.
-  const failed = $derived(goes?.state === "failed" && !(now.unsure && !lost && (result || (asking && says === now.words))));
+  const failed = $derived(goes?.state === "failed" && (doubt || !now.unsure || lost || !result));
   // A page that starts new does not say what went wrong before.
   onDestroy(() => {
     if (steps[id] && held(steps[id].key)?.state === "failed") delete steps[id];
@@ -275,7 +280,7 @@
   /** A change that waits no more: what became of it. */
   const decided = (a: Action) => ({ quiet: true, sign: ["denied", "cancelled", "expired"].includes(a.decision?.state ?? "") ? "no" as const : "yes" as const, note: result && same(result.no, a) ? "" : fate(a) });
   const lead = $derived(c && replied(c) && !result ? replied(c) : "");
-  const older = $derived(c ? earlier(c, lead, asking ? says : "") : []);
+  const older = $derived(c ? earlier(c, !!lead, asking && !pending) : []);
   const accounts = $derived([...new Set(all.flatMap((a) => a.targets.accounts ?? []))].map((a) => access.accounts[a]).filter(Boolean));
   const facts = $derived([
     ...(c?.submitted ? [{ name: "Asked at", value: agoAt(c.submitted) }] : []),

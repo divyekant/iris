@@ -108,11 +108,10 @@ test("what a rule decided stands apart, and your words belong to their version",
   // The page shows each of your words one time: the newest ones above, and all others in their own list.
   const said = (revision, text) => ({ revision, text, at: "2026-11-16T09:00:00Z" });
   const many = { ...c, comments: [said(1, "One"), said(1, "Two"), said(2, "Three"), said(2, "Four")] };
-  const rest = (lead, says) => earlier(many, lead, says).map((k) => k.text);
+  const rest = (lead, here) => earlier(many, lead, here).map((k) => k.text);
   assert.deepEqual([replied(many), wanted(many)], ["Two", "Four"]);
-  assert.deepEqual([rest("Two", "Four"), rest("Two", ""), rest("", "Four"), rest("", "")], [["One", "Three"], ["One", "Three", "Four"], ["One", "Two", "Three"], ["One", "Two", "Three", "Four"]]);
-  // While your new words go out, the page shows them, and the engine does not have them yet.
-  assert.deepEqual([rest("Two", "Five"), earlier(request([act(1, "archive", 1)]), "", "")], [["One", "Three", "Four"], []]);
+  assert.deepEqual([rest(true, true), rest(true, false), rest(false, true), rest(false, false)], [["One", "Three"], ["One", "Three", "Four"], ["One", "Two", "Three"], ["One", "Two", "Three", "Four"]]);
+  assert.deepEqual(earlier(request([act(1, "archive", 1)]), true, true), []);
   // A request that your rules decided in full still shows its changes.
   assert.deepEqual([asked(request([rule])).length, ruled(request([rule])).length], [1, 0]);
   assert.equal(answer({ c: request([rule]), entries: {} }, "").title, "Your rules answered this");

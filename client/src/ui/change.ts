@@ -244,9 +244,9 @@ const lastHere = (c: Changeset) => (c.comments ?? []).filter((k) => k.revision =
 export const replied = (c: Changeset): string => lastBefore(c)?.text ?? "";
 /** Your words on this version: the author writes a new one. */
 export const wanted = (c: Changeset): string => lastHere(c)?.text ?? "";
-/** All your other words to the author, the oldest first. `lead` and `says`: the words of `replied` and `wanted` that the page shows already. */
-export const earlier = (c: Changeset, lead: string, says: string): NonNullable<Changeset["comments"]> =>
-  (c.comments ?? []).filter((k) => !(lead && k === lastBefore(c)) && !(k === lastHere(c) && k.text === says));
+/** All your other words to the author, the oldest first. `lead` and `here`: the page shows the words of `replied` or `wanted` already. */
+export const earlier = (c: Changeset, lead: boolean, here: boolean): NonNullable<Changeset["comments"]> =>
+  (c.comments ?? []).filter((k) => !(lead && k === lastBefore(c)) && !(here && k === lastHere(c)));
 
 /** A mail or a thing that a change touches, as one line that opens it. */
 export type Lined = { id: string; title: string; sub: string; address?: string; date?: string | null; face: FaceLook; gone?: true };

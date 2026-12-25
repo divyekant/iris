@@ -295,55 +295,141 @@ test("phone: words to the author keep No and Approve, go out once, and the new v
   await end(page);
 });
 
-test("words that did not arrive stay in the field, also when another window asked for the same", async () => {
-  const keys = [];
-  // Two sends do not arrive: a fault of the engine, then no answer. In that time, the words of another window arrive.
-  let lose = 0;
-  let theirs = "";
-  const fail = ({ path, body, at }) => {
-    if (!path.endsWith("/comments")) return 0;
-    keys.push(body.key);
-    if (lose === 0) return 0;
-    if (--lose) return 500;
-    (at.doc.comments ??= []).push({ revision: body.revision, text: theirs, key: "the-other-window", at: at.doc.submitted });
-    return "down";
-  };
-  const { page, at } = await start(PHONE, { ...AGENT, fail });
-  const words = () => page.getByRole("textbox").inputValue();
-  const again = async () => {
-    await button(page, "More").click();
-    await page.getByText("Decide now").click();
-    // The words that did not arrive stand on the page, with a way to edit them.
-    await button(page, /^(Edit|Ask to change)/).click();
-  };
-  const ask = async (text) => {
-    if (text) await page.getByRole("textbox").fill(text);
-    await button(page, "Ask").click();
-    await page.clock.runFor(6000);
-  };
+/** A page for words to the author. `plan`: what goes wrong with each next call. `theirs`: words of another window that arrive with the last of them. */
+async function wishes() {
+  const at = { plan: [], theirs: "", keys: [] };
+  const { page, at: engine } = await start(PHONE, {
+    ...AGENT,
+    fail: ({ path, body, at: { doc } }) => {
+      if (!path.endsWith("/comments")) return 0;
+      at.keys.push(body.key);
+      const wrong = at.plan.shift() ?? 0;
+      if (at.theirs && !at.plan.length) {
+        (doc.comments ??= []).push({ revision: body.revision, text: at.theirs, key: "the-other-window", at: doc.submitted });
+        at.theirs = "";
+      }
+      return wrong;
+    },
+  });
+  const field = page.getByRole("textbox");
+  const [more, edit] = [button(page, "More"), button(page, /^(Edit|Ask to change)/)];
+  return Object.assign(at, {
+    page,
+    engine,
+    said: () => (engine.doc.comments ?? []).map((k) => k.text),
+    older: () => page.locator("main .words li p:first-child").allInnerTexts(),
+    /** Open the field. Words that did not arrive stand on the page, with a way to edit them. */
+    open: async () => {
+      if (await more.isVisible()) (await more.click(), await page.getByText("Decide now").click());
+      await edit.click();
+      return field.inputValue();
+    },
+    ask: async (text) => {
+      if (text) await field.fill(text);
+      await button(page, "Ask").click();
+    },
+    /** The 5 seconds end, and the calls go out and come to their end. */
+    go: async () => {
+      await page.clock.runFor(6000);
+      await more.or(edit).first().waitFor();
+    },
+  });
+}
+const DOUBT = /Iris does not know if your words arrived/;
+
+test("words with no answer stay in the field, and only the answer to them says that they arrived", async () => {
+  const at = await wishes();
   const [mine, other] = ["Keep the receipts.", "Only the news."];
-  // The first words do not arrive, and the page shows the words of the other window. It says that yours did not work.
-  await button(page, "Ask to change").click();
-  [lose, theirs] = [2, other];
-  await ask(mine);
-  await says(page, "That did not work");
-  await says(page, `“${other}”`);
-  await again();
-  assert.equal(await words(), mine);
-  await ask();
-  await until(() => at.doc.comments.length === 2);
-  assert.ok(keys.length === 3 && new Set(keys).size === 1, "the first try, its second send and the new try have one key");
-  // The same words a second time are new words, and words that are the same do not confirm them.
-  await again();
-  [lose, theirs] = [2, mine];
-  await ask(mine);
-  await says(page, "That did not work");
-  await button(page, /^Edit/).click();
-  assert.equal(await words(), mine);
-  await ask();
-  await until(() => at.doc.comments.length === 4);
-  assert.ok(keys.length === 6 && new Set(keys.slice(3)).size === 1 && keys[3] !== keys[0]);
-  await end(page);
+  // A fault, then no answer, and the words did not arrive. The words of another window did: the page shows them too.
+  await at.open();
+  Object.assign(at, { plan: [500, "down"], theirs: other });
+  await at.ask(mine);
+  await at.go();
+  await says(at.page, "That did not work");
+  await says(at.page, DOUBT);
+  assert.deepEqual(await at.older(), [other]);
+  assert.equal(await at.open(), mine);
+  await at.ask();
+  await at.go();
+  await says(at.page, "You asked for a change");
+  assert.deepEqual(at.said(), [other, mine]);
+  assert.ok(at.keys.length === 3 && new Set(at.keys).size === 1, "the first call, its second one and the new try have one key");
+  // The same words a second time are new words. While they wait, the ones from before stay on the page.
+  await at.open();
+  Object.assign(at, { plan: ["down", "down"], theirs: mine });
+  await at.ask(mine);
+  await says(at.page, "You asked for a change");
+  assert.deepEqual(await at.older(), [other, mine]);
+  await at.go();
+  // The same words of another window do not say that these ones arrived.
+  await says(at.page, DOUBT);
+  assert.equal(await at.open(), mine);
+  await at.ask();
+  await at.go();
+  await says(at.page, "You asked for a change");
+  assert.deepEqual(at.said(), [other, mine, mine, mine]);
+  assert.ok(at.keys.length === 6 && new Set(at.keys.slice(3)).size === 1 && at.keys[3] !== at.keys[0]);
+  // Undo goes back to "Decide now".
+  await at.open();
+  await at.ask(other);
+  await button(at.page, "Undo").click();
+  await button(at.page, /^Edit/).waitFor();
+  assert.equal(await at.page.getByText("You asked for a change").count(), 0);
+  await end(at.page);
+});
+
+test("words that arrived with no answer go out again with their key, until the person sends other words", async () => {
+  const at = await wishes();
+  const [mine, other] = ["Keep the receipts.", "Only the news."];
+  await at.open();
+  at.plan = ["lost", "lost"];
+  await at.ask(mine);
+  await at.go();
+  // The page shows the words, because the engine has them. It does not say that these are the ones of this call.
+  await says(at.page, DOUBT);
+  assert.equal(await at.page.getByText("You asked for a change").count(), 0);
+  assert.deepEqual([at.said(), await at.older()], [[mine], [mine]]);
+  assert.equal(await at.open(), mine);
+  // Other words that the person takes back are no new words yet.
+  await at.ask(other);
+  await button(at.page, "Undo").click();
+  await at.open();
+  at.plan = ["lost", "lost"];
+  await at.ask(mine);
+  await at.go();
+  await says(at.page, DOUBT);
+  assert.deepEqual([at.said(), new Set(at.keys).size], [[mine], 1]);
+  // Other words go out. After them, the first words are new words.
+  await at.open();
+  await at.ask(other);
+  await at.go();
+  await says(at.page, "You asked for a change");
+  await at.open();
+  await at.ask(mine);
+  await at.go();
+  await says(at.page, "You asked for a change");
+  assert.deepEqual([at.said(), new Set(at.keys).size], [[mine, other, mine], 3]);
+  // Words with no answer are new words on the next version too.
+  await at.open();
+  at.plan = ["down", "down"];
+  await at.ask(other);
+  await at.go();
+  at.engine.revise([action(1, "archive", 1000, 412)], "Only the newsletters.");
+  await comes(at.page, `This is the new version. You asked: “${mine}”`);
+  assert.equal(await at.open(), other);
+  await at.ask();
+  await at.go();
+  await says(at.page, "You asked for a change");
+  assert.deepEqual([at.said(), new Set(at.keys).size], [[mine, other, mine, other], 5]);
+  // Another window ends the request. The page still says that these words have no answer.
+  await at.open();
+  at.plan = ["down", "down"];
+  await at.ask(mine);
+  await at.go();
+  at.engine.doc.actions.at(-1).decision = { state: "denied", by: "person" };
+  await comes(at.page, "You said no");
+  await says(at.page, DOUBT);
+  await end(at.page);
 });
 
 test("the mails of a change come 40 at a time, and a mail that is gone opens nothing", async () => {
