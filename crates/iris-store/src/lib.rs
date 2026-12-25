@@ -177,7 +177,9 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
 
-use rusqlite::{params, Connection, OpenFlags, OptionalExtension, Transaction};
+use rusqlite::{
+    params, Connection, OpenFlags, OptionalExtension, Transaction, TransactionBehavior,
+};
 
 pub use backup::{
     Backup, BackupLock, Cleaned, PolicyExpect, PolicyWrite, ATTACH_BATCH, GONE_KEEP_MS,
@@ -533,9 +535,15 @@ impl Store {
     /// Run `f` in one write transaction. If `f` returns an error, nothing of
     /// `f` is written. Put a batch of writes in one call: each commit waits
     /// for the disk (`synchronous = FULL`).
+    ///
+    /// The transaction takes the write lock of the database at its start
+    /// (`IMMEDIATE`), and waits for it (`busy_timeout`). So no other program,
+    /// such as `iris watch add` beside the engine, writes between what `f`
+    /// reads and what `f` writes. A `DEFERRED` one fails with "database is
+    /// locked" there, and does not wait.
     pub fn write<T>(&self, f: impl FnOnce(&Transaction) -> Result<T>) -> Result<T> {
         let mut conn = lock(&self.writer);
-        let tx = conn.transaction()?;
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let out = f(&tx)?;
         tx.commit()?;
         Ok(out)
@@ -546,7 +554,7 @@ impl Store {
     /// estimate.
     pub fn dry_write<T>(&self, f: impl FnOnce(&Transaction) -> Result<T>) -> Result<T> {
         let mut conn = lock(&self.writer);
-        let tx = conn.transaction()?;
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         f(&tx)
         // The drop of `tx` rolls it back.
     }
@@ -991,7 +999,7 @@ impl Store {
         // holds both locks in the same order, so the rename does not
         // overlap a cleanup run: the file is new, or made again.
         let mut conn = lock(&self.writer);
-        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let sha = w.finish()?;
         tx.commit()?;
         Ok(sha)
@@ -1175,7 +1183,7 @@ fn migrate(conn: &mut Connection, db: &Path) -> Result<()> {
     for (i, sql) in MIGRATIONS.iter().enumerate().skip(have as usize) {
         // IMMEDIATE takes the write lock first. Then the version check and
         // the migration are one step, also when two starts run at the same time.
-        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         if schema_version(&tx)? != i as i64 {
             continue;
         }

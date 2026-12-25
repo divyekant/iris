@@ -206,17 +206,28 @@ fn a_watch_needs_a_valid_text_and_a_free_place() {
 fn the_same_words_have_one_watch_that_waits() {
     let dir = TempDir::new("same");
     let (store, _) = setup(&dir);
-    let ids: Vec<i64> = std::thread::scope(|s| {
-        let runs: Vec<_> = ["Émile Visa from:Ana", " from:ana visa,  emile visa "]
-            .iter()
-            .cycle()
-            .take(8)
-            .map(|text| s.spawn(|| store.add_watch(text, NOW).unwrap()))
-            .collect();
-        runs.into_iter().map(|r| r.join().unwrap()).collect()
-    });
-    assert!(ids.iter().all(|id| *id == ids[0]), "{ids:?}");
-    assert_eq!(store.watches().unwrap().len(), 1);
+    // Two stores on one folder are as two programs: the engine and `iris watch add`.
+    let other = Store::open(&dir.0).unwrap();
+    for _ in 0..20 {
+        let start = std::sync::Barrier::new(8);
+        let ids: Vec<i64> = std::thread::scope(|s| {
+            let texts = ["Émile Visa from:Ana", " from:ana visa,  emile visa "];
+            let runs: Vec<_> = (0..8)
+                .map(|i| {
+                    let (store, start) = (if i < 4 { &store } else { &other }, &start);
+                    s.spawn(move || {
+                        start.wait();
+                        store.add_watch(texts[i % 2], NOW).unwrap()
+                    })
+                })
+                .collect();
+            runs.into_iter().map(|r| r.join().unwrap()).collect()
+        });
+        assert!(ids.iter().all(|id| *id == ids[0]), "{ids:?}");
+        assert_eq!(store.watches().unwrap().len(), 1);
+        store.remove_watch(ids[0], None).unwrap();
+    }
+    let first = store.add_watch("Émile Visa from:Ana", NOW).unwrap();
     // These are other searches: `FROM:ana` is a word, and no filter.
     for other in [
         "émile visa",
@@ -226,7 +237,7 @@ fn the_same_words_have_one_watch_that_waits() {
         "émile visa to:ana",
         "émile visa label:ana",
     ] {
-        assert_ne!(store.add_watch(other, NOW).unwrap(), ids[0], "{other}");
+        assert_ne!(store.add_watch(other, NOW).unwrap(), first, "{other}");
     }
     // A label can be an ID of the provider, so its capital letters count.
     let label = store.add_watch("label:Label_5", NOW).unwrap();

@@ -463,10 +463,12 @@ is always present and each system has the same SQLite version.
 | `cache_size` | `-2048` (2 MiB) for each connection | Keeps the memory budget. |
 | `mmap_size` | `0` | Memory-mapped pages count in resident memory on some systems. |
 | `temp_store` | `FILE` | Large sorts use disk, not memory. |
-| `busy_timeout` | `5000` | A reader waits for a checkpoint. |
+| `busy_timeout` | `5000` | A reader waits for a checkpoint. A writer waits for the writer of another process. |
 
 The engine has one write connection and at most 2 read connections. All writes
-go through the write connection.
+go through the write connection. A write transaction is `IMMEDIATE`: it takes the
+write lock before its first read. So the engine and a command of `iris` can write at
+the same time, and what a transaction reads is still true when it writes.
 
 ### 5.3 Content folder
 
