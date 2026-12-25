@@ -2,7 +2,6 @@
 //! engine computes each measure from the store on this machine. Nothing
 //! leaves the machine.
 
-use std::ops::Range;
 use std::sync::{Arc, Mutex};
 
 use axum::extract::{Request, State};
@@ -318,20 +317,17 @@ fn near(c: &rusqlite::Connection, day: &str, now_ms: i64) -> rusqlite::Result<bo
 /// the time zone of the owner ([`iris_store::today`]), as in
 /// [`Measures::today`]. The browser can have another date, and it does not
 /// know the zone of the owner before its first status. `None` when `sent` is
-/// no day near `now_ms`. With the day comes its time in milliseconds.
+/// no day near `now_ms`.
 fn day_of_use(
     c: &rusqlite::Connection,
     sent: &str,
     now_ms: i64,
-) -> rusqlite::Result<Option<(String, Range<i64>)>> {
-    Ok(if near(c, sent, now_ms)? {
-        Some((
-            iris_store::today(c, now_ms)?,
-            iris_store::day_of(c, now_ms)?,
-        ))
+) -> rusqlite::Result<Option<String>> {
+    if near(c, sent, now_ms)? {
+        iris_store::today(c, now_ms).map(Some)
     } else {
-        None
-    })
+        Ok(None)
+    }
 }
 
 /// Count one use of the web client on `day` (the date of the owner,
@@ -343,12 +339,11 @@ pub fn count_use(store: &Store, day: &str, open: Option<&str>, now_ms: i64) -> R
     let open = open
         .map(|id| crate::read::row_of(id, iris_store::Kind::Message))
         .transpose()?;
-    if !store.read(|c| Ok(near(c, day, now_ms)?))? {
-        return Err(Error::Query(format!(
-            "the day must be a date (YYYY-MM-DD) of today: {day}"
-        )));
-    }
-    store.write(|tx| {
+    // One transaction of the writer, so the count waits for no reader.
+    let counted = store.write(|tx| {
+        if !near(tx, day, now_ms)? {
+            return Ok(false);
+        }
         tx.execute(
             "INSERT INTO use_day(day) VALUES (?1) ON CONFLICT DO NOTHING",
             [day],
@@ -359,8 +354,13 @@ pub fn count_use(store: &Store, day: &str, open: Option<&str>, now_ms: i64) -> R
                 params![day, message],
             )?;
         }
-        Ok(())
+        Ok(true)
     })?;
+    if !counted {
+        return Err(Error::Query(format!(
+            "the day must be a date (YYYY-MM-DD) of today: {day}"
+        )));
+    }
     Ok(())
 }
 
@@ -377,29 +377,7 @@ pub struct Counter {
 #[derive(Default)]
 struct Days {
     last: String,
-    /// The time of the day `last` in milliseconds, in the time zone that the
-    /// owner had at that count. Empty after a change of the time zone.
-    span: Range<i64>,
-    /// How many times the web client changed the time zone.
-    zones: u64,
     counting: std::collections::HashSet<String>,
-}
-
-impl Days {
-    /// Keep the time `span` of the counted day `day`. A request took the
-    /// time zone of it from the store after it saw `zones`. When the time
-    /// zone changed since then, `span` can be old.
-    fn keep(&mut self, day: &str, span: &Range<i64>, zones: u64) {
-        if self.zones == zones && self.last == day {
-            self.span = span.clone();
-        }
-    }
-
-    /// The store has another time zone now.
-    fn zone_changed(&mut self) {
-        self.zones += 1;
-        self.span = 0..0;
-    }
 }
 
 impl Counter {
@@ -453,49 +431,41 @@ impl Counter {
 /// includes its own use, and the day is the day on which the person acted,
 /// also when the request ends after midnight or changes the time zone.
 ///
-/// The count reads the time zone from the store, and long reads can hold
-/// each reader. A change does not wait for a reader when its day is counted
-/// already: then the time zone of the last count is enough, until
-/// `POST /api/zone` changes it.
+/// Long reads can hold each reader of the store. So a change never waits for
+/// a reader to count: when none is free, it takes the writer. A change needs
+/// one of the two itself.
 ///
-/// `POST /api/stop` counts nothing at all, because Stop must take effect
-/// also as the first request of a day. The page with Stop reads before, and
-/// that read counts.
+/// `POST /api/stop` counts nothing at all: nothing comes before Stop. The
+/// page with Stop reads before, and that read counts.
 pub async fn count(State(c): State<Counter>, req: Request, next: Next) -> Response {
     let read = req.method() == Method::GET;
     let path = req.uri().path();
     let now = crate::now_ms();
-    let changes_zone = !read && path == "/api/zone";
     let open = read
         .then(|| path.strip_prefix("/api/messages/"))
         .flatten()
         .filter(|id| !id.contains('/'))
         .map(str::to_owned);
-    let (counted, zones) = {
-        let d = c.days();
-        (d.span.contains(&now), d.zones)
-    };
     let sent = req.headers().get(DAY).and_then(|v| v.to_str().ok());
     let day = sent
         .filter(|_| read || path != "/api/stop")
         .and_then(|sent| {
-            let day = |conn: &_| Ok(day_of_use(conn, sent, now)?);
-            let found = if counted && !read {
-                c.store.try_read(day).map(Option::flatten)
-            } else {
+            let day = |c: &rusqlite::Connection| Ok(day_of_use(c, sent, now)?);
+            let found = if read {
                 c.store.read(day)
+            } else {
+                match c.store.try_read(day) {
+                    Ok(None) => c.store.write(|tx| day(tx)),
+                    found => found.map(Option::flatten),
+                }
             };
             found.ok().flatten()
         });
-    if let Some((day, span)) = &day {
+    if let Some(day) = &day {
         c.count_day(day, path == "/api/measures");
-        c.days().keep(day, span, zones);
     }
     let res = next.run(req).await;
-    if changes_zone {
-        c.days().zone_changed();
-    }
-    if let (Some((day, _)), Some(id)) = (day, open) {
+    if let (Some(day), Some(id)) = (day, open) {
         if res.status().is_success() {
             let _ = count_use(&c.store, &day, Some(&id), crate::now_ms());
         }
@@ -533,36 +503,6 @@ mod tests {
         }
         assert_eq!(brief_seconds(600_001), 601);
         assert_eq!(brief_seconds(-5), 0);
-    }
-
-    /// Invariant: a change of the time zone makes the counter forget the time
-    /// of the day, whatever a read does at the same moment. A read looks at
-    /// `zones`, then at the store, then keeps the day.
-    #[test]
-    fn no_read_brings_the_old_time_zone_back() {
-        let span = 0..86_400_000;
-        for change_at in 0..=3 {
-            let mut d = Days {
-                last: "1970-01-01".into(),
-                ..Default::default()
-            };
-            let (mut zones, mut old) = (0, false);
-            for step in 0..=3 {
-                if step == change_at {
-                    d.zone_changed();
-                }
-                match step {
-                    0 => zones = d.zones,
-                    // The read gets the old time zone before the change.
-                    1 => old = change_at > 1,
-                    2 => d.keep("1970-01-01", &span, zones),
-                    _ => {}
-                }
-            }
-            assert!(!(old && d.span.contains(&1)), "change at {change_at}");
-            // With no change between, the counter knows the day.
-            assert_eq!(d.span.contains(&1), change_at == 0);
-        }
     }
 
     #[test]

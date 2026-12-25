@@ -101,23 +101,14 @@ async fn a_store_wait_does_not_stop_other_requests() {
 /// Invariant: Stop never waits for the measures. Two long reads hold each
 /// reader connection, and a Stop of an active person takes effect before one
 /// of them ends. Its answer comes after them, because it says what still runs.
-/// Any other change of a day that is counted does not wait for them too.
+/// Any other change does not wait for them to count its use, and it counts.
 #[tokio::test(flavor = "current_thread")]
 async fn stop_takes_effect_while_each_reader_is_busy() {
     let dir = std::env::temp_dir().join(format!("iris-api-runtime-stop-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let s = Arc::new(Store::open(&dir).unwrap());
     let auth = Arc::new(Auth::new("127.0.0.1:4800".parse().unwrap()).unwrap());
-    // Stop is the first request of a day for this router. The other one has
-    // a day that is counted.
     let router = iris_api::router(s.clone(), auth.clone());
-    let counted = iris_api::router(s.clone(), auth.clone());
-    let res = counted
-        .clone()
-        .oneshot(request(&auth, Method::GET, "/api/status"))
-        .await
-        .unwrap();
-    assert_eq!(res.status(), StatusCode::OK);
     let (held, wait) = mpsc::channel();
     let holders = [0, 1].map(|_| {
         let (s, held) = (s.clone(), held.clone());
@@ -134,16 +125,20 @@ async fn stop_takes_effect_while_each_reader_is_busy() {
     });
     wait.recv().unwrap();
     wait.recv().unwrap();
-    // Any other change whose day is counted does not wait for a reader
-    // either. The route of a notice uses the writer only.
+    // Any other change does not wait for a reader to count its use either.
+    // The route of a notice uses the writer only.
     let done = request(&auth, Method::POST, "/api/notices/n-1/done");
     let start = Instant::now();
-    assert!(counted.oneshot(done).await.is_ok());
+    assert!(router.clone().oneshot(done).await.is_ok());
     let took = start.elapsed();
     assert!(
         took < Duration::from_secs(10),
         "a change waited for a reader: {took:?}"
     );
+    let uses: i64 = s
+        .write(|tx| Ok(tx.query_row("SELECT count(*) FROM use_day", [], |r| r.get(0))?))
+        .unwrap();
+    assert_eq!(uses, 1, "the change did not count");
     let mut stop = request(&auth, Method::POST, "/api/stop");
     *stop.body_mut() = Body::empty();
     let stop = tokio::spawn(router.oneshot(stop));
