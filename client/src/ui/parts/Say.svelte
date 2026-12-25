@@ -1,5 +1,6 @@
 <!-- The field for the words of the person. It is one line until the person writes. -->
 <script lang="ts">
+  import { change } from "../motion";
   import Btn from "./Btn.svelte";
   import type { Words } from "./types";
 
@@ -28,8 +29,8 @@
 <!-- A press on a button of the field must not close the field before the press ends. -->
 <div
   class="say" class:full class:missing role="group" aria-label={words.hint} data-k="say"
-  onfocusin={() => (inside = true)}
-  onfocusout={(e) => (inside = e.relatedTarget instanceof Node && e.currentTarget.contains(e.relatedTarget))}
+  onfocusin={() => inside || change(() => (inside = true))}
+  onfocusout={(e) => (e.relatedTarget instanceof Node && e.currentTarget.contains(e.relatedTarget)) || change(() => (inside = false))}
   onpointerdown={(e) => {
     // A field that takes words, such as one for people, keeps its own press.
     if (e.target instanceof Element && e.target.closest("textarea, input, select")) return;

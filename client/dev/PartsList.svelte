@@ -6,6 +6,8 @@
   import Row from "../src/ui/parts/Row.svelte";
   import Way from "../src/ui/parts/Way.svelte";
 
+  import { gone } from "./parts-state.svelte.ts";
+
   let open = $state(false);
   const row = (id: string) => ({ id, on: nav.page === id, act: () => pick(id) });
 </script>
@@ -20,8 +22,8 @@
 </Group>
 <Group title="Can wait">
   {#snippet end()}<Btn label="Show all" tiny act={() => {}} />{/snippet}
-  <Row {...row("v-1")} title="Dinner on Thursday?" sub="Sam Ortiz: Are you free for dinner? I found a place near the station that has a table for six." said face={{ text: "SO" }} chip={{ text: "Thursday" }} />
-  <Row {...row("c-3")} title="Maria Ruiz" sub="You accepted Maria" face={{ text: "MR", tone: "new" }} calm />
+  {#if !gone.includes("v-1")}<Row {...row("v-1")} title="Dinner on Thursday?" sub="Sam Ortiz: Are you free for dinner? I found a place near the station that has a table for six." said face={{ text: "SO" }} chip={{ text: "Thursday" }} />{/if}
+  {#if !gone.includes("c-3")}<Row {...row("c-3")} title="Maria Ruiz" sub="You accepted Maria" face={{ text: "MR", tone: "new" }} calm />{/if}
   <Row {...row("c-4")} title="Sign in to Gmail again" sub="Iris cannot read new mail" face={{ text: "!", tone: "fix" }} chip={{ text: "14", tone: "plain" }} />
 </Group>
 <Group title="Topics" way={() => show("topics", "find")}>

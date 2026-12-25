@@ -8,6 +8,7 @@
   import Page from "../src/ui/parts/Page.svelte";
   import Result from "../src/ui/parts/Result.svelte";
   import Way from "../src/ui/parts/Way.svelte";
+  import { goOn } from "./parts-state.svelte.ts";
   import type { Bar } from "../src/ui/parts/types";
 
   let { id }: { id: string } = $props();
@@ -22,7 +23,7 @@
     asks
       ? { ask: { title: "End this job?", text: "The job stops, and its copy of the mail is gone.", no: { label: "Keep it", act: () => (asks = false) }, yes: { label: "End the job", tone: "danger", act: () => ((asks = false), (said = "You ended the job")) } } }
       : said
-        ? { main: { label: "Next", tone: "go", act: () => {} } }
+        ? { main: { label: "Next", tone: "go", act: () => goOn(id, "c-4") } }
         : id === "c-2" || id === "c-4"
           ? {
               later: { act: (day) => (said = `Back on ${day}`), due: "2026-11-17" },

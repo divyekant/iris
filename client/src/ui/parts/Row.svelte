@@ -1,6 +1,7 @@
 <!-- One row of a list: what waits, from whom, and how soon. A press opens it. -->
 <script lang="ts">
   import type { Snippet } from "svelte";
+  import { change } from "../motion";
   import Chip from "./Chip.svelte";
   import Face from "./Face.svelte";
   import type { ChipLook, FaceLook } from "./types";
@@ -26,7 +27,9 @@
 </script>
 
 <div class="slide" data-k="r:{id}">
-  <button type="button" class="row" class:on class:calm aria-current={on ? "true" : undefined} onclick={act}>
+  <!-- The light behind the open row. It is under the words of all rows, so it can go from one row to the next. -->
+  {#if on}<i class="here"></i>{/if}
+  <button type="button" class="row" class:on class:calm aria-current={on ? "true" : undefined} onclick={() => change(act)}>
     <Face {...face} />
     <span class="words">
       <strong>{title}</strong>
@@ -61,11 +64,18 @@
     outline-offset: -2px;
   }
   /* The open row and its page are one surface, with round corners between them. */
-  .on {
+  .here {
+    position: absolute;
+    top: 0;
+    right: 0;
+    left: 0;
+    z-index: -1;
+    height: 100%;
+    border-radius: var(--radius-lg) 0 0 var(--radius-lg);
     background: var(--color-page);
   }
-  .on::before,
-  .on::after {
+  .here::before,
+  .here::after {
     content: "";
     position: absolute;
     right: 0;
@@ -73,11 +83,11 @@
     height: 12px;
     pointer-events: none;
   }
-  .on::before {
+  .here::before {
     top: -12px;
     background: radial-gradient(circle at 0 0, transparent 11.5px, var(--color-page) 12px);
   }
-  .on::after {
+  .here::after {
     bottom: -12px;
     background: radial-gradient(circle at 0 100%, transparent 11.5px, var(--color-page) 12px);
   }
@@ -131,6 +141,9 @@
       min-height: 56px;
       padding-left: 20px;
       border-radius: 0;
+    }
+    .here {
+      display: none;
     }
     .row:not(.on):hover {
       background: none;

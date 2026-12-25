@@ -253,6 +253,22 @@ code {
   gap: 0 16px;
 }
 
+/* A part that leaves, as a picture of itself (glide.ts). */
+.ghost {
+  position: absolute;
+  z-index: 3;
+  overflow: hidden;
+  pointer-events: none;
+}
+/* The old words on a button. */
+.ghost.was {
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: inherit;
+}
+
 /* A box in a page: what you must know before you go on. `look`: check this first. `bad`: do not trust this. */
 .box {
   display: grid;
