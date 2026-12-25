@@ -1,5 +1,6 @@
 // The brief that the person sees: the answers of the engine, the time, and what the person did since.
 import { tick, untrack } from "svelte";
+import { access } from "../access.svelte.ts";
 import { watch } from "../clock";
 import { copying, nextDay, nextExpiry } from "../format";
 import { arrange, groups, needs, NOTHING, type Board } from "./brief";
@@ -33,8 +34,8 @@ export function briefNow() {
   let now = $state.raw(new Date());
   // True while the first answers of a visit come: then nothing is new.
   let first = $state(true);
-  // When the brief itself does not load, or not in time, the others show.
-  const some = $derived(!!brief.data || !!brief.error || !first);
+  // When the brief itself does not load, or not in time, the others show. Each day in a row needs the zone of the owner.
+  const some = $derived(!first || ((!!brief.data || !!brief.error) && (access.zone !== undefined || status.ready)));
   const fresh = $derived.by(() => {
     if (!some) return [];
     const { policy, gate, watches, notices, questions, idle, changes, matters } = rest;

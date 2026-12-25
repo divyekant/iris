@@ -373,6 +373,8 @@ export type LedgerEntry = {
   at: string;
   /** The mailbox that the entry changed (`a-1`). Null for a state verb. An older engine leaves it out. */
   account?: string | null;
+  /** The address of that account, if the person removed it from Iris. */
+  account_removed?: string | null;
   error: string | null;
   /** The messages of the entry, and the messages that Gmail confirmed. */
   messages: number;

@@ -339,3 +339,30 @@ test("a title of a row and of the empty page does not end with one lone word", a
   assert.deepEqual(await lines(title), ["Review contract", "section 4"]);
   await page.close();
 });
+
+test("no page and no list says a time before the zone of the owner is there, and a status that does not come holds nothing back for long", async () => {
+  // It is 5:00 PM of November 16 in Los Angeles, and 1:00 AM of the next day for the owner in London.
+  const now = new Date("2026-11-17T01:00:00Z");
+  for (const hash of ["#/activity/history/l-31", "#/find/m-9107", "#/brief", "#/brief/m-9107"]) {
+    for (const end of ["zone", "error", "never"]) {
+      const page = await browser.newPage({ ...DESKTOP, timezoneId: "America/Los_Angeles" });
+      page.setDefaultTimeout(5000);
+      await page.clock.install({ time: now });
+      let go;
+      const held = new Promise((done) => (go = done));
+      await page.route("**/api/status", async (route) => (await held, end === "zone" ? route.continue() : end === "error" ? route.fulfill({ status: 500, json: { error: "The store is busy." } }) : undefined));
+      await page.goto(`${base}?look=new${hash}`);
+      await places(page).waitFor();
+      // Without the wait for the zone, the other answers are on the page now.
+      await new Promise((done) => setTimeout(done, 500));
+      const text = () => page.locator("main, .list").allInnerTexts().then((all) => all.join(" "));
+      assert.doesNotMatch(await text(), /\d (AM|PM)|Today|Yesterday|Tomorrow/, `${hash} says a time that can be wrong.`);
+      assert.equal(await page.locator("main button").count(), 0, `${hash} has a step before the zone is there.`);
+      go();
+      if (end === "never") await page.clock.runFor(5100);
+      await page.locator("main h1").first().waitFor();
+      if (end === "zone" && hash.endsWith("l-31")) await page.locator("main", { hasText: "Today, 9:42 AM" }).waitFor();
+      await page.close();
+    }
+  }
+});

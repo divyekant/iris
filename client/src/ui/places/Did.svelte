@@ -141,7 +141,7 @@
   );
 </script>
 
-{#snippet aside()}{#if e}<Facts facts={[...facts(e).map(({ name, value, opens }) => ({ name, value, act: opens ? () => open(opens) : undefined })), ...accountFact(e.account)]} />{/if}{/snippet}
+{#snippet aside()}{#if e}<Facts facts={[...facts(e).map(({ name, value, opens }) => ({ name, value, act: opens ? () => open(opens) : undefined })), ...accountFact(e.account, e.account_removed)]} />{/if}{/snippet}
 
 {#if e && row}
   {@const { title, text } = card(e, later?.data)}

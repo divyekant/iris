@@ -248,7 +248,7 @@ The undo of some messages of an entry (card R6-42,
 - `state` of a message is `changed` (the change stands), `returning` (an open undo has it), `back` (an undo brought it back), `unchanged` (Iris did not change it) or `unknown` (Iris cannot confirm the change). `can_undo` is true when an undo of this message can start now.
 - The entry becomes `undone` when each message that it changed, and that is not gone, is back.
 
-Each entry is `{"id", "verb", "args", "state", "at", "account", "error", "messages",
+Each entry is `{"id", "verb", "args", "state", "at", "account", "account_removed", "error", "messages",
 "changed", "items", "title", "changeset", "author", "decided_by", "rule",
 "policy", "reason", "why", "can_undo", "undo_open", "undone_by", "undo_of",
 "skipped", "tried", "retry", "mail", "returned"}`:
@@ -256,7 +256,7 @@ Each entry is `{"id", "verb", "args", "state", "at", "account", "error", "messag
 - `args` holds only the short arguments that the words of a verb need: `label`, `until`, `date` and `field`. Each other argument (for example the body of a draft) stays out.
 - Each text has at most 2,000 characters, so a page stays small.
 - `state` is `writing`, `applied`, `failed` or `undone`. `error` is the reason of a failure.
-- `account` is the mailbox that the entry changed (`a-1`). One entry changes one mailbox. It is null for a state verb.
+- `account` is the mailbox that the entry changed (`a-1`). One entry changes one mailbox. It is null for a state verb. `account_removed` is the address of that account if the person removed it from Iris, and null if not. `GET /api/status` does not have a removed account, and the ledger keeps what Iris changed in it.
 - `messages` counts the messages of the entry. `changed` counts the messages that Gmail confirmed. A `failed` entry can have changed some messages.
 - `returned` counts the messages of `changed` that an undo of the entry brought back.
 - `items` counts the items of a state verb (`close`, `decline`, `defer`, `correct`). `title` is the title of the first item.

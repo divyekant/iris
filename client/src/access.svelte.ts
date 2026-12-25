@@ -14,8 +14,11 @@ export const access = $state({
   zone: undefined as string | null | undefined,
 });
 
-/** The line "Account" beside a page of the new look: which mailbox has the thing. With one account, no page needs it. */
-export function accountFact(id?: string | null): { name: string; value: string }[] {
-  const value = id && access.accounts[id];
+/**
+ * The line "Account" beside a page of the new look: which mailbox has the thing. With one account, no page needs it.
+ * `removed` is the address of an account that the person removed. The history keeps what Iris changed in it.
+ */
+export function accountFact(id?: string | null, removed?: string | null): { name: string; value: string }[] {
+  const value = removed ? `${removed} (removed)` : id && access.accounts[id];
   return value ? [{ name: "Account", value }] : [];
 }

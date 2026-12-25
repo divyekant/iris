@@ -91,16 +91,12 @@ test("a change says who decided it, shows its mails, and goes back as a whole", 
   }
 });
 
-test("a page that opens first says the time of the owner, not of the browser", async () => {
-  const page = await start({ ...DESKTOP, timezoneId: "America/Los_Angeles" }, { "l-31": change(), mails: mails(14) });
-  await page.locator("dl", { hasText: "Today, 7:00 AM" }).waitFor();
-  await end(page);
-});
-
 test("with two accounts, a change says which mailbox it changed", async () => {
   // A state verb changes no mailbox, and an older engine does not say it. A person with one account does not need it.
-  for (const [account, one, says] of [["a-2", false, ["Account northwind"]], [null, false, []], [undefined, false, []], ["a-1", true, []]]) {
-    const page = await start(DESKTOP, { "l-31": change({ account }), mails: mails(14) }, "l-31", one);
+  // The changes in a removed account stay in the history.
+  const removed = { account: "a-7", account_removed: "old@example.com" };
+  for (const [more, one, says] of [[{ account: "a-2" }, false, ["Account northwind"]], [{ account: null }, false, []], [{}, false, []], [{ account: "a-1" }, true, []], [removed, false, ["Account old@example.com (removed)"]], [removed, true, ["Account old@example.com (removed)"]]]) {
+    const page = await start(DESKTOP, { "l-31": change(more), mails: mails(14) }, "l-31", one);
     assert.deepEqual((await page.locator("dl > div").allInnerTexts()).map((t) => t.replace(/\s+/g, " ")).filter((t) => t.startsWith("Account")), says);
     await end(page);
   }
