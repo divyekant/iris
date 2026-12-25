@@ -188,6 +188,44 @@ pub fn undo_last_in(
     Ok(last_decision(tx, item)? == Some(entry) && take_back(tx, entry, now_ms)?)
 }
 
+/// Take back each `skip` of the changeset `changeset` of the person, in one
+/// write transaction of the caller. A skip that is undone needs nothing. An
+/// item that changed after its skip stays as it is. False when the changeset
+/// is not of the person or has no skip, or when no item can go back: then the caller rolls the
+/// transaction back, and nothing changes.
+pub fn undo_skips_in(tx: &Transaction, changeset: i64, now_ms: i64) -> iris_store::Result<bool> {
+    let entries: Vec<(i64, bool)> = tx
+        .prepare(
+            "SELECT l.id, l.state = 'undone' FROM ledger l JOIN changeset_action a ON a.id = l.action_id
+               JOIN changeset c ON c.id = a.changeset_id
+              WHERE c.id = ?1 AND c.author_kind = 'person' AND a.verb = 'skip' AND l.state IN ('applied', 'undone')
+              ORDER BY l.id DESC",
+        )?
+        .query_map([changeset], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    let mut back = false;
+    for (entry, undone) in entries {
+        // A skip that cannot go back leaves nothing half done: its own savepoint takes away what it wrote.
+        back |= undone || attempt(tx, |tx| take_back(tx, entry, now_ms))?;
+    }
+    Ok(back)
+}
+
+/// Run `step` in a savepoint, and keep what it wrote only when it says true.
+fn attempt(
+    tx: &Transaction,
+    step: impl FnOnce(&Transaction) -> iris_store::Result<bool>,
+) -> iris_store::Result<bool> {
+    tx.execute_batch("SAVEPOINT attempt")?;
+    let done = step(tx)?;
+    tx.execute_batch(if done {
+        "RELEASE attempt"
+    } else {
+        "ROLLBACK TO attempt; RELEASE attempt"
+    })?;
+    Ok(done)
+}
+
 /// Start and apply the undo of the state entry `entry`. False when it is
 /// refused, or when it changes no item.
 fn take_back(tx: &Transaction, entry: i64, now_ms: i64) -> iris_store::Result<bool> {

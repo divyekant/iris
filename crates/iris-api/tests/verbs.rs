@@ -317,7 +317,7 @@ async fn can_undo(store: &Arc<Store>, id: &str) -> (StatusCode, Value) {
 }
 
 fn entry(id: Option<&str>) -> (StatusCode, Value) {
-    (StatusCode::OK, json!({ "entry": id }))
+    (StatusCode::OK, json!({ "entry": id, "away": null }))
 }
 
 /// Each verb has a way back in one request: the item is as before, and the
@@ -499,4 +499,261 @@ async fn an_undo_that_would_change_something_else_is_refused() {
     ] {
         assert_eq!(post(&s, uri, body).await.0, code, "{uri} {body}");
     }
+}
+
+/// A store with a bundle of rule 3: the feed items `f-1` to `f-3`, the alert
+/// `s-4` and the feed item `f-5`. The feed item `f-6` is in no bundle.
+fn bundled(name: &str) -> Arc<Store> {
+    let s = store_of(name, "feed", "feed.json", "f-1", "new");
+    let doc =
+        |file: &str| iris_spec::read_json(&iris_spec::schema_dir().join("examples").join(file));
+    s.write(|tx| {
+        for (n, form, file, status, attention) in [
+            (2, "feed", "feed.json", "new", "bundled"),
+            (3, "feed", "feed.json", "new", "bundled"),
+            (4, "signal", "signal-code.json", "active", "bundled"),
+            (5, "feed", "feed.json", "new", "bundled"),
+            (6, "feed", "feed.json", "new", "shown"),
+        ] {
+            let mut doc = doc(file);
+            doc["id"] = json!(format!("{}-{n}", &form[..1]));
+            doc["status"] = json!(status);
+            if form == "signal" {
+                doc["expires"] = json!("2099-01-01T00:00:00Z");
+            }
+            doc["attention"] = json!({"state": attention, "rule": 3, "reason": "r"});
+            tx.execute(
+                "INSERT INTO item(form, account_id, status, doc, created_at, updated_at) VALUES (?1, 1, ?2, ?3, 0, 0)",
+                rusqlite::params![form, status, doc.to_string()],
+            )?;
+        }
+        Ok(())
+    })
+    .unwrap();
+    s
+}
+
+fn statuses(s: &Store) -> String {
+    one(
+        s,
+        "SELECT group_concat(status, ' ') FROM (SELECT status FROM item ORDER BY id)",
+    )
+}
+
+/// Done on a bundle takes what the person saw, in one changeset, and
+/// one undo brings it back. A mail that came later, an item of another form
+/// and an item outside the bundle stay.
+#[tokio::test]
+async fn a_bundle_is_done_and_comes_back_as_one() {
+    let s = bundled("bundle");
+    let skip = "/api/brief/bundle-3/skip";
+    let back = "/api/changesets/cs-1/unskip";
+    assert_eq!(statuses(&s), "new new new active new new");
+    let made = |cs: Option<&str>| (StatusCode::OK, json!({ "changeset": cs }));
+    let seen = r#"{"newest":"s-4"}"#;
+    assert_eq!(post(&s, skip, seen).await, made(Some("cs-1")));
+    assert_eq!(statuses(&s), "skipped skipped skipped active new new");
+    // The same request again finds nothing to do, and writes nothing.
+    assert_eq!(post(&s, skip, seen).await, made(None));
+    assert_eq!(count(&s, "SELECT count(*) FROM ledger"), 3);
+    // Each item has its own way back too.
+    let (code, item) = post(&s, "/api/items/f-3/undo", r#"{"entry":"l-1"}"#).await;
+    assert_eq!((code, &item["status"]), (StatusCode::OK, &json!("new")));
+    // An item that changed after the skip stays as it is.
+    exec(
+        &s,
+        "UPDATE item SET status = 'read', doc = json_set(doc, '$.status', 'read') WHERE id = 2",
+    );
+    for _ in 0..2 {
+        assert_eq!(post(&s, back, "").await, (StatusCode::OK, json!({})));
+        assert_eq!(statuses(&s), "new read new active new new");
+        assert_eq!(count(&s, "SELECT count(*) FROM ledger"), 5);
+    }
+}
+
+/// The page of a bundle says what can go back, also for a new visit: the
+/// newest "Done" on the bundle of which a skip stands.
+#[tokio::test]
+async fn the_page_of_a_bundle_has_its_way_back() {
+    let s = bundled("bundle-back");
+    let undo = || {
+        let page = iris_api::brief_section(&s, 0, "bundle-3", 1, None);
+        page.unwrap().unwrap().bundle.unwrap()
+    };
+    assert_eq!((undo().name.as_str(), undo().undo), ("Rule 3", None));
+    // A skip of one letter is not "Done" on the bundle.
+    let (code, _) = post(&s, "/api/items/f-5/skip", "{}").await;
+    assert_eq!((code, undo().undo), (StatusCode::OK, None));
+    let seen = r#"{"newest":"s-4"}"#;
+    let (code, made) = post(&s, "/api/brief/bundle-3/skip", seen).await;
+    assert_eq!(code, StatusCode::OK);
+    let cs = made["changeset"].as_str().map(String::from);
+    assert!(cs.is_some());
+    assert_eq!(undo().undo, cs);
+    // One item changed after it: the others can still go back.
+    let read = |id: i64| {
+        exec(
+            &s,
+            &format!("UPDATE item SET status = 'read', doc = json_set(doc, '$.status', 'read') WHERE id = {id}"),
+        )
+    };
+    read(1);
+    assert_eq!(undo().undo, cs);
+    let back = format!("/api/changesets/{}/unskip", cs.unwrap());
+    assert_eq!(post(&s, &back, "").await.0, StatusCode::OK);
+    assert_eq!(undo().undo, None);
+    // Each item changed: nothing can go back, and the page does not offer it.
+    let (_, made) = post(&s, "/api/brief/bundle-3/skip", seen).await;
+    assert!(undo().undo.is_some());
+    (1..=3).for_each(read);
+    assert_eq!(undo().undo, None);
+    let back = format!(
+        "/api/changesets/{}/unskip",
+        made["changeset"].as_str().unwrap()
+    );
+    assert_eq!(post(&s, &back, "").await.0, StatusCode::CONFLICT);
+}
+
+/// The person says Done two times on a bundle. Each undo leaves the next one,
+/// in each order of the undos.
+#[tokio::test]
+async fn an_undone_bundle_hides_no_older_way_back() {
+    for newest_first in [true, false] {
+        let s = bundled(&format!("bundle-twice-{newest_first}"));
+        exec(&s, "UPDATE item SET created_at = 10 - id");
+        let undo = || {
+            let page = iris_api::brief_section(&s, 0, "bundle-3", 1, None);
+            page.unwrap().unwrap().bundle.unwrap().undo
+        };
+        let mut made = Vec::new();
+        // The item 5 stands at the end of the bundle, and the item 1 at its top.
+        for newest in ["f-5", "f-1"] {
+            let body = json!({ "newest": newest }).to_string();
+            let (_, m) = post(&s, "/api/brief/bundle-3/skip", &body).await;
+            made.push(m["changeset"].as_str().unwrap().to_string());
+        }
+        assert_ne!(made[0], made[1]);
+        assert_eq!(undo().as_ref(), Some(&made[1]));
+        let (first, left) = if newest_first { (1, 0) } else { (0, 1) };
+        for (cs, then) in [(&made[first], Some(&made[left])), (&made[left], None)] {
+            let back = format!("/api/changesets/{cs}/unskip");
+            assert_eq!(post(&s, &back, "").await.0, StatusCode::OK);
+            assert_eq!(undo().as_ref(), then, "{newest_first}");
+        }
+        assert_eq!(statuses(&s), "new new new active new new");
+    }
+}
+
+/// What stands above `newest` in the bundle stays, in each order of the
+/// items. With a `newest` that left the bundle, nothing is done.
+#[tokio::test]
+async fn done_on_a_bundle_takes_only_what_stands_below() {
+    // The times of the items 1 to 6, `newest`, and what is done.
+    for (n, (times, newest, want)) in [
+        // The bundle is 1, 2, 3, 4, 5.
+        ("5 4 3 2 1 9", 3, "new new skipped active skipped new"),
+        (
+            "5 4 3 2 1 9",
+            1,
+            "skipped skipped skipped active skipped new",
+        ),
+        // The bundle is 2, 5, 1, 4, 3.
+        ("3 9 1 2 4 9", 5, "skipped new skipped active skipped new"),
+        ("3 9 1 2 4 9", 4, "new new skipped active new new"),
+        // The item 6 is in no bundle.
+        ("1 1 1 1 1 1", 6, "new new new active new new"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let s = bundled(&format!("bundle-order-{n}"));
+        for (id, at) in (1..).zip(times.split(' ')) {
+            exec(
+                &s,
+                &format!("UPDATE item SET created_at = {at} WHERE id = {id}"),
+            );
+        }
+        let form = if newest == 4 { "s" } else { "f" };
+        let body = json!({ "newest": format!("{form}-{newest}") }).to_string();
+        let (code, _) = post(&s, "/api/brief/bundle-3/skip", &body).await;
+        assert_eq!((code, statuses(&s).as_str()), (StatusCode::OK, want), "{n}");
+    }
+    // The rule changed: the bundle has other items than the person saw.
+    let s = bundled("bundle-moved");
+    exec(
+        &s,
+        "UPDATE item SET doc = json_set(doc, '$.attention.rule', 4) WHERE id = 5",
+    );
+    let body = r#"{"newest":"f-5"}"#;
+    assert_eq!(
+        post(&s, "/api/brief/bundle-3/skip", body).await,
+        (StatusCode::OK, json!({ "changeset": null }))
+    );
+    assert_eq!(statuses(&s), "new new new active new new");
+}
+
+fn exec(s: &Store, sql: &str) {
+    s.write(|tx| Ok(tx.execute(sql, [])?)).unwrap();
+}
+
+/// The person approved the skip of an agent, and it is applied.
+fn skipped_by_an_agent(s: &Store, id: &str) {
+    let author = iris_changeset::Author {
+        kind: iris_changeset::AuthorKind::Agent,
+        name: Some("Claude Code".into()),
+        session: None,
+        job: None,
+    };
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as i64;
+    let verb = iris_changeset::Verb::Skip;
+    let args = serde_json::from_value(json!({ "reason": "Old news." })).unwrap();
+    let cs = iris_changeset::create(s, &author, now).unwrap();
+    iris_changeset::add_action(s, cs, &author, verb, &[id], &args, None).unwrap();
+    iris_changeset::submit(s, cs, &author, "Old news.", now).unwrap();
+    let row = count(s, "SELECT max(id) FROM changeset_action");
+    let (_, hash) = s
+        .read(|c| Ok(iris_changeset::hash(c, row).unwrap()))
+        .unwrap();
+    let action = iris_changeset::ActionId {
+        changeset: cs,
+        revision: 1,
+        n: 1,
+    };
+    iris_changeset::approve(s, action, &hash, now).unwrap();
+    let done = iris_apply::apply_state(s, row).unwrap();
+    assert!(matches!(done, iris_apply::Outcome::Applied(_)), "{done:?}");
+}
+
+#[tokio::test]
+async fn a_bundle_refuses_what_it_does_not_know() {
+    let s = bundled("bundle-bad");
+    // `cs-1` skips nothing, and `cs-2` is not of the person.
+    post(&s, "/api/items/s-4/dismiss", "{}").await;
+    skipped_by_an_agent(&s, "f-5");
+    let bad = StatusCode::BAD_REQUEST;
+    for (path, body, code) in [
+        ("brief/bundle-3/skip", r#"{"newest":"x"}"#, bad),
+        ("brief/bundle-3/skip", r#"{"newest":"m-9"}"#, bad),
+        ("brief/bundle-3/skip", "{}", bad),
+        (
+            "brief/bundle-03/skip",
+            r#"{"newest":"f-3"}"#,
+            StatusCode::NOT_FOUND,
+        ),
+        (
+            "brief/feed/skip",
+            r#"{"newest":"f-3"}"#,
+            StatusCode::NOT_FOUND,
+        ),
+        ("changesets/cs-9/unskip", "", StatusCode::NOT_FOUND),
+        ("changesets/cs-1/unskip", "", StatusCode::CONFLICT),
+        ("changesets/cs-2/unskip", "", StatusCode::CONFLICT),
+    ] {
+        let answer = post(&s, &format!("/api/{path}"), body).await.0;
+        assert_eq!(answer, code, "{path} {body}");
+    }
+    assert_eq!(statuses(&s), "new new new dismissed skipped new");
 }

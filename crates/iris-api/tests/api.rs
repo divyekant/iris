@@ -389,6 +389,22 @@ async fn search_message_and_raw_source() {
         assert!(!has(&v), "{q}: a word is not the start of a word");
     }
 
+    // The people for the line To: only the ones that the owner knows.
+    for (address, name, kind) in [
+        ("ana@acme.example", "Ana Alves", "person"),
+        ("news@alpha.example", "Alpha News", "service"),
+    ] {
+        exec(
+            &store,
+            "INSERT INTO sender(address, name, kind) VALUES (?1, ?2, ?3)",
+            [address, name, kind],
+        );
+    }
+    let (code, v) = get(&store, "/api/people?q=al").await;
+    assert_eq!(code, StatusCode::OK);
+    let ana = json!({"address": "ana@acme.example", "name": "Ana Alves"});
+    assert_eq!(v, json!({ "people": [ana] }));
+
     // A search text that is not valid is a 400, with the reason.
     let (code, _) = get(&store, "/api/search?q=from:&open=true").await;
     assert_eq!(code, StatusCode::BAD_REQUEST);
@@ -680,6 +696,7 @@ async fn items_by_id_and_by_page() {
         "/api/search?q=a&limit=0",
         // The query string does not parse: still the JSON error.
         "/api/search",
+        "/api/people",
         "/api/items?limit=abc",
     ] {
         let (code, v) = get(&store, bad).await;
