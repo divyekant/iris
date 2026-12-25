@@ -42,7 +42,8 @@
   }
 
   const [title, line, text] = $derived.by(() => {
-    if (!now) return status.error ? ["Iris could not load this.", "", "It tries again each minute."] : ["", "", ""];
+    // `error` is empty when the band above says what is wrong, so the end of the read counts.
+    if (!now) return status.ready ? ["Iris could not load this.", "", "It tries again by itself."] : ["", "", ""];
     if (until) return ["The AI does not answer", "Iris waits", `Iris tries again by itself at ${agoAt(until)}. Until then, your brief shows the mail that Iris read before.`];
     if (pays) return ["Iris waits for your answer", "The next try costs money", "The AI did not answer the last time. Say how much Iris may spend, and Iris tries it again."];
     // The status does not say if a call runs now, or if a mail is there for one.

@@ -16,7 +16,7 @@ async function start(options, at, hash = "#/brief/slow") {
   await page.clock.install({ time: new Date(NOW) });
   page.at = at;
   page.tries = 0;
-  await page.route("**/api/status", async (route) => (at.status ? route.fulfill({ status: at.status, json: { error: "The store is busy." } }) : route.fulfill({ json: { ...(await (await route.fetch()).json()), ...at.say } })));
+  await page.route("**/api/status", async (route) => (at.gone ? route.abort() : at.status ? route.fulfill({ status: at.status, json: { error: "The store is busy." } }) : route.fulfill({ json: { ...(await (await route.fetch()).json()), ...at.say } })));
   await page.route("**/api/model/try", async (route) => {
     page.tries++;
     if (at.lost) return route.abort();
@@ -141,7 +141,13 @@ test("a try that failed says so and keeps the button, and a try with no answer s
 });
 
 test("with no answer of the engine the page is not empty", async () => {
-  const page = await start(DESKTOP, { status: 500 });
-  await heading(page, "Iris could not load this.").waitFor();
-  await page.close();
+  for (const at of [{ status: 500 }, { gone: true }]) {
+    const page = await start(DESKTOP, at);
+    await heading(page, "Iris could not load this.").waitFor();
+    // Iris answers again, and the page goes on by itself.
+    Object.assign(at, { status: 0, gone: false, say: { model_retry_at: LATER, model_fails: true } });
+    await page.clock.runFor(6000);
+    await heading(page, "The AI does not answer").waitFor();
+    await page.close();
+  }
 });
