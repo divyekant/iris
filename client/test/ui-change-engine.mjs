@@ -1,0 +1,106 @@
+// A small engine for one request to change the mailbox (`cs-90`), for the browser tests of its page. It keeps the
+// rules of the real one that the page depends on (crates/iris-api/README.md): the hash, the revision, a final no,
+// a withdraw, the comments with their key, and the history with its undo.
+const HOUR = 3_600_000;
+const NAMES = [["Market Morning", "The week in markets, in five minutes"], ["Mail Weekly", "Issue 213: The two-minute rule"], ["Example Books", "Your receipt, 12.00 EUR"], ["Paper Mill", "Your receipt, 31.75 EUR"]];
+
+export const action = (n, verb, from, mails, rest = {}) => ({
+  n, revision: 1, verb, targets: {}, resolved: { messages: Array.from({ length: mails }, (_, i) => `m-${from + i}`) }, args: {}, why: null, flags: [], hash: `${n}`.repeat(64), decision: { state: "in_review" }, ...rest,
+});
+export const tidy = () => [
+  action(1, "archive", 3000, 412, { why: "Newsletters that you do not open, from the last 30 days" }),
+  action(2, "label", 5002, 35, { args: { label: "Receipts" }, why: "They came before you made your rule “Receipts”" }),
+];
+
+/** Answer the calls of the page. `at` is the state that the test reads and changes. `fail(call)` can give a status, or "lost" for no answer after the write. */
+export async function engine(page, { mode = "apply", stopped = false, author = { kind: "triage" }, actions = tidy(), why = "Newsletters that you do not open leave the inbox. Receipts get a label. Mail from a person stays.", fail = () => 0, slow = 0 } = {}) {
+  const now = Date.now();
+  const time = (ms) => new Date(ms).toISOString();
+  const at = { mode, stopped, calls: [], ledger: [], doc: { id: "cs-90", revision: 1, author, why, created: time(now - 3 * HOUR), submitted: time(now - 3 * HOUR), state: "open", actions } };
+  const { doc } = at;
+  const by = (state, rest = {}) => ({ state, by: "person", at: time(Date.now()), ...rest });
+  /** What the engine does between two calls. */
+  at.tick = () => {
+    for (const a of doc.actions) {
+      if (a.decision?.state !== "approved" || at.mode === "observe" || at.stopped) continue;
+      const id = `l-${100 + at.ledger.length}`;
+      at.ledger.push({ id, verb: a.verb, args: a.args, state: "applied", at: time(Date.now()), error: null, messages: a.resolved.messages.length, changed: a.resolved.messages.length, can_undo: true, undo_open: false, action: a });
+      Object.assign(a, { ledger: id, decision: { ...a.decision, state: "applied" } });
+    }
+    for (const e of at.ledger) if (e.undo_open) (Object.assign(e, { undo_open: false, state: "undone" }), (e.action.decision.state = "undone"));
+    if (doc.state === "open" && doc.actions.every((a) => !["proposed", "in_review", "approved", "held"].includes(a.decision?.state))) doc.state = "closed";
+  };
+  /** The author sends a new version. */
+  at.revise = (next, reason = doc.why) => {
+    for (const a of doc.actions) if (["proposed", "in_review"].includes(a.decision?.state)) a.decision = { state: "replaced" };
+    doc.revision++;
+    doc.why = reason;
+    doc.actions.push(...next.map((a) => ({ ...a, revision: doc.revision, hash: `${doc.revision}${a.n}`.repeat(32) })));
+  };
+  const post = (path, body) => {
+    const refuse = (error) => [409, { error }];
+    if (path === "changesets/cs-90/decide") {
+      const list = body.actions.map((d) => [d, doc.actions.find((a) => a.n === d.n && a.revision === d.revision)]);
+      if (doc.state !== "open" || list.some(([d, a]) => !["proposed", "in_review"].includes(a?.decision?.state) || (d.approve && d.hash !== a.hash))) return refuse("the action changed");
+      for (const [d, a] of list) a.decision = d.approve ? by("approved") : by("denied");
+      return [200, doc];
+    }
+    if (path === "changesets/cs-90/withdraw") {
+      if (doc.state === "withdrawn") return refuse("the changeset is withdrawn");
+      Object.assign(doc, { state: "withdrawn", withdrawn_by: "person" });
+      for (const a of doc.actions) if (["proposed", "in_review", "approved", "held"].includes(a.decision?.state) || !a.decision) a.decision = { state: "cancelled", by: "author" };
+      return [200, doc];
+    }
+    if (path === "changesets/cs-90/comments") {
+      const had = (doc.comments ??= []).find((k) => k.key === body.key);
+      if (had) return [200, had];
+      if (doc.state !== "open" || body.revision !== doc.revision || !["agent", "local"].includes(doc.author.kind)) return refuse("the changeset has a newer revision");
+      doc.comments.push({ ...body, at: time(Date.now()) });
+      return [200, doc.comments.at(-1)];
+    }
+    const entry = at.ledger.find((e) => path === `ledger/${e.id}/undo`);
+    if (!entry?.can_undo) return refuse("This change has no undo now.");
+    Object.assign(entry, { can_undo: false, undo_open: true });
+    return [200, entry];
+  };
+  await page.route("**/api/**", async (route) => {
+    const url = new URL(route.request().url());
+    const path = url.pathname.replace(/^\/api\//, "");
+    const body = route.request().postDataJSON?.() ?? null;
+    const sends = route.request().method() === "POST";
+    const wrong = fail({ path, body, sends, at });
+    if (wrong === "down") return route.abort();
+    if (typeof wrong === "number" && wrong) return route.fulfill({ status: wrong, json: { error: "Fault of the test." } });
+    if (sends) {
+      at.calls.push([path, body]);
+      if (slow) await new Promise((r) => setTimeout(r, slow));
+      const [status, json] = post(path, body);
+      return wrong === "lost" ? route.abort() : route.fulfill({ status, json });
+    }
+    if (path === "stop") return route.fulfill({ json: { stopped: at.stopped } });
+    if (path === "ledger") {
+      const [most, below] = ["limit", "after"].map((k) => Number(url.searchParams.get(k)));
+      return route.fulfill({ json: { entries: at.ledger.filter((e) => Number(e.id.slice(2)) < below).slice(-most).reverse().map(({ action: _, ...e }) => e), next: null } });
+    }
+    if (path === "messages") {
+      const ids = url.searchParams.get("ids").split(",");
+      if (ids.length > 200) return route.fulfill({ status: 400, json: { error: "at most 200 IDs" } });
+      return route.fulfill({ json: { messages: ids.map((id) => {
+        const n = Number(id.slice(2));
+        const [name, subject] = NAMES[n % NAMES.length];
+        return n % 97 === 13 ? { id, gone: true } : { id, thread: `t-${n}`, date: time(now - (n % 50) * 24 * HOUR), from: { name, address: `news@${n % 4}.example` }, subject, labels: ["INBOX"] };
+      }) } });
+    }
+    if (path === "changesets/cs-90/would") return route.fulfill({ json: { would: [] } });
+    if (path === "changesets/cs-90") {
+      await route.fulfill({ json: doc });
+      return at.tick();
+    }
+    if (path === "status") {
+      const answer = await route.fetch();
+      return route.fulfill({ json: { ...(await answer.json()), mode: at.mode } });
+    }
+    return route.fallback();
+  });
+  return at;
+}
