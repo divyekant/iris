@@ -194,7 +194,7 @@ export type From = { name?: string | null; address?: string | null };
 /** How a mail shows its sender. A name proves nothing in a dangerous mail, so there the address is the name. */
 export function sender(from: From, you = false, bad = false): { name: string; note: string; face: string } {
   const { name, address } = from;
-  if (you) return { name: "You", note: "", face: initials({ kind: "self" }) };
+  if (you && !bad) return { name: "You", note: "", face: initials({ kind: "self" }) };
   if (bad) return { name: address || "Unknown sender", note: name && name !== address ? `Calls itself “${name}”` : "", face: initials({ kind: "sender", address: address ?? undefined }) };
   return { name: name || address || "Unknown sender", note: name && address ? address : "", face: initials({ kind: "sender", name: name ?? undefined, address: address ?? undefined }) };
 }

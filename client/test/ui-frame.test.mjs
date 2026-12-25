@@ -231,8 +231,8 @@ test("a part that is not built yet leads to the address of the old look that ope
   await page.reload();
   assert.equal(await door.getAttribute("href"), "?look=old#/brief/declined");
   // The next step in the new look has its own address.
-  await place(page, "Find").click();
-  assert.equal(await door.getAttribute("href"), "?look=old#/ask");
+  await nav(page, "open", "c-3");
+  await page.waitForFunction(() => document.querySelector("main a")?.getAttribute("href") === "?look=old#/item/c-3");
   await page.goBack();
   await page.waitForFunction(() => document.querySelector("main a")?.getAttribute("href") === "?look=old#/brief/declined");
   await page.close();

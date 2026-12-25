@@ -125,6 +125,10 @@
     bottom: var(--keys, 0px);
     left: 0;
   }
+  /* The places have no field. The keyboard belongs to a field of the page, and that needs the room. */
+  .foot:has([data-mode="places"]) {
+    bottom: 0;
+  }
   /* A question or an open menu: the page behind it steps back. A press there closes the menu. */
   .foot::before {
     content: "";

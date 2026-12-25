@@ -114,6 +114,12 @@ export const KEEP = 24;
 const kept = new Map<string, Live<unknown>>();
 
 /**
+ * For `every`: read again only when the person comes back to the window (and one time each day). So a list does not move
+ * while the person looks at it.
+ */
+export const BACK = 86_400_000;
+
+/**
  * Read `path` for a component, now and each `every` ms while the component is there (0: only now).
  * `every` can be a function, for a time that changes. While it gives nothing, the component reads nothing.
  * `read` is for an answer that needs more than one request.
@@ -138,11 +144,14 @@ export function live<T>(path: string, every: number | (() => number | undefined)
     const seen = () => document.visibilityState === "visible" && thing.tick();
     const timer = ms ? setInterval(seen, ms) : undefined;
     if (ms) document.addEventListener("visibilitychange", seen);
+    // Another window can lie over this one, and then the page stays visible.
+    if (ms) window.addEventListener("focus", seen);
     return () => {
       thing.users--;
       thing.readers--;
       clearInterval(timer);
       document.removeEventListener("visibilitychange", seen);
+      window.removeEventListener("focus", seen);
     };
   });
   return thing;

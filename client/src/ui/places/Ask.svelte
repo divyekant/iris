@@ -70,7 +70,9 @@
   <button type="button" class="mark" data-mail={message.id} aria-label="Mail {n}: {mails[n - 1].title}{stranger ? '. You do not know this sender' : ''}" onclick={press}>{n}</button>
 {/snippet}
 {#snippet said({ answer, error }: Turn)}
-  {#if error}
+  {#if !answer && !error}
+    <p class="wait muted"><span class="spin"></span>Iris reads your mail</p>
+  {:else if error}
     <p>{error}</p>
   {:else if answer?.answer == null}
     <p>{answer?.read ? "Your mail does not answer this question." : "Iris found no mail for this question."}</p>
@@ -87,7 +89,7 @@
       <div bind:this={top}></div>
     {/snippet}
     <div class="now" role="status">
-      {#if newest.answer || newest.error}{@render said(newest)}{:else}<p class="wait muted"><span class="spin"></span>Iris reads your mail</p>{/if}
+      {@render said(newest)}
       {#if newest.answer && newest.answer.answer === null}<p class="hint muted">Try a name, a subject or a date.</p>{/if}
     </div>
     {#if newest.error}<p class="hint"><Btn label="Try again" busy={thread.busy ? "Iris reads" : ""} act={() => goOn(newest.question)} /></p>{/if}

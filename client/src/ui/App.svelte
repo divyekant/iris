@@ -14,7 +14,7 @@
   import Dock from "./parts/Dock.svelte";
   import Icon from "./parts/Icon.svelte";
   import Notice from "./parts/Notice.svelte";
-  import { LISTS, PAGES } from "./places";
+  import { FEET, LISTS, PAGES } from "./places";
   import NotYet from "./places/NotYet.svelte";
   import Rest from "./places/Rest.svelte";
   import { address, NAMES, PLACES, type Place } from "./route";
@@ -27,6 +27,7 @@
   const top = PLACES.filter((name) => name !== "settings");
   const list = $derived([nav.place, nav.list].filter(Boolean).join("/"));
   const List = $derived(LISTS[list]);
+  const Foot = $derived(screen.small ? FEET[list] : undefined);
   // Each page needs the zone and the accounts of the owner (`access`), which come with the status. After the first
   // answer, the brief reads it itself.
   waitForZone(source("status", () => (list === "brief" && zoned() ? undefined : 60_000)));
@@ -85,8 +86,9 @@
   {/if}
   <!-- The brief waits for the zone by itself: it reads all of its sources at the start, and says "Your brief comes now." -->
   <!-- On the phone, a page is a sheet over the list. The list stays under it, so the way back is there at once. -->
-  <section class="list" aria-label={NAMES[nav.list || nav.place]} inert={screen.small && !!nav.page}>
+  <section class="list" class:low={!!Foot} aria-label={NAMES[nav.list || nav.place]} inert={screen.small && !!nav.page}>
     {#key list}<div class="roll" {@attach keep(address({ ...nav, page: "" }))}><div>{#if !zoned() && list !== "brief"}<!-- The zone comes. -->{:else if List}<List />{:else}<NotYet list />{/if}</div></div>{/key}
+    {#if Foot}<Foot />{/if}
   </section>
   {#if nav.page || !screen.small}
     <!-- Each page starts new. What must stay, such as the words of the person, is not in the component. -->
@@ -189,6 +191,8 @@
 
   .list {
     position: relative;
+    /* What stands over the rows, such as a field, stays under an open page. */
+    isolation: isolate;
     grid-row: 2;
     grid-column: 2;
     overflow: hidden;
@@ -236,6 +240,13 @@
       height: calc(112px + env(safe-area-inset-bottom));
       background: linear-gradient(transparent, color-mix(in srgb, var(--color-list) 56%, transparent) 36px, var(--color-list) 72px);
       pointer-events: none;
+    }
+    /* The room of a field on the bar (FEET). */
+    .low .roll {
+      padding-bottom: calc(var(--low) + 96px);
+    }
+    .low::after {
+      height: calc(var(--low) + 96px);
     }
     .pane::after {
       height: var(--room);
