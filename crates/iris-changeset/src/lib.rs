@@ -1984,7 +1984,7 @@ fn check_correct(c: &Connection, action: i64, args: &str, now_ms: i64) -> Result
 }
 
 /// `YYYY-MM-DD`, a date of the Gregorian calendar.
-fn is_date(text: &str) -> bool {
+pub fn is_date(text: &str) -> bool {
     let b = text.as_bytes();
     let digits = |r: std::ops::Range<usize>| b[r].iter().all(u8::is_ascii_digit);
     if b.len() != 10
