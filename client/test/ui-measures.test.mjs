@@ -119,6 +119,19 @@ test("before the first brief, the page does not say that a brief is there", () =
   assert.equal(text, "You opened no mail today. A low number is good: with a good brief, you seldom need the mail itself.");
 });
 
+test("a page that stays open after midnight shows the new day with no use, and not with zero mails", async () => {
+  let measures = used([4, 2]);
+  const page = await start({ ...DESKTOP, clock: true }, "#/settings/measures", { measures: () => measures });
+  await page.getByText("You opened 2 mails today.").waitFor();
+  // Nobody uses the page, so the engine has no use for the new day.
+  measures = { ...measures, today: "2026-11-18" };
+  await page.clock.fastForward(61_000);
+  await page.getByText("You opened no mail today.").waitFor();
+  const bars = page.getByRole("img", { name: /November 16: 4, November 17: 2, November 18: no use\.$/ });
+  assert.equal(await bars.locator("span").last().locator("i.none").count(), 1);
+  await page.close();
+});
+
 test("measures that Iris cannot read have a way to try again", async () => {
   let bad = true;
   const page = await start(DESKTOP, "#/settings/measures", { measures: () => (bad ? [500, { error: "The store is busy." }] : used([1, 2])) });

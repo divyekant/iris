@@ -13,7 +13,7 @@ export function opening(m: Measures): string {
 
 /** The days since your first day on which you did not open Iris, or "". */
 export function away(m: Measures): string {
-  // You look at this page now, so today is no such day.
+  // Today is not over, so it is no such day.
   const days = since(m, bars(m)).slice(0, -1).filter((b) => b.opens === null).map((b) => monthDay(b.day));
   if (days.length > 3) return `On ${days.length} of these days you did not open Iris.`;
   return days.length ? `On ${days.join(", ").replace(/, (?=[^,]*$)/, " and ")} you did not open Iris.` : "";

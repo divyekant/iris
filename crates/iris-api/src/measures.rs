@@ -364,6 +364,7 @@ pub fn count_use(store: &Store, day: &str, open: Option<&str>, now_ms: i64) -> R
 pub struct Counter {
     store: Arc<Store>,
     day: Arc<Mutex<Days>>,
+    clock: fn() -> i64,
 }
 
 /// The days of [`Counter`]: the last day that a use was counted, and each
@@ -376,9 +377,15 @@ struct Days {
 
 impl Counter {
     pub fn new(store: Arc<Store>) -> Self {
+        Self::with_clock(store, crate::now_ms)
+    }
+
+    /// A counter with the time of `clock`, in milliseconds since the epoch.
+    pub fn with_clock(store: Arc<Store>, clock: fn() -> i64) -> Self {
         Self {
             store,
             day: Arc::default(),
+            clock,
         }
     }
 
@@ -399,7 +406,7 @@ impl Counter {
             (first, first || d.last != day && reads_measures)
         };
         if mine {
-            let ok = count_use(&self.store, day, None, crate::now_ms()).is_ok();
+            let ok = count_use(&self.store, day, None, (self.clock)()).is_ok();
             let mut d = self.day.lock().unwrap_or_else(|e| e.into_inner());
             if first {
                 d.counting.remove(day);
@@ -439,8 +446,10 @@ pub async fn count(State(c): State<Counter>, req: Request, next: Next) -> Respon
         .filter(|id| !id.contains('/'))
         .map(str::to_owned);
     let reads_measures = path == "/api/measures";
+    // The person acts when the request starts. It can end after midnight.
+    let now = (c.clock)();
     let count = || {
-        let day = day_of_use(&c.store, &sent, crate::now_ms()).ok().flatten();
+        let day = day_of_use(&c.store, &sent, now).ok().flatten();
         if let Some(day) = &day {
             c.count_day(day, reads_measures);
         }
@@ -455,7 +464,7 @@ pub async fn count(State(c): State<Counter>, req: Request, next: Next) -> Respon
     let res = next.run(req).await;
     if let (Some(day), Some(id)) = (day, open) {
         if res.status().is_success() {
-            let _ = count_use(&c.store, &day, Some(&id), crate::now_ms());
+            let _ = count_use(&c.store, &day, Some(&id), now);
         }
     }
     res

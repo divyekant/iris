@@ -226,6 +226,37 @@ async fn a_change_with_no_read_after_it_is_a_use() {
     }
 }
 
+/// Invariant: a use counts on the day on which the person acted. A change
+/// that starts before midnight and ends after it counts on the first day.
+#[tokio::test]
+async fn a_change_over_midnight_counts_on_the_day_of_its_start() {
+    use std::sync::atomic::{AtomicI64, Ordering};
+    // NOON is on 2026-11-16. One second before the midnight after it.
+    static CLOCK: AtomicI64 = AtomicI64::new(NOON + 12 * 3_600_000 - 1000);
+    let s = store("midnight");
+    let counter =
+        iris_api::measures::Counter::with_clock(s.clone(), || CLOCK.load(Ordering::SeqCst));
+    let slow = || async {
+        CLOCK.fetch_add(2000, Ordering::SeqCst);
+    };
+    let router = axum::Router::new()
+        .route("/slow", axum::routing::post(slow))
+        .layer(axum::middleware::from_fn_with_state(
+            counter,
+            iris_api::measures::count,
+        ));
+    for want in [vec!["2026-11-16"], vec!["2026-11-16", "2026-11-17"]] {
+        let req = Request::post("/slow")
+            .header(iris_api::measures::DAY, "2026-11-16")
+            .body(Body::empty())
+            .unwrap();
+        let res = router.clone().oneshot(req).await.unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let got: Vec<String> = days(&s).into_iter().map(|(day, _)| day).collect();
+        assert_eq!(got, want);
+    }
+}
+
 /// Invariant: the opens of a day are the distinct mails that the person
 /// opened on it, whatever the count of requests. A retry of an open whose
 /// answer got lost (the write is done) changes nothing.

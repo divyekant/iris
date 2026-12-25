@@ -11,8 +11,8 @@
 
   const measures = live<Measures>("measures", 60_000);
   const data = $derived(measures.data);
-  // The page is open now, so today counts as a day of use.
-  const shown = $derived(data ? bars(data).map((b, i, all) => (i === all.length - 1 ? { ...b, opens: b.opens ?? 0 } : b)) : []);
+  // The engine counts today before it answers. A page that nobody uses after midnight has a day with no use.
+  const shown = $derived(data ? bars(data) : []);
   const most = $derived(Math.max(1, ...shown.map((b) => b.opens ?? 0)));
   /** The bars that have a number: the first day of use and today. The others show it below the pointer, and all of them for the keyboard. */
   const first = $derived(shown.findIndex((b) => b.opens !== null));
@@ -70,7 +70,7 @@
     border-radius: var(--radius-sm) var(--radius-sm) 0 0;
     background: color-mix(in srgb, var(--color-primary) 60%, var(--color-page));
   }
-  .bars span:last-child i {
+  .bars span:last-child i:not(.none) {
     background: var(--color-primary);
   }
   .none {
