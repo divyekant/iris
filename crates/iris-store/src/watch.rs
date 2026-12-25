@@ -61,7 +61,10 @@ pub struct Watch {
 impl Store {
     /// Add a watch for `text` (the search syntax of specification 1,
     /// section 5.6). Only a message that the mirror gets after this call
-    /// can match. Gives the row ID.
+    /// can match. Gives the row ID. When a watch waits for the same words
+    /// already (capital letters do not count), it gives that one: two
+    /// watches would give two notices for one mail. The check and the write
+    /// are one transaction, so two windows cannot add both.
     pub fn add_watch(&self, text: &str, now_ms: i64) -> Result<i64> {
         let text = text.trim();
         if text.is_empty() {
@@ -72,12 +75,19 @@ impl Store {
         }
         Query::parse(text)?;
         self.write(|tx| {
-            let waiting: i64 = tx.query_row(
-                concat!("SELECT count(*) FROM watch WHERE NOT ", safe_match!()),
-                [],
-                |r| r.get(0),
-            )?;
-            if waiting >= WAIT_MAX {
+            let waiting: Vec<(i64, String)> = tx
+                .prepare(concat!(
+                    "SELECT id, text FROM watch WHERE NOT ",
+                    safe_match!(),
+                    " ORDER BY id"
+                ))?
+                .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+                .collect::<rusqlite::Result<_>>()?;
+            let words = text.to_lowercase();
+            if let Some((id, _)) = waiting.iter().find(|(_, t)| t.to_lowercase() == words) {
+                return Ok(*id);
+            }
+            if waiting.len() as i64 >= WAIT_MAX {
                 return Err(Error::Watch("100 watches wait already: remove one first"));
             }
             tx.execute(

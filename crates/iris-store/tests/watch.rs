@@ -191,11 +191,33 @@ fn a_watch_needs_a_valid_text_and_a_free_place() {
         assert!(store.add_watch(bad, NOW).is_err(), "{bad:?}");
     }
     assert!(store.add_watch(&"x".repeat(500), NOW).is_ok());
-    for _ in 1..WAIT_MAX {
-        store.add_watch("visa", NOW).unwrap();
+    for i in 1..WAIT_MAX {
+        store.add_watch(&format!("visa{i}"), NOW).unwrap();
     }
     assert!(matches!(store.add_watch("visa", NOW), Err(Error::Watch(_))));
+    // The same words need no new place.
+    assert!(store.add_watch("visa1", NOW).is_ok());
     assert_eq!(store.watches().unwrap().len() as i64, WAIT_MAX);
+}
+
+/// One mail gives one notice, so the same words have one watch that waits,
+/// also when two windows start it at the same moment.
+#[test]
+fn the_same_words_have_one_watch_that_waits() {
+    let dir = TempDir::new("same");
+    let (store, _) = setup(&dir);
+    let ids: Vec<i64> = std::thread::scope(|s| {
+        let runs: Vec<_> = ["Émile from:Ana", " émile FROM:ana "]
+            .iter()
+            .cycle()
+            .take(8)
+            .map(|text| s.spawn(|| store.add_watch(text, NOW).unwrap()))
+            .collect();
+        runs.into_iter().map(|r| r.join().unwrap()).collect()
+    });
+    assert!(ids.iter().all(|id| *id == ids[0]), "{ids:?}");
+    assert_eq!(store.watches().unwrap().len(), 1);
+    assert_ne!(store.add_watch("Émile", NOW).unwrap(), ids[0]);
 }
 
 /// The invariant: a watch matches at most one time, and its message is the
