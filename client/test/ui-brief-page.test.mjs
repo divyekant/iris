@@ -190,6 +190,20 @@ test("an answer that failed after its page closed gives a notice with the way ba
   await fail("unsettle");
   await page.clock.runFor(1000);
   assert.equal(await notice.count(), 0);
+  // The same for an Undo: it fails after its page closed.
+  await fail("unsettle");
+  await page.evaluate(() => (location.hash = "#/settings"));
+  await page.clock.runFor(1000);
+  await notice.getByText("Look at “Task 2” again.").waitFor();
+  await notice.getByRole("button", { name: "Open" }).click();
+  await page.waitForFunction(() => location.hash === "#/brief/c-2");
+  // A newer answer took the place of the one that failed: that one says nothing.
+  await fail("settle", "Done", "done");
+  await page.evaluate(async () => (await import("/src/ui/settled.svelte.ts")).settle("c-2", "Back on Friday", "later", new Promise(() => {})));
+  await page.evaluate(() => (location.hash = "#/settings"));
+  await page.clock.runFor(1000);
+  await page.waitForTimeout(100);
+  assert.equal(await notice.count(), 0);
   assert.deepEqual(page.errors, []);
   await page.close();
 });

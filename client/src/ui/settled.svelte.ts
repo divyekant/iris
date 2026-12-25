@@ -35,7 +35,9 @@ export function settle(page: string, said: string, side: "done" | "later", work:
       if (still()) mine.at = at;
     },
     () => {
-      if (still()) change(() => delete answers[page]);
+      // A newer answer, or an Undo, says more than this one.
+      if (!still()) return;
+      change(() => delete answers[page]);
       lost(page, thing);
     },
   );
@@ -54,7 +56,7 @@ export function unsettle(page: string, work: Promise<unknown>): void {
       await patient(refresh());
       if (answers[page] === mine) change(() => delete answers[page]);
     },
-    () => lost(page, find(known(), [page])),
+    () => void ((!answers[page] || answers[page] === mine) && lost(page, find(known(), [page]))),
   );
 }
 

@@ -43,7 +43,8 @@
     if (until) return ["The AI does not answer", "Iris waits", `Iris tries again by itself at ${agoAt(until)}. Until then, your brief shows the mail that Iris read before.`];
     if (pays) return ["Iris waits for your answer", "The next try costs money", "The AI did not answer the last time. Say how much Iris may spend, and Iris tries it again."];
     if (silent(now)) return ["Iris tries the AI again now", "This can take a minute", "You can close this page. When the AI answers, the new mail comes to your brief."];
-    return ["The AI answers", "Iris reads your mail", "New mail comes to your brief again."];
+    // The end of the trouble does not prove an answer: a new key ends it too.
+    return ["Iris does not wait for the AI now", "", "New mail comes to your brief when Iris has read it."];
   });
 </script>
 

@@ -150,7 +150,7 @@ export type Status = {
   time_zone_set?: boolean;
   /** After model errors: the time of the next model call (RFC 3339), while it is later than now. An older engine leaves it out. */
   model_retry_at?: string;
-  /** True from a failed call of the model until a call works, also after the wait. */
+  /** True from a failed call of the model until a call works, or until a new key or a new model, also after the wait. */
   model_fails?: boolean;
 };
 

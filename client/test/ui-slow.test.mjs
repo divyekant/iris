@@ -56,7 +56,7 @@ test("Try now does not say that it works before the AI answered", async () => {
   await heading(page, "Iris tries the AI again now").waitFor();
   page.at.say = { model_fails: false };
   await page.clock.runFor(3000);
-  await heading(page, "The AI answers").waitFor();
+  await heading(page, "Iris does not wait for the AI now").waitFor();
   await hint(page).waitFor({ state: "detached" });
   assert.deepEqual(page.errors, []);
   await page.close();

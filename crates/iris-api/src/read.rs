@@ -81,9 +81,9 @@ pub struct Status {
     /// No model call runs before it, unless the person asks for a try now
     /// (`POST /api/model/try`, issue #136).
     pub model_retry_at: Option<String>,
-    /// True while the last call of the model failed. Only a call that works
-    /// ends it, so it stays true after the wait (`model_retry_at`), until
-    /// the next call shows if the model answers.
+    /// True while the last call with this key and model failed. It stays
+    /// true after the wait (`model_retry_at`). A call that works, a new key
+    /// or a new model ends it, so `false` does not prove that a call worked.
     pub model_fails: bool,
 }
 

@@ -82,7 +82,7 @@ const dueTime = (item: Item | Job) => {
 /** A date that is over is not yellow here: the person did nothing wrong. */
 const calm = (chip: ChipLook | undefined): ChipLook | undefined => chip && { text: chip.text };
 
-/** The last call of the model failed. Iris waits and tries again, and only a call that works ends this. */
+/** The last call of the model failed. Iris waits and tries again. A call that works, a new key or a new AI ends this. */
 export const silent = (status: Status): boolean => !!status.model_retry_at || !!status.model_fails;
 
 // Trouble that stops a part of Iris.
