@@ -137,6 +137,18 @@ const code = (item: Item): Thing => ({
   code: item.code,
 });
 
+const letter = (item: Item, now: Date): Thing => ({ id: item.id, title: item.title, sub: parts(party(item.publisher), ago(item.published, now)), face: shop(item.publisher), of: "reading" });
+
+const PICTURES: Record<string, IconName> = { receipt: "receipt", booking: "booking", statement: "invoice", ticket: "ticket", event: "booking" };
+/** The row of one thing, the same in each list that shows it. */
+export function row(item: Item, now = new Date()): Thing {
+  if (item.form === "commitment") return commitment(item, now);
+  if (item.form === "conversation") return conversation(item);
+  if (item.form === "feed") return letter(item, now);
+  if (item.form === "record") return { ...signal(item), face: { icon: PICTURES[item.type ?? ""] ?? "doc", square: true } };
+  return liveCode(item, now) ? code(item) : signal(item);
+}
+
 /** The words that ask. An agent tells the story first, and the page has all of it. */
 const asks = (question: string) => question.trim().split(/(?<=[.?!])\s+/).filter((part) => part.endsWith("?")).at(-1) ?? question;
 export const question = (job: Job, now: Date): Thing => ({ id: job.id, title: job.question ? asks(job.question) : job.goal, sub: job.goal, face: { icon: "agent", square: true }, chip: dueChip({ at: job.due }, now) });
@@ -318,7 +330,7 @@ export function groups(sources: Sources, now = new Date()): Group[] {
   all["To read"] = [
     ...other2.filter((i) => i.kind !== "security").map(signal),
     ...bundles,
-    ...letters.map((i): Thing => ({ id: i.id, title: i.title, sub: parts(party(i.publisher), ago(i.published, now)), face: shop(i.publisher), of: "reading" })),
+    ...letters.map((i) => letter(i, now)),
   ];
   more("To read", "reading", brief.feed.count, brief.feed.items);
 
@@ -442,9 +454,9 @@ export function arrange(fresh: Group[], { board: old = { places: [], rest: [], o
     if (shown) rest.push({ ...r, n: shown });
   }
 
-  const row = (t: Thing): Thing => (answered(t) ? { ...t, sub: answers[t.id].said, said: false, chip: undefined, code: undefined, calm: true } : t);
-  const groups = grouped((name) => places.filter((p) => p.here && p.name === name).map((p) => row(p.thing)), rest);
-  const total = (list: Group[]) => list.filter(needs).reduce((sum, g) => sum + count(g.things.map(row), g.rest), 0);
+  const drawn = (t: Thing): Thing => (answered(t) ? { ...t, sub: answers[t.id].said, said: false, chip: undefined, code: undefined, calm: true } : t);
+  const groups = grouped((name) => places.filter((p) => p.here && p.name === name).map((p) => drawn(p.thing)), rest);
+  const total = (list: Group[]) => list.filter(needs).reduce((sum, g) => sum + count(g.things.map(drawn), g.rest), 0);
   const stay = places.filter((p) => p.here || !own.has(p.thing.id) || answered(p.thing));
   return { groups, news: total(now) - total(groups) + up, board: { places: stay, rest, own: Object.keys(answers) } };
 }

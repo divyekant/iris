@@ -1,10 +1,51 @@
-// What Find shows: from the answers of the engine to the rows of the list and the pieces of an answer
-// (docs/specs/2026-12-25-new-look.md, "Find").
-import type { AskSource, Summary } from "../api";
+// What Find shows for the words that the person typed: from the answers of the engine to the rows
+// of the list (docs/specs/2026-12-25-new-look.md, "Find").
+import { access } from "../access.svelte.ts";
+import { today } from "../act";
+import { get, type AskSource, type Item, type Matter, type Page, type Summary } from "../api";
+import { unexpired } from "../format";
 import { parts, type Turn } from "../ask.svelte.ts";
-import type { Thing } from "./brief";
+import { row, type Thing } from "./brief";
 import { sender } from "./mail";
-import { ago } from "./say";
+import { byMail, dated, type Mailed } from "./mailed";
+import { ago, suggests } from "./say";
+import { items as count } from "./topic";
+
+const STARTS = "when what where who whose whom how why which did does do is are am can could was were will would shall should has have had".split(" ");
+const START = new RegExp(`^(${STARTS.join("|")})(n?['’][a-z]{1,2})?\\s`, "i");
+/** Iris answers a question first, and Enter asks it. The person does not choose between a search and a question. */
+export const isQuestion = (text: string): boolean => /\?\s*$/.test(text) || START.test(text.trim());
+
+// These words are in a question, and they say nothing about the mail. Each word that starts a question is one of them.
+const SMALL = new Set([
+  ...STARTS,
+  ..."a about all an and any ask at be been by find for from get give he her his i if in it its last list mail mails email emails many me much must my need new next of on or our say says send sent she show tell that the their there they this to up we with you your".split(" "),
+]);
+const FILTER = /(^|\s)(from|to|after|before|label|form):/;
+
+const INSIDE = /[\p{L}\p{N}\p{M}]$/u;
+/**
+ * What the engine searches for: the text as it is, and of a question the words that say what it is about. The person
+ * can still type the last word only while the text ends with it. Else a space at the end says that it is complete.
+ */
+export function wanted(text: string): string {
+  if (!isQuestion(text)) return text;
+  const words = (text.match(/([a-z]+:)?"[^"]*"|\S+/g) ?? []).flatMap((part) => {
+    // The person wrote quotes and filters on purpose. Only the end of the sentence is not a part of them.
+    if (part.includes('"')) return part;
+    if (FILTER.test(part)) return part.replace(/[?!.,;]+$/, "");
+    const words = part.split(/[?!.,;:]+/).filter((word) => !/n['’]t$/i.test(word));
+    // "When's Dana's flight": the end after the mark is a word for the engine, and no mail has to have it.
+    return words.map((word) => word.replace(/['’](s|re|ll|ve|d|m)$/i, "")).filter((word) => word && !SMALL.has(word.toLowerCase()));
+  });
+  const last = words.at(-1);
+  if (!last) return "";
+  const typed = text.endsWith(last) && !INSIDE.test(text.slice(0, -last.length));
+  return words.join(" ") + (typed ? "" : " ");
+}
+
+/** The answer of `GET /api/search`: the newest mail first. `hostile` has the IDs of the dangerous ones. */
+export type Hits = { messages: Summary[]; hostile?: string[] };
 
 /** The row of a mail. A dangerous mail says so, and shows its address, because its name proves nothing. */
 export function mailRow(mail: Summary, bad = false, now = new Date()): Thing {
@@ -16,6 +57,55 @@ export function mailRow(mail: Summary, bad = false, now = new Date()): Thing {
     face: { text: who.face, ...(bad && { square: true, tone: "new" as const }) },
     chip: bad ? { text: "Dangerous", tone: "bad" } : undefined,
   };
+}
+
+const plain = (text: string) => text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+
+/** The topics with each of these words in the title. As in the mail, only the word that the person still types can be the start of a longer one. A topic has no sender and no date, so a filter finds none. A topic that Iris suggests is a question, as in the list of the topics. */
+export function topics(all: Matter[], text: string): Thing[] {
+  const words = FILTER.test(text) ? [] : plain(text);
+  if (!words.length) return [];
+  const fits = all.filter((m) => {
+    const title = plain(m.title);
+    return words.every((word, i) => title.some((t) => t === word || (i === words.length - 1 && INSIDE.test(text) && t.startsWith(word))));
+  });
+  return fits.map((m) => ({ id: m.id, title: m.status === "proposed" ? suggests(m) : m.title, sub: `${count(m.items.length)}${m.status === "proposed" ? " that can belong together" : ""}`, face: { icon: "topic", square: true } }));
+}
+
+/** One thing for each conversation, the first one. A code or an alert that is over is not there: its time is over, or somebody ended it. */
+function single(items: Item[], now: Date): Item[] {
+  const seen = new Set<string>();
+  return unexpired(items, now).filter((item) => {
+    if (item.form === "signal" && item.status !== "active") return false;
+    const thread = item.thread ?? (item.sources.find((s) => s.role === "origin") ?? item.sources[0])?.thread ?? item.id;
+    return !seen.has(thread) && seen.add(thread);
+  });
+}
+
+/** The rows of the newest things, one for each conversation. */
+export const lately = (items: Item[], now = new Date(), most = 5): Thing[] => single(items, now).slice(0, most).map((item) => row(item, now));
+
+/**
+ * The newest things of the engine, as many as `lately` needs, and as many again for the codes that end. The engine
+ * gives the things by their first mail, and one long conversation can fill a page. So the conversations with the newest
+ * replies come from a list of their own.
+ */
+export async function newest(most = 5): Promise<Item[]> {
+  const talks = get<Page>(`items?form=conversation&sort=latest&limit=${most}`);
+  talks.catch(() => {});
+  let all: Item[] = [];
+  let next: string | null = "";
+  const mailed: Mailed = {};
+  // shortcut: Iris looks at the newest 630 things only, so that a mailbox with thousands of old codes opens as fast.
+  // Read more when a mailbox shows fewer than 5 rows.
+  for (let page = 0; page < 4 && next !== null && all.length < most; page += 1) {
+    const got: Page = await get<Page>(`items?limit=${page ? 200 : 30}${next && `&before=${encodeURIComponent(next)}`}`);
+    all = single([...all, ...got.items], new Date());
+    Object.assign(mailed, got.mailed);
+    next = got.next;
+  }
+  const things = [...new Map([...all.slice(0, 2 * most), ...(await talks).items].map((item) => [item.id, item])).values()];
+  return byMail(things, mailed).map((item) => dated(item, mailed));
 }
 
 /** A piece of an answer: words, and the mails that say it. `last` is the last word, which stays on one line with its marks. */
@@ -41,9 +131,9 @@ export function saying(answer: string, from: AskSource[]): Piece[] {
   return out;
 }
 
-/** The mails of all answers, one time each. The place in this list, from 1, is the number of its mark. A stranger can write words that mislead an answer, so the mail says who it is from. */
+/** The mails of all answers, one time each, in the order that the person asked. The place in this list, from 1, is the number of its mark. A stranger can write words that mislead an answer, so the mail says who it is from. */
 export function sources(turns: Turn[], now = new Date()): { id: string; title: string; sub: string }[] {
-  const mails = new Map(turns.flatMap((t) => t.answer?.sources ?? []).map((s) => [s.message.id, s]));
+  const mails = new Map([...turns].sort((a, b) => (a.at ?? 0) - (b.at ?? 0)).flatMap((t) => t.answer?.sources ?? []).map((s) => [s.message.id, s]));
   return [...mails.values()].map(({ message, stranger }) => {
     const { id, title, sub } = mailRow(message, false, now);
     return { id, title, sub: `${sub}${stranger ? ". You do not know this sender" : ""}` };
