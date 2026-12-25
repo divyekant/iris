@@ -1,7 +1,7 @@
 // A finger on the phone in headless Chromium: the push of a row, the push and the pull of a page, and what Iris says after.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { DESKTOP, PHONE, serve } from "./ui-page.mjs";
+import { DESKTOP, finger, PHONE, serve } from "./ui-page.mjs";
 
 const { start: open } = await serve("ui-hand");
 const button = (page, name) => page.getByRole("button", { name, exact: true });
@@ -19,18 +19,7 @@ const says = (page, text) => notice(page).filter({ hasText: text }).waitFor();
 async function start(hash, options = {}) {
   const page = await open({ ...PHONE, ...options }, hash, "dev/parts.html");
   await page.locator(".roll").waitFor();
-  const wire = await page.context().newCDPSession(page);
-  const send = (type, ...points) => wire.send("Input.dispatchTouchEvent", { type, touchPoints: points.map(([x, y], id) => ({ x, y, id })) });
-  /** Put a finger on `at` (a locator or a point), and move it by `x`, `y` px. */
-  page.push = async (at, x, y, { hold = false, second = false } = {}) => {
-    const box = Array.isArray(at) ? null : await at.boundingBox();
-    const [left, top] = box ? [box.x + box.width / 2, box.y + Math.min(box.height / 2, 200)] : at;
-    await send("touchStart", [left, top]);
-    for (let i = 1; i <= 6; i++) await send("touchMove", [left + (x * i) / 6, top + (y * i) / 6]);
-    if (second) for (const type of ["touchStart", "touchMove"]) await send(type, [left + x, top + y], [left, top + 60]);
-    if (!hold) await send("touchEnd");
-  };
-  page.lift = () => send("touchEnd");
+  await finger(page);
   return page;
 }
 

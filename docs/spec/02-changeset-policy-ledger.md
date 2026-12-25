@@ -139,13 +139,22 @@ with no provider call. These rules apply:
 
 When the person closes, declines or defers a commitment in the web client,
 the engine makes a changeset with the author `person` and one action, as for
-an undo (section 7.4). The choice of the person is the approval. The engine
-submits and approves the action in one transaction, and then applies it in
-the same request. If the submit denies the action (for example, a date that
-is not valid), nothing stays. If the engine stops before the apply, the next
-tick applies the approved action.
+an undo (section 7.4). The choice of the person is the approval. The submit,
+the approval, the apply and the end of the conversation of the same mail are
+one transaction.
 
-There are two exceptions. The first one is Later (card R6-41,
+- If the engine stops before the commit, nothing stays. The tick has nothing
+  to apply, and the person sends the request again.
+- If the engine stops after the commit, the change is complete. A second
+  `defer` to the same day without a reason gives the entry of the first one,
+  with `changed` false. A second `close` or `decline` gets 409, because the
+  commitment is not `open` or `deferred`.
+- If the submit denies the action (for example, a date that is not valid),
+  nothing stays.
+- If the apply refuses the change, the request gets 409, and the `failed`
+  entry stays in the ledger.
+
+Two more requests are one transaction. The first one is Later (card R6-41,
 `docs/specs/2026-12-25-later-and-decisions.md`). When the person sets a
 commitment aside with `POST /api/later`, the submit, the approval and the
 apply of `defer` are one transaction. `POST /api/later/remove` starts and

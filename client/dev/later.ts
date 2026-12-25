@@ -5,8 +5,8 @@ import type { Decided, DecisionPage, LaterPage, LaterThing } from "../src/api";
 
 /** A thing now: its title, if it waits for the person, and the newest event. The mark grows with each event. `mails`: those of a conversation, and the newest one of a sender. */
 export type Seen = { title: string | null; waits: boolean; mark: string | number; mails?: string[] };
-/** `until` is null for a conversation that is done until a new mail comes (R6-26). */
-type Row = { n: number; id: string; until: string | null; since: string; mark: string | number; ended: boolean; back: boolean };
+/** `until` is null for a conversation that is done until a new mail comes (R6-26). `entry`: the answer to a commitment that it is a part of. */
+type Row = { n: number; id: string; until: string | null; since: string; mark: string | number; ended: boolean; back: boolean; entry?: string };
 type Key = (string | number)[];
 
 export type World = {
@@ -19,6 +19,8 @@ export type World = {
   /** The verb `defer` and its undo. A string is the reason of a 409, and false is a 404. */
   defer: (id: string, until: string) => boolean | string;
   undefer: (id: string) => boolean;
+  /** Take back the answer to a commitment, when it is still the last one. */
+  unanswer?: (entry: string) => unknown;
 };
 
 /** The body of a request as an object. Undefined: it is not JSON, or no object. */
@@ -35,6 +37,8 @@ export function bodyOf(text: string): Record<string, unknown> | undefined {
 const isId = (p: "m" | "v", id: unknown): id is string => typeof id === "string" && new RegExp(`^${p}-[1-9]\\d{0,18}$`).test(id) && BigInt(id.slice(2)) < 2n ** 63n;
 /** The IDs of mails (`seen`). The body of a request can hold anything. */
 export const areMails = (list: unknown): list is string[] => Array.isArray(list) && list.every((m) => isId("m", m));
+/** What Done with a bundle takes (`takes`): at most 1,000 numbers of letters with a comma between them, or nothing. */
+export const isTakes = (text: unknown): text is string => typeof text === "string" && (!text || (text.split(",").length <= 1000 && areMails(text.split(",").map((n) => `m-${n}`))));
 
 /** A real day, as `iris_changeset::is_date`: `Date` moves a day that is not there, so its text differs. */
 export function isDay(text: unknown): text is string {
@@ -132,6 +136,8 @@ export function laterOf(world: World, seed: Decided[]) {
       if (id.startsWith("c-")) return world.undefer(id) ? [200, { id }] : missing;
       const row = rowOf(id);
       if (row && step && row !== step && !step.back) return [409, { error: "You set this aside again since then. Look at it again." }];
+      // A conversation that ended with the answer to a task is one decision with it.
+      if (row?.entry && (!step || row === step)) world.unanswer?.(row.entry);
       if (row && (!step || row === step)) Object.assign(row, { ended: true, back: true });
       return world.look(id) ? [200, { id }] : missing;
     }
@@ -152,13 +158,14 @@ export function laterOf(world: World, seed: Decided[]) {
     return [200, { id, title: seen.title, until, since: row.since, record: changed ? row.n + 1 : null }];
   }
   /** The row of the thing until this day. A new one ends the row before it. */
-  function put(id: string, until: string | null, seen: Seen): Row {
+  function put(id: string, until: string | null, seen: Seen, entry?: string): Row {
     const row = rowOf(id);
     if (row?.until === until) return row;
     end(id);
-    const made: Row = { n: rows.length, id, until, since: new Date().toISOString(), mark: seen.mark, ended: false, back: false };
+    const made: Row = { n: rows.length, id, until, since: new Date().toISOString(), mark: seen.mark, ended: false, back: false, entry };
     rows.push(made);
-    record(() => ({ kind: "later", decision: until ? "later" : "done", id, title: world.look(id)?.title ?? null, count: 1, until, undone: made.back, undo: hides(made) ? { path: "/api/later/remove", body: { id, record: made.n + 1 } } : null }), made.since);
+    // A part of an answer is no decision of its own.
+    if (!entry) record(() => ({ kind: "later", decision: until ? "later" : "done", id, title: world.look(id)?.title ?? null, count: 1, until, undone: made.back, undo: hides(made) ? { path: "/api/later/remove", body: { id, record: made.n + 1 } } : null }), made.since);
     return made;
   }
   /** POST /api/items/{id}/done (R6-26), for the text of the body: the conversation is away until a new mail comes. */
@@ -178,6 +185,14 @@ export function laterOf(world: World, seed: Decided[]) {
     return [200, { id, done: true, record: put(id, null, it).n + 1 }];
   }
 
+  /** The conversation of a commitment ends with it, but not when it has a mail that the person did not see. */
+  function restWith(id: string, saw: string[], entry: string): void {
+    const it = world.look(id);
+    if (it?.waits && !rowOf(id) && !it.mails?.some((m) => !saw.includes(m))) put(id, null, it, entry);
+  }
+  /** The undo of an answer brings back what ended with it. */
+  const undone = (entry: string) => rows.filter((r) => r.entry === entry && !r.ended).forEach((r) => Object.assign(r, { ended: true, back: true }));
+
   /** How the thing is away now, for its page. */
   const awayOf = (id: string) => {
     const row = rowOf(id);
@@ -190,5 +205,5 @@ export function laterOf(world: World, seed: Decided[]) {
     away: Object.fromEntries(dated().filter((r) => !r.id.startsWith("v-")).map((r) => [r.id, r.until])),
   });
 
-  return { later, decisions, post, inBrief, record, end, done, isAway: (id: string) => !!rowOf(id), awayOf };
+  return { later, decisions, post, inBrief, record, end, done, restWith, undone, isAway: (id: string) => !!rowOf(id), awayOf };
 }

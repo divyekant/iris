@@ -21,12 +21,15 @@ type Answer = {
 };
 export const answers: Record<string, Answer> = $state({});
 
+/** What brought the thing of `page` to the brief, in the answers of now. */
+export const toldNow = (page: string): string[] => find(known(), [page])?.told ?? [];
+
 /**
- * The person answered the thing of `page`. `version`: the question or the request that the page shows, because the lists can come later. `work` ends when the engine has the answer. If it fails,
- * the thing comes back, and the page says why. When it gives a list of IDs, only these ended with the answer.
+ * The person answered the thing of `page`. `version`: the question or the request that the page shows, because the lists can come later. `told`: what ends with it.
+ * `work` ends when the engine has the answer. If it fails, the thing comes back, and the page says why.
+ * When it gives a list of IDs, only these ended with the answer.
  */
-export function settle(page: string, said: string, side: "done" | "later", work: Promise<unknown>, version?: string): void {
-  const { told = [] } = find(known(), [page]) ?? {};
+export function settle(page: string, said: string, side: "done" | "later", work: Promise<unknown>, version?: string, told = toldNow(page)): void {
   leaves(page, side);
   change(() => (answers[page] = { said, told, version, aside: side === "later" }));
   const mine = answers[page];
