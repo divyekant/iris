@@ -64,9 +64,10 @@
     change(() => (shown = next), {
       band: true,
       then() {
+        // Only the first band after the press moves the keyboard: a page with its own Stop looks after its buttons.
+        mine = false;
         if (!had || (document.activeElement && document.activeElement !== document.body)) return;
         (box ?? document.querySelector<HTMLElement>(".pane article, .list button"))?.focus({ preventScroll: true });
-        mine = false;
       },
     });
   }
