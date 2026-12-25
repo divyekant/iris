@@ -120,7 +120,8 @@ test("a mail, a model or a person never speaks in the voice font", () => {
         theirs++;
         continue;
       }
-      for (const [, value] of inner.matchAll(/\{([^{}#:/@][^{}]*)\}/g)) {
+      // An attribute, such as `onclick`, shows no words.
+      for (const [, value] of inner.replace(/\s[\w:-]+=\{[^{}]*\}/g, "").matchAll(/\{([^{}#:/@][^{}]*)\}/g)) {
         assert.ok(OF_IRIS.some((r) => r.test(value)), `${f}: ${all}\nIf these are not fixed words of Iris, add the class "theirs".`);
       }
     }

@@ -1,34 +1,10 @@
 // The frame of the new look in headless Chromium, on the fixtures dev server: the places, the
 // addresses, the way back, and the two layouts (docs/specs/2026-12-25-new-look.md, "The frame").
-import { test, after } from "node:test";
+import { test } from "node:test";
 import assert from "node:assert/strict";
-import { chromium } from "playwright-core";
-import { createServer } from "vite";
+import { DESKTOP, misfits, PHONE, serve } from "./ui-page.mjs";
 
-const browser = await chromium.launch();
-after(() => browser.close());
-const vite = await createServer({
-  root: new URL("..", import.meta.url).pathname,
-  mode: "fixtures",
-  // Its own cache: the other test files start Vite at the same time, and a shared dependency cache reloads the page.
-  cacheDir: "node_modules/.vite-ui-frame",
-  server: { port: 0, hmr: false },
-  logLevel: "error",
-});
-after(() => vite.close());
-await vite.listen();
-const base = vite.resolvedUrls.local[0];
-
-const DESKTOP = { viewport: { width: 1280, height: 800 }, reducedMotion: "reduce" };
-const PHONE = { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, reducedMotion: "reduce" };
-async function start(options, hash = "", search = "?look=new") {
-  const page = await browser.newPage(options);
-  page.setDefaultTimeout(5000);
-  page.errors = [];
-  page.on("pageerror", (e) => page.errors.push(String(e)));
-  await page.goto(base + search + hash);
-  return page;
-}
+const { browser, base, start } = await serve("ui-frame");
 const at = (page) => page.evaluate(() => location.hash);
 const places = (page) => page.getByRole("navigation", { name: "Places" });
 const place = (page, name) => places(page).getByRole("button", { name, exact: true });
@@ -284,15 +260,8 @@ test("each control is at least 44 px and nothing scrolls sideways, from 320 px o
   for (const width of [320, 360, 390, 768, 880, 881, 1024]) {
     const page = await start({ ...PHONE, viewport: { width, height: 740 } }, "#/find/todo/c-1");
     await page.locator("main h2").waitFor();
-    const { overflow, small, cut } = await page.evaluate(() => {
-      const all = [...document.querySelectorAll("a, button")].map((e) => [e, e.getBoundingClientRect()]);
-      return {
-        overflow: document.documentElement.scrollWidth - innerWidth,
-        small: all.filter(([, b]) => b.width < 44 || b.height < 44).map(([e, b]) => `${e.innerText} ${b.width}x${b.height}`),
-        cut: all.filter(([e]) => e.scrollWidth > e.clientWidth + 1).map(([e]) => e.innerText),
-      };
-    });
-    assert.deepEqual([overflow, small, cut], [0, [], []], `${width} px`);
+    const cut = await page.evaluate(() => [...document.querySelectorAll("nav button")].filter((e) => e.scrollWidth > e.clientWidth + 1).map((e) => e.innerText));
+    assert.deepEqual([await misfits(page), cut], [[], []], `${width} px`);
     await page.close();
   }
 });
