@@ -23,9 +23,9 @@ pub struct LedgerEntry {
     /// The mailbox that the entry changed (`a-1`). One entry changes one
     /// mailbox. `None` for a state verb, which changes no mailbox.
     pub account: Option<String>,
-    /// The address of that account, if the person removed it from Iris. The
-    /// status does not have it any more, and the ledger keeps what Iris
-    /// changed in it.
+    /// The address of that account, if the person removed it from Iris, also
+    /// while Iris still deletes its mail. The ledger keeps what Iris changed
+    /// in it.
     pub account_removed: Option<String>,
     /// Why the entry failed, or why the engine could not confirm each message.
     pub error: Option<String>,
@@ -274,7 +274,7 @@ const ENTRY: &str = "SELECT l.id, a.verb, {args}, l.state, l.at, substr(l.error,
         (SELECT CASE WHEN ac.address LIKE 'removed:%'
                      THEN substr(ac.address, length('removed:' || ac.id || ':') + 1)
                      ELSE ac.address END
-         FROM account ac WHERE ac.id = l.account_id AND ac.state = 'removed')
+         FROM account ac WHERE ac.id = l.account_id AND ac.state IN ('removing', 'removed'))
      FROM ledger l
      JOIN changeset_action a ON a.id = l.action_id
      JOIN changeset c ON c.id = a.changeset_id

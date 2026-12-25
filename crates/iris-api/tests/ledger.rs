@@ -268,16 +268,18 @@ async fn an_entry_names_its_mailbox() {
     assert!(p["entries"][0]["account_removed"].is_null());
 
     // The person removes the account. The entry stays, and it names the
-    // mailbox, also after the person adds the same address again.
-    s.remove_account("work@example.com", NOW).unwrap();
-    s.delete_removed(None, &mut |_| Ok(()), &mut |_| Ok(()))
-        .unwrap();
+    // mailbox: while Iris deletes the mail, after that, and after the person
+    // adds the same address again.
     let removed = async || {
         let (_, p) = call(&s, false, "/api/ledger").await;
         assert_eq!(p["entries"][0]["account"], format!("a-{b}"));
         assert_eq!(p["entries"][0]["account_removed"], "work@example.com");
         assert!(p["entries"][1]["account_removed"].is_null());
     };
+    s.remove_account("work@example.com", NOW).unwrap();
+    removed().await;
+    s.delete_removed(None, &mut |_| Ok(()), &mut |_| Ok(()))
+        .unwrap();
     removed().await;
     s.save_account_secret("gmail", "work@example.com", None, b"test", "active")
         .unwrap();
