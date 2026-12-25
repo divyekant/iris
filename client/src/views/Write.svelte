@@ -686,8 +686,10 @@
     {/if}
     <div class="foot">
       {#if shut?.see}
-        <!-- The Outbox has only a mail that waits. For each other state, the line above says all. -->
-        {#if shut.see === "waiting"}<a class="pill" href="#/outbox">Open the Outbox</a>{:else if shut.see === "review"}<a class="pill" href="#/review">Open Review</a>{/if}
+        <!-- The view that has the mail now. A mail that Iris saves is in the Outbox a moment later. -->
+        {#if shut.see === "review"}<a class="pill" href="#/review">Open Review</a>
+        {:else if shut.see === "waiting" || shut.see === "saving"}<a class="pill" href="#/outbox">Open the Outbox</a>
+        {:else}<a class="pill" href="#/history">Open History</a>{/if}
       {:else if shut}
         <button type="button" class="pill" onclick={anew}>Make a new {reply ? "reply" : "mail"}</button>
       {:else}

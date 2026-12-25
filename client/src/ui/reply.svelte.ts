@@ -38,6 +38,8 @@ type Form = {
   intent?: string;
   // The old look does not know the next ones. `part`: this mail can have had more people and files.
   from?: From; wrote?: Wrote; tried?: Tried; part?: boolean; fresh?: string[]; names?: Record<string, string>; base?: string; note?: string;
+  /** A new mail with the words of the draft that the person opened: Send does not change that draft. */
+  free?: boolean;
 };
 /** The mail that the engine took. The old look writes it with no `form` and no `thread`. */
 export type Taken = { write: string; to: string[]; subject: string; body: string; thread?: string; form?: Form };
@@ -174,9 +176,9 @@ export class Reply {
     const form = taken ? taken.form : (read<Form>(this.#place) ?? (opened && formOf(opened)));
     const fresh = form && opened && !taken && !read(this.#place);
     // What the next press can do with the draft, the engine says each time. Words that this window kept are from an older version.
-    if (form) this.#apply(opened && !taken ? { ...form, draft: formOf(fresh ? opened : { ...opened, version: undefined }).draft } : form);
+    if (form) this.#apply(opened && !taken && !form.free ? { ...form, draft: formOf(fresh ? opened : { ...opened, version: undefined }).draft } : form);
     if (fresh) this.#base = this.#says(form);
-    if (opened && !taken) this.#shut = shutBy(opened);
+    if (opened && !taken && !this.#free) this.#shut = shutBy(opened);
     if (taken) this.out = { ...taken, live: this.#way(taken.write) };
   }
 
@@ -334,7 +336,7 @@ export class Reply {
     const { to, cc, bcc } = this.people;
     return {
       account: this.from, to: [...to.list], cc: [...cc.list], bcc: [...bcc.list], files: this.files, subject: this.subject, body: this.#body,
-      key: this.#key, sig: this.#sig, flags: this.#flags, toText: to.text, ccText: cc.text, bccText: bcc.text, draft: this.#draft, intent: this.#intent, from: this.#from, wrote: this.#wrote, tried: this.#tried, part: this.#part, fresh: this.#fresh, names: this.#names, base: this.#base,
+      key: this.#key, sig: this.#sig, flags: this.#flags, toText: to.text, ccText: cc.text, bccText: bcc.text, draft: this.#draft, intent: this.#intent, from: this.#from, wrote: this.#wrote, tried: this.#tried, part: this.#part, fresh: this.#fresh, names: this.#names, base: this.#base, free: this.#free || undefined,
     };
   }
   #apply(form: Form): void {
@@ -342,7 +344,7 @@ export class Reply {
     [this.files, this.#body, this.#key, this.#sig, this.#flags] = [form.files ?? [], form.body ?? "", form.key ?? "", form.sig ?? "", form.flags ?? []];
     [this.#draft, this.#from, this.#wrote, this.#intent] = [form.draft ?? null, form.from ?? { parent: parentOf(this.#sig) }, form.wrote, form.intent ?? ""];
     [this.#names, this.#tried, this.#part, this.#fresh, this.#account, this.subject] = [form.names ?? {}, form.tried, !!form.part, form.fresh ?? [], form.account, this.thread ? "" : (form.subject ?? "")];
-    [this.#note, this.#base, this.#theirs] = [form.note ?? "", form.base, ""];
+    [this.#note, this.#base, this.#theirs, this.#free] = [form.note ?? "", form.base, "", !!form.free];
     // The old look has a field for what Iris must say. Here, Iris writes from the words of the person.
     if (!this.#body.trim()) [this.#body, this.#intent] = [this.#intent, ""];
   }
@@ -635,7 +637,7 @@ export class Reply {
       });
     }
     // The engine knows if the draft can change now. Before it made a draft of this mail, the draft that the person opened is as it was.
-    if (this.opened && !(state.draft ? state.change : this.opened.change)) {
+    if (this.opened && !(state.draft ? state.change : this.#free || this.opened.change)) {
       keep(`${this.#place}.taken`);
       return change(() => (this.over = true));
     }
@@ -648,7 +650,7 @@ export class Reply {
     if (this.opened && state.change && state.draft && state.draft !== this.opened.draft) {
       const place = writePlace(state.draft);
       // Another tab can have newer words of the person there.
-      if (!read(place)) keep(place, { ...form, key: "", sig: "", flags: [], tried: undefined, base: this.#says(form), note });
+      if (!read(place)) keep(place, { ...form, key: "", sig: "", flags: [], tried: undefined, free: undefined, base: this.#says(form), note });
       keep(this.#place);
       keep(`${this.#place}.taken`);
       replies.delete(this.#place);
@@ -685,7 +687,7 @@ export class Reply {
   }
   /** The person throws the words away. The notice has the way back. */
   discard(): void {
-    const [form, free] = [this.#form(), this.#free];
+    const form = this.#form();
     // The next page of this draft begins with the draft.
     if (this.opened) replies.delete(this.#place);
     change(() => {
@@ -701,7 +703,6 @@ export class Reply {
       replies.set(this.#place, now);
       change(() => {
         now.#apply(form);
-        now.#free = free;
         now.#changed();
       });
       now.renew();

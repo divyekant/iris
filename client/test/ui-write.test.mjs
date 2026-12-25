@@ -723,6 +723,35 @@ test("Discard of your words in a draft forgets the words of the other window too
   await page.says("This draft has other words in another place.");
 });
 
+test("a new mail of the words of a locked draft stays a new mail after a reload, and after a stop", async () => {
+  engine.accounts[0].state = null;
+  store("d-54", { account: "a-2", to: ["sam@new.example"], cc: [], subject: "The quote", body: "My own words", key: "k", sig: "", flags: [] });
+  engine.drafts["d-54"] = [200, { ...DRAFT, draft: "d-54", change: null, send: null }];
+  let page = await open("write/d-54");
+  await page.press("Make a new mail");
+  await until(() => (page.flushSync(), page.field("body")?.value === "My own words"));
+  // A reload has only what the browser keeps, and the draft can change again.
+  const kept = store("d-54");
+  page.destroy();
+  for (const [id, change] of [["d-55", "update"], ["d-56", null]]) {
+    store(id, kept);
+    engine.drafts[id] = [200, { ...DRAFT, draft: id, change, send: null }];
+    page = await open(`write/${id}`);
+    await until(() => (page.flushSync(), page.field("body")?.value === "My own words" && page.button("Send")));
+    engine.way = { state: "waiting", draft: "d-3", sending: true, leaves_at: new Date(Date.now() + 60_000).toISOString() };
+    await page.press("Send");
+    await page.says("Leaves in");
+    assert.equal(sent.filter((x) => x.path === "write").at(-1).body.draft, undefined);
+    // It stopped before Iris made a draft of it: the words come back.
+    engine.way = { state: "stopped", reason: "Iris could not save the mail.", draft: null };
+    await page.says("This mail did not leave. Iris could not save the mail.");
+    assert.equal(page.field("body").value, "My own words");
+    assert.ok(page.button("Send"));
+    await page.press("Discard");
+    page.destroy();
+  }
+});
+
 test("words of a reply whose draft is gone show under its conversation, with a way to a new reply", async () => {
   engine.accounts[0].state = null;
   store("d-51", { account: "a-1", to: [dana.address], cc: [], subject: "", body: "Yes, on Tuesday.", key: "k", sig: JSON.stringify([["t-1", "m-9"]]), flags: [], draft: { draft: "d-51", account: "a-1" } });
