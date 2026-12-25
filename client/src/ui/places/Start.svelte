@@ -180,6 +180,12 @@
             {:else}
               <Lost of={now ? setting : status} what={now ? "the setting of the AI" : "how far the copy is"} />
             {/if}
+            <!-- The step stays when a later read fails, but its words can be old then. -->
+            {#if at && status.error}
+              <Lost of={status} what="how far the copy is" />
+            {:else if at && stage === 2}
+              <Lost of={setting} what="the setting of the AI" />
+            {/if}
             {#if stop && stage === 2}
               <div class="box look"><b>{account ? "One copy stopped" : "The copy stopped"}</b><span>{signIn(stop).who} stopped the sign-in of {stop.address}.</span><span class="two"><Btn label="Sign in again" tiny act={() => goes("begun", true)} /></span></div>
             {/if}

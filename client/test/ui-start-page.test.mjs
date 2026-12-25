@@ -24,7 +24,7 @@ async function start(options, engine = {}, { kept = "", hash = "" } = {}) {
       page.sent.push([path, route.request().postDataJSON()]);
       await route.fulfill({ json: answer(route.request().postDataJSON()) });
     });
-  await page.route("**/api/status", async (route) => (await it.late, it.away ? route.abort() : route.fulfill({ json: { ...(await (await route.fetch()).json()), ...it.say } })));
+  await page.route("**/api/status", async (route) => (await it.late, it.broken ? route.fulfill({ status: 500, json: { error: "The store is busy." } }) : it.away ? route.abort() : route.fulfill({ json: { ...(await (await route.fetch()).json()), ...it.say } })));
   await page.route("**/api/model", async (route) => {
     if (route.request().method() === "POST") {
       page.sent.push(["model", route.request().postDataJSON()]);
@@ -204,6 +204,26 @@ test("while Iris does not answer, the step and the words stay", async () => {
   assert.equal(await page.getByLabel("API key").inputValue(), "sk-test");
   assert.equal(await page.locator("main .btn.go:not(.off)").count(), 0);
   await page.done();
+});
+
+test("when a read fails after the first one, the step says that it can be old, and the words stay", async () => {
+  for (const kept of ["begun", "read"]) {
+    const page = await start(DESKTOP, connected, { kept });
+    await title(page, kept === "read" ? "Choose what reads your mail." : "Iris copies your mail.");
+    if (kept === "read") {
+      await page.getByText("Anthropic", { exact: true }).click();
+      await page.getByLabel("API key").fill("sk-test");
+    }
+    assert.equal(await page.getByText("This page can be old").count(), 0);
+    page.engine.broken = true;
+    await page.getByText("This page can be old").waitFor();
+    await page.getByText("Iris could not read how far the copy is again. The store is busy.").waitFor();
+    if (kept === "read") assert.equal(await page.getByLabel("API key").inputValue(), "sk-test");
+    page.engine.broken = false;
+    await press(page, "Try again");
+    await page.getByText("This page can be old").waitFor({ state: "detached" });
+    await page.done();
+  }
 });
 
 test("an address of another place opens there, and the brief brings the first start", async () => {
