@@ -459,6 +459,57 @@ test("the reason changes while a new mail waits for a press: the titles are righ
   await button(page, "1 new thing came in. Show it").click();
   await row(page, "d-16").waitFor();
   assert.deepEqual(await rows(page), ["d-14", "d-15", "d-16"]);
+  // Also when each mail that stands there is gone, no title says that a mail leaves soon.
+  answers.outbox = box(send(18));
+  await later(page, 5000);
+  await button(page, "1 new thing came in. Show it").waitFor();
+  assert.deepEqual([await groups(page), await rows(page)], [["Waits until you choose “Follow my rules”"], ["d-14", "d-15", "d-16"]]);
+  answers.status = STATUS;
+  await later(page, 5000);
+  await page.getByRole("heading", { name: "Leaves soon" }).waitFor();
+  answers.status = { ...STATUS, mode: "observe" };
+  await later(page, 5000);
+  await page.getByRole("heading", { name: "Waits until you choose “Follow my rules”" }).waitFor();
+  assert.deepEqual([await groups(page), await rows(page)], [["Waits until you choose “Follow my rules”"], ["d-14", "d-15", "d-16"]]);
+  await button(page, "1 new thing came in. Show it").waitFor();
+  assert.deepEqual(page.errors, []);
+  await page.close();
+});
+
+test("the reason above the mails is the one of the mails that stand there, not of a new one that waits for a press", async () => {
+  const BCC = "Waits, because Iris did not check yet that Gmail hides Bcc";
+  const answers = { outbox: box(send(14), send(15)) };
+  const page = await start(DESKTOP, "#/activity", answers);
+  await row(page, "d-14").waitFor();
+  answers.outbox = box(send(16, { bcc_check: "gmail" }));
+  await later(page, 5000);
+  await button(page, "1 new thing came in. Show it").waitFor();
+  assert.match(await row(page, "d-14").innerText(), /It does not wait any more/);
+  assert.equal(await page.locator(".list").getByText(BCC).count(), 0);
+  await button(page, "1 new thing came in. Show it").click();
+  await row(page, "d-16").waitFor();
+  assert.equal(await page.locator(".list").getByText(BCC, { exact: true }).count(), 1);
+  assert.doesNotMatch(await row(page, "d-16").innerText(), /Waits/);
+  // Two mails with different reasons have no words above them, so each one says its own.
+  answers.outbox = box(send(16, { bcc_check: "gmail" }), send(17));
+  await later(page, 5000);
+  await button(page, "1 new thing came in. Show it").click();
+  await row(page, "d-17").waitFor();
+  assert.equal(await page.locator(".list").getByText(BCC, { exact: true }).count(), 0);
+  assert.match(await row(page, "d-16").innerText(), new RegExp(BCC));
+  // In the full list, a mail that stands below another title says its reason itself.
+  answers.outbox = box(send(16), send(17));
+  await later(page, 5000);
+  await page.evaluate(() => (location.hash = "#/activity/outbox"));
+  await row(page, "d-17").waitFor();
+  answers.outbox = box(send(16, { bcc_check: "gmail" }), send(17));
+  await later(page, 5000);
+  await button(page, "1 thing changed. Show it").waitFor();
+  assert.deepEqual([await groups(page), await rows(page)], [["Leaves soon"], ["d-16", "d-17"]]);
+  assert.match(await row(page, "d-16").innerText(), new RegExp(BCC));
+  await button(page, "1 thing changed. Show it").click();
+  await page.getByRole("heading", { name: BCC }).waitFor();
+  assert.doesNotMatch(await row(page, "d-16").innerText(), /Waits/);
   assert.deepEqual(page.errors, []);
   await page.close();
 });

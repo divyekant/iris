@@ -1,7 +1,7 @@
 // What Activity reads from the engine, and the list that stays in its place while the person looks at it (card R6-39).
 import { untrack } from "svelte";
 import { get, type Brief, type HandledAction, type HandledPage, type Item, type Job, type JobPage, type JobSession, type LedgerEntry, type LedgerMessage, type LedgerMessages, type LedgerPage, type Outbox, type OutboxSend, type Page as Items } from "../api";
-import { hold, regroup, type Group } from "./activity";
+import { hold, type Group } from "./activity";
 import type { Change } from "./brief";
 import { live, type Live } from "./load.svelte.ts";
 import { change } from "./motion";
@@ -107,11 +107,13 @@ const LATE = 5 * SECOND;
  * row keeps its place (`hold`). A press on the button, or a person who comes back after 5 minutes, brings the new things in.
  * A new day does it too, because each title of a day has other words then. Both show the list of before until each of
  * `lists` answered again, so the rows move one time.
+ * `title`: as long as it gives words, they are the one title above all rows. It moves no row, so it needs no press.
  */
 export class Steady {
   #now: () => Group[];
   #lists: Live<unknown>[];
   #cut: (id: string, group: string) => boolean;
+  #title: () => string;
   #from = $state.raw<number[]>([]);
   #shown = $state.raw<Group[] | null>(null);
   /** A new list comes in as soon as each of `lists` answered. */
@@ -123,10 +125,11 @@ export class Steady {
     return this.#due ? { ...held, news: 0, moved: 0 } : held;
   });
 
-  constructor(lists: Live<unknown>[], time: { readonly now: Date }, now: () => Group[], cut: (id: string, group: string) => boolean = () => false) {
+  constructor(lists: Live<unknown>[], time: { readonly now: Date }, now: () => Group[], cut: (id: string, group: string) => boolean = () => false, title = () => "") {
     this.#lists = lists;
     this.#now = now;
     this.#cut = cut;
+    this.#title = title;
     untrack(() => this.#wait());
     const today = $derived(shortDay(time.now.toISOString()));
     let was = untrack(() => today);
@@ -163,7 +166,10 @@ export class Steady {
   }
 
   get groups(): Group[] {
-    return this.#seen.groups;
+    const { groups } = this.#seen;
+    const name = this.#title();
+    const rows = name ? groups.flatMap((g) => g.things) : [];
+    return rows.length ? [{ name, things: rows }] : groups;
   }
   /** How many new things wait for a press. */
   get news(): number {
@@ -196,8 +202,6 @@ export class Steady {
   }
   /** Bring the new things in. */
   show = (): void => change(() => this.#take());
-  /** Each row goes to its group of now, with no press. New things still wait for one, or for the answers of the lists. */
-  regroup = (): void => change(() => this.#shown && (this.#shown = regroup(this.#shown, this.#now())));
   /** Read one part more of a list, and show it. The rows that are there stay. */
   more = async (list: Live<unknown>): Promise<void> => {
     await more(list);

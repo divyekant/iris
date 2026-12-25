@@ -1,6 +1,6 @@
 <!-- Activity: what waits for you, the mails that leave, the jobs, and what Iris did. -->
 <script lang="ts">
-  import { headline, history, jobs, leaving, reason } from "../activity";
+  import { below, headline, history, jobs, leaving, reason } from "../activity";
   import { box, clock, hidden, jobsOf, ledger, requests, Steady } from "../activity.svelte.ts";
   import { halted } from "../leaving.svelte";
   import { open, show } from "../nav.svelte.ts";
@@ -33,7 +33,7 @@
     (id) => /^l-/.test(id),
   );
 
-  const why = $derived(sends.data ? reason(sends.data, time.now, halt.clock) : "");
+  const why = $derived(reason(board.of("outbox")));
   const known = $derived(!!(work.data && changes.data && sends.data));
   const title = $derived(board.empty && board.current ? "Nothing runs now." : known ? headline(board.of("asks"), board.of("outbox"), board.current) : NAMES.activity);
   // The newest steps, day by day. "What happened" is the title of today.
@@ -49,7 +49,7 @@
 </script>
 
 {#snippet group(name: string, title: string, list: string)}
-  {@const rows = board.of(name)}
+  {@const rows = name === "outbox" ? below(board.of(name), why) : board.of(name)}
   <ActivityRows rows={rows.slice(0, ROWS)} none={name === "jobs" && board.current ? "No job runs now." : ""} more={rows.length > ROWS ? () => show(list) : undefined} label="Show all in {title}" />
 {/snippet}
 

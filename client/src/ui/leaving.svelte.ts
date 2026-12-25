@@ -17,6 +17,8 @@ export type Left = { note: string; part?: number; command?: string };
 
 /** Why Iris makes no change at all, also no send: you stopped it, or it only looks. */
 const why = (): "" | "stopped" | "looks" => (stopState.stopped ? "stopped" : access.looks ? "looks" : "");
+/** What each mail waits for then. */
+export const HELD: Record<string, string> = { stopped: "Waits until you press Resume", looks: "Waits until you choose “Follow my rules”" };
 /** Why a mail shows no time: the same reasons, or `again`. Then Iris goes on and the mail leaves soon, but the page does not have its new time yet. */
 export type Halt = "" | "stopped" | "looks" | "again";
 
@@ -53,8 +55,7 @@ export function left(box: Outbox, draft: string, now: number, halt = ""): Left |
 }
 /** The same for one mail. Each page that shows a mail that leaves has these words. */
 export function wait(send: { sending: boolean; bcc_check?: string | null; leaves: string | null }, now: number, halt = ""): Left {
-  if (halt === "stopped") return { note: "Waits until you press Resume" };
-  if (halt === "looks") return { note: "Waits until you choose “Follow my rules”" };
+  if (HELD[halt]) return { note: HELD[halt] };
   if (!send.sending) return { note: "Waits, because sending is off", command: "iris sending on" };
   if (send.bcc_check) return { note: `Waits, because Iris did not check yet that ${PROVIDER[send.bcc_check] ?? send.bcc_check} hides Bcc`, command: "iris sending bcc-test" };
   if (halt === "again") return { note: SOON };
