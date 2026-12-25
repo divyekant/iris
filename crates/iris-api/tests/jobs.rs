@@ -563,6 +563,38 @@ async fn one_job_names_its_newest_session() {
     assert_eq!(v["session"]["exit"], Value::Null);
 }
 
+/// Card R6-27: a step of a job can be of an agent before the newest one. The
+/// page finds it by the time: one entry for each change of the agent.
+#[tokio::test]
+async fn one_job_names_each_agent_that_worked_on_it() {
+    let dir = temp("agents");
+    let s = store(&dir);
+    let job = iris_job::create(&s, "Get the contract.", None, NOW).unwrap();
+    let other = iris_job::create(&s, "Book the room.", None, NOW).unwrap();
+    let uri = format!("/api/jobs/{}", iris_job::format_job_id(job));
+    assert_eq!(get(&s, &uri).await.1["agents"], json!([]));
+
+    let run = |job, agent, at| {
+        let id = iris_job::register(&s, job, agent, at).unwrap();
+        iris_job::end(&s, id, iris_job::EndReason::Exit, Some(0), at + 1).unwrap();
+        iris_job::reap(&s, id, at + 1).unwrap();
+    };
+    run(job, "codex", NOW + 10_000);
+    run(other, "claude-code", NOW + 20_000);
+    run(job, "codex", NOW + 30_000);
+    run(job, "iris", NOW + 40_000);
+    run(job, "codex", NOW + 50_000);
+    let at = |s: i64| format!("2026-11-16T00:00:{s}Z");
+    assert_eq!(
+        get(&s, &uri).await.1["agents"],
+        json!([
+            { "at": at(10), "agent": "codex" },
+            { "at": at(40), "agent": "iris" },
+            { "at": at(50), "agent": "codex" },
+        ])
+    );
+}
+
 /// Issue 791: the list gives the newest session of each working job of the
 /// page, by job ID, so that it can say when no agent works on a job. A
 /// working job with no session has null. A job in another state has no

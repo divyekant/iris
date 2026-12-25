@@ -224,6 +224,9 @@ fn write_job_in(c: &Connection, row: i64, out: &mut impl Write) -> Result<()> {
     out.write_all(b",\"session\":").map_err(io)?;
     let session = newest_session(c, row)?;
     serde_json::to_writer(&mut *out, &session).map_err(|e| io(std::io::Error::other(e)))?;
+    out.write_all(b",\"agents\":").map_err(io)?;
+    let agents = agents(c, row).map_err(sql)?;
+    serde_json::to_writer(&mut *out, &agents).map_err(|e| io(std::io::Error::other(e)))?;
     out.write_all(b",\"cost\":").map_err(io)?;
     let cost = cost(c, row).map_err(job_error)?;
     serde_json::to_writer(&mut *out, &cost).map_err(|e| io(std::io::Error::other(e)))?;
@@ -278,6 +281,23 @@ fn newest_session(c: &Connection, job: i64) -> Result<Value> {
         "exit": s.exit_code,
         "ended": s.ended_ms.map(rfc3339),
     }))
+}
+
+/// Which agent worked on `job`, and from when: `[{"at", "agent"}]`, the oldest
+/// first. A session with the agent of the session before it adds nothing, so
+/// the list has one entry for each change of the agent. An event of the job
+/// names no agent; the page finds it here by the time.
+fn agents(c: &Connection, job: i64) -> rusqlite::Result<Value> {
+    let mut q = c.prepare_cached(
+        "SELECT registered_at, agent FROM (
+           SELECT id, registered_at, agent, lag(agent) OVER (ORDER BY id) AS before
+           FROM job_session WHERE job_id = ?1)
+         WHERE before IS NULL OR before <> agent ORDER BY id",
+    )?;
+    let rows = q.query_map([job], |r| {
+        Ok(json!({ "at": rfc3339(r.get(0)?), "agent": r.get::<_, String>(1)? }))
+    })?;
+    rows.collect()
 }
 
 fn sql(e: rusqlite::Error) -> Error {
@@ -828,7 +848,10 @@ fn scope_list(c: &Connection, job: i64) -> rusqlite::Result<Value> {
               WHERE m.thread_id = s.thread_id
               ORDER BY coalesce(h.date, m.internal_date, 0), m.id LIMIT 1)
            ELSE json_extract(i.doc, '$.title') END,
-           (SELECT count(*) FROM job_scope_message sm WHERE sm.scope_id = s.id)
+           (SELECT count(*) FROM job_scope_message sm WHERE sm.scope_id = s.id),
+           (SELECT m.id FROM job_scope_message sm JOIN message m ON m.id = sm.message_id
+            WHERE sm.scope_id = s.id AND m.gone_at IS NULL
+            ORDER BY m.internal_date DESC, m.id DESC LIMIT 1)
          FROM job_scope s LEFT JOIN item i ON i.id = s.item_id
            LEFT JOIN job_scope_form sf ON sf.scope_id = s.id
          WHERE s.job_id = ?1 AND s.revoked_at IS NULL ORDER BY s.id",
@@ -851,6 +874,7 @@ fn scope_list(c: &Connection, job: i64) -> rusqlite::Result<Value> {
             "kind": if thread.is_some() { "thread" } else { "item" },
             "label": r.get::<_, Option<String>>(3)?,
             "messages": r.get::<_, i64>(4)?,
+            "newest": r.get::<_, Option<i64>>(5)?.map(|m| format_id(Kind::Message, m)),
         }))
     })?;
     Ok(Value::Array(rows.collect::<rusqlite::Result<_>>()?))
