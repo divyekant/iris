@@ -90,6 +90,17 @@ test("a mail that comes or leaves while the page is open is right after the next
   await page.clock.runFor(61_000);
   await page.getByRole("heading", { name: "19 dangerous mails." }).waitFor();
   assert.deepEqual(await shown(), ids);
+  // So many mails come that they fill a page or more. A press still shows older ones, and the keyboard goes to the first of them.
+  for (const came of [50, 130]) {
+    ids = Array.from({ length: 80 }, (_, i) => i + 1);
+    await page.reload();
+    await button(page, "Show 50 more").focus();
+    ids = [...Array.from({ length: came }, (_, i) => 1000 + i), ...ids];
+    await page.keyboard.press("Enter");
+    await page.waitForFunction((n) => document.querySelectorAll("main button.old").length === n, came + 62);
+    assert.deepEqual(await shown(), ids.slice(0, came + 62));
+    await page.locator("main button.old:focus", { hasText: "Locked 13" }).waitFor();
+  }
   assert.deepEqual(page.errors, []);
   await page.close();
 });

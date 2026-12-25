@@ -4,7 +4,7 @@
   import { get, own, type HeldMail } from "../../api";
   import { capital, count } from "../../format";
   import { live, type Live } from "../load.svelte.ts";
-  import { reach } from "../more";
+  import { missing, reach, STEP } from "../more";
   import { open } from "../nav.svelte.ts";
   import Btn from "../parts/Btn.svelte";
   import Lost from "../parts/Lost.svelte";
@@ -13,22 +13,22 @@
 
   type Mails = { count: number; messages: HeldMail[]; next: string | null };
   const FIRST = 12;
-  const STEP = 50;
   /**
-   * The first `want` mails of now. Each read starts at the newest one, also for more of them: another tab can let a mail
+   * The first mails of now: as many as the page had, or `STEP` below the `old` ones. Each read starts at the newest one, also for more of them: another tab can let a mail
    * in, and a new one can come. A mail can move between two answers, so each one has one place.
    */
-  async function read(want: number): Promise<Mails> {
+  async function read(old?: ReadonlySet<string>): Promise<Mails> {
+    // The person comes back to as many mails as this page had.
+    const first = Math.max(FIRST, thing.data?.messages.length ?? 0);
     let list: Mails = { count: 0, messages: [], next: null };
     do {
-      const limit = Math.min(200, want - list.messages.length);
+      const limit = Math.min(200, missing(list.messages, first, old));
       const page = await get<Mails>(`held?limit=${limit}${list.next ? `&after=${list.next}` : ""}`);
       list = { ...page, messages: [...new Map([...list.messages, ...page.messages].map((m) => [m.id, m])).values()] };
-    } while (list.next && list.messages.length < want);
+    } while (list.next && missing(list.messages, first, old));
     return list;
   }
-  // The person comes back to as many mails as this page had.
-  const thing: Live<Mails> = live("held", 60_000, () => read(Math.max(FIRST, thing.data?.messages.length ?? 0)));
+  const thing: Live<Mails> = live("held", 60_000, () => read());
   const mails = $derived(thing.data);
   const one = $derived(mails?.count === 1);
   const left = $derived(mails?.next ? Math.max(1, mails.count - mails.messages.length) : 0);
@@ -43,7 +43,7 @@
     busy = true;
     problem = "";
     try {
-      await thing.write(() => read(old.size + STEP));
+      await thing.write(() => read(old));
     } catch (e) {
       problem = own(e) || "Iris could not read more mails. Try again.";
     }
