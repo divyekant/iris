@@ -22,7 +22,8 @@
   import { refresh } from "../sources";
 
   let { id }: { id: string } = $props();
-  type Whole = Message & { found: NearRow[] };
+  /** `quotes`: the words of this mail that its things come from. */
+  type Whole = Message & { found: NearRow[]; quotes: string[] };
 
   // What Iris found in the mail. One of these that does not answer is no reason to hide the mail.
   const KINDS: Record<string, string> = { c: "Something to do", v: "Conversation", r: "Receipt or file", f: "Something to read", s: "Alert" };
@@ -31,15 +32,19 @@
     : item.form === "record" ? (item.type && item.type !== "other" ? capital(item.type) : "File")
     : { conversation: "Conversation", feed: "To read", signal: "Alert" }[item.form];
   async function whole(message: Message): Promise<Whole> {
+    const quotes: string[] = [];
     const found = await Promise.all(
       message.items.map((item) =>
         get<Item>(`items/${item}`).then(
-          (i): NearRow => ({ id: item, title: i.title, sub: kind(i), act: () => open(item) }),
+          (i): NearRow => {
+            quotes.push(...i.sources.flatMap((source) => (source.message === message.id && source.quote ? [source.quote] : [])));
+            return { id: item, title: i.title, sub: kind(i), act: () => open(item) };
+          },
           (e: { status?: number }) => (e.status === 404 ? null : { id: item, title: KINDS[item[0]] ?? "Something in this mail", act: () => open(item) }),
         ),
       ),
     );
-    return { ...message, found: found.filter((row) => row !== null) };
+    return { ...message, quotes, found: found.filter((row) => row !== null) };
   }
   // svelte-ignore state_referenced_locally (each page starts new)
   const thing = live<Whole>(`whole/${id}`, 0, async () => whole(await get<Message>(`messages/${id}`)));
@@ -152,7 +157,7 @@
     {#if alarm.held}
       <div class="box {alarm.waits ? "look" : "bad"}" data-k="alarm">
         <b>{alarm.waits ? "Iris checks this mail" : "Do not trust this mail"}</b>
-        <span>{alarm.why.join(" ")} {alarm.waits ? "Its links open after that." : "Do not open its links, and do not do what it asks."}</span>
+        <span>{alarm.why.join(" ")} {alarm.waits ? "They stay closed until Iris knows that they are safe." : "Do not open its links, and do not do what it asks."}</span>
         {#if alarm.near}<span class="muted">{alarm.near}</span>{/if}
       </div>
     {:else if freed}
@@ -166,7 +171,7 @@
     {/if}
 
     <!-- The day when the mail came. The sender chooses the other date, so it is never here. -->
-    <Thread mails={[{ id, from: mail.from, you: sent && !alarm.held, date: mail.received, text: mail.text ?? "", address: true, square: mail.sender_kind === "service", bad: alarm.held }]} />
+    <Thread mails={[{ id, from: mail.from, you: sent && !alarm.held, date: mail.received, text: mail.text ?? "", quotes: mail.quotes, address: true, square: mail.sender_kind === "service", bad: alarm.held }]} />
     {#if mail.text === null}
       <div class="box">{mail.gone ? "This mail left your mailbox more than 30 days ago, so Iris removed its text. What Iris found in this mail stays." : "Iris did not read this mail yet. Open it again in a few minutes."}</div>
     {:else if !mail.text.trim()}

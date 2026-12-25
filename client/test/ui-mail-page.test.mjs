@@ -43,6 +43,22 @@ test("a mail shows its words, who has it and what Iris found in it, and Reply op
   await page.close();
 });
 
+test("the words that a thing comes from have the mark, and a quote of another mail or of a dangerous one has none", async () => {
+  const quotes = (id) => [{ message: id, quote: "Can you review section 4 by Tuesday?" }, { message: "m-1", quote: "The rest is the same." }, { message: id }].map((source) => ({ thread: "t-1", role: "origin", ...source }));
+  const marks = async (hold) => {
+    const page = await start(DESKTOP, "m-9107", async (p) => {
+      await p.route("**/api/items/c-311", async (r) => r.fulfill(json({ ...(await (await r.fetch()).json()), sources: quotes("m-9107") })));
+      if (hold) await p.route("**/api/messages/m-9107", async (r) => r.fulfill(json({ ...(await (await r.fetch()).json()), hostile: ["link"], holds: ["link"] })));
+    });
+    await main(page).getByText("Can you review section 4 by Tuesday?").waitFor();
+    await page.locator("aside section button").first().waitFor();
+    const all = await page.locator("[data-mail] mark").allInnerTexts();
+    await page.close();
+    return all;
+  };
+  assert.deepEqual([await marks(false), await marks(true)], [["Can you review section 4 by Tuesday?"], []]);
+});
+
 test("a dangerous mail says why, and lets the person in only after its words", async () => {
   const page = await start(PHONE, "m-9101");
   const alarm = page.locator(".box.bad");
@@ -145,9 +161,21 @@ test("spam and a mail that left the mailbox have no step that cannot work", asyn
 
 test("a mail whose links Iris did not check yet has no link and no reply", async () => {
   const page = await start(DESKTOP, "m-9109");
-  assert.match(await page.locator(".box.look").innerText(), /^Iris checks this mail\nIris did not check its links yet\./);
+  assert.match(await page.locator(".box.look").innerText(), /^Iris checks this mail\nIris did not check its links yet\. They stay closed until Iris knows that they are safe\.$/);
   assert.deepEqual([await page.locator("[data-mail] a").count(), await button(page, "Reply").count()], [0, 0]);
-  await page.route("**/api/messages/m-9109", async (r) => r.fulfill(json({ ...(await (await r.fetch()).json()), holds: [] })));
+  // The check can end in two ways. Here it finds a link that lies.
+  let end = { hostile: ["link"], holds: ["link"] };
+  await page.route("**/api/messages/m-9109", async (r) => r.fulfill(json({ ...(await (await r.fetch()).json()), ...end })));
+  await button(page, "Look again").click();
+  await page.getByText("Do not trust this mail").waitFor();
+  assert.deepEqual([await page.locator("[data-mail] a").count(), await button(page, "Reply").count()], [0, 0]);
+  // And here it finds nothing.
+  end = { holds: ["check"] };
+  await page.evaluate(() => (location.hash = "#/find/m-9105"));
+  await page.getByRole("heading", { name: "Re: Contract draft v3" }).waitFor();
+  await page.evaluate(() => (location.hash = "#/find/m-9109"));
+  await button(page, "Look again").waitFor();
+  end = { holds: [] };
   await button(page, "Look again").click();
   await button(page, "Reply").waitFor();
   assert.equal(await page.locator("[data-mail] a").count(), 1);
