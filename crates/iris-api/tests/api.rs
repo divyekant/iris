@@ -2146,6 +2146,127 @@ async fn the_holds_of_a_message_agree_with_the_gates_of_hostile_mail() {
     }
 }
 
+/// Card R6-38: the list has each kind of hostile mail of any age, newest
+/// first by the date of the provider, on pages that repeat and skip nothing.
+#[tokio::test]
+async fn the_held_list_has_each_hostile_mail_once_newest_first() {
+    let dir = temp("held");
+    let (store, _) = filled(&dir);
+    exec(&store, "UPDATE message SET hostile = NULL", []);
+    let (code, none) = get(&store, "/api/held").await;
+    assert_eq!(code, StatusCode::OK);
+    assert_eq!(none, json!({"count": 0, "messages": [], "next": null}));
+
+    // Three marked mails with one date, an old one, one with no date, one
+    // with the label of spam, one of a hostile sender, one that is gone, and
+    // one with an empty list of marks.
+    for (row, marks, date) in [
+        (3, "[\"dmarc\"]", Some(NOW)),
+        (4, "[\"link\"]", Some(NOW)),
+        (5, "[\"spoof\"]", Some(NOW)),
+        (6, "[\"phishing\"]", Some(1)),
+        (7, "[\"spam\"]", None),
+        (8, "[]", Some(NOW - 1)),
+        (9, "[]", Some(NOW + 1)),
+        (10, "[\"dmarc\"]", Some(NOW)),
+        (11, "[]", Some(NOW)),
+    ] {
+        exec(
+            &store,
+            "UPDATE message SET hostile = ?2, internal_date = ?3 WHERE id = ?1",
+            rusqlite::params![row, marks, date],
+        );
+    }
+    exec(&store, "UPDATE message SET gone_at = 1 WHERE id = 10", []);
+    // The header date of the sender does not move a mail.
+    exec(
+        &store,
+        "UPDATE header SET date = ?1 WHERE message_id = 6",
+        [NOW * 2],
+    );
+    exec(
+        &store,
+        "INSERT INTO label(account_id, provider_id, name, kind)
+         SELECT account_id, 'SPAM', 'SPAM', 'system' FROM message WHERE id = 8
+         ON CONFLICT DO NOTHING",
+        [],
+    );
+    exec(
+        &store,
+        "INSERT INTO message_label(message_id, label_id)
+         SELECT 8, id FROM label WHERE provider_id = 'SPAM'",
+        [],
+    );
+    exec(
+        &store,
+        "UPDATE header SET from_addr = 'bad@hostile.example' WHERE message_id = 9",
+        [],
+    );
+    sender(&store, "Bad@hostile.example", Some("hostile"));
+
+    let want = ["m-9", "m-5", "m-4", "m-3", "m-8", "m-6", "m-7"];
+    let (_, all) = get(&store, "/api/held").await;
+    assert_eq!(ids(&all["messages"]), want);
+    assert_eq!(all["count"], 7);
+    assert_eq!(all["next"], Value::Null);
+    for limit in 1..=7 {
+        let mut seen = Vec::new();
+        let mut uri = format!("/api/held?limit={limit}");
+        loop {
+            let (code, page) = get(&store, &uri).await;
+            assert_eq!(code, StatusCode::OK);
+            assert_eq!(page["count"], 7);
+            seen.extend(ids(&page["messages"]).into_iter().map(str::to_owned));
+            let Some(next) = page["next"].as_str() else {
+                break;
+            };
+            uri = format!("/api/held?limit={limit}&after={next}");
+        }
+        assert_eq!(seen, want, "limit {limit}");
+    }
+
+    // A release takes a mail out of the list at once, but not when another
+    // mark, the label of spam or a hostile sender still holds it.
+    for (row, marks, there) in [
+        (3, "[\"dmarc\",\"link\"]", false),
+        (3, "[\"dmarc\",\"phishing\"]", true),
+        (8, "[\"dmarc\"]", true),
+        (9, "[\"dmarc\"]", true),
+    ] {
+        exec(
+            &store,
+            "UPDATE message SET hostile = ?2, released = '[\"dmarc\",\"link\"]' WHERE id = ?1",
+            rusqlite::params![row, marks],
+        );
+        let (_, page) = get(&store, "/api/held").await;
+        let id = format!("m-{row}");
+        assert_eq!(
+            ids(&page["messages"]).contains(&id.as_str()),
+            there,
+            "{id} {marks}"
+        );
+        assert_eq!(page["count"], if there { 7 } else { 6 });
+        let (_, m) = get(&store, &format!("/api/messages/{id}")).await;
+        let holds = m["holds"].as_array().unwrap();
+        assert_eq!(holds.iter().any(|h| h != "check"), there, "{id} {marks}");
+    }
+
+    // The mail of the cursor leaves the list: the next page keeps its place.
+    exec(&store, "UPDATE message SET hostile = '[]' WHERE id = 5", []);
+    let (_, page) = get(&store, "/api/held?after=m-5").await;
+    assert_eq!(ids(&page["messages"]), want[2..]);
+    for bad in [
+        "after=c-5",
+        "after=x",
+        "after=m-999999",
+        "limit=0",
+        "limit=201",
+    ] {
+        let (code, _) = get(&store, &format!("/api/held?{bad}")).await;
+        assert_eq!(code, StatusCode::BAD_REQUEST, "{bad}");
+    }
+}
+
 /// Issue 112: an item whose origin message is hostile mail (a hostile
 /// mark, the label `SPAM` or a hostile sender) is in no read of the API,
 /// also when it stays in the store. It shows again when the state clears.

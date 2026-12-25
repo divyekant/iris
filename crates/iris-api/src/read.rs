@@ -530,6 +530,88 @@ pub fn find(store: &Store, text: &str, open: bool, limit: u32) -> Result<Found> 
     })?)
 }
 
+/// One page of [`held`].
+#[derive(Debug, Serialize)]
+pub struct HeldList {
+    /// The count of all hostile mail that is not gone, of any age.
+    pub count: i64,
+    pub messages: Vec<MessageSummary>,
+    /// The `after` value of the next page (an `m-` ID), or `None` on the last
+    /// page.
+    pub next: Option<String>,
+}
+
+/// The messages that are not gone, with no mark in `hostile` when the person
+/// released each one: the engine takes the marks away only when it reads the
+/// message again. [`iris_store::hostile_mail!`] reads its rows as `m`.
+const NOT_RELEASED: &str = "(SELECT id, internal_date,
+    CASE WHEN released IS NOT NULL AND json_valid(hostile) AND NOT EXISTS (
+        SELECT 1 FROM json_each(message.hostile) h
+         WHERE h.value NOT IN (SELECT value FROM json_each(message.released)))
+      THEN '[]' ELSE hostile END AS hostile
+  FROM message WHERE gone_at IS NULL) m";
+
+/// The hostile mail that is not gone, newest first (card R6-38): the mail
+/// that `hostile` of the brief counts, with no limit of 7 days, and with no mail that the person
+/// released. The order is
+/// the date of the mail provider, because the sender chooses the date of the
+/// header. `after` is the `next` value of the page before. That mail can
+/// leave the list (it is gone, or the person released it), and the next page
+/// still starts after its place.
+pub fn held(store: &Store, limit: u32, after: Option<&str>) -> Result<HeldList> {
+    check_limit(limit)?;
+    let bad = || Error::Query("after is not the next value of a page".into());
+    let after = match after.map(parse_id) {
+        None => None,
+        Some(Some((Kind::Message, row))) => Some(row),
+        Some(_) => return Err(bad()),
+    };
+    store.read_snapshot(|c| {
+        let place = |row| {
+            c.query_row(
+                "SELECT coalesce(internal_date, 0), id FROM message WHERE id = ?1",
+                [row],
+                |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?)),
+            )
+            .optional()
+        };
+        let (date, id) = match after {
+            None => (i64::MAX, i64::MAX),
+            Some(row) => match place(row)? {
+                Some(place) => place,
+                None => return Ok(Err(bad())),
+            },
+        };
+        let count = c.query_row(
+            &format!(
+                "SELECT count(*) FROM {NOT_RELEASED} WHERE {}",
+                iris_store::hostile_mail!()
+            ),
+            [],
+            |r| r.get(0),
+        )?;
+        let mut st = c.prepare(&format!(
+            "SELECT m.id FROM {NOT_RELEASED}
+             WHERE (coalesce(m.internal_date, 0), m.id) < (?1, ?2) AND {}
+             ORDER BY coalesce(m.internal_date, 0) DESC, m.id DESC LIMIT ?3",
+            iris_store::hostile_mail!()
+        ))?;
+        let mut page: Vec<i64> = st
+            .query_map(params![date, id, i64::from(limit) + 1], |r| r.get(0))?
+            .collect::<rusqlite::Result<_>>()?;
+        let more = page.len() > limit as usize;
+        page.truncate(limit as usize);
+        Ok(Ok(HeldList {
+            count,
+            messages: summaries(c, &page)?,
+            next: page
+                .last()
+                .filter(|_| more)
+                .map(|&row| format_id(Kind::Message, row)),
+        }))
+    })?
+}
+
 /// The summaries of the messages `ids`, in order. A message that the sync
 /// marked gone after the search is left out.
 pub(crate) fn summaries(c: &Connection, ids: &[i64]) -> rusqlite::Result<Vec<MessageSummary>> {

@@ -29,8 +29,8 @@ const ALLOWED: [(&str, usize, &str); 10] = [
     ),
     (
         "iris-api/src/read.rs",
-        3,
-        "shows the marks, and shows why a message is held (`holds`), which reads may_be_hostile and hostile_mail for the decision",
+        4,
+        "shows the marks, leaves a released message out of the held list, and shows why a message is held (`holds`), which reads may_be_hostile and hostile_mail for the decision",
     ),
     (
         "iris-observe/src/lib.rs",
