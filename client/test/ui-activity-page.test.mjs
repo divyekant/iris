@@ -71,7 +71,8 @@ test("the title of a group opens its full list, and the way back leads to Activi
     await button(page.locator(".list"), name).click();
     await title(page, name);
     assert.equal(await page.evaluate(() => location.hash), `#/activity/${hash}`);
-    await row(page, has[0]).waitFor();
+    // The ended jobs come with their own answer.
+    await row(page, has.at(-1)).waitFor();
     assert.deepEqual((await rows(page)).slice(0, has.length), has);
     assert.deepEqual(await misfits(page), []);
     await button(page.locator(".list"), "Activity").click();
