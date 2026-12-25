@@ -1,0 +1,212 @@
+// What stands in Activity, and in which words (client/src/ui/activity.ts).
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { load } from "./render.mjs";
+
+const { day, did, headline, history, hold, jobs, leaving, outbox, step, who } = await load("/src/ui/activity.ts");
+const { access } = await load("/src/access.svelte.ts");
+const fixtures = await load("/dev/fixtures.ts");
+access.zone = "Europe/London";
+const NOW = new Date("2026-11-17T10:00:00Z");
+const text = (t) => [t.title, t.sub, t.chip?.text].filter(Boolean).join(" | ");
+const base = fixtures.ledger.entries.find((e) => e.id === "l-23");
+const entry = (more) => ({ ...base, ...more });
+const page = (list, sessions) => ({ jobs: list, next: null, sessions });
+const job = (n, more = {}) => ({ id: `j-${n}`, goal: `Goal ${n}`, created: "2026-11-16T09:00:00Z", updated: "2026-11-16T09:00:00Z", state: "working", ...more });
+const session = (more = {}) => ({ id: "se-1", agent: "iris", state: "running", end: null, exit: null, ended: null, ...more });
+const mail = (n, more = {}) => ({ draft: `d-${n}`, state: "held", approved: NOW.toISOString(), leaves: "2026-11-17T10:00:42Z", flags: [], readable: true, to: ["sam@ortiz.example"], cc: [], subject: `Mail ${n}`, ...more });
+const box = (sends, on = true) => ({ sending: { on, since: null }, count: sends.length, sends, next: null });
+
+test("a job stands in one group, by what it waits for", () => {
+  const open = page(
+    [
+      job(1, { state: "needs_you", question: "I read it. Pay it now?" }), job(2, { state: "needs_you", question: "Go on?", due: "2026-11-16T09:00:00Z" }),
+      job(3), job(4), job(5), job(6),
+      job(7, { state: "waiting", wait: { thread: "t-1", until: "2026-11-18T09:00:00Z" } }), job(8, { state: "waiting", wait: { until: "2026-11-17T09:00:00Z" } }),
+    ],
+    { "j-3": session(), "j-4": session({ agent: "codex" }), "j-5": session({ state: "ended", end: "exit", exit: 1 }), "j-6": session({ agent: "claude-code" }) },
+  );
+  const done = page([job(9, { state: "done", end: "complete", updated: "2026-11-16T09:00:00Z" }), job(10, { state: "done", end: "cancel", updated: "2026-11-09T09:00:00Z" })]);
+  const asks = { ...fixtures.changesets.find((c) => c.id === "cs-79"), author: { kind: "agent", name: "claude-code", job: "j-6" } };
+  const got = Object.fromEntries(Object.entries(jobs(open, done, [asks], NOW)).map(([name, rows]) => [name, rows.map(text)]));
+  assert.deepEqual(got, {
+    // The date that comes first is first. A job that asks to change something waits for you, and is not a second row.
+    needs_you: ["Go on? | Goal 2 | 1 day late", "Pay it now? | Goal 1", "Send a mail | Claude Code asks to send it"],
+    still: ["Goal 5 | No agent works on it"],
+    working: ["Goal 3 | Iris works on it", "Goal 4 | Codex works on it"],
+    waiting: ["Goal 7 | Waits for a reply, until tomorrow", "Goal 8 | Waits"],
+    done: ["Goal 9 | Done, Yesterday", "Goal 10 | You ended it, Nov 9"],
+  });
+});
+
+test("each thing has one row, also when a job ends while Iris reads, or the clock of the engine went back", () => {
+  // The end has the time of the step before it, and it is still the true one.
+  const got = Object.entries(jobs(page([job(1, { state: "needs_you", question: "Go on?" }), job(2)]), page([job(1, { state: "done" })]), [], NOW)).flatMap(([name, rows]) => rows.map((t) => `${name} ${t.id}`));
+  assert.deepEqual(got, ["working j-2", "done j-1"]);
+  // Property: for any order of the days, each day is one group, and today is the first one.
+  const AT = ["2026-11-17T09:00:00Z", "2026-11-16T09:00:00Z", "2026-11-15T09:00:00Z"];
+  for (let n = 0; n < 81; n++)
+    for (const hidden of [0, 4]) {
+      const at = [0, 1, 2, 3].map((k) => AT[Math.floor(n / 3 ** k) % 3]);
+      const days = history(at.map((at, k) => entry({ id: `l-${9 - k}`, at })), hidden, NOW);
+      const names = days.map((g) => g.name);
+      assert.equal(new Set(names).size, names.length);
+      assert.ok(names.indexOf("Today") <= 0);
+      assert.equal(names.includes("Today"), at.includes(AT[0]) || !!hidden);
+      assert.equal(days.flatMap((g) => g.things).length, 4 + (hidden ? 1 : 0));
+    }
+});
+
+test("a job with two requests is one job in the title", () => {
+  const two = fixtures.changesets.filter((c) => ["cs-77", "cs-79"].includes(c.id)).map((c) => ({ ...c, author: { kind: "agent", name: "codex", job: "j-6" } }));
+  const asks = jobs(page([job(6), job(1, { state: "needs_you", question: "Go on?" })]), undefined, two, NOW).needs_you;
+  assert.equal(asks.length, 3);
+  assert.equal(headline(asks, []), "Two jobs wait for you.");
+  assert.equal(headline(asks.slice(1), []), "One job waits for you.");
+});
+
+test("a change that no job asked for is not in Activity: the brief has it", () => {
+  assert.deepEqual(jobs(undefined, undefined, [{ ...fixtures.changesets[0], author: { kind: "triage", name: null, job: null } }], NOW).needs_you, []);
+});
+
+test("a mail that leaves counts down, and a mail that waits says why", () => {
+  const sends = [mail(1), mail(2, { bcc_check: "gmail", bcc: ["priya@example.com"] }), mail(3, { leaves: "2026-11-17T09:59:59Z", subject: " " }), mail(4, { readable: false, to: undefined, cc: undefined, subject: undefined })];
+  const groups = (b) => outbox(b, NOW).map((g) => [g.name, ...g.things.map(text)]);
+  assert.deepEqual(groups(box(sends)), [
+    ["Leaves soon", "Mail 1 | To sam@ortiz.example | 0:42", "(no subject) | To sam@ortiz.example | Leaves now", "A mail | Iris cannot read this draft | 0:42"],
+    ["Waits, because Iris must test Bcc with Gmail", "Mail 2 | To sam@ortiz.example and 1 more"],
+  ]);
+  // With the switch off, no mail leaves, whatever its time says.
+  assert.deepEqual(outbox(box(sends, false), NOW).map((g) => [g.name, g.things.length, g.things.some((t) => t.chip)]), [["Waits, because sending is off", 4, false]]);
+  assert.equal(text(leaving(box(sends), NOW)[3]), "Mail 2 | To sam@ortiz.example and 1 more. Waits, because Iris must test Bcc with Gmail");
+  assert.equal(leaving(box([mail(5, { flags: ["money"] })], false), NOW)[0].sub, "To sam@ortiz.example. Names an amount of money. Waits, because sending is off");
+  assert.deepEqual(outbox(box([]), NOW), []);
+});
+
+test("the title counts what waits and what leaves", () => {
+  const asks = (n) => Array.from({ length: n }, (_, i) => ({ id: `j-${i}` }));
+  const sends = (b) => leaving(b, NOW);
+  assert.equal(headline(asks(3), sends(box([mail(1)]))), "Three jobs wait for you. One mail leaves soon.");
+  assert.equal(headline(asks(1), []), "One job waits for you.");
+  assert.equal(headline([], sends(box([mail(1), mail(2)]))), "Two mails leave soon.");
+  assert.equal(headline([], sends(box([mail(1)], false))), "No mail leaves now.");
+  assert.equal(headline([], []), "All is quiet.");
+  // What went away while you looked does not count.
+  assert.equal(headline([{ id: "j-1", calm: true }], [{ id: "d-1", calm: true }]), "All is quiet.");
+});
+
+test("each verb of the changeset schema has words for what Iris did and for what it did not do", async () => {
+  const schema = JSON.parse(await readFile(new URL("../../docs/spec/schema/changeset.schema.json", import.meta.url), "utf8"));
+  for (const verb of schema.$defs.verb.enum) {
+    const e = entry({ verb, args: { label: "L", until: "2026-11-20" } });
+    assert.match(did(e), /^[A-Z][^#]+$/, verb);
+    assert.doesNotMatch(did(e), /^Did “/, verb);
+    assert.notEqual(did(e), did({ ...e, state: "failed" }), verb);
+  }
+});
+
+test("a change is a sentence with its count, its item or its mail", () => {
+  assert.equal(did(entry({ messages: 1 })), "Archived 1 mail");
+  assert.equal(did(entry({ messages: 1200, verb: "label", args: { label: "Finance" } })), "Added “Finance” to 1,200 mails");
+  assert.equal(did(entry({ verb: "defer", args: { until: "2026-11-20" }, items: 1, title: "Pay Acme" })), "Moved “Pay Acme” to Later, until Fri, Nov 20");
+  assert.equal(did(entry({ verb: "close", items: 2, title: "x" })), "Marked 2 things as done");
+  assert.equal(did(entry({ verb: "draft", mail: { subject: "Q4", to: null, recipients: 0 } })), "Wrote the draft “Q4”");
+  assert.equal(did(entry({ verb: "draft", change: true, undo_of: "l-1", mail: null })), "Brought back the old text of a draft");
+  // A subject is text: no sign in it has a meaning.
+  assert.equal(did(entry({ verb: "close", items: 1, title: "$& and # and $1" })), "Marked “$& and # and $1” as done");
+  assert.equal(did(entry({ verb: "label", args: { label: "# 1" }, messages: 2 })), "Added “# 1” to 2 mails");
+  assert.equal(did(entry({ verb: "fold", messages: 2 })), "Did “fold” for 2 mails");
+});
+
+test("who decided: the rule with the name of that day, or the person", () => {
+  const agent = { kind: "agent", name: "claude-code", job: "j-4", goal: "Pay" };
+  const by = (rule, reason) => who(entry({ decided_by: "rule", rule, reason }));
+  assert.equal(by(5, "Rule 5 (Old (shop) letters) allows archive."), "Your rule “Old (shop) letters”");
+  assert.equal(by(5, null), "Your rule 5");
+  assert.equal(who(entry({ author: agent, decided_by: "person" })), "You approved it");
+  assert.equal(who(entry({ author: agent, decided_by: null })), "Claude Code did this");
+  assert.equal(who(entry({})), "You did this");
+  assert.equal(who(entry({ undo_of: "l-3" })), "Undo of an earlier change");
+});
+
+test("each state of a change has its own row", () => {
+  const row = (more) => text(step(entry({ messages: 12, changed: 12, ...more })));
+  assert.equal(row({}), "Archived 12 mails | You did this, 10:05 AM");
+  assert.equal(row({ state: "writing" }), "Archive 12 mails | Iris does this now");
+  assert.equal(row({ state: "failed", changed: 3 }), "Archive 12 mails | 3 of 12 mails changed, 10:05 AM | Failed");
+  assert.equal(row({ undo_open: true }), "Archived 12 mails | Iris undoes this now");
+  assert.equal(row({ state: "undone" }), "Archived 12 mails | You did this, 10:05 AM | Undone");
+  assert.equal(row({ returned: 2 }), "Archived 12 mails | 2 of 12 mails went back, 10:05 AM");
+  // What Iris could not confirm comes before each other state.
+  for (const state of ["failed", "undone"]) assert.match(row({ state, unknown: 1, undo_open: true }), /Iris could not confirm 1 mail, 10:05 AM \| Check it$/);
+  assert.equal(row({ undo_of: "l-1", verb: "inbox", skipped: 12, tried: 12 }), "Move 12 mails to your inbox | Undo of an earlier change, 10:05 AM | Nothing changed");
+  const send = { verb: "send", mail: { subject: "Re: Lake", to: "sam@ortiz.example", recipients: 3 } };
+  assert.equal(row(send), "Re: Lake | To sam@ortiz.example and 2 more, 10:05 AM | Sent");
+  assert.equal(row({ ...send, mail: null }), "Sent a mail | You did this, 10:05 AM | Sent");
+  assert.equal(row({ ...send, messages: 1, changed: 0, state: "failed" }), "Re: Lake | 0 of 1 mail changed, 10:05 AM | Failed");
+});
+
+test("a day has one name, in the zone of the owner", () => {
+  assert.deepEqual(["2026-11-17T00:10:00Z", "2026-11-16T23:50:00Z", "2026-11-13T09:00:00Z", "2025-11-09T09:00:00Z", "2026-11-18T01:00:00Z"].map((at) => day(at, NOW)), ["Today", "Yesterday", "Fri, Nov 13", "Nov 9, 2025", "Today"]);
+  access.zone = "America/Los_Angeles";
+  assert.equal(day("2026-11-17T05:00:00Z", NOW), "Yesterday");
+  access.zone = "Europe/London";
+  const got = history(fixtures.ledger.entries, 4, NOW);
+  assert.deepEqual(got.map((g) => [g.name, g.things.length]), [["Today", 5], ["Yesterday", 3], ["Sun, Nov 15", 2], ["Sat, Nov 14", 1]]);
+  assert.equal(text(got[0].things[4]), "4 things hidden from your brief | By your rules");
+  // What the rules hide is of now, also on a day with no change.
+  assert.deepEqual(history([entry({})], 1, NOW).map((g) => g.name), ["Today", "Sun, Nov 15"]);
+  assert.deepEqual(history([], 0, NOW), []);
+});
+
+test("the list does not move: a row keeps its place, and a new thing waits", () => {
+  // Property: for any two states of the engine, the list has the same rows in the same groups. `news` counts the new rows, and
+  // `moved` the rows whose group is another one now. So the button is there when the list is not the one of now.
+  const was = [{ name: "Today", things: [{ id: "hidden", title: "4 things hidden from your brief", sub: "By your rules" }] }];
+  const [now] = hold(was, [], () => true).groups[0].things;
+  assert.deepEqual([now.title, now.calm], ["Nothing is hidden from your brief now", true]);
+  let seed = 7;
+  const any = (n) => (seed = (seed * 48271) % 2147483647) % n;
+  const state = () => {
+    const out = ["A", "B", "C"].map((name) => ({ name, things: [], ...(name === "A" && { asks: true }) }));
+    for (let id = 0; id < 9; id++) if (any(3)) out[any(3)].things.push({ id: `j-${id}`, title: `T${id}`, sub: String(any(99)) });
+    return out;
+  };
+  const ids = (groups) => groups.map((g) => g.things.map((t) => t.id));
+  for (let round = 0; round < 300; round++) {
+    const [was, now] = [state(), state()];
+    const here = new Map(now.flatMap((g) => g.things.map((t) => [t.id, t])));
+    const cut = (id, group) => id === "j-0" || group === "C";
+    const { groups, news, moved } = hold(was, now, cut);
+    const place = (groups, id) => groups.find((g) => g.things.some((t) => t.id === id))?.name;
+    assert.equal(moved, ids(was).flat().filter((id) => here.has(id) && place(was, id) !== place(now, id)).length);
+    assert.deepEqual(ids(groups), ids(was));
+    assert.equal(news, [...here.keys()].filter((id) => !ids(was).flat().includes(id)).length);
+    for (const [g, group] of groups.entries())
+      for (const [n, t] of group.things.entries()) {
+        // A thing that does not ask any more is quiet between those that do.
+        if (here.has(t.id)) group.asks && place(now, t.id) !== "A" ? assert.deepEqual(t, { ...here.get(t.id), calm: true }) : assert.ok(t === here.get(t.id));
+        else if (cut(t.id, group.name)) assert.ok(t === was[g].things[n]);
+        else assert.deepEqual([t.calm, t.chip, t.sub], [true, undefined, "This job ended"]);
+      }
+  }
+  // A job that asks with a request has another row, and its old one says so.
+  const job = [{ name: "jobs", things: [{ id: "j-1", title: "T", sub: "Iris works on it" }] }];
+  const asks = hold(job, [{ name: "asks", asks: true, things: [{ id: "cs-4", title: "R", sub: "", job: "j-1" }] }]);
+  assert.deepEqual([asks.groups[0].things[0].sub, asks.news], ["It waits for you now", 1]);
+  const [mail] = hold([{ name: "outbox", things: [{ id: "d-1", title: "M", sub: "To x" }] }], []).groups[0].things;
+  assert.equal(mail.sub, "It does not wait any more");
+});
+
+test("a mail that leaves says how each address gets it, and its first warning", () => {
+  const at = new Date("2026-11-17T10:00:00Z");
+  const sub = (more) => outbox({ sending: { on: true, since: null }, count: 1, next: null, sends: [{ draft: "d-1", state: "held", approved: at.toISOString(), leaves: "2026-11-17T10:00:42Z", flags: [], readable: true, to: [], cc: [], subject: "Hi", ...more }] }, at)[0].things[0].sub;
+  assert.equal(sub({ to: ["a@x.example"], cc: ["b@x.example"], bcc: ["c@x.example"] }), "To a@x.example and 2 more");
+  assert.equal(sub({ cc: ["b@x.example"] }), "Cc b@x.example");
+  assert.equal(sub({ bcc: ["c@x.example", "d@x.example"] }), "Bcc c@x.example and 1 more");
+  assert.equal(sub({}), "To nobody");
+  assert.equal(sub({ to: ["a@x.example"], flags: ["attachment"] }), "To a@x.example. Mentions an attachment");
+  assert.equal(sub({ to: ["a@x.example"], flags: ["money", "new_recipient", "date"] }), "To a@x.example. Goes to an address you never wrote to, and 2 more warnings");
+  assert.equal(sub({ to: ["a@x.example"], flags: ["money", "date"] }), "To a@x.example. Names an amount of money, and 1 more warning");
+});

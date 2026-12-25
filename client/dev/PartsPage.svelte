@@ -27,7 +27,7 @@
   const later = { act: (day: string) => (said[id] = `Back on ${day}`), due: "2026-11-17" };
   const bar = $derived.by((): Bar => {
     if (asks) return { ask: { title: "End this job?", text: "The job stops, and its copy of the mail is gone.", no: { label: "Keep it", act: () => (asks = false) }, yes: { label: "End the job", tone: "danger", act: () => ((asks = false), (said[id] = "You ended the job")) } } };
-    if (said[id]) return { main: { label: "Next", tone: "go", act: () => goOn(id) } };
+    if (said[id]) return { main: { label: "Next", tone: "go", local: true, act: () => goOn(id) } };
     if (/^c-[24]$/.test(id)) return {
       later,
       words: words("Reply to Dana", "Your reply to Dana", "Send", "Your reply leaves in one minute", {

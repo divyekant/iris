@@ -106,7 +106,7 @@ test("the views use no color literal", () => {
 test("a mail, a model or a person never speaks in the voice font", () => {
   const OF_IRIS = [
     /^(title|opening|headline|part\.title|group\.title|g\.day)$/, // Fixed titles, and the words of the brief and of Review with their counts. phone.test.mjs checks what they show.
-    /(\.count|\.length|\.actions|b\.count, 0\))$/, // A count.
+    /(\.count|\.length|\.actions|b\.count, 0\)|^count\.toLocaleString\("en-US"\))$/, // A count.
     /^\w+(\.\w+)* === 1 \? "[^"]*" : "[^"]*"$/, // One or many: two fixed words.
     /^(who|account\.address)$/, // A name inside a sentence of Iris.
   ];
