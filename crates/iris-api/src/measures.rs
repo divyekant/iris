@@ -381,6 +381,34 @@ impl Counter {
             day: Arc::default(),
         }
     }
+
+    /// Count a use of `day`, if no request counted it yet. With
+    /// `reads_measures`, it waits for the count of another request too: a
+    /// read of the measures must not pass a count that is not written yet.
+    /// The count is idempotent.
+    pub fn count_day(&self, day: &str, reads_measures: bool) {
+        // The lock is held only to read and change the state, never during
+        // a store call (#700). One request counts each day that is not
+        // counted yet. Another request of that day skips the count while
+        // the first one counts it, and does not wait for the store. A
+        // request of another day counts its own: two requests can have two
+        // days at midnight, or when the owner changes the time zone.
+        let (first, mine) = {
+            let mut d = self.day.lock().unwrap_or_else(|e| e.into_inner());
+            let first = d.last != day && d.counting.insert(day.to_owned());
+            (first, first || d.last != day && reads_measures)
+        };
+        if mine {
+            let ok = count_use(&self.store, day, None, crate::now_ms()).is_ok();
+            let mut d = self.day.lock().unwrap_or_else(|e| e.into_inner());
+            if first {
+                d.counting.remove(day);
+            }
+            if ok {
+                d.last = day.to_owned();
+            }
+        }
+    }
 }
 
 /// Count the measures of each request of the web client that has the
@@ -400,31 +428,9 @@ pub async fn count(State(c): State<Counter>, req: Request, next: Next) -> Respon
         .flatten()
         .filter(|id| !id.contains('/'))
         .map(str::to_owned);
-    // A read of the measures always counts its own day, unless the store
-    // has that day already: it must not pass a count that another request
-    // has not written yet. The count is idempotent.
     let reads_measures = req.uri().path() == "/api/measures";
     if let Some(day) = &day {
-        // The lock is held only to read and change the state, never during
-        // a store call (#700). One request counts each day that is not
-        // counted yet. Another request of that day skips the count while
-        // the first one counts it, and does not wait for the store. A
-        // request of another day counts its own.
-        let (first, mine) = {
-            let mut d = c.day.lock().unwrap_or_else(|e| e.into_inner());
-            let first = d.last != *day && d.counting.insert(day.clone());
-            (first, first || d.last != *day && reads_measures)
-        };
-        if mine {
-            let ok = count_use(&c.store, day, None, crate::now_ms()).is_ok();
-            let mut d = c.day.lock().unwrap_or_else(|e| e.into_inner());
-            if first {
-                d.counting.remove(day);
-            }
-            if ok {
-                d.last = day.clone();
-            }
-        }
+        c.count_day(day, reads_measures);
     }
     let res = next.run(req).await;
     if let (Some(day), Some(id)) = (day, open) {
