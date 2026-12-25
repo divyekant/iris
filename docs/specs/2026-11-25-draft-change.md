@@ -276,6 +276,12 @@ A ledger row of a change in `writing` after a crash or a lost answer:
   looks send it with each `draft`. The check runs after
   the key check: a second try of the same press still finds its write. The
   request hash does not include `version`.
+- After a 409 with `stale`, or a 400 for a press with a `draft`, the write
+  views of both looks read the draft again. If its `change` is null, or the
+  draft is gone, the view keeps the words, says why, and offers no Send for
+  that draft (`shutBy` in `client/src/api.ts`). If the mail of the draft is
+  on its way or can have left, the view leads to that mail. If not, one step
+  takes the words into a new mail.
 
 `GET /api/write/{cs}` in the state `stopped` with a draft gets the field
 `change`:

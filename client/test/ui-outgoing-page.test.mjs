@@ -28,3 +28,34 @@ for (const [name, options, draft] of [["desktop", DESKTOP, "d-15"], ["phone", PH
     await page.close();
   });
 }
+
+for (const [name, options] of [["desktop", DESKTOP], ["small phone", SMALL]]) {
+  test(`${name}: a draft that another window sends keeps the words here, and leads to its mail`, async () => {
+    const page = await start(options, "#/activity", undefined, "apply");
+    let gone = false;
+    await page.route("**/api/drafts/d-16", async (route) => {
+      const draft = await (await fetch(route.request().url())).json();
+      const send = { state: "waiting", draft: "d-16", sending: true, leaves_at: new Date(Date.now() + 60_000).toISOString() };
+      await route.fulfill({ json: { ...draft, ...(gone ? { change: null, send } : { change: "update", send: null }) } });
+    });
+    await page.evaluate(() => (location.hash = "#/activity/d-16"));
+    await button(page, "Edit").click();
+    const words = page.locator("textarea[name=body]");
+    await words.fill("My own words");
+    // Another window sends the draft now.
+    gone = true;
+    await page.route("**/api/write", (route) => route.fulfill({ status: 409, json: { error: "This draft changed.", stale: true } }));
+    await button(page, "Send").click();
+    await page.getByText("This draft is on its way, from another place. Your words here did not leave.").first().waitFor();
+    assert.equal(await words.count(), 0);
+    assert.ok(await page.getByText("My own words").isVisible());
+    assert.equal(await button(page, "Send").count(), 0);
+    assert.deepEqual(await misfits(page), []);
+    if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/shut-${name.replace(" ", "-")}.png` });
+    await button(page, "See the mail").click();
+    await page.getByText("This mail leaves soon").first().waitFor();
+    // The 409 is a line of the browser, not an error of the page.
+    assert.deepEqual(page.errors.filter((e) => !/409/.test(e)), []);
+    await page.close();
+  });
+}

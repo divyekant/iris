@@ -18,7 +18,7 @@
 -->
 <script lang="ts">
   import { onDestroy, untrack } from "svelte";
-  import { get, NEWER_MAIL, NO_ANSWER, own, post, upload, writePlace, type Account, type Attachment, type DraftContent, type ReplyStart, type ThreadDraft, type WriteState } from "../api";
+  import { get, NEWER_MAIL, NO_ANSWER, own, post, shutBy, upload, writePlace, type Account, type Attachment, type DraftContent, type ReplyStart, type ThreadDraft, type WriteState } from "../api";
   import { chips, unique } from "../chips";
   import { bytes, initials, PROVIDER, when } from "../format";
   import { FLAGS } from "../review";
@@ -146,6 +146,8 @@
   let problem = $state("");
   let unknown = $state(false);
   let busy = $state(false);
+  // Why no press can change the draft of this form any more, for example when another window sends it.
+  let shut = $state<ReturnType<typeof shutBy>>();
   // The Gmail draft that the next press changes in place, after "Change and send".
   // It holds only for its own account: a press from another account makes a new draft.
   let changing = $state<Changing | null>(saved?.draft && typeof saved.draft === "object" ? saved.draft : null);
@@ -183,7 +185,7 @@
   const ADDRESS = /^[^\s@,<>]+@[^\s@,<>]+\.[^\s@,<>]+$/;
   const valid = (a: string) => ADDRESS.test(a);
   // No mail with no text (issue 741): the engine refuses it too.
-  let ready = $derived(to.some(valid) && (thread !== null || subject.trim() !== "") && body.trim() !== "" && !busy && adding === 0);
+  let ready = $derived(to.some(valid) && (thread !== null || subject.trim() !== "") && body.trim() !== "" && !busy && !shut && adding === 0);
 
   type Field = "to" | "cc" | "bcc";
   const list = (f: Field) => (f === "to" ? to : f === "cc" ? cc : bcc);
@@ -331,10 +333,13 @@
       } else {
         problem = own(e);
         if (status === 409 && answer?.flags?.length) flags = answer.flags;
-        // The person knows it now, so the next press can replace the newer words of the draft.
-        if (answer?.stale && stale) {
-          const d = await get<DraftContent>(`drafts/${encodeURIComponent(stale.draft)}`).catch(() => undefined);
-          if (d && changing === stale) {
+        // The draft can have newer words, or it cannot change any more. The person must know it before the next press.
+        if ("draft" in extra && stale && (answer?.stale || status === 400)) {
+          let read = true;
+          const d = await get<DraftContent>(`drafts/${encodeURIComponent(stale.draft)}`).catch((e) => void (read = (e as { status?: number }).status === 404));
+          if (read && changing === stale) shut = shutBy(d);
+          if (shut) problem = `${shut.why} Your words here did not leave.`;
+          else if (answer?.stale && d && changing === stale) {
             changing = { ...stale, version: d.version };
             problem = "This draft has other words in another place. If you press Send again, your words here take their place.";
           }
@@ -659,8 +664,14 @@
       <p role="alert">{problem}</p>
     {/if}
     <div class="foot">
-      <button type="submit" class="primary" disabled={!ready}>{busy ? "Sending" : "Send"}</button>
-      <p class="hint">It waits 60 seconds in the Outbox, so you can still cancel it.</p>
+      {#if shut?.see}
+        <a class="pill" href="#/outbox">Open the Outbox</a>
+      {:else if shut}
+        <button type="button" class="pill" onclick={() => ([changing, shut, problem] = [null, undefined, ""])}>Make a new {reply ? "reply" : "mail"}</button>
+      {:else}
+        <button type="submit" class="primary" disabled={!ready}>{busy ? "Sending" : "Send"}</button>
+        <p class="hint">It waits 60 seconds in the Outbox, so you can still cancel it.</p>
+      {/if}
       <label class="quiet attach">Attach a file<input type="file" multiple onchange={attach} /></label>
       <button type="button" class="quiet" onclick={discard}>Discard</button>
     </div>

@@ -4,7 +4,7 @@
   import { change } from "../motion";
   import { open } from "../nav.svelte.ts";
   import Page from "../parts/Page.svelte";
-  import { takenOf } from "../reply.svelte.ts";
+  import { keptOf, takenOf } from "../reply.svelte.ts";
   import Letter from "./Letter.svelte";
   import Reply from "./Reply.svelte";
 
@@ -30,7 +30,8 @@
   $effect(() => {
     if (thing.startsWith("d-")) void read();
   });
-  const closed = $derived(draft && !draft.change && !takenOf(thing));
+  // With words of the person in this window, the page shows them and says why they cannot leave.
+  const closed = $derived(draft && !draft.change && !takenOf(thing) && !keptOf(thing));
 </script>
 
 {#if !thing}

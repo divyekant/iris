@@ -1200,6 +1200,44 @@ test("#/write/d-N: a draft that changed in another window is replaced only after
   }
 });
 
+test("#/write/d-N: when another window sends the draft, the words stay and Send goes away (R6-28)", async () => {
+  const DRAFT = { draft: "d-7", account: "a-1", thread: null, to: ["sam@okafor.example"], cc: [], bcc: [], subject: "Dinner", body: "Hi Sam,\n", attachments: [], change: "update", version: "1" };
+  for (const [refuse, now, says, next] of [
+    [[409, { error: "Changed.", stale: true }], [200, { ...DRAFT, change: null, send: { state: "saving" } }], "This draft is on its way, from another place.", "Open the Outbox"],
+    [[400, { error: "The draft cannot change." }], [200, { ...DRAFT, change: null, send: { state: "sent", draft: "d-7" } }], "This draft left already, from another place.", "Open the Outbox"],
+    [[400, { error: "The draft does not exist." }], [404, { error: "Not found." }], "Iris does not have this draft any more.", "Make a new mail"],
+  ]) {
+    window.sessionStorage.clear();
+    const net = serve((path, method, body) => {
+      if (method === "POST" && path === "write") return body.draft ? refuse : [201, { write: "cs-1" }];
+      if (path === "write/cs-1") return [200, { state: "saving" }];
+      return path === "drafts/d-7" ? now : [404, { error: "Not found." }];
+    });
+    const app = await mount("/src/views/Write.svelte", { start: { accounts: ACCOUNTS, change: DRAFT }, every: 20 });
+    try {
+      app.flushSync();
+      press(app);
+      await until(() => (app.flushSync(), text(app.target).includes(`${says}`)));
+      assert.match(text(app.target), /Your words here did not leave\./);
+      assert.equal(app.target.querySelector("textarea").value, "Hi Sam,\n");
+      assert.equal(app.target.querySelector("button[type=submit]"), null);
+      app.target.querySelector("form").dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true }));
+      assert.equal(net.posts().length, 1, "no second try");
+      const step = [...app.target.querySelectorAll(".foot .pill")].find((x) => x.textContent === next);
+      assert.ok(step);
+      if (next !== "Make a new mail") continue;
+      step.click();
+      app.flushSync();
+      press(app);
+      await until(() => net.posts().length === 2);
+      assert.equal(net.posts()[1].body.draft, undefined);
+    } finally {
+      app.destroy();
+      net.restore();
+    }
+  }
+});
+
 test("#/write/d-N opens the form with the draft; update sends the draft, new does not (issue 941)", async () => {
   const DRAFT = { draft: "d-7", account: "a-1", thread: null, to: ["sam@okafor.example"], cc: ["kim@example.com"], bcc: [],
                   subject: "Dinner on Saturday?", body: "Hi Sam,\n\nAre you free?\n", attachments: [] };

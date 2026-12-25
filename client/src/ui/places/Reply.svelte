@@ -25,8 +25,8 @@
   }
   const bar = $derived<Bar>({
     words: reply.words, tell: reply.tell,
-    small: reply.words && reply.touched && !reply.words.send.busy ? [{ label: "Discard", icon: "trash", act: discard }] : undefined,
-    main: reply.over ? { label: "Write a new reply", tone: "go", act: () => open(`write/${thread}`) } : undefined,
+    small: (reply.shut || reply.words) && reply.touched && !reply.words?.send.busy ? [{ label: "Discard", icon: "trash", act: discard }] : undefined,
+    main: reply.shut ? reply.shut.step : reply.over ? { label: "Write a new reply", tone: "go", act: () => open(`write/${thread}`) } : undefined,
   });
   // Who opens a draft wants to change it, so its field on the phone is open from the start.
   let begun = false;
@@ -42,6 +42,6 @@
   line={start ? reply.who : reply.tell} bar={start ? bar : reply.retry && { main: reply.retry }}
 >
   {#if mails.length}<Thread {mails} before={start?.earlier} />{/if}
-  {#if reply.retry && reply.body}<Mine title="Your {reply.kind} to {reply.who}" text={reply.body} />{/if}
+  {#if (reply.retry || reply.shut) && reply.body}<Mine title="Your {reply.kind} to {reply.who}" text={reply.body} />{/if}
   <Leaves {reply} />
 </Page>

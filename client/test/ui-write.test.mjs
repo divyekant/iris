@@ -598,6 +598,78 @@ test("a draft of a reply shows its words when Iris cannot read the conversation,
   app.destroy();
 });
 
+/** What the engine says of a draft that no press can change now, and what the page says and offers. */
+const SHUT = [
+  [{ send: { state: "saving" } }, "This draft is on its way, from another place.", "See the mail"],
+  [{ send: { state: "sent", draft: "d-7" } }, "This draft left already, from another place.", "See the mail"],
+  [{ send: { state: "stopped", reason: "No answer.", draft: "d-7", left: "maybe" } }, "Iris does not know if this draft left.", "See the mail"],
+  [{ send: null }, "Iris cannot change this draft now.", "Make a new mail"],
+  [undefined, "Iris does not have this draft any more.", "Make a new mail"],
+];
+for (const [now, says, next] of SHUT)
+  test(`a draft that cannot change any more while its form is open keeps your words and has no Send: ${says}`, async () => {
+    engine.accounts[0].state = null;
+    // The engine refuses the press for the state of the draft (400), or first for its version (409).
+    for (const [id, refuse] of [["d-40", [400, { error: "The draft cannot change." }]], ["d-41", STALE]]) {
+      const place = `${id}${SHUT.findIndex(([n]) => n === now)}`;
+      engine.drafts[place] = [200, { ...DRAFT, draft: place }];
+      const page = await open(`write/${place}`);
+      page.type("body", "My own words");
+      const tried = [];
+      engine.write = (body) => (tried.push(body), refuse);
+      const before = engine.drafts[place];
+      // Another window sends the draft at the moment of the press here.
+      engine.late = (path) => void (path === "write" && (engine.drafts[place] = now ? [200, { ...before[1], change: null, ...now }] : [404, { error: "Not found." }]));
+      await page.press("Send");
+      await page.says(says);
+      await page.says("Your words here did not leave.");
+      assert.equal(tried.length, 1, "one press, one try");
+      assert.ok(!page.button("Send") && !page.target.querySelector("textarea") && page.target.textContent.includes("My own words"));
+      assert.equal(store(place).body, "My own words");
+      if (now) {
+        // The same after a reload of the page.
+        page.destroy();
+        const later = await open(`write/${place}`);
+        await later.says(says);
+        assert.ok(!later.button("Send") && later.target.textContent.includes("My own words") && later.button("Discard"));
+        await later.press(next);
+        if (next === "See the mail") assert.equal(nav.page, place);
+        else assert.equal(later.field("body").value, "My own words");
+        if (next === "Make a new mail") {
+          engine.write = () => [201, { write: "cs-5" }];
+          await later.press("Send");
+          await later.says("This mail leaves soon");
+          assert.equal(sent.at(-1).body.draft, undefined);
+        }
+        go("write");
+        later.destroy();
+      } else {
+        await page.press(next);
+        assert.equal(page.field("body").value, "My own words");
+      }
+      engine.late = undefined;
+    }
+  });
+
+test("a draft of this window that another window sends has no Send either, and its page gives it back after a stop", async () => {
+  engine.accounts[0].state = null;
+  engine.drafts["d-3"] = [200, { ...DRAFT, draft: "d-3", account: "a-1", to: ["dana@acme.example"], cc: [], attachments: [], subject: "Offer", body: "Hello Dana" }];
+  let page = await open();
+  compose(page);
+  await page.press("Send");
+  await page.press("Stop it");
+  await page.says("Stopped. It does not leave.");
+  page.destroy();
+  engine.drafts["d-3"] = [200, { ...engine.drafts["d-3"][1], change: null, send: { state: "saving" } }];
+  page = await open();
+  await page.says("This draft is on its way, from another place.");
+  assert.ok(!page.button("Send") && page.target.textContent.includes("Hello Dana"));
+  page.destroy();
+  engine.drafts["d-3"] = [200, { ...engine.drafts["d-3"][1], change: "update", send: null }];
+  page = await open();
+  await until(() => (page.flushSync(), page.field("body")?.value === "Hello Dana" && page.button("Send")));
+});
+
 test("a draft with no version of now is not sent, and one press does not go on for ever", async () => {
   engine.drafts["d-67"] = [200, { ...DRAFT, draft: "d-67" }];
   const page = await open("write/d-67");

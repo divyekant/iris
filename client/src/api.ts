@@ -459,6 +459,21 @@ export type ChangeStart =
   | ({ change: DraftContent } & ({ thread: string; reply: ReplyStart } | { accounts: Status["accounts"] }))
   | { closed: DraftContent };
 
+/**
+ * Why no press can change this draft now, or undefined while one can. No argument: the engine does not have the draft
+ * (404). `see`: its mail is on its way or can have left, so its page says more, and no new mail starts from its words.
+ */
+export function shutBy(draft?: Pick<DraftContent, "change" | "send" | "newer_mail">): { why: string; see: boolean } | undefined {
+  if (!draft) return { why: "Iris does not have this draft any more. It changed in your mail program, or its account is not in Iris any more.", see: false };
+  if (draft.change) return undefined;
+  if (draft.newer_mail) return { why: "A new mail came into this conversation, so Iris cannot send this draft.", see: false };
+  const { send } = draft;
+  if (send?.state === "sent" || (send?.state === "stopped" && send.left === "yes")) return { why: "This draft left already, from another place.", see: true };
+  if (send?.state === "stopped" && send.left) return { why: "Iris does not know if this draft left.", see: true };
+  if (send && send.state !== "stopped") return { why: "This draft is on its way, from another place.", see: true };
+  return { why: "Iris cannot change this draft now.", see: false };
+}
+
 /** The session storage place of a form of the write view: a draft link (`d-N`), a reply (`t-N`) or `new`. */
 export const writePlace = (of: string) => `iris.write.${of}`;
 
