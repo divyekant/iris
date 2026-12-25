@@ -24,7 +24,7 @@
 
 use iris_changeset::format_changeset_id;
 use iris_store::Store;
-use rusqlite::{params, OptionalExtension, Transaction};
+use rusqlite::{params, Connection, OptionalExtension, Transaction};
 use serde_json::{json, Map, Value};
 
 use crate::{expire, now, Counts, Error, Outcome, Result};
@@ -77,17 +77,149 @@ pub fn apply_state(store: &Store, action: i64) -> Result<Outcome> {
             Err(Inner::Store(e)) => Err(e),
             other => Ok(other),
         })?
-        .map_err(|e| match e {
-            Inner::Store(e) => Error::Store(e),
-            Inner::NotApproved => Error::NotApproved(action),
-            Inner::Verb(v) => Error::Verb(v),
-        })
+        .map_err(|e| e.of(action))
+}
+
+/// [`apply_state`] in a write transaction of the caller, for a verb that must
+/// be one step with a read before it. The caller rolls the transaction back
+/// after an `Err`.
+pub fn apply_state_in(tx: &Transaction, action: i64) -> Result<Outcome> {
+    apply_in(tx, action, now()).map_err(|e| e.of(action))
+}
+
+/// Undo the applied `defer` entries of the commitment `item`, the newest
+/// first, until it is not deferred: for the person, in one write transaction
+/// of the caller. An entry of a `defer` with more than one item is refused:
+/// its undo would put back the other items too. The inner `Err` says why, for
+/// the person: then the caller
+/// rolls the transaction back, and nothing changes.
+pub fn undo_defer_in(
+    tx: &Transaction,
+    item: i64,
+    now_ms: i64,
+) -> iris_store::Result<std::result::Result<(), String>> {
+    const NOT_NOW: &str = "Iris cannot bring this back now. It comes back on its day.";
+    let mut below = i64::MAX;
+    loop {
+        let deferred: bool = tx.query_row(
+            "SELECT EXISTS (SELECT 1 FROM item WHERE id = ?1 AND form = 'commitment'
+                AND status = 'deferred')",
+            [item],
+            |r| r.get(0),
+        )?;
+        if !deferred {
+            return Ok(Ok(()));
+        }
+        let entry: Option<(i64, i64)> = tx.query_row(
+            "SELECT l.id, (SELECT count(*) FROM action_item o WHERE o.action_id = a.id) FROM action_item ai JOIN changeset_action a ON a.id = ai.action_id
+               JOIN ledger l ON l.action_id = a.id
+              WHERE ai.item_id = ?1 AND a.verb = 'defer' AND l.state = 'applied' AND l.id < ?2
+              ORDER BY l.id DESC LIMIT 1",
+            params![item, below],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        ).optional()?;
+        let Some((entry, items)) = entry else {
+            return Ok(Err(NOT_NOW.into()));
+        };
+        if items > 1 {
+            return Ok(Err(
+                "Iris set this aside together with others. Undo that change in Activity.".into(),
+            ));
+        }
+        below = entry;
+        if !take_back(tx, entry, now_ms)? {
+            return Ok(Err(NOT_NOW.into()));
+        }
+    }
+}
+
+/// The ledger row of the last decision on the item `item`, if its undo can
+/// start now and puts back this item only. `None` when:
+///
+/// - Iris has no applied state verb on the item, or the newest one also
+///   changed other items. Its undo would put them back too.
+/// - The newest one is a `correct`: the page of the item does not show it as
+///   a decision.
+/// - The item left the status that the decision gave it, for example a
+///   deferred commitment that is open again. There is nothing to take back.
+pub fn last_decision(c: &Connection, item: i64) -> iris_store::Result<Option<i64>> {
+    Ok(c.query_row(
+        &format!(
+            "SELECT l.id, a.verb != 'correct'
+                    AND (SELECT count(*) FROM action_item o WHERE o.action_id = a.id) = 1
+                    AND EXISTS (SELECT 1 FROM ledger_can_undo u WHERE u.ledger_id = l.id)
+                    AND EXISTS (SELECT 1 FROM json_each(l.post) p WHERE p.key = i.doc ->> '$.id'
+                                AND p.value ->> '$.status' = i.status)
+               FROM item i JOIN action_item ai ON ai.item_id = i.id
+               JOIN changeset_action a ON a.id = ai.action_id
+               JOIN ledger l ON l.action_id = a.id
+              WHERE i.id = ?1 AND l.state = 'applied' AND a.verb IN ({})
+              ORDER BY l.id DESC LIMIT 1",
+            iris_changeset::sql_list(iris_changeset::STATE_VERBS.iter())
+        ),
+        [item],
+        |r| Ok(r.get::<_, bool>(1)?.then_some(r.get(0)?)),
+    )
+    .optional()?
+    .flatten())
+}
+
+/// Take back the decision `entry` on the item `item`: for the person, in one
+/// write transaction of the caller. The caller names the entry that the person
+/// saw, so a second request never takes back an older decision: an entry that
+/// is undone needs nothing. False when the entry is not the
+/// [`last_decision`], or when the item changed: then the caller rolls the
+/// transaction back, and nothing changes.
+pub fn undo_last_in(
+    tx: &Transaction,
+    item: i64,
+    entry: i64,
+    now_ms: i64,
+) -> iris_store::Result<bool> {
+    let undone: bool = tx.query_row(
+        "SELECT EXISTS (SELECT 1 FROM ledger l JOIN action_item ai ON ai.action_id = l.action_id
+                         WHERE l.id = ?1 AND ai.item_id = ?2 AND l.state = 'undone')",
+        [entry, item],
+        |r| r.get(0),
+    )?;
+    if undone {
+        return Ok(true);
+    }
+    Ok(last_decision(tx, item)? == Some(entry) && take_back(tx, entry, now_ms)?)
+}
+
+/// Start and apply the undo of the state entry `entry`. False when it is
+/// refused, or when it changes no item.
+fn take_back(tx: &Transaction, entry: i64, now_ms: i64) -> iris_store::Result<bool> {
+    let actions = match crate::undo::make(tx, entry, None, now_ms) {
+        Ok(actions) => actions,
+        Err(iris_changeset::Error::Store(e)) => return Err(e),
+        Err(_) => return Ok(false),
+    };
+    for action in actions {
+        match apply_in(tx, action, now()) {
+            Ok(Outcome::Applied(counts)) if counts.changed > 0 => {}
+            Err(Inner::Store(e)) => return Err(e),
+            _ => return Ok(false),
+        }
+    }
+    Ok(true)
 }
 
 enum Inner {
     Store(iris_store::Error),
     NotApproved,
     Verb(String),
+}
+
+impl Inner {
+    fn of(self, action: i64) -> Error {
+        match self {
+            Inner::Store(e) => Error::Store(e),
+            Inner::NotApproved => Error::NotApproved(action),
+            Inner::Verb(v) => Error::Verb(v),
+        }
+    }
 }
 
 impl From<rusqlite::Error> for Inner {

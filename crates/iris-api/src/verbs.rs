@@ -8,7 +8,7 @@
 
 use iris_changeset::{ActionId, Author, AuthorKind, Verb};
 use rusqlite::OptionalExtension;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 use crate::{item, Error, Result};
@@ -41,45 +41,14 @@ pub fn apply_verb(
     if item(store, id)?.is_none() {
         return Ok(None);
     }
-    let person = Author {
-        kind: AuthorKind::Person,
-        name: None,
-        session: None,
-        job: None,
-    };
     // One transaction: the changeset, the submit and the approval. If the
     // submit denies the action, nothing stays.
-    let action = iris_changeset::transaction(store, |c| {
-        let cs = iris_changeset::create_in(c, &person, now_ms)?;
-        // `add_action_in` gives the action number in the changeset, not
-        // the row ID.
-        let n = iris_changeset::add_action_in(c, cs, &person, verb, &[id], &args, None)?;
-        iris_changeset::submit_in(c, cs, &person, &why, now_ms)?;
-        let (row, state, reason, revision): (i64, Option<String>, Option<String>, i64) = c
-            .query_row(
-                "SELECT id, state, reason, revision FROM changeset_action
-                 WHERE changeset_id = ?1 AND n = ?2",
-                [cs, n],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
-            )?;
-        if state.as_deref() != Some("proposed") {
-            return Err(iris_changeset::Error::Refused(
-                reason.unwrap_or_else(|| "the submit did not propose the action".into()),
-            ));
-        }
-        let (_, hash) = iris_changeset::hash(c, row)?;
-        let action = ActionId {
-            changeset: cs,
-            revision,
-            n,
-        };
-        iris_changeset::approve_in(c, action, &hash, now_ms)?;
-        Ok(row)
-    })
-    .map_err(|e| match e {
-        iris_changeset::Error::Store(e) => Error::Store(e),
-        other => Error::Query(other.to_string()),
-    })?;
+    let action =
+        iris_changeset::transaction(store, |c| approve_in(c, id, verb, &args, &why, now_ms))
+            .map_err(|e| match e {
+                iris_changeset::Error::Store(e) => Error::Store(e),
+                other => Error::Query(other.to_string()),
+            })?;
     // The tick can apply the action first: then this apply finds it not
     // approved. The ledger entry gives the result in both cases.
     match iris_apply::apply_state(store, action) {
@@ -115,8 +84,112 @@ pub fn apply_verb(
     }
 }
 
+/// The row of the item `id`, or `None` when [`item`] does not show it.
+fn row(store: &iris_store::Store, id: &str) -> Result<Option<i64>> {
+    Ok(item(store, id)?
+        .and(iris_store::parse_id(id))
+        .map(|(_, row)| row))
+}
+
+/// The ledger entry (`l-<n>`) of the last decision on the item `id`, if the
+/// person can take it back now (`iris_apply::last_decision`), in `entry`. The
+/// outer `None`: no item has the ID.
+pub fn last_decision(store: &iris_store::Store, id: &str) -> Result<Option<Undo>> {
+    let Some(row) = row(store, id)? else {
+        return Ok(None);
+    };
+    let entry = store.read(|c| iris_apply::last_decision(c, row))?;
+    Ok(Some(Undo {
+        entry: entry.map(|n| format!("l-{n}")),
+    }))
+}
+
+/// The answer of `GET /api/items/{id}/undo`, and the body of the POST.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Undo {
+    pub entry: Option<String>,
+}
+
+/// Take back the decision `entry` on the item `id`, in one transaction. Gives
+/// the item after it, or `None` when no item has the ID. An entry that is
+/// undone changes nothing. An entry that is not the last decision is
+/// [`Error::Conflict`], and nothing is written.
+pub fn undo_decision(
+    store: &iris_store::Store,
+    id: &str,
+    undo: &Undo,
+    now_ms: i64,
+) -> Result<Option<Value>> {
+    let entry = undo
+        .entry
+        .as_deref()
+        .and_then(crate::ledger::parse_id)
+        .ok_or_else(|| Error::Query("entry is not a ledger ID".into()))?;
+    let Some(row) = row(store, id)? else {
+        return Ok(None);
+    };
+    let mut refused = false;
+    let done = store.write(|tx| {
+        refused = !iris_apply::undo_last_in(tx, row, entry, now_ms)?;
+        if refused {
+            // An `Err` rolls back what the undo wrote.
+            return Err(iris_store::Error::Query(String::new()));
+        }
+        Ok(())
+    });
+    if refused {
+        return Err(Error::Conflict("Iris cannot take this back now.".into()));
+    }
+    done?;
+    item(store, id)
+}
+
+/// Make a changeset of the person with the one action `verb` on the item
+/// `id`, approved by the person, in the write transaction of the caller.
+/// Gives the row ID of the action.
+pub(crate) fn approve_in(
+    c: &rusqlite::Connection,
+    id: &str,
+    verb: Verb,
+    args: &Map<String, Value>,
+    why: &str,
+    now_ms: i64,
+) -> iris_changeset::Result<i64> {
+    let person = Author {
+        kind: AuthorKind::Person,
+        name: None,
+        session: None,
+        job: None,
+    };
+    let cs = iris_changeset::create_in(c, &person, now_ms)?;
+    // `add_action_in` gives the action number in the changeset, not
+    // the row ID.
+    let n = iris_changeset::add_action_in(c, cs, &person, verb, &[id], args, None)?;
+    iris_changeset::submit_in(c, cs, &person, why, now_ms)?;
+    let (row, state, reason, revision): (i64, Option<String>, Option<String>, i64) = c.query_row(
+        "SELECT id, state, reason, revision FROM changeset_action
+                 WHERE changeset_id = ?1 AND n = ?2",
+        [cs, n],
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+    )?;
+    if state.as_deref() != Some("proposed") {
+        return Err(iris_changeset::Error::Refused(
+            reason.unwrap_or_else(|| "the submit did not propose the action".into()),
+        ));
+    }
+    let (_, hash) = iris_changeset::hash(c, row)?;
+    let action = ActionId {
+        changeset: cs,
+        revision,
+        n,
+    };
+    iris_changeset::approve_in(c, action, &hash, now_ms)?;
+    Ok(row)
+}
+
 /// The verb, its arguments and the reason of the changeset.
-fn parse(verb: &str, b: &VerbBody) -> Result<(Verb, Map<String, Value>, String)> {
+pub(crate) fn parse(verb: &str, b: &VerbBody) -> Result<(Verb, Map<String, Value>, String)> {
     let mut args = Map::new();
     let reason = match b.reason.as_deref().map(str::trim) {
         Some("") => return Err(Error::Query("the reason is blank".into())),

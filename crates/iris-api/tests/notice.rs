@@ -280,3 +280,64 @@ fn the_count_fits_the_page_while_notices_change() {
     });
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// One notice reads also when it is done, and `reopen` takes "done" back. A
+/// done notice whose mail row is gone does not show: Iris cannot say if the
+/// model read that mail (`Store::clean_gone`, issue #1168). A notice of hostile
+/// mail does not show, as in the list.
+#[tokio::test]
+async fn a_done_notice_reads_and_opens_again() {
+    let dir = std::env::temp_dir().join(format!("iris-api-notice-one-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let s = Arc::new(Store::open(&dir).unwrap());
+    let a = s.add_account("gmail", "owner@example.com").unwrap();
+    let mail = |n: u8| NewMessage {
+        provider_id: format!("g{n}"),
+        thread_provider_id: format!("gt{n}"),
+        internal_date: Some(1_000),
+        ..Default::default()
+    };
+    s.put_messages(a, &[mail(1), mail(2)]).unwrap();
+    s.write(|tx| {
+        tx.execute_batch(
+            "INSERT INTO notice(message_id, rule, rule_name, policy_version, title, text, created_at, done_at)
+             VALUES (1, 7, 'Clinic', 1, 'Dr Lee', 'Results', 0, NULL),
+                    (99, 7, 'Clinic', 1, 'Dr Lee', 'Old', 0, NULL),
+                    (98, 7, 'Clinic', 1, 'Dr Lee', 'Secret', 0, 5),
+                    (2, 7, 'Clinic', 1, 'Dr Lee', 'Bad', 0, 5);
+             UPDATE message SET hostile = '[\"phishing\"]' WHERE id = 2;",
+        )?;
+        Ok(())
+    })
+    .unwrap();
+    let get = |id: &str| {
+        let (s, uri) = (s.clone(), format!("/api/notices/{id}"));
+        async move { call(&s, Method::GET, &uri).await }
+    };
+    let (code, n) = get("n-1").await;
+    assert_eq!(
+        (code, &n["done"], &n["text"]),
+        (StatusCode::OK, &json!(false), &json!("Results"))
+    );
+    call(&s, Method::POST, "/api/notices/n-1/done").await;
+    let (_, n) = get("n-1").await;
+    assert_eq!(
+        (&n["done"], &n["message"]["id"]),
+        (&json!(true), &json!("m-1"))
+    );
+    for _ in 0..2 {
+        let (code, n) = call(&s, Method::POST, "/api/notices/n-1/reopen").await;
+        assert_eq!((code, &n["done"]), (StatusCode::OK, &json!(false)));
+    }
+    let (_, page) = call(&s, Method::GET, "/api/notices").await;
+    assert_eq!(page["count"], json!(2));
+    // The mail of an open notice left the mailbox: it reads until it is done.
+    assert_eq!(get("n-2").await.1["done"], json!(false));
+    for id in ["n-3", "n-4", "n-9"] {
+        assert_eq!(get(id).await.0, StatusCode::NOT_FOUND, "{id}");
+        let (code, _) = call(&s, Method::POST, &format!("/api/notices/{id}/reopen")).await;
+        assert_eq!(code, StatusCode::NOT_FOUND, "{id}");
+    }
+    assert_eq!(get("w-1").await.0, StatusCode::BAD_REQUEST);
+    let _ = std::fs::remove_dir_all(&dir);
+}

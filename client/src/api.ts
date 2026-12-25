@@ -82,7 +82,8 @@ export type MatterView = {
 
 // `duplicates` maps an item ID to newer items that can be the same thing (spec 1
 // section 7.5). The newer items are not in `items`: the client shows a pair as one line.
-export type Section = { count: number; items: Item[]; duplicates?: Record<string, string[]> };
+// `mailed` maps the ID of a signal to the date of the mail that made it.
+export type Section = { count: number; items: Item[]; duplicates?: Record<string, string[]>; mailed?: Record<string, string> };
 
 export type Brief = {
   you_owe: Section;
@@ -207,7 +208,7 @@ export type Policy = {
 };
 
 // `next` goes back unchanged as `before=` (a form list) or `after=` (a brief section, an opaque cursor). Null on the last page.
-export type Page = { items: Item[]; next: string | null; duplicates?: Record<string, string[]> };
+export type Page = { items: Item[]; next: string | null; duplicates?: Record<string, string[]>; mailed?: Record<string, string> };
 
 export type Address = { name?: string | null; address?: string | null };
 
@@ -266,6 +267,8 @@ export type Action = {
   flags: string[];
   hash: string | null;
   decision: Decision | null;
+  /** The entry of the history that this action made (`l-N`). Absent before Iris starts it. */
+  ledger?: string;
 };
 
 /** A part of a draft text, with the draft flags that its words gave (card R4-07). `source` is the mail of copied text. */
@@ -311,6 +314,8 @@ export type Changeset = {
   submitted: string | null;
   state: "draft" | "open" | "closed" | "withdrawn";
   actions: Action[];
+  /** Since open model 1.2: what the person asked the author to change, oldest first. Absent when there is none. */
+  comments?: { revision: number; text: string; at: string }[];
 };
 
 /**
@@ -418,6 +423,9 @@ export type Outbox = { sending: { on: boolean; since: string | null }; count: nu
 /** The whole outbox: each page of GET /api/outbox, so no send that can leave is hidden. */
 /** The words of a reply draft whose thread has a newer mail (draft change spec, section 5). */
 export const NEWER_MAIL = "A new mail came into this thread. Write a new reply.";
+
+/** The words of a stopped write that can have left (`left: "maybe"`): the send has no definite end. */
+export const NO_ANSWER = "Iris began to send it and got no answer. Look for it in your sent mail before you write it again.";
 
 /**
  * The start of #/write/d-N (issue 941): the form of a draft that can change,
@@ -529,7 +537,7 @@ export type WriteState =
   | { state: "waiting"; draft: string; sending: boolean; bcc_check?: string | null; leaves_at: string | null }
   | { state: "review"; draft: string; reason: string | null }
   | { state: "sent"; draft: string }
-  | { state: "stopped"; reason: string; draft: string | null; change?: "update" | "new" | null; newer_mail?: boolean };
+  | { state: "stopped"; reason: string; draft: string | null; change?: "update" | "new" | null; newer_mail?: boolean; left?: "yes" | "maybe" };
 
 /**
  * GET /api/drafts/{id}: the content of a draft, for the form of "Change and
@@ -879,13 +887,15 @@ export async function loadBrief(): Promise<Brief> {
   if (brief.signals.items.length >= brief.signals.count) return brief;
   let items: Item[] = [];
   let next: string | null = null;
+  const mailed = { ...brief.signals.mailed };
   do {
     const page: Page = await get<Page>(`brief/signals?limit=200${next ? `&after=${encodeURIComponent(next)}` : ""}`);
     items = addPage(items, page.items);
+    Object.assign(mailed, page.mailed);
     next = page.next;
   } while (next);
   // A signal that came in between the calls makes the pages longer than the first count.
-  return { ...brief, signals: { ...brief.signals, count: Math.max(brief.signals.count, items.length), items } };
+  return { ...brief, signals: { ...brief.signals, count: Math.max(brief.signals.count, items.length), items, mailed } };
 }
 
 /**

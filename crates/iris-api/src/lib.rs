@@ -29,6 +29,7 @@ mod drafts;
 mod export;
 pub mod gate;
 mod jobs;
+mod later;
 mod ledger;
 mod matters;
 pub mod measures;
@@ -46,6 +47,9 @@ pub use auth::{Auth, CODE_LIFE, SIGN_IN};
 pub use drafts::write_drafts;
 pub use export::{export, Exported};
 pub use jobs::*;
+pub use later::{
+    later, remove_later, set_later, settle_later, Later, LaterPage, Thing, LATER_IN_BRIEF,
+};
 pub use ledger::{
     dismiss_unconfirmed, entry_messages, ledger, undo_entry, unknown_messages, LedgerEntry,
     LedgerPage, Unconfirmed,
@@ -176,6 +180,8 @@ fn routes(
             "/api/ledger/unconfirmed/dismiss",
             post(post_dismiss_unconfirmed),
         )
+        .route("/api/later", get(get_later).post(post_later))
+        .route("/api/later/remove", post(post_later_remove))
         .route("/api/gate", get(get_gate))
         .route("/api/gate/declined", get(get_declined))
         .route("/api/senders/{id}/{answer}", post(post_answer))
@@ -185,6 +191,10 @@ fn routes(
         .route("/api/items/{id}/job", get(get_start))
         .route("/api/items/{id}/summary", get(get_summary))
         .route("/api/items/{id}/joinable", get(get_joinable))
+        .route(
+            "/api/items/{id}/undo",
+            get(get_item_undo).post(post_item_undo),
+        )
         .route("/api/items/{id}/{verb}", post(post_verb))
         .route("/api/search", get(get_search))
         .route("/api/changesets", get(get_changesets))
@@ -223,7 +233,9 @@ fn routes(
         .route("/api/policy/accept", post(post_accept))
         .route("/api/policy/dismiss", post(post_dismiss))
         .route("/api/notices", get(get_notices))
+        .route("/api/notices/{id}", get(get_notice))
         .route("/api/notices/{id}/done", post(post_notice_done))
+        .route("/api/notices/{id}/reopen", post(post_notice_reopen))
         .route("/api/watches", get(get_watches).post(post_watch))
         .route("/api/watches/{id}/remove", post(post_watch_remove))
         .route("/api/accounts/{id}/remove", post(post_account_remove))
@@ -746,6 +758,7 @@ struct ItemsQuery {
     #[serde(rename = "type")]
     kind: Option<String>,
     before: Option<String>,
+    sort: Option<String>,
     limit: Option<u32>,
 }
 
@@ -759,11 +772,15 @@ async fn get_items(
     q: std::result::Result<Query<ItemsQuery>, QueryRejection>,
 ) -> Result<Response> {
     let q = query(q)?;
+    if let Some(sort) = q.sort.as_deref().filter(|s| *s != "latest") {
+        return Err(Error::Query(format!("unknown sort {sort}")));
+    }
     let filter = Filter {
         form: q.form.as_deref(),
         status: q.status.as_deref(),
         kind: q.kind.as_deref(),
         before: q.before.as_deref(),
+        latest: q.sort.is_some(),
     };
     Ok(Json(items(&s, &filter, q.limit.unwrap_or(50))?).into_response())
 }
@@ -795,6 +812,22 @@ async fn post_verb(
     let b = body(b)?;
     Ok(apply_verb(&s, &id, &verb, &b, now_ms())?
         .map_or_else(not_found, |d| Json(d).into_response()))
+}
+
+/// The ledger entry of the last decision on the item, if the person can take
+/// it back now.
+async fn get_item_undo(State(s): State<Arc<Store>>, Path(id): Path<String>) -> Result<Response> {
+    Ok(last_decision(&s, &id)?.map_or_else(not_found, |u| Json(u).into_response()))
+}
+
+/// The person takes back a decision on the item. The answer is the item after it.
+async fn post_item_undo(
+    State(s): State<Arc<Store>>,
+    Path(id): Path<String>,
+    b: std::result::Result<Json<Undo>, JsonRejection>,
+) -> Result<Response> {
+    let b = body(b)?;
+    Ok(undo_decision(&s, &id, &b, now_ms())?.map_or_else(not_found, |d| Json(d).into_response()))
 }
 
 /// The senders that wait at the stranger gate.
@@ -860,6 +893,8 @@ async fn post_unrelease(
 struct SearchQuery {
     q: String,
     limit: Option<u32>,
+    #[serde(default)]
+    open: bool,
 }
 
 async fn get_search(
@@ -867,8 +902,8 @@ async fn get_search(
     q: std::result::Result<Query<SearchQuery>, QueryRejection>,
 ) -> Result<Response> {
     let q = query(q)?;
-    let messages = search(&s, &q.q, q.limit.unwrap_or(50))?;
-    Ok(Json(serde_json::json!({ "messages": messages })).into_response())
+    let found = find(&s, &q.q, q.open, q.limit.unwrap_or(50))?;
+    Ok(Json(found).into_response())
 }
 
 async fn get_message(State(s): State<Arc<Store>>, Path(id): Path<String>) -> Result<Response> {
@@ -1366,12 +1401,70 @@ async fn post_dismiss(
     Ok(Json(blocking(move || policy::dismiss(&s, b.id, now_s())).await?).into_response())
 }
 
+/// The things that the person set aside (card R6-41).
+async fn get_later(
+    State(s): State<Arc<Store>>,
+    q: std::result::Result<Query<PageQuery>, QueryRejection>,
+) -> Result<Response> {
+    let q = query(q)?;
+    let page = later(&s, now_ms(), q.limit.unwrap_or(50), q.after.as_deref())?;
+    Ok(Json(page).into_response())
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LaterBody {
+    id: String,
+    until: String,
+}
+
+/// Set a thing aside until a day. The answer is the thing.
+async fn post_later(
+    State(s): State<Arc<Store>>,
+    b: std::result::Result<Json<LaterBody>, JsonRejection>,
+) -> Result<Response> {
+    let b = body(b)?;
+    let done = set_later(&s, &b.id, &b.until, now_ms())?;
+    Ok(done.map_or_else(not_found, |t| Json(t).into_response()))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LaterRemoveBody {
+    id: String,
+}
+
+/// Bring a thing back now.
+async fn post_later_remove(
+    State(s): State<Arc<Store>>,
+    b: std::result::Result<Json<LaterRemoveBody>, JsonRejection>,
+) -> Result<Response> {
+    let b = body(b)?;
+    if !remove_later(&s, &b.id, now_ms())? {
+        return Ok(not_found());
+    }
+    Ok(Json(serde_json::json!({ "id": b.id })).into_response())
+}
+
 async fn get_notices(
     State(s): State<Arc<Store>>,
     q: std::result::Result<Query<PageQuery>, QueryRejection>,
 ) -> Result<Response> {
     let q = query(q)?;
     Ok(Json(notices(&s, q.limit.unwrap_or(50), q.after.as_deref())?).into_response())
+}
+
+async fn get_notice(State(s): State<Arc<Store>>, Path(id): Path<String>) -> Result<Response> {
+    Ok(notice(&s, &id)?.map_or_else(not_found, |n| Json(n).into_response()))
+}
+
+/// The person takes back "done". The answer is the notice after it.
+async fn post_notice_reopen(
+    State(s): State<Arc<Store>>,
+    Path(id): Path<String>,
+    _: NoBody,
+) -> Result<Response> {
+    Ok(notice_reopen(&s, &id)?.map_or_else(not_found, |n| Json(n).into_response()))
 }
 
 async fn post_notice_done(
@@ -1595,7 +1688,8 @@ async fn post_attachment(State(s): State<Arc<Store>>, body: Bytes) -> Result<Res
 
 /// The press of Send in the write view (docs/specs/2026-11-17-write.md,
 /// section 2): 201 for a new write, 200 for an earlier try of the same
-/// press, 409 with `flags` for warnings that the person did not see.
+/// press, 409 with `flags` for warnings that the person did not see, and with
+/// `new_recipients`, the addresses that the person never wrote to.
 async fn post_write(
     State(s): State<Arc<Store>>,
     b: std::result::Result<Json<write::WriteBody>, JsonRejection>,
@@ -1608,9 +1702,9 @@ async fn post_write(
         )
             .into_response(),
         write::Pressed::Again(cs) => Json(serde_json::json!({ "write": cs })).into_response(),
-        write::Pressed::Conflict(text, flags) => (
+        write::Pressed::Conflict(text, flags, new) => (
             StatusCode::CONFLICT,
-            Json(serde_json::json!({ "error": text, "flags": flags })),
+            Json(serde_json::json!({ "error": text, "flags": flags, "new_recipients": new })),
         )
             .into_response(),
     })

@@ -18,7 +18,7 @@
 -->
 <script lang="ts">
   import { onDestroy, untrack } from "svelte";
-  import { get, NEWER_MAIL, own, post, upload, writePlace, type Account, type Attachment, type DraftContent, type ReplyStart, type ThreadDraft, type WriteState } from "../api";
+  import { get, NEWER_MAIL, NO_ANSWER, own, post, upload, writePlace, type Account, type Attachment, type DraftContent, type ReplyStart, type ThreadDraft, type WriteState } from "../api";
   import { chips, unique } from "../chips";
   import { bytes, initials, PROVIDER, when } from "../format";
   import { FLAGS } from "../review";
@@ -565,11 +565,12 @@
       <h2>Sent to {who}</h2>
       <div class="row"><button type="button" class="quiet" onclick={again}>Write another</button></div>
     {:else}
-      <h2 class="stop">This mail did not leave</h2>
-      <p class="muted">{ws.reason}</p>
+      <!-- The draft can have left all the same. Then Iris offers no second send of it. -->
+      <h2 class="stop">{#if ws.left === "yes"}This mail went out{:else if ws.left}Iris does not know if this mail left{:else}This mail did not leave{/if}</h2>
+      <p class="muted">{ws.left === "maybe" ? NO_ANSWER : ws.reason}</p>
       {#if ws.newer_mail}<p class="muted">{NEWER_MAIL}</p>{/if}
       <div class="row">
-        {#if ws.change && ws.draft}<button type="button" class="pill" onclick={changeIt} disabled={busy}>Change and send</button>{/if}
+        {#if ws.change && ws.draft && !ws.left}<button type="button" class="pill" onclick={changeIt} disabled={busy}>Change and send</button>{/if}
         <!-- While the draft loads, Write another waits: the draft fills only its own form. -->
         <button type="button" class="quiet" onclick={again} disabled={busy}>Write another</button>
       </div>

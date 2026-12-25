@@ -219,6 +219,12 @@ pub struct Section {
     /// brief shows the pair once, so the newer items are not in `items`.
     #[serde(skip_serializing_if = "serde_json::Map::is_empty")]
     pub duplicates: serde_json::Map<String, Value>,
+    /// For each signal of `items`, the date of the mail that made it (when the
+    /// mail is gone: the time when Iris made the signal). The document of a
+    /// signal has only the time when Iris made it, and Iris does not read the
+    /// mails of different threads in the order of their dates.
+    #[serde(skip_serializing_if = "serde_json::Map::is_empty")]
+    pub mailed: serde_json::Map<String, Value>,
 }
 
 /// A count of messages, in total and for each verb of their actions.
@@ -311,6 +317,8 @@ pub struct Brief {
     /// The open changesets and their actions that wait for a person
     /// (specification 2, section 5.5).
     pub review: crate::review::Review,
+    /// The things that the person set aside until a day (card R6-41).
+    pub later: crate::later::Later,
 }
 
 /// The items of one `bundle` rule: the count, and the newest
@@ -344,6 +352,9 @@ pub struct Filter<'a> {
     pub kind: Option<&'a str>,
     /// Give only items older than this item ID.
     pub before: Option<&'a str>,
+    /// Order conversations by the date of their latest message. Only for the
+    /// form `conversation`.
+    pub latest: bool,
 }
 
 pub fn status(store: &Store) -> Result<Status> {
@@ -482,6 +493,42 @@ pub fn search(store: &Store, text: &str, limit: u32) -> Result<Vec<MessageSummar
     Ok(store.read(|c| Ok(summaries(c, &ids)?))?)
 }
 
+/// The answer of `GET /api/search`.
+#[derive(Debug, Serialize)]
+pub struct Found {
+    pub messages: Vec<MessageSummary>,
+    /// The IDs of the hits that are hostile mail (`hostile_mail!`). A screen
+    /// must not show the name that such a sender gives itself.
+    pub hostile: Vec<String>,
+}
+
+/// [`search`] for the screen, with the hits that are hostile mail. With
+/// `open`, the person still types: the last word can be the start of a word.
+pub fn find(store: &Store, text: &str, open: bool, limit: u32) -> Result<Found> {
+    check_limit(limit)?;
+    let ids = match open {
+        true => store.search_open(text, limit)?,
+        false => store.search(text, limit)?,
+    };
+    // One snapshot: a hit and its danger are of the same moment.
+    Ok(store.read_snapshot(|c| {
+        let mut st = c.prepare_cached(concat!(
+            "SELECT EXISTS (SELECT 1 FROM message m
+               WHERE m.id = ?1 AND m.gone_at IS NULL AND ",
+            iris_store::hostile_mail!(),
+            ")"
+        ))?;
+        let mut hostile = Vec::new();
+        for id in &ids {
+            if st.query_row([id], |r| r.get(0))? {
+                hostile.push(format!("m-{id}"));
+            }
+        }
+        let messages = summaries(c, &ids)?;
+        Ok(Found { messages, hostile })
+    })?)
+}
+
 /// The summaries of the messages `ids`, in order. A message that the sync
 /// marked gone after the search is left out.
 pub(crate) fn summaries(c: &Connection, ids: &[i64]) -> rusqlite::Result<Vec<MessageSummary>> {
@@ -568,7 +615,7 @@ pub fn item(store: &Store, id: &str) -> Result<Option<Value>> {
 }
 
 /// The items that match `filter`, newest first by the date of the origin
-/// message. Items with the status
+/// message, or of the latest message with `latest`. Items with the status
 /// `gone` are left out, unless the filter asks for that status.
 pub fn items(store: &Store, filter: &Filter, limit: u32) -> Result<Page> {
     if let Some(form) = filter.form {
@@ -593,6 +640,9 @@ pub fn items(store: &Store, filter: &Filter, limit: u32) -> Result<Page> {
             return Err(Error::Query(format!("unknown record type {kind}")));
         }
     }
+    if filter.latest && filter.form != Some("conversation") {
+        return Err(Error::Query("sort needs form=conversation".into()));
+    }
     check_limit(limit)?;
     let before = match filter.before {
         // The cursor is an item ID of the form of the filter.
@@ -611,10 +661,11 @@ pub fn items(store: &Store, filter: &Filter, limit: u32) -> Result<Page> {
     // Newest by the date of the origin message: the first sync fetches newest
     // first, so the row order is not the mail order.
     let date = |t: &str| {
-        format!(
-            "coalesce((SELECT m.internal_date FROM item_source s JOIN message m ON m.id = s.message_id
-               WHERE s.item_id = {t}.id AND s.role = 'origin'), {t}.created_at)"
-        )
+        if filter.latest {
+            format!("coalesce(unixepoch(json_extract({t}.doc, '$.latest.at'), 'subsec'), 0)")
+        } else {
+            mailed_sql(t)
+        }
     };
     let (outer, inner) = (date("item"), date("i"));
     let items = store.read(|c| {
@@ -645,6 +696,15 @@ pub fn items(store: &Store, filter: &Filter, limit: u32) -> Result<Page> {
         None
     };
     Ok(Page { items, next })
+}
+
+/// The date of the origin message of the item row `t`, or the time when Iris
+/// made the item when the message is gone (milliseconds since the Unix epoch).
+fn mailed_sql(t: &str) -> String {
+    format!(
+        "coalesce((SELECT m.internal_date FROM item_source s JOIN message m ON m.id = s.message_id
+           WHERE s.item_id = {t}.id AND s.role = 'origin'), {t}.created_at)"
+    )
 }
 
 /// The kind of the sender row of the `p-` ID at the JSON path `path` of the
@@ -1032,6 +1092,19 @@ fn read_section(
         .collect::<rusqlite::Result<Vec<_>>>()?
         .into_iter()
         .unzip();
+    let mut mailed = serde_json::Map::new();
+    let mut st = c.prepare(&format!(
+        "SELECT {} FROM item WHERE id = ?1 AND form = 'signal'",
+        mailed_sql("item")
+    ))?;
+    for id in items.iter().filter_map(|doc| doc["id"].as_str()) {
+        let Some((_, row)) = parse_id(id) else {
+            continue;
+        };
+        if let Some(at) = st.query_row([row], |r| r.get(0)).optional()? {
+            mailed.insert(id.to_string(), rfc3339(at).into());
+        }
+    }
     let mut duplicates = serde_json::Map::new();
     // A possible duplicate whose original is in the same place shows with
     // the original, not as a line of its own.
@@ -1059,6 +1132,7 @@ fn read_section(
             count,
             items,
             duplicates,
+            mailed,
         },
         page_keys,
     ))
@@ -1156,7 +1230,7 @@ pub fn brief(store: &Store, now: i64) -> Result<Brief> {
         Ok(Brief {
             you_owe: section(&you_owe)?,
             owed_to_you: section(&owed)?,
-            conversations: section(&conversations)?,
+            conversations: section(&not_later(c, now, conversations)?)?,
             records,
             feed: section(&feed)?,
             signals: section(&signals)?,
@@ -1167,17 +1241,37 @@ pub fn brief(store: &Store, now: i64) -> Result<Brief> {
             not_understood,
             unconfirmed: crate::ledger::unconfirmed(c)?,
             oldest_fetched,
-            proposal: Some(verb_counts(c, TRIAGE_OPEN)?),
+            proposal: Some(verb_counts(
+                c,
+                &format!(
+                    "{TRIAGE_OPEN} AND {}",
+                    crate::later::not_away("cs", "c.id", &iris_store::today(c, now)?)
+                ),
+            )?),
             handled: Handled {
                 count: hidden + by_rule.count,
                 verbs: by_rule.verbs,
             },
             bundles,
             hidden,
-            review: crate::review::review_counts(c)?,
+            review: crate::review::review_counts(c, now)?,
+            later: crate::later::in_brief(c, now)?,
         })
     })?;
     Ok(brief)
+}
+
+/// The section `sql` of the conversations with no conversation that the
+/// person set aside until a later day (card R6-41). [`needs_you_sql`] keeps
+/// these conversations, so a summary stays ready for Later.
+fn not_later(
+    c: &Connection,
+    now: i64,
+    (filter, order): (String, String),
+) -> iris_store::Result<(String, String)> {
+    let today = iris_store::today(c, now)?;
+    let shown = crate::later::not_away("v", "item.id", &today);
+    Ok((format!("({filter}) AND {shown}"), order))
 }
 
 /// One page of a list section of the brief.
@@ -1206,7 +1300,7 @@ pub fn brief_section(
     after: Option<&str>,
 ) -> Result<Option<SectionPage>> {
     check_limit(limit)?;
-    let sql = &match (SECTIONS.iter().position(|n| *n == name), bundle_rule(name)) {
+    let sql = match (SECTIONS.iter().position(|n| *n == name), bundle_rule(name)) {
         (Some(index), _) => section_sql(now)[index].clone(),
         (None, Some(rule)) => bundle_sql(now, rule),
         (None, None) if name == HIDDEN => hidden_sql(now),
@@ -1217,6 +1311,10 @@ pub fn brief_section(
         .transpose()?;
     let rule = bundle_rule(name);
     let read = store.read_snapshot(|c| {
+        let sql = match name {
+            "conversations" => &not_later(c, now, sql.clone())?,
+            _ => &sql,
+        };
         let page = read_section(c, sql, &tails(now), limit + 1, after.as_deref())?;
         // A bundle is there while the active policy has its `bundle` rule,
         // or while an item is in it (until the next attention refresh).

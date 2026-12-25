@@ -528,6 +528,7 @@ Times are integers: milliseconds since the Unix epoch, UTC.
 | `matter`, `matter_item`, `matter_run` | See `docs/specs/2026-11-16-matters.md` (migration 16). | Matters: the proposals of Iris, the decisions of the person, and the last proposal call. |
 | `link_check` | `id` INTEGER PK AUTOINCREMENT, `message_id` INTEGER UNIQUE, FK to `message` | Migration 20: the live messages whose content has not had the link check of the hostile mark `link` (section 6.7). At the migration: each live message. Triggers add a row for new content, for a message that comes back, and for a message that loses the label `SENT` or `DRAFT`. Each batch run first reads all rows (`recheck_links`), before it makes the model, so a model error or failed tries cannot hold the check back. A message with a deceptive link is understood at once, with no model, so it goes to quarantine and its items go. A message that it understands counts toward the message limit of the run. A check that finds no deceptive link removes a `link` mark of earlier content. Each trigger gives the message a new row (a new `id`), and a check removes only the row that it read, so a change during a check queues the message again. A row goes only when the store has the result for the content that the check read. A row whose file Iris cannot read stays. While a message has a row, it counts as hostile mail for each gate that lets the model, a rule, an agent, a notice or a watch use mail (the SQL condition `iris_store::may_be_hostile!()`): rules and agents cannot act on it as on clean mail, Ask, the thread context of the model and job workspaces leave it out, the triage rules of observe mode leave it out, and notices and watches wait. Each start and each end of a check marks the message in `attention_due`. |
 | `link_recheck` | `message_id` INTEGER PK, FK to `message` ON DELETE CASCADE | Migration 72 (issue 1121): the live messages with content that had their link check before the links of attached messages counted (issue 372). At the migration: each live message with content and no `link_check` row. Each batch run reads these rows at the start of `recheck_links`, before the rows of `link_check`, with no model. A message with a deceptive link moves to `link_check`, so the same scan gives it the mark. Each row goes after its read. A row whose file Iris cannot read stays for a later run. A row here is not a gate: the message had its first link check, so it stays available to each gate as before, and its thread context and its attention do not change while it waits. |
+| `later` | `id` INTEGER PK AUTOINCREMENT, `kind` TEXT, `row_id` INTEGER, `until` TEXT, `mark` INTEGER, `since` INTEGER, `ended_at` INTEGER, `back` INTEGER | Migration 76 (card R6-41, `docs/specs/2026-12-25-later-and-decisions.md`): the things that the person set aside until the day `until`. `kind` is the ID prefix, and `mark` is the newest event of the thing at `since`. A larger value brings the thing back. At most one row of each thing has no `ended_at`. The other rows are the record. The triggers `later_item`, `later_sender`, `later_action` and `later_watch_gone` end the row when a conversation leaves `active`, the kind or the decline of a sender changes, or an action of a change starts or stops to wait for the person, or the person removes a watch. A step of the engine ends it when an event is newer than `mark`, so the thing stays back (issue 1243). `back` is 1 when the person brought the thing back. A commitment has no row: its status is `deferred`. |
 | `model_setting` | `id` INTEGER PK (one row), `version` INTEGER, `provider` TEXT, `base_url` TEXT, `model` TEXT, `price_in`, `price_out`, `api_key` BLOB (encrypted), `max_tokens`, `timeout_s`, `budget_micro_usd` | The model of understanding, and the budget that the person approved for paid runs (`docs/specs/2026-11-16-cost-control.md`). |
 
 The `message`, `thread`, `sender` and `item` tables use `INTEGER PRIMARY KEY
@@ -548,11 +549,32 @@ The engine adds indexes for the queries of the brief: `item(form, status)`,
   filters into SQL conditions and the words into an FTS5 query. It never
   passes the text of a person or an agent to FTS5 without the escape of
   quotes and operators.
+- A word finds only the same word. While a person types in the client, the
+  last word of the text can be the start of a word: "inv" finds "invoice"
+  (`GET /api/search` with `open=true`). A space, a quote or another mark after
+  the word ends it. `iris search`, a watch and a job session find the same word only.
 - The sync stores bytes only (section 4.7). The `header` and `body` rows,
   and so the words and the `from:` and `to:` filters, come from step 8 of
   understanding (section 7.1). Until understanding reads a message, only
   `label:`, `after:` and `before:` find it. The engine runs understanding
   after each sync (tracker item R1-28, after R1-10).
+
+#### Failure list of a search text
+
+Supported input: each text. The person types it, or an agent gives it, so a
+text can stop at each letter. The search only reads.
+
+| Input | Result | Test |
+|---|---|---|
+| No text, or only spaces | No words and no filters: the newest messages | `search_words_phrases_and_filters` |
+| A filter with no value (`from:`), an unknown form (`form:zz`) or a date that is not `YYYY-MM-DD` | Refused, with the reason (400 or a command error). The client says that the words are not complete, and keeps them | `search_words_phrases_and_filters`, `any_search_text_finds_what_its_words_say` |
+| A name before a `:` that is no filter (`subject:x`) | Words | `any_search_text_finds_what_its_words_say` |
+| An operator of FTS5 (`OR`, `NEAR(`, `*`, `^`, `-`) | A word, or a mark between words | the same |
+| A quote with no end | A phrase to the end of the text | the same |
+| Only marks (`-`, `"`) | No hits | the same |
+| A NUL character | A space, because SQLite ends the query there | the same |
+| With `open=true`, a text that ends with a letter or a digit outside quotes and filters | The last word finds longer words too | the same |
+| With `open=true`, all other text | The same result as without `open` | the same |
 
 ### 5.7 IDs
 
@@ -571,6 +593,7 @@ Iris gives short IDs that a person and an agent can type:
 | `g-` | Matter (`docs/specs/2026-11-16-matters.md`) |
 | `w-` | Watch (card R5-07) |
 | `n-` | Notice by rule (card R5-08) |
+| `rp-` | Rule that Iris proposes (`rule_proposal`, card R6-41) |
 
 The number after the prefix is the row ID of the table. An ID is unique in one
 Iris install and the engine never uses it again, also after a rebuild deletes

@@ -9,6 +9,8 @@ const MOVES = { reducedMotion: "no-preference" };
 const start = async (options, hash) => {
   const page = await open({ ...options, ...MOVES }, hash, "dev/parts.html");
   await page.locator("main article, .list h1").first().waitFor();
+  // A title can need one line more until its font is there.
+  await page.evaluate(() => document.fonts.ready.then(() => {}));
   // The motion of a change stands still at its first frame until `end` lets it run.
   await page.evaluate(() => {
     const animate = Element.prototype.animate;
@@ -240,6 +242,7 @@ test("a fault in the motion does not stop the change", async () => {
   assert.equal(await page.evaluate(() => location.hash), "#/brief/c-4");
   // On the phone, the picture of the closed page must not stay over the list.
   await page.setViewportSize(PHONE.viewport);
+  await page.locator(".app.sheet").waitFor();
   await page.evaluate(async () => (await import("/src/ui/nav.svelte.ts")).back());
   assert.deepEqual([await count(page, "main"), await count(page, ".ghost")], [0, 0]);
   assert.deepEqual(page.errors, []);

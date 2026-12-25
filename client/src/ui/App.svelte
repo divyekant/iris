@@ -5,17 +5,18 @@
 -->
 <script lang="ts">
   import type { Component } from "svelte";
-  import { access } from "../access.svelte.ts";
   import { dock } from "./dock.svelte.ts";
   import { glide } from "./glide";
   import { hand, type Way } from "./hand";
   import type { IconName } from "./icons";
   import { go, nav, open, shut } from "./nav.svelte.ts";
+  import Band from "./parts/Band.svelte";
   import Dock from "./parts/Dock.svelte";
   import Icon from "./parts/Icon.svelte";
   import Notice from "./parts/Notice.svelte";
   import { LISTS, PAGES } from "./places";
   import NotYet from "./places/NotYet.svelte";
+  import Rest from "./places/Rest.svelte";
   import { address, NAMES, PLACES, type Place } from "./route";
   import { screen } from "./screen.svelte.ts";
   import { keep } from "./scroll";
@@ -61,7 +62,7 @@
 
 <!-- The Mac app drags its window by the empty parts that have data-tauri-drag-region. -->
 <div class="app" class:sheet={screen.small && !!nav.page}>
-  {#if access.problem}<p class="band" role="alert">{access.problem}</p>{/if}
+  <Band />
   {#if !screen.small}
     <nav class="rail" aria-label="Places" data-tauri-drag-region>
       <p class="mark voice" data-tauri-drag-region>
@@ -83,7 +84,7 @@
   </section>
   {#if nav.page || !screen.small}
     <!-- Each page starts new. What must stay, such as the words of the person, is not in the component. -->
-    <main class="pane" bind:this={pane} {@attach screen.small && swipe}>{#key address(nav)}{#if View}<View id={nav.page} />{:else}<NotYet />{/if}{/key}</main>
+    <main class="pane" bind:this={pane} {@attach screen.small && swipe}>{#key address(nav)}{#if View}<View id={nav.page} />{:else if List && !nav.page}<Rest />{:else}<NotYet />{/if}{/key}</main>
   {/if}
   <Notice />
 </div>
@@ -104,16 +105,6 @@
     grid-template: auto minmax(0, 1fr) / 88px clamp(376px, 31vw, 480px) minmax(0, 1fr);
     height: 100%;
     background: var(--color-page);
-  }
-  /* A state that changes each page: over the full width. */
-  .band {
-    grid-column: 1 / -1;
-    display: flex;
-    align-items: center;
-    min-height: 56px;
-    padding: 8px 24px;
-    background: var(--color-warning);
-    color: var(--color-on-warning);
   }
 
   .rail {
@@ -248,9 +239,6 @@
       display: flex;
       flex-direction: column;
       box-shadow: var(--shadow);
-    }
-    .band {
-      padding: 8px 16px;
     }
     .tab {
       position: relative;

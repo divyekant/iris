@@ -35,7 +35,7 @@ export type Spot = { place: Place; list: string; page: string };
 const THING = "(?:c|cs|d|f|g|j|l|m|n|p|r|s|v|w)-[1-9]\\d{0,17}";
 // A page is a thing, or a word for a page of Iris. Each other text opens no page.
 const PAGE = new RegExp(
-  `^(?:${THING}|write(?:/[td]-[1-9]\\d{0,17})?|give/[cv]-[1-9]\\d{0,17}|bundle/[1-9]\\d{0,9}|job/new|ignored|held|handled|hidden|ask|setup` +
+  `^(?:${THING}|write(?:/[td]-[1-9]\\d{0,17})?|give/[cv]-[1-9]\\d{0,17}|(?:bundle|suggested)/[1-9]\\d{0,9}|job/new|check|slow|ignored|held|handled|hidden|ask|setup` +
     `|mode|rules|rule/(?:new|[1-9]\\d{0,9})|accounts|account/(?:new|[1-9]\\d{0,9})|zone|model|measures|type/[a-z_]+)$`,
 );
 
@@ -45,7 +45,7 @@ const at = (place: Place, list = "", page = ""): Spot => ({ place, list, page })
 // What each view of the old look is now. The Mac app, the notices and the bookmarks use these addresses.
 const OLD: Record<string, Spot> = {
   matters: at("find", "topics"),
-  ask: at("find"),
+  ask: at("find", "", "ask"),
   review: at("brief"),
   handled: at("activity", "", "handled"),
   jobs: at("activity", "jobs"),
@@ -113,13 +113,17 @@ export function former({ place, list, page }: Spot): string {
   if (kind === "write") return `#/${page}`;
   if (kind === "type") return `#/records/${rest}`;
   if (kind === "ignored") return "#/brief/declined";
-  if (kind === "rule") return "#/rules";
+  if (kind === "rule" || kind === "suggested") return "#/rules";
+  if (kind === "check") return "#/history";
+  if (kind === "hidden") return "#/handled";
+  // A mail that waits to leave: the old Outbox has its Cancel.
+  if (place === "activity" && thing === "d") return "#/outbox";
   if (kind === "account") return "#/accounts";
   if (kind === "job") return "#/jobs";
   if (["handled", "ask", "setup", "rules", "accounts", "measures"].includes(kind)) return `#/${kind}`;
   const things: Record<string, string> = { c: "item", v: "item", f: "item", r: "item", s: "item", m: "mail", d: "write", g: "matters", j: "jobs" };
-  // The old look shows a change, a step of the history and a proposal of a rule only in their lists.
-  const places: Record<string, string> = { cs: "review", l: "history", p: "rules" };
+  // The old look shows a change, a step of the history and a new sender only in their lists.
+  const places: Record<string, string> = { cs: "review", l: "history", p: "brief/strangers" };
   if (thing) return Object.hasOwn(things, thing) ? `#/${things[thing]}/${kind}` : `#/${Object.hasOwn(places, thing) ? places[thing] : "brief"}`;
   const lists: Record<string, string> = {
     topics: "matters", todo: "commitments", conversations: "conversations", records: "records", reading: "feed", alerts: "signals",

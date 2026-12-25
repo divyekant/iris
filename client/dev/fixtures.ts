@@ -1,6 +1,6 @@
 // Answers of the local API, made from the examples of docs/spec/schema/examples.
 // The dev server (`pnpm dev --mode fixtures`) and the tests use them. They are not in the build.
-import type { Outbox, Action, AskAnswer, DraftView, Brief, GateAnswer, GatePage, Changeset, HandledPage, Item, ItemSummary, LedgerEntry, LedgerMessage, LedgerPage, LaterPage, LaterThing, Decided, DecisionPage, Job, JobDetail, Matter, MatterList, MatterView, Message, Policy, ReplyStart, Rule, Status, Summary, Target } from "../src/api";
+import type { Outbox, Action, AskAnswer, DraftView, Brief, GateAnswer, GatePage, Changeset, HandledPage, Item, ItemSummary, LedgerEntry, LedgerMessage, LedgerPage, LaterPage, LaterThing, Decided, DecisionPage, Job, JobDetail, Matter, MatterList, MatterView, Message, Policy, ReplyStart, Rule, Status, Summary, Target, WriteState } from "../src/api";
 import type { Measures } from "../src/measures";
 import youOwe from "../../docs/spec/schema/examples/commitment-you-owe.json" with { type: "json" };
 import owedToYou from "../../docs/spec/schema/examples/commitment-owed-to-you.json" with { type: "json" };
@@ -56,10 +56,13 @@ const ask = (id: string, title: string, who: ReturnType<typeof stranger>, due: s
 const maria = stranger("p-71", "Maria Ruiz", "maria@brightpath.example");
 const leo = stranger("p-72", "Leo Park", "leo@quartzlabs.example");
 const vendor = stranger("p-73", null, "billing@vendorhub.example");
+/** A commitment that the person set aside. */
+const aside: Item = { ...items[0], id: "c-301", title: "Book the room for the workshop", status: "deferred", deferred_until: "2026-11-20", due: undefined, ready: undefined };
+
 /** The items of the stranger gate (spec 1 section 6.7): three senders that you do not know. */
 export const strangers: Item[] = [
   ask("c-401", "Review the pitch deck before Friday", maria, "2026-11-20", "m-60101", "Could you look at our pitch deck before Friday?"),
-  { ...(conversation as unknown as Item), id: "v-402", title: "Intro from Sam Ortiz", participants: [{ kind: "self" }, maria], latest: { at: "2026-11-16T07:55:00Z", from: maria, snippet: "Sam said that you two worked on the same team." } },
+  { ...(conversation as unknown as Item), id: "v-402", title: "Intro from Sam Ortiz", thread: "t-60101", sources: [{ message: "m-60101", thread: "t-60101", role: "origin" }], participants: [{ kind: "self" }, maria], latest: { at: "2026-11-16T07:55:00Z", from: maria, snippet: "Sam said that you two worked on the same team." } },
   ask("c-403", "Speak at the March meetup", leo, null, "m-60102", "Would you speak at our March meetup?"),
   ask("c-404", "Confirm the address for the invoice", vendor, "2026-11-18", "m-60103", "Please confirm the billing address for the invoice."),
 ];
@@ -91,7 +94,7 @@ export const brief: Brief = {
   records: { receipt: 1, booking: 1 },
   // The feed example is bundled by rule 3 ("Bundle the feed"), so it is only in its bundle.
   feed: of([]),
-  signals: of(byForm("signal")),
+  signals: { ...of(byForm("signal")), mailed: { "s-901": "2026-11-16T09:00:00Z" } },
   strangers: of(strangers),
   gate,
   declined: ignored.count,
@@ -713,7 +716,8 @@ export function answer(path: string): unknown {
     const item = items.find((i) => i.id === id);
     return { joinable: !!item && !item.matter && ["commitment", "conversation", "record", "signal"].includes(item.form) };
   }
-  if (name === "items" && id) return [...items, ...hidden, ...strangers].find((i) => i.id === id);
+  if (name === "items" && id) return [...items, ...hidden, ...strangers, aside].find((i) => i.id === id);
+  if (name === "items" && q.get("status") === "deferred") return { items: [...items, aside].filter((i) => i.status === "deferred"), next: null };
   if (name === "items") {
     return { items: items.filter((i) => (!q.get("form") || i.form === q.get("form")) && (!q.get("type") || i.type === q.get("type"))), next: null };
   }
@@ -736,6 +740,8 @@ export function answer(path: string): unknown {
   if (name === "notices") return { count: notices.length, notices, next: null };
   if (name === "measures") return measures;
   if (name === "threads" && id === "t-8841" && url.pathname.endsWith("/reply")) return replyStart;
+  if (name === "threads" && id === "t-8700" && url.pathname.endsWith("/reply")) return lateStart;
+  if (name === "write" && id) return writeState(id);
   if (name === "threads" && id === "t-8700" && url.pathname.endsWith("/draft")) return nudgeDraft;
   return undefined;
 }
@@ -764,6 +770,15 @@ const replyStart: ReplyStart = {
     { id: "m-55211", from: { name: null, address: "you@example.com" }, date: "2026-11-15T08:05:00Z", to: "priya@northwind.example", you: true, hostile: false, text: ASK_MAIL["m-55211"], cut: false },
     { id: "m-55212", from: { name: "Priya Raman", address: "priya@northwind.example" }, date: "2026-11-17T09:12:00Z", to: "you@example.com", you: false, hostile: false, text: "Thanks. Could you also add the Q3 numbers next to them, so the board sees the trend?\n\nPriya", cut: false },
   ],
+  earlier: 0,
+};
+
+/** GET /api/threads/t-8700/reply: the thread of the nudge to Alex. */
+const lateStart: ReplyStart = {
+  account: "a-1",
+  parent: { id: "m-54001", from: { name: "Alex Rivera", address: "alex@example.com" }, date: "2026-11-10T14:20:00Z", text: "I will send the SDK examples by Friday." },
+  to: ["alex@example.com"], cc: [], all: [], subject: "Re: SDK examples", topic: "SDK examples",
+  conversation: [{ id: "m-54001", from: { name: "Alex Rivera", address: "alex@example.com" }, date: "2026-11-10T14:20:00Z", to: "you@example.com", you: false, hostile: false, text: "I will send the SDK examples by Friday.\n\nAlex", cut: false }],
   earlier: 0,
 };
 
@@ -984,6 +999,41 @@ export function outboxPost(path: string): [number, unknown] | undefined {
   if (!outbox().sends.some((x) => x.draft === draft)) return [404, { error: "Not found." }];
   outboxCancelled.add(draft);
   return [200, { cancelled: draft }];
+}
+
+/** The mails that the write view sent (POST /api/write). Each one is saved after 1 second and leaves after 60. */
+const writes: { at: number; stopped: boolean }[] = [];
+const FIRST_WRITE = 90;
+
+/** GET /api/write/{cs-N}: the way of a mail after Send. */
+function writeState(id: string): WriteState | undefined {
+  const n = Number(id.replace("cs-", "")) - FIRST_WRITE;
+  const write = writes[n];
+  if (!write) return undefined;
+  const [draft, past] = [`d-${FIRST_WRITE + n}`, Date.now() - write.at];
+  if (write.stopped) return { state: "stopped", reason: "Cancelled in the outbox.", draft, change: "update" };
+  if (past < 1000) return { state: "saving" };
+  return past < 61_000 ? { state: "waiting", draft, sending: true, leaves_at: new Date(write.at + 61_000).toISOString() } : { state: "sent", draft };
+}
+
+/** POST /api/write. An address that no fixture names gives a warning first. */
+export function writePost(body: { to?: string[]; cc?: string[]; bcc?: string[]; flags?: string[] }): [number, unknown] {
+  const all = [...(body.to ?? []), ...(body.cc ?? []), ...(body.bcc ?? [])];
+  const fresh = all.filter((a) => !a.endsWith("@northwind.example") && a !== "alex@example.com");
+  const flags = fresh.length ? ["new_recipient"] : [];
+  if (flags.length && !body.flags?.length) return [409, { error: "Look at the warnings, then send again.", flags, new_recipients: fresh }];
+  writes.push({ at: Date.now(), stopped: false });
+  return [201, { write: `cs-${FIRST_WRITE + writes.length - 1}` }];
+}
+
+/** The two ways to stop a mail of `writePost`. */
+export function writeStop(path: string): [number, unknown] | undefined {
+  const [, n] = path.match(/^\/(?:outbox\/d-(\d+)\/cancel|changesets\/cs-(\d+)\/withdraw)$/)?.filter((x) => x !== undefined) ?? [];
+  const write = writes[Number(n) - FIRST_WRITE];
+  if (!write) return undefined;
+  if (Date.now() - write.at > 61_000) return [409, { error: "The send started. It cannot be cancelled." }];
+  write.stopped = true;
+  return [200, {}];
 }
 
 /** GET /api/measures in the fixture state: two weeks of use, with two days off. */

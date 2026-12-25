@@ -35,7 +35,9 @@ test("desktop: the four places and Write, with the open place marked", async () 
   const page = await start(DESKTOP);
   await places(page).waitFor();
   assert.deepEqual(await places(page).getByRole("button").allInnerTexts(), ["Brief", "Find", "Activity", "Write", "Settings"]);
-  for (const [name, hash] of [["Find", "#/find"], ["Activity", "#/activity"], ["Settings", "#/settings"], ["Brief", "#/brief"]]) {
+  // The brief opened its first thing, and it keeps it.
+  await later(page, "#/brief/rules");
+  for (const [name, hash] of [["Find", "#/find"], ["Activity", "#/activity"], ["Settings", "#/settings"], ["Brief", "#/brief/rules"]]) {
     await place(page, name).click();
     await list(page, name).waitFor();
     assert.equal(await at(page), hash);
@@ -215,24 +217,24 @@ test("an address that the Mac app or a link sets opens its page, and a sign-in a
 });
 
 test("a part that is not built yet leads to the address of the old look that opened it", async () => {
-  const page = await start(DESKTOP, "#/brief/gate");
+  const page = await start(DESKTOP, "#/brief/declined");
   const door = page.locator("main").getByRole("link", { name: "Open it in the old look" });
-  const sections = ["you_owe", "owed_to_you", "conversations", "signals", "feed", "strangers", "gate", "declined"].map((s) => `#/brief/${s}`);
+  const sections = ["you_owe", "owed_to_you", "conversations", "signals", "feed", "declined"].map((s) => `#/brief/${s}`);
   // By a link in an open tab, and after a page load.
-  for (const hash of [...sections, "#/review", "#/matters", "#/records/receipt", "#/item/r-3", "#/jobs/j-1"]) {
+  for (const hash of [...sections, "#/matters", "#/records/receipt", "#/item/r-3", "#/jobs/j-1"]) {
     await page.evaluate((hash) => (location.hash = hash), hash);
     await page.waitForFunction((hash) => document.querySelector("main a")?.getAttribute("href") === `?look=old${hash}`, hash);
   }
   await page.reload();
   assert.equal(await door.getAttribute("href"), "?look=old#/jobs/j-1");
-  await page.goto(base + "?look=new#/brief/gate");
+  await page.goto(base + "?look=new#/brief/declined");
   await page.reload();
-  assert.equal(await door.getAttribute("href"), "?look=old#/brief/gate");
+  assert.equal(await door.getAttribute("href"), "?look=old#/brief/declined");
   // The next step in the new look has its own address.
   await place(page, "Find").click();
   assert.equal(await door.getAttribute("href"), "?look=old#/ask");
   await page.goBack();
-  await page.waitForFunction(() => document.querySelector("main a")?.getAttribute("href") === "?look=old#/brief/gate");
+  await page.waitForFunction(() => document.querySelector("main a")?.getAttribute("href") === "?look=old#/brief/declined");
   await page.close();
 });
 
@@ -266,16 +268,32 @@ test("each control is at least 44 px and nothing scrolls sideways, from 320 px o
   }
 });
 
-test("a problem with the engine shows over each part, and the Mac app has room for its window buttons", async () => {
-  const page = await start(DESKTOP);
-  await page.evaluate(async () => ((await import("/src/access.svelte.ts")).access.problem = "Iris does not answer."));
-  const band = page.getByRole("alert");
-  await band.waitFor();
-  assert.equal(await band.innerText(), "Iris does not answer.");
-  assert.equal((await band.boundingBox()).width, 1280);
+test("the Mac app has room for its window buttons", async () => {
+  const page = await start(DESKTOP, "#/settings");
   await page.evaluate(() => (document.documentElement.dataset.shell = "mac"));
   const [rail, mark] = await Promise.all([places(page).boundingBox(), places(page).getByText("Iris").boundingBox()]);
   assert.ok(mark.y - rail.y >= 44, "The window buttons are 28 px high, 16 px from the top.");
   assert.ok((await page.locator("[data-tauri-drag-region]").count()) >= 3);
+  await page.close();
+});
+
+test("another page of Iris does not stop the hold of a final step, and a reload sends nothing", async () => {
+  const page = await start(DESKTOP, "#/brief/c-1");
+  const sent = [];
+  page.on("request", (r) => r.method() === "POST" && sent.push(new URL(r.url()).pathname));
+  const hold = (key) =>
+    page.evaluate(async (key) => {
+      const { hold } = await import("/src/ui/hold.svelte.ts");
+      window.end = hold(key, () => fetch(`/api/${key}`, { method: "POST" }), String, 300);
+    }, key);
+  await hold("one");
+  await nav(page, "go", "settings");
+  await later(page, "#/settings");
+  await page.evaluate(() => window.end);
+  assert.deepEqual(sent, ["/api/one"]);
+  await hold("two");
+  await page.reload();
+  await page.waitForTimeout(600);
+  assert.deepEqual(sent, ["/api/one"]);
   await page.close();
 });
