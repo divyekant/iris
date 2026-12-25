@@ -167,6 +167,38 @@ test("Show more shows older things, also when many new ones came in", async () =
   await page.close();
 });
 
+test("a list from two answers gives no total, because a new thing can come between them", async () => {
+  const page = await start(DESKTOP);
+  const [one] = (await page.evaluate(() => fetch("/api/items?form=record&type=receipt&limit=1").then((r) => r.json()))).items;
+  let ids = Array.from({ length: 210 }, (_, i) => `r-2${i}`);
+  let grows = false;
+  await page.route("**/api/items?form=record&type=receipt*", (r) => {
+    const q = new URL(r.request().url()).searchParams;
+    const from = q.get("before") ? ids.indexOf(q.get("before")) + 1 : 0;
+    const some = ids.slice(from, from + Number(q.get("limit")));
+    const next = from + some.length < ids.length ? some.at(-1) : null;
+    if (grows && !from) ids = ["r-9000", ...ids];
+    return r.fulfill(json({ items: some.map((id) => ({ ...one, id })), next }));
+  });
+  const lines = (n) => page.waitForFunction((n) => document.querySelectorAll("main tbody tr").length === n, n);
+  await page.evaluate(() => (location.hash = "#/find/records/type/receipt"));
+  for (const n of [12, 62, 112, 162, 210]) {
+    await lines(n);
+    if (n < 210) await button(page, "Show more").click();
+  }
+  // The way back reads all of them in two answers, and one comes in between.
+  await page.evaluate(() => (location.hash = "#/find/records"));
+  await page.locator("article h1", { hasText: "Receipts" }).waitFor({ state: "detached" });
+  grows = true;
+  const last = page.waitForResponse((r) => r.url().includes("before="));
+  await page.evaluate(() => (location.hash = "#/find/records/type/receipt"));
+  await last;
+  await lines(210);
+  await page.locator("main").getByText("From your mail, newest first", { exact: true }).waitFor();
+  assert.deepEqual(page.errors, []);
+  await page.close();
+});
+
 test("the table is two lines for each thing on the phone, and each one opens in full", async () => {
   const page = await start({ ...PHONE, viewport: { width: 320, height: 568 } }, "type/contract");
   const line = page.locator("main tbody tr").first();

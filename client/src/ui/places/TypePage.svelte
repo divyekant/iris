@@ -19,7 +19,7 @@
   const type = id.slice("type/".length);
   const kind = kindOf(type);
   const FIRST = 12;
-  /** `whole`: one read gave all of them. Parts from two moments can miss a thing, or have one that left. */
+  /** `whole`: one answer of the engine has all of them. Parts from two moments can miss a thing, or have one that left. */
   type Items = Answer & { whole?: boolean };
   const page = (limit: number, before: string | null) => get<Answer>(`items?form=record&type=${type}&limit=${limit}${before ? `&before=${encodeURIComponent(before)}` : ""}`);
   /** The first `want` things of now. The person comes back to as many as this page had. */
@@ -27,9 +27,9 @@
     let list: Items = { items: [], next: null };
     do {
       const { items, next } = await page(Math.min(200, want - list.items.length), list.next);
-      list = { items: addPage(list.items, items), next };
+      list = { items: addPage(list.items, items), next, whole: !next && !list.items.length };
     } while (list.next && list.items.length < want);
-    return { ...list, whole: !list.next };
+    return list;
   }
   /** The things below the last one that the page has. What came in the meantime stands above, and the next read shows it. */
   async function older(): Promise<Items> {
@@ -42,7 +42,7 @@
   // svelte-ignore state_referenced_locally
   const thing: Live<Items> = live(`items/${id}`, 60_000, () => read());
   const items = $derived(thing.data?.items ?? []);
-  /** How many there are. Only one read from the newest thing to the end knows it. */
+  /** How many there are. Only one answer with all of them knows it, so a page with more than 200 gives no total. */
   const total = $derived(thing.data?.whole ? items.length : undefined);
   let body = $state<HTMLElement>();
   let busy = $state(false);

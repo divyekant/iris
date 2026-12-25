@@ -440,4 +440,13 @@ test("a list of files that does not come says so, and a mail with no file says n
   await none.getByText("Iris did not read this mail yet.").waitFor();
   assert.equal(await none.locator("[data-k=files]").count(), 0);
   await none.close();
+  // Iris keeps this mail out, and it has no file: there is nothing to say about files.
+  const held = await start(DESKTOP, "m-9101", async (p) => {
+    await p.route("**/api/messages/m-9101", async (r) => r.fulfill(json({ ...(await (await r.fetch()).json()), hostile: ["dmarc"], holds: ["dmarc"] })));
+    await p.route("**/api/messages/m-9101/files", (r) => r.fulfill(json(files([], { blocked: "This mail can be hostile, so Iris does not give its files." }))));
+  });
+  await held.getByText("Do not trust this mail").waitFor();
+  await held.waitForLoadState("networkidle");
+  assert.equal(await held.locator("[data-k=files]").count(), 0);
+  await held.close();
 });
