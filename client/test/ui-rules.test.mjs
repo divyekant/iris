@@ -334,13 +334,61 @@ test("a changed file counts only after your yes, and the yes is for the file tha
   await pane(page, "Use the new rules").click();
   await page.getByRole("alert").filter({ hasText: "The policy file changed." }).waitFor();
   assert.deepEqual(page.sent, [["policy/confirm", { sha256: "0".repeat(64) }]]);
-  // After the refusal, the page has the newest file, so the next yes is for that one.
+  // After the refusal, there is no yes before you look at the newest file. The next yes is for that one.
   await page.waitForFunction(() => !document.querySelector("[aria-busy=true]"));
+  await page.getByText("The file changed again").waitFor();
+  assert.equal(await pane(page, "Use the new rules").count(), 0);
+  await pane(page, "Look at the new change").click();
   await pane(page, "Use the new rules").click();
   await page.getByText("Iris uses the new rules now").waitFor();
   assert.deepEqual(page.sent.at(-1), ["policy/confirm", { sha256: "1".repeat(64) }]);
   await row(page, /^Your rules 9 rules$/).waitFor();
   assert.equal(await box.count(), 0);
+  await page.close();
+});
+
+test("a change behind your back never takes the place of what you looked at", async () => {
+  // The file: the page keeps the change that you saw, until you ask for the new one.
+  const { file } = fixtures.policy;
+  let now = policy({ file });
+  let page = await start({ ...DESKTOP, clock: true }, "#/settings/rules", { policy: () => now });
+  await pane(page, "Use the new rules").waitFor();
+  now = policy({ file: { ...file, sha256: "1".repeat(64), added: [{ ...file.added[0], name: "Put all in the trash", verbs: ["trash"] }] } });
+  await page.clock.fastForward(11_000);
+  await page.getByText("The file changed again").waitFor();
+  assert.equal(await page.getByText("Put all in the trash").count(), 0);
+  assert.equal(await pane(page, "Use the new rules").count() + (await pane(page, "Keep the old rules").count()), 0);
+  await pane(page, "Look at the new change").click();
+  await page.getByText("Put all in the trash").waitFor();
+  await pane(page, "Use the new rules").waitFor();
+  await page.close();
+  // The question before a removal: it goes away with the rule that it is about.
+  now = policy({ rules: [rule({ id: 5 })] });
+  page = await start({ ...DESKTOP, clock: true }, "#/settings/rule/5", { policy: () => now });
+  const ask = async () => {
+    await pane(page, "More").click();
+    await page.getByText("Remove this rule", { exact: true }).click();
+    await page.getByText("Remove this rule?").waitFor();
+  };
+  await ask();
+  now = policy({ rules: [rule({ id: 5, effect: "deny" })] });
+  await page.clock.fastForward(31_000);
+  await page.getByText("Remove this rule?").waitFor({ state: "detached" });
+  await ask();
+  assert.deepEqual(page.sent, []);
+  await page.close();
+});
+
+test("an edit of a rule around the read of its history shows no change of the other text", async () => {
+  const did = { ...fixtures.ledger.entries[0], id: "l-1", rule: 5 };
+  const [old, next] = [policy({ version: 1, rules: [rule({ id: 5 })] }), policy({ version: 2, rules: [rule({ id: 5, verbs: ["read"] })] })];
+  // The engine has the old text until it gives the history, and the new one right after it. The next answer about the history does not come.
+  let now = old;
+  const page = await start({ ...DESKTOP, clock: true }, "#/settings/rule/5", { policy: () => now, ledger: () => (now === old ? ((now = next), { entries: [did], next: null }) : new Promise(() => {})) });
+  await page.locator(".pane .lead").waitFor();
+  await page.clock.fastForward(31_000);
+  await page.locator(".pane .lead", { hasText: "Mark as read:" }).waitFor();
+  assert.equal(await page.locator(".pane .did button").count(), 0);
   await page.close();
 });
 

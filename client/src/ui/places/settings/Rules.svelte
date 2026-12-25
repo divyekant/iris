@@ -8,7 +8,7 @@
   import { post, wrote, type Policy } from "../../../api";
   import { today } from "../../../act";
   import { example } from "../../../rules";
-  import { live } from "../../load.svelte.ts";
+  import { live, moment } from "../../load.svelte.ts";
   import { change } from "../../motion";
   import { open } from "../../nav.svelte.ts";
   import Btn from "../../parts/Btn.svelte";
@@ -33,6 +33,16 @@
     apply: "Iris follows them in each account.",
   };
   const why = $derived(now ? block(now) : "");
+
+  // A yes is for the change that you looked at. So the page keeps that one when the file changes again, until you ask for the new one.
+  const opened = moment();
+  let looked = $state.raw<Policy>();
+  $effect(() => {
+    if (file?.state !== "changed") looked = undefined;
+    else if (!looked && policy.since > opened) looked = now;
+  });
+  const hash = (p: Policy | undefined) => p?.file.state === "changed" && `${p.version} ${p.file.sha256}`;
+  const newer = $derived(!!looked && file?.state === "changed" && hash(looked) !== hash(now));
 
   type Answer = Policy & { saved?: string | null };
   let busy = $state<"" | "confirm" | "discard">("");
@@ -66,6 +76,7 @@
   const bar = $derived.by((): Bar | undefined => {
     if (!file || !why) return undefined;
     const waits = busy === "discard" ? "Iris does it" : undefined;
+    if (newer) return { main: { label: "Look at the new change", act: () => change(() => (looked = now)) } };
     if (file.state === "changed") {
       // The hash of the file that the page shows now. If the file changes again, the engine refuses the yes.
       const { sha256 } = file;
@@ -86,7 +97,8 @@
   <Lost of={policy} what="your rules" />
   {#if now}
     {#if problem}<div class="box bad" role="alert"><b>{problem}</b></div>{/if}
-    <Trouble policy={now} />
+    {#if newer}<div class="box look" role="status"><b>The file changed again</b><span>Below is the change that you looked at. Look at the new one before you decide.</span></div>{/if}
+    <Trouble policy={newer && looked ? looked : now} />
     {#if filed && !why && filed.version === now.version}<Result title={filed.title} text={filed.text} />{/if}
     {#if now.proposals?.length}
       <div class="group"><Near title="Iris suggests" note="Iris saw what you say yes to and what you hide. A rule starts only after your yes." rows={now.proposals.map((p) => ({ id: `s${p.id}`, title: p.rule.name, sub: because(p, runs), act: () => open(`suggested/${p.id}`) }))} /></div>

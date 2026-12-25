@@ -9,9 +9,10 @@
 </script>
 
 <script lang="ts">
-  import { post, wrote, type LedgerPage, type Policy } from "../../../api";
+  import { untrack } from "svelte";
+  import { get, post, wrote, type LedgerEntry, type LedgerPage, type Policy } from "../../../api";
   import { held, hold, unhold } from "../../hold.svelte.ts";
-  import { live, moment } from "../../load.svelte.ts";
+  import { live } from "../../load.svelte.ts";
   import { open } from "../../nav.svelte.ts";
   import Facts, { type Fact } from "../../parts/Facts.svelte";
   import Near from "../../parts/Near.svelte";
@@ -29,11 +30,16 @@
   const policy = live<Policy>("policy", 30_000);
   // svelte-ignore state_referenced_locally
   const number = Number(id.split("/")[1]);
+  const textOf = (rule: Rule | undefined) => rule && JSON.stringify([rule.effect, rule.verbs, rule.when, rule.job]);
   // What the rule did last. The engine looks for it, because it can be far back in the history.
-  const ledger = live<LedgerPage>(`ledger?rule=${number}&limit=3`, 30_000);
-
-  // The engine gives the changes of the text that the rule has now. So an answer from before this moment can be of another text.
-  let from = $state(moment());
+  // It gives the changes of the text that the rule has at that moment. So the answer names this text, and it counts only when
+  // the rules did not change around the read.
+  const ledger = live<{ text?: string; entries: LedgerEntry[] }>(`ledger?rule=${number}&limit=3`, 30_000, async () => {
+    const before = await get<Policy>("policy");
+    const { entries } = await get<LedgerPage>(`ledger?rule=${number}&limit=3`);
+    const after = await get<Policy>("policy");
+    return before.version === after.version ? { text: textOf(after.rules.find((r) => r.id === number)), entries } : { entries: [] };
+  });
 
   const step = $derived(removed[number] && held(removed[number].key));
   const there = $derived(policy.data?.rules.find((r) => r.id === number));
@@ -52,21 +58,17 @@
         ]
       : [],
   );
-  const did = $derived(rule?.effect === "allow" && ledger.since > from ? (ledger.data?.entries ?? []) : []);
-  let text = "";
+  const text = $derived(textOf(there));
+  const did = $derived(rule?.effect === "allow" && text && ledger.data?.text === text ? ledger.data.entries : []);
   $effect(() => {
-    const now = there ? JSON.stringify([there.effect, there.verbs, there.when, there.job]) : text;
-    if (now === text) return;
-    if (text) {
-      from = moment();
-      void ledger.again();
-    }
-    text = now;
+    if (text) untrack(() => ledger.data && ledger.data.text !== text && void ledger.again());
   });
 
-  let asks = $state(false);
+  // The question is about the rule that you saw. When the rule changes, the question goes away.
+  let asked = $state.raw<Rule>();
+  const asks = $derived(!gone && asked && there && same(asked, there) ? asked : undefined);
   function remove(rule: Rule) {
-    asks = false;
+    asked = undefined;
     const key = `rule/${number}/${++count}`;
     removed[number] = { rule: $state.snapshot(rule) as Rule, key };
     let version = 0;
@@ -95,8 +97,8 @@
     title={rule.name}
     face={{ icon: "rules", square: true }}
     line={gone ? (step?.state === "done" ? "A rule that you removed" : "Iris removes this rule") : lineOf(rule, runs).replace(/\.$/, "")}
-    more={gone || why || asks ? [] : [{ label: "Remove this rule", act: () => (asks = true) }]}
-    bar={asks ? { ask: { title: "Remove this rule?", text: `${without(rule, runs)} To have it back, you write it again.`, no: { label: "Keep it", act: () => (asks = false) }, yes: { label: "Remove it", tone: "danger", act: () => remove(rule) } } } : undefined}
+    more={gone || why || asks ? [] : [{ label: "Remove this rule", act: () => (asked = rule) }]}
+    bar={asks ? { ask: { title: "Remove this rule?", text: `${without(asks, runs)} To have it back, you write it again.`, no: { label: "Keep it", act: () => (asked = undefined) }, yes: { label: "Remove it", tone: "danger", act: () => remove(asks) } } } : undefined}
     {aside}
   >
     <Lost of={policy} what="this rule" />
