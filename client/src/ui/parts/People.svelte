@@ -40,6 +40,8 @@
   }
 </script>
 
+{#snippet all()}<Btn label="Reply to all" tiny act={() => then(reply.toAll, "cc")} />{/snippet}
+
 <div class="people" bind:this={box}>
   {#if open}
     {#each lines as field (field)}
@@ -60,7 +62,12 @@
             bind:value={() => people[field].text, (text) => reply.typed(field, text)} onkeydown={(e) => key(field, e)} onblur={(e) => reply.typed(field, e.currentTarget.value, true)}
           />
         </div>
-        {#if field === "to" && !lines.includes("bcc")}<Btn label="Bcc" tiny act={() => then(() => (blind = true), "bcc")} />{/if}
+        {#if field === "to"}
+          <span class="do" class:row={reply.others.length && !lines.includes("bcc")}>
+            {#if reply.others.length}{@render all()}{/if}
+            {#if !lines.includes("bcc")}<Btn label="Bcc" tiny act={() => then(() => (blind = true), "bcc")} />{/if}
+          </span>
+        {/if}
         {#if wrong}<p role="alert">{wrong}</p>{/if}
       </div>
     {/each}
@@ -69,7 +76,7 @@
       <span>{reply.remind ? "Remind" : "Reply to"} <b title={people.to.list.join(", ")}>{reply.who}</b>{#each ["cc", "bcc"] as const as f (f)}{#if people[f].list.length}, {NAMES[f]} <b title={people[f].list.join(", ")}>{reply.names(people[f].list)}</b>{/if}{/each}</span>
       <span class="do">
         <Btn label="Add people" tiny act={() => then(() => (reply.wide = true), "cc")} />
-        {#if reply.others.length}<Btn label="Reply to all" tiny act={() => then(reply.toAll, "cc")} />{/if}
+        {#if reply.others.length}{@render all()}{/if}
       </span>
     </p>
   {/if}
@@ -109,8 +116,16 @@
   .wrong:focus-within {
     border-color: var(--color-error);
   }
-  .line > :global(.btn) {
-    margin: 6px 8px 0 0;
+  .line > .do {
+    min-height: 44px;
+    padding-right: 8px;
+  }
+  /* Two buttons beside the names leave them no room on a phone. */
+  @media (max-width: 480px) {
+    .line > .row {
+      grid-column: 2 / -1;
+      margin-top: -4px;
+    }
   }
   .line p {
     grid-column: 2 / -1;

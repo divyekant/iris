@@ -298,15 +298,17 @@ export class Reply {
     this.#changed();
     if (!this.touched && !this.#wrote) void this.#prepared(id);
   }
-  /** The person wrote words, or changed the people or the files. */
+  /** There is something to lose: words, also words of Iris, or a change of the people or the files. */
   get touched(): boolean {
     const { to, cc, bcc } = this.people;
-    if ((this.#body.trim() && !this.byIris) || this.files.length || bcc.list.length || to.text || cc.text || bcc.text) return true;
+    if (this.#body.trim() || this.files.length || bcc.list.length || to.text || cc.text || bcc.text) return true;
     const [from, start] = [this.#from, this.start];
     return !!from && !(same(to.list, from.to ?? unique(start?.to ?? [])) && same(cc.list, from.cc ?? unique(start?.cc ?? [])));
   }
   /** The words that Iris wrote before for this mail, if the person did not begin. */
   async #prepared(parent: string): Promise<void> {
+    // The old look sent a mail of this place, and it can still leave: these words can be its words.
+    if (read(`${this.#place}.taken`)) return;
     const draft = await get<ThreadDraft>(`threads/${this.thread}/draft`).catch(() => undefined);
     if (!draft || draft.nudge !== this.remind || draft.based_on !== parent || parent !== this.start?.parent.id || this.touched || this.#wrote || this.drafting) return;
     change(() => {

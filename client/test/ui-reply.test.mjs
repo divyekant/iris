@@ -64,11 +64,31 @@ async function open(props = {}) {
   return { ...app, $, field, button, press, type, says, words };
 }
 
+test("the words of Iris, and your words behind them, stay when a newer mail comes", async () => {
+  let page = await open();
+  page.words("yes, wed");
+  await page.press("Write it for me");
+  await page.says("Iris wrote this for you");
+  page.destroy();
+  engine.start = NEXT;
+  forget();
+  page = await open();
+  await page.says("A new mail came into this conversation. Read it before you send.");
+  assert.equal(page.field().value, "Hi Dana, I sign on Wednesday.");
+  await page.press("Undo");
+  assert.equal(page.field().value, "yes, wed");
+  page.destroy();
+});
+
 test("an address that is not complete stops Send at its line, and a press corrects it", async () => {
   const page = await open();
   page.words("Hi");
   await page.press("Add people");
   const cc = () => page.$("[name=cc]");
+  // "Reply to all" is there also when the lines are open.
+  await page.press("Reply to all");
+  assert.equal(page.button("Reply to all"), undefined);
+  await page.press("Remove sam@acme.example");
   page.type(cc(), "sam@acme.example, dana@");
   await page.press("Send");
   await page.says("“dana@” is not a complete address. Press it to correct it.");
@@ -222,6 +242,13 @@ test("a draft that Iris prepared fills only a reply that you did not begin, and 
   page = await open();
   await new Promise((done) => setTimeout(done, 30));
   assert.equal(page.field().value, "");
+  page.destroy();
+  // The old look sent this draft, and the mail did not leave yet. The words do not come a second time.
+  window.sessionStorage.clear();
+  window.sessionStorage.setItem(`iris.write.t-${count}.taken`, JSON.stringify({ write: "cs-5", to: ["dana@acme.example"], subject: "", body: draft.body }));
+  page = await open();
+  await new Promise((done) => setTimeout(done, 30));
+  assert.notEqual(page.field()?.value, draft.body);
   page.destroy();
   // A reminder is not a reply. It goes to the person who is late.
   window.sessionStorage.clear();
