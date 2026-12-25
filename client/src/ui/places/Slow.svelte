@@ -1,7 +1,7 @@
 <!-- The AI that reads the mail does not answer. Iris tries again by itself, so the page says when, and what works until then. -->
 <script lang="ts">
   import { own, postStatus, silence, wrote } from "../../api";
-  import { silent } from "../brief";
+  import { silent, unpaid } from "../brief";
   import { change } from "../motion";
   import { open } from "../nav.svelte.ts";
   import Page from "../parts/Page.svelte";
@@ -14,8 +14,9 @@
   const status = source("status", () => (waits ? 60_000 : 3000));
   const now = $derived(status.data);
   const until = $derived(now?.model_retry_at);
-  // The wait is over, but the next call needs the money that only the person approves.
-  const pays = $derived(!!now && !until && silent(now) && !!now.waits_model);
+  // This mail needs the money that only the person approves. It does not go on with the next try.
+  const held = $derived(unpaid(now));
+  const pays = $derived(!!now && !until && silent(now) && !!held);
   $effect(() => void (waits = !!until || pays || (!!now && !silent(now))));
   // At that time the wait is over.
   $effect(() => {
@@ -54,8 +55,8 @@
 {#if title}
   <Page {title} {line} face={{ icon: "clock", square: true }} bar={until ? { main: { label: "Try now", busy: busy ? "Trying" : "", act: () => void tryNow() }, tell: wrong } : undefined}>
     <p class="lead">{text}</p>
-    {#if pays}
-      <p class="note"><Way label="Say how much Iris may spend" act={() => open("model", { place: "settings", list: "" })} /></p>
+    {#if held}
+      <p class="note">{held}. <Way label="Say how much Iris may spend" act={() => open("model", { place: "settings", list: "" })} /></p>
     {:else if now && silent(now)}
       <p class="note">If this takes hours, check how you set it up. <Way label="What reads your mail" act={() => open("model", { place: "settings", list: "" })} /></p>
     {/if}

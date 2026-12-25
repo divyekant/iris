@@ -96,6 +96,16 @@ test("the next try needs money: the page says so, and does not say that Iris tri
   await page.close();
 });
 
+test("mail that waits for money says so in each state, because no try of Iris ends that wait", async () => {
+  for (const say of [{ model_retry_at: LATER, model_fails: true }, { model_fails: true }, {}]) {
+    const page = await start(DESKTOP, { say: { model: true, waits_model: 2, ...say } });
+    await page.locator("main").getByText("2 new mails wait for your answer.").waitFor();
+    await page.locator("main").getByRole("button", { name: "Say how much Iris may spend" }).waitFor();
+    assert.deepEqual(page.errors, []);
+    await page.close();
+  }
+});
+
 test("a try that failed says so and keeps the button, and a try with no answer says that Iris does not know", async () => {
   const page = await start(DESKTOP, { say: { model_retry_at: LATER, model_fails: true }, fail: true });
   await page.getByRole("button", { name: "Try now" }).click();
