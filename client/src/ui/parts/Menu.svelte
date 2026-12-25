@@ -110,6 +110,7 @@
 
   @media (max-width: 880px) {
     .menu {
+      background: var(--color-dock);
       right: 4px;
       width: min(344px, calc(100vw - 16px));
     }

@@ -3,10 +3,15 @@
 // write no motion of their own (docs/specs/2026-12-25-new-look.md, "Motion").
 import { flushSync } from "svelte";
 import { look, play } from "./moves";
+export { moves as moving } from "./glide";
 export { early, leaves } from "./moves";
 
-/** Where the new page comes from: `left` for a step back, `right` for a step on. */
-export type Way = { from?: "left" | "right" };
+export type Way = {
+  /** Where the new page comes from: `left` for a step back, `right` for a step on. */
+  from?: "left" | "right";
+  /** Runs when the new state is on the page, still in the press itself. A field that gets the focus here opens the keyboard of a phone. */
+  then?: () => void;
+};
 
 // The way of the change that runs now. A change inside of it is a part of it, and can add its way.
 let now: Way | null = null;
@@ -33,5 +38,6 @@ export function change(step: () => void, way: Way = {}): void {
   } finally {
     now = null;
   }
+  all.then?.();
   if (was) tryTo(() => play(was, all));
 }

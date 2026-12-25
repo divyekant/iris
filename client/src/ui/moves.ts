@@ -1,6 +1,6 @@
 // What stands where before a change, and the way of each part from there to its new place.
 // `data-k` gives a part its name: a part with the same name before and after is the same thing.
-import { AFTER, appear, glide, leave, moves, SHOWN, slide, spot, TIME, type Spot } from "./glide";
+import { AFTER, appear, glide, leave, moves, pass, SHOWN, slide, spot, TIME, type Spot } from "./glide";
 import type { Way } from "./motion";
 import { screen } from "./screen.svelte.ts";
 
@@ -46,7 +46,21 @@ export function look() {
     asked: !!one(".pane .asks"),
     say: say && { ...say, copy: say.e.cloneNode(true) as HTMLElement },
     menu: part(".menu"),
+    dock: dock(),
   };
+}
+
+/** The bar of the phone: its box, and each part in it. */
+function dock() {
+  const box = part(".dock");
+  if (!box) return null;
+  const bits = parts(".dock :is(.btn, .tab, .into, .tell)").filter(({ e }) => !e.closest(".menu, .say, .asks"));
+  const field = part(".dock .say, .dock .asks")?.e.cloneNode(true) as HTMLElement | undefined;
+  const steps = bits.map(({ e, r }) => {
+    const { opacity: dim, color: ink } = getComputedStyle(e);
+    return [key(e), { e, r, said: e.textContent ?? "", copy: e.cloneNode(true) as HTMLElement, dim, ink }] as const;
+  });
+  return { ...box, field, bits: new Map(steps) };
 }
 
 /** The main button is one button for all steps: its color and its words change, not its place. */
@@ -70,14 +84,16 @@ function show(was: Seen, way: Way): void {
   const same = !!page && page === was.scroll?.e;
   if (same) read(was, page);
   else read0 = null;
-  const main = one(".pane .answers .main .btn");
-  if (main && was.buttons.has("main") && was.buttons.get("main")?.said !== main.textContent) new0 = { e: main, at: performance.now() };
+  const main = one(".pane .answers .main .btn, .dock [data-k='main']");
+  const old = was.buttons.get("main") ?? was.dock?.bits.get("main");
+  if (main && old && old.said !== main.textContent) new0 = { e: main, at: performance.now() };
   if (!moves()) return;
   // On the phone nobody sees the list while a page is over it.
   if (!screen.small || !page || !was.scroll) list(was);
   if (same) flow(was);
   else pages(was, page, way);
   answers(was, same);
+  bar(was);
   menus(was);
 }
 
@@ -149,7 +165,7 @@ function pages(was: Seen, page: HTMLElement | null, way: Way): void {
   const more = one(".pane .who .more");
   const at = spot(more);
   const stays = !!at && !!was.more && Math.abs(was.more.left - at.left) < 2 && Math.abs(was.more.top - at.top) < 2;
-  for (const e of all(".pane .text > :not(.who), .pane .who > *, .pane .page > aside")) if (e !== more || !stays) glide(e, from, SHOWN);
+  for (const e of all(".pane .text > :not(.who), .pane .who > *, .pane aside")) if (e !== more || !stays) glide(e, from, SHOWN);
 }
 
 /** The same page with other parts: what stays goes to its new place, what is new comes in, and what is gone fades where it stood. */
@@ -254,17 +270,43 @@ function answers(was: Seen, same: boolean): void {
   else if (!say && was.say && same && !one(".pane [data-k='mine']")) leave(was.say.copy, was.say.r, bar, { opacity: 0 });
 }
 
+/** The bar of the phone keeps its place at the bottom and grows at its top edge. A part that stays goes to its new place, and all others fade. */
+function bar(was: Seen): void {
+  const now = dock();
+  if (!now || !was.dock) return;
+  const high = now.r.height;
+  if (Math.abs(was.dock.r.height - high) > 2) glide(now.e, { height: `${was.dock.r.height}px`, overflow: "clip" }, { height: `${high}px`, overflow: "clip" });
+  // The first line and the last one are two different places: nothing goes from one to the other.
+  const line = ({ e, r }: Part, box: Part) => Math.abs(r.bottom - box.r.bottom) < 8 || !!e.closest(".steps");
+  for (const [k, { e, r }] of now.bits) {
+    const old = was.dock.bits.get(k);
+    const stays = old && line(old, was.dock) === line({ e, r }, now);
+    if (old && stays) was.dock.bits.delete(k);
+    if (!old || !stays) appear(e, TIME.fast, AFTER);
+    else if (e.matches(".slot, .tab, .tell")) Math.abs(old.r.left - r.left) > 1 && slide(e, old.r.left - r.left, 0);
+    else {
+      const x = old.r.left - r.left;
+      if (Math.abs(x) > 1 || Math.abs(old.r.width - r.width) > 1)
+        glide(e, { width: `${old.r.width}px`, marginRight: `${r.width - old.r.width}px`, transform: `translateX(${x}px)` }, { width: `${r.width}px`, marginRight: 0, transform: "none" });
+      if (old.said !== e.textContent) relabel(e, old.copy, old.ink);
+    }
+  }
+  for (const { copy, r, dim } of was.dock.bits.values()) leave(copy, r, now.e, { opacity: 0 }, TIME.fast, { opacity: dim });
+  const field = one(".dock .say, .dock .asks");
+  if (field && !was.dock.field) appear(field, TIME.move, AFTER);
+  else if (!field && was.dock.field) leave(was.dock.field, was.dock.r, now.e, { opacity: 0 });
+}
+
 /** The words on the main button change in their place: the old ones go out while the new ones come in. */
 function relabel(e: HTMLElement, copy: HTMLElement, ink: string): void {
   const old = document.createElement("i");
   old.className = "ghost was";
+  old.inert = true;
   old.setAttribute("aria-hidden", "true");
   // The button takes the color out of its new words, so the old ones keep a color of their own.
   old.style.color = ink;
   old.append(...copy.childNodes);
-  e.append(old);
-  const run = glide(old, { opacity: 1 }, { opacity: 0 }, TIME.fast, { fill: "forwards" });
-  if (run) run.onfinish = run.oncancel = () => old.remove();
+  pass(old, e, { opacity: 1 }, { opacity: 0 }, TIME.fast);
   // The new words have the color of the button until the old ones are gone.
   glide(e, { color: "transparent" }, { color: getComputedStyle(e).color }, TIME.fast, AFTER);
 }

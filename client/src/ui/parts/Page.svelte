@@ -4,7 +4,8 @@
 -->
 <script lang="ts">
   import type { Snippet } from "svelte";
-  import { change } from "../motion";
+  import { dock, type Seat, type Words } from "../dock.svelte.ts";
+  import { change, moving } from "../motion";
   import { back, backName, called, nav } from "../nav.svelte.ts";
   import { address } from "../route";
   import { keep } from "../scroll";
@@ -15,6 +16,7 @@
   import Face from "./Face.svelte";
   import Icon from "./Icon.svelte";
   import Menu from "./Menu.svelte";
+  import Mine from "./Mine.svelte";
   import type { Bar, ChipLook, FaceLook, Item } from "./types";
 
   let {
@@ -47,6 +49,47 @@
     const at = document.activeElement;
     if (at === document.body || at?.closest("[inert]")) (article?.querySelector<HTMLElement>(".asks button") ?? article)?.focus({ preventScroll: true });
   });
+
+  // The phone: the answers are in the bar of the frame, and the words of the person are in the page until they open the field.
+  const draft = $derived(screen.small && bar?.words?.text.trim() && !dock.writing ? bar.words : undefined);
+  // A step says this until the person saw the end of the words that it acts on.
+  const say = $derived({ text: bar?.read ?? "", mine: draft ? (draft.by ? "Read the draft" : "Read it") : "" });
+  let far = $state({ text: false, mine: false });
+  const has = $derived(screen.small && !!bar);
+  const box = () => article?.parentElement as HTMLElement;
+  const last = (words: Words) => [...(article?.querySelectorAll(`[data-read="${words}"]`) ?? [])].at(-1)?.getBoundingClientRect();
+  /** How far the end of these words is below the bar. */
+  const under = (r?: DOMRect) => (r ? r.bottom - innerHeight + dock.room - 32 : 0);
+  const now = () => ({ text: under(last("text")) > 0, mine: under(last("mine")) > 0 });
+  function check() {
+    const next = has ? now() : far;
+    if (next.text !== far.text || next.mine !== far.mine) change(() => (far = next));
+  }
+  /** Goes on to the end of the words, and at most one screen at a time. `atOnce`: the person wrote them a moment ago. */
+  function read(words: Words, atOnce = false) {
+    const r = last(words);
+    if (!r) return;
+    box().scrollBy({ top: atOnce ? under(r) : Math.min(under(r), Math.max(r.top - 72, innerHeight * 0.6)), behavior: !atOnce && moving() ? "smooth" : "instant" });
+    if (atOnce) far = now();
+  }
+  $effect(() => {
+    if (!has) return;
+    const seat: Seat = { get bar() { return bar; }, unread: (words) => (far[words] ? say[words] : ""), read };
+    dock.seat = seat;
+    return () => {
+      if (dock.seat === seat) (dock.seat = null), (dock.writing = false);
+    };
+  });
+  $effect(() => {
+    void [draft, dock.room];
+    if (has && article) far = now();
+  });
+  $effect(() => {
+    if (!has || !article || typeof ResizeObserver === "undefined") return;
+    const size = new ResizeObserver(check);
+    size.observe(article);
+    return () => size.disconnect();
+  });
 </script>
 
 {#snippet seldom()}
@@ -65,7 +108,7 @@
     {#if more.length}{@render seldom()}{/if}
   </div>
 {/if}
-<div class="scroll" {@attach keep(address(nav))}>
+<div class="scroll" onscroll={check} {@attach keep(address(nav))}>
   <article class="page" class:wide={!aside} tabindex="-1" bind:this={article}>
     <div class="col">
       <div class="text" inert={asks}>
@@ -81,9 +124,11 @@
         <h1 class={voice ? "voice" : "theirs"}>{title}</h1>
         {#if !face && line}<p class="about muted">{line}</p>{/if}
         {@render children?.()}
+        {#if draft?.check}<div class="box look">{draft.check}</div>{/if}
+        {#if draft}<Mine title={draft.title} note={draft.by} text={draft.text.trim()} read step={{ label: "Edit", icon: "pen", act: () => dock.write() }} />{/if}
       </div>
       {#if !screen.wide}{@render around()}{/if}
-      {#if bar}<Answers {...bar} />{/if}
+      {#if bar && !screen.small}<Answers {...bar} />{/if}
     </div>
     {#if screen.wide}{@render around()}{/if}
   </article>
@@ -198,9 +243,11 @@
       overscroll-behavior: contain;
     }
     .page {
-      padding: 20px 20px 112px;
+      padding: 20px 20px calc(var(--room) + env(safe-area-inset-bottom));
     }
     .strip {
+      position: relative;
+      z-index: 3;
       display: flex;
       flex: none;
       align-items: center;
@@ -214,6 +261,24 @@
     }
     .strip[inert] > :global(*) {
       opacity: 0.4;
+    }
+    /* The menu of More is open: the page behind it steps back. */
+    .strip::after {
+      content: "";
+      position: absolute;
+      z-index: -1;
+      top: 100%;
+      right: 0;
+      left: 0;
+      height: 100vh;
+      background: var(--color-page);
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity var(--time-fast) var(--ease);
+    }
+    .strip:has(:global(.menu))::after {
+      opacity: 0.72;
+      pointer-events: auto;
     }
     h1 {
       text-wrap: pretty;

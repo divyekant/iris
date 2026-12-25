@@ -1,6 +1,6 @@
 <script lang="ts" module>
-  // The words stay when the page closes, as in a real view.
-  const kept = $state<Record<string, string>>({});
+  // The words stay when the page closes, as in a real view. Iris wrote the reply of c-4.
+  const kept = $state<Record<string, string>>({ "c-4": "Hi Dana,\n\nthe 60 days are fine for us. I sign on Wednesday, when legal has the last version.\n\nThank you" });
 </script>
 
 <script lang="ts">
@@ -9,7 +9,7 @@
   import Result from "../src/ui/parts/Result.svelte";
   import Way from "../src/ui/parts/Way.svelte";
   import { goOn } from "./parts-state.svelte.ts";
-  import type { Bar } from "../src/ui/parts/types";
+  import type { Bar, Words } from "../src/ui/parts/types";
 
   let { id }: { id: string } = $props();
   let said = $state("");
@@ -19,26 +19,34 @@
   const TITLES: Record<string, string> = { "c-2": "Review contract section 4", "c-1": "Send the signed form for the office", "m-9": "Smaller inboxes, one year later" };
   const title = $derived(TITLES[id] ?? `The thing ${id}`);
 
-  const bar: Bar = $derived(
-    asks
-      ? { ask: { title: "End this job?", text: "The job stops, and its copy of the mail is gone.", no: { label: "Keep it", act: () => (asks = false) }, yes: { label: "End the job", tone: "danger", act: () => ((asks = false), (said = "You ended the job")) } } }
-      : said
-        ? { main: { label: "Next", tone: "go", act: () => goOn(id) } }
-        : id === "c-2" || id === "c-4"
-          ? {
-              later: { act: (day) => (said = `Back on ${day}`), due: "2026-11-17" },
-              words: {
-                hint: "Reply to Dana", empty: "Write your reply first.", top: id === "c-4" ? people : "Reply to Dana. Iris wrote this for you", check: "“Friday” comes from Iris, not from the mail. Check it before you send.",
-                get text() { return kept[id] ?? ""; },
-                set text(value) { kept[id] = value; },
-                send: { label: "Send", off: !to, act: () => { if (to) (said = "Your reply leaves in one minute"), delete kept[id]; } },
-              },
-              no: { label: "Done", act: () => (said = "You marked it as done") },
-            }
-          : id === "m-9"
-            ? {}
-            : { later: { act: (day) => (said = `Back on ${day}`) }, small: [{ label: "Ask to change", act: () => {} }], no: { label: "No", act: () => (asks = true) }, main: { label: "Approve", tone: "go", act: () => (said = "You approved it") }, tell: "Iris sends the mail to Dana when you approve it." },
-  );
+  const words = (hint: string, title: string, label: string, done: string, more: Partial<Words> = {}): Words => ({
+    hint, title, empty: "Write some words first.", ...more,
+    get text() { return kept[id] ?? ""; },
+    set text(value) { kept[id] = value; },
+    send: { label, off: !to, act: () => { if (to) (said = done), delete kept[id]; } },
+  });
+  const later = { act: (day: string) => (said = `Back on ${day}`), due: "2026-11-17" };
+  const bar = $derived.by((): Bar => {
+    if (asks) return { ask: { title: "End this job?", text: "The job stops, and its copy of the mail is gone.", no: { label: "Keep it", act: () => (asks = false) }, yes: { label: "End the job", tone: "danger", act: () => ((asks = false), (said = "You ended the job")) } } };
+    if (said) return { main: { label: "Next", tone: "go", act: () => goOn(id) } };
+    if (/^c-[24]$/.test(id)) return {
+      later,
+      words: words("Reply to Dana", "Your reply to Dana", "Send", "Your reply leaves in one minute", {
+        empty: "Write your reply first.", top: id === "c-4" ? people : "To Dana", open: { label: "Reply", icon: "reply" },
+        check: "“Wednesday” comes from Iris, not from the mail. Check it before you send.", by: id === "c-4" ? "Iris wrote this for you" : "",
+      }),
+      no: { label: "Done", act: () => (said = "You marked it as done") },
+    };
+    // A question with its answers, and a line for another answer.
+    if (id === "v-1") return {
+      later, tell: "The agent asks you again before it pays.", words: words("Other answer", "Your answer", "Answer", "You answered"),
+      no: { label: "Pay 2,400 EUR", act: () => (said = "You said yes") }, main: { label: "Ask Brightline", act: () => (said = "You said no") },
+    };
+    return {
+      later, words: words("Ask for a change", "You ask for a change", "Ask to change", "You asked for a change", { open: { label: "Change", icon: "talk" } }),
+      no: { label: "No", act: () => (asks = true) }, main: { label: "Approve", tone: "go", act: () => (said = "You approved it") }, read: "Read the mail", tell: "Iris sends the mail to Dana when you approve it.",
+    };
+  });
 </script>
 
 {#snippet people()}To <input aria-label="To" bind:value={to} style="height: 44px" />{/snippet}
@@ -51,4 +59,5 @@
   <div class="box look"><b>Check this first</b><span>This draft says yes to the 60 days.</span></div>
   <div class="box bad"><b>This mail pretends to come from a bank</b><span>Do not press a link in it.</span></div>
   {#each Array.from({ length: id === "c-1" ? 40 : 3 }, (_, i) => i) as i (i)}<p style="margin-top: 12px">Line {i + 1} of a long mail, so that the page scrolls and the answers stay at the bottom.</p>{/each}
+  {#if id === "c-3" || id === "c-1"}<p class="box" data-read="text">Hi Dana, did you have time to sign the renewal? We need it by December 1.</p>{/if}
 </Page>
