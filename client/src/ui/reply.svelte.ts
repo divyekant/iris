@@ -211,7 +211,9 @@ export class Reply {
   });
 
   name(address: string): string {
-    return this.start?.conversation.find((m) => !m.you && !m.hostile && m.from.address?.toLowerCase() === address.toLowerCase())?.from.name || this.#names[address.toLowerCase()] || address;
+    // The name that the person chose in the list comes first. A mail can give each address another name.
+    const same = (other?: string | null) => other?.toLowerCase() === address.toLowerCase();
+    return this.#names[address.toLowerCase()] || this.start?.conversation.find((m) => !m.you && !m.hostile && same(m.from.address))?.from.name || address;
   }
   names(list: string[]): string {
     const [first, ...rest] = list.map((a) => this.name(a));

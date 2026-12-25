@@ -229,6 +229,27 @@ test("a name in the line To shows the people that you know, and a key or a press
   assert.deepEqual(sent[0].body.to, ["daniel@acme.example", "dana@acme.example"]);
 });
 
+test("the name that you chose in the list stays, also when a mail gives the address another name", async () => {
+  engine.accounts[0].state = null;
+  engine.people = () => [{ name: "Dana Known", address: dana.address }];
+  const page = await open("write/t-1");
+  const field = page.target.querySelector("textarea");
+  field.dispatchEvent(new window.Event("focusin", { bubbles: true }));
+  field.value = "Yes.";
+  field.dispatchEvent(new window.Event("input", { bubbles: true }));
+  await page.press("Add people");
+  await page.press(`Remove ${dana.address}`);
+  page.type("cc", "da");
+  await until(() => (page.flushSync(), listed(page).length));
+  assert.ok(KEY(page, "cc", "Enter"));
+  assert.deepEqual(picked(page), [`Dana Known ${dana.address}`]);
+  await page.press("Remove " + dana.address);
+  page.type("to", "da");
+  await until(() => (page.flushSync(), listed(page).length));
+  KEY(page, "to", "Enter");
+  assert.equal(page.target.querySelector("textarea").getAttribute("aria-label"), "Reply to Dana Known");
+});
+
 test("Escape closes the list, a late answer shows nothing, and a name that nobody has is not an address", async () => {
   const page = await open();
   page.type("to", "sam");
