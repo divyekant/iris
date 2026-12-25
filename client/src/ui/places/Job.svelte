@@ -22,7 +22,7 @@
   import { stopState } from "../../stop.svelte.ts";
   import { clock } from "../activity.svelte.ts";
   import { jobVersion } from "../brief";
-  import { able, asker, chip, command, doer, dollars, heading, limit, line, passed, phase, question, reply, resumes, says, waits } from "../job";
+  import { able, asker, chip, command, doer, dollars, heading, limit, line, named, passed, phase, programs, question, reply, resumes, says, waits } from "../job";
   import { programOf } from "../job-start";
   import { live } from "../load.svelte.ts";
   import { change } from "../motion";
@@ -223,8 +223,11 @@
     {#if !card && open1}<p class="on"><Way label="Answer its request" act={() => open(open1.id)} /></p>{/if}
     {#if shows}
       <h2 class="voice">Start it by command</h2>
-      <Command text={command(d, program)} />
-      <p class="note">Run this in the Terminal of the computer that runs Iris. You can also write <code>codex</code>, or a name from your own list of programs.</p>
+      {@const all = programs(d, program)}
+      {#each all as p (p)}
+        <Command text={command(d, p)} what="the command for {named(p)}" />
+      {/each}
+      <p class="note">Run {all.length > 1 ? "one of these" : "this"} in the Terminal of the computer that runs Iris. For another program, write its name from your own list.</p>
     {/if}
     {#if at === "done" || end}<h2 class="voice">What happened</h2>{:else}<h2 class="voice">What happened so far</h2>{/if}
     <Steps steps={list} />

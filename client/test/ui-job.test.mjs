@@ -128,11 +128,12 @@ test("what it costs, and who can start it", () => {
   const model = (m) => ({ model: m, jobs: { model: "a", limit_usd: "0.5" } });
   assert.equal(j.able(model({ provider: "anthropic", has_key: true })), true);
   for (const m of [null, { provider: "anthropic", has_key: false }, { provider: "local", has_key: true }]) assert.equal(j.able(model(m)), false);
-  assert.equal(j.command(job()), "iris job run --agent claude-code j-150");
-  assert.equal(j.command(job("working", { session: session({ agent: "iris" }) })), "iris job run --agent claude-code j-150");
+  assert.equal(j.command(job(), "codex"), "iris job run --agent codex j-150");
   // The last program goes on. The choice of the person counts before the first start.
-  assert.equal(j.command(job(), "codex"), "iris job run --agent claude-code j-150");
-  assert.equal(j.command(job("working", { session: null }), "codex"), "iris job run --agent codex j-150");
+  assert.deepEqual(j.programs(job(), "codex"), ["claude-code"]);
+  assert.deepEqual(j.programs(job("working", { session: null }), "codex"), ["codex"]);
+  // Nobody knows which one: the page does not pick one.
+  for (const s of [null, session({ agent: "iris" })]) assert.deepEqual(j.programs(job("working", { session: s })), ["claude-code", "codex"]);
 });
 
 test("the day in a goal is the next one with that name, and two days give none", () => {

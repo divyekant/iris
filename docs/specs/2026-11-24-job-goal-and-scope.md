@@ -139,6 +139,18 @@ a second job on purpose is a second form.
   the transaction of the write. So the form changes nothing for an agent
   that another client started since the read.
 
+  The engine answers the web calls on one thread, and the launch in `run`
+  has no wait before it wrote the session row. So no other web call reads
+  the job between the claim of the launch and its row. `iris job run` in a
+  Terminal has its own thread. If it comes at that moment, the `run` of the
+  form is a 409, and the job page that opens shows the session. The limit of
+  the form holds or is refused, because a register keeps the limit that the
+  job has.
+
+  The browser keeps the program that the person chose, not the engine. If
+  the browser does not know it (another browser, or an old job), the job
+  page shows one command for each program. It never picks one.
+
   | Call | Success | A definite no (4xx) | No sure answer | Retry |
   |---|---|---|---|---|
   | `run` | The job opens | The client uses the answer as below | It reads the job one time. A session of Iris with this limit says that the start worked, also when the session ended already. A session that could not launch does not | The engine refuses a job that had a session, also when that session ended already. So a second `run` starts no second one |

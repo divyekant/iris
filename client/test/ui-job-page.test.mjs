@@ -162,7 +162,11 @@ test("nobody worked on the job and Iris has no key: after the answer, the page s
   assert.equal(await page.getByText("Start it by command").count(), 0, "The answer can still come back.");
   await page.clock.runFor(5500);
   await until(() => at.calls.length);
+  // This browser does not know which program the person chose, so there is a command for each one.
   await comes(page, "iris job run --agent claude-code j-150");
+  await comes(page, "iris job run --agent codex j-150");
+  assert.equal(await page.getByRole("button", { name: "Copy the command for Codex" }).count(), 1);
+  assert.deepEqual(await misfits(page), []);
   await says(page, "You answered");
   await end(page);
 });
