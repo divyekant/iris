@@ -188,13 +188,3 @@ export const alike = (a: Rule, b: Rule): boolean => a.effect === b.effect && sen
 /** The same rule. Its line in the file moves when another rule changes. */
 export const same = (a: Rule, b: Rule): boolean => JSON.stringify({ ...a, line: 0 }) === JSON.stringify({ ...b, line: 0 });
 
-/**
- * `now` is what a yes to the changed file of `before` gives: the next version, with exactly the rules and the mode of
- * the file. A file that another window dropped gives no version, and another change gives other rules.
- */
-export function counts({ rules, version, file }: Policy, now: Policy): boolean {
-  if (file.state !== "changed" || now.version !== (version ?? 0) + 1 || now.mode !== file.mode) return false;
-  const stay = rules.filter((r) => ![...file.removed, ...file.changed.map((c) => c.before)].some((x) => x.id === r.id));
-  const all = [...stay, ...file.changed.map((c) => c.after), ...file.added];
-  return all.length === now.rules.length && all.every((r) => now.rules.some((x) => same(x, r)));
-}

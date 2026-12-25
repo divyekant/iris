@@ -242,7 +242,7 @@ test("a removal, a no and a yes to the file with a lost answer: the page says on
     "policy/remove": { hash: "rule/1", now: policy(), work: (now, { id }) => ({ ...now, version: now.version + 1, rules: drop(now.rules, id) }), end: "This rule is gone", act: async (page) => (await pane(page, "More").click(), await page.getByText("Remove this rule", { exact: true }).click(), await pane(page, "Remove it").click()) },
     // Iris can drop a suggestion for another reason than your no.
     "policy/dismiss": { hash: "suggested/1", now: policy(), work: (now, { id }) => ({ ...now, proposals: drop(now.proposals, id) }), end: "Iris does not suggest this any more", act: (page) => pane(page, "No").click() },
-    "policy/confirm": { hash: "rules", now: policy({ file: fixtures.policy.file }), work: ({ file, ...now }) => ({ ...now, version: now.version + 1, mode: file.mode, rules: [...drop(now.rules, file.removed[0]?.id).map((r) => file.changed.find((c) => c.after.id === r.id)?.after ?? r), ...file.added], file: { state: "same" } }), end: "Iris uses the new rules now", act: (page) => pane(page, "Use the new rules").click() },
+    "policy/confirm": { hash: "rules", now: policy({ file: fixtures.policy.file }), work: ({ file, ...now }) => ({ ...now, version: now.version + 1, sha256: file.sha256, mode: file.mode, rules: [...drop(now.rules, file.removed[0]?.id).map((r) => file.changed.find((c) => c.after.id === r.id)?.after ?? r), ...file.added], file: { state: "same" } }), end: "Iris uses the new rules now", act: (page) => pane(page, "Use the new rules").click() },
     "policy/discard": { hash: "rules", now: policy({ file: fixtures.policy.file }), work: (now) => ({ ...now, file: { state: "same" } }), end: "Iris keeps the old rules", act: (page) => pane(page, "Keep the old rules").click() },
   };
   for (const [post, way] of Object.entries(ways))
@@ -267,11 +267,13 @@ test("a removal, a no and a yes to the file with a lost answer: the page says on
 
 test("a yes with a lost answer does not count when another window dropped the file and changed the rules", async () => {
   // The second file changes only a comment, so its rules are the same as before.
+  // Last, another window said yes to a third file with these rules and another comment.
   const comment = { ...fixtures.policy.file, mode: "apply", added: [], removed: [], changed: [] };
   for (const [file, next] of [
     [fixtures.policy.file, { version: 4, mode: "observe" }],
     [comment, {}],
-    [comment, { version: 4, rules: fixtures.policy.rules.slice(1) }],
+    [comment, { version: 4, rules: fixtures.policy.rules.slice(1), sha256: "3".repeat(64) }],
+    [comment, { version: 4, sha256: "3".repeat(64) }],
   ]) {
     let now = policy({ file });
     const page = await start(DESKTOP, "#/settings/rules", { policy: () => now, "POST policy/confirm": () => ((now = { ...now, file: { state: "same" }, ...next }), "lost") });

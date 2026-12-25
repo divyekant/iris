@@ -16,7 +16,7 @@
   import Page from "../../parts/Page.svelte";
   import Result from "../../parts/Result.svelte";
   import type { Bar } from "../../parts/types";
-  import { counts, because, KINDS, kindOf, none, noteOf, runsNow, sentence } from "../../rules";
+  import { because, KINDS, kindOf, none, noteOf, runsNow, sentence } from "../../rules";
   import { stopState } from "../../../stop.svelte.ts";
   import { block } from "../../settings";
   import Lost from "./Lost.svelte";
@@ -59,8 +59,9 @@
         done = { ...said(answer.saved), version: answer.version };
         return answer;
       }, (now) => {
-        // Another window can drop the file and then change the rules. So the rules of now must be those of the file.
-        if (now.file.state !== "same" || !before || !(step === "confirm" ? counts(before, now) : now.version === before.version)) return false;
+        // Another window can drop the file and then change the rules. So the active text of now must be the file that you saw.
+        const text = step === "discard" ? before?.sha256 : before && "sha256" in before.file ? before.file.sha256 : undefined;
+        if (now.file.state !== "same" || !text || now.sha256 !== text) return false;
         done = { ...said(null), version: now.version };
         return true;
       });

@@ -40,6 +40,7 @@ pub fn policy(store: &Store) -> Result<Value> {
     Ok(json!({
         "mode": active.policy.mode.name(),
         "version": active.version,
+        "sha256": active.sha256,
         "next_id": store.read(iris_policy::next_rule_id)?,
         "rules": active.policy.rules.iter().map(rule).collect::<Vec<_>>(),
         "proposals": proposals(store)?,

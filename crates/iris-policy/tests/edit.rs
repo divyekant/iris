@@ -373,6 +373,14 @@ fn a_discard_drops_only_the_file_that_the_person_saw() {
             }
         }
     }
+    // Another window put the active file back, or took the first file away.
+    let seen = put(Some(b"mode = "));
+    put(Some(text.as_bytes()));
+    assert_eq!(discard(&s, &seen).unwrap(), Discarded::FileChanged);
+    assert_eq!(discard_now(&s), Discarded::Nothing);
+    let (_e, first) = store("discard-first");
+    assert_eq!(discard(&first, &seen).unwrap(), Discarded::FileChanged);
+    assert_eq!(discard(&first, "missing").unwrap(), Discarded::Nothing);
     // Nobody can name a file that Iris cannot read, so it stays.
     put(None);
     std::fs::create_dir(&path).unwrap();

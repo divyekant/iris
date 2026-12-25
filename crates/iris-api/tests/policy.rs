@@ -100,7 +100,7 @@ async fn the_first_start_has_no_rules_and_no_file() {
     let v = d.get().await;
     assert_eq!(
         v,
-        json!({ "mode": "observe", "version": null, "next_id": 1, "rules": [], "proposals": [], "error": null, "file": { "state": "missing" } })
+        json!({ "mode": "observe", "version": null, "sha256": null, "next_id": 1, "rules": [], "proposals": [], "error": null, "file": { "state": "missing" } })
     );
     let (code, status) = d.call("GET", "/api/status", None, true).await;
     assert_eq!((code, &status["mode"]), (StatusCode::OK, &json!("observe")));
@@ -149,6 +149,7 @@ async fn a_changed_file_shows_its_difference_and_needs_the_hash_that_the_person_
     );
     assert_eq!(v["rules"].as_array().unwrap().len(), 2);
     assert_eq!(v["file"], json!({ "state": "same" }));
+    assert_eq!(v["sha256"], file["sha256"]);
     let (_, status) = d.call("GET", "/api/status", None, true).await;
     assert_eq!(status["mode"], "apply");
 

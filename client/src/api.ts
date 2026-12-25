@@ -197,6 +197,8 @@ export type Proposal = { id: number; kind?: "approvals" | "choices"; approvals: 
 export type Policy = {
   mode: Mode;
   version: number | null;
+  /** The hash of the active text: the `sha256` of the file that the person confirmed. */
+  sha256?: string | null;
   /** One more than the highest rule ID that a rule had: the ID of a removed rule is never used again. */
   next_id: number;
   rules: Rule[];

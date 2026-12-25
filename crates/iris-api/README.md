@@ -184,6 +184,7 @@ The policy object:
 |---|---|
 | `mode` | The mode of the active policy: `observe` or `apply`. |
 | `version` | The active version, or `null` at the first start. |
+| `sha256` | The hash of the active text, or `null` at the first start. After a confirmation, it is the `file.sha256` of the confirmed file. |
 | `next_id` | One more than the highest rule ID that a rule had. A new rule can use it, because the ID of a removed rule is never used again. |
 | `rules` | The rules of the active policy, in the order of the file. |
 | `proposals` | The open rules that Iris proposes from your approvals (spec 2, section 6.6), the oldest first. Each is `{"id", "approvals", "created_at", "rule"}`. `rule` is the rule that an accept adds, with `next_id` and the date of today; its `line` is 0. |

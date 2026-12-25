@@ -348,6 +348,7 @@ const rules: Rule[] = [
 export const policy: Policy = {
   mode: "observe",
   version: 3,
+  sha256: "f".repeat(64),
   next_id: 12,
   rules,
   proposals: [
@@ -1181,7 +1182,7 @@ export function policyPost(path: string, body: { job?: string; verbs?: string[];
     if (file.state !== "changed" || file.sha256 !== body.sha256) return [409, { error: "The policy file changed." }];
     const after = new Map(file.changed.map((c) => [c.before.id, c.after]));
     policy.rules = [...policy.rules.filter((r) => !file.removed.some((x) => x.id === r.id)).map((r) => after.get(r.id) ?? r), ...file.added];
-    [policy.mode, policy.file] = [file.mode, { state: "same" }];
+    [policy.mode, policy.sha256, policy.file] = [file.mode, file.sha256, { state: "same" }];
   } else if (path === "/policy/discard") {
     if (body.seen !== ("sha256" in file ? file.sha256 : file.state)) return [409, { error: "The policy file changed again. Look at the new change." }];
     if (file.state !== "missing") saved = "policy.toml.saved";
