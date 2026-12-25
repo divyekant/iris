@@ -7,7 +7,7 @@ const { start: open } = await serve("ui-reply");
 const button = (page, name) => page.getByRole("button", { name, exact: true });
 const focus = (page) => page.evaluate(() => document.activeElement?.getAttribute("name") || document.activeElement?.textContent?.trim() || document.activeElement?.tagName);
 async function start(options, hash = "#/brief/c-841") {
-  const page = await open(options, hash, "dev/parts.html", "apply");
+  const page = await open(options, hash, "dev/parts.html");
   page.mails = [];
   page.on("request", (r) => r.url().endsWith("/api/write") && page.mails.push(r.postDataJSON()));
   await page.getByText("so the board sees the trend").last().waitFor();

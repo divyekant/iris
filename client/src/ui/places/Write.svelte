@@ -4,7 +4,7 @@
   import { change } from "../motion";
   import { open } from "../nav.svelte.ts";
   import Page from "../parts/Page.svelte";
-  import { keptOf, takenOf } from "../reply.svelte.ts";
+  import { takenOf } from "../reply.svelte.ts";
   import Letter from "./Letter.svelte";
   import Reply from "./Reply.svelte";
 
@@ -16,22 +16,21 @@
   let wrong = $state("");
   async function read(): Promise<void> {
     wrong = "";
-    const mine = takenOf(thing) ?? keptOf(thing);
+    const taken = takenOf(thing);
     try {
       const next = await get<DraftContent>(`drafts/${thing}`);
       change(() => (draft = next));
     } catch (e) {
-      // A mail that is on its way, and words of the person in this window, show without the draft.
-      const gone = mine && (e as { status?: number }).status === 404;
-      if (gone) change(() => (draft = { draft: thing, account: "", thread: mine.thread || null, to: [], cc: [], bcc: [], subject: "", body: "", attachments: [], change: null }));
+      // This mail is on its way, and that shows without its draft.
+      const gone = taken && (e as { status?: number }).status === 404;
+      if (gone) change(() => (draft = { draft: thing, account: "", thread: taken.thread || null, to: [], cc: [], bcc: [], subject: "", body: "", attachments: [], change: null }));
       else wrong = own(e);
     }
   }
   $effect(() => {
     if (thing.startsWith("d-")) void read();
   });
-  // With words of the person in this window, the page shows them and says why they cannot leave.
-  const closed = $derived(draft && !draft.change && !takenOf(thing) && !keptOf(thing));
+  const closed = $derived(draft && !draft.change && !takenOf(thing));
 </script>
 
 {#if !thing}

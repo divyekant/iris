@@ -342,7 +342,6 @@ test("Later: new mail and the day bring a thing of the dev server back (R6-41)",
 test("the people of the preview come by the rule of the engine: the start of a word of the name or the address", async () => {
   const names = async (q) => (await (await fetch(`${base}api/people?q=${encodeURIComponent(q)}`)).json()).people.map((p) => p.name.split(" ")[0]);
   assert.deepEqual([await names("northwind"), await names("dana w"), await names("ana"), await names(" ")], [["Dana", "Sam", "Priya", "Lena"], ["Dana"], [], []]);
-  assert.deepEqual((await (await fetch(`${base}api/people?q=northwind&without=${encodeURIComponent("Dana@northwind.example,sam@northwind.example")}`)).json()).people.map((p) => p.name), ["Priya Raman", "Lena Fischer"]);
 });
 
 test("the route of a file answers as the engine, and a request of any shape gets no file of another", async () => {

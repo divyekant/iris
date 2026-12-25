@@ -2,15 +2,12 @@
 <script lang="ts">
   import type { DraftContent } from "../../api";
   import { initials } from "../../format";
-  import { dock } from "../dock.svelte.ts";
   import { back, open } from "../nav.svelte.ts";
   import Leaves from "../parts/Leaves.svelte";
-  import Mine from "../parts/Mine.svelte";
   import Page from "../parts/Page.svelte";
   import Thread from "../parts/Thread.svelte";
   import type { Bar } from "../parts/types";
   import { replyTo } from "../reply.svelte.ts";
-  import { screen } from "../screen.svelte.ts";
 
   let { thread, draft, every }: { thread: string; draft?: DraftContent; every?: number } = $props();
   // svelte-ignore state_referenced_locally
@@ -25,23 +22,15 @@
   }
   const bar = $derived<Bar>({
     words: reply.words, tell: reply.tell,
-    small: (reply.shut || reply.words) && reply.touched && !reply.words?.send.busy ? [{ label: "Discard", icon: "trash", act: discard }] : undefined,
-    main: reply.shut ? reply.shut.step : reply.over ? { label: "Write a new reply", tone: "go", act: () => open(`write/${thread}`) } : undefined,
-  });
-  // Who opens a draft wants to change it, so its field on the phone is open from the start.
-  let begun = false;
-  $effect(() => {
-    if (begun || !draft || !screen.small || !dock.bar?.words) return;
-    begun = true;
-    dock.write();
+    small: reply.words && reply.touched && !reply.words.send.busy ? [{ label: "Discard", icon: "trash", act: discard }] : undefined,
+    main: reply.over ? { label: "Write a new reply", tone: "go", act: () => open(`write/${thread}`) } : undefined,
   });
 </script>
 
 <Page
   {title} voice={!start} face={who && { text: initials({ kind: "sender", name: who.name ?? undefined, address: who.address ?? undefined }) }}
-  line={start ? reply.who : reply.tell} bar={start ? bar : reply.retry && { main: reply.retry }}
+  line={start ? reply.who : reply.tell} bar={start && bar}
 >
   {#if mails.length}<Thread {mails} before={start?.earlier} />{/if}
-  {#if (reply.retry || reply.shut) && reply.body}<Mine title="Your {reply.kind} to {reply.who}" text={reply.body} />{/if}
   <Leaves {reply} />
 </Page>
