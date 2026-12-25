@@ -1,6 +1,9 @@
 // Which component draws which list and which page. A view adds its lines here.
 import type { Component } from "svelte";
 import Settings from "./places/Settings.svelte";
+import Account from "./places/settings/Account.svelte";
+import Accounts from "./places/settings/Accounts.svelte";
+import AddAccount from "./places/settings/AddAccount.svelte";
 import Mode from "./places/settings/Mode.svelte";
 import Rule from "./places/settings/Rule.svelte";
 import Rules from "./places/settings/Rules.svelte";
@@ -18,5 +21,8 @@ export const PAGES: [RegExp, Component<{ id: string }> | Component][] = [
   [/^rules$/, Rules],
   [/^rule\/\d+$/, Rule],
   [/^suggested\/\d+$/, Suggested],
+  [/^accounts$/, Accounts],
+  [/^account\/new$/, AddAccount],
+  [/^account\/\d+$/, Account],
   [/^zone$/, Zone],
 ];
