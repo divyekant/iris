@@ -28,6 +28,7 @@
   import Btn from "../parts/Btn.svelte";
   import Input from "../parts/Input.svelte";
   import Line from "../parts/Line.svelte";
+  import Lost from "../parts/Lost.svelte";
   import Page from "../parts/Page.svelte";
   import Switch from "../parts/Switch.svelte";
   import Way from "../parts/Way.svelte";
@@ -75,9 +76,10 @@
   });
   /** The rows are for the words from before the last key. They stay, because a list that blinks at each key is hard to read, but nobody can tick them. */
   const old = $derived(!!hits && hits.q !== query);
+  // The job has the mails of a conversation from the day when it got them. The engine does not say which ones, so a row
+  // says only that the job has the conversation, and the person can add it again for a mail that came later.
   const has = $derived(new Set(doc.data?.scope?.map((r) => r.id)));
-  // Without words, these are the newest mails, and those that it reads already are no news.
-  const threads = $derived(told(hits?.messages ?? [], hits?.hostile).filter((t) => hits?.q || !has.has(t.thread)));
+  const threads = $derived(told(hits?.messages ?? [], hits?.hostile));
   const rows = $derived([...mind, ...threads.filter((t) => !mind.some((p) => p.thread === t.thread))]);
   const all = $derived(hits && hits.messages.length >= limit);
 
@@ -145,14 +147,14 @@
     {#if !over}
       <Input label="Search your mail" hint="A name or a word" still={busy} bind:value={() => mine.text, (v) => ((mine.text = v), (limit = STEP))} />
       {#if trouble}<div class="box bad" role="alert"><b>That did not work</b><span>{trouble}</span></div>{/if}
-      {#if hits && !hits.q && !old}<p class="note">These are your newest mails.</p>
+      {#if hits && !hits.q && !old}<p class="note">{threads.length ? "These are your newest mails." : "Your inbox has no mail now. Search for an older one."}</p>
       {:else if hits && !old && !threads.length}<p class="note">No mail has these words.</p>{/if}
       <ul class:old aria-busy={old}>
         {#each rows as r (r.thread)}
           {@const p = mind.find((x) => x.thread === r.thread)}
           {@const hit = threads.find((t) => t.thread === r.thread)}
           <li data-k="t:{r.thread}">
-            <Switch tick still={busy || (old && !p)} label={p?.mails ? title(p.mails, "Mail that the job cannot read now") : r.subject} note={p ? p.why || (p.mails ? found(p.mails) : "Iris looks at it") : has.has(r.thread) ? "It reads this already" : hit?.note} on={!!p} act={() => flip(r)} />
+            <Switch tick still={busy || (old && !p)} label={p?.mails ? title(p.mails, "Mail that the job cannot read now") : r.subject} note={p ? p.why || (p.mails ? found(p.mails) : "Iris looks at it") : [hit?.note, has.has(r.thread) && "The job has this conversation already"].filter(Boolean).join(". ").replace("..", ".")} on={!!p} act={() => flip(r)} />
             {#if p?.mails}
               <!-- The job gets each of these, so the person sees each of these. -->
               <div class="mails">{#each p.mails as m (m.id)}<Line {...mailOf(m)} act={() => open(m.id)} />{/each}</div>
@@ -166,8 +168,8 @@
       {/if}
     {/if}
   </Page>
-{:else if doc.ready}
-  <Page title={doc.status === 404 ? "Iris does not have this job any more." : "Iris could not get this job."} voice line={doc.error} bar={doc.status === 404 ? undefined : { main: { label: "Try again", act: () => void doc.again() } }} />
+{:else}
+  <Lost from={doc} name="job" />
 {/if}
 
 <style>
