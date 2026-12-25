@@ -14,6 +14,15 @@ export type At = "connect" | "copy" | "model" | "cost" | "ready";
 /** The accounts that stay. One that Iris removes now is not a mailbox of the person any more. */
 export const stay = (status: Pick<Status, "accounts">): Account[] => status.accounts.filter((a) => a.state !== "removing");
 
+/**
+ * The status with only the accounts that stay. The engine counts the mails of all accounts together. So while it removes
+ * one of them, nobody knows how many mails the others have, and the counts are 0.
+ */
+export function ours(status: Status): Status {
+  const accounts = stay(status);
+  return accounts.length === status.accounts.length ? status : { ...status, accounts, messages: { ...status.messages, total: 0, fetched: 0, understood: 0 } };
+}
+
 /** Must the person see the first start? Undefined: not known yet. */
 export function due(status: Pick<Status, "accounts" | "model"> | undefined, kept: Kept): boolean | undefined {
   if (!status) return kept === "begun" || kept === "read" ? true : kept === "done" ? false : undefined;

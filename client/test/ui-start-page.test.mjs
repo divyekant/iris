@@ -122,6 +122,22 @@ test("a cost that takes long is asked for one time only, and a mailbox that goes
   await page.done();
 });
 
+test("while Iris removes another mailbox, no count and no bar tells about the copy", async () => {
+  const two = (more) => ({ ...connected.say, accounts: [box({ state: "removing", address: "old@example.com" }), box({ id: 2, ...more })] });
+  const page = await start(DESKTOP, { say: two() }, { kept: "begun" });
+  await title(page, "Iris copies your mail.");
+  const said = () => page.locator("main").innerText();
+  assert.match(await said(), /Iris removes another mailbox now\. After that, you see here how far the copy of you@example\.com is\./);
+  assert.equal(await page.getByRole("progressbar").count(), 0);
+  page.engine.say = two({ state: "needs_sign_in" });
+  await title(page, "The copy stopped.");
+  assert.doesNotMatch(await said(), /\d,\d|\d mails|%/);
+  page.engine.say = two({ mirror_ready_at: READY });
+  await title(page, "Your mail is here.");
+  assert.match(await said(), /Iris copied the mail from you@example\.com\./);
+  await page.done();
+});
+
 test("your own server costs nothing, so no page asks for money", async () => {
   const page = await start(DESKTOP, connected, { kept: "read" });
   await title(page, "Choose what reads your mail.");
@@ -175,6 +191,15 @@ test("a copy that stopped is yellow at its step, and the page goes on after the 
   page.engine.say = connected.say;
   await title(page, "Iris copies your mail.");
   assert.equal(await page.locator(".eye .petal").count(), 0);
+  await page.done();
+});
+
+test("the cost says that more mail comes after the sign-in when the copy stopped, and not that it runs", async () => {
+  const page = await start(DESKTOP, { say: { ...connected.say, accounts: [box({ state: "needs_sign_in" })] }, model: HOSTED }, { kept: "read" });
+  await page.getByText("More mail comes after you sign in again.").waitFor();
+  page.engine.say = connected.say;
+  await page.getByText("The copy still runs, so more mail comes.").waitFor();
+  assert.equal(await page.getByText("More mail comes after you sign in again.").count(), 0);
   await page.done();
 });
 
