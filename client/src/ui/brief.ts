@@ -8,7 +8,7 @@ import type { NoticePage } from "../notices";
 import { mail, verb, waits } from "../review";
 import { list } from "../rules";
 import type { Watch } from "../watches";
-import { ago, clockTime, dueChip, number } from "./say";
+import { agentName, ago, clockTime, dueChip, number } from "./say";
 import type { ChipLook, FaceLook } from "./parts/types";
 
 /** The answers of the engine (read.ts). A source that did not answer yet, or that failed, is not there. */
@@ -131,18 +131,18 @@ const code = (item: Item): Thing => ({
 
 /** The words that ask. An agent tells the story first, and the page has all of it. */
 const asks = (question: string) => question.trim().split(/(?<=[.?!])\s+/).filter((part) => part.endsWith("?")).at(-1) ?? question;
-const question = (job: Job, now: Date): Thing => ({ id: job.id, title: job.question ? asks(job.question) : job.goal, sub: job.goal, face: { icon: "agent", square: true }, chip: dueChip({ at: job.due }, now) });
-const stalled = ({ job }: Idle, now: Date): Thing => ({ id: job.id, title: job.goal, sub: "No agent works on it", face: { icon: "agent", square: true }, chip: dueChip({ at: job.due }, now) });
+export const question = (job: Job, now: Date): Thing => ({ id: job.id, title: job.question ? asks(job.question) : job.goal, sub: job.goal, face: { icon: "agent", square: true }, chip: dueChip({ at: job.due }, now) });
+export const stalled = ({ job }: Idle, now: Date): Thing => ({ id: job.id, title: job.goal, sub: "No agent works on it", face: { icon: "agent", square: true }, chip: dueChip({ at: job.due }, now) });
 
 const DOES: Record<string, string> = {
   archive: "archive", inbox: "bring back", label: "label", unlabel: "remove a label from", read: "mark as read", unread: "mark as unread", trash: "trash", untrash: "bring back",
 };
 /** A request to change the mailbox: what it does, and who asks. */
-function change(c: Change): Thing | null {
+export function change(c: Change): Thing | null {
   const open = c.actions.filter(waits);
   if (!open.length) return null;
-  const iris = c.author.kind === "triage" || c.author.kind === "local";
-  const who = iris ? "Iris" : (c.author.name ?? "An agent");
+  const iris = c.author.kind === "triage" || c.author.kind === "local" || c.author.name === "iris";
+  const who = iris ? "Iris" : agentName(c.author.name);
   const look: FaceLook = { icon: iris ? "iris" : "agent", square: true };
   const sends = open.filter(mail);
   if (sends.length) {

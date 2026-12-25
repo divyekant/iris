@@ -1,0 +1,224 @@
+// What stands in Activity: the jobs, the mails that leave, and what Iris did (card R6-39). Pure
+// functions: from the answers of the engine to the rows of the lists.
+import type { Job, JobPage, JobState, LedgerEntry, Outbox, OutboxSend } from "../api";
+import { capital, daysFrom, PROVIDER } from "../format";
+import { idle } from "../jobs";
+import { change, question, stalled, type Change, type Thing } from "./brief";
+import { agentName, ago, clockTime, dueChip, number, shortDay } from "./say";
+import type { FaceLook } from "./parts/types";
+
+/** The rows under one title. */
+export type Group = { name: string; things: Thing[] };
+
+const things = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString("en-US")} ${n === 1 ? one : many}`;
+const iris: FaceLook = { icon: "iris", square: true };
+const agent: FaceLook = { icon: "agent", square: true };
+const you: FaceLook = { text: "Y" };
+
+// The jobs.
+
+/** A job that goes on by itself, or that ended. */
+export function job(j: Job, page: Pick<JobPage, "sessions">, now = new Date()): Thing {
+  if (idle(page, j)) return stalled({ job: j, said: "" }, now);
+  const by = page.sessions?.[j.id]?.agent;
+  const row = { id: j.id, title: j.goal, face: by === "iris" ? iris : agent };
+  if (j.state === "done") return { ...row, sub: `${j.end === "cancel" ? "You ended it" : "Done"}, ${ago(j.updated, now)}` };
+  const chip = dueChip({ at: j.due }, now);
+  // A wait that is over ends in the next minutes, so its time says nothing.
+  const until = j.wait && Date.parse(j.wait.until) > now.getTime() ? `, until ${soon(j.wait.until, now)}` : "";
+  if (j.state === "waiting") return { ...row, sub: `Waits${j.wait?.thread ? " for a reply" : ""}${until}`, chip };
+  return { ...row, sub: `${agentName(by)} works on it`, chip };
+}
+/** A time that comes: "2:30 PM" for today, and else the day. */
+const soon = (at: string, now: Date) => (daysFrom(at, now) === 0 ? clockTime(at) : daysFrom(at, now) === 1 ? "tomorrow" : shortDay(at));
+
+export type Jobs = Partial<Record<JobState, JobPage>>;
+/** The jobs in groups. `still`: it is to work, but no agent does. A job that asks to change something waits for the person, whatever it does now, and its request is the row. */
+export function jobs(pages: Jobs, changes: Change[] = [], now = new Date()): Record<JobState | "still", Thing[]> {
+  const asks = new Map<string, Thing[]>();
+  for (const c of changes) {
+    const row = c.author.job && change(c);
+    if (row) asks.set(c.author.job!, [...(asks.get(c.author.job!) ?? []), row]);
+  }
+  // Each state has its own request, so a job that moves between two of them is in both answers. The newest one is true.
+  const newest = new Map<string, Job>();
+  for (const page of Object.values(pages)) for (const j of page?.jobs ?? []) if (!(Date.parse(newest.get(j.id)?.updated ?? "") >= Date.parse(j.updated))) newest.set(j.id, j);
+  const of = (state: JobState) => (pages[state]?.jobs ?? []).filter((j) => newest.get(j.id) === j);
+  const first = (j: Job) => Date.parse(j.due ?? "") || Infinity;
+  const waits = [...of("needs_you")].sort((a, b) => (first(a) === first(b) ? 0 : first(a) - first(b)));
+  const rest = (state: JobState, fits: (j: Job) => unknown = () => true) => of(state).filter((j) => !asks.has(j.id) && fits(j)).map((j) => job(j, pages[state]!, now));
+  const still = (j: Job) => idle(pages.working!, j);
+  return {
+    needs_you: [...waits.map((j) => question(j, now)), ...[...asks.values()].flat()],
+    still: rest("working", still),
+    working: rest("working", (j) => !still(j)),
+    waiting: rest("waiting"),
+    // A request can stay open after the end of its job: then both are true.
+    done: of("done").map((j) => job(j, pages.done!, now)),
+  };
+}
+
+// The mails that leave.
+
+/** Why a mail does not leave by itself now, or "". */
+function halt(send: OutboxSend, box: Outbox): string {
+  if (!box.sending.on) return "sending is off";
+  return send.bcc_check ? `Iris must test Bcc with ${PROVIDER[send.bcc_check] ?? send.bcc_check}` : "";
+}
+/** The time until a mail leaves: "0:42". */
+export function left(leaves: string, now: number): string {
+  const s = Math.max(0, Math.ceil((Date.parse(leaves) - now) / 1000));
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+}
+function send(s: OutboxSend, box: Outbox, now: Date): Thing {
+  const [first, ...more] = [...(s.to ?? []), ...(s.cc ?? []), ...(s.bcc ?? [])];
+  const to = !s.readable ? "Iris cannot read this draft" : first ? `To ${first}${more.length ? ` and ${more.length} more` : ""}` : "To nobody";
+  return {
+    id: s.draft,
+    title: s.readable ? s.subject?.trim() || "(no subject)" : "A mail",
+    sub: to,
+    face: you,
+    ...(!halt(s, box) && s.leaves && { chip: Date.parse(s.leaves) > now.getTime() ? { text: left(s.leaves, now.getTime()), tone: "soon" as const } : { text: "Leaves now" } }),
+  };
+}
+const SOON = "Leaves soon";
+/** The mails that leave soon come first, then the ones that wait, one group for each reason. */
+export function outbox(box: Outbox, now = new Date()): Group[] {
+  const out = new Map<string, Thing[]>([["", []]]);
+  for (const s of box.sends) out.set(halt(s, box), [...(out.get(halt(s, box)) ?? []), send(s, box, now)]);
+  return [...out].filter(([, rows]) => rows.length).map(([why, rows]) => ({ name: why ? `Waits, because ${why}` : SOON, things: rows }));
+}
+/** The same mails in one list. Each row that waits says why. */
+export const leaving = (box: Outbox, now = new Date()): Thing[] =>
+  outbox(box, now).flatMap((g) => g.things.map((t) => (g.name === SOON ? t : { ...t, sub: g.name })));
+
+// What happened.
+
+const arg = (e: LedgerEntry, key: string) => (typeof e.args?.[key] === "string" ? (e.args[key] as string) : "");
+/** Each verb: what Iris did, and what it was to do. `x` is what it changed. */
+const VERBS: Record<string, (x: string, e: LedgerEntry) => [did: string, todo: string]> = {
+  archive: (x) => [`Archived ${x}`, `Archive ${x}`],
+  inbox: (x) => [`Moved ${x} to your inbox`, `Move ${x} to your inbox`],
+  label: (x, e) => [`Added “${arg(e, "label")}” to ${x}`, `Add “${arg(e, "label")}” to ${x}`],
+  unlabel: (x, e) => [`Removed “${arg(e, "label")}” from ${x}`, `Remove “${arg(e, "label")}” from ${x}`],
+  read: (x) => [`Marked ${x} as read`, `Mark ${x} as read`],
+  unread: (x) => [`Marked ${x} as unread`, `Mark ${x} as unread`],
+  trash: (x) => [`Moved ${x} to the trash`, `Move ${x} to the trash`],
+  untrash: (x) => [`Took ${x} out of the trash`, `Take ${x} out of the trash`],
+  close: (x) => [`Marked ${x} as done`, `Mark ${x} as done`],
+  decline: (x) => [`Said no to ${x}`, `Say no to ${x}`],
+  defer: (x, e) => {
+    const day = arg(e, "until") || arg(e, "date");
+    const until = day && `, until ${shortDay(day)}`;
+    return [`Moved ${x} to Later${until}`, `Move ${x} to Later${until}`];
+  },
+  correct: (x) => [`Corrected ${x}`, `Correct ${x}`],
+  skip: (x) => [`Skipped ${x}`, `Skip ${x}`],
+  mute: (x) => [`Muted ${x}`, `Mute ${x}`],
+  dismiss: (x) => [`Removed ${x} from your brief`, `Remove ${x} from your brief`],
+  restore: (x) => [`Brought ${x} back`, `Bring ${x} back`],
+  send: (x) => [`Sent ${x}`, `Send ${x}`],
+  draft: (x, e) => (e.change ? (e.undo_of ? [`Brought back the old text of ${x}`, `Bring back the old text of ${x}`] : [`Changed ${x}`, `Change ${x}`]) : [`Wrote ${x}`, `Write ${x}`]),
+};
+/** What the entry changed. An undo counts each mail that the change before it changed, also one that is gone (decision D18). */
+function what(e: LedgerEntry): string {
+  const subject = e.mail?.subject.trim();
+  if (e.verb === "draft") return subject ? `the draft “${subject}”` : "a draft";
+  if (e.verb === "send") return subject ? `“${subject}”` : "a mail";
+  if (e.items === 1 && e.title) return `“${e.title}”`;
+  return e.items > 0 ? things(e.items, "thing") : things(e.undo_of && e.tried > 0 ? e.tried : e.messages, "mail");
+}
+/** An undo that changed nothing: each mail changed again before, or is gone. */
+const nothing = (e: LedgerEntry) => !!e.undo_of && e.state === "applied" && e.skipped > 0 && e.skipped >= e.tried;
+const unsure = (e: LedgerEntry) => (e.unknown ?? 0) > 0;
+
+/** The entry as a sentence: "Archived 12 mails". What did not happen has the words of the request. */
+export function did(e: LedgerEntry): string {
+  const x = what(e);
+  const [done, todo] = VERBS[e.verb]?.(x, e) ?? [`Did “${e.verb}” for ${x}`, `Do “${e.verb}” for ${x}`];
+  return e.state === "failed" || e.state === "writing" || nothing(e) ? todo : done;
+}
+
+/** The name that a rule had when it decided (spec 2, section 6.3). The engine writes "Rule 5 (Old newsletters) allows archive." */
+export const rule = (e: Pick<LedgerEntry, "reason" | "rule">): string => {
+  const name = /^Rule \d+ \((.+)\) allows [a-z_]+\.$/.exec(e.reason ?? "")?.[1];
+  return name ? `Your rule “${name}”` : `Your rule ${e.rule ?? ""}`.trim();
+};
+/** Who decided it. */
+export function who(e: LedgerEntry): string {
+  if (e.undo_of) return "Undo of an earlier change";
+  if (e.decided_by === "rule") return rule(e);
+  if (e.author.kind === "person") return "You did this";
+  if (e.decided_by === "person") return "You approved it";
+  return e.author.kind === "agent" ? `${agentName(e.author.name)} did this` : e.author.kind === "triage" ? "Iris did this" : (e.author.name ?? "A tool on your computer");
+}
+
+/** One change that Iris made. It has only the time of day, because the day stands above it. */
+export function step(e: LedgerEntry): Thing {
+  const at = clockTime(e.at);
+  const mail = e.verb === "send" ? e.mail : null;
+  const to = mail?.to ? `To ${mail.to}${mail.recipients > 1 ? ` and ${mail.recipients - 1} more` : ""}` : "";
+  const some = e.messages > 0 && e.changed < e.messages ? `${e.changed.toLocaleString("en-US")} of ${things(e.messages, "mail")} changed` : "";
+  const face = e.author.kind === "person" && e.decided_by !== "rule" ? you : e.author.kind === "agent" && e.author.name !== "iris" ? agent : iris;
+  const row = { id: e.id, title: mail?.subject.trim() || did(e), sub: `${to || who(e)}, ${at}`, face };
+  if (unsure(e)) return { ...row, sub: `Iris could not confirm ${things(e.unknown!, "mail")}, ${at}`, chip: { text: "Check it", tone: "late" } };
+  if (e.state === "writing") return { ...row, sub: "Iris does this now" };
+  if (e.state === "failed") return { ...row, sub: `${some || to || who(e)}, ${at}`, chip: { text: "Failed", tone: "late" } };
+  if (e.undo_open) return { ...row, sub: "Iris undoes this now" };
+  if (e.state === "undone") return { ...row, chip: { text: "Undone", tone: "plain" } };
+  if (nothing(e)) return { ...row, chip: { text: "Nothing changed", tone: "plain" } };
+  if (e.returned) return { ...row, sub: `${e.returned.toLocaleString("en-US")} of ${things(e.changed, "mail")} went back, ${at}` };
+  return e.verb === "send" ? { ...row, chip: { text: "Sent", tone: "plain" } } : row;
+}
+
+/** The day over the rows: "Today", "Yesterday", "Fri, Nov 13", or "Nov 9, 2025" for another year. */
+export function day(at: string, now = new Date()): string {
+  const days = daysFrom(at, now);
+  if (days >= 0) return "Today";
+  if (days === -1) return "Yesterday";
+  const text = ago(at, now);
+  return /\d{4}$/.test(text) ? text : shortDay(at);
+}
+/** The changes, one group for each day. `hidden` is the count of what the rules keep out of the brief now. */
+export function history(entries: LedgerEntry[], hidden = 0, now = new Date()): Group[] {
+  // The engine gives them in the order of their numbers. After a change of its clock, that is not the order of the days.
+  const out: Group[] = [];
+  for (const e of entries) {
+    const name = day(e.at, now);
+    const group = out.find((g) => g.name === name);
+    if (group) group.things.push(step(e));
+    else out.push({ name, things: [step(e)] });
+  }
+  if (hidden) {
+    if (out[0]?.name !== "Today") out.unshift({ name: "Today", things: [] });
+    out[0].things.push({ id: "hidden", title: `${things(hidden, "thing")} hidden from your brief`, sub: "By your rules", face: { icon: "mail", square: true } });
+  }
+  return out;
+}
+
+// The title.
+
+/** "Three jobs wait for you. One mail leaves soon." It counts the rows that the person sees. A mail that leaves has a chip. */
+export function headline(asks: Thing[], sends: Thing[]): string {
+  const [jobs, mails] = [asks, sends].map((rows) => rows.filter((t) => !t.calm));
+  const going = mails.filter((t) => t.chip).length;
+  const said = (n: number, one: string, many: string) => (n ? `${capital(number(n))} ${n === 1 ? one : many}` : "");
+  const wait = said(jobs.length, "job waits for you.", "jobs wait for you.");
+  const leave = said(going, "mail leaves soon.", "mails leave soon.") || (mails.length ? "No mail leaves now." : "");
+  return [wait, leave].filter(Boolean).join(" ") || "All is quiet.";
+}
+
+// What stays in its place.
+
+/**
+ * What the person sees of `now`. The list does not move under the hand: a row keeps its place and changes only its words.
+ * A row that is gone stays too, and says so. `cut` says that a thing can be missing in `now` because a list is long: such a row
+ * stays as it was. `news` says how many new things wait for a press.
+ */
+export function hold(shown: Group[], now: Group[], cut: (id: string) => boolean = () => false): { groups: Group[]; news: number } {
+  const next = new Map(now.flatMap((g) => g.things.map((t) => [t.id, t] as const)));
+  const known = new Set(shown.flatMap((g) => g.things.map((t) => t.id)));
+  const gone = (t: Thing): Thing => (cut(t.id) ? t : { ...t, sub: "It does not wait any more", said: false, chip: undefined, calm: true });
+  const groups = shown.map((g) => ({ ...g, things: g.things.map((t) => next.get(t.id) ?? gone(t)) }));
+  return { groups, news: [...next.keys()].filter((id) => !known.has(id)).length };
+}

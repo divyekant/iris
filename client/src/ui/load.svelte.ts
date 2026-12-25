@@ -13,6 +13,8 @@ export class Live<T> {
   status = $state(0);
   /** False until a read ended, in success or not. */
   ready = $state(false);
+  /** How many reads ended, in success or not. A list knows from it that it shows an answer of now. */
+  reads = $state(0);
   /** The count of the components that show it now. */
   users = 0;
 
@@ -48,6 +50,7 @@ export class Live<T> {
         this.error = own(e);
       }
       this.ready = true;
+      this.reads++;
     });
   }
 

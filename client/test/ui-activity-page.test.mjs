@@ -1,0 +1,206 @@
+// The lists of Activity in headless Chromium (card R6-39), with a fixed clock on the fixtures dev server.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { DESKTOP, misfits, PHONE, serve } from "./ui-page.mjs";
+
+const { browser, base } = await serve("ui-activity-page");
+const NOW = new Date("2026-11-17T10:00:00Z");
+const send = (n, more = {}) => ({ draft: `d-${n}`, state: "held", approved: NOW.toISOString(), leaves: "2026-11-17T10:00:42Z", flags: [], readable: true, to: ["sam@ortiz.example"], cc: [], subject: `Mail ${n}`, ...more });
+const box = (...sends) => ({ sending: { on: true, since: null }, count: sends.length, sends, next: null });
+const step = (n, more = {}) => ({
+  id: `l-${n}`, verb: "archive", args: {}, state: "applied", at: "2026-11-17T09:00:00Z", error: null, messages: 1, changed: 1, items: 0, title: null, changeset: "cs-1",
+  author: { kind: "person", name: null, job: null, goal: null }, decided_by: "person", rule: null, policy: null, reason: null, why: null, can_undo: true, undo_open: false, undone_by: null, undo_of: null, skipped: 0, tried: 0, retry: false, ...more,
+});
+
+/** Open `hash`. `answers` is what the engine says for a path, and a test can change it. A function gets the address. */
+async function start(options, hash, answers = {}) {
+  const page = await browser.newPage(options);
+  page.setDefaultTimeout(5000);
+  page.errors = [];
+  page.asked = [];
+  page.on("pageerror", (e) => page.errors.push(String(e)));
+  await page.clock.install({ time: NOW });
+  answers.outbox ??= box(send(14), send(15, { leaves: "2026-11-17T10:00:55Z" }));
+  await page.route("**/api/**", (route) => {
+    const url = new URL(route.request().url());
+    const path = url.pathname.replace("/api/", "");
+    page.asked.push(path + url.search);
+    const answer = answers[path];
+    const body = typeof answer === "function" ? answer(url.searchParams) : answer;
+    if (body === undefined) return route.continue();
+    return body.error ? route.fulfill({ status: 500, json: body }) : route.fulfill({ json: body });
+  });
+  await page.goto(`${base}?look=new${hash}`);
+  await page.locator(".list h1").waitFor();
+  return page;
+}
+const title = (page, name) => page.getByRole("heading", { level: 1, name, exact: true }).waitFor();
+const button = (page, name) => page.getByRole("button", { name, exact: true });
+const rows = (page) => page.locator(".list .slide").evaluateAll((all) => all.map((r) => r.dataset.k.slice(2)));
+const row = (page, id) => page.locator(`.list [data-k="r:${id}"] .row`);
+const groups = (page) => page.locator(".list h2").allInnerTexts();
+/** The lists read the engine by the clock. */
+const later = (page, ms) => page.clock.runFor(ms);
+
+test("Activity shows what waits, what leaves, the jobs and what happened, and each row opens its page", async () => {
+  for (const options of [DESKTOP, PHONE]) {
+    const page = await start(options, "#/activity");
+    await title(page, "Four jobs wait for you. Two mails leave soon.");
+    assert.deepEqual(await groups(page), ["Waits for you", "Outbox", "Jobs", "What happened", "Yesterday", "Sun, Nov 15", "Sat, Nov 14"]);
+    assert.deepEqual((await rows(page)).slice(0, 9), ["j-16", "j-14", "cs-77", "cs-79", "d-14", "d-15", "j-15", "j-12", "l-31"]);
+    assert.match(await row(page, "d-14").innerText(), /0:42/);
+    await later(page, 10_000);
+    assert.match(await row(page, "d-14").innerText(), /0:32/);
+    assert.deepEqual(await misfits(page), []);
+    await row(page, "l-31").click();
+    await page.waitForFunction(() => location.hash === "#/activity/l-31");
+    if (options === PHONE) await page.goBack();
+    await button(page, "New job").click();
+    await page.waitForFunction(() => location.hash === "#/activity/job/new");
+    assert.deepEqual(page.errors, []);
+    await page.close();
+  }
+});
+
+test("the title of a group opens its full list, and the way back leads to Activity", async () => {
+  const page = await start(DESKTOP, "#/activity");
+  for (const [name, hash, has] of [["Outbox", "outbox", ["d-14", "d-15"]], ["Jobs", "jobs", ["j-16", "j-14", "cs-77", "cs-79", "j-15", "j-12", "j-9"]], ["What happened", "history", ["l-31", "l-30"]]]) {
+    await button(page.locator(".list"), name).click();
+    await title(page, name);
+    assert.equal(await page.evaluate(() => location.hash), `#/activity/${hash}`);
+    await row(page, has[0]).waitFor();
+    assert.deepEqual((await rows(page)).slice(0, has.length), has);
+    assert.deepEqual(await misfits(page), []);
+    await button(page.locator(".list"), "Activity").click();
+    await title(page, /wait for you/);
+  }
+  await page.close();
+});
+
+test("a new thing waits for a press, and a row that is gone keeps its place", async () => {
+  const answers = { ledger: { entries: [step(1)], next: null } };
+  const page = await start(PHONE, "#/activity", answers);
+  await row(page, "l-1").waitFor();
+  const before = await rows(page);
+  answers.ledger = { entries: [step(3), step(2), step(1, { state: "undone", can_undo: false })], next: null };
+  answers.outbox = box(send(15));
+  await later(page, 11_000);
+  await button(page, "2 new things came in. Show them").waitFor();
+  assert.deepEqual(await rows(page), before);
+  // The words of a row change in its place.
+  assert.match(await row(page, "l-1").innerText(), /Undone/);
+  assert.match(await row(page, "d-14").innerText(), /It does not wait any more/);
+  await title(page, "Four jobs wait for you. One mail leaves soon.");
+  await button(page, "2 new things came in. Show them").click();
+  await row(page, "l-3").waitFor();
+  assert.deepEqual((await rows(page)).filter((id) => /^[dl]-/.test(id)), ["d-15", "l-3", "l-2", "l-1"]);
+  assert.equal(await page.getByText("came in").count(), 0);
+  await page.close();
+});
+
+test("the history comes in parts, only after a press, and new steps leave the older ones in place", async () => {
+  let newest = 120;
+  const at = (n) => new Date(NOW.getTime() - (121 - n) * 3_600_000).toISOString();
+  const answers = {
+    "brief/hidden": { count: 0, items: [], next: null },
+    ledger: (q) => {
+      const from = Math.min(newest, Number(q.get("after") ?? 1000) - 1);
+      const entries = Array.from({ length: Math.min(Number(q.get("limit")), from) }, (_, i) => step(from - i, { at: at(from - i) }));
+      const last = from - entries.length + 1;
+      return { entries, next: last > 1 ? String(last) : null };
+    },
+  };
+  const page = await start(DESKTOP, "#/activity/history", answers);
+  await row(page, "l-120").waitFor();
+  assert.equal((await rows(page)).length, 50);
+  await later(page, 11_000);
+  assert.equal((await rows(page)).length, 50);
+  await button(page, "Show older").click();
+  await row(page, "l-21").waitFor();
+  assert.equal((await rows(page)).length, 100);
+  newest = 122;
+  await later(page, 11_000);
+  await button(page, "2 new things came in. Show them").waitFor();
+  assert.equal((await rows(page)).at(-1), "l-21");
+  assert.doesNotMatch(await row(page, "l-21").innerText(), /any more/);
+  await button(page, "Show older").click();
+  await row(page, "l-1").waitFor();
+  assert.equal(await button(page, "Show older").count(), 0);
+  // One name for each day.
+  const names = await groups(page);
+  assert.deepEqual(names.slice(0, 3), ["Today", "Yesterday", "Sun, Nov 15"]);
+  assert.equal(new Set(names).size, names.length);
+  await page.close();
+});
+
+test("Activity shows 12 steps and 12 rows of a group, and a button to the rest", async () => {
+  const jobs = Array.from({ length: 14 }, (_, n) => ({ id: `j-${n + 1}`, goal: `Goal ${n}`, created: "2026-11-16T09:00:00Z", updated: "2026-11-16T09:00:00Z", state: "needs_you", question: "Go on?" }));
+  const page = await start(DESKTOP, "#/activity", {
+    changesets: { changesets: [] },
+    jobs: (q) => ({ jobs: q.get("state") === "needs_you" ? jobs : [], next: null }),
+    ledger: { entries: Array.from({ length: 20 }, (_, n) => step(20 - n)), next: null },
+  });
+  await title(page, "Fourteen jobs wait for you. Two mails leave soon.");
+  await row(page, "l-20").waitFor();
+  const got = await rows(page);
+  assert.deepEqual([got.filter((id) => /^j-/.test(id)).length, got.filter((id) => /^l-/.test(id)).length], [12, 12]);
+  await page.getByText("No job runs now.").waitFor();
+  await button(page, "Show all in Jobs").click();
+  await title(page, "Jobs");
+  await row(page, "j-14").waitFor();
+  await page.close();
+});
+
+test("a part that Iris cannot read says so, the others stay, and Try again reads it", async () => {
+  const answers = { jobs: { error: "The store is locked." } };
+  const page = await start(PHONE, "#/activity", answers);
+  await page.getByRole("alert").filter({ hasText: "Iris could not read your jobs. The store is locked." }).waitFor();
+  await row(page, "d-14").waitFor();
+  await title(page, "Activity");
+  delete answers.jobs;
+  await button(page, "Try again").click();
+  await page.getByRole("alert").waitFor({ state: "detached" });
+  await button(page, "4 new things came in. Show them").click();
+  await row(page, "j-14").waitFor();
+  await title(page, "Four jobs wait for you. Two mails leave soon.");
+  await page.close();
+});
+
+test("with nothing to show, Activity says what stands here", async () => {
+  const none = { jobs: { jobs: [], next: null }, ledger: { entries: [], next: null }, changesets: { changesets: [] }, outbox: box(), "brief/hidden": { count: 0, items: [], next: null } };
+  const page = await start(PHONE, "#/activity", none);
+  await title(page, "Nothing runs now.");
+  assert.deepEqual(await groups(page), []);
+  await button(page, "New job").click();
+  await page.waitForFunction(() => location.hash === "#/activity/job/new");
+  await page.goto(`${base}?look=new#/activity/history`);
+  await page.getByText("Iris did not change anything yet.").waitFor();
+  await page.goto(`${base}?look=new#/activity/outbox`);
+  await page.getByText("No mail waits to leave.").waitFor();
+  await page.close();
+});
+
+test("with sending off, the Outbox gives the command, and no mail counts down", async () => {
+  const page = await start(PHONE, "#/activity/outbox", { outbox: { ...box(send(14)), sending: { on: false, since: null } } });
+  await page.getByText("iris sending on").waitFor();
+  assert.deepEqual(await groups(page), ["Waits, because sending is off"]);
+  assert.doesNotMatch(await row(page, "d-14").innerText(), /\d:\d\d/);
+  await page.close();
+});
+
+test("long words and a small phone: nothing is cut or too wide", async () => {
+  const long = "Donaudampfschifffahrtsgesellschaftskapitän".repeat(4);
+  const small = { ...PHONE, viewport: { width: 320, height: 568 } };
+  const answers = {
+    outbox: { ...box(send(14, { subject: long, to: [`${long}@example.com`] })), sending: { on: false, since: null } },
+    ledger: { entries: [step(2, { verb: "label", args: { label: long } }), step(1, { decided_by: "rule", rule: 1, reason: `Rule 1 (${long}) allows archive.`, state: "failed", error: long, unknown: 1 })], next: null },
+    jobs: { jobs: [{ id: "j-1", goal: long, question: long, due: "2026-11-01T09:00:00Z", created: "2026-11-01T09:00:00Z", updated: "2026-11-01T09:00:00Z", state: "needs_you" }], next: null },
+  };
+  for (const hash of ["", "/jobs", "/outbox", "/history"]) {
+    const page = await start(small, `#/activity${hash}`, answers);
+    await page.locator(".list .slide").first().waitFor();
+    assert.deepEqual(await misfits(page), [], hash);
+    assert.deepEqual(page.errors, []);
+    await page.close();
+  }
+});

@@ -1,0 +1,39 @@
+<!-- Each mail that you approved waits here for one minute before it leaves. -->
+<script lang="ts">
+  import { outbox } from "../activity";
+  import { box, clock, Steady } from "../activity.svelte.ts";
+  import Command from "../parts/Command.svelte";
+  import Group from "../parts/Group.svelte";
+  import { walks } from "../walk.svelte.ts";
+  import ActivityRows from "./ActivityRows.svelte";
+  import ActivityTop from "./ActivityTop.svelte";
+
+  const sends = box();
+  const time = clock(() => (sends.data?.sends.length ? 1000 : 30_000));
+  const board = new Steady([sends], () => (sends.data ? outbox(sends.data, time.now) : []));
+  walks(() => board.lane());
+</script>
+
+<ActivityTop title="Outbox" {board} reads={[["the Outbox", sends]]}>
+  {#if sends.data}{board.groups.length ? "" : "No mail waits to leave. "}Each mail that you approve waits here for one minute, so you can still stop it.{/if}
+</ActivityTop>
+{#if sends.data && !sends.data.sending.on}
+  <div class="off">
+    <p>Sending is off, so no mail leaves. To turn it on, use this command on the machine that runs Iris.</p>
+    <Command text="iris sending on" />
+  </div>
+{/if}
+{#each board.groups as { name, things } (name)}
+  <Group title={name}><ActivityRows rows={things} /></Group>
+{/each}
+
+<style>
+  .off {
+    padding: 8px 16px 0 24px;
+  }
+  @media (max-width: 880px) {
+    .off {
+      padding-left: 20px;
+    }
+  }
+</style>
