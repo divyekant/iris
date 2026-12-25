@@ -101,7 +101,7 @@ export function outbox(box: Outbox, now = new Date()): Group[] {
 }
 /** The same mails in one list. Each row that waits says why. */
 export const leaving = (box: Outbox, now = new Date()): Thing[] =>
-  outbox(box, now).flatMap((g) => g.things.map((t) => (g.name === SOON ? t : { ...t, sub: g.name })));
+  outbox(box, now).flatMap((g) => g.things.map((t) => (g.name === SOON ? t : { ...t, sub: `${t.sub}. ${g.name}` })));
 
 // What happened.
 

@@ -79,7 +79,8 @@ test("a mail that leaves counts down, and a mail that waits says why", () => {
   ]);
   // With the switch off, no mail leaves, whatever its time says.
   assert.deepEqual(outbox(box(sends, false), NOW).map((g) => [g.name, g.things.length, g.things.some((t) => t.chip)]), [["Waits, because sending is off", 4, false]]);
-  assert.equal(text(leaving(box(sends), NOW)[3]), "Mail 2 | Waits, because Iris must test Bcc with Gmail");
+  assert.equal(text(leaving(box(sends), NOW)[3]), "Mail 2 | To sam@ortiz.example and 1 more. Waits, because Iris must test Bcc with Gmail");
+  assert.equal(leaving(box([mail(5, { flags: ["money"] })], false), NOW)[0].sub, "To sam@ortiz.example. Names an amount of money. Waits, because sending is off");
   assert.deepEqual(outbox(box([]), NOW), []);
 });
 
