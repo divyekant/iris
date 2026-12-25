@@ -9,6 +9,8 @@ const MOVES = { reducedMotion: "no-preference" };
 const start = async (options, hash) => {
   const page = await open({ ...options, ...MOVES }, hash, "dev/parts.html");
   await page.locator("main article, .list h1").first().waitFor();
+  // A title can need one line more until its font is there.
+  await page.evaluate(() => document.fonts.ready.then(() => {}));
   // The motion of a change stands still at its first frame until `end` lets it run.
   await page.evaluate(() => {
     const animate = Element.prototype.animate;
