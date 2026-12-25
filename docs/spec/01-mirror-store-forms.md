@@ -2,7 +2,7 @@
 
 - Status: draft, for the approval of the maintainer
 - Applies to: release 1 ("See")
-- Open model version: 1.4
+- Open model version: 1.5
 - Related: [Specification 2](02-changeset-policy-ledger.md), the
   [schemas](schema/), the manifesto and the experience document "Iris: the
   ideal experience"
@@ -617,7 +617,7 @@ Each item of each form has these fields:
 
 | Field | Type | Required | Meaning |
 |---|---|---|---|
-| `model` | string, `"iris/1.4"` (`"iris/1.0"`, `"iris/1.1"`, `"iris/1.2"` or `"iris/1.3"` in older documents) | yes | The version of the open model: `iris/<major>.<minor>` ([specification 4](04-open-model-versions.md)). |
+| `model` | string, `"iris/1.5"` (`"iris/1.0"` to `"iris/1.4"` in older documents) | yes | The version of the open model: `iris/<major>.<minor>` ([specification 4](04-open-model-versions.md)). |
 | `id` | string, for example `"c-311"` | yes | The ID of the item (section 5.7). |
 | `form` | `commitment`, `conversation`, `record`, `feed` or `signal` | yes | The form. |
 | `status` | string, values for each form | yes | The state of the item. |
@@ -1350,7 +1350,10 @@ can have changed some messages. An action in `in_review` waits for the person,
 so the review lists it. An approved action that expires or whose changeset the
 author withdraws gets a new decision (`expiry` or `author`) and changed
 nothing, so it leaves the count and the list. One step shows the list of each, with the reason of each item and
-action.
+action. A second count, `today`, has only the mails that these actions changed
+in a change that started on the day of the person: the same changes as the
+group of today in the list of all changes. Each mail counts one time, and only
+while no undo brought it back. The brief of the new look shows this count.
 
 The triage proposal of release 1 (crate `iris-observe`) has these rules:
 

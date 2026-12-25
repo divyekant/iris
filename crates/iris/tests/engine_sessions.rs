@@ -1355,6 +1355,13 @@ fn an_answer_starts_a_session_with_the_answer() {
         serde_json::json!({ "question": "x".repeat(2001) }),
         // Over the limit before any trim (the review of PR #575).
         serde_json::json!({ "question": format!(" {} ", "x".repeat(1999)) }),
+        // The options of card R6-27: the session stays open, so the agent asks again.
+        serde_json::json!({ "question": "Which?", "options": "Pay" }),
+        serde_json::json!({ "question": "Which?", "options": null }),
+        serde_json::json!({ "question": "Which?", "options": [] }),
+        serde_json::json!({ "question": "Which?", "options": [7] }),
+        serde_json::json!({ "question": "Which?", "options": ["Pay", "Ask", "Wait"] }),
+        serde_json::json!({ "question": "Which?", "options": ["Pay", " "] }),
     ] {
         let v = ask(&f, "ask", bad).unwrap();
         assert_eq!(v["code"], 2, "{v}");
@@ -1362,13 +1369,15 @@ fn an_answer_starts_a_session_with_the_answer() {
     let v = ask(
         &f,
         "ask",
-        serde_json::json!({ "question": "  Which card do I use?" }),
+        serde_json::json!({ "question": "  Which card do I use?", "options": ["The blue one"] }),
     )
     .unwrap();
     assert_eq!(v["ok"], true, "{v}");
     assert_eq!(v["result"]["state"], "needs_you", "{v}");
     let row = until(&s, &f, first, |r| r.reaped_ms.is_some());
     assert_eq!(row.end, Some(EndReason::JobState));
+    let event = iris_job::events(&f.store, f.job).unwrap().pop().unwrap();
+    assert_eq!(event.options, ["The blue one"]);
     // No session starts before the answer.
     s.wake(now());
     assert_eq!(last_session(&f.store, f.job).unwrap().unwrap().id, first);

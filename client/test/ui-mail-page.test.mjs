@@ -300,3 +300,153 @@ for (const [name, viewport] of [["a small phone", { width: 320, height: 300 }], 
     }
     await page.close();
   });
+
+/** The list of the files of a mail, as the engine gives it. */
+const files = (names, more) => ({ version: "a".repeat(64), files: names.map((name, index) => ({ index, name, type: "application/pdf", size: 2048 })), cut: false, blocked: null, ...more });
+
+test("the files of a mail download with one press, and a changed mail gives its new list", async () => {
+  const long = `${"a very long name of a file ".repeat(6)}.pdf`;
+  let now = files(["Plan.pdf", long]);
+  const asked = [];
+  let answer = { status: 200, contentType: "application/octet-stream", body: "PLAN" };
+  for (const options of [DESKTOP, { ...PHONE, viewport: { width: 320, height: 568 } }]) {
+    now = files(["Plan.pdf", long]);
+    const page = await start(options, "m-9107", async (p) => {
+      await p.route("**/api/messages/m-9107/files", (r) => r.fulfill(json(now)));
+      await p.route("**/api/messages/m-9107/files/*", (r) => (asked.push(new URL(r.request().url())), r.fulfill(answer)));
+    });
+    const plan = button(page, "Download Plan.pdf, 2 KB");
+    await plan.waitFor();
+    assert.deepEqual(await misfits(page), []);
+    const [file] = await Promise.all([page.waitForEvent("download"), plan.click()]);
+    assert.equal(file.suggestedFilename(), "Plan.pdf");
+    assert.deepEqual([asked.at(-1).pathname, asked.at(-1).searchParams.get("version")], ["/api/messages/m-9107/files/0", now.version]);
+    // The mail has other files now: no file comes, the reason shows, and the list is new.
+    now = files(["Plan 2.pdf"], { version: "b".repeat(64), cut: true });
+    answer = json({ error: "This mail changed. Read the list of its files again." }, 409);
+    await plan.click();
+    await page.locator(".notice", { hasText: "This mail changed." }).waitFor();
+    await button(page, "Download Plan 2.pdf, 2 KB").waitFor();
+    assert.equal(await plan.count(), 0);
+    await page.getByText("This mail can have more files.").waitFor();
+    answer = { status: 200, contentType: "application/octet-stream", body: "PLAN" };
+    await page.close();
+  }
+});
+
+test("a mail that Iris keeps out gives no file and no file name, until the person lets it in", async () => {
+  let out = true;
+  const page = await start(DESKTOP, "m-9101", (p) => p.route("**/api/messages/m-9101/files", (r) => r.fulfill(json(files(["Unlock your account.html"], { blocked: out ? "This mail can be hostile, so Iris does not give its files." : null })))));
+  const note = page.locator("[data-k=files]");
+  await page.getByText("This mail has 1 file. This mail can be hostile, so Iris does not give its files.").waitFor();
+  assert.ok(!/Unlock your account/.test(await main(page).innerText()));
+  assert.equal(await note.getByRole("button").count(), 0);
+  out = false;
+  await button(page, "Let it in").click();
+  await button(page, "Download Unlock your account.html, 2 KB").waitFor();
+  out = true;
+  await button(page, "Undo").click();
+  await page.getByText("This mail has 1 file.").waitFor();
+  assert.equal(await note.getByRole("button").count(), 0);
+  assert.deepEqual(page.errors, []);
+  await page.close();
+});
+
+test("a file that Iris keeps out after the list came shows no name, and a mail with no source shows no old list", async () => {
+  let now = files(["Prize.html"]);
+  const page = await start(DESKTOP, "m-9107", async (p) => {
+    await p.route("**/api/messages/m-9107/files", (r) => r.fulfill(now ? json(now) : json({ error: "Iris does not have the source of this mail, so it cannot read its files." }, 409)));
+    await p.route("**/api/messages/m-9107/files/*", (r) => r.fulfill(json({ error: now?.blocked ?? "Iris does not have the source of this mail, so it cannot read its files." }, 409)));
+  });
+  const prize = button(page, "Download Prize.html, 2 KB");
+  await prize.waitFor();
+  now = undefined;
+  await prize.click();
+  const part = page.locator("[data-k=files]");
+  await part.getByText("Iris does not have the source of this mail").waitFor();
+  assert.equal(await prize.count(), 0);
+  now = files(["Prize.html"]);
+  await part.getByRole("button", { name: "Try again" }).click();
+  await prize.waitFor();
+  // The mail changed, and its new list does not come. The old one does not come back, also after another page.
+  let ill = 0;
+  await page.route("**/api/messages/m-9107/files", (r) => (ill ? r.fulfill(json({ error: "The disk is full." }, ill)) : r.fallback()));
+  ill = 500;
+  await prize.click();
+  await part.getByText("Iris cannot show if this mail has files. The disk is full.").waitFor();
+  await page.evaluate(() => (location.hash = "#/find/m-9105"));
+  await page.getByRole("heading", { name: "Re: Contract draft v3" }).waitFor();
+  await page.evaluate(() => (location.hash = "#/find/m-9107"));
+  await part.getByText("The disk is full.").waitFor();
+  assert.equal(await prize.count(), 0);
+  ill = 0;
+  await part.getByRole("button", { name: "Try again" }).click();
+  await prize.waitFor();
+  now = files(["Prize.html"], { cut: true, blocked: "This mail can be hostile, so Iris does not give its files." });
+  await prize.click();
+  await page.locator(".notice", { hasText: "This mail can be hostile" }).waitFor();
+  await part.getByText("This mail has 1 file or more.").waitFor();
+  assert.ok(!/Prize/.test(await page.locator("body").innerText()));
+  await page.close();
+});
+
+test("an old list of files shows no name when Iris keeps the mail out, and says when it can be old", async () => {
+  let give = (r) => r.fulfill(json(files(["Unlock.html"], { blocked: "This mail can be hostile, so Iris does not give its files." })));
+  const page = await start(DESKTOP, "m-9101", (p) => p.route("**/api/messages/m-9101/files", (r) => give(r)));
+  const name = button(page, "Download Unlock.html, 2 KB");
+  await page.getByText("This mail has 1 file.").waitFor();
+  // The person lets it in, and the new list does not come: the reason of the old one is over, so the page says what is wrong.
+  give = (r) => r.fulfill(json({ error: "The disk is full." }, 500));
+  await button(page, "Let it in").click();
+  const part = page.locator("[data-k=files]");
+  await part.getByText("Iris cannot show if this mail has files. The disk is full.").waitFor();
+  assert.deepEqual([await part.count(), await name.count()], [1, 0]);
+  give = (r) => r.fulfill(json(files(["Unlock.html"])));
+  await part.getByRole("button", { name: "Try again" }).click();
+  await name.waitFor();
+  // The list after Undo does not come yet, and then it fails.
+  let answer;
+  give = (r) => (answer = r);
+  await button(page, "Undo").click();
+  await page.getByText("Do not trust this mail").waitFor();
+  const why = page.getByText("This mail has 1 file. This mail can be hostile, so Iris does not give its files.");
+  await why.waitFor();
+  while (!answer) await page.evaluate(() => 0);
+  assert.equal(await name.count(), 0);
+  await Promise.all([page.waitForResponse("**/api/messages/m-9101/files"), answer.fulfill(json({ error: "The disk is full." }, 500))]);
+  await why.waitFor();
+  assert.equal(await name.count(), 0);
+  // For a mail that is not held, the old list stays with the reason.
+  give = (r) => r.fulfill(json({ error: "The disk is slow." }, 500));
+  await look(page);
+  await button(page, "Let it in").click();
+  await page.locator("[data-k=files]").getByText("Iris could not read the files of this mail again, so this can be old. The disk is slow.").waitFor();
+  await name.waitFor();
+  assert.deepEqual(page.errors, []);
+  await page.close();
+});
+
+test("a list of files that does not come says so, and a mail with no file says nothing", async () => {
+  let code = 500;
+  const page = await start(DESKTOP, "m-9107", (p) => p.route("**/api/messages/m-9107/files", (r) => (code ? r.fulfill(json({ error: "The disk is full." }, code)) : r.fulfill(json(files([]))))));
+  const part = page.locator("[data-k=files]");
+  await part.getByText("Iris cannot show if this mail has files. The disk is full.").waitFor();
+  code = 0;
+  await part.getByRole("button", { name: "Try again" }).click();
+  await part.waitFor({ state: "detached" });
+  await page.close();
+  // Iris does not have this mail yet, and the page says so one time.
+  const none = await start(DESKTOP, "m-9108", (p) => p.route("**/api/messages/m-9108/files", (r) => r.fulfill(json({ error: "Iris does not have the source of this mail, so it cannot read its files." }, 409))));
+  await none.getByText("Iris did not read this mail yet.").waitFor();
+  assert.equal(await none.locator("[data-k=files]").count(), 0);
+  await none.close();
+  // Iris keeps this mail out, and it has no file: there is nothing to say about files.
+  const held = await start(DESKTOP, "m-9101", async (p) => {
+    await p.route("**/api/messages/m-9101", async (r) => r.fulfill(json({ ...(await (await r.fetch()).json()), hostile: ["dmarc"], holds: ["dmarc"] })));
+    await p.route("**/api/messages/m-9101/files", (r) => r.fulfill(json(files([], { blocked: "This mail can be hostile, so Iris does not give its files." }))));
+  });
+  await held.getByText("Do not trust this mail").waitFor();
+  await held.waitForLoadState("networkidle");
+  assert.equal(await held.locator("[data-k=files]").count(), 0);
+  await held.close();
+});

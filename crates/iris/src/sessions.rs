@@ -384,7 +384,7 @@ impl Sessions {
     /// launch thread. Gives the session ID after the register.
     pub fn run(self: &Arc<Self>, job: i64, agent: &str) -> Result<i64, String> {
         if agent == iris_agent::AGENT {
-            return self.run_api(job);
+            return self.run_api(job, None);
         }
         let isolation = self.isolation.clone()?;
         self.claim(job)?;

@@ -221,7 +221,7 @@ test("a part that is not built yet leads to the address of the old look that ope
   const door = page.locator("main").getByRole("link", { name: "Open it in the old look" });
   const sections = ["you_owe", "owed_to_you", "conversations", "signals", "feed", "declined"].map((s) => `#/brief/${s}`);
   // By a link in an open tab, and after a page load.
-  for (const hash of [...sections, "#/records/receipt", "#/item/r-3", "#/jobs/j-1"]) {
+  for (const hash of [...sections, "#/item/c-3", "#/jobs/j-1"]) {
     await page.evaluate((hash) => (location.hash = hash), hash);
     await page.waitForFunction((hash) => document.querySelector("main a")?.getAttribute("href") === `?look=old${hash}`, hash);
   }
@@ -295,5 +295,47 @@ test("another page of Iris does not stop the hold of a final step, and a reload 
   await page.reload();
   await page.waitForTimeout(600);
   assert.deepEqual(sent, ["/api/one"]);
+  await page.close();
+});
+
+test("with no open page, the iris stands in the middle, above its words", async () => {
+  for (const width of [900, 1280, 1920]) {
+    const page = await browser.newPage({ viewport: { width, height: 800 }, reducedMotion: "reduce" });
+    await page.goto(`${base}?look=new#/activity/jobs`);
+    await page.getByRole("heading", { level: 1, name: "Pick one on the left." }).waitFor();
+    const [room, eye, words] = await page.locator(".rest").evaluate((rest) => [rest, rest.querySelector(".eye"), rest.querySelector("h1")].map((e) => {
+      const at = e.getBoundingClientRect();
+      return Math.round(at.left + at.width / 2);
+    }));
+    assert.ok(Math.abs(room - eye) <= 1 && Math.abs(room - words) <= 1, `${width}: ${room} ${eye} ${words}`);
+    await page.close();
+  }
+});
+
+test("a title of a row and of the empty page does not end with one lone word", async () => {
+  const page = await browser.newPage({ viewport: { width: 900, height: 800 }, reducedMotion: "reduce" });
+  await page.goto(`${base}?look=new#/activity/jobs`);
+  const words = page.getByRole("heading", { level: 1, name: "Pick one on the left." });
+  await words.waitFor();
+  /** The lines of this text, as the browser draws them. */
+  const lines = (at) => at.evaluate((e) => {
+    const text = e.firstChild, line = document.createRange(), all = [];
+    let top = NaN;
+    for (const { 0: word, index } of text.data.matchAll(/\S+/g)) {
+      line.setStart(text, index);
+      line.setEnd(text, index + word.length);
+      const next = Math.round(line.getBoundingClientRect().top);
+      if (next === top) all.push(`${all.pop()} ${word}`);
+      else all.push(word);
+      top = next;
+    }
+    return all;
+  });
+  assert.deepEqual(await lines(words), ["Pick one", "on the left."]);
+  const title = page.locator(".list .row strong").first();
+  await title.waitFor();
+  // The room of the title when the chip says "Tomorrow".
+  await title.evaluate((e) => ((e.textContent = "Review contract section 4"), (e.style.width = "188px")));
+  assert.deepEqual(await lines(title), ["Review contract", "section 4"]);
   await page.close();
 });

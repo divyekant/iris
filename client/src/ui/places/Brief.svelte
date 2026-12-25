@@ -51,15 +51,15 @@
     return { open: now, act: () => ((turned[g.name] = !now), now || list.accept("quiet")) };
   };
 
-  // Iris decides alone only by a rule of the person, so a mail that it hid counts too.
-  const handled = $derived(brief?.handled?.count ?? brief?.hidden ?? 0);
+  // Only the mails that a rule changed today. The other counts also have the changes that wait or that did not happen.
+  const handled = $derived(brief?.handled?.today ?? 0);
   // Say it only when the engine says it now. An old status can be wrong.
   const sure = $derived(list.status.error ? undefined : status);
   const quiet = $derived(!!sure && silent(sure));
   const looks = $derived(!!brief && sure?.mode === "observe" && !Object.keys(brief?.handled?.verbs ?? {}).length);
 </script>
 
-{#snippet did()}<Way label={handled ? `Iris handled ${n(handled)} ${handled === 1 ? "mail" : "mails"} for you` : "See what Iris did"} act={() => open("handled")} />{/snippet}
+{#snippet did()}<Way label={handled ? `Iris handled ${n(handled)} ${handled === 1 ? "mail" : "mails"} today` : "See what Iris did"} act={() => open("handled")} />{/snippet}
 
 {#if !brief}
   {#if list.brief.error}

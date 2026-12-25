@@ -161,6 +161,8 @@ test("trouble is first, and says what stops", () => {
   assert.deepEqual(rows({ policy: file("missing") }), ["Iris needs you: rules: The file with your rules is missing | Iris uses the old rules"]);
   assert.deepEqual(rows({ policy: { ...file("missing"), version: null } }), []);
   assert.deepEqual(rows({ brief: { ...empty, unconfirmed: { messages: 1, waiting: 1, entries: [] } } }), ["Iris needs you: check: Check 2 mails in your mailbox | Iris could not confirm a change"]);
+  // The brief names 200 changes at most. The mails of the older ones count too.
+  assert.deepEqual(rows({ brief: { ...empty, unconfirmed: { messages: 200, waiting: 1, entries: [], more: 2, older: 11 } } }), ["Iris needs you: check: Check 212 mails in your mailbox | Iris could not confirm a change"]);
 });
 
 test("no source hides a thing: the count has the others too, and a line says where they are", () => {

@@ -168,8 +168,8 @@ fn io(e: std::io::Error) -> Error {
 ///
 /// - `job`: the job document (`docs/spec/schema/job.schema.json`).
 /// - `changesets`: each submitted changeset of the job (`author_job`), the
-///   first submit first: `{"id", "at", "state", "why", "actions"}`. `at`
-///   is the first submit, and `actions` counts the actions of the newest
+///   first submit first: `{"id", "at", "agent", "state", "why", "actions"}`.
+///   `at` is the first submit, and `actions` counts the actions of the newest
 ///   revision in each state.
 /// - `threads`: for each thread of a wait of the job, the summary of its
 ///   newest message that is not gone, or `{"id", "gone": true}`.
@@ -197,7 +197,8 @@ fn write_job_in(c: &Connection, row: i64, out: &mut impl Write) -> Result<()> {
              (SELECT coalesce(a.state, 'draft') AS state, count(*) AS n
               FROM changeset_action a
               WHERE a.changeset_id = c.id AND a.revision = c.revision
-              GROUP BY 1))
+              GROUP BY 1)),
+           CASE c.author_kind WHEN 'agent' THEN c.author_name END
          FROM changeset c
          JOIN (SELECT changeset_id, min(submitted_at) AS first
                FROM changeset_revision GROUP BY changeset_id) r ON r.changeset_id = c.id
@@ -224,6 +225,9 @@ fn write_job_in(c: &Connection, row: i64, out: &mut impl Write) -> Result<()> {
     out.write_all(b",\"session\":").map_err(io)?;
     let session = newest_session(c, row)?;
     serde_json::to_writer(&mut *out, &session).map_err(|e| io(std::io::Error::other(e)))?;
+    out.write_all(b",\"agents\":").map_err(io)?;
+    let agents = agents(c, row).map_err(sql)?;
+    serde_json::to_writer(&mut *out, &agents).map_err(|e| io(std::io::Error::other(e)))?;
     out.write_all(b",\"cost\":").map_err(io)?;
     let cost = cost(c, row).map_err(job_error)?;
     serde_json::to_writer(&mut *out, &cost).map_err(|e| io(std::io::Error::other(e)))?;
@@ -280,11 +284,34 @@ fn newest_session(c: &Connection, job: i64) -> Result<Value> {
     }))
 }
 
+/// Which agent took each step of `job` that an agent took:
+/// `[{"at", "agent"}]`, the oldest first. `at` is the time of the step in
+/// `job.events`. A step of an agent ends its session (`job_session_job_state`
+/// of migration 21) at the time of the step, and no two moves that end a
+/// session have one time (`add_event` of iris-job). So the session names the
+/// agent, and no clock decides it. Before migration 79, two moves could have
+/// one time. If two agents have a session with that time, the store does not
+/// say who took the step, and the list has no entry for it.
+fn agents(c: &Connection, job: i64) -> rusqlite::Result<Value> {
+    let mut q = c.prepare_cached(
+        "SELECT s.ended_at, min(s.agent) FROM job_session s
+         WHERE s.job_id = ?1 AND s.end_reason = 'job_state'
+           AND EXISTS (SELECT 1 FROM job_event e
+                       WHERE e.job_id = s.job_id AND e.by = 'agent' AND e.at = s.ended_at)
+         GROUP BY s.ended_at HAVING min(s.agent) = max(s.agent)
+         ORDER BY min(s.id)",
+    )?;
+    let rows = q.query_map([job], |r| {
+        Ok(json!({ "at": iris_job::rfc3339(r.get(0)?), "agent": r.get::<_, String>(1)? }))
+    })?;
+    rows.collect()
+}
+
 fn sql(e: rusqlite::Error) -> Error {
     Error::Store(e.into())
 }
 
-/// One changeset of a job: `{"id", "at", "state", "why", "actions"}`.
+/// One changeset of a job: `{"id", "at", "agent", "state", "why", "actions"}`.
 fn summary(r: &rusqlite::Row) -> rusqlite::Result<Value> {
     let actions: Option<String> = r.get(4)?;
     let actions: Value = actions
@@ -292,7 +319,8 @@ fn summary(r: &rusqlite::Row) -> rusqlite::Result<Value> {
         .unwrap_or_else(|| json!({}));
     Ok(json!({
         "id": iris_changeset::format_changeset_id(r.get(0)?),
-        "at": rfc3339(r.get(1)?),
+        "at": iris_job::rfc3339(r.get(1)?),
+        "agent": r.get::<_, Option<String>>(5)?,
         "state": r.get::<_, String>(2)?,
         "why": r.get::<_, Option<String>>(3)?,
         "actions": actions,
@@ -828,7 +856,10 @@ fn scope_list(c: &Connection, job: i64) -> rusqlite::Result<Value> {
               WHERE m.thread_id = s.thread_id
               ORDER BY coalesce(h.date, m.internal_date, 0), m.id LIMIT 1)
            ELSE json_extract(i.doc, '$.title') END,
-           (SELECT count(*) FROM job_scope_message sm WHERE sm.scope_id = s.id)
+           (SELECT count(*) FROM job_scope_message sm WHERE sm.scope_id = s.id),
+           (SELECT m.id FROM job_scope_message sm JOIN message m ON m.id = sm.message_id
+            WHERE sm.scope_id = s.id AND m.gone_at IS NULL
+            ORDER BY m.internal_date DESC, m.id DESC LIMIT 1)
          FROM job_scope s LEFT JOIN item i ON i.id = s.item_id
            LEFT JOIN job_scope_form sf ON sf.scope_id = s.id
          WHERE s.job_id = ?1 AND s.revoked_at IS NULL ORDER BY s.id",
@@ -851,6 +882,7 @@ fn scope_list(c: &Connection, job: i64) -> rusqlite::Result<Value> {
             "kind": if thread.is_some() { "thread" } else { "item" },
             "label": r.get::<_, Option<String>>(3)?,
             "messages": r.get::<_, i64>(4)?,
+            "newest": r.get::<_, Option<i64>>(5)?.map(|m| format_id(Kind::Message, m)),
         }))
     })?;
     Ok(Value::Array(rows.collect::<rusqlite::Result<_>>()?))

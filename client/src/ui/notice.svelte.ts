@@ -31,11 +31,19 @@ function wait(): void {
   if (now && !now.bad && !held.size) timer = setTimeout(hush, now.undo || now.step ? 7000 : 4000);
 }
 
-/** Say it. The same trouble again takes the place of the old one. */
-export function tell(next: Notice): void {
+/**
+ * Say it. The same trouble again takes the place of the old one.
+ * It gives a function that closes this notice, for a step that Undo cannot take back from now on.
+ */
+export function tell(next: Notice): () => void {
   const same = (n: Notice) => n.text === next.text && n.about === next.about;
   change(() => (all = [...all.filter((n) => (n.bad ? !(next.bad && same(n)) : n.undo)), next]));
   wait();
+  return () => {
+    if (!all.includes(next)) return;
+    change(() => (all = all.filter((n) => n !== next)));
+    wait();
+  };
 }
 
 /** Close the notice that the person sees. Those with an Undo behind it are older, so their time is over too. Trouble stays. */

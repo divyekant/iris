@@ -738,7 +738,7 @@ test("routes in the hash give the view", async () => {
 });
 
 test("the fixture API answers the endpoints of the local API", () => {
-  assert.equal(fx.answer("items?form=record&type=receipt").items.length, 1);
+  assert.ok(fx.answer("items?form=record&type=receipt").items.every((i) => i.type === "receipt"));
   assert.equal(fx.answer("items/c-311").id, "c-311");
   assert.equal(fx.answer("messages/m-55210").items[0], "c-311");
   assert.equal(fx.answer("brief/you_owe?limit=50").items.length, 2);

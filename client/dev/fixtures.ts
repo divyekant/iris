@@ -4,6 +4,7 @@ import type { DraftContent, Outbox, Action, AskAnswer, DraftView, Brief, GateAns
 import { laterOf, type Seen } from "./later.ts";
 import type { MailFiles } from "../src/api";
 import type { Measures } from "../src/measures";
+import { counts, kept, records } from "./records.ts";
 import { held, SPECIAL, trust } from "./mails.ts";
 import youOwe from "../../docs/spec/schema/examples/commitment-you-owe.json" with { type: "json" };
 import owedToYou from "../../docs/spec/schema/examples/commitment-owed-to-you.json" with { type: "json" };
@@ -108,7 +109,7 @@ export const brief: Brief = {
   bundles: [{ rule: 3, name: "Bundle the feed", ...of(byForm("feed")) }],
   hidden: 4,
   // Observe mode: no rule approves an action, so only the hidden items count.
-  handled: { count: 4, verbs: {} },
+  handled: { count: 4, verbs: {}, today: 0 },
   review: { changesets: 2, actions: 4 },
 };
 
@@ -285,23 +286,38 @@ export function raw(id: string): string | undefined {
   ].join("\r\n");
 }
 
-/** The files of m-55210 (card R6-42). Each other fixture mail has none. */
+/** The files of two mails (card R6-42). Each other fixture mail has none. */
 const FILES: Record<string, { name: string; type: string; text: string }[]> = {
   "m-55210": [
     { name: "Q4 numbers.csv", type: "text/csv", text: "Team,Q4\nNorth,120\nSouth,98\n" },
     { name: "Notes for the board.txt", type: "text/plain", text: "Add the Q3 numbers.\n" },
   ],
+  "m-9101": [{ name: "Unlock your account.html", type: "text/html", text: "<p>Unlock</p>" }],
 };
 
 /** GET /api/messages/{id}/files. */
 export function files(id: string): MailFiles | undefined {
-  if (!message(id)) return undefined;
+  const mail = message(id);
+  if (!mail) return undefined;
   const list = (FILES[id] ?? []).map((f, index) => ({ index, name: f.name, type: f.type, size: f.text.length }));
-  return { version: "f".repeat(64), files: list, cut: false, blocked: null };
+  return { version: "f".repeat(64), files: list, cut: false, blocked: mail.holds.length ? "This mail can be hostile, so Iris does not give its files." : null };
 }
 
-/** GET /api/messages/{id}/files/{index}: the name and the text of one file. */
-export const file = (id: string, index: number): { name: string; text: string } | undefined => FILES[id]?.[index];
+type Given = { status: 200; name: string; text: string } | { status: 400 | 404 | 409; error: string };
+/** GET /api/messages/{id}/files/{index}?version=…: one file, or why the engine refuses it. Undefined: the address is not one of a file. */
+export function file(url: string): Given | undefined {
+  const [path, query] = url.split(/\?(.*)/s);
+  const [, id, index] = path.match(/^\/messages\/([^/]+)\/files\/([^/]+)$/) ?? [];
+  if (!id) return undefined;
+  const version = new URLSearchParams(query).get("version") ?? "";
+  if (!/^\d{1,9}$/.test(index) || !/^[0-9a-f]{64}$/.test(version)) return { status: 400, error: "The number or the version of the file is not valid." };
+  // An ID of the engine has only letters, digits, "-" and "_", so it needs no decoding.
+  const list = Object.hasOwn(FILES, id) ? files(id) : undefined;
+  if (list?.blocked) return { status: 409, error: list.blocked };
+  if (list && list.version !== version) return { status: 409, error: "This mail changed after the list of its files. Read the list again." };
+  const found = list && FILES[id][Number(index)];
+  return found ? { status: 200, name: found.name, text: found.text } : { status: 404, error: "Iris does not have this file." };
+}
 
 const rule = (r: Partial<Rule> & Pick<Rule, "id" | "name" | "effect" | "when">): Rule => ({ verbs: [], by: "person", added: "2026-11-10", job: null, line: 0, ...r });
 
@@ -779,7 +795,7 @@ export function answer(path: string): unknown {
     const bundle = brief.bundles?.find((b) => `bundle-${b.rule}` === id);
     return bundle ? { count: bundle.count, items: bundle.items, next: null } : undefined;
   }
-  if (name === "records") return { receipt: 1, booking: 1 };
+  if (name === "records") return counts(items.filter((i) => i.form === "record"));
   if (name === "brief" && id === "hidden") return { count: hidden.length, items: hidden, next: null };
   if (name === "handled") return handled;
   if (name === "held") return held(q);
@@ -796,11 +812,13 @@ export function answer(path: string): unknown {
   if (name === "items" && id && url.pathname.endsWith("/job")) return startPreview(id);
   if (name === "items" && id && url.pathname.endsWith("/summary")) return summaries[id];
   if (name === "items" && id && url.pathname.endsWith("/joinable")) {
-    const item = items.find((i) => i.id === id);
-    return { joinable: !!item && !item.matter && ["commitment", "conversation", "record", "signal"].includes(item.form) };
+    const item = [...items, ...kept, lease].find((i) => i.id === id);
+    const free = ![...matters.proposed, ...matters.confirmed].some((m) => m.items.includes(id));
+    return { joinable: !!item && free && ["commitment", "conversation", "record", "signal"].includes(item.form) };
   }
-  if (name === "items" && id) return [...everyItem(), ...hidden].find((i) => i.id === id);
+  if (name === "items" && id) return [...everyItem(), ...kept, ...hidden].find((i) => i.id === id);
   if (name === "items" && q.get("status") === "deferred") return { items: everyItem().filter((i) => i.status === "deferred"), next: null };
+  if (name === "items" && q.get("form") === "record" && q.get("type")) return records(q, items.filter((i) => i.form === "record"));
   if (name === "items") {
     return { items: items.filter((i) => (!q.get("form") || i.form === q.get("form")) && (!q.get("type") || i.type === q.get("type"))), next: null };
   }

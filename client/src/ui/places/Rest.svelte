@@ -30,11 +30,14 @@
     container-type: size;
   }
   .rest :global(.eye) {
+    display: block;
     width: min(400px, 64cqw, 48cqh);
+    margin: 0 auto;
   }
   h1 {
     margin: 16px 0 8px;
     font-size: var(--font-size-6);
     line-height: 3.5rem;
+    text-wrap: balance;
   }
 </style>
