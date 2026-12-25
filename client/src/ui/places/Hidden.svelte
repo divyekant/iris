@@ -23,6 +23,7 @@
   const rules = $derived(new Map(all.filter((t) => !t.calm).map(({ item }) => [item!.attention?.rule, hides(item!)])));
   // With one rule for all of them, the rule stands beside the page, and else in each row.
   const one = $derived(rules.size === 1 && !list.data?.next ? [...rules][0] : undefined);
+  const headline = $derived(one ? "What it hides" : "What they hide");
 </script>
 
 {#snippet aside()}
@@ -33,7 +34,7 @@
     {#if board.changed}<Hint icon="down" fresh k="news" act={board.show}>The list changed. Show the new one</Hint>{/if}
     {#if all.length}
       <Result title={one ? "Your rule hides these" : "Your rules hide these"} text="The mails stay in your mailbox." />
-      <h2 class="voice">{one ? "What it hides" : "What they hide"}</h2>
+      <h2 class="voice">{headline}</h2>
       <Mails rows={(long ? all : all.slice(0, ROWS)).flatMap(({ id, item, calm }) => (calm ? [oldRow(id)] : [hiddenRow(item!, !one), ...twinRows(item!, list.data?.duplicates?.[item!.id])]))} act={(id) => open(id)} />
       {#if all.length > ROWS && !long}<p class="more"><Btn label="Show more" tiny act={() => (long = true)} /></p>
       {:else if list.data.next}<p class="more"><Btn label="Show more" tiny act={() => void board.more(list)} /></p>{/if}

@@ -28,19 +28,20 @@
   });
   const none = $derived(board.empty && !board.changed);
   const problem = $derived(list.error || kept.error);
+  const headline = KEPT;
 </script>
 
 <!-- A rule can decide an action that waits or that the person refused later, so the title does not say that each one is done. -->
 <Page title={none ? "Iris did nothing without you yet." : "What your rules decided"} voice line={none ? "Your rules say what it can do." : "Iris did not ask you about these."}>
   {#if board.changed}<Hint icon="down" fresh k="news" act={board.show}>The list changed. Show the new one</Hint>{/if}
-  {#each shown as { name, rows } (name)}
-    <h2 class="voice">{name}</h2>
+  {#each shown as { name: title, rows } (title)}
+    <h2 class="voice">{title}</h2>
     <Mails {rows} act={(id) => open(id)} />
   {/each}
   {#if all > ROWS && !long}<p class="more"><Btn label="Show more" tiny act={() => (long = true)} /></p>
   {:else if all && list.data?.next}<p class="more"><Btn label="Show more" tiny act={() => void board.more(list)} /></p>{/if}
   {#each board.of(KEPT) as row (row.id)}
-    <h2 class="voice">{KEPT}</h2>
+    <h2 class="voice">{headline}</h2>
     <p class="fine muted">Iris did not change these mails. You find them in Find.</p>
     <Mails rows={[{ id: row.id, name: row.title, sub: row.sub, face: row.face }]} act={(id) => open(id)} />
   {/each}
