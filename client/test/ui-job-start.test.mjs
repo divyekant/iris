@@ -337,6 +337,23 @@ test("another page changes the words of the job after a lost answer: the same fo
   await end(page);
 });
 
+test("another tab starts the same job, and Iris is done before the start of this tab: nobody starts a second time", async () => {
+  const { session } = await import("./ui-job-engine.mjs");
+  const { page, at } = await start(DESKTOP, {
+    fail: ({ path, body, at }) => {
+      if (path.endsWith("/run")) at.doc = { ...at.doc, session: session({ id: "se-1", agent: "iris", end: "exit" }), cost: { ...at.doc.cost, limit_usd: body.limit_usd } };
+      return 0;
+    },
+  });
+  await goal(page).fill("Book a dentist.");
+  await button(page, "Start the job").click();
+  await works(page, "Book a dentist.");
+  assert.equal(at.calls.filter(([path, body]) => path.endsWith("run") && body.unstarted).length, 1);
+  assert.equal(at.doc.session.id, "se-1");
+  assert.equal(await page.getByText("it did not start").count(), 0);
+  await end(page);
+});
+
 test("Iris asks or ends before the answer of the start comes: the start worked", async () => {
   const { session } = await import("./ui-job-engine.mjs");
   for (const [event, end_, title] of [

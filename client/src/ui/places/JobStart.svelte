@@ -174,12 +174,12 @@
       // An answer can be lost, or come with no words. Then the job itself says what the engine did.
       const sent = async (work: Promise<JobDetail | null>) => (await work.catch((e) => ((fault ??= e), null))) ?? (await get<JobDetail>(`jobs/${job}`).catch(() => null));
       const priced = (d: JobDetail | null) => !!d && Number(d.cost?.limit_usd) === Number(most);
-      // `unstarted`: the engine refuses it if an agent got the job since the last read.
+      // `unstarted`: the engine refuses it if an agent got the job since the last read, also if that agent is done already.
       const put = () => sent(post<JobDetail>(`jobs/${job}/limit`, { limit_usd: most, unstarted: true }));
       // Another tab or the Terminal can stop or resume Iris since the last read.
       await refresh();
       const halted = stopState.stopped;
-      const d = await (halted ? put() : sent(startIris(job, most)));
+      const d = await (halted ? put() : sent(startIris(job, most, true)));
       const live = !!d?.session && !d.session.end;
       const over = !!d && d.job.state !== "working";
       // The job had no session before. A fast one can ask or finish before the answer comes, so its end does not say that it did not start.

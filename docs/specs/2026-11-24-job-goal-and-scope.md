@@ -130,7 +130,7 @@ a second job on purpose is a second form.
   command. The start for Iris is `run` with the limit of the form. While
   Iris is stopped, the client sends only the limit.
 
-  `edit` and `limit` of this start have `"unstarted": true`: the engine
+  `edit`, `run` and `limit` of this start have `"unstarted": true`: the engine
   refuses them with a 409 if the job is not `working` or had a session, in
   the transaction of the write. So the form changes nothing for an agent
   that another client started since the read.
@@ -138,7 +138,7 @@ a second job on purpose is a second form.
   | Call | Success | A definite no (4xx) | No sure answer | Retry |
   |---|---|---|---|---|
   | `edit` | The start | The form stays and says the reason. Nobody starts | As a no | The client reads the job again, and sends `edit` only for a difference |
-  | `run` | The job opens | The client uses the answer as below | It reads the job one time. A session of Iris with this limit says that the start worked, also when the session ended already. A session that could not launch does not | The engine has one live session for each job, so a second `run` starts no second one |
+  | `run` | The job opens | The client uses the answer as below | It reads the job one time. A session of Iris with this limit says that the start worked, also when the session ended already. A session that could not launch does not | The engine refuses a job that had a session, also when that session ended already. So a second `run` starts no second one |
   | `limit`, after a `run` that made no session | The job opens and says that it did not start | The form stays and says so | The client reads the job one time | It writes the same limit |
 - `edit`: the same checks of the goal and the due date as the start. A job
   in `done` is a 409.

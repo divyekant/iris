@@ -80,15 +80,21 @@ impl Drop for Loop<'_> {
 
 impl Sessions {
     /// `job.run` with the agent `iris`: the register, then the other steps
-    /// and the loop on a thread of the session.
-    pub fn run_api(self: &Arc<Self>, job: i64, limit: Option<i64>) -> Result<i64, String> {
+    /// and the loop on a thread of the session. `unstarted`: only if no agent
+    /// had the job yet.
+    pub fn run_api(
+        self: &Arc<Self>,
+        job: i64,
+        limit: Option<i64>,
+        unstarted: bool,
+    ) -> Result<i64, String> {
         let provider = provider(&self.store)?;
         let file = read_agents(self.data_dir()).map_err(|e| e.to_string())?;
         let limit_ms = i64::from(file.max_minutes) * 60_000;
         self.claim(job)?;
         let begun = self
             .api_launcher(&self.after_step(job))
-            .begin(job, AGENT, limit)
+            .begin(job, AGENT, limit, unstarted)
             .inspect_err(|_| {
                 self.launch_over(job);
                 // As for a process: no reap builds a job that is done.

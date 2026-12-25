@@ -147,8 +147,10 @@ pub fn router_with_model(store: Arc<Store>, auth: Arc<Auth>, connect: Connect) -
 
 /// Starts a session of the agent `iris` on a job, and gives the session. The
 /// second value is the new limit of the job in millionths of a USD, if there is
-/// one. A start that fails does not change the limit.
-pub type RunJob = Arc<dyn Fn(i64, Option<i64>) -> std::result::Result<i64, String> + Send + Sync>;
+/// one. A start that fails does not change the limit. The third value is true
+/// if the start must fail for a job that an agent had already.
+pub type RunJob =
+    Arc<dyn Fn(i64, Option<i64>, bool) -> std::result::Result<i64, String> + Send + Sync>;
 
 /// [`router_with_model`] of the engine: `run` starts the sessions of
 /// `POST /api/jobs/{id}/run`. With the other routers, it answers 503.
@@ -1483,6 +1485,9 @@ struct JobWakeBody {
 struct RunBody {
     agent: String,
     limit_usd: Option<String>,
+    /// Refuse a job that is not `working` or had a session.
+    #[serde(default)]
+    unstarted: bool,
 }
 
 /// Start a session of the agent `iris` on a job, with the key and the limit of
@@ -1504,7 +1509,7 @@ async fn post_job_run(
         return Ok(not_found());
     };
     let run = run.ok_or_else(|| Error::Unavailable("The engine starts no session here.".into()))?;
-    run(row, limit).map_err(Error::Conflict)?;
+    run(row, limit, b.unstarted).map_err(Error::Conflict)?;
     get_job(State(s), Path(id)).await
 }
 
