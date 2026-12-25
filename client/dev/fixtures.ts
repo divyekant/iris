@@ -1,6 +1,6 @@
 // Answers of the local API, made from the examples of docs/spec/schema/examples.
 // The dev server (`pnpm dev --mode fixtures`) and the tests use them. They are not in the build.
-import type { Outbox, Action, AskAnswer, DraftView, Brief, GateAnswer, GatePage, Changeset, HandledPage, Item, ItemSummary, LedgerEntry, LedgerMessage, LedgerPage, Job, JobDetail, Matter, MatterList, MatterView, Message, Policy, ReplyStart, Rule, Status, Summary, Target } from "../src/api";
+import type { Outbox, Action, AskAnswer, DraftView, Brief, GateAnswer, GatePage, Changeset, HandledPage, Item, ItemSummary, LedgerEntry, LedgerMessage, LedgerPage, Job, JobDetail, Matter, MatterList, MatterView, Message, Policy, ReplyStart, Rule, Status, Summary, Target, WriteState } from "../src/api";
 import type { Measures } from "../src/measures";
 import youOwe from "../../docs/spec/schema/examples/commitment-you-owe.json" with { type: "json" };
 import owedToYou from "../../docs/spec/schema/examples/commitment-owed-to-you.json" with { type: "json" };
@@ -719,6 +719,7 @@ export function answer(path: string): unknown {
   if (name === "measures") return measures;
   if (name === "threads" && id === "t-8841" && url.pathname.endsWith("/reply")) return replyStart;
   if (name === "threads" && id === "t-8700" && url.pathname.endsWith("/reply")) return lateStart;
+  if (name === "write" && id) return writeState(id);
   if (name === "threads" && id === "t-8700" && url.pathname.endsWith("/draft")) return nudgeDraft;
   return undefined;
 }
@@ -898,6 +899,40 @@ export function outboxPost(path: string): [number, unknown] | undefined {
   if (!outbox().sends.some((x) => x.draft === draft)) return [404, { error: "Not found." }];
   outboxCancelled.add(draft);
   return [200, { cancelled: draft }];
+}
+
+/** The mails that the write view sent (POST /api/write). Each one is saved after 1 second and leaves after 60. */
+const writes: { at: number; stopped: boolean }[] = [];
+const FIRST_WRITE = 90;
+
+/** GET /api/write/{cs-N}: the way of a mail after Send. */
+function writeState(id: string): WriteState | undefined {
+  const n = Number(id.replace("cs-", "")) - FIRST_WRITE;
+  const write = writes[n];
+  if (!write) return undefined;
+  const [draft, past] = [`d-${FIRST_WRITE + n}`, Date.now() - write.at];
+  if (write.stopped) return { state: "stopped", reason: "Cancelled in the outbox.", draft, change: "update" };
+  if (past < 1000) return { state: "saving" };
+  return past < 61_000 ? { state: "waiting", draft, sending: true, leaves_at: new Date(write.at + 61_000).toISOString() } : { state: "sent", draft };
+}
+
+/** POST /api/write. An address that no fixture names gives a warning first. */
+export function writePost(body: { to?: string[]; cc?: string[]; bcc?: string[]; flags?: string[] }): [number, unknown] {
+  const all = [...(body.to ?? []), ...(body.cc ?? []), ...(body.bcc ?? [])];
+  const flags = all.some((a) => !a.endsWith("@northwind.example") && a !== "alex@example.com") ? ["new_recipient"] : [];
+  if (flags.length && !body.flags?.length) return [409, { error: "Look at the warnings, then send again.", flags }];
+  writes.push({ at: Date.now(), stopped: false });
+  return [201, { write: `cs-${FIRST_WRITE + writes.length - 1}` }];
+}
+
+/** The two ways to stop a mail of `writePost`. */
+export function writeStop(path: string): [number, unknown] | undefined {
+  const [, n] = path.match(/^\/(?:outbox\/d-(\d+)\/cancel|changesets\/cs-(\d+)\/withdraw)$/)?.filter((x) => x !== undefined) ?? [];
+  const write = writes[Number(n) - FIRST_WRITE];
+  if (!write) return undefined;
+  if (Date.now() - write.at > 61_000) return [409, { error: "The send started. It cannot be cancelled." }];
+  write.stopped = true;
+  return [200, {}];
 }
 
 /** GET /api/measures in the fixture state: two weeks of use, with two days off. */

@@ -8,6 +8,8 @@ const button = (page, name) => page.getByRole("button", { name, exact: true });
 const focus = (page) => page.evaluate(() => document.activeElement?.getAttribute("name") || document.activeElement?.textContent?.trim() || document.activeElement?.tagName);
 async function start(options, hash = "#/brief/c-841") {
   const page = await open(options, hash, "dev/parts.html");
+  page.mails = [];
+  page.on("request", (r) => r.url().endsWith("/api/write") && page.mails.push(r.postDataJSON()));
   await page.getByText("so the board sees the trend").last().waitFor();
   return page;
 }
@@ -17,7 +19,7 @@ const SMALL = { ...PHONE, viewport: { width: 320, height: 480 } };
 
 for (const [name, options] of [["desktop", DESKTOP], ["phone", PHONE], ["small phone", SMALL]]) {
   const small = options !== DESKTOP;
-  test(`${name}: the words and the people`, async () => {
+  test(`${name}: people, a warning, Send, and Stop it`, async () => {
     const page = await start(options);
     await field(page, small);
     await page.keyboard.type("Hi Priya, yes.");
@@ -30,31 +32,64 @@ for (const [name, options] of [["desktop", DESKTOP], ["phone", PHONE], ["small p
     await button(page, "Send").click({ force: true });
     await page.getByRole("alert").filter({ hasText: "“dana@” is not a complete address." }).waitFor();
     await page.waitForFunction(() => document.activeElement?.name === "cc");
+    assert.equal(page.mails.length, 0);
     await button(page, "Remove dana@").click();
-    assert.notEqual(await focus(page), "BODY");
     await button(page, "Write it for me").click();
     await page.getByText("Iris wrote this for you").waitFor();
     assert.deepEqual(await misfits(page), []);
     await button(page, "Undo").click();
     assert.equal(await page.getByRole("textbox", { name: "Reply to Priya Raman" }).inputValue(), "Hi Priya, yes.");
     assert.notEqual(await focus(page), "BODY");
+    await button(page, "Send").click();
+    // On the phone, the press closed the field. It is open again, with the reason.
+    await page.locator(".say").getByText("You never wrote to one of these addresses. If this is right, press Send again.").waitFor();
     assert.deepEqual(await misfits(page), []);
+    await button(page, "Send").click();
+    await page.getByText(/^Leaves in 0:\d\d$/).waitFor();
+    const stop = button(page, "Stop it");
+    const { y, height } = await stop.boundingBox();
+    const bar = await page.locator(small ? ".dock" : ".answers").boundingBox();
+    assert.ok(y > 0 && y + height <= bar.y, "Stop it is in view after Send.");
+    assert.notEqual(await focus(page), "BODY");
+    assert.deepEqual(await misfits(page), []);
+    await stop.click();
+    await page.getByText("Stopped. It does not leave.").waitFor();
+    assert.notEqual(await focus(page), "BODY");
+    assert.deepEqual(await misfits(page), []);
+    assert.equal(page.mails.length, 2);
+    assert.equal(page.mails[0].key, page.mails[1].key, "The same mail has the same key.");
     assert.deepEqual(page.errors, []);
     await page.close();
   });
 }
 
-test("a new load of the page keeps the words, the people and the files", async () => {
+test("a new load of the page keeps the words, the people, the files and the key of the mail", async () => {
   const page = await start(DESKTOP);
   await field(page, false);
   await page.keyboard.type("Hi Priya");
   await button(page, "Reply to all").click();
   await page.locator("input[type=file]").setInputFiles({ name: "q3.csv", mimeType: "text/csv", buffer: Buffer.from("1,2,3") });
   await page.getByText("q3.csv").waitFor();
+  await page.route("**/api/write", (route) => route.abort());
+  await button(page, "Send").click();
+  await page.getByText("Iris does not know if it took the mail.").waitFor();
   await page.reload();
   await page.getByText("q3.csv").waitFor();
   assert.equal(await page.getByRole("textbox", { name: "Reply to Priya Raman" }).inputValue(), "Hi Priya");
-  await page.getByText("sam@northwind.example").waitFor();
+  await page.unroute("**/api/write");
+  await button(page, "Send").click();
+  await page.getByText("you can stop it").waitFor();
+  const [first, second] = page.mails;
+  assert.deepEqual(second, first);
+  assert.deepEqual(first.cc, ["sam@northwind.example", "lena@northwind.example"]);
+  assert.deepEqual(first.attachments.map((f) => [f.name, f.type, f.size]), [["q3.csv", "text/csv", 5]]);
+  // The mail that waits shows again after a new load, and there is no second field.
+  await page.reload();
+  await button(page, "Stop it").waitFor();
+  assert.equal(await page.locator("textarea").count(), 0);
+  await button(page, "Stop it").click();
+  await page.getByText("Stopped. It does not leave.").waitFor();
+  assert.equal(await page.getByRole("textbox", { name: "Reply to Priya Raman" }).inputValue(), "Hi Priya");
   await button(page, "Remove q3.csv").click();
   assert.equal(await page.getByText("q3.csv").count(), 0);
   assert.deepEqual(page.errors, []);

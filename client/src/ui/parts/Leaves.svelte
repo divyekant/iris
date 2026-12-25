@@ -1,0 +1,91 @@
+<!--
+  The mail after Send: when it leaves, and "Stop it" for as long as the person can stop it. It stands
+  in the page after the mails. It shows nothing before Send, and after a stop the words are back in the field.
+-->
+<script lang="ts">
+  import { fileLine, PROVIDER } from "../../format";
+  import { go } from "../nav.svelte.ts";
+  import type { Reply } from "../reply.svelte.ts";
+  import { screen } from "../screen.svelte.ts";
+  import Command from "./Command.svelte";
+  import Mine from "./Mine.svelte";
+  import Track from "./Track.svelte";
+  import Way from "./Way.svelte";
+
+  let { reply }: { reply: Reply } = $props();
+  /** The hold of the Outbox. */
+  const HOLD = 60;
+  let now = $state(Date.now());
+  const { out, state: way } = $derived(reply);
+  const leaves = $derived(way.state === "waiting" && way.sending && !way.bcc_check ? way.leaves_at : null);
+  const left = $derived(leaves ? Math.max(0, Math.ceil((Date.parse(leaves) - now) / 1000)) : HOLD);
+  $effect(() => {
+    if (!leaves) return;
+    now = Date.now();
+    const clock = setInterval(() => (now = Date.now()), 1000);
+    return () => clearInterval(clock);
+  });
+  // After Send, the mail and its "Stop it" are in view. The page does not move for a mail that left it before.
+  let box = $state<HTMLElement>();
+  // svelte-ignore state_referenced_locally
+  let known = reply.out?.write;
+  $effect(() => {
+    if (!box || known === out?.write) return;
+    known = out?.write;
+    box.scrollIntoView({ block: box.offsetHeight > screen.high / 2 ? "start" : "nearest" });
+  });
+  const note = $derived.by(() => {
+    if (way.state === "sent") return "Sent";
+    if (way.state === "stopped") return `This mail did not leave. ${way.reason}`;
+    if (way.state === "review") return "Waits for your yes";
+    if (reply.gone) return "Leaves now";
+    if (way.state === "saving") return "Leaves in one minute";
+    if (!way.sending) return "Waits, because sending is off";
+    if (way.bcc_check) return `Waits, because Iris did not check yet that ${PROVIDER[way.bcc_check] ?? way.bcc_check} hides Bcc`;
+    return left ? `Leaves in ${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}` : "Leaves now";
+  });
+  const on = $derived(reply.going && way.state !== "stopped");
+  const stop = $derived(on && way.state !== "review" && !reply.gone ? { label: "Stop it", act: () => void reply.stop(), busy: reply.stopping ? "Stopping" : undefined } : undefined);
+</script>
+
+{#if out}
+  <div class="leaves" bind:this={box}>
+    <Mine title="Your {reply.remind ? 'reminder' : 'reply'} to {reply.names(out.to)}" {note} text={out.body} step={stop}>
+      {#if out.form?.cc.length}<small class="fine muted">Cc {out.form.cc.join(", ")}</small>{/if}
+      {#if out.form?.bcc?.length}<small class="fine muted">Bcc {out.form.bcc.join(", ")}</small>{/if}
+      {#if out.form?.files?.length}<small class="fine muted">{fileLine(out.form.files)}</small>{/if}
+      {#if leaves && !reply.gone}<Track part={1 - left / HOLD} label="The time until it leaves" />{/if}
+    </Mine>
+    {#if way.state === "waiting" && !way.sending}
+      <p class="note" role="status">Your mail waits in the Outbox. To turn sending on, run this on the machine that runs Iris:</p>
+      <Command text="iris sending on" />
+    {:else if way.state === "waiting" && way.bcc_check}
+      <p class="note" role="status">Your mail waits in the Outbox. To check it, run this on the machine that runs Iris:</p>
+      <Command text="iris sending bcc-test" />
+    {:else if way.state === "review"}
+      <p class="note" role="status">{way.reason ?? "Iris wants you to look at this mail before it leaves."}</p>
+      <Way label="Open your brief" act={() => go("brief")} />
+    {:else if on}
+      <!-- These words do not change with the clock, so a screen reader says them once. -->
+      <p class="note" role="status">{reply.gone ? "The mail leaves now. Nobody can stop it any more." : "Your mail leaves in one minute. Until then, you can stop it."}</p>
+    {/if}
+    {#if reply.stuck}<p class="note stuck" role="alert">Iris did not stop it. {reply.stuck}</p>{/if}
+  </div>
+{/if}
+
+<style>
+  /* Above it stands the strip of the phone, and below it the answers. */
+  .leaves {
+    scroll-margin: 72px 0 max(112px, var(--room));
+  }
+  small {
+    margin-top: 4px;
+    overflow-wrap: anywhere;
+  }
+  .note {
+    text-align: right;
+  }
+  .stuck {
+    color: var(--color-error);
+  }
+</style>

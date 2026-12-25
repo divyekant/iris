@@ -42,7 +42,7 @@
 
 {#snippet all()}<Btn label="Reply to all" tiny act={() => then(reply.toAll, "cc")} />{/snippet}
 
-<div class="people" bind:this={box}>
+<div class="people" bind:this={box} inert={!!reply.words?.send.busy}>
   {#if open}
     {#each lines as field (field)}
       {@const wrong = why(field)}
@@ -51,7 +51,7 @@
         <div class="who">
           {#each people[field].list as address (address)}
             {@const name = reply.name(address)}
-            <span class="chip" class:bad={!valid(address)} title={address}>
+            <span class="chip" class:bad={!valid(address)} class:look={reply.strange(address)} title={address}>
               {#if valid(address)}<b>{name}</b>{:else}<button type="button" class="fix" aria-label="Correct {address}" onclick={() => then(() => reply.take(field, address, true), field)}>{address}</button>{/if}
               <button type="button" class="x" aria-label="Remove {address}" onclick={() => then(() => reply.take(field, address), field)}><Icon name="close" size={12} line={2.4} /></button>
             </span>
@@ -169,6 +169,9 @@
     line-height: 2rem;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+  .look {
+    box-shadow: inset 0 0 0 1px var(--color-warning);
   }
   .bad {
     background: var(--tint-error);
