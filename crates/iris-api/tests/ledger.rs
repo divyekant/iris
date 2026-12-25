@@ -141,9 +141,9 @@ fn applied(
         )?;
         tx.execute(
             "INSERT INTO ledger(action_id, account_id, ops, state, undo, at)
-             VALUES (?1, 1, '{\"call\":\"batchModify\",\"add\":[],\"remove\":[\"INBOX\"],\"calls\":1}',
+             VALUES (?1, (SELECT account_id FROM message WHERE id = ?3), '{\"call\":\"batchModify\",\"add\":[],\"remove\":[\"INBOX\"],\"calls\":1}',
                      'writing', 'inverse', ?2)",
-            params![a, NOW],
+            params![a, NOW, messages[0]],
         )?;
         let l = tx.last_insert_rowid();
         for m in messages {
@@ -244,6 +244,27 @@ async fn lists_each_entry_newest_first() {
         let (code, _) = call(&s, false, &format!("/api/ledger?{bad}")).await;
         assert_eq!(code, StatusCode::BAD_REQUEST, "{bad}");
     }
+}
+
+/// An entry names the mailbox that it changed, so the page of the change can say
+/// it with two accounts (issue 1290).
+#[tokio::test]
+async fn an_entry_names_its_mailbox() {
+    let dir = temp("account");
+    let s = store(&dir);
+    let b = s.add_account("gmail", "work@example.com").unwrap();
+    s.write(|tx| {
+        tx.execute("UPDATE message SET account_id = ?1 WHERE id = 3", [b])?;
+        Ok(())
+    })
+    .unwrap();
+    let first = archived(&s, "person", &[1, 2], PERSON);
+    let second = archived(&s, "person", &[3], PERSON);
+    let (_, p) = call(&s, false, "/api/ledger").await;
+    assert_eq!(p["entries"][0]["id"], format!("l-{second}"));
+    assert_eq!(p["entries"][0]["account"], format!("a-{b}"));
+    assert_eq!(p["entries"][1]["id"], format!("l-{first}"));
+    assert_eq!(p["entries"][1]["account"], "a-1");
 }
 
 /// An undo starts one time: the entry shows the open undo, a second undo
@@ -583,6 +604,8 @@ async fn a_state_verb_names_its_item() {
     let (_, p) = call(&s, false, "/api/ledger").await;
     let e = &p["entries"][0];
     assert_eq!(e["verb"], "close");
+    // A state verb changes no mailbox.
+    assert_eq!(e["account"], Value::Null);
     assert_eq!(e["state"], "applied");
     assert_eq!(e["items"], 1);
     assert_eq!(e["title"], doc["title"]);

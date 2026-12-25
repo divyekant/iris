@@ -20,6 +20,9 @@ pub struct LedgerEntry {
     /// `writing`, `applied`, `failed` or `undone`.
     pub state: String,
     pub at: String,
+    /// The mailbox that the entry changed (`a-1`). One entry changes one
+    /// mailbox. `None` for a state verb, which changes no mailbox.
+    pub account: Option<String>,
     /// Why the entry failed, or why the engine could not confirm each message.
     pub error: Option<String>,
     /// The messages of the entry, and the messages that Gmail confirmed.
@@ -261,7 +264,8 @@ const ENTRY: &str = "SELECT l.id, a.verb, {args}, l.state, l.at, substr(l.error,
         CASE WHEN EXISTS (SELECT 1 FROM ledger_undo u WHERE u.ledger_id = l.id)
              THEN (SELECT count(*) FROM ledger_message_back lm
                    WHERE lm.ledger_id = l.id AND lm.done = 1 AND lm.back = 1)
-             ELSE 0 END
+             ELSE 0 END,
+        l.account_id
      FROM ledger l
      JOIN changeset_action a ON a.id = l.action_id
      JOIN changeset c ON c.id = a.changeset_id
@@ -285,6 +289,9 @@ fn entry(r: &rusqlite::Row) -> rusqlite::Result<LedgerEntry> {
         args: serde_json::from_str(&r.get::<_, String>(2)?).unwrap_or(Value::Null),
         state: r.get(3)?,
         at: crate::rfc3339(r.get(4)?),
+        account: r
+            .get::<_, Option<i64>>(31)?
+            .map(|a| iris_store::format_id(iris_store::Kind::Account, a)),
         error: r.get(5)?,
         messages: r.get(6)?,
         changed: r.get(7)?,
