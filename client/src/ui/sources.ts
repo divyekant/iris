@@ -14,6 +14,6 @@ const ALL = Object.keys(READ) as Source[];
 /** Read all of them again that a view showed before, for example after an answer of the person. */
 export const refresh = (): Promise<unknown> => again(...ALL);
 /** The end of `work`, or 5 seconds. So a source that never answers stops nothing. */
-export const patient = (work: Promise<unknown>): Promise<unknown> => Promise.race([work, new Promise((late) => setTimeout(late, 5000))]);
+export const patient = <T>(work: Promise<T>): Promise<T | undefined> => Promise.race([work, new Promise<undefined>((late) => setTimeout(late, 5000))]);
 /** The last answers. One that no view showed is not there. With `before`: only the answers from before this `moment`. */
 export const known = (before?: number): { [K in Source]?: Answer<K> } => Object.fromEntries(ALL.map((name) => [name, last(name, before)]));

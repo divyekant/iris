@@ -644,13 +644,13 @@ const setUndo = (item: Item, on: boolean) => {
 /** The state of an item after each verb. */
 const AFTER: Record<string, string> = { close: "done", decline: "declined", defer: "deferred", skip: "skipped", mute: "muted", dismiss: "dismissed" };
 /** A state verb of the person on the fixtures (spec 2 section 4), with its ledger entry. The engine takes each verb one time, and only a day again. */
-export function act(id: string, verb: string, body: { date?: string }): [code: number, out: unknown] {
+export function act(id: string, verb: string, body: { date?: string; seen?: string[] }): [code: number, out: unknown] {
   const item = everyItem().find((x) => x.id === id);
   if (!item) return [404, { error: "Not found." }];
   const before = { status: item.status, deferred_until: item.deferred_until };
   const status = AFTER[verb];
   const until = verb === "defer" ? body.date : undefined;
-  if (before.status === status && before.deferred_until === until) return verb === "defer" ? [200, item] : [409, { error: `${id} is ${status}, so ${verb} changes nothing.` }];
+  if (before.status === status && before.deferred_until === until) return verb === "defer" ? [200, { ...item, entry: newestVerb(item)?.entry.id, changed: false }] : [409, { error: `${id} is ${status}, so ${verb} changes nothing.` }];
   Object.assign(item, { status, deferred_until: until });
   setUndo(item, false);
   const made = entry(++lastEntry, new Date().toISOString(), { verb, args: until ? { date: until } : {}, items: 1, title: item.title ?? null, can_undo: true });
@@ -658,6 +658,12 @@ export function act(id: string, verb: string, body: { date?: string }): [code: n
   verbs.push({ item, entry: made, before });
   later.end(id);
   later.record(() => ({ kind: "item", decision: verb, id, title: item.title ?? null, count: 1, until: until ?? null, undone: made.state === "undone", undo: made.can_undo ? { path: `/api/ledger/${made.id}/undo`, body: null } : null }), made.at);
+  // The brief shows a commitment that you owe and the conversation of its mail as one row, so both end with the last one.
+  if (body.seen && item.form === "commitment" && item.direction === "you_owe") {
+    const waits = everyItem().filter((x) => x !== item && x.form === "commitment" && x.direction === "you_owe" && x.status === "open").flatMap((x) => x.sources.map((s) => s.thread));
+    const threads = item.sources.map((s) => s.thread).filter((t) => !waits.includes(t));
+    for (const v of everyItem()) if (v.form === "conversation" && threads.includes(v.thread ?? "")) later.restWith(v.id, body.seen, made.id);
+  }
   return [200, { ...item, entry: made.id, changed: true }];
 }
 
@@ -671,6 +677,7 @@ function undoVerb(id: string): LedgerEntry | undefined {
   undone.set(id, item.id);
   Object.assign(item, before);
   Object.assign(e, { state: "undone", can_undo: false });
+  later.undone(e.id);
   setUndo(item, true);
   return e;
 }
@@ -1128,6 +1135,7 @@ const later = laterOf(
       if (c) act(id, "defer", { date: until });
       return !!c;
     },
+    unanswer: (entry) => undoVerb(entry),
     undefer: (id) => {
       const c = commitment(id);
       if (!c) return false;

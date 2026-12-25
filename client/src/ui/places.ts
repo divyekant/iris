@@ -45,6 +45,7 @@ import Zone from "./places/settings/Zone.svelte";
 import Account from "./places/settings/Account.svelte";
 import Accounts from "./places/settings/Accounts.svelte";
 import AddAccount from "./places/settings/AddAccount.svelte";
+import Todo from "./places/Todo.svelte";
 
 /** The lists: "find" is the main list of Find, and "find/todo" is its list "To do". */
 export const LISTS: Record<string, Component | undefined> = {
@@ -90,6 +91,7 @@ export const PAGES: [RegExp, Component<{ id: string }> | Component][] = [
   [/^handled$/, Handled],
   [/^hidden$/, Hidden],
   [/^bundle\//, Bundle],
+  [/^[cv]-/, Todo],
   [/^f-/, Read],
   [/^n-/, NoticePage],
   [/^p-/, Person],

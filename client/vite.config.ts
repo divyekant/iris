@@ -2,6 +2,7 @@ import { defineConfig } from "vite";
 import { svelte } from "@sveltejs/vite-plugin-svelte";
 import { act, answer, answerJob, answerSender, jobPost, laterGet, laterPost, laterDone, askAnswer, replyDraft, decide, noticePost, undoPost, outboxPost, zonePost, policyPost, raw, startJob, stopPost, watchPost, withdraw, writePost, writeStop, file, undoDecision, modelPost } from "./dev/fixtures.ts";
 import { skipBundle, unskipBundle } from "./dev/fixtures.ts";
+import { areMails, bodyOf, isTakes } from "./dev/later.ts";
 import { releasePost } from "./dev/mails.ts";
 import { topicPost } from "./dev/topics.ts";
 import { engineProxy } from "./dev/proxy.ts";
@@ -146,27 +147,30 @@ export default defineConfig(({ mode }) => {
             });
             return;
           }
-          const back = url.match(/^\/items\/([^/?]+)\/undo$/);
-          if (back && req.method === "POST") {
+          // The body of these can be anything. Only a JSON object goes on, and nothing at all is an empty one.
+          const answerTo = (work: (body: Record<string, unknown>) => [code: number, out: unknown]) => {
             let text = "";
             req.on("data", (part: Buffer) => (text += part));
             req.on("end", () => {
-              const [code, out] = undoDecision(decodeURIComponent(back[1]), JSON.parse(text || "{}").entry);
+              const body = bodyOf(text || "{}");
+              const [code, out] = body ? work(body) : [400, { error: "The body is not a JSON object." }];
               res.statusCode = code;
               res.setHeader("content-type", "application/json");
               res.end(JSON.stringify(out));
             });
+          };
+          const missing: [number, unknown] = [404, { error: "Not found." }];
+          const back = url.match(/^\/items\/([^/?]+)\/undo$/);
+          if (back && req.method === "POST") {
+            answerTo(({ entry }) => undoDecision(decodeURIComponent(back[1]), entry));
             return;
           }
           const verb = url.match(/^\/items\/([^/?]+)\/(close|decline|defer|skip|mute|dismiss)$/);
           if (verb && req.method === "POST") {
-            let text = "";
-            req.on("data", (part: Buffer) => (text += part));
-            req.on("end", () => {
-              const [code, out] = act(decodeURIComponent(verb[1]), verb[2], JSON.parse(text || "{}"));
-              res.statusCode = code;
-              res.setHeader("content-type", "application/json");
-              res.end(JSON.stringify(out));
+            answerTo(({ seen, date }) => {
+              if (seen !== undefined && !areMails(seen)) return [400, { error: "seen must hold messages (m-103)" }];
+              if (date !== undefined && typeof date !== "string") return [400, { error: "date must be a text" }];
+              return act(decodeURIComponent(verb[1]), verb[2], { seen, date });
             });
             return;
           }
@@ -184,14 +188,10 @@ export default defineConfig(({ mode }) => {
           }
           const bundle = url.match(/^\/(brief\/bundle-(\d+)\/skip|changesets\/(cs-\d+)\/unskip)$/);
           if (bundle && req.method === "POST") {
-            let text = "";
-            req.on("data", (part: Buffer) => (text += part));
-            req.on("end", () => {
-              const body = JSON.parse(text || "{}");
-              const done = bundle[2] ? skipBundle(Number(bundle[2]), body) : unskipBundle(bundle[3]) ? {} : undefined;
-              res.statusCode = done ? 200 : 404;
-              res.setHeader("content-type", "application/json");
-              res.end(JSON.stringify(done ?? { error: "Not found." }));
+            answerTo(({ takes }) => {
+              if (bundle[2] && !isTakes(takes)) return [400, { error: "takes must be that of the bundle" }];
+              const done = isTakes(takes) && bundle[2] ? skipBundle(Number(bundle[2]), { takes }) : unskipBundle(bundle[3]) ? {} : undefined;
+              return done ? [200, done] : missing;
             });
             return;
           }

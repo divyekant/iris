@@ -95,6 +95,22 @@ export async function serve(name) {
   return { browser, base, start, at };
 }
 
+/** Give the page of a phone a finger: `page.push` and `page.lift`. */
+export async function finger(page) {
+  const wire = await page.context().newCDPSession(page);
+  const send = (type, ...points) => wire.send("Input.dispatchTouchEvent", { type, touchPoints: points.map(([x, y], id) => ({ x, y, id })) });
+  /** Put a finger on `at` (a locator or a point), and move it by `x`, `y` px. */
+  page.push = async (at, x, y, { hold = false, second = false } = {}) => {
+    const box = Array.isArray(at) ? null : await at.boundingBox();
+    const [left, top] = box ? [box.x + box.width / 2, box.y + Math.min(box.height / 2, 200)] : at;
+    await send("touchStart", [left, top]);
+    for (let i = 1; i <= 6; i++) await send("touchMove", [left + (x * i) / 6, top + (y * i) / 6]);
+    if (second) for (const type of ["touchStart", "touchMove"]) await send(type, [left + x, top + y], [left, top + 60]);
+    if (!hold) await send("touchEnd");
+  };
+  page.lift = () => send("touchEnd");
+}
+
 /** What does not fit on the page: a box that scrolls sideways, and a control that is cut or less than 44px. */
 export const misfits = (page) =>
   page.evaluate(() => {
