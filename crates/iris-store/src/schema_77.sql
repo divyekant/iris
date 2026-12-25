@@ -6,4 +6,5 @@
 ALTER TABLE job_event ADD COLUMN options TEXT CHECK (options IS NULL OR (
   question IS NOT NULL AND by = 'agent' AND typeof(options) = 'text'
   AND instr(options, char(0)) = 0 AND json_valid(options)
-  AND json_type(options) = 'array' AND json_array_length(options) BETWEEN 1 AND 2));
+  AND json_type(options) = 'array' AND json_array_length(options) BETWEEN 1 AND 2
+  AND json_type(options, '$[0]') = 'text' AND coalesce(json_type(options, '$[1]'), 'text') = 'text'));

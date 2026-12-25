@@ -501,7 +501,17 @@ fn a_question_keeps_its_short_answers() {
     };
     assert!(!add("working", "person", "answer='Yes'", "'[\"a\"]'"));
     assert!(add("working", "person", "answer='Yes'", "NULL"));
-    for bad in ["'[]'", "'[1,2,3]'", "'{}'", "'x'", "x'5b2261225d'", "7"] {
+    for bad in [
+        "'[]'",
+        "'[1,2,3]'",
+        "'{}'",
+        "'x'",
+        "x'5b2261225d'",
+        "7",
+        "'[1]'",
+        "'[null]'",
+        "'[\"a\",[]]'",
+    ] {
         assert!(!add("needs_you", "agent", "question='Q?'", bad), "{bad}");
     }
     assert!(!add("needs_you", "engine", "question='Q?'", "'[\"a\"]'"));
