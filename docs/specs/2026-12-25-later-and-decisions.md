@@ -76,6 +76,13 @@ no new event came. So a trigger of the store ends the row in the write of the de
 | `p-` | `kind` or `declined_at` of the sender changes (accept, decline, trust, reopen) |
 | `w-` | the person removes the watch |
 
+**A thing that came back stays back.** "Newest" can fall: Iris deletes a mail or its
+header, or a sync moves a mail to another thread. So the engine has one step, each minute,
+that ends each row whose "newest" is after the mark (`settle_later`, issue 1243). It reads
+the same "newest" as the lists, so it covers each kind and each path. The lists do not wait
+for the step: it only makes the return final. If the mail goes in less than one minute, the
+thing goes back to Later, as before that mail.
+
 The other kinds need none: a decided or withdrawn change, a decided topic and a decided rule
 proposal never wait again, and each move of a job adds an event.
 
@@ -125,6 +132,9 @@ because it came back by itself or because the person decided it, the request is 
 with no change. For a deferred commitment, the engine undoes the applied `defer` entries of
 the item, the newest first, until the commitment is not deferred. All these undos and their
 applies are one transaction: if one of them cannot put the commitment back, nothing changes.
+A `defer` of an agent or a rule can hold more than one item, and its undo puts back all of
+them. The engine refuses the remove for such an entry (409), and nothing changes: the person
+can undo the full entry in the ledger.
 The answer is `{"id"}`.
 
 | Case | Status |
@@ -226,6 +236,8 @@ or 409, and nothing changes.
 | Two tabs set the same thing aside | The writes run one after the other. The last day wins, and one row is not ended | `later_twice_keeps_one_row` |
 | A POST is sent again after a lost answer, or two come at the same time | No second row or ledger entry, the same answer | `later_twice_keeps_one_row`, `the_same_request_at_the_same_time_is_one_decision` |
 | The person declines a sender that is away, then reopens it | The sender is at the gate again. The same for a mute and its undo | `a_decision_that_is_taken_back_shows_the_thing` |
+| A new mail brings a thing back, and Iris then deletes or moves the mail | The thing stays in the brief | `a_thing_that_came_back_stays_back` |
+| One `defer` of an agent holds two commitments, and the person removes one from Later | 409, and both stay deferred | `an_undo_of_a_shared_defer_is_refused` |
 | An agent removes a watch | The row is deleted, and the list of decisions does not have it | `only_the_person_removes_with_a_record` |
 | A first sync adds old mail to the thread | The thing comes back early. A thing that shows too early is safe | `a_new_mail_brings_it_back` |
 | The owner changes the time zone | The day counts in the new zone at the next read | `the_day_is_of_the_owner` |

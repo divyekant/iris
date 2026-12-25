@@ -64,11 +64,23 @@ const MAILED: &str = "coalesce(
     (SELECT m.internal_date FROM item_source s JOIN message m ON m.id = s.message_id
       WHERE s.item_id = item.id AND s.role = 'origin'))";
 
+/// The date of the newest mail of an item that the person sees: as
+/// [`MAILED`], but with the `Date` header of a mail that has no internal
+/// date, and with no date for a conversation whose mail has no date (its
+/// `latest.at` is then the year 1970, `iris-talk`).
+const DATED: &str = "coalesce(
+    CASE WHEN form = 'conversation'
+         THEN nullif(CAST(unixepoch(json_extract(doc, '$.latest.at'), 'subsec') * 1000 AS INTEGER), 0) END,
+    (SELECT coalesce(m.internal_date, h.date)
+       FROM item_source s JOIN message m ON m.id = s.message_id
+       LEFT JOIN header h ON h.message_id = m.id
+      WHERE s.item_id = item.id AND s.role = 'origin'))";
+
 /// The items and their senders of the list: the items of the `strangers`
 /// section and their stranger parties, or (with `declined`) the items of
 /// declined senders and these senders. A conversation of a declined sender
 /// with a known person is in Conversations and on the declined list. Gives the common table expressions
-/// `g(id, form, doc, mailed, at)` and `party(item, sender)`. Both are materialized:
+/// `g(id, form, doc, dated, mailed, at)` and `party(item, sender)`. Both are materialized:
 /// each query reads them more than one time.
 fn parties(now: i64, declined: bool) -> String {
     let base = if declined {
@@ -81,7 +93,7 @@ fn parties(now: i64, declined: bool) -> String {
     let state = if declined { "NOT NULL" } else { "NULL" };
     format!(
         "g AS MATERIALIZED (SELECT *, coalesce(mailed, made) AS at FROM
-           (SELECT id, form, doc, {MAILED} AS mailed, created_at AS made FROM item WHERE {base})),
+           (SELECT id, form, doc, {DATED} AS dated, {MAILED} AS mailed, created_at AS made FROM item WHERE {base})),
          cand(item, sender) AS (
            SELECT id, CAST(substr(json_extract(doc, '$.counterparty.sender'), 3) AS INTEGER)
              FROM g WHERE form = 'commitment' AND json_extract(doc, '$.direction') = 'you_owe'
@@ -141,7 +153,7 @@ pub(crate) fn read_gate(
     let mut st = c.prepare(&format!(
         "WITH {with},
          s AS (SELECT sender.id, sender.address, sender.name, count(*) AS n, max(g.at) AS at,
-                      max(g.mailed) AS mailed
+                      max(g.dated) AS dated
                  FROM party JOIN sender ON sender.id = party.sender JOIN g ON g.id = party.item
                 GROUP BY sender.id)
          SELECT id, address, name, n, at,
@@ -149,7 +161,7 @@ pub(crate) fn read_gate(
                 (SELECT k.address FROM sender k
                   WHERE k.kind = 'person' AND k.id != s.id AND trim(s.name) != ''
                     AND k.name = s.name COLLATE NOCASE ORDER BY k.id LIMIT 1),
-                mailed
+                dated
            FROM s WHERE {seek}
          ORDER BY at DESC, id DESC LIMIT {}",
         limit + 1
@@ -211,13 +223,13 @@ pub(crate) fn read_gate(
         senders: rows
             .into_iter()
             .map(
-                |(id, address, name, count, _, known_as, mailed)| GateSender {
+                |(id, address, name, count, _, known_as, dated)| GateSender {
                     id: format_id(Kind::Sender, id),
                     address,
                     name,
                     known_as,
                     count,
-                    latest: mailed.map(rfc3339),
+                    latest: dated.map(rfc3339),
                     items: items.remove(&id).unwrap_or_default(),
                 },
             )
