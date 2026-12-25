@@ -6,7 +6,7 @@
   import { tick, untrack } from "svelte";
   import { lately, mailRow, newest, watchHint, watchRow } from "../find";
   import type { IconName } from "../icons";
-  import { BACK, live } from "../load.svelte.ts";
+  import { BACK, live, type Live } from "../load.svelte.ts";
   import { nav, pick, show } from "../nav.svelte.ts";
   import { ticking } from "../now.svelte.ts";
   import Btn from "../parts/Btn.svelte";
@@ -78,6 +78,14 @@
   }
 </script>
 
+<!-- A list that Iris could not read, or an older answer of it: what it says, and the way to read it again. -->
+{#snippet failed(words: string, lists: Live<unknown>[])}
+  <div class="found" role="status">
+    <p class="fine">{words} {lists[0].error}</p>
+    <Btn label="Try again" tiny act={() => lists.forEach((l) => void l.again())} />
+  </div>
+{/snippet}
+
 {#snippet ask()}
   <Group title="Ask Iris"><Row id="ask" title={seek.text.trim()} sub="Iris reads your mail and answers" face={{ icon: "iris", square: true }} on={nav.page === "ask"} act={askIris} /></Group>
 {/snippet}
@@ -105,12 +113,7 @@
         {#if seek.full}<p class="next fine muted">These are the newest {MOST}. Add a word to find an older mail.</p>{/if}
       </Group>
     {/if}
-    {#if matters.error}
-      <div class="found" role="status">
-        <p class="fine">{matters.data ? "Iris could not read your topics again, so they can be old." : "Iris could not search your topics."} {matters.error}</p>
-        <Btn label="Try again" tiny act={() => void matters.again()} />
-      </div>
-    {/if}
+    {#if matters.error}{@render failed(matters.data ? "Iris could not read your topics again, so they can be old." : "Iris could not search your topics.", [matters])}{/if}
     {#if !asks}{@render ask()}{/if}
     <!-- A question is not in a mail word for word, so a watch for it finds nothing. -->
     {#if !seek.question && !seek.trouble}
@@ -123,6 +126,7 @@
           <Row id="watch" title="Tell me when a new mail matches" sub={starts(seek.text) ? "Iris starts to watch" : watchHint(seek.text)} face={{ icon: "bell", square: true }} act={() => void start(watches, seek.text)} />
         {/if}
       </Group>
+      {#if watches.error}{@render failed(watches.data ? "Iris could not read again what it watches for, so this can be old." : "Iris could not read what it watches for.", [watches])}{/if}
     {/if}
   {:else}
     <div class="doors" data-k="doors">
@@ -130,12 +134,7 @@
     </div>
     {#if news.length}<Group title="Lately"><Rows things={news} /></Group>{/if}
     {#if watched.length}<Group title="Iris watches for"><Rows things={watched} /></Group>{/if}
-    {#if fails.length}
-      <div class="found" role="status">
-        <p class="fine">{fails[0].data ? "Iris could not read this list again, so it can be old." : "Iris could not read this list."} {fails[0].error}</p>
-        <Btn label="Try again" tiny act={() => fails.forEach((l) => void l.again())} />
-      </div>
-    {/if}
+    {#if fails.length}{@render failed(fails[0].data ? "Iris could not read this list again, so it can be old." : "Iris could not read this list.", fails)}{/if}
   {/if}
 </div>
 

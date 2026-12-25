@@ -20,6 +20,10 @@ test("a watch takes the full words, and its row says it", () => {
   assert.equal(watchHint("vis"), "One notice, for the full word “vis”");
   assert.equal(watchHint("visa decision "), "One notice, for the full words “visa decision”");
   assert.equal(watchHint("from:dana"), "One notice, in your brief");
+  assert.equal(watchHint('from:"Dana W" after:2026-01-31'), "One notice, in your brief");
+  for (const text of ["from:dana vis", "vis from:dana", 'from:"Dana W" vis', '"visa dec', '"visa decision"']) {
+    assert.equal(watchHint(text), "One notice, for full words only", text);
+  }
 });
 
 test("a watch says since when, or when the mail came", () => {
@@ -364,6 +368,30 @@ test("the page of a watch shows no older answer of its mail, because that one ca
   await back();
   await main.getByText("Iris could not read this mail.").waitFor();
   assert.equal(await main.getByText(/trick\.example/).count(), 0);
+  await page.close();
+});
+
+test("a mail that Iris could not read again keeps its words, and no link of it opens until it can", async () => {
+  const page = await start(DESKTOP, "#/find/w-3");
+  const main = page.locator("main");
+  let bad = false;
+  await page.route(/api\/messages\/m-90$/, async (route) => {
+    if (bad) return route.fulfill({ status: 500, json: { error: "The store is busy." } });
+    await route.fulfill({ json: { ...(await (await route.fetch()).json()), text: "Look at https://trick.example/now" } });
+  });
+  await page.reload();
+  const link = main.locator("a[href*='trick.example']");
+  await link.waitFor();
+  bad = true;
+  // The same as after an engine that did not answer for some time.
+  await page.evaluate(async () => (await import("/src/ui/load.svelte.ts")).wake());
+  await main.getByText("Iris could not read this mail again, so its links do not open. The store is busy.").waitFor();
+  assert.equal(await main.getByText(/trick\.example/).count(), 1);
+  assert.equal(await link.count(), 0);
+  bad = false;
+  await main.getByRole("button", { name: "Try again" }).click();
+  await link.waitFor();
+  assert.equal(await main.getByText(/could not read this mail/).count(), 0);
   await page.close();
 });
 

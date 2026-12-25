@@ -319,12 +319,13 @@ test("a list that Iris could not read again stays, and says that it can be old",
   const place = (name) => page.getByRole("navigation").getByRole("button", { name }).click();
   await place("Settings");
   let bad = true;
-  for (const path of [/api\/items\?/, /api\/matters/]) await page.route(path, (route) => (bad ? route.fulfill({ status: 500, json: { error: "The store is busy." } }) : route.continue()));
+  for (const path of [/api\/items\?/, /api\/matters/, /api\/watches$/]) await page.route(path, (route) => (bad ? route.fulfill({ status: 500, json: { error: "The store is busy." } }) : route.continue()));
   await place("Find");
   await list(page).getByText("Iris could not read this list again, so it can be old. The store is busy.").waitFor();
   assert.deepEqual(await rows.allInnerTexts(), before);
   await field(page).fill("kyoto");
   await list(page).getByText("Iris could not read your topics again, so they can be old. The store is busy.").waitFor();
+  await list(page).getByText("Iris could not read again what it watches for, so this can be old. The store is busy.").waitFor();
   await field(page).fill("");
   bad = false;
   await list(page).getByRole("button", { name: "Try again" }).click();

@@ -125,8 +125,11 @@ export const watchRow = (watch: Watch, now = new Date()): Thing => ({
 
 /** What a watch finds. It takes the words as they are, but the search takes "vis" for "visa" too, so the row says it. */
 export function watchHint(text: string): string {
-  const words = text.includes('"') || FILTER.test(text) ? [] : plain(text);
+  // A filter has its own rule. What stands beside it are words, as the engine reads them.
+  const beside = text.replace(/(^|\s)(from|to|after|before|label|form):("[^"]*"?|\S*)/g, " ");
+  const words = plain(beside);
   if (!words.length) return "One notice, in your brief";
+  if (beside !== text || text.includes('"')) return "One notice, for full words only";
   return `One notice, for the full ${words.length === 1 ? "word" : "words"} “${text.trim()}”`;
 }
 
