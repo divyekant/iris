@@ -572,6 +572,55 @@ fn migration_of_a_version_0_database_with_data_makes_a_backup() {
         .ends_with(".bak")));
 }
 
+/// The number of commits in the WAL file of `dir`: the frames whose header
+/// has a database size (bytes 4 to 7), from the file format of SQLite.
+fn wal_commits(dir: &TempDir) -> usize {
+    let wal = fs::read(dir.0.join("iris.db-wal")).unwrap();
+    let page = u32::from_be_bytes(wal[8..12].try_into().unwrap()) as usize;
+    wal[32..]
+        .chunks_exact(24 + page)
+        .filter(|f| f[4..8] != [0; 4])
+        .count()
+}
+
+/// The tables, indexes and triggers of the store, without the table `old`,
+/// and the version.
+fn schema(store: &Store) -> (Vec<(String, String, Option<String>)>, i64) {
+    store
+        .read(|c| {
+            let rows = c
+                .prepare(
+                    "SELECT type, name, sql FROM sqlite_master WHERE name <> 'old' ORDER BY 1, 2",
+                )?
+                .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+                .collect::<Result<_, _>>()?;
+            Ok((rows, iris_store::schema_version(c)?))
+        })
+        .unwrap()
+}
+
+/// Each commit waits for the disk. A new store with one commit for each
+/// migration started in more than 1 s on a disk that needs 10 ms for a sync.
+#[test]
+fn a_new_store_gets_its_schema_in_one_commit() {
+    let new = TempDir::new("one-commit");
+    let store = Store::open(&new.0).unwrap();
+    assert_eq!(wal_commits(&new), 1);
+
+    // A database with data takes the migrations one by one, with the same
+    // result.
+    let old = TempDir::new("many-commits");
+    fs::create_dir_all(&old.0).unwrap();
+    rusqlite::Connection::open(old.0.join("iris.db"))
+        .unwrap()
+        .execute_batch("CREATE TABLE old(x)")
+        .unwrap();
+    fs::write(old.0.join("key"), [7u8; 32]).unwrap();
+    let stepped = Store::open(&old.0).unwrap();
+    assert!(wal_commits(&old) > 1);
+    assert_eq!(schema(&store), schema(&stepped));
+}
+
 #[test]
 fn row_ids_are_not_used_again() {
     let dir = TempDir::new("rowid");

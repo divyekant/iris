@@ -1161,12 +1161,19 @@ fn migrate(conn: &mut Connection, db: &Path) -> Result<()> {
     if have == know {
         return Ok(());
     }
-    // A version 0 database with tables is not new: it gets a backup too.
-    let has_data = have > 0
-        || conn.query_row("SELECT count(*) FROM sqlite_master", [], |r| {
-            r.get::<_, i64>(0)
-        })? > 0;
-    if has_data {
+    if is_new(conn)? {
+        // One transaction for all migrations. Each commit waits for the disk,
+        // so one commit for each migration made the first start slow. IMMEDIATE
+        // takes the write lock first, and another start can make the tables
+        // before this one gets the lock. Then the loop below does the rest.
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        if is_new(&tx)? {
+            for i in 0..MIGRATIONS.len() {
+                apply_migration(&tx, i)?;
+            }
+            return Ok(tx.commit()?);
+        }
+    } else {
         // Specification 1, section 5.5: a backup copy before a migration.
         // The name is new for each start, so two starts do not write one file.
         let mut rand = [0u8; 4];
@@ -1180,20 +1187,38 @@ fn migrate(conn: &mut Connection, db: &Path) -> Result<()> {
             .ok_or_else(|| io::Error::other("the data folder path is not UTF-8"))?;
         conn.execute("VACUUM INTO ?1", [copy])?;
     }
-    for (i, sql) in MIGRATIONS.iter().enumerate().skip(have as usize) {
+    // A store with data: one transaction for each migration, so a stop or an
+    // error keeps the migrations that ended.
+    for i in have as usize..MIGRATIONS.len() {
         // IMMEDIATE takes the write lock first. Then the version check and
         // the migration are one step, also when two starts run at the same time.
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         if schema_version(&tx)? != i as i64 {
             continue;
         }
-        tx.execute_batch(sql)?;
-        if i + 1 == 81 {
-            watch::number_all(&tx)?;
-        }
-        tx.pragma_update(None, "user_version", i as i64 + 1)?;
+        apply_migration(&tx, i)?;
         tx.commit()?;
     }
+    Ok(())
+}
+
+/// True for an empty database: version 0 and no table. A version 0 database
+/// with tables is not new: it gets a backup before a migration.
+fn is_new(conn: &Connection) -> Result<bool> {
+    Ok(schema_version(conn)? == 0
+        && conn.query_row("SELECT count(*) FROM sqlite_master", [], |r| {
+            r.get::<_, i64>(0)
+        })? == 0)
+}
+
+/// Apply item `i` of [`MIGRATIONS`] and its version, in the transaction of the
+/// caller.
+fn apply_migration(tx: &Transaction, i: usize) -> Result<()> {
+    tx.execute_batch(MIGRATIONS[i])?;
+    if i + 1 == 81 {
+        watch::number_all(tx)?;
+    }
+    tx.pragma_update(None, "user_version", i as i64 + 1)?;
     Ok(())
 }
 
