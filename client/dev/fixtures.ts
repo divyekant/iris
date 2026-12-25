@@ -982,7 +982,7 @@ const later = laterOf(
     deferred: () =>
       everyItem()
         .filter((i) => i.form === "commitment" && !reopen(i) && i.status === "deferred")
-        .map((i): LaterThing => ({ id: i.id, title: i.title ?? null, until: i.deferred_until ?? "", since: newestVerb(i)?.entry.at ?? null })),
+        .map((i): LaterThing => ({ id: i.id, title: i.title ?? null, until: i.deferred_until ?? "", since: newestVerb(i)?.entry.at ?? null, direction: i.direction })),
     defer: (id, until) => {
       const c = commitment(id);
       if (c && !["open", "deferred"].includes(c.status ?? "")) return `This commitment is ${c.status}.`;

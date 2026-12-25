@@ -274,7 +274,7 @@ export function home(status: Status, view: "home" | "brief" = "home"): "setup" |
 }
 
 /** Add a next page to a list. Keyset paging can repeat an item, and a keyed list must not show an ID twice. */
-export function addPage(items: Item[], more: Item[]): Item[] {
+export function addPage<T extends { id: string }>(items: T[], more: T[]): T[] {
   const seen = new Set(items.map((i) => i.id));
   return [...items, ...more.filter((i) => !seen.has(i.id))];
 }
