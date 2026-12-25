@@ -349,10 +349,14 @@ test("a code in Find has its copy button, and goes away at its minute", async ()
   await row(page, /Example Bank/).waitFor();
   await page.clock.runFor(61_000);
   await row(page, /Example Bank/).waitFor({ state: "detached" });
-  // The time of the code ends while Iris still reads it.
-  await page.route("**/api/items?*", async (route) => {
-    await page.clock.runFor(61_000);
-    await route.fulfill({ json: { items: [{ ...code, expires: "2026-11-16T09:07:20Z" }, { ...code, id: "s-2", code: null, kind: "security", expires: null, title: "New sign-in", sources: [{ message: "m-2", thread: "t-2", role: "origin" }] }], next: null } });
+  // The time of the code ends while Iris still reads it, and before the next look at the clock (30 seconds).
+  await page.route("**/api/items?form=conversation*", async (route) => {
+    await page.waitForResponse(/items\?limit=30/);
+    await page.clock.runFor(20_000);
+    await route.fulfill({ json: { items: [], next: null } });
+  });
+  await page.route("**/api/items?limit=30", async (route) => {
+    await route.fulfill({ json: { items: [{ ...code, expires: "2026-11-16T09:06:15Z" }, { ...code, id: "s-2", code: null, kind: "security", expires: null, title: "New sign-in", sources: [{ message: "m-2", thread: "t-2", role: "origin" }] }], next: null } });
   });
   await page.reload();
   await row(page, /New sign-in/).waitFor();
