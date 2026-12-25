@@ -170,6 +170,38 @@ test("one question at a time, and at most 500 characters", async () => {
   await page.close();
 });
 
+test("a press near a mark opens the nearest one, also with marks on each side and on the next line", async () => {
+  const mails = [1, 2, 3, 4].map((n) => source(n));
+  const answer = Array.from({ length: 6 }, () => "Dana and Priya both say that the hotel is paid [1][2][3]. The train is not [4].").join(" ");
+  for (const [size, apart] of [[DESKTOP, 28], [PHONE, 44], [{ ...PHONE, viewport: { width: 320, height: 640 } }, 44]]) {
+    const page = await start(size, "#/find/ask");
+    const main = page.locator("main");
+    await engine(page, (route) => route.fulfill({ json: { answer, sources: mails, read: 4, cost_micro_usd: null } }));
+    await ask(page, "Is it paid?", undefined, size !== DESKTOP);
+    await main.locator(".mark").nth(23).waitFor();
+    const marks = await main.locator(".mark").evaluateAll((all) => all.map((e) => [e.dataset.mail, e.getBoundingClientRect()]).map(([id, r]) => ({ id, x: r.x + r.width / 2, y: r.y + r.height / 2 })));
+    const far = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+    marks.slice(1).forEach((m, i) => m.y !== marks[i].y || assert.ok(m.x - marks[i].x >= apart - 0.5, `${m.x - marks[i].x}`));
+    for (const dx of [-20, 0, 20])
+      for (const dy of [-13, 13]) {
+        const at = { x: marks[1].x + dx, y: marks[1].y + dy };
+        const want = marks.reduce((a, b) => (far(b, at) < far(a, at) ? b : a));
+        if (size === DESKTOP) await page.mouse.click(at.x, at.y);
+        else await page.touchscreen.tap(at.x, at.y);
+        // A point with no mark near it opens nothing.
+        if (Math.abs(want.x - at.x) > 22 || Math.abs(want.y - at.y) > 22) continue;
+        await page.waitForFunction((id) => location.hash === `#/find/${id}`, want.id);
+        await page.goBack();
+        await main.locator(".mark").first().waitFor();
+      }
+    // A key opens the mark that has the focus.
+    await main.locator(".mark").nth(2).focus();
+    await page.keyboard.press("Enter");
+    await page.waitForFunction(() => location.hash === "#/find/m-3");
+    await page.close();
+  }
+});
+
 test("the page with no question asks for one", async () => {
   const page = await start(DESKTOP, "#/find/ask");
   await page.locator("main").getByRole("heading", { name: "Ask your mail." }).waitFor();
