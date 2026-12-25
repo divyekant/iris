@@ -22,6 +22,8 @@ test("one bar: the places, then the answers of the open page, and the places aga
   const page = await start("#/brief");
   const places = ["Brief", "Find", "Activity", "Settings", "Write"];
   assert.deepEqual(await bar(page), places);
+  // Only the bar has a color. The list shows on each side of it and under it.
+  assert.deepEqual(await dock(page).evaluate((e) => [getComputedStyle(e.parentElement).backgroundColor, e.parentElement.offsetHeight]), ["rgba(0, 0, 0, 0)", 0]);
   await page.getByRole("button", { name: /Review contract/ }).tap();
   assert.deepEqual(await bar(page), ["Later", "Done", "Reply"]);
   await button(page, "Done").tap();
