@@ -4,6 +4,8 @@
   import Btn from "./Btn.svelte";
 
   let { text, what = "the command" }: { text: string; what?: string } = $props();
+  // A shell reads "<" as a command of its own, so a command with an open part does not run.
+  const open = $derived(/<[a-zA-Z ]+>/.test(text.replace(/'[^']*'/g, "")));
   let state = $state<"" | "done" | "failed">("");
   let timer: ReturnType<typeof setTimeout> | undefined;
   async function copy() {
@@ -18,8 +20,9 @@
   <!-- The keyboard can scroll a long command. -->
   <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
   <code tabindex="0">{text}</code>
-  <Btn label={state === "done" ? "Copied" : "Copy"} more={what} tiny act={copy} />
+  {#if !open}<Btn label={state === "done" ? "Copied" : "Copy"} more={what} tiny act={copy} />{/if}
 </div>
+{#if open}<p class="note">You can copy it when you know what stands in “&lt; &gt;”.</p>{/if}
 {#if state === "failed"}<p class="note" role="alert">Your browser did not copy it. Select the text and copy it.</p>{/if}
 
 <style>

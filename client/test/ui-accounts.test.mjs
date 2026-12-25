@@ -1,0 +1,279 @@
+// The accounts in the new look: how the copy goes, the commands of a sign-in, and the removal of an account.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { load } from "./render.mjs";
+import { DESKTOP, misfits, PHONE } from "./ui-page.mjs";
+import { row, settings } from "./ui-settings.mjs";
+import * as fixtures from "../dev/fixtures.ts";
+
+const words = await load("/src/ui/accounts.ts");
+const start = await settings("ui-accounts");
+const [mine, work] = fixtures.status.accounts;
+const status = (...accounts) => ({ ...fixtures.status, accounts });
+const pane = (page, name) => page.locator(".pane").getByRole("button", { name, exact: true });
+const typed = (value, more) => words.WAYS.find((w) => w.value === value).command(more ?? {});
+
+test("an account says how its copy goes, and never that it is up to date when it is not", () => {
+  const says = (more) => words.lead({ ...mine, ...more });
+  assert.equal(says({}), "Up to date. Iris looks for new mail each minute.");
+  assert.equal(says({ sync: { kind: "full", step: 1 } }), "Iris copies this mailbox again now, to find each change.");
+  assert.equal(says({ mirror_ready_at: null }), "Iris copies this mailbox now. Your brief has the mail that it copied so far.");
+  const failed = { last_sync: { ...mine.last_sync, result: "error: 503" } };
+  assert.equal(says(failed), "The last copy failed. Iris tries again each minute.");
+  assert.equal(says({ ...failed, mirror_ready_at: null }), "The first copy failed. Iris tries again each minute.");
+  assert.equal(says({ ...failed, sync: { kind: "full", step: 1 } }), "The last copy failed. Iris tries again each minute.");
+  // A check of the copy that failed: the copy is still there.
+  assert.equal(says({ last_sync: { ...mine.last_sync, kind: "verify", result: "3 differences, 0 skipped, then error: 503" } }), "Iris could not check its copy the last time. It tries again.");
+  assert.equal(says({ last_sync: { ...mine.last_sync, result: "ok: history 1, fetched 4, gone 0, failed 2" } }), "Iris could not get each mail the last time. It looks for the others when it checks its copy.");
+  assert.equal(words.host({ provider: "imap", address: "me@post.example" }), "post.example");
+  assert.equal(words.line(mine, "work"), "Gmail account, “work” in your brief");
+  assert.equal(words.line({ ...mine, provider: "imap" }), "Mail account");
+});
+
+test("the command that connects a mailbox is safe for a shell", () => {
+  assert.equal(typed("gmail"), "iris account add client.json");
+  // What is missing stays in view.
+  assert.equal(typed("outlook"), "iris account add-outlook <client ID>");
+  assert.equal(typed("imap"), "iris account add-imap --host <server> <address>");
+  assert.equal(typed("outlook", { id: " 12-ab " }), "iris account add-outlook 12-ab");
+  assert.equal(typed("imap", { address: "me@post.example", server: "imap.post.example" }), "iris account add-imap --host imap.post.example me@post.example");
+  assert.equal(typed("imap", { address: "-me@post.example", server: "a b" }), "iris account add-imap --host 'a b' -- -me@post.example");
+  const at = { address: "me@post.example", server: "imap.post.example" };
+  assert.equal(typed("imap", { ...at, user: " me ", port: "1993" }), "iris account add-imap --host imap.post.example --port 1993 --user=me me@post.example");
+  // `iris` takes a port from 1 to 65535.
+  for (const [port, says] of [["1", "1"], ["65535", "65535"], ["0", "<port>"], ["65536", "<port>"], ["1993000", "<port>"]]) assert.ok(typed("imap", { ...at, port }).includes(`--port ${says} `), port);
+  assert.equal(typed("imap", { ...at, user: "-a b", port: "1;id" }), "iris account add-imap --host imap.post.example --port <port> --user='-a b' me@post.example");
+  for (const bad of ["$(id)", "a;id", "a`id`", "a\nid", "a'b"]) {
+    const command = typed("outlook", { id: bad });
+    assert.equal(command, `iris account add-outlook '${bad.replaceAll("'", "'\\''")}'`);
+  }
+});
+
+test("the steps say what a fresh start and another machine need", () => {
+  const say = (value) => { const way = words.WAYS.find((w) => w.value === value); return JSON.stringify([way.steps, way.last]); };
+  // Google does not publish an app without the domain of its pages.
+  assert.match(say("gmail"), /Authorized domains.*"the domain","divyekant\.github\.io"/);
+  assert.match(say("gmail"), /Give the file the name client\.json/);
+  for (const value of ["gmail", "outlook"]) assert.match(say(value), /another machine\? Then add --paste/);
+  assert.doesNotMatch(say("imap"), /--paste/);
+  // A personal account at Microsoft has no directory, and an app needs one (docs/decisions/2026-11-microsoft-sign-in.md).
+  assert.match(say("outlook"), /A personal account has none: make a free Azure account.*Register an app/);
+  const how = (provider, state) => words.todo({ ...mine, provider, state }).how;
+  for (const text of [how("gmail", "needs_sign_in"), how("gmail", "read_only"), how("outlook", "needs_sign_in")]) assert.match(text, /--paste/);
+  for (const state of ["needs_sign_in", "read_only"]) assert.match(how("gmail", state), /another name than client\.json/);
+  assert.doesNotMatch(how("imap", "needs_sign_in"), /--paste|client\.json/);
+});
+
+test("a stopped sign-in shows the command, and the page goes on by itself", async () => {
+  let now = status({ ...mine, state: "needs_sign_in" }, work);
+  const page = await start({ ...DESKTOP, clock: true }, "#/settings/account/1", { status: () => now });
+  await page.getByText("Google stopped the sign-in").waitFor();
+  assert.equal(await page.locator(".pane code").textContent(), "iris account add client.json");
+  await row(page, /^you@example\.com No new mail until you sign in Needs you$/).waitFor();
+  now = status(mine, work);
+  await page.clock.fastForward(10_000);
+  await page.getByText("Up to date. Iris looks for new mail each minute.").waitFor();
+  assert.equal(await page.getByText("Google stopped the sign-in").count(), 0);
+  now = status({ ...mine, state: "read_only" }, work);
+  await page.clock.fastForward(10_000);
+  await page.getByText("iris account add client.json --write").waitFor();
+  // It can be your choice, so it is not yellow.
+  assert.equal(await page.locator(".pane .box.look").count(), 0);
+  assert.deepEqual(page.errors, []);
+  await page.close();
+});
+
+test("with more than one account, no count of mails stands beside an account", async () => {
+  for (const [accounts, count] of [[[mine], 1], [[mine, work], 0]]) {
+    const page = await start(DESKTOP, "#/settings/account/1", { status: status(...accounts) });
+    await page.getByText("Last copy", { exact: true }).waitFor();
+    assert.equal(await page.getByText("Mails that Iris copied").count(), count);
+    await page.close();
+  }
+});
+
+async function remove(page, address = "you@example.com") {
+  await pane(page, "More").click();
+  await page.locator(".pane").getByRole("button", { name: /^Remove this account/ }).click();
+  await page.getByText(`Remove ${address}?`).waitFor();
+  await page.getByText("drafts, the reasons of changes, the events and notes of jobs, and the titles of topics that you decided").waitFor();
+  await pane(page, "Remove it").click();
+}
+
+test("a removal waits 5 seconds for Undo, and only the status says that the mail is gone", async () => {
+  let now = status(mine, work);
+  let answer;
+  const page = await start({ ...DESKTOP, clock: true }, "#/settings/account/1", {
+    status: () => now,
+    "POST accounts/1/remove": () => new Promise((done) => (answer = () => done(now))),
+  });
+  await remove(page);
+  await pane(page, "Undo").click();
+  await page.clock.fastForward(6000);
+  await pane(page, "More").waitFor();
+  assert.deepEqual(page.sent, []);
+  await remove(page);
+  await page.clock.fastForward(5000);
+  await page.getByText("Iris deletes the mail of this account from this machine now.").waitFor();
+  assert.deepEqual(page.sent, [["accounts/1/remove", { address: "you@example.com" }]]);
+  // The delete takes a long time. The other parts of the page go on to read the status.
+  now = status({ ...mine, state: "removing" }, work);
+  await page.clock.fastForward(30_000);
+  await row(page, /^you@example\.com Iris removes it now$/).waitFor();
+  assert.equal(await page.getByText("You removed this account").count(), 0);
+  now = status(work);
+  answer();
+  await page.getByText("You removed this account").waitFor();
+  assert.equal(await row(page, /^you@example\.com/).count(), 0);
+  assert.equal(await pane(page, "More").count(), 0);
+  // The engine gives the number to a new account. The page shows it, and you can remove it too.
+  now = status({ ...mine, address: "new@example.com" }, work);
+  await page.clock.fastForward(30_000);
+  await page.getByRole("heading", { level: 1, name: "new@example.com" }).waitFor();
+  assert.equal(await page.getByText("You removed this account").count(), 0);
+  await remove(page, "new@example.com");
+  await page.clock.fastForward(5000);
+  await page.getByText("Iris deletes the mail of this account from this machine now.").waitFor();
+  assert.deepEqual(page.sent.at(-1), ["accounts/1/remove", { address: "new@example.com" }]);
+  assert.equal(page.sent.length, 2);
+  await page.close();
+});
+
+test("a refused removal gives the reason, and a lost answer is not called removed", async () => {
+  const why = "A job with mail of this account runs now. Stop the job, then try again.";
+  let now = status(mine, work);
+  let answer = [409, { error: why }];
+  const page = await start({ ...DESKTOP, clock: true }, "#/settings/account/1", { status: () => now, "POST accounts/1/remove": () => answer });
+  await remove(page);
+  await page.clock.fastForward(5000);
+  await page.getByRole("alert").filter({ hasText: why }).waitFor();
+  answer = "lost";
+  await remove(page);
+  await page.clock.fastForward(5000);
+  await page.getByRole("alert").filter({ hasText: "Iris does not know if it removed this account" }).waitFor();
+  await page.getByText("The removal can still run.").waitFor();
+  // The request did not reach Iris: the account is still there after each look, so you can remove it again.
+  await page.getByText("You can also remove the account again.").waitFor();
+  await remove(page);
+  await page.clock.fastForward(5000);
+  await page.getByText("You can also remove the account again.").waitFor();
+  assert.equal(page.sent.length, 3);
+  assert.deepEqual(page.sent.at(-1), ["accounts/1/remove", { address: "you@example.com" }]);
+  // The removal came through: the next status ends the doubt.
+  now = status(work);
+  await pane(page, "Check again").click();
+  await page.getByText("You removed this account").waitFor();
+  assert.equal(await page.getByRole("alert").count(), 0);
+  await page.close();
+});
+
+test("a failure inside the engine leaves the removal in doubt until the next status", async () => {
+  let now = status(mine, work);
+  const page = await start({ ...DESKTOP, clock: true }, "#/settings/account/1", { status: () => now, "POST accounts/1/remove": () => ((now = [500, { error: "The store is busy." }]), now) });
+  await remove(page);
+  await page.clock.fastForward(5000);
+  // The engine can delete the mail now, and no status says so.
+  await page.getByText("Iris does not know if it removed this account").waitFor();
+  assert.equal(await pane(page, "More").count(), 0);
+  now = status({ ...mine, state: "removing" }, work);
+  await page.clock.fastForward(10_000);
+  await page.getByText("Iris deletes the mail of this account from this machine now.").waitFor();
+  // A status with the account as it was: the removal did not start, so the page gives the reason and offers it again.
+  now = status(mine, work);
+  await page.clock.fastForward(10_000);
+  await page.getByRole("alert").filter({ hasText: "The store is busy." }).waitFor();
+  await pane(page, "More").waitFor();
+  await page.close();
+});
+
+test("the answer of a removal counts, also when each read after it fails", async () => {
+  let bad = false;
+  const page = await start({ ...DESKTOP, clock: true }, "#/settings/account/1", { status: () => (bad ? [500, { error: "The store is busy." }] : status(mine, work)), "POST accounts/1/remove": () => ((bad = true), status(work)) });
+  await remove(page);
+  await page.clock.fastForward(5000);
+  await page.getByText("You removed this account").waitFor();
+  await page.clock.fastForward(30_000);
+  await page.getByText("You removed this account").waitFor();
+  // The other pages follow the answer too: with one account left, a file does not name its account.
+  await page.evaluate(() => (location.hash = "#/find/records/r-1202"));
+  await page.locator(".pane .facts, .pane dl").first().waitFor();
+  assert.equal(await page.locator(".pane").getByText("Account", { exact: true }).count(), 0);
+  await page.close();
+});
+
+test("an account that is not there has a way to the others", async () => {
+  const page = await start(DESKTOP, "#/settings/account/9");
+  await page.getByRole("heading", { name: "This account is not here any more" }).waitFor();
+  await pane(page, "Look at your accounts").click();
+  await page.locator(".pane").getByRole("button", { name: /^you@northwind\.example/ }).click();
+  await page.locator(".pane").getByRole("heading", { name: "you@northwind.example" }).waitFor();
+  await page.close();
+});
+
+test("the page to add an account fills the command, and says when the account is there", async () => {
+  let now = status(mine);
+  const page = await start({ ...DESKTOP, clock: true }, "#/settings/account/new", { status: () => now });
+  await page.getByText("Get the file").first().waitFor();
+  // Each way out has a name of its own, and opens beside Iris.
+  const links = await page.locator(".pane a").evaluateAll((all) => all.map((a) => [a.textContent, a.target]));
+  assert.equal(new Set(links.map(([name]) => name)).size, 6);
+  assert.ok(links.every(([, target]) => target === "_blank"));
+  await page.getByText("Other", { exact: true }).click();
+  // A command with an open part does not run, so nobody can copy it.
+  assert.equal(await page.locator(".pane .command").getByRole("button").count(), 0);
+  await page.getByLabel("Mail address").fill("me@post.example");
+  await page.getByLabel("IMAP server").fill("imap.post.example");
+  await page.getByText("iris account add-imap --host imap.post.example me@post.example").waitFor();
+  assert.equal(await page.locator(".pane .command").getByRole("button").count(), 1);
+  assert.equal(await page.locator(".pane .result").count(), 0);
+  // What you typed stays when you look at another page.
+  await row(page, /^Time zone/).click();
+  await page.getByRole("heading", { name: "Time zone" }).waitFor();
+  await row(page, /^Add an account/).click();
+  await page.getByText("iris account add-imap --host imap.post.example me@post.example").waitFor();
+  assert.equal(await page.getByLabel("Mail address").inputValue(), "me@post.example");
+  now = status(mine, { ...work, id: 3, address: "me@post.example", provider: "imap", mirror_ready_at: null });
+  await page.clock.fastForward(5000);
+  await page.getByText("me@post.example is connected").waitFor();
+  assert.deepEqual(page.sent, [], "What you type stays on the page.");
+  await pane(page, "Look at the account").click();
+  await page.getByText("Iris copies this mailbox now.").waitFor();
+  // The next account starts with empty fields.
+  await row(page, /^Add an account/).click();
+  await page.getByText("iris account add-imap --host <server> <address>").waitFor();
+  await page.close();
+});
+
+test("the steps to add an account come after the first answer, and a page with no answer says so", async () => {
+  let answer = status(mine);
+  const page = await start(DESKTOP, "#/settings/account/1", { status: () => answer });
+  await page.getByText("Up to date. Iris looks").waitFor();
+  // The page before has an answer, but it is not one of now.
+  answer = [500, { error: "The store is busy." }];
+  await row(page, /^Add an account/).click();
+  await page.locator(".pane").getByText("Iris could not read your accounts").waitFor();
+  assert.equal(await page.getByText("Get the file").count(), 0);
+  // The next answer is slow, and no step shows before it.
+  let give;
+  answer = new Promise((done) => (give = done));
+  await pane(page, "Try again").click();
+  while (!give) await page.waitForTimeout(20);
+  assert.equal(await page.getByText("Get the file").count(), 0);
+  answer = status(mine);
+  give(answer);
+  await page.getByText("Get the file").first().waitFor();
+  assert.equal(await page.locator(".pane .result").count(), 0);
+  await page.close();
+});
+
+test("the pages of the accounts fit a small phone", async () => {
+  const address = "a-very-long-name-of-a-person@a-very-long-name-of-a-company.example";
+  for (const viewport of [{ width: 390, height: 844 }, { width: 320, height: 568 }])
+    for (const hash of ["accounts", "account/1", "account/new"]) {
+      const page = await start({ ...PHONE, viewport }, `#/settings/${hash}`, { status: status({ ...mine, provider: "imap", address, state: "needs_sign_in" }) });
+      await page.locator(".pane h1, .pane .box").first().waitFor();
+      if (hash === "account/new") await page.getByText("Outlook", { exact: true }).tap();
+      assert.deepEqual(await misfits(page), [], `${viewport.width} ${hash}`);
+      await page.close();
+    }
+});
