@@ -2,7 +2,8 @@
 // (docs/spec/02-changeset-policy-ledger.md, section 5). Pure functions, so the tests need no page.
 import type { Action, Changeset, Item, LedgerEntry, Target } from "../api";
 import { capital, daysFrom, initials, other, party } from "../format";
-import { shown, waits } from "../review";
+import { key, mail, shown, waits } from "../review";
+import { type Letter, writes } from "./letter";
 import { sender } from "./mail";
 import type { FaceLook } from "./parts/types";
 import { clockTime, shortDay } from "./say";
@@ -10,8 +11,9 @@ import { clockTime, shortDay } from "./say";
 const count = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString("en-US")} ${n === 1 ? one : many}`;
 const arg = (a: Action, name: string) => (typeof a.args[name] === "string" ? (a.args[name] as string) : "");
 
-/** The request as the engine has it, with the entry of the history for each change that you approved. */
-export type Asked = { c: Changeset; entries: Record<string, LedgerEntry> };
+/** The request as the engine has it, with the entry of the history for each change that you approved, and each mail that it writes, by the key of the change. */
+export type Asked = { c: Changeset; entries: Record<string, LedgerEntry>; letters?: Letters };
+export type Letters = Record<string, Letter>;
 /** Why Iris does not make an approved change now: you stopped it, it only looks (observe mode), or your 5 seconds of Undo run (`soon`). */
 export type Halt = "stopped" | "looks" | "soon" | "";
 
@@ -62,15 +64,25 @@ function words(a: Action): Says {
     default: return says(capital(a.verb), `Did “${a.verb}” for`);
   }
 }
+const letter = (a: Action, letters?: Letters) => letters?.[key(a)];
 const phrase = ([before, after]: [string, string?], a: Action) => [before, size([a]), after].filter(Boolean).join(" ");
 /** "Archive 412 mails". */
-export const asks = (a: Action): string => phrase(words(a).ask, a);
+export const asks = (a: Action, letters?: Letters): string => (mail(a) ? writes(a, letter(a, letters)) : phrase(words(a).ask, a));
 /** "Archived 412 mails". */
-export const did = (a: Action): string => phrase(words(a).did, a);
+export const did = (a: Action, letters?: Letters): string => (mail(a) ? writes(a, letter(a, letters), true) : phrase(words(a).did, a));
 
 /** The title of the request. It stays the same after your answer. */
-export function title(c: Changeset): string {
+export function title(c: Changeset, letters?: Letters): string {
   const all = asked(c);
+  if (all.length === 1) return asks(all[0], letters);
+  // The author writes a new version, and nobody decided a part of the old one.
+  if (!all.length) return "A change to your mailbox";
+  const mails = all.filter(mail);
+  const rest = all.filter((a) => !mail(a));
+  if (mails.length) {
+    const some = `${mails.every((a) => a.verb === "send") ? "Send" : "Write"} ${count(mails.length, "mail")}`;
+    return rest.length ? `${some} and change ${size(rest)}` : some;
+  }
   const only = new Set(all.map((a) => words(a).ask.join())).size === 1;
   if (only) return [words(all[0]).ask[0], size(all), words(all[0]).ask[1]].filter(Boolean).join(" ");
   return c.author.kind === "triage" ? `Tidy ${size(all)} in your inbox` : `Change ${size(all)}`;
@@ -94,7 +106,7 @@ export function fate(a: Action): string {
   switch (state) {
     case "denied": return by === "person" ? "You said no to this" : `${rules ? "Your rules said no to this" : "Iris refused this"}${end(reason)}`;
     case "approved": case "held": return rules ? "Your rules allow this" : "You approved this";
-    case "applied": return rules ? "Your rules allowed this" : "Iris did this";
+    case "applied": return a.verb === "send" ? "Sent" : rules ? "Your rules allowed this" : "Iris did this";
     case "failed": return `It did not work${end(reason)}`;
     case "undone": return "Undone";
     case "cancelled": return "Taken back";
@@ -132,68 +144,98 @@ const YES = ["approved", "held", "applied", "failed", "undone"];
 const both = (n: number) => (n === 1 ? "this" : n === 2 ? "both" : `all ${n.toLocaleString("en-US")}`);
 const at = (value: string, now: Date) => (daysFrom(value, now) === 0 ? `at ${clockTime(value)}` : `on ${shortDay(value)}`);
 
-/** What a no does. A rule can have changed your mailbox in the same request. */
-export const nothing = (c: Changeset): string => (ruled(c).some((a) => YES.includes(a.decision?.state ?? "")) ? "Nothing else changes in your mailbox." : "Nothing changes in your mailbox.");
+/** Approved, and Iris did not do it yet. */
+export const waited = (a: Action): boolean => ["approved", "held"].includes(a.decision?.state ?? "");
+/** You approved this mail and stopped it in its minute. The store takes a no to an approved mail only with this reason. */
+const stopped = (a: Action): boolean => a.verb === "send" && a.decision?.state === "denied" && a.decision.by === "person" && !!a.decision.reason?.startsWith("Cancelled in the outbox");
+/** Who took the request back: "You", or its author. Empty when nobody did, or when the engine does not say who. */
+const taker = (c: Changeset): string => (c.state !== "withdrawn" ? "" : c.withdrawn_by === "person" || c.author.kind === "person" ? "You" : c.withdrawn_by ? who(c) : "");
+/** What became of a mail that you approved, in its request `c`. Empty while it waits to leave. */
+export function became(a: Action, c: Changeset, entry?: LedgerEntry, now = new Date()): string {
+  const { state, reason } = a.decision ?? {};
+  if (stopped(a)) return "You stopped it, so it did not leave";
+  if (waited(a)) return "";
+  if (state === "applied") return `Sent${entry?.at ? ` ${at(entry.at, now)}` : ""}`;
+  const why = entry?.error ?? reason;
+  if (state === "failed") return why?.startsWith("unknown") ? "Iris does not know if this mail left" : `It did not leave${end(why)}`;
+  if (state === "cancelled") return taker(c) ? `${taker(c)} took it back, so it did not leave` : "It did not leave";
+  return `It did not leave${end(why)}`;
+}
+/** What a no does. Another change of the same request can be done: a rule allowed it, or you did. */
+export function nothing(c: Changeset): string {
+  const all = asked(c);
+  const done = shown(c).filter((a) => YES.includes(a.decision?.state ?? ""));
+  const other = done.some(mail) ? "other " : "";
+  if (all.length && all.every(mail)) return `No ${other}mail leaves.`;
+  return `Nothing ${done.length ? "else " : ""}changes in your mailbox${all.some(mail) ? `, and no ${other}mail leaves` : ""}.`;
+}
 
-/** What you answered and what it does. `settings`: the way out is in Settings. `undo`: what still takes it back. */
-export type Answer = { title: string; text: string; settings?: true; undo?: "stop" | "back"; yes: Action[]; no: Action[] };
+/** What you answered and what it does. `settings`: the way out is in Settings. `undo`: what still takes it back. "all": the step ends more than what you see in this answer. */
+export type Answer = { title: string; text: string; settings?: true; undo?: "stop" | "all" | "back"; yes: Action[]; no: Action[] };
 
-/** The answer to the request, or null while it waits for you. */
-export function answer({ c, entries }: Asked, halt: Halt, now = new Date()): Answer | null {
+/** The answer to the request, or null while it waits for you. What a mail does after your yes is in `became`, and not here. */
+export function answer({ c, entries, letters }: Asked, halt: Halt, now = new Date()): Answer | null {
   const all = asked(c);
   const none = nothing(c);
   const others = ruled(c).some((a) => YES.includes(a.decision?.state ?? ""));
-  const by = (states: string[]) => all.filter((a) => a.decision?.by === "person" && states.includes(a.decision.state));
-  const yes = by(YES);
-  const no = by(["denied"]);
+  const mine = all.filter((a) => a.decision?.by === "person");
+  const yes = mine.filter((a) => YES.includes(a.decision?.state ?? "") || stopped(a));
+  const no = mine.filter((a) => a.decision?.state === "denied" && !stopped(a));
   const of = (a: Action): LedgerEntry | undefined => (a.ledger ? entries[a.ledger] : undefined);
-  const made = yes.filter((a) => a.decision?.state === "applied");
-  const back = yes.filter((a) => a.decision?.state === "undone");
-  const undo = yes.some((a) => of(a)?.can_undo) ? "back" as const : undefined;
+  const plain = yes.filter((a) => a.verb !== "send");
+  const made = plain.filter((a) => a.decision?.state === "applied");
+  const back = plain.filter((a) => a.decision?.state === "undone");
+  const undo = plain.some((a) => of(a)?.can_undo) ? "back" as const : undefined;
   const parts = { yes, no };
 
   if (c.state === "withdrawn") {
-    const you = c.withdrawn_by === "person" || c.author.kind === "person";
-    const title = you ? "You took this back" : c.withdrawn_by ? `${who(c)} took this back` : "This request is over";
-    return { title, text: made.length || others ? "What Iris changed before stays." : back.length ? "Your mailbox is as it was." : none, undo, ...parts };
+    const title = taker(c) ? `${taker(c)} took this back` : "This request is over";
+    const sent = yes.some((a) => a.verb === "send" && a.decision?.state === "applied");
+    return { title, text: made.length || sent || others ? "What Iris did before stays." : back.length ? "Your mailbox is as it was." : none, undo, ...parts };
   }
   if (all.some(waits)) return null;
   if (!yes.length && !no.length) {
+    if (c.state === "draft") return null;
     if (all.some((a) => a.decision?.state === "expired")) return { title: "This request is over", text: `It had no answer for 14 days. ${none}`, ...parts };
     const refused = all.filter((a) => REFUSES.includes(a.decision?.by ?? ""));
     const changed = all.some((a) => YES.includes(a.decision?.state ?? ""));
     const title = refused.length === all.length ? "Iris refused this" : !all.every(alone) ? "This request is over" : refused.length ? "This needed no answer from you" : "Your rules answered this";
     return { title, text: changed ? "" : none, ...parts };
   }
-  const refused = no.length > 2 ? `You said no to ${no.length.toLocaleString("en-US")} changes.` : no.map((a) => `You said no to “${asks(a)}”.`).join(" ");
-  if (!yes.length) return { title: "You said no", text: none, ...parts };
+  const refused = no.length > 2 ? `You said no to ${no.length.toLocaleString("en-US")} changes.` : no.map((a) => `You said no to “${asks(a, letters)}”.`).join(" ");
+  if (!yes.length) return { title: "You said no", text: none + (c.author.job ? ` ${who(c)} goes on with the job without ${all.length === 1 ? "it" : "them"}.` : ""), ...parts };
   if (back.length === yes.length) return { title: `You undid ${both(yes.length)}`, text: others ? "The changes that your rules allowed stay." : "Your mailbox is as it was.", ...parts };
 
-  const wait = yes.filter((a) => ["approved", "held"].includes(a.decision?.state ?? ""));
-  const failed = yes.filter((a) => a.decision?.state === "failed");
-  const it = yes.length === 1 ? "the change" : "the changes";
+  const wait = plain.filter(waited);
+  // Iris only looks: it holds a change of the mailbox, and does each other one.
+  const kept = halt === "looks" ? wait.filter((a) => looks("observe", [a])) : [];
+  const failed = plain.filter((a) => a.decision?.state === "failed");
+  const it = plain.length === 1 ? "the change" : "the changes";
   const text: string[] = [];
   let settings: true | undefined;
-  if (yes.some((a) => of(a)?.undo_open)) text.push("Iris takes it back now.");
-  else if (wait.length && halt === "soon") text.push("Iris starts in 5 seconds.");
+  if (plain.some((a) => of(a)?.undo_open)) text.push("Iris takes it back now.");
+  else if (yes.some(waited) && halt === "soon") text.push("Iris starts in 5 seconds.");
   else if (wait.length && halt === "stopped") text.push("Iris is stopped, so this waits until you press Resume.");
-  else if (wait.length && halt === "looks") (text.push("Iris only looks now, so this waits until you choose “Follow my rules”."), (settings = true));
+  else if (kept.length) (text.push(`Iris only looks now, so ${kept.length === plain.length ? "this waits" : `${count(kept.length, "change")} ${kept.length === 1 ? "waits" : "wait"}`} until you choose “Follow my rules”.`), (settings = true));
   else if (wait.length) text.push(`Iris makes ${it} now.`);
   else if (made.length) {
     const last = made.map((a) => of(a)?.at ?? "").sort().at(-1);
-    text.push(`Iris made ${made.length === yes.length ? it : count(made.length, "change")}${last ? ` ${at(last, now)}` : ""}.`);
+    text.push(`Iris made ${made.length === plain.length ? it : count(made.length, "change")}${last ? ` ${at(last, now)}` : ""}.`);
   }
   for (const a of failed.slice(0, 2)) {
     const e = of(a);
     const some = e && e.changed > 0 ? ` Iris changed ${e.changed.toLocaleString("en-US")} of ${count(e.messages, "mail")}.` : "";
-    text.push(`“${asks(a)}” did not work${end(e?.error ?? a.decision?.reason)}.${some}`);
+    text.push(`“${asks(a, letters)}” did not work${end(e?.error ?? a.decision?.reason)}.${some}`);
   }
   if (failed.length > 2) text.push(`${count(failed.length - 2, "more change")} did not work.`);
   if (refused) text.push(refused);
+  // The end of a request ends each part of it that Iris did not start.
   const more = along(c).length;
-  if (wait.length && more && halt !== "soon") text.push(`“Take it all back” also ends ${count(more, "change")} that your rules allowed.`);
+  const mails = yes.filter((a) => a.verb === "send" && waited(a)).length;
+  const too = wait.length && halt !== "soon" ? [more ? `ends ${count(more, "change")} that your rules allowed` : "", mails ? `stops the ${mails === 1 ? "mail" : "mails"}` : ""].filter(Boolean) : [];
+  if (too.length) text.push(`“Take it all back” also ${too.join(" and ")}.`);
   const name = back.length ? `You undid ${back.length} of ${yes.length}` : no.length ? "You approved a part" : `You approved ${both(yes.length)}`;
-  return { title: name, text: text.join(" "), settings, undo: wait.length ? "stop" : undo, ...parts };
+  return { title: name, text: text.join(" "), settings, undo: wait.length ? too.length ? "all" : "stop" : undo, ...parts };
 }
 
 /** Your last words on the version before this one: this version is the answer to them. */
@@ -202,12 +244,12 @@ export const replied = (c: Changeset): string => (c.comments ?? []).filter((k) =
 export const wanted = (c: Changeset): string => (c.comments ?? []).filter((k) => k.revision === c.revision).at(-1)?.text ?? "";
 
 /** A mail or a thing that a change touches, as one line that opens it. */
-export type Lined = { id: string; title: string; sub: string; date?: string | null; face: FaceLook; gone?: true };
+export type Lined = { id: string; title: string; sub: string; address?: string; date?: string | null; face: FaceLook; gone?: true };
 const gone = (id: string, title: string): Lined => ({ id, title, sub: "", face: { icon: "mail", square: true }, gone: true });
 export function mailLine(m: Target): Lined {
   if (m.gone) return gone(m.id, "A mail that is not in your mailbox any more");
   const from = sender(m.from);
-  return { id: m.id, title: from.name, sub: m.subject || "No subject", date: m.date, face: { text: from.face } };
+  return { id: m.id, title: from.name, sub: m.subject || "No subject", address: m.from.address ?? undefined, date: m.date, face: { text: from.face } };
 }
 export function thingLine(id: string, item: Item | null): Lined {
   if (!item || item.status === "gone") return gone(id, "A thing that is not in Iris any more");

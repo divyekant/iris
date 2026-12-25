@@ -321,6 +321,8 @@ pub struct Brief {
     /// The open changesets and their actions that wait for a person
     /// (specification 2, section 5.5).
     pub review: crate::review::Review,
+    /// The things that the person set aside until a day (card R6-41).
+    pub later: crate::later::Later,
 }
 
 /// The items of one `bundle` rule: the count, and the newest
@@ -1234,7 +1236,7 @@ pub fn brief(store: &Store, now: i64) -> Result<Brief> {
         Ok(Brief {
             you_owe: section(&you_owe)?,
             owed_to_you: section(&owed)?,
-            conversations: section(&conversations)?,
+            conversations: section(&not_later(c, now, conversations)?)?,
             records,
             feed: section(&feed)?,
             signals: section(&signals)?,
@@ -1245,17 +1247,37 @@ pub fn brief(store: &Store, now: i64) -> Result<Brief> {
             not_understood,
             unconfirmed: crate::ledger::unconfirmed(c)?,
             oldest_fetched,
-            proposal: Some(verb_counts(c, TRIAGE_OPEN)?),
+            proposal: Some(verb_counts(
+                c,
+                &format!(
+                    "{TRIAGE_OPEN} AND {}",
+                    crate::later::not_away("cs", "c.id", &iris_store::today(c, now)?)
+                ),
+            )?),
             handled: Handled {
                 count: hidden + by_rule.count,
                 verbs: by_rule.verbs,
             },
             bundles,
             hidden,
-            review: crate::review::review_counts(c)?,
+            review: crate::review::review_counts(c, now)?,
+            later: crate::later::in_brief(c, now)?,
         })
     })?;
     Ok(brief)
+}
+
+/// The section `sql` of the conversations with no conversation that the
+/// person set aside until a later day (card R6-41). [`needs_you_sql`] keeps
+/// these conversations, so a summary stays ready for Later.
+fn not_later(
+    c: &Connection,
+    now: i64,
+    (filter, order): (String, String),
+) -> iris_store::Result<(String, String)> {
+    let today = iris_store::today(c, now)?;
+    let shown = crate::later::not_away("v", "item.id", &today);
+    Ok((format!("({filter}) AND {shown}"), order))
 }
 
 /// One page of a list section of the brief.
@@ -1284,7 +1306,7 @@ pub fn brief_section(
     after: Option<&str>,
 ) -> Result<Option<SectionPage>> {
     check_limit(limit)?;
-    let sql = &match (SECTIONS.iter().position(|n| *n == name), bundle_rule(name)) {
+    let sql = match (SECTIONS.iter().position(|n| *n == name), bundle_rule(name)) {
         (Some(index), _) => section_sql(now)[index].clone(),
         (None, Some(rule)) => bundle_sql(now, rule),
         (None, None) if name == HIDDEN => hidden_sql(now),
@@ -1295,6 +1317,10 @@ pub fn brief_section(
         .transpose()?;
     let rule = bundle_rule(name);
     let read = store.read_snapshot(|c| {
+        let sql = match name {
+            "conversations" => &not_later(c, now, sql.clone())?,
+            _ => &sql,
+        };
         let page = read_section(c, sql, &tails(now), limit + 1, after.as_deref())?;
         // A bundle is there while the active policy has its `bundle` rule,
         // or while an item is in it (until the next attention refresh).

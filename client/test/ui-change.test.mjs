@@ -197,3 +197,17 @@ test("more than 500 decisions go out in batches of the engine", () => {
   assert.deepEqual(batches(Array.from({ length: 1201 }, (_, i) => i)).map((b) => b.length), [500, 500, 201]);
   assert.deepEqual(batches([]), []);
 });
+
+test("the author writes a new version and nothing of the old one is left: the page does not say that Iris refused it", () => {
+  const c = request([act(1, "archive", 2, "replaced")], { state: "draft" });
+  assert.equal(answer({ c, entries: {} }, ""), null);
+  assert.equal(title(c), "A change to your mailbox");
+});
+
+test("while Iris only looks, only a change of the mailbox waits", () => {
+  const mine = (n, verb, state) => act(n, verb, 1, state, { decision: { state, by: "person" } });
+  const said = (...actions) => answer({ c: request(actions), entries: {} }, "looks");
+  assert.match(said(mine(1, "archive", "approved")).text, /^Iris only looks now, so this waits until/);
+  assert.match(said(mine(1, "archive", "approved"), mine(2, "close", "applied")).text, /^Iris only looks now, so 1 change waits until/);
+  assert.equal(said(mine(2, "close", "approved")).text, "Iris makes the change now.");
+});
