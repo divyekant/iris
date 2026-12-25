@@ -644,8 +644,18 @@ for (const [now, says, next] of SHUT)
         go("write");
         later.destroy();
       } else {
-        await page.press(next);
-        await until(() => (page.flushSync(), page.field("body")?.value === "My own words"));
+        // The page opens again, and Iris does not have the draft.
+        page.destroy();
+        const later = await open(`write/${place}`);
+        await later.says(says);
+        assert.ok(!later.button("Send") && later.target.textContent.includes("My own words"));
+        await later.press(next);
+        await until(() => (later.flushSync(), later.field("body")?.value === "My own words"));
+        engine.write = () => [201, { write: "cs-5" }];
+        await later.press("Send");
+        await later.says("This mail leaves soon");
+        assert.deepEqual([sent.at(-1).body.account, sent.at(-1).body.draft], ["a-2", undefined]);
+        later.destroy();
       }
       engine.late = undefined;
     }
@@ -675,6 +685,17 @@ test("a draft of a reply that a newer mail stops goes into a new reply, which an
   } finally {
     [START.parent, START.conversation] = was;
   }
+});
+
+test("words of a reply whose draft is gone show under its conversation, with a way to a new reply", async () => {
+  engine.accounts[0].state = null;
+  store("d-51", { account: "a-1", to: [dana.address], cc: [], subject: "", body: "Yes, on Tuesday.", key: "k", sig: JSON.stringify([["t-1", "m-9"]]), flags: [], draft: { draft: "d-51", account: "a-1" } });
+  const page = await open("write/d-51");
+  await page.says("Iris does not have this draft any more.");
+  await page.says("Can you sign?");
+  assert.ok(!page.button("Send") && page.target.textContent.includes("Yes, on Tuesday."));
+  await page.press("Make a new reply");
+  await until(() => (page.flushSync(), page.target.querySelector("textarea")?.value === "Yes, on Tuesday."));
 });
 
 test("a draft of this window that another window sends has no Send either, and its page gives it back after a stop", async () => {

@@ -82,8 +82,16 @@ function parentOf(sig: string): string {
 /** The mail of the draft `id` that the engine took, and that did not leave yet as far as this window knows. */
 export const takenOf = (id: string): Taken | undefined => read<Taken>(`${writePlace(id)}.taken`);
 
-/** This window has words of the person for the draft `id`. */
-export const keptOf = (id: string): boolean => !!read(writePlace(id));
+/** This window has words of the person for the draft `id`. `thread`: the conversation of a reply, which only the signature of the form has. */
+export function keptOf(id: string): { thread: string } | undefined {
+  const form = read<Form>(writePlace(id));
+  try {
+    const [of] = form ? JSON.parse(form.sig) : [];
+    return form && { thread: Array.isArray(of) ? String(of[0]) : "" };
+  } catch {
+    return form && { thread: "" };
+  }
+}
 
 /**
  * The draft that the engine made of the words of the draft `id`, when it could not change that one. The engine does not

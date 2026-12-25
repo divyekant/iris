@@ -278,7 +278,7 @@ A ledger row of a change in `writing` after a crash or a lost answer:
   request hash does not include `version`.
 - After a 409 with `stale`, or a 400 for a press with a `draft`, the write
   views of both looks read the draft again. If its `change` is null, or the
-  draft is gone, the view keeps the words, says why, and offers no Send for
+  draft is gone, the open form keeps the words, says why, and offers no Send for
   that draft (`shutBy` in `client/src/api.ts`). If the mail of the draft is
   on its way or can have left, the view leads to that mail. If not, one step
   takes the words into a new mail.
@@ -334,7 +334,11 @@ still leave, the view shows no form. It
 says why and links to a new write: "A new mail came into this thread.
 Write a new reply." with a link to the reply of the thread when
 `newer_mail` is true, else "This draft cannot change now." with a link
-to a new mail. A saved form of the draft link does not show.
+to a new mail. In the default look, a saved form of the draft link does
+not show. It stays in the window, and it shows when the draft can change
+again. The new look (`docs/specs/2026-12-25-new-look.md`) shows the words
+of a saved form with no field and no Send, also when the draft is gone
+(404), with the reason and the next step of the rule above.
 
 If the draft read of the Outbox fails after a cancel, each later poll of
 the Outbox tries it again, until the engine answers.
