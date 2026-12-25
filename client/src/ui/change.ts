@@ -23,8 +23,8 @@ export function who(c: Changeset): string {
 }
 // These change what Iris says of a mail, not your mailbox, so Iris does them also while it only looks (spec 2, section 4).
 const INSIDE = ["close", "decline", "defer", "correct", "skip", "mute", "dismiss"];
-/** Iris only looks: does an approval of these changes wait? */
-export const looks = (mode: string | undefined, actions: Action[]): boolean => mode === "observe" && actions.some((a) => !INSIDE.includes(a.verb));
+/** Iris only looks: does an approval of these changes wait? An undo names the step that it takes back, and Iris does not hold it (spec 2, section 7.4). */
+export const looks = (mode: string | undefined, actions: Action[]): boolean => mode === "observe" && actions.some((a) => !a.targets.ledger?.length && !INSIDE.includes(a.verb));
 /** The author reads your words and writes a new version. The rules of Iris do not read, and you do not write to yourself. */
 export const listens = (c: Changeset): boolean => c.author.kind === "agent" || c.author.kind === "local";
 

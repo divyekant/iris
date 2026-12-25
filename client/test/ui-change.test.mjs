@@ -76,6 +76,8 @@ test("the answer says what you decided, what Iris does now, and what holds it", 
 test("while Iris only looks, a change of your mailbox waits, and a change of what Iris says does not", () => {
   assert.equal(looks("observe", [act(1, "close", 0)]), false);
   assert.equal(looks("observe", [act(1, "close", 0), act(2, "archive", 1)]), true);
+  // An undo names its entry of the history: Iris does it also while it only looks.
+  for (const verb of ["restore", "untrash", "inbox"]) assert.equal(looks("observe", [act(3, verb, 1, "approved", { targets: { ledger: ["l-7"] } })]), false);
   assert.equal(looks("apply", [act(2, "archive", 1)]), false);
   assert.equal(looks(undefined, [act(2, "archive", 1)]), false);
 });
