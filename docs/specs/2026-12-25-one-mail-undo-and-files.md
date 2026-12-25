@@ -47,8 +47,12 @@ The chain has only step 1 links, because step 2 only moves the mail out of the
 inbox. Each step of the chain reverses the step before it, and a row with `done`
 is a change that the provider confirmed. So the newest row with `done` decides:
 an odd number of steps from the entry is back. If the trash had taken the mail
-from outside the inbox, the mail is back only after an `applied` step 2 that has
-the mail. So a failed step 2 keeps the mail undoable.
+from outside the inbox, the mail needs a later step 2 too. Step 2 counts for the
+mail in two cases: the step 2 entry has the mail with `done`, or the step 2 entry
+is `applied` and has the mail. So a step 2 that fails after it archived one of two
+mails gives back the first mail, and the second mail stays undoable. If Gmail did
+archive the second mail (an unknown result), the next undo finds no `INBOX` on it,
+its step 2 is `applied`, and the mail is back.
 
 One view, `ledger_message_back`, holds this rule. Each reader uses the view: the
 apply, `ledger_can_undo`, the end of an undo, and the API.
@@ -62,6 +66,11 @@ apply, `ledger_can_undo`, the end of an undo, and the API.
 | A part names only mails that the entry changed (`done`), and only for an entry of a mailbox verb. Its rows exist before the link, and do not change after it. | The triggers `ledger_undo_insert` and `ledger_undo_part_*` |
 | An entry becomes `undone` after a whole undo as today. After a part undo, it becomes `undone` when each mail that it changed, and that is not gone, is back, and no other undo of it is open. `undone_by` is then the entry of step 1 of the last part. | The end of an undo in `iris-apply` |
 | `can_undo` is true only if one or more mails are not back. | The view `ledger_can_undo` |
+
+An `undone` entry stays `undone`, as today. If the person undoes the last part undo,
+its mail is not back, and the page shows it as `changed` with `can_undo` false. The
+way back is the undo of the newest entry (the undo of the part undo), which is an
+ordinary entry with its own undo. No row leaves the state `undone`.
 
 All other rules of section 7.4 stay: the mails that changed after the entry stay
 as they are, the mode `observe` does not hold an undo, an undo does not expire,
@@ -123,7 +132,7 @@ at a time: `{"messages": [...], "next"}`. Each one is a message summary with
   that the clean text does not use is still a file of the mail.
 - `size` is the decoded size in bytes.
 - `cut` is true when a limit of `iris-clean` stopped the list (500 parts, 8
-  levels, 1 MiB of MIME fields).
+  levels, 1 MiB of MIME fields, 8 MiB of outline).
 - `blocked` is the reason why Iris does not give the files, or null.
 
 `GET /api/messages/{id}/files/{index}` gives the bytes of one file.
@@ -136,11 +145,27 @@ at a time: `{"messages": [...], "next"}`. Each one is a message summary with
   person releases the mark or trusts the sender, the file opens.
 - The download reads the raw file again in parts of 64 KiB and decodes each part.
   It holds no full file.
-- Only the parse needs the full raw message in memory, because `mail-parser` reads
-  one slice. One parse runs at a time in the process, and the memory is free
-  before the first byte goes out. A raw message larger than 150 MiB (the limit
-  of the largest provider) is a 409.
+- The parse has a fixed bound, see "The outline" below.
 - The guard of the API applies: the bound address, the origin and the token.
+
+**The outline.** `mail-parser` reads one slice. A raw mail of 35 MB in memory breaks
+the memory limit of specification 1 (50 MB for the program). So `iris-clean` reads
+the raw file as a stream and makes an outline: the same bytes, without the middle of
+each long base64 run.
+
+- A run is a sequence of bytes of `A-Z a-z 0-9 + / =`, CR and LF, with no empty line.
+  The outline keeps the first 4 KiB and the last 4 KiB of each run.
+- A run holds no structure. A boundary line starts with `--`, a header has a `:`, a
+  folded line starts with a space or a tab, and an empty line ends the run. So
+  `mail-parser` finds the same parts in the outline as in the full message.
+- The outline keeps a list of the dropped ranges, and maps each part to its range in
+  the raw file. The size and the download read this range of the raw file.
+- The outline has at most 8 MiB, the limit that understanding uses for a raw message.
+  A larger outline (a large file that is not base64) stops there, `cut` is true, and
+  a part that reaches the end of the outline is not in the list.
+- One parse runs at a time in the process. Its memory is free before the first byte
+  of the answer goes out. The peak is the outline and the part table of
+  `mail-parser` (at most 1 MiB of MIME fields, `iris_clean::MIME_FIELD_LIMIT`).
 
 **The file name.** `iris_clean` cleans the name one time. The list and the header
 use the same clean name:
@@ -168,8 +193,9 @@ with ASCII only.
 - An own MIME parser that reads a stream: `mail-parser` is the library of the
   product (decision D3), and a second parser can see other parts than the
   clean text sees. `mail-parser` has no stream API.
-- `memmap2` for the parse: one more dependency and unsafe code. A damaged disk
-  read then stops the engine with a signal. The parse is short.
+- The full raw message in memory for the parse: 35 MB for a file of 25 MB.
+- `memmap2` for the parse: one more dependency and unsafe code. The pages of the map
+  count as memory of the program, and a damaged disk read stops the engine with a signal.
 - The type of the mail in `Content-Type`: a browser can act on it. The client has
   the type in the list.
 - The files in `GET /api/messages/{id}`: each read of a mail would parse the raw file.
@@ -187,12 +213,15 @@ For all other input, the safe result is a 4xx answer with no write, or a list wi
 | A whole undo while a part is open, or a part while a whole undo is open | The whole undo is a 409. The part has nothing to do for a mail of the whole undo | The same test |
 | The person archives a mail again after it came back, then undoes the rest | The mail stays archived | `a_whole_undo_leaves_a_mail_that_is_back` |
 | The undo of a part undo (the mail is archived again) | The mail is not back, and the person can take it back again | `the_undo_of_a_part_makes_the_mail_undoable` |
-| Step 2 of a part undo of a `trash` fails | The mail is not back. A new part undo archives it | `a_failed_second_step_keeps_the_mail_undoable` |
+| Step 2 of a part undo of a `trash` fails after some of its mails | A mail with `done` in step 2 is back. Each other mail is not back, and a new part undo archives it | `a_failed_second_step_keeps_the_mail_undoable` |
+| The undo of the last part undo of an `undone` entry | The entry stays `undone`. The new entry has the undo | `an_undone_entry_stays_undone` |
 | Any order of part undos, whole undos and undos of undos | `back`, `returned` and the state of the entry agree with a model of the mailbox | A property test |
 | Broken MIME: no end boundary, wrong base64, cut bytes, deep nesting | A list with `cut` or a shorter file. No panic, and the size in the list is the number of bytes of the download | A property test on changed messages |
 | A file name with a path, control characters, text direction marks, quotes or 10,000 characters | The clean name of section 3 | A property test on the name and on the header |
 | An index that is not in the list | 404 | `files.rs` |
-| The raw file is not there, or is too large | 409 with the reason | `files.rs` |
+| The raw file is not there | 409 with the reason | `files.rs` |
+| A mail with 25 MB of base64, on many lines or on one line | The outline is smaller than 64 KiB, and the list is the list of the full parse | A property test: the parts of the outline are the parts of the full message, for generated and changed messages |
+| A mail with more than 8 MiB that is not base64 | `cut` is true, and the files before the limit are in the list | `files.rs` |
 | The raw file changes or goes during a download | The open file stays readable, because the store replaces a file only with a rename | `files.rs` |
 | A read error in the middle of a download | The answer ends early. `Content-Length` shows it to the browser | None: no test can make the error on both systems |
 
@@ -239,8 +268,8 @@ None.
   archived, and the entry keeps its undo. Red if the undo takes the whole entry.
 - After three part undos the entry is `undone`. Red if it stays `applied`.
 - The same press two times writes one changeset. Red if it writes two.
-- A 25 MB file downloads with the same SHA-256, and the reader of the download holds
-  at most 256 KiB. Red if the download holds the file.
+- A 25 MB file downloads with the same SHA-256, and its outline is smaller
+  than 64 KiB. Red if the list or the download holds the file.
 - A hostile mail gives no byte of a file. Red if the status is not 409.
 
 ## Verify
