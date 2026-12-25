@@ -243,6 +243,7 @@ test("a mail that waits to leave keeps its time and Stop it, also when another c
       await comes(page, /^Leaves in 0:/);
       // The author sends a new version in that minute, with another change.
       at.revise([action(2, "label", 5002, 35, { args: { label: "Receipts" } })], "And a label.");
+      await comes(page, "And a label.");
     }
     await comes(page, /^Leaves in 0:/);
     await button(page, "Approve").waitFor();
