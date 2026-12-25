@@ -61,7 +61,7 @@
   {:else if answer?.answer == null}
     <p>{answer?.read ? "Your mail does not answer this question." : "Iris found no mail for this question."}</p>
   {:else}
-    <p>{#each saying(answer.answer, answer.sources) as { text, last, marks }, k (k)}{text}{#if marks.length}<span class="whole">{last}{#each marks as mark, m (m)}{@const n = number(mark)}<button type="button" class="mark" aria-label="Mail {n}: {mails[n - 1].title}" onclick={() => open(mark.message.id)}>{n}</button>{/each}</span>{/if}{/each}</p>
+    <p>{#each saying(answer.answer, answer.sources) as { text, last, marks }, k (k)}{text}{#if marks.length}<span class="whole">{last}{#each marks as mark, m (m)}{@const n = number(mark)}<button type="button" class="mark" aria-label="Mail {n}: {mails[n - 1].title}{mark.stranger ? '. You do not know this sender' : ''}" onclick={() => open(mark.message.id)}>{n}</button>{/each}</span>{/if}{/each}</p>
   {/if}
   {#if answer?.read}<p class="fine muted">Iris read {answer.read} {answer.read === 1 ? "mail" : "mails"}.{#if cost(answer.cost_micro_usd)}{" "}{cost(answer.cost_micro_usd)}.{/if}</p>{/if}
 {/snippet}

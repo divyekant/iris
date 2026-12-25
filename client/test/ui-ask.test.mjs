@@ -64,6 +64,7 @@ test("desktop: the answer, its mails, and the next question below the first", as
   await main.getByText(/^Your flight to Tokyo leaves/).waitFor();
   assert.match(await main.innerText(), /Iris read 6 mails\. 0\.3 cents\./);
   assert.match(await main.getByRole("complementary").innerText(), /From these mails\s+1\s+Your flight to Tokyo: QX7K2P\s+Example Air, .*You do not know this sender/);
+  await main.getByRole("button", { name: /^Mail 1: Your flight to Tokyo: QX7K2P\. You do not know this sender$/ }).first().waitFor();
   // Enter asks. With no words, the field says what to write.
   await field(page).press("Enter");
   await main.getByRole("alert").getByText("For example: Who booked the hotel?").waitFor();
@@ -175,6 +176,25 @@ test("the page with no question asks for one", async () => {
   await field(page, "Ask a question").fill("When does my flight leave?");
   await field(page, "Ask a question").press("Enter");
   await page.locator("main").getByText(/^Your flight to Tokyo leaves/).waitFor();
+  await page.close();
+});
+
+test("phone: Enter keeps the next question in the open field while Iris reads", async () => {
+  const page = await start(PHONE, "#/find/ask");
+  const main = page.locator("main");
+  let free;
+  const wait = new Promise((done) => (free = done));
+  await page.route("**/api/ask", async (route) => (await wait, route.continue()));
+  await ask(page, "When does my flight leave?", undefined, true);
+  await main.getByText("Iris reads your mail").waitFor();
+  await page.getByRole("button", { name: "Ask another question" }).click();
+  await field(page).fill("What did Priya ask?");
+  await field(page).press("Enter");
+  assert.equal(await field(page).inputValue(), "What did Priya ask?");
+  free();
+  await main.getByText(/^Your flight to Tokyo leaves/).waitFor();
+  await field(page).press("Enter");
+  await main.locator(".now").getByText(/^Priya asked you/).waitFor();
   await page.close();
 });
 

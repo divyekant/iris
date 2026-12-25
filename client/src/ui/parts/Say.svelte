@@ -29,6 +29,8 @@
     if (full) field.style.height = `${Math.min(field.scrollHeight, most)}px`;
   });
   function send() {
+    // The step before still runs, so these words wait here.
+    if (words.send.busy) return;
     if (ready) close?.(true);
     if (words.text.trim()) return words.send.act();
     missing = true;
