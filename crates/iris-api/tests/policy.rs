@@ -260,6 +260,44 @@ async fn a_file_that_is_not_valid_shows_its_line_and_can_be_discarded() {
     );
 }
 
+/// A discard names the file that the person saw. Another file stays.
+#[tokio::test]
+async fn a_discard_names_the_file() {
+    let d = open("discard-seen");
+    for (text, state) in [("mode = ", "invalid"), (FILE, "changed")] {
+        d.write(text);
+        let v = d.get().await;
+        assert_eq!(v["file"]["state"], state);
+        let seen = v["file"]["sha256"].clone();
+        d.write("# newer\n");
+        for wrong in [
+            seen.clone(),
+            json!("missing"),
+            json!("unreadable"),
+            json!(""),
+        ] {
+            let (code, _) = d.post("discard", json!({ "seen": wrong })).await;
+            assert_eq!(code, StatusCode::CONFLICT, "{wrong}");
+        }
+        for bad in [
+            json!({ "saw": seen }),
+            json!({ "seen": 1 }),
+            json!({ "seen": "x".repeat(200) }),
+        ] {
+            let (code, _) = d.post("discard", bad.clone()).await;
+            assert_eq!(code, StatusCode::BAD_REQUEST, "{bad}");
+        }
+        let there = std::fs::read_to_string(d.0.join("policy.toml")).unwrap();
+        assert_eq!(there, "# newer\n");
+        d.write(text);
+        let (code, v) = d.post("discard", json!({ "seen": seen })).await;
+        assert_eq!(
+            (code, &v["file"]["state"]),
+            (StatusCode::OK, &json!("missing"))
+        );
+    }
+}
+
 /// Each change names the version that the person saw: `null` is the policy
 /// of the first start, and a body with no `version` field is refused (#145).
 #[tokio::test]

@@ -592,6 +592,7 @@ An `allow` rule never matches an action with no message.
   of the active policy, changes only the lines of that change, and keeps all
   other text and comments. If the file on disk is not the same as the active
   policy, the person first confirms or discards that difference.
+  A discard names the file that the person saw, and another file stays.
   A discard writes the text of the active policy to `policy.toml`. At the
   first start there is no active text, so no new file is written. A change
   and a discard keep the old file as a copy (`policy.toml.saved-<seconds>`)

@@ -363,15 +363,16 @@ test("a change behind your back never takes the place of what you looked at", as
   await pane(page, "Use the new rules").waitFor();
   await page.close();
   // A no is for the file that you saw too, and the page did not read the new one yet.
-  for (const [seen, no] of [[file, "Keep the old rules"], [{ state: "invalid", error: { line: 14, message: "“archve” is not a verb" } }, "Drop my edit"], [{ state: "missing" }, "Write the file again"]]) {
+  for (const [seen, no] of [[file, "Keep the old rules"], [{ state: "invalid", error: { line: 14, message: "“archve” is not a verb" }, sha256: "2".repeat(64) }, "Drop my edit"], [{ state: "missing" }, "Write the file again"]]) {
     now = policy({ file: seen });
-    page = await start(DESKTOP, "#/settings/rules", { policy: () => now });
+    // The engine drops only the file that the call names.
+    page = await start(DESKTOP, "#/settings/rules", { policy: () => now, "POST policy/discard": ({ seen }) => (seen === (now.file.sha256 ?? "missing") ? (now = policy()) : [409, { error: "The policy file changed again. Look at the new change." }]) });
     await pane(page, no).waitFor();
     now = policy({ file: { ...file, sha256: "1".repeat(64) } });
     await pane(page, no).click();
-    await page.getByRole("alert").filter({ hasText: "The file changed a moment ago, so Iris did not touch it." }).waitFor();
+    await page.getByRole("alert").filter({ hasText: "The policy file changed again." }).waitFor();
     await pane(page, "Look at the new change").waitFor();
-    assert.deepEqual(page.sent, []);
+    assert.deepEqual(page.sent, [["policy/discard", { seen: seen.sha256 ?? "missing" }]]);
     await page.close();
   }
   // The question before a removal: it goes away with the rule that it is about.
@@ -407,7 +408,7 @@ test("an edit of a rule around the read of its history shows no change of the ot
 test("the old rules stay, and the page names the copy of your file", async () => {
   for (const [file, button, title] of [
     [fixtures.policy.file, "Keep the old rules", "Iris keeps the old rules"],
-    [{ state: "invalid", error: { line: 14, message: "“archve” is not a verb" } }, "Drop my edit", "Iris keeps the old rules"],
+    [{ state: "invalid", error: { line: 14, message: "“archve” is not a verb" }, sha256: "2".repeat(64) }, "Drop my edit", "Iris keeps the old rules"],
     [{ state: "missing" }, "Write the file again", "The file is there again"],
   ]) {
     let now = policy({ file });
@@ -417,7 +418,7 @@ test("the old rules stay, and the page names the copy of your file", async () =>
     await pane(page, button).click();
     await page.locator(".pane").getByText(title, { exact: true }).waitFor();
     assert.equal(await page.getByText("with the name policy.toml.saved-1").count(), saved ? 1 : 0);
-    assert.deepEqual(page.sent, [["policy/discard", {}]]);
+    assert.deepEqual(page.sent, [["policy/discard", { seen: file.sha256 ?? "missing" }]]);
     await page.close();
   }
 });

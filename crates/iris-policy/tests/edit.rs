@@ -329,6 +329,54 @@ fn saved(d: Discarded) -> String {
 }
 
 #[test]
+fn a_discard_drops_only_the_file_that_the_person_saw() {
+    let (_d, s) = store("discard-seen");
+    let path = s.dir().join(FILE);
+    let text = format!("version = 0\nmode = \"apply\"\n{}", rule(2));
+    std::fs::write(&path, &text).unwrap();
+    confirm(&s, &sha256_hex(&text), 1).unwrap();
+    // No file, a valid one, one with an error, one that is not text, one that is too large, and one that nobody can read.
+    let large = vec![b'#'; 300 * 1024];
+    let files: [Option<&[u8]>; 5] = [
+        None,
+        Some(b"version = 0\nmode = \"observe\"\n"),
+        Some(b"mode = "),
+        Some(b"\xff\xfe"),
+        Some(&large),
+    ];
+    let put = |f: Option<&[u8]>| {
+        let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_dir(&path);
+        if let Some(b) = f {
+            std::fs::write(&path, b).unwrap();
+        }
+        file_mark(s.dir())
+    };
+    for (i, seen) in files.iter().enumerate() {
+        for (j, now) in files.iter().enumerate() {
+            let seen = put(*seen);
+            put(*now);
+            let done = discard_seen(&s, &seen).unwrap();
+            if i == j {
+                assert!(matches!(done, Discarded::Done { .. }), "{i}: {done:?}");
+                assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
+            } else {
+                assert_eq!(done, Discarded::FileChanged, "{i} {j}");
+                assert_eq!(std::fs::read(&path).ok().as_deref(), *now);
+            }
+        }
+    }
+    put(None);
+    std::fs::create_dir(&path).unwrap();
+    assert_eq!(file_mark(s.dir()), "unreadable");
+    assert_eq!(discard_seen(&s, "missing").unwrap(), Discarded::FileChanged);
+    assert!(path.is_dir());
+    let done = discard_seen(&s, "unreadable").unwrap();
+    assert!(matches!(done, Discarded::Done { .. }), "{done:?}");
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
+}
+
+#[test]
 fn a_discard_keeps_a_copy_and_writes_the_active_text() {
     let (_d, s) = store("discard");
     let path = s.dir().join(FILE);

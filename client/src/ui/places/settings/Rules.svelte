@@ -55,8 +55,6 @@
     const before = policy.data;
     try {
       await policy.write(async () => {
-        // shortcut: the engine drops each file, so look one more time if it is the one that you saw (#1362).
-        if (step === "discard" && other(before, await policy.read())) throw new Error("The file changed a moment ago, so Iris did not touch it. Look at it again.");
         const answer = await post<Answer>(`policy/${step}`, body);
         done = { ...said(answer.saved), version: answer.version };
         return answer;
@@ -72,8 +70,10 @@
     change(() => ([busy, problem, filed] = ["", failed, failed ? undefined : done]));
   }
   const copy = (name: string | null | undefined) => (name ? `Iris kept a copy of your file, with the name ${name}.` : "");
-  const drop = () => send("discard", {}, (name) => ({ title: "Iris keeps the old rules", text: copy(name) }));
-  const again = () => send("discard", {}, () => ({ title: "The file is there again", text: "It has the rules below." }));
+  // The engine drops only the file that you saw.
+  const seen = () => ({ seen: file?.state === "missing" ? "missing" : file && "sha256" in file ? (file.sha256 ?? "") : "" });
+  const drop = () => send("discard", seen(), (name) => ({ title: "Iris keeps the old rules", text: copy(name) }));
+  const again = () => send("discard", seen(), () => ({ title: "The file is there again", text: "It has the rules below." }));
 
   const bar = $derived.by((): Bar | undefined => {
     if (!file || !why) return undefined;
