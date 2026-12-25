@@ -81,6 +81,10 @@ pub struct Status {
     /// No model call runs before it, unless the person asks for a try now
     /// (`POST /api/model/try`, issue #136).
     pub model_retry_at: Option<String>,
+    /// True while the last call with this key and model failed. It stays
+    /// true after the wait (`model_retry_at`). A call that works, a new key
+    /// or a new model ends it, so `false` does not prove that a call worked.
+    pub model_fails: bool,
 }
 
 #[derive(Debug, Serialize, PartialEq)]
@@ -453,6 +457,7 @@ pub fn status(store: &Store) -> Result<Status> {
         let model_retry_at = iris_understand::batch::retry_after(c)?
             .filter(|&t| t > now)
             .map(rfc3339);
+        let model_fails = iris_understand::batch::failing(c)?;
         let (time_zone, time_zone_set) = zone_of(c)?;
         Ok(Status {
             mode: iris_policy::active(c)?.policy.mode.name(),
@@ -463,6 +468,7 @@ pub fn status(store: &Store) -> Result<Status> {
             time_zone,
             time_zone_set,
             model_retry_at,
+            model_fails,
         })
     })?;
     settle_runs(store, &mut status.accounts)?;
