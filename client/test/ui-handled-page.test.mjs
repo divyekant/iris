@@ -286,25 +286,25 @@ test("the page reads again while Iris still checks, and shows the mails when the
 });
 
 test("the page is done only when no older change waits, also when the next read fails", async () => {
-  // The brief names 200 changes at most. `more` counts the older ones.
+  // The brief names 200 changes at most. `more` counts the older ones, and `older` their mails.
   const ids = Array.from({ length: 200 }, (_, n) => `l-${300 - n}`);
-  const answers = { brief: unsure(ids, 200, { more: 2 }), "ledger/unconfirmed/dismiss": { dismissed: 200 } };
-  for (const id of [...ids, "l-9", "l-8"]) Object.assign(answers, { [`ledger/${id}`]: entry(id), [`ledger/${id}/unknown`]: { messages: [mail(Number(id.slice(2)))], next: null } });
+  const answers = { brief: unsure(ids, 200, { more: 2, older: 11 }), "ledger/unconfirmed/dismiss": { dismissed: 200 } };
+  for (const id of [...ids, "l-9", "l-8"]) Object.assign(answers, { [`ledger/${id}`]: entry(id, id === "l-9" ? { messages: 10, unknown: 10 } : {}), [`ledger/${id}/unknown`]: { messages: Array.from({ length: id === "l-9" ? 10 : 1 }, (_, n) => mail(Number(id.slice(2)) + 1000 * n)), next: null } });
   const page = await start(PHONE, "#/brief/check", answers);
-  await title(page, "Check 202 mails in your mailbox");
+  await title(page, "Check 211 mails in your mailbox");
   for (let n = 0; n < 39; n++) await button(page, "Show more").last().click();
   await page.locator("[data-k='m:m-101']").waitFor();
   answers.brief = { error: "The store is busy." };
   await button(page, "I looked at these 200").click();
-  await title(page, "Check 2 mails in your mailbox");
+  await title(page, "Check 11 mails in your mailbox");
   await page.getByText("Iris could not read the older changes. The store is busy.").waitFor();
   assert.equal(await page.getByText("You checked your mailbox").count(), 0);
   assert.deepEqual(await misfits(page), []);
   // The page reads again alone, and the person does not have to wait for that.
-  answers.brief = unsure(["l-9", "l-8"], 2);
+  answers.brief = unsure(["l-9", "l-8"], 11);
   await button(page, "Try again").click();
   await page.locator("[data-k='m:m-8']").waitFor();
-  await title(page, "Check 2 mails in your mailbox");
+  await title(page, "Check 11 mails in your mailbox");
   answers.brief = { error: "The store is busy." };
   await button(page, "I looked at them").click();
   await title(page, "You checked your mailbox");

@@ -1053,7 +1053,7 @@ async fn the_brief_shows_unconfirmed_messages_until_dismissed() {
     assert_eq!(code, StatusCode::OK);
     assert_eq!(
         brief["unconfirmed"],
-        json!({"messages": 2, "entries": [format!("l-{first}")], "more": 0, "waiting": 0})
+        json!({"messages": 2, "entries": [format!("l-{first}")], "more": 0, "older": 0, "waiting": 0})
     );
 
     // The line showed `first`. A later failure comes before the dismissal.
@@ -1067,7 +1067,7 @@ async fn the_brief_shows_unconfirmed_messages_until_dismissed() {
     let (_, brief) = call(&s, false, "/api/brief").await;
     assert_eq!(
         brief["unconfirmed"],
-        json!({"messages": 1, "entries": [format!("l-{second}")], "more": 0, "waiting": 0})
+        json!({"messages": 1, "entries": [format!("l-{second}")], "more": 0, "older": 0, "waiting": 0})
     );
     // A second dismissal of the same entry changes nothing.
     let (_, b) = dismiss(&s, json!({"entries": [format!("l-{first}")]})).await;
@@ -1086,7 +1086,7 @@ async fn the_brief_shows_unconfirmed_messages_until_dismissed() {
     let (_, brief) = call(&s, false, "/api/brief").await;
     assert_eq!(
         brief["unconfirmed"],
-        json!({"messages": 0, "entries": [], "more": 0, "waiting": 0})
+        json!({"messages": 0, "entries": [], "more": 0, "older": 0, "waiting": 0})
     );
 }
 
@@ -1099,20 +1099,22 @@ async fn one_dismissal_ends_a_full_line() {
     let dir = temp("unconfirmed-full");
     let s = store(&dir);
     let max = iris_api::MAX_LIMIT as usize;
-    let ids: Vec<i64> = (0..=max).map(|_| unconfirmed(&s, &[1, 2], &[])).collect();
+    // The oldest change has another count of mails than the others.
+    let mut ids = vec![unconfirmed(&s, &[1, 2, 3], &[])];
+    ids.extend((0..max).map(|_| unconfirmed(&s, &[1, 2], &[])));
     let (_, brief) = call(&s, false, "/api/brief").await;
     let line = &brief["unconfirmed"];
     let shown: Vec<Value> = line["entries"].as_array().unwrap().clone();
     assert_eq!(shown.len(), max);
     assert_eq!(line["messages"], 2 * max as i64);
-    assert_eq!(line["more"], 1);
+    assert_eq!((&line["more"], &line["older"]), (&json!(1), &json!(3)));
     assert_eq!(shown[0], format!("l-{}", ids[max]));
     let (code, b) = dismiss(&s, json!({ "entries": shown })).await;
     assert_eq!((code, b), (StatusCode::OK, json!({"dismissed": max})));
     let (_, brief) = call(&s, false, "/api/brief").await;
     assert_eq!(
         brief["unconfirmed"],
-        json!({"messages": 2, "entries": [format!("l-{}", ids[0])], "more": 0, "waiting": 0})
+        json!({"messages": 3, "entries": [format!("l-{}", ids[0])], "more": 0, "older": 0, "waiting": 0})
     );
 }
 
@@ -1132,7 +1134,7 @@ async fn a_removed_account_has_no_unconfirmed_line() {
         let (_, brief) = call(&s, false, "/api/brief").await;
         assert_eq!(
             brief["unconfirmed"],
-            json!({"messages": 0, "entries": [], "more": 0, "waiting": 0}),
+            json!({"messages": 0, "entries": [], "more": 0, "older": 0, "waiting": 0}),
             "{state}"
         );
     }
@@ -1152,7 +1154,7 @@ async fn the_line_waits_for_the_end_of_the_recovery() {
     let (_, brief) = call(&s, false, "/api/brief").await;
     assert_eq!(
         brief["unconfirmed"],
-        json!({"messages": 0, "entries": [], "more": 0, "waiting": 1})
+        json!({"messages": 0, "entries": [], "more": 0, "older": 0, "waiting": 1})
     );
     let (_, b) = dismiss(&s, json!({"entries": [format!("l-{l}")]})).await;
     assert_eq!(b, json!({"dismissed": 0}));
@@ -1169,7 +1171,7 @@ async fn the_line_waits_for_the_end_of_the_recovery() {
     let (_, brief) = call(&s, false, "/api/brief").await;
     assert_eq!(
         brief["unconfirmed"],
-        json!({"messages": 2, "entries": [format!("l-{l}")], "more": 0, "waiting": 0})
+        json!({"messages": 2, "entries": [format!("l-{l}")], "more": 0, "older": 0, "waiting": 0})
     );
 }
 
@@ -1208,7 +1210,7 @@ async fn an_undone_entry_keeps_its_line() {
     let (_, brief) = call(&s, false, "/api/brief").await;
     assert_eq!(
         brief["unconfirmed"],
-        json!({"messages": 1, "entries": [format!("l-{l}")], "more": 0, "waiting": 0})
+        json!({"messages": 1, "entries": [format!("l-{l}")], "more": 0, "older": 0, "waiting": 0})
     );
     let (_, b) = dismiss(&s, json!({"entries": [format!("l-{l}")]})).await;
     assert_eq!(b, json!({"dismissed": 1}));

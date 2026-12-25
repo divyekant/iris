@@ -100,7 +100,7 @@ function troubles({ brief, status, policy }: Sources): Thing[] {
   if (wrong) out.push({ id: "rules", title: "The file with your rules has a mistake", sub: wrong.line ? `Line ${wrong.line}. ${old}` : old, face: trouble });
   else if (file?.state === "changed") out.push({ id: "rules", title: "Your rules changed outside Iris", sub: "Say yes or no to the change", face: trouble });
   else if (file?.state === "missing" && policy?.version !== null) out.push({ id: "rules", title: "The file with your rules is missing", sub: old, face: trouble });
-  const { messages = 0, waiting: checks = 0, more: older = 0 } = brief.unconfirmed ?? {};
+  const { messages = 0, waiting: checks = 0, older = 0 } = brief.unconfirmed ?? {};
   const unsure = messages + checks + older;
   if (unsure) out.push({ id: "check", title: `Check ${things(unsure, "mail")} in your mailbox`, sub: "Iris could not confirm a change", face: trouble });
   return out;

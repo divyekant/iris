@@ -24,8 +24,8 @@
   const unsure = $derived(now.data?.unconfirmed);
   const ids = $derived((unsure?.entries ?? []).filter((id) => !seen.has(id)));
   const waiting = $derived(unsure?.waiting ?? 0);
-  // The brief names 200 changes at most. This many older ones come after the answers, each with one mail or more.
-  const older = $derived(unsure?.more ?? 0);
+  // The brief names 200 changes at most. This many mails are in the older ones, and they come after the answers.
+  const older = $derived(unsure?.older ?? 0);
   // Iris still checks, or the older changes come next, and nothing else stands on the page: it reads again until they are
   // there. With mails on the page it does not, because the next ones would move them.
   const watch = $derived(waiting + older > 0 && !ids.length);
