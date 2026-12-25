@@ -754,6 +754,27 @@ fn done_refuses_what_the_person_did_not_see() {
     assert!(!shown(&o.brief(NOW)).contains(&V));
 }
 
+/// The page of a sender says that it waits until a day, and still takes an
+/// answer. The answer, the remove and the day each end this.
+#[test]
+fn the_page_of_a_sender_says_that_it_is_away() {
+    let l = Later::new("sender-page");
+    let page = |now| {
+        let d = iris_api::gate::one(&l.store, P, now).unwrap().unwrap();
+        (d["answer"].clone(), d["away"].clone())
+    };
+    let away = (json!("waiting"), json!({ "until": "2099-11-18" }));
+    let here = (json!("waiting"), Value::Null);
+    assert_eq!(page(NOW), here);
+    set_later(&l.store, P, "2099-11-18", NOW).unwrap();
+    assert_eq!(page(NOW), away);
+    remove_later(&l.store, P, NOW).unwrap();
+    assert_eq!(page(NOW), here);
+    set_later(&l.store, P, "2099-11-18", NOW).unwrap();
+    answer(&l.store, P, "accept", NOW).unwrap();
+    assert_eq!(page(NOW), (json!("accepted"), Value::Null));
+}
+
 #[tokio::test]
 async fn done_over_http() {
     let l = Later::new("done-http");

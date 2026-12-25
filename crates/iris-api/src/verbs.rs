@@ -102,7 +102,7 @@ pub fn last_decision(store: &iris_store::Store, id: &str, now: i64) -> Result<Op
     let (entry, away) = store.read_snapshot(|c| {
         Ok((
             iris_apply::last_decision(c, row)?,
-            crate::later::conversation_away(c, row, now)?,
+            crate::later::away_now(c, "v", row, now)?,
         ))
     })?;
     Ok(Some(Back {

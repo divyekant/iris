@@ -288,6 +288,7 @@ pub const SENDER_MAILS: usize = 5;
 /// - `answer`: `waiting` (at the gate now), `accepted`, `declined` or `trusted`
 ///   (an answer of the person that `reopen` takes back), or null: the person has
 ///   nothing to answer.
+/// - `away`: `{"until"}` while the person set the sender aside, or null.
 /// - `known_as`, as in [`GateSender`].
 /// - `count` and `first`: the count and the first date of the live mail that
 ///   came from the address. `mails`: the IDs of the newest [`SENDER_MAILS`],
@@ -324,6 +325,7 @@ pub fn one(store: &Store, id: &str, now: i64) -> Result<Option<Value>> {
         } else {
             Value::Null
         };
+        doc["away"] = json!(crate::later::away_now(c, "p", row, now)?);
         // A person that you know has the name by right.
         doc["known_as"] = known_as.filter(|_| doc["kind"] != "person").into();
         let (count, first): (i64, Option<i64>) = c.query_row(

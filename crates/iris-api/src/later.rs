@@ -490,13 +490,15 @@ pub struct Away {
     pub until: Option<String>,
 }
 
-/// How the conversation `row` is away at the time `now`, or `None`.
-pub(crate) fn conversation_away(
+/// How the thing `row` of `kind` is away at the time `now` (milliseconds), or
+/// `None`. Not for a commitment: its own document says it.
+pub(crate) fn away_now(
     c: &Connection,
+    kind: &str,
     row: i64,
     now: i64,
 ) -> iris_store::Result<Option<Away>> {
-    Ok(away_day(c, "v", row, now)?.map(|day| Away {
+    Ok(away_day(c, kind, row, now)?.map(|day| Away {
         until: (day != NO_DAY).then_some(day),
     }))
 }

@@ -434,14 +434,16 @@ sender whose kind is `stranger` (or no kind yet) and whose mail of now gives
 written. A `p-` ID that no sender has, or another answer, is a 404.
 
 `GET /api/senders/{id}` gives one sender for its page, also when it is on no
-list: the sender row, and `{"answer", "known_as", "count", "first", "mails",
-"items"}`. `answer` is `waiting` (at the gate now), `accepted`, `declined` or
-`trusted` (`reopen` takes these three back), or null when the person has nothing to answer.
-`known_as` is the address of a known person with the same name, or null.
-`count` and `first` are the count and the first date of the mail that came
-from the address and is in the mailbox. `mails` has the IDs of its newest 5
-mails, oldest first. `items` has the newest 3 items that this mail made, that
-no rule hides and that are not from hostile mail. A `p-` ID that no sender has is a 404.
+list: the sender row, and `{"answer", "away", "known_as", "count", "first",
+"mails", "items"}`. `answer` is `waiting` (at the gate now), `accepted`,
+`declined` or `trusted` (`reopen` takes these three back), or null when the
+person has nothing to answer. `away` is `{"until"}` with a day while the
+person set the sender aside ([Later](#later)), or null. `known_as` is the
+address of a known person with the same name, or null. `count` and `first`
+are the count and the first date of the mail that came from the address and
+is in the mailbox. `mails` has the IDs of its newest 5 mails, oldest first.
+`items` has the newest 3 items that this mail made, that no rule hides and
+that are not from hostile mail. A `p-` ID that no sender has is a 404.
 
 ### Release a message from quarantine
 
