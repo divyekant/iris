@@ -1468,7 +1468,8 @@ fn change_parent(c: &Connection, action: i64, draft: i64) -> Result<()> {
 
 /// The messages of an undo: the messages with `done` of the ledger entry
 /// that the action undoes, that are not gone (migration 23). Step 2 of the
-/// undo of a `trash` takes only those with no `INBOX` in `pre`.
+/// undo of a `trash` takes only those with no `INBOX` in `pre`. A part undo
+/// takes only the messages of its part (migration 75).
 fn resolve_undo(c: &Connection, action: i64, ids: &[Value]) -> Result<Option<String>> {
     let ledger = match ids {
         [Value::String(id)] => id
@@ -1543,7 +1544,10 @@ fn resolve_undo(c: &Connection, action: i64, ids: &[Value]) -> Result<Option<Str
          JOIN message m ON m.id = lm.message_id AND m.gone_at IS NULL
          WHERE u.action_id = ?1 AND lm.done = 1
            AND (u.step = 1
-                OR NOT EXISTS (SELECT 1 FROM json_each(lm.pre) WHERE value = 'INBOX'))",
+                OR NOT EXISTS (SELECT 1 FROM json_each(lm.pre) WHERE value = 'INBOX'))
+           AND (NOT EXISTS (SELECT 1 FROM ledger_undo_part WHERE action_id = ?1)
+                OR EXISTS (SELECT 1 FROM ledger_undo_part p
+                           WHERE p.action_id = ?1 AND p.message_id = lm.message_id))",
         [action],
     )?;
     Ok((n == 0).then(|| "the targets have no message to change".into()))

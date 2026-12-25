@@ -48,13 +48,46 @@ fn inverse(verb: &str) -> Option<Verb> {
 /// Gives [`Error::Undo`] if the entry has no undo now: it is in `writing`,
 /// final or undone, it changed no message, or an undo of it is open.
 pub fn undo(store: &Store, ledger: i64, now_ms: i64) -> Result<Vec<i64>> {
-    let author = Author {
-        kind: AuthorKind::Person,
-        name: None,
-        session: None,
-        job: None,
-    };
-    iris_changeset::transaction(store, |c| make(c, &author, ledger, now_ms)).map_err(|e| match e {
+    start(store, ledger, |c| make(c, ledger, &[], now_ms))
+}
+
+/// [`undo`] for the messages `messages` (row IDs) of a mailbox entry only: a
+/// part undo (`docs/specs/2026-12-25-one-mail-undo-and-files.md`). The other
+/// messages of the entry keep their undo. Two part undos of one entry can be
+/// open at the same time, for different messages.
+///
+/// A message that is back, or that an open undo of the entry has, needs no
+/// undo. If that is each message, this gives no action and writes nothing.
+/// So the same call again is safe, also after the entry became `undone`.
+///
+/// Gives [`Error::Undo`], and writes nothing, if `messages` is empty, if the
+/// entry did not change one of the messages, if one is gone, or if the entry
+/// has no undo now for a message that is not back.
+pub fn undo_messages(
+    store: &Store,
+    ledger: i64,
+    messages: &[i64],
+    now_ms: i64,
+) -> Result<Vec<i64>> {
+    start(store, ledger, |c| {
+        if messages.is_empty() {
+            // An empty part must never become a whole undo.
+            return Err(iris_changeset::Error::Refused("no message to undo".into()));
+        }
+        let part = part(c, ledger, messages)?;
+        if part.is_empty() {
+            return Ok(Vec::new());
+        }
+        make(c, ledger, &part, now_ms)
+    })
+}
+
+fn start(
+    store: &Store,
+    ledger: i64,
+    f: impl FnOnce(&Connection) -> iris_changeset::Result<Vec<i64>>,
+) -> Result<Vec<i64>> {
+    iris_changeset::transaction(store, f).map_err(|e| match e {
         iris_changeset::Error::Store(e) => Error::Store(e),
         iris_changeset::Error::NotFound => Error::Undo(format!("l-{ledger} is not in the ledger")),
         iris_changeset::Error::Refused(why) | iris_changeset::Error::Denied(why) => {
@@ -63,12 +96,54 @@ pub fn undo(store: &Store, ledger: i64, now_ms: i64) -> Result<Vec<i64>> {
     })
 }
 
+/// The messages of `messages` that need an undo of the entry now: not back,
+/// and in no open undo of the entry.
+fn part(c: &Connection, ledger: i64, messages: &[i64]) -> iris_changeset::Result<Vec<i64>> {
+    let refused = |why: String| iris_changeset::Error::Refused(why);
+    let mut st = c.prepare(
+        "SELECT lm.back, m.id IS NULL,
+                EXISTS (SELECT 1 FROM ledger_undo u JOIN changeset_action o ON o.id = u.action_id
+                        JOIN action_message am ON am.action_id = o.id
+                          AND am.message_id = lm.message_id
+                        WHERE u.ledger_id = lm.ledger_id
+                          AND coalesce(o.state, 'proposed')
+                              IN ('proposed', 'in_review', 'approved'))
+         FROM ledger_message_back lm
+         LEFT JOIN message m ON m.id = lm.message_id AND m.gone_at IS NULL
+         WHERE lm.ledger_id = ?1 AND lm.message_id = ?2 AND lm.done = 1",
+    )?;
+    let mut part = Vec::with_capacity(messages.len());
+    for &m in messages {
+        let row: Option<(bool, bool, bool)> = st
+            .query_row([ledger, m], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .optional()?;
+        match row {
+            None => return Err(refused(format!("l-{ledger} did not change m-{m}"))),
+            Some((back, _, open)) if back || open => {}
+            Some((_, true, _)) => {
+                return Err(refused(format!("m-{m} is not in the mailbox now")));
+            }
+            Some(_) if part.contains(&m) => {}
+            Some(_) => part.push(m),
+        }
+    }
+    Ok(part)
+}
+
+/// Make the undo of the entry, or of the messages `part` of it. An empty
+/// `part` is the whole entry.
 fn make(
     c: &Connection,
-    author: &Author,
     ledger: i64,
+    part: &[i64],
     now_ms: i64,
 ) -> iris_changeset::Result<Vec<i64>> {
+    let author = &Author {
+        kind: AuthorKind::Person,
+        name: None,
+        session: None,
+        job: None,
+    };
     let refused = |why: String| iris_changeset::Error::Refused(why);
     let entry: Option<(String, String, String, String, bool)> = c
         .query_row(
@@ -76,9 +151,12 @@ fn make(
                     EXISTS (SELECT 1 FROM ledger_undo u JOIN changeset_action o ON o.id = u.action_id
                             WHERE u.ledger_id = l.id
                               AND coalesce(o.state, 'proposed')
-                                  IN ('proposed', 'in_review', 'approved'))
+                                  IN ('proposed', 'in_review', 'approved')
+                              -- Two part undos can be open together.
+                              AND (?2 OR NOT EXISTS (
+                                SELECT 1 FROM ledger_undo_part p WHERE p.action_id = o.id)))
              FROM ledger l JOIN changeset_action a ON a.id = l.action_id WHERE l.id = ?1",
-            [ledger],
+            params![ledger, part.is_empty()],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
         )
         .optional()?;
@@ -96,9 +174,9 @@ fn make(
     let args = if verb == "draft" {
         change_args(c, ledger)?
     } else {
-        if !restore && !done(c, ledger, false)? {
+        if !restore && !done(c, ledger, part, false)? {
             return Err(refused(format!(
-                "l-{ledger} changed no message that is in the mirror"
+                "l-{ledger} changed no message that is in the mirror and not back"
             )));
         }
         // The same arguments: none, or the label name. `restore` takes none.
@@ -110,9 +188,9 @@ fn make(
     };
     let why = format!("Undo of l-{ledger}");
     let cs = iris_changeset::create_in(c, author, now_ms)?;
-    add(c, cs, 1, verb_back, &args, &why, ledger)?;
-    if verb == "trash" && done(c, ledger, true)? {
-        add(c, cs, 2, Verb::Archive, "{}", &why, ledger)?;
+    add(c, cs, 1, verb_back, &args, &why, ledger, part)?;
+    if verb == "trash" && done(c, ledger, part, true)? {
+        add(c, cs, 2, Verb::Archive, "{}", &why, ledger, part)?;
     }
     iris_changeset::submit_in(c, cs, author, &why, now_ms)?;
     #[allow(clippy::type_complexity)]
@@ -185,22 +263,34 @@ fn change_args(c: &Connection, ledger: i64) -> iris_changeset::Result<String> {
     }
 }
 
-/// True if the entry has a message with `done` that is not gone. With
-/// `no_inbox`, a message whose `pre` has no `INBOX`.
-fn done(c: &Connection, ledger: i64, no_inbox: bool) -> rusqlite::Result<bool> {
-    c.query_row(
-        "SELECT EXISTS (SELECT 1 FROM ledger_message lm
+/// True if the undo has a message to change: with `done`, not gone and not
+/// back, and in `part` if that is not empty. With `no_inbox`, a message
+/// whose `pre` has no `INBOX`.
+fn done(c: &Connection, ledger: i64, part: &[i64], no_inbox: bool) -> rusqlite::Result<bool> {
+    let mut st = c.prepare(
+        "SELECT EXISTS (SELECT 1 FROM ledger_message_back lm
            JOIN message m ON m.id = lm.message_id AND m.gone_at IS NULL
-           WHERE lm.ledger_id = ?1 AND lm.done = 1
+           WHERE lm.ledger_id = ?1 AND lm.done = 1 AND lm.back = 0
+             AND (?3 IS NULL OR lm.message_id = ?3)
              AND (NOT ?2 OR NOT EXISTS (SELECT 1 FROM json_each(lm.pre) WHERE value = 'INBOX')))",
-        params![ledger, no_inbox],
-        |r| r.get(0),
-    )
+    )?;
+    let mut any = |m: Option<i64>| st.query_row(params![ledger, no_inbox, m], |r| r.get(0));
+    if part.is_empty() {
+        return any(None);
+    }
+    for &m in part {
+        if any(Some(m))? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// Add action `n` of the undo to the draft `cs`, with its link to the entry
 /// (migration 23). The target is the entry: submit takes its messages from
-/// the ledger, so no list of message IDs is in memory (section 9).
+/// the ledger, so no list of message IDs is in memory (section 9). The rows
+/// of `part` limit it to these messages (migration 75).
+#[allow(clippy::too_many_arguments)]
 fn add(
     c: &Connection,
     cs: i64,
@@ -209,6 +299,7 @@ fn add(
     args: &str,
     why: &str,
     ledger: i64,
+    part: &[i64],
 ) -> iris_changeset::Result<()> {
     let targets = serde_json::json!({ "ledger": [format!("l-{ledger}")] }).to_string();
     c.execute(
@@ -216,9 +307,16 @@ fn add(
          VALUES (?1, 1, ?2, ?3, ?4, ?5, ?6)",
         params![cs, n, verb.as_str(), targets, args, why],
     )?;
+    let action = c.last_insert_rowid();
+    for m in part {
+        c.execute(
+            "INSERT INTO ledger_undo_part(action_id, message_id) VALUES (?1, ?2)",
+            [action, *m],
+        )?;
+    }
     c.execute(
         "INSERT INTO ledger_undo(action_id, ledger_id, step) VALUES (?1, ?2, ?3)",
-        params![c.last_insert_rowid(), ledger, n],
+        params![action, ledger, n],
     )?;
     Ok(())
 }

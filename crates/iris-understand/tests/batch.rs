@@ -1288,7 +1288,7 @@ fn mail_understood_before_the_link_mark_gets_the_link_check_once() {
                  DROP TRIGGER job_session_revoke; DROP TRIGGER job_session_job_state;
                  DROP TRIGGER action_flagged_write;
                  DROP TABLE job_session; DROP TABLE send_switch;
-                 DROP VIEW ledger_can_undo; DROP VIEW undo_pair;
+                 DROP VIEW ledger_can_undo; DROP VIEW ledger_message_back; DROP TABLE ledger_undo_part; DROP VIEW undo_pair;
                  DROP TRIGGER ledger_undo_action; DROP TRIGGER ledger_undone_by;
                  DROP TABLE ledger_undo; DROP TABLE reply_draft; ALTER TABLE header DROP COLUMN reply_to; ALTER TABLE header DROP COLUMN content_sha256;
                  DROP TRIGGER measure_connect; DROP TRIGGER measure_time_update;
