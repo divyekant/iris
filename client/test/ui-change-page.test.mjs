@@ -1,0 +1,294 @@
+// The page of a request to change the mailbox (client/src/ui/places/Change.svelte) in headless Chromium, with the
+// small engine of ui-change-engine.mjs.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { action, engine } from "./ui-change-engine.mjs";
+import { DESKTOP, misfits, PHONE, serve } from "./ui-page.mjs";
+
+const { browser, base } = await serve("ui-change");
+const AGENT = { author: { kind: "agent", name: "Claude Code" } };
+
+async function start(options, rules) {
+  const page = await browser.newPage(options);
+  page.setDefaultTimeout(5000);
+  page.errors = [];
+  page.on("pageerror", (e) => page.errors.push(String(e)));
+  // The test moves the clock: the 5 seconds of Undo and the reads of the page.
+  await page.clock.install();
+  const at = await engine(page, rules);
+  await page.goto(base + "?look=new#/brief/cs-90");
+  await page.locator("main h1").waitFor();
+  return { page, at, sent: (end) => at.calls.filter(([path]) => path.endsWith(end)) };
+}
+const button = (page, name) => page.getByRole("button", { name, exact: typeof name === "string" });
+const card = (page) => page.locator(".result");
+const says = (page, text) => page.locator("main").getByText(text).first().waitFor();
+/** The page reads again and again, so the time goes on in small steps until it says this. */
+async function comes(page, text) {
+  const it = page.locator("main").getByText(text).first();
+  for (let i = 0; i < 40 && !(await it.isVisible()); i++) (await page.clock.runFor(500), await new Promise((r) => setTimeout(r, 25)));
+  await it.waitFor();
+}
+/** The step goes to the engine a moment after its button goes away. */
+async function until(test) {
+  for (let i = 0; i < 100 && !test(); i++) await new Promise((r) => setTimeout(r, 25));
+  assert.ok(test());
+}
+async function end(page) {
+  assert.deepEqual(page.errors, []);
+  await page.close();
+}
+
+test("approve both: the engine gets the version and the hash of each change, and Undo takes both back", async () => {
+  const { page, at, sent } = await start(DESKTOP);
+  await button(page, "Approve both").click();
+  await says(page, "You approved both");
+  await comes(page, /Iris made the changes at/);
+  assert.deepEqual(sent("/decide").map(([, body]) => body), [{ actions: at.doc.actions.map(({ n, hash }) => ({ revision: 1, n, approve: true, hash })) }]);
+  await says(page, "Archived 412 mails");
+  await button(page, "Undo").click();
+  await comes(page, "You undid both");
+  assert.equal(sent("/undo").length, 2);
+  assert.equal(await card(page).getByRole("button").count(), 0, "Nothing is left to undo.");
+  await end(page);
+});
+
+test("a part: a no is final, so the answer waits for 5 seconds, also when the person looks at another page", async () => {
+  const { page, at, sent } = await start(DESKTOP);
+  const label = page.getByRole("checkbox", { name: /Add the label/ });
+  await label.click();
+  await says(page, "Iris leaves this out");
+  await button(page, "Approve 1 of 2").click();
+  await says(page, /You said no to “Add the label “Receipts” to 35 mails”/);
+  await page.clock.runFor(4000);
+  await button(page, "Undo").click();
+  await page.clock.runFor(10_000);
+  assert.equal(at.calls.length, 0, "After Undo, nothing goes out.");
+  assert.equal(await label.getAttribute("aria-checked"), "false", "The person keeps what they chose.");
+  await button(page, "Approve 1 of 2").click();
+  await button(page, "Find").click();
+  await page.clock.runFor(2000);
+  await button(page, "Brief").click();
+  await says(page, "You approved a part");
+  await button(page, "Undo").waitFor();
+  await page.clock.runFor(4000);
+  await button(page, "Undo").waitFor({ state: "detached" });
+  await comes(page, /Iris made the change at/);
+  assert.deepEqual(sent("/decide").map(([, { actions }]) => actions.map((a) => a.approve)), [[true, false]]);
+  await end(page);
+});
+
+test("no: with nothing taken, the only answer is No, and after 5 seconds it has no way back", async () => {
+  const { page, sent } = await start(PHONE);
+  for (const box of await page.getByRole("checkbox").all()) await box.click();
+  await says(page, "Nothing changes in your mailbox.").catch(() => page.locator(".dock").getByText("Nothing changes in your mailbox.").waitFor());
+  assert.equal(await button(page, /^Approve/).count(), 0);
+  assert.equal(await button(page, "No").count(), 1);
+  await button(page, "No").click();
+  await says(page, "You said no");
+  await page.clock.runFor(6000);
+  await page.waitForFunction(() => !document.querySelector(".result button"));
+  assert.deepEqual(sent("/decide").map(([, { actions }]) => actions.map((a) => a.approve)), [[false, false]]);
+  await end(page);
+});
+
+test("Iris only looks, or is stopped: the page says what holds the change, and the person can take it back", async () => {
+  for (const [rules, words] of [[{ mode: "observe" }, "Follow my rules"], [{ stopped: true }, "press Resume"]]) {
+    const { page, sent } = await start(DESKTOP, rules);
+    await page.locator("main").getByText(words).first().waitFor();
+    await button(page, "Approve both").click();
+    await page.clock.runFor(1000);
+    await card(page).getByText(words).waitFor();
+    // The end of a request has no way back, so it waits for 5 seconds too.
+    await button(page, "Take it back").click();
+    await says(page, "You took this back");
+    await button(page, "Undo").click();
+    await page.clock.runFor(6000);
+    await says(page, "You approved both");
+    assert.equal(sent("/withdraw").length, 0);
+    await button(page, "Take it back").click();
+    await page.clock.runFor(6000);
+    await button(page, "Undo").waitFor({ state: "detached" });
+    await until(() => sent("/withdraw").length === 1);
+    await says(page, "You took this back");
+    await end(page);
+  }
+});
+
+test("the end of a request also ends what a rule allowed: the button and the page say so before it goes out", async () => {
+  const rule = action(2, "trash", 3000, 1, { decision: { state: "approved", by: "rule", rule: 1 } });
+  const { page, at } = await start(DESKTOP, { stopped: true, actions: [action(1, "archive", 3001, 2), rule] });
+  await button(page, "Approve").click();
+  await comes(page, "“Take it all back” also ends 1 change that your rules allowed.");
+  await button(page, "Take it all back").click();
+  await page.locator("main li", { hasText: "Taken back" }).nth(1).waitFor();
+  assert.equal(at.doc.state, "open", "The page says it before the engine gets it.");
+  await page.clock.runFor(6000);
+  await button(page, "Undo").waitFor({ state: "detached" });
+  await until(() => at.doc.actions.every((a) => a.decision.state === "cancelled"));
+  await end(page);
+});
+
+test("a change of an older version that waits again has the reason of its own version", async () => {
+  const actions = [action(1, "trash", 3000, 1), action(2, "archive", 3001, 2)];
+  const { page, at } = await start(DESKTOP, { ...AGENT, actions, why: "The old reason." });
+  at.revise([action(1, "archive", 3002, 3)], "The new reason.");
+  actions[0].decision = { state: "in_review" };
+  await comes(page, "There is a new version");
+  await button(page, "Read the new version").click();
+  await says(page, "It comes from version 1, which said: “The old reason.”");
+  assert.equal(await page.getByText("It comes from version").count(), 1);
+  await end(page);
+});
+
+test("after the answer, a change still says its new value and its reason", async () => {
+  const actions = [action(1, "correct", 1, 0, { targets: { items: ["c-1"] }, args: { field: "due.date", value: "2031-02-03" }, why: "The mail says so." })];
+  const { page } = await start(DESKTOP, { ...AGENT, actions });
+  await button(page, "Approve").click();
+  await comes(page, /Iris made the change at/);
+  await says(page, "New value: 2031-02-03");
+  await says(page, "The mail says so.");
+  await end(page);
+});
+
+test("a new version while the person reads: no answer for the old one, and the approval names what they saw", async () => {
+  const { page, at, sent } = await start(DESKTOP, AGENT);
+  await page.getByRole("checkbox").nth(1).click();
+  at.revise([action(1, "archive", 2000, 3)], "Only three newsletters.");
+  await comes(page, "There is a new version");
+  await page.getByRole("heading", { name: "Change 447 mails" }).waitFor();
+  assert.equal(await button(page, /^(Approve|No)/).count(), 0);
+  await button(page, "Read the new version").click();
+  await page.getByRole("heading", { name: "Archive 3 mails" }).waitFor();
+  await button(page, "Approve").click();
+  await comes(page, /Iris made the change at/);
+  assert.deepEqual(sent("/decide").map(([, body]) => body), [{ actions: [{ revision: 2, n: 1, approve: true, hash: "21".repeat(32) }] }]);
+  await end(page);
+});
+
+test("a refused or a lost answer: the page says so and shows the request as the engine has it", async () => {
+  // The author sends a new version in the moment of the press.
+  let race = true;
+  const first = await start(DESKTOP, { ...AGENT, fail: ({ path, at }) => void (race && path.endsWith("/decide") && ((race = false), at.revise([action(1, "archive", 2000, 3)]))) });
+  await button(first.page, "Approve both").click();
+  await comes(first.page, /The request changed, so Iris did not do it/);
+  await first.page.getByRole("heading", { name: "Archive 3 mails" }).waitFor();
+  await button(first.page, "Approve").waitFor();
+  assert.ok(first.at.doc.actions.every((a) => a.decision.state !== "approved"));
+  await end(first.page);
+  // The engine wrote the answer, and the connection broke.
+  const second = await start(DESKTOP, { fail: ({ path }) => (path.endsWith("/decide") ? "lost" : 0) });
+  await button(second.page, "Approve both").click();
+  await comes(second.page, /Iris made the changes at/);
+  assert.equal(second.sent("/decide").length, 1);
+  assert.equal(await second.page.getByRole("alert").count(), 0, "The page shows what the engine did, so nothing is unknown.");
+  await end(second.page);
+});
+
+test("a very large answer that fails in the middle: each change shows what the engine took, and the rest still waits", async () => {
+  let race = true;
+  const actions = Array.from({ length: 501 }, (_, i) => action(i + 1, "archive", 3000 + i, 1));
+  const { page, at, sent } = await start(DESKTOP, { actions, fail: ({ body, path }) => (path.endsWith("/decide") && body.actions.length === 1 && race ? ((race = false), 409) : 0) });
+  // Each change shows its mail before the person answers.
+  await page.waitForFunction(() => document.querySelectorAll("main li .line").length === 501);
+  await button(page, "Approve all 501").click();
+  await comes(page, "Iris took a part of your answer. The changes with a tick still wait for you.");
+  await button(page, "Approve").waitFor();
+  await page.waitForFunction(() => [...document.querySelectorAll("main li")].filter((li) => li.innerText.includes("Iris did this")).length === 500);
+  assert.equal(await page.getByRole("checkbox").count(), 1);
+  await button(page, "Approve").click();
+  await comes(page, "You approved all 501");
+  assert.deepEqual(sent("/decide").map(([, { actions }]) => actions.length), [500, 1]);
+  assert.ok(at.doc.actions.every((a) => a.decision.state === "applied"));
+  await end(page);
+});
+
+test("before the answer, the page shows the new value of a change and what Iris refused", async () => {
+  const actions = [action(1, "correct", 1, 0, { targets: { items: ["c-1"] }, args: { field: "due.date", value: "2031-02-03" } }), action(2, "archive", 3000, 1), action(3, "trash", 3001, 1, { decision: { state: "denied", by: "limit", reason: "Iris never does this." } })];
+  const { page } = await start(PHONE, { ...AGENT, actions });
+  await says(page, "New value: 2031-02-03");
+  await says(page, "Decided without you");
+  await says(page, "Iris refused this: Iris never does this");
+  await button(page, "Approve both").waitFor();
+  await end(page);
+});
+
+test("the engine is down: the person cannot decide, and the page works again when it is back", async () => {
+  let down = false;
+  const { page, sent } = await start(DESKTOP, { fail: () => (down ? "down" : 0) });
+  await button(page, "Approve both").waitFor();
+  down = true;
+  await comes(page, "Iris does not answer, so you cannot decide now.");
+  assert.equal(await button(page, /^(Approve|No)/).count(), 0);
+  down = false;
+  await button(page, "Try again").click();
+  await button(page, "Approve both").waitFor();
+  assert.equal(sent("").length, 0);
+  await end(page);
+});
+
+test("phone: words to the author keep No and Approve, go out once, and the new version answers them", async () => {
+  let lost = true;
+  const { page, at, sent } = await start(PHONE, { ...AGENT, fail: ({ path }) => (path.endsWith("/comments") && lost ? ((lost = false), "lost") : 0) });
+  await button(page, "Ask to change").click();
+  await page.getByRole("textbox").fill("Keep the receipts.");
+  await button(page, "Close").click();
+  await button(page, "No").waitFor();
+  await button(page, "Approve both").waitFor();
+  // A draft on the page opens the field again.
+  await button(page, /Edit/).click();
+  await button(page, "Ask").click();
+  await says(page, "You asked for a change");
+  await button(page, "Undo").click();
+  await page.clock.runFor(6000);
+  assert.equal(at.calls.length, 0);
+  await page.getByText("Keep the receipts.").first().waitFor();
+  await button(page, /Edit/).click();
+  await button(page, "Ask").click();
+  await page.clock.runFor(6000);
+  // The engine has the words, also when its answer is lost.
+  await button(page, "Undo").waitFor({ state: "detached" });
+  await says(page, /The new version comes back to your brief/);
+  assert.equal(at.doc.comments?.length, 1);
+  assert.deepEqual(sent("/comments").map(([, b]) => [b.revision, b.text]), [[1, "Keep the receipts."]]);
+  assert.match(sent("/comments")[0][1].key, /^[\w-]{16,64}$/);
+  // The author takes long: the person can still decide this version.
+  await button(page, "More").click();
+  await page.getByText("Decide now").click();
+  await button(page, "Approve both").waitFor();
+  await button(page, "No").waitFor();
+  at.revise([action(1, "archive", 1000, 412)], "Only the newsletters.");
+  await comes(page, "This is the new version. You asked: “Keep the receipts.”");
+  await button(page, "Approve").waitFor();
+  await end(page);
+});
+
+test("the mails of a change come 40 at a time, and a mail that is gone opens nothing", async () => {
+  const { page } = await start(DESKTOP);
+  const mails = page.locator("main li").first().locator(".line");
+  assert.equal(await mails.count(), 2);
+  await button(page, /^Show 40 more of 412/).click();
+  await page.waitForFunction(() => document.querySelectorAll("main li:first-child .line").length === 42);
+  assert.equal(await page.locator("main li").first().locator("div.line").count(), 1);
+  assert.match(await page.locator("main li").first().locator("div.line").innerText(), /not in your mailbox any more/);
+  await button(page, /^Show all 35/).click();
+  await page.waitForFunction(() => document.querySelectorAll("main li:nth-child(2) .line").length === 35);
+  await mails.first().click();
+  assert.equal(await page.evaluate(() => location.hash), "#/brief/m-3000");
+  await end(page);
+});
+
+test("the page fits on each screen, also with long words", async () => {
+  const long = "https://example.com/".padEnd(120, "abcdefgh");
+  const actions = () => [action(1, "label", 1000, 412, { args: { label: long }, why: long, flags: ["bulk"] }), action(2, "archive", 3000, 1)];
+  for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 }, { width: 320, height: 568 }, { width: 320, height: 300 }]) {
+    const small = viewport.width < 880;
+    const { page } = await start({ viewport, isMobile: small, hasTouch: small, reducedMotion: "reduce" }, { actions: actions(), why: long, author: { kind: "agent", name: long } });
+    assert.deepEqual(await misfits(page), [], `${viewport.width} x ${viewport.height}`);
+    await button(page, "Approve both").click();
+    await page.clock.runFor(2000);
+    await says(page, "You approved both");
+    assert.deepEqual(await misfits(page), [], `${viewport.width} x ${viewport.height}, after the answer`);
+    await end(page);
+  }
+});

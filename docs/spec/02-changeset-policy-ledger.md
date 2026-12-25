@@ -351,6 +351,9 @@ that a rule approved at the same time cannot together go past the limit of
 
 - The person reviews in the web client. The review shows each action fully
   resolved: the real messages, the real recipients and the final text.
+  The new look (`docs/specs/2026-12-25-new-look.md`) says how many messages
+  an action has and shows the first two. The others come when the person
+  asks for them, 40 at a time.
 - The person can approve all, approve one, edit the text of a draft, comment
   or deny. To edit the text of a send, the person denies the send and
   changes its draft in the write view (`docs/specs/2026-11-25-draft-change.md`).
