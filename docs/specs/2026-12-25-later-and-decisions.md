@@ -1,0 +1,283 @@
+# Spec: Later on each thing, and what you decided
+
+- Date: 2026-12-25
+- Card: R6-41 (from `docs/specs/2026-12-25-new-look.md`, "What the engine needs")
+- Status: Agreed
+
+## Problem
+
+The new brief shows things from many sources as rows of one list. The person can
+send only one kind of row away until a day: a commitment (`defer`). Each other row
+stays until the person decides, so the list shows things for which the time is wrong.
+
+The person also cannot see what they decided. The ledger has the state verbs, but a "no"
+to a change, an answer to a new sender, an answer to a suggestion and a closed watch are
+in different places, or have no record.
+
+## Goal
+
+- The person sets aside each thing of the table in [Things](#things) until a day. The
+  brief leaves it out, and lists it under "Later".
+- The thing comes back at the start of that day in the time zone of the owner, or at
+  once when something new happens to it.
+- One paged list gives the decisions of the person, newest first, each with the call that
+  takes it back, or `null`.
+
+## Not in scope
+
+- A screen. The cards of the new look build the views.
+- Later on a feed item, a bundle, a notice, a signal, or a mail that Iris suggests for a
+  topic. Issues record these limits before the merge of the build. A security code is a
+  signal, and "Iris is stopped" is no thing with an ID, so neither can go away.
+- A way back from a "no" to a change or to a suggestion, and from an accepted topic. The
+  store holds these decisions as final (migrations 7, 16, 30 and 46). `undo` is `null`.
+- A verb of `iris`, of a session or of a rule. Only the local API sets a thing aside.
+
+## Design
+
+### Things
+
+Each kind has a condition "waits" (the brief shows it now) and a count or an ID "newest"
+that grows with each new event.
+
+| ID | Thing | Waits | Newest |
+|---|---|---|---|
+| `v-` | A conversation | It is in the section `conversations` of the brief | The largest row ID of a message of its thread that is no draft and no copy |
+| `cs-` | A change | It is open, and has an action in `proposed` or `in_review` | Its revision |
+| `j-` | A job | It is in `needs_you`, or it is in `working` and its newest session ended | The count of its events and its sessions |
+| `p-` | A new sender | It has an item at the gate | The largest row ID of a message from its address |
+| `g-` | A topic that Iris suggests | The matter is a valid proposal, and is not made by the person | 0 |
+| `rp-` | A rule that Iris suggests | The proposal is open | 0 |
+| `w-` | A watch | Its mail arrived and is safe (`safe_match!`) | The row ID of the mail |
+| `c-` | A commitment | `defer` decides | Not used |
+
+`rp-<n>` is a new ID form for the row `n` of `rule_proposal`. The brief of the card wrote
+`p-`, but `p-` is a sender. `POST /api/policy/accept` and `/dismiss` keep the number.
+
+A thing is **away** while four conditions hold: its row in `later` is not ended, `until` is
+after today, "newest" is not larger than the stored `mark`, and the thing still waits. A
+read computes them. No engine step and no writer of mail, jobs or changes must bring a
+thing back, so none can forget it. For a watch, "newest" must be equal to the mark,
+because a second match can have a smaller ID.
+
+### The store
+
+```sql
+CREATE TABLE later (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  kind TEXT NOT NULL,   -- 'v', 'cs', 'j', 'p', 'g', 'rp' or 'w'
+  row_id INTEGER NOT NULL,
+  until TEXT NOT NULL,  -- YYYY-MM-DD
+  mark INTEGER NOT NULL,
+  since INTEGER NOT NULL,
+  ended_at INTEGER      -- the person brought it back, or set it aside again
+);
+CREATE UNIQUE INDEX later_now ON later(kind, row_id) WHERE ended_at IS NULL;
+```
+
+The rows stay as the record of the decisions. A row holds no text of a mail. There is no
+foreign key: a row whose thing is gone does not wait, so no list of Later shows it.
+
+A commitment has no row. Its status `deferred` and its field `deferred_until` are the one
+source, as now.
+
+### The endpoints of Later
+
+`POST /api/later {"id", "until"}`. `until` is a day (`YYYY-MM-DD`) after today in the time
+zone of the owner. In one write transaction, the engine checks that the thing waits, reads
+"newest" as the mark, ends the row that is not ended, and adds the new row. If the thing is
+away already with the same day, nothing changes. For `c-`, the engine calls `defer`. The
+answer is the entry of the list below.
+
+`POST /api/later/remove {"id"}` ends the row if the thing is away. If it is not away, also
+because it came back by itself or because the person decided it, the request is a success
+with no change. For a deferred commitment, the engine undoes the applied `defer` entries of
+the item, the newest first, until the commitment is not deferred. All these undos and their
+applies are one transaction: if one of them cannot put the commitment back, nothing changes.
+The answer is `{"id"}`.
+
+| Case | Status |
+|---|---|
+| `until` is no day or is not after today; an ID of another kind, or no ID | 400 |
+| No such thing | 404 |
+| Set aside: the thing does not wait now, or the commitment is not open or deferred | 409 |
+| Remove: the undo of a `defer` is refused | 409 |
+
+`GET /api/later?limit=&after=` gives `{"count", "things", "next"}`, the first day first.
+A thing is `{"id", "title", "until", "since"}`. The title is the title of the item or the
+topic, the reason of the change, the goal of the job, the name or the address of the sender,
+the text of the watch, or the name of the rule. `since` is `null` for a commitment with no
+`defer` entry in the ledger. The list has the deferred commitments too.
+
+### The brief
+
+- `conversations`, `gate` and `review` leave out what is away: their lists, counts and pages
+  (`/api/brief/conversations`, `/api/gate`).
+- `later` is new: the first 20 things of `GET /api/later`, with `count` and `next`, and
+  `away`: a map from the ID to the day of each `cs-`, `j-`, `g-`, `rp-` and `w-` that is
+  away. The client reads these five kinds from endpoints that other places show too
+  (`/api/changesets`, `/api/jobs`, `/api/matters`, `/api/policy`, `/api/watches`), so
+  those answers do not change, and the client leaves the IDs of `away` out of the brief.
+- The section `strangers` lists items, not senders, and does not change. The new look
+  reads `gate`.
+- An answer to a sender checks the gate with the senders that are away. So the person can
+  accept a sender from Later.
+
+Each deadline stays. A change that is away expires after 14 days, and a job that is away
+still has its due date: neither reads `later`.
+
+### What you decided
+
+`GET /api/decisions?limit=&after=` gives `{"decisions", "next"}`, newest first by time, then
+by source and row ID.
+
+A decision is `{"kind", "decision", "id", "title", "at", "count", "until", "undone",
+"undo"}`. `count` is the count of the actions of a denied change, or of the items of a state verb, and
+1 for the others. `until` is the day of a thing set aside or of a `defer`. `undo` is `null`, or `{"path", "body"}` of the POST
+that takes the decision back now.
+
+| `kind` | `decision` | Source and time | `undo` |
+|---|---|---|---|
+| `item` | the state verb | `ledger.at` of an applied or undone entry that the person decided | `/api/ledger/{id}/undo`, while `ledger_can_undo` has the entry |
+| `sender` | `accept`, `decline`, `trust`, `reopen` | the new table `sender_decision` | `/api/senders/{id}/reopen`, for the newest decision of a sender if it is not `reopen` |
+| `change` | `deny` | `changeset_action.decided_at` of the denied actions, by change and time | `null` |
+| `topic` | `accept`, `decline` | `matter.decided_at` of a matter that Iris proposed | `null` |
+| `rule` | `accept`, `dismiss` | `rule_proposal.updated_at` | `/api/policy/remove` for an accepted rule that the active policy has |
+| `watch` | `close` | the new column `watch.removed_at` | `/api/watches/{id}/restore` |
+| `later` | `later` | `later.since` | `/api/later/remove`, while the thing is away |
+
+- `sender_decision(id, sender_id, decision, at)` gets one row in the transaction of each
+  answer that changes a sender. An answer that changes nothing adds no row. Its foreign key
+  deletes the rows with the sender. The migration copies each accept, trust and decline
+  that `sender` holds, with its stored time. An older reopen has no time, so it is not in
+  the list.
+- `POST /api/watches/{id}/remove` sets `removed_at` in place of the delete. Each read of a
+  watch leaves a removed watch out. `POST /api/watches/{id}/restore` sets it to NULL, and
+  refuses (409) when 100 watches wait already. A watch that the person removed before the
+  migration has no record. A restored watch is not a closed watch, so it leaves the list.
+- An item whose mail is hostile has the title `null` (issue 112), as in the ledger.
+- A decision that the person took back stays in the list with `undone: true`, except a
+  watch.
+- An approval is not in the list. The ledger shows what it did.
+
+## Options not chosen
+
+- A column on each table: seven migrations, and each writer must keep it.
+- A trigger on each new event that ends the row: one trigger for each kind, and a new path
+  can miss it. A read of "newest" needs none.
+- A step of the engine at the start of the day: the read of `until` is enough, and a
+  stopped engine cannot make the thing late.
+- One log table for each decision: it copies the sources that have a time already.
+- A field `later` in each document of the five lists: it changes the schema of the
+  changeset and the job.
+
+## Failure list
+
+Supported inputs: the IDs and the days of the tables above. Each other input gets 400, 404
+or 409, and nothing changes.
+
+| Case | Result | Test |
+|---|---|---|
+| A mail arrives between the look of the person and the POST | The mark covers the mail, so the thing stays away. The day still brings it back. A limit issue records it | `later_mark_is_of_the_write` |
+| Two tabs set the same thing aside | The writes run one after the other. The last day wins, and one row is not ended | `later_twice_keeps_one_row` |
+| A POST is sent again after a lost answer | No second row, the same answer | `later_twice_keeps_one_row` |
+| A first sync adds old mail to the thread | The thing comes back early. A thing that shows too early is safe | `a_new_mail_brings_it_back` |
+| The owner changes the time zone | The day counts in the new zone at the next read | `the_day_is_of_the_owner` |
+| Understanding makes the item again with a new ID | The old ID does not wait. The new item shows in the brief | `a_gone_thing_is_not_in_later` |
+| The person decides a thing that is away | It does not wait, so it leaves Later | `a_decided_thing_leaves_later` |
+| A crash | Each POST for a row of `later` is one transaction. `defer` keeps its own rules | the tests of `defer` |
+| The undo of `defer` after the item changed | 409, and the commitment stays deferred until its day | `an_undo_of_defer_is_full_or_nothing` |
+| Two decisions with the same time at the end of a page | The keys have the source and the row ID, so no decision is lost | `decisions_page_with_equal_times` |
+
+## Impact
+
+- `crates/iris-store`: two migrations, `watch.rs`.
+- `crates/iris-senders/src/gate.rs`: the rows of `sender_decision`.
+- `crates/iris-api`: `later.rs` and `decisions.rs` (new), `read.rs`, `gate.rs`, `review.rs`,
+  `watch.rs`, the README.
+- `docs/spec/01-mirror-store-forms.md`: the tables and the ID form `rp-`.
+- `client/dev/fixtures.ts`: the new answers. No screen changes.
+
+## Assumptions
+
+- A message, a job event, a session and a matter never get a used row ID again.
+  Evidence: `AUTOINCREMENT` in `schema_1.sql`, `schema_14.sql`, `schema_16.sql`,
+  `schema_21.sql`.
+- Job events are never deleted. Evidence: the trigger `job_event_delete`
+  (`schema_14.sql`). No code deletes a session. Evidence:
+  `grep -rn "DELETE FROM job_session" crates/*/src` gives nothing.
+- Each move of a job adds an event. Evidence: the trigger `job_row` (`schema_14.sql`).
+- An agent cannot call `/api/later`. Evidence: a session has its own socket with its own
+  verbs (`crates/iris/src/sessions`), and its sandbox has no other network
+  (`docs/specs/2026-11-17-session-sandbox.md`).
+- A sender decision has only four writers. Evidence: `gate.rs` holds `accept`, `decline`,
+  `trust` and `reopen`, and no other code writes `declined_at`.
+- The cost of the reads is small. The rows of `later` that are not ended are few, and each
+  "newest" is an index search. Evidence: a page of 200 decisions from 10,000 ledger
+  entries takes 84 ms in a debug build, with no index on the time.
+
+## External writes
+
+None. Nothing here calls a provider. `defer` and its undo change the store only.
+
+## Open questions
+
+None.
+
+## Acceptance criteria
+
+1. For each kind of the table, a POST takes the thing out of the brief and puts it in Later.
+   Red if a kind stays in its list, its count or `away`.
+2. At the start of the day in the zone of the owner, the thing is in the brief again. Red
+   with a day in UTC.
+3. A new mail, a new revision, or a new question brings the thing back before the day. Red
+   without the mark.
+4. A change that is away still expires. Red if the expiry reads `later`.
+5. Each decision of the table is in the list with its stored time, and its `undo` call works
+   when a test sends it. Red if an `undo` gives an error.
+
+## Verify
+
+```bash
+cargo test -p iris-api --test later --test decisions
+cargo test -p iris-store -p iris-senders
+scripts/local-ci/run.sh
+```
+
+## Rollout
+
+The migrations run at the first start. An older program refuses the newer store, as for each
+migration.
+
+## Risks
+
+A thing that stays hidden by mistake is the main risk. The mark, the day and the condition
+"waits" each show the thing when in doubt, and "Later" lists it all the time. To roll back,
+revert the PR: the tables have no other reader.
+
+## Plan
+
+1. R6-41: this spec.
+2. R6-41: Later (`later`, three endpoints, the brief).
+3. R6-41: the decisions list (`sender_decision`, `watch.removed_at`, two endpoints).
+
+## Test plan
+
+The tests of the failure list and of the acceptance criteria, on the synthetic store. A
+property test sets random things aside with random days and events, and compares the brief and
+Later with a simple model: each waiting thing is in exactly one of the two.
+
+## Spec checks
+
+- [x] Each assumption holds with a second caller, worker or tab: one write transaction, and
+      the unique index `later_now`.
+- [x] Each assumption holds when an outcome is unknown: a second POST gives the same state.
+- [x] Each dropped mechanism (triggers, an engine step) is unnecessary, because a read
+      computes the state.
+- [x] Each "idempotent" step is not check-then-act: the check and the write are one
+      transaction.
+- [x] Each property that the design depends on has a test or a command that shows it.
+- [x] The spec addresses the hardest problem: the return of a thing on each new event.
+- [x] Each acceptance criterion can go red.
+- [x] The assumptions do not contradict each other.
+- [x] The failure list names the supported inputs and the safe result for all other input.
