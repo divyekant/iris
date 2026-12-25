@@ -853,6 +853,26 @@ fn bundle_sql(now: i64, rule: u32) -> (String, String) {
     )
 }
 
+/// The IDs of the feed items of the bundle `name` (`bundle-<rule>`) up to the
+/// item row `last`, newest first. An item that came after `last` is one that
+/// the person did not see. `None` when `name` is no bundle.
+pub(crate) fn unread_of_bundle(
+    c: &rusqlite::Connection,
+    name: &str,
+    last: i64,
+    now: i64,
+) -> iris_store::Result<Option<Vec<String>>> {
+    let Some(rule) = bundle_rule(name) else {
+        return Ok(None);
+    };
+    let (filter, order) = bundle_sql(now, rule);
+    let mut st = c.prepare(&format!(
+        "SELECT doc ->> '$.id' FROM item WHERE {filter} AND form = 'feed' AND id <= ?1 ORDER BY {order}"
+    ))?;
+    let ids = st.query_map([last], |r| r.get(0))?;
+    Ok(Some(ids.collect::<rusqlite::Result<_>>()?))
+}
+
 /// The section name of the items that a `hide` rule leaves out of the brief.
 pub const HIDDEN: &str = "hidden";
 
@@ -869,7 +889,7 @@ fn hidden_sql(now: i64) -> (String, String) {
 }
 
 /// The rule of a bundle section name: `bundle-3` is rule 3.
-fn bundle_rule(name: &str) -> Option<u32> {
+pub(crate) fn bundle_rule(name: &str) -> Option<u32> {
     let n = name.strip_prefix("bundle-")?;
     // Only the canonical form, so one bundle has one cursor name.
     n.parse().ok().filter(|r: &u32| r.to_string() == n)

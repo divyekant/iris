@@ -43,12 +43,13 @@ pub fn apply_verb(
     }
     // One transaction: the changeset, the submit and the approval. If the
     // submit denies the action, nothing stays.
-    let action =
-        iris_changeset::transaction(store, |c| approve_in(c, id, verb, &args, &why, now_ms))
+    let (_, actions) =
+        iris_changeset::transaction(store, |c| approve_in(c, &[id], verb, &args, &why, now_ms))
             .map_err(|e| match e {
                 iris_changeset::Error::Store(e) => Error::Store(e),
                 other => Error::Query(other.to_string()),
             })?;
+    let action = actions[0];
     // The tick can apply the action first: then this apply finds it not
     // approved. The ledger entry gives the result in both cases.
     match iris_apply::apply_state(store, action) {
@@ -121,17 +122,118 @@ pub fn undo_decision(
     undo: &Undo,
     now_ms: i64,
 ) -> Result<Option<Value>> {
-    let entry = undo
-        .entry
-        .as_deref()
-        .and_then(crate::ledger::parse_id)
-        .ok_or_else(|| Error::Query("entry is not a ledger ID".into()))?;
+    let entry = entry_of(undo)?;
     let Some(row) = row(store, id)? else {
         return Ok(None);
     };
+    take_back(store, |tx| iris_apply::undo_last_in(tx, row, entry, now_ms))?;
+    item(store, id)
+}
+
+/// The body of `POST /api/brief/bundle-<rule>/skip`: the newest item that the
+/// person saw in the bundle.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SkipBody {
+    pub last: String,
+}
+
+/// The answer of a skip of a bundle, and the body of its undo: the changeset
+/// (`cs-<n>`) with one `skip` for each item.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Skipped {
+    pub changeset: Option<String>,
+}
+
+/// Skip each feed item of the bundle `name` that is not newer than the item
+/// `last`, in one changeset and one transaction. An item of another form
+/// stays: it needs an answer of its own. Gives the changeset (`null` when no
+/// item was there to skip), or `None` when `name` is no bundle.
+pub fn skip_bundle(
+    store: &iris_store::Store,
+    name: &str,
+    b: &SkipBody,
+    now_ms: i64,
+) -> Result<Option<Skipped>> {
+    let (_, last) = iris_store::parse_id(&b.last)
+        .ok_or_else(|| Error::Query("last is not an item ID".into()))?;
+    let (verb, args, why) = parse("skip", &VerbBody::default())?;
+    let mut refused = None;
+    let done = store.write(|tx| {
+        let Some(ids) = crate::read::unread_of_bundle(tx, name, last, now_ms)? else {
+            return Ok(None);
+        };
+        if ids.is_empty() {
+            return Ok(Some(Skipped { changeset: None }));
+        }
+        let ids: Vec<&str> = ids.iter().map(String::as_str).collect();
+        // An `Err` rolls back what each step wrote.
+        let no = || iris_store::Error::Query(String::new());
+        let (cs, actions) = match approve_in(tx, &ids, verb, &args, &why, now_ms) {
+            Ok(made) => made,
+            Err(iris_changeset::Error::Store(e)) => return Err(e),
+            Err(e) => {
+                refused = Some(e.to_string());
+                return Err(no());
+            }
+        };
+        for action in actions {
+            match iris_apply::apply_state_in(tx, action) {
+                Ok(iris_apply::Outcome::Applied(_)) => {}
+                Err(iris_apply::Error::Store(e)) => return Err(e),
+                _ => {
+                    refused = Some("Iris cannot do this now.".into());
+                    return Err(no());
+                }
+            }
+        }
+        Ok(Some(Skipped {
+            changeset: Some(iris_changeset::format_changeset_id(cs)),
+        }))
+    });
+    match refused {
+        Some(reason) => Err(Error::Conflict(reason)),
+        None => Ok(done?),
+    }
+}
+
+/// Take back the skip of the bundle `name` for each of its items, in one
+/// transaction. `None` when `name` is no bundle.
+/// A skip that is undone changes nothing. A changeset that cannot go back is
+/// [`Error::Conflict`], and nothing is written.
+pub fn undo_skip(
+    store: &iris_store::Store,
+    name: &str,
+    b: &Skipped,
+    now_ms: i64,
+) -> Result<Option<()>> {
+    if crate::read::bundle_rule(name).is_none() {
+        return Ok(None);
+    }
+    let cs = b
+        .changeset
+        .as_deref()
+        .and_then(iris_changeset::parse_changeset_id)
+        .ok_or_else(|| Error::Query("changeset is not a changeset ID".into()))?;
+    take_back(store, |tx| iris_apply::undo_skips_in(tx, cs, now_ms)).map(Some)
+}
+
+fn entry_of(undo: &Undo) -> Result<i64> {
+    undo.entry
+        .as_deref()
+        .and_then(crate::ledger::parse_id)
+        .ok_or_else(|| Error::Query("entry is not a ledger ID".into()))
+}
+
+/// Run one undo in a write transaction. When it says no, nothing is written.
+fn take_back(
+    store: &iris_store::Store,
+    undo: impl Fn(&rusqlite::Transaction) -> iris_store::Result<bool>,
+) -> Result<()> {
     let mut refused = false;
     let done = store.write(|tx| {
-        refused = !iris_apply::undo_last_in(tx, row, entry, now_ms)?;
+        refused = !undo(tx)?;
         if refused {
             // An `Err` rolls back what the undo wrote.
             return Err(iris_store::Error::Query(String::new()));
@@ -141,21 +243,20 @@ pub fn undo_decision(
     if refused {
         return Err(Error::Conflict("Iris cannot take this back now.".into()));
     }
-    done?;
-    item(store, id)
+    Ok(done?)
 }
 
-/// Make a changeset of the person with the one action `verb` on the item
-/// `id`, approved by the person, in the write transaction of the caller.
-/// Gives the row ID of the action.
+/// Make a changeset of the person with the action `verb` on each of the items
+/// `ids`, approved by the person, in the write transaction of the caller.
+/// Gives the row IDs of the changeset and of the actions.
 pub(crate) fn approve_in(
     c: &rusqlite::Connection,
-    id: &str,
+    ids: &[&str],
     verb: Verb,
     args: &Map<String, Value>,
     why: &str,
     now_ms: i64,
-) -> iris_changeset::Result<i64> {
+) -> iris_changeset::Result<(i64, Vec<i64>)> {
     let person = Author {
         kind: AuthorKind::Person,
         name: None,
@@ -163,29 +264,37 @@ pub(crate) fn approve_in(
         job: None,
     };
     let cs = iris_changeset::create_in(c, &person, now_ms)?;
-    // `add_action_in` gives the action number in the changeset, not
-    // the row ID.
-    let n = iris_changeset::add_action_in(c, cs, &person, verb, &[id], args, None)?;
-    iris_changeset::submit_in(c, cs, &person, why, now_ms)?;
-    let (row, state, reason, revision): (i64, Option<String>, Option<String>, i64) = c.query_row(
-        "SELECT id, state, reason, revision FROM changeset_action
-                 WHERE changeset_id = ?1 AND n = ?2",
-        [cs, n],
-        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
-    )?;
-    if state.as_deref() != Some("proposed") {
-        return Err(iris_changeset::Error::Refused(
-            reason.unwrap_or_else(|| "the submit did not propose the action".into()),
-        ));
+    for id in ids {
+        iris_changeset::add_action_in(c, cs, &person, verb, &[id], args, None)?;
     }
-    let (_, hash) = iris_changeset::hash(c, row)?;
-    let action = ActionId {
-        changeset: cs,
-        revision,
-        n,
-    };
-    iris_changeset::approve_in(c, action, &hash, now_ms)?;
-    Ok(row)
+    iris_changeset::submit_in(c, cs, &person, why, now_ms)?;
+    type Row = (i64, i64, Option<String>, Option<String>, i64);
+    let rows: Vec<Row> = c
+        .prepare(
+            "SELECT id, n, state, reason, revision FROM changeset_action
+              WHERE changeset_id = ?1 ORDER BY n",
+        )?
+        .query_map([cs], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
+        })?
+        .collect::<rusqlite::Result<_>>()?;
+    let mut actions = Vec::with_capacity(rows.len());
+    for (row, n, state, reason, revision) in rows {
+        if state.as_deref() != Some("proposed") {
+            return Err(iris_changeset::Error::Refused(
+                reason.unwrap_or_else(|| "the submit did not propose the action".into()),
+            ));
+        }
+        let (_, hash) = iris_changeset::hash(c, row)?;
+        let action = ActionId {
+            changeset: cs,
+            revision,
+            n,
+        };
+        iris_changeset::approve_in(c, action, &hash, now_ms)?;
+        actions.push(row);
+    }
+    Ok((cs, actions))
 }
 
 /// The verb, its arguments and the reason of the changeset.

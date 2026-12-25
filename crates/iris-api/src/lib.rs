@@ -167,6 +167,8 @@ fn routes(
         .route("/api/status", get(get_status))
         .route("/api/brief", get(get_brief))
         .route("/api/brief/{section}", get(get_brief_section))
+        .route("/api/brief/{section}/skip", post(post_skip))
+        .route("/api/brief/{section}/unskip", post(post_unskip))
         .route("/api/handled", get(get_handled))
         .route("/api/ledger", get(get_ledger))
         .route("/api/ledger/{id}/undo", post(post_undo))
@@ -823,6 +825,30 @@ async fn post_item_undo(
 ) -> Result<Response> {
     let b = body(b)?;
     Ok(undo_decision(&s, &id, &b, now_ms())?.map_or_else(not_found, |d| Json(d).into_response()))
+}
+
+/// The person read a bundle: skip its feed items, up to the newest one that the person saw.
+async fn post_skip(
+    State(s): State<Arc<Store>>,
+    Path(section): Path<String>,
+    b: std::result::Result<Json<SkipBody>, JsonRejection>,
+) -> Result<Response> {
+    let b = body(b)?;
+    Ok(
+        skip_bundle(&s, &section, &b, now_ms())?
+            .map_or_else(not_found, |u| Json(u).into_response()),
+    )
+}
+
+/// The person takes back the skip of a bundle. The answer is `{}`.
+async fn post_unskip(
+    State(s): State<Arc<Store>>,
+    Path(section): Path<String>,
+    b: std::result::Result<Json<Skipped>, JsonRejection>,
+) -> Result<Response> {
+    let b = body(b)?;
+    Ok(undo_skip(&s, &section, &b, now_ms())?
+        .map_or_else(not_found, |()| Json(serde_json::json!({})).into_response()))
 }
 
 /// The senders that wait at the stranger gate.
