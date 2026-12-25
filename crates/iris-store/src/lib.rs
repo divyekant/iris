@@ -279,6 +279,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("schema_78.sql"),
     include_str!("schema_79.sql"),
     include_str!("schema_80.sql"),
+    include_str!("schema_81.sql"),
 ];
 
 /// The SQLite settings of specification 1, section 5.2, for each connection,
@@ -1179,7 +1180,7 @@ fn migrate(conn: &mut Connection, db: &Path) -> Result<()> {
             continue;
         }
         tx.execute_batch(sql)?;
-        if i + 1 == 80 {
+        if i + 1 == 81 {
             watch::number_all(&tx)?;
         }
         tx.pragma_update(None, "user_version", i as i64 + 1)?;

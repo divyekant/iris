@@ -77,13 +77,14 @@ test("Later: each kind of thing goes away from the brief and comes back (R6-41)"
     assert.equal((await newest(id.startsWith("c-") ? "item" : "later")).id, id);
     // The same day again changes nothing.
     const before = await get("decisions");
-    assert.deepEqual(await post("later", { id, until }), [200, thing]);
+    assert.equal(thing.record === null, id.startsWith("c-"), id);
+    assert.deepEqual(await post("later", { id, until }), [200, { ...thing, record: null }]);
     assert.deepEqual(await get("decisions"), before);
   }
   const brief = await get("brief");
   assert.equal(brief.later.count, ids.length + 1);
   assert.deepEqual(brief.later.things.map((t) => t.id).sort(), ["c-301", ...ids].sort());
-  assert.deepEqual(Object.keys(brief.later.away).sort(), ids.slice(3).sort());
+  assert.deepEqual(Object.keys(brief.later.away).sort(), ids.slice(2).sort());
   assert.equal(brief.gate.count, first.gate.count - 1);
   assert.deepEqual(await get("gate"), brief.gate);
   assert.equal(brief.conversations.items.some((i) => i.id === ids[1]), false);
@@ -97,6 +98,20 @@ test("Later: each kind of thing goes away from the brief and comes back (R6-41)"
   assert.deepEqual(await get("brief"), first);
   // Each of these decisions was taken back.
   assert.ok((await get("decisions")).decisions.slice(0, ids.length).every((d) => d.undone && d.undo === null));
+});
+
+test("an undo with its record takes back only its own decision, as in the engine (R6-26)", async () => {
+  const id = "p-71";
+  const set = async (day) => (await post("later", { id, until: day }))[1].record;
+  const [one, two] = [await set("2099-01-05"), await set("2099-01-06")];
+  const back = async (record) => (await post("later/remove", { id, record }))[0];
+  assert.deepEqual([await back(one), await isAway(id)], [409, true]);
+  assert.deepEqual([await back(9999), await back("x"), await isAway(id)], [400, 400, true]);
+  assert.deepEqual([await back(two), await isAway(id), await back(two), await back(one)], [200, false, 200, 200]);
+  // The undo in the list of decisions names its decision too, so an old list does not take back a newer day.
+  const three = await set("2099-01-07");
+  assert.deepEqual((await get("decisions")).decisions[0].undo, { path: "/api/later/remove", body: { id, record: three } });
+  await back(three);
 });
 
 test("Later: a wrong body, day or ID is refused as in the engine (R6-41)", async () => {
@@ -327,4 +342,35 @@ test("Later: new mail and the day bring a thing of the dev server back (R6-41)",
 test("the people of the preview come by the rule of the engine: the start of a word of the name or the address", async () => {
   const names = async (q) => (await (await fetch(`${base}api/people?q=${encodeURIComponent(q)}`)).json()).people.map((p) => p.name.split(" ")[0]);
   assert.deepEqual([await names("northwind"), await names("dana w"), await names("ana"), await names(" ")], [["Dana", "Sam", "Priya", "Lena"], ["Dana"], [], []]);
+});
+
+test("the route of a file answers as the engine, and a request of any shape gets no file of another", async () => {
+  const [now, old] = ["f".repeat(64), "e".repeat(64)];
+  const get = (path) => fetch(`${base}api/messages/${path}`);
+  const good = await get(`m-55210/files/0?version=${now}`);
+  assert.deepEqual([good.status, (await good.text()).split("\n")[0]], [200, "Team,Q4"]);
+  for (const [path, status] of [
+    [`m-55210/files/0?version=${old}`, 409],
+    // A mail that Iris keeps out gives no file, also with the version of now.
+    [`m-9101/files/0?version=${now}`, 409],
+    [`m-55210/files/2?version=${now}`, 404],
+    [`m-404/files/0?version=${now}`, 404],
+    [`constructor/files/0?version=${now}`, 404],
+  ]) {
+    const got = await get(path);
+    assert.equal(got.status, status, path);
+    assert.ok((await got.json()).error, path);
+  }
+  // Each mix of the parts: a file comes only for its own mail, its own number and the version of now. No text makes the route throw.
+  const { file } = await vite.ssrLoadModule("/dev/fixtures.ts");
+  const ids = ["m-55210", "m-9101", "m-404", "__proto__", "%", "%2e", "a b", ""];
+  const numbers = ["0", "1", "2", "00", "-1", "1.0", "1e0", " 0", "9".repeat(40), "x", "%", ""];
+  const queries = [`?version=${now}`, `?version=${old}`, `?x=1&version=${now}`, `?version=${now.toUpperCase()}`, `?version=${now}f`, `?version=${now}%0A`, `?version=${now.slice(1)}`, "?version=abc", "?version=", "?version", "?version=%", "?", "", `?version=${now}?`];
+  for (const id of ids) for (const number of numbers) for (const [i, query] of queries.entries()) {
+    const url = `/messages/${id}/files/${number}${query}`;
+    const got = file(url);
+    if (!id || !number) assert.equal(got, undefined, url);
+    else if (!/^\d{1,9}$/.test(number) || ![0, 1, 2].includes(i)) assert.equal(got.status, 400, url);
+    else assert.equal(got.status === 200, id === "m-55210" && Number(number) < 2 && i !== 1, url);
+  }
 });

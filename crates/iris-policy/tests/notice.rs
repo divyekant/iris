@@ -356,12 +356,10 @@ fn done_hides_a_notice_from_the_list() {
         list.iter().map(|n| n.id).collect::<Vec<_>>(),
         [new[1].id, new[0].id]
     );
-    assert!(notice::done(&s, new[0].id, NOW).unwrap());
-    assert!(
-        notice::done(&s, new[0].id, NOW + 1).unwrap(),
-        "done again is fine"
-    );
-    assert!(!notice::done(&s, 999, NOW).unwrap());
+    assert_eq!(notice::done(&s, new[0].id, NOW).unwrap(), Some(true));
+    let again = notice::done(&s, new[0].id, NOW + 1).unwrap();
+    assert_eq!(again, Some(false), "done again is fine");
+    assert_eq!(notice::done(&s, 999, NOW).unwrap(), None);
     let list = s.read(notice::list).unwrap();
     assert_eq!(list.iter().map(|n| n.id).collect::<Vec<_>>(), [new[1].id]);
 }
@@ -925,7 +923,7 @@ fn migration_73_settles_an_old_notice_with_no_message_row() {
     assert_eq!(notices_now(&s), [m]);
     s.write(|tx| {
         tx.execute("DELETE FROM message WHERE id = ?1", [m])?;
-        tx.execute_batch("DROP TABLE IF EXISTS job_api_session; DROP TABLE IF EXISTS job_limit; DROP TABLE IF EXISTS job_setting; DROP TRIGGER IF EXISTS later_watch_gone; DROP TRIGGER IF EXISTS later_action; DROP TRIGGER IF EXISTS later_item; DROP TRIGGER IF EXISTS later_sender; DROP TRIGGER IF EXISTS later_watch; DROP TABLE IF EXISTS later; ALTER TABLE job_event DROP COLUMN options; DROP TRIGGER IF EXISTS matter_decision_add; DROP TABLE IF EXISTS matter_decision; DROP TABLE IF EXISTS sender_decision; DROP INDEX IF EXISTS watch_waits; ALTER TABLE watch DROP COLUMN removed_at; ALTER TABLE watch DROP COLUMN search; CREATE INDEX watch_waits ON watch(id) WHERE message_id IS NULL; PRAGMA user_version = 72")?;
+        tx.execute_batch("DROP TABLE IF EXISTS job_api_session; DROP TABLE IF EXISTS job_limit; DROP TABLE IF EXISTS job_setting; DROP TRIGGER IF EXISTS later_entry_undone; DROP TRIGGER IF EXISTS later_watch_gone; DROP TRIGGER IF EXISTS later_action; DROP TRIGGER IF EXISTS later_item; DROP TRIGGER IF EXISTS later_sender; DROP TRIGGER IF EXISTS later_watch; DROP TABLE IF EXISTS later; ALTER TABLE job_event DROP COLUMN options; DROP TRIGGER IF EXISTS matter_decision_add; DROP TABLE IF EXISTS matter_decision; DROP TABLE IF EXISTS sender_decision; DROP INDEX IF EXISTS watch_waits; ALTER TABLE watch DROP COLUMN removed_at; ALTER TABLE watch DROP COLUMN search; CREATE INDEX watch_waits ON watch(id) WHERE message_id IS NULL; PRAGMA user_version = 72")?;
         Ok(())
     })
     .unwrap();

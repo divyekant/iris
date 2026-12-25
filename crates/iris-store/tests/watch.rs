@@ -401,7 +401,7 @@ fn a_watch_never_gives_two_notices_for_one_mail() {
     assert_eq!(store.check_watches(NOW).unwrap(), [(w, c)]);
 }
 
-/// Migration 80: a watch of an older store that comes back does not take the
+/// Migration 81: a watch of an older store that comes back does not take the
 /// mail that another watch for the same search has. Many old watches with the
 /// same words take one row each.
 #[test]
@@ -420,7 +420,7 @@ fn an_older_store_knows_which_mails_gave_a_notice() {
                  WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 5000)
                  INSERT INTO watch(text, created_at, after_message, message_id, arrived_at)
                    SELECT 'Visa letter', 0, 0, 1000 + i, 0 FROM n;
-                 PRAGMA user_version = 79",
+                 PRAGMA user_version = 80",
             )?)
         })
         .unwrap();

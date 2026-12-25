@@ -165,6 +165,6 @@ fn row(id: &str) -> Result<i64> {
 }
 
 /// Marks a notice done by its `n-` ID. Gives false if there is no such notice.
-pub fn notice_done(store: &Store, id: &str, now_ms: i64) -> Result<bool> {
+pub fn notice_done(store: &Store, id: &str, now_ms: i64) -> Result<Option<bool>> {
     Ok(iris_policy::notice::done(store, row(id)?, now_ms)?)
 }

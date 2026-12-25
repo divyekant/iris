@@ -93,7 +93,7 @@ pub fn waiting_watch(c: &rusqlite::Connection, text: &str) -> Result<Option<i64>
     waits_with(c, number_of(c, &Query::parse(text)?, WAITS)?)
 }
 
-/// Migration 80: give each watch the number of its search, and write the
+/// Migration 81: give each watch the number of its search, and write the
 /// mails that the watches have now to `watch_mail`. SQL cannot say which
 /// texts are the same search.
 pub(crate) fn number_all(tx: &rusqlite::Connection) -> Result<()> {

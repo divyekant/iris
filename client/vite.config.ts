@@ -26,12 +26,13 @@ export default defineConfig(({ mode }) => {
             res.end(source);
             return;
           }
-          const part = url.match(/^\/messages\/([^/?]+)\/files\/(\d+)\?version=/);
-          const found = part && file(decodeURIComponent(part[1]), Number(part[2]));
+          const found = file(url);
           if (found) {
-            res.setHeader("content-type", "application/octet-stream");
-            res.setHeader("content-disposition", `attachment; filename="${found.name}"`);
-            res.end(found.text);
+            const good = found.status === 200;
+            res.statusCode = found.status;
+            res.setHeader("content-type", good ? "application/octet-stream" : "application/json");
+            if (good) res.setHeader("content-disposition", `attachment; filename="${found.name}"`);
+            res.end(good ? found.text : JSON.stringify({ error: found.error }));
             return;
           }
           if (url === "/ask" && req.method === "POST") {

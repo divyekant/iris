@@ -2,7 +2,7 @@
 //! the person sets a thing of the brief aside until a day.
 
 use iris_api::gate::{answer, gate_page};
-use iris_api::{brief_section, later, remove_later, rest, set_later, Brief, Error};
+use iris_api::{brief_section, later, remove_later, rest, set_later, take_back, Brief, Error};
 use iris_changeset::{ActionId, Verb};
 use serde_json::{json, Map, Value};
 
@@ -22,7 +22,10 @@ fn shown(b: &Brief) -> Vec<&'static str> {
             C => has(&b.you_owe, id),
             P => {
                 assert_eq!(b.gate.count, b.gate.senders.len() as i64);
-                b.gate.senders.iter().any(|s| s.id == *id)
+                let here = b.gate.senders.iter().any(|s| s.id == *id);
+                // A client can have an older answer of the gate.
+                assert_eq!(b.later.away.contains_key(*id), !here);
+                here
             }
             _ => !b.later.away.contains_key(*id),
         })
@@ -32,7 +35,7 @@ fn shown(b: &Brief) -> Vec<&'static str> {
 /// "Done" on the conversation `id`, for a person who saw the mails `seen`.
 fn done(l: &Later, id: &str, seen: &[&str]) -> iris_api::Result<Option<bool>> {
     let seen: Vec<String> = seen.iter().map(|m| m.to_string()).collect();
-    rest(&l.store, id, &seen, NOW)
+    Ok(rest(&l.store, id, &seen, NOW)?.map(|record| record.is_some()))
 }
 
 fn things(b: &Brief) -> Vec<&str> {
@@ -47,7 +50,9 @@ fn each_thing_goes_away_until_its_day() {
     assert_eq!(shown(&l.brief(NOW)), ALL);
     assert_eq!(l.brief(NOW).review.changesets, 1);
     for (n, id) in ALL.iter().enumerate() {
-        let t = l.set(id, TOMORROW).unwrap().unwrap();
+        let t = l.set(id, TOMORROW).unwrap().unwrap().thing;
+        let owes = (*id == C).then_some("you_owe");
+        assert_eq!(t.direction.as_deref(), owes, "{id}");
         assert_eq!((t.id.as_str(), t.until.as_str()), (*id, TOMORROW));
         assert!(t.title.is_some_and(|t| !t.is_empty()), "{id}");
         // The ledger entry of `defer` has the time of the computer.
@@ -175,13 +180,21 @@ fn a_job_with_no_agent_can_go_away() {
 fn later_twice_keeps_one_row() {
     let l = Later::new("twice");
     for id in ALL {
-        let first = l.set(id, TOMORROW).unwrap();
-        let again = set_later(&l.store, id, TOMORROW, NOW + HOUR).unwrap();
-        assert_eq!(first, again, "{id}");
+        let first = l.set(id, TOMORROW).unwrap().unwrap();
+        let again = set_later(&l.store, id, TOMORROW, NOW + HOUR)
+            .unwrap()
+            .unwrap();
+        assert_eq!(first.thing, again.thing, "{id}");
+        assert_eq!(
+            (first.record.is_some(), again.record),
+            (id != C, None),
+            "{id}"
+        );
         let other = set_later(&l.store, id, "2099-11-20", NOW + HOUR)
             .unwrap()
             .unwrap();
-        assert_eq!(other.until, "2099-11-20", "{id}");
+        assert_eq!(other.thing.until, "2099-11-20", "{id}");
+        assert_eq!(other.record.is_some(), id != C, "{id}");
     }
     assert_eq!(things(&l.brief(NOW + HOUR)).len(), ALL.len());
     assert_eq!(l.one::<i64>("SELECT count(*) FROM later"), 14);
@@ -189,6 +202,39 @@ fn later_twice_keeps_one_row() {
         l.one::<i64>("SELECT count(*) FROM later WHERE ended_at IS NULL"),
         7
     );
+}
+
+/// Two windows: the undo of the first never takes back what the second did.
+#[test]
+fn a_step_is_taken_back_only_while_it_stands() {
+    let l = Later::new("step");
+    let back = |id: &str, record| take_back(&l.store, id, record, NOW);
+    let set = |id: &str, day: &str| l.set(id, day).unwrap().unwrap().record.unwrap();
+    for id in ALL.into_iter().filter(|id| *id != C) {
+        let one = set(id, TOMORROW);
+        let two = set(id, "2099-11-20");
+        assert!(matches!(back(id, one), Err(Error::Conflict(_))), "{id}");
+        assert_eq!(things(&l.brief(NOW)), [id]);
+        for _ in 0..2 {
+            assert!(back(id, two).unwrap(), "{id}");
+            assert!(things(&l.brief(NOW)).is_empty(), "{id}");
+        }
+        // The first one ended before, so there is nothing to do.
+        assert!(back(id, one).unwrap(), "{id}");
+        // Another decision after the undo stays, also when the undo runs again.
+        set(id, TOMORROW);
+        assert!(back(id, two).unwrap(), "{id}");
+        assert_eq!(things(&l.brief(NOW)), [id]);
+        remove_later(&l.store, id, NOW).unwrap();
+    }
+    // The same for "done" and a day after it.
+    let done = rest(&l.store, V, &["m-1".into()], NOW).unwrap().unwrap();
+    set(V, TOMORROW);
+    assert!(matches!(back(V, done.unwrap()), Err(Error::Conflict(_))));
+    // A record of another thing, or none.
+    for (id, record) in [(P, done.unwrap()), (V, 999), (C, 1), ("v-99", 1)] {
+        assert!(matches!(back(id, record), Err(Error::Query(_))), "{id}");
+    }
 }
 
 #[test]
@@ -691,7 +737,7 @@ fn a_done_conversation_waits_for_a_new_mail() {
     assert_eq!(away(), Value::Null);
     assert_eq!(done(&l, V, &["m-1"]).unwrap(), Some(true));
     assert!(!v());
-    assert_eq!(away(), json!({ "until": null }));
+    assert_eq!(away(), json!({ "until": null, "record": 1 }));
     let b = l.brief(NOW);
     assert!(things(&b).is_empty() && b.later.away.is_empty());
     assert_eq!(later(&l.store, NOW, 50, None).unwrap().count, 0);
@@ -792,6 +838,22 @@ fn done_needs_no_look_at_what_the_conversation_does_not_show() {
     l.mail(1, "dee@contoso.example");
     l.exec("UPDATE message SET understood_at = NULL, tries = 3 WHERE id = 4");
     assert_eq!(done(&l, V, &["m-1"]).unwrap(), Some(true));
+    // The person threw it away. One that Iris did not read says nothing in the
+    // brief. The words of a mail of the conversation are still there.
+    let b = Later::new("done-bin");
+    b.mail(1, "dee@contoso.example");
+    b.exec("UPDATE message SET understood_at = NULL, tries = 0 WHERE id = 4");
+    b.exec("INSERT INTO label(id, account_id, provider_id, name, kind) VALUES (98, 1, 'TRASH', 'TRASH', 'system')");
+    b.exec("INSERT INTO message_label(message_id, label_id) VALUES (4, 98)");
+    let source = "INSERT INTO item_source(item_id, message_id, role) VALUES (1, 4, 'update')";
+    let waits = |seen: &[&str]| matches!(done(&b, V, seen), Err(Error::Conflict(_)));
+    b.exec(source);
+    assert!(waits(&["m-1"]));
+    b.exec("DELETE FROM item_source WHERE message_id = 4");
+    assert_eq!(done(&b, V, &["m-1"]).unwrap(), Some(true));
+    b.exec("DELETE FROM later");
+    b.exec(source);
+    assert_eq!(done(&b, V, &["m-1", "m-4"]).unwrap(), Some(true));
     // The person knows their own mail.
     let o = Later::new("done-own");
     o.mail(1, "owner@example.com");
@@ -828,7 +890,10 @@ fn the_page_of_a_sender_says_that_it_is_away() {
         let d = iris_api::gate::one(&l.store, P, now).unwrap().unwrap();
         (d["answer"].clone(), d["away"].clone())
     };
-    let away = (json!("waiting"), json!({ "until": "2099-11-18" }));
+    let away = (
+        json!("waiting"),
+        json!({ "until": "2099-11-18", "record": 1 }),
+    );
     let here = (json!("waiting"), Value::Null);
     assert_eq!(page(NOW), here);
     set_later(&l.store, P, "2099-11-18", NOW).unwrap();
@@ -836,6 +901,7 @@ fn the_page_of_a_sender_says_that_it_is_away() {
     remove_later(&l.store, P, NOW).unwrap();
     assert_eq!(page(NOW), here);
     set_later(&l.store, P, "2099-11-18", NOW).unwrap();
+    assert_eq!(page(NOW).1["record"], json!(2));
     answer(&l.store, P, "accept", NOW).unwrap();
     assert_eq!(page(NOW), (json!("accepted"), Value::Null));
 }
@@ -844,14 +910,24 @@ fn the_page_of_a_sender_says_that_it_is_away() {
 async fn done_over_http() {
     let l = Later::new("done-http");
     let s = &l.store;
-    for done in [true, false] {
+    for (done, record) in [(true, Some(1)), (false, None)] {
         let (code, b) = call(s, "POST", "/api/items/v-1/done", r#"{"seen":["m-1"]}"#).await;
-        assert_eq!((code, b), (200, json!({ "id": "v-1", "done": done })));
+        let answer = json!({ "id": "v-1", "done": done, "record": record });
+        assert_eq!((code, b), (200, answer));
     }
+    for (record, code) in [("2", 400), ("1", 200), ("1", 200), ("null", 200)] {
+        let body = format!(r#"{{"id":"v-1","record":{record}}}"#);
+        let (got, _) = call(s, "POST", "/api/later/remove", &body).await;
+        assert_eq!(got, code, "{record}");
+    }
+    call(s, "POST", "/api/items/v-1/done", r#"{"seen":["m-1"]}"#).await;
     let (code, b) = call(s, "GET", "/api/items/v-1/undo", "").await;
     assert_eq!(
         (code, b),
-        (200, json!({ "entry": null, "away": { "until": null } }))
+        (
+            200,
+            json!({ "entry": null, "away": { "until": null, "record": 2 } })
+        )
     );
     for (uri, body, want) in [
         ("/api/items/v-9/done", r#"{"seen":["m-1"]}"#, 404),
@@ -868,5 +944,217 @@ async fn done_over_http() {
     }
     let (code, _) = call(s, "POST", "/api/later/remove", r#"{"id":"v-1"}"#).await;
     assert_eq!(code, 200);
+    assert!(shown(&l.brief(NOW)).contains(&V));
+}
+
+/// Adds a task that you owe from the mail of the conversation [`V`]: `c-4`.
+fn task_of_talk(l: &Later) -> &'static str {
+    l.item(
+        "commitment",
+        "open",
+        1,
+        json!({"direction": "you_owe", "kind": "task", "owner": {"kind": "self"},
+               "counterparty": {"kind": "sender", "sender": "p-1",
+                                "address": "dee@contoso.example"}}),
+    );
+    let id: i64 = l.one("SELECT max(id) FROM item");
+    assert_eq!(id, 4);
+    "c-4"
+}
+
+/// Answers `id` as the page of the task does, and gives the ledger entry.
+fn answered(l: &Later, id: &str, verb: &str, seen: &[&str]) -> String {
+    let body = iris_api::VerbBody {
+        date: (verb == "defer").then(|| TOMORROW.into()),
+        seen: Some(seen.iter().map(|m| m.to_string()).collect()),
+        ..Default::default()
+    };
+    let doc = iris_api::apply_verb(&l.store, id, verb, &body, NOW)
+        .unwrap()
+        .unwrap();
+    doc["entry"].as_str().unwrap().into()
+}
+
+/// The invariant: a task that you owe and the conversation of its mail are one
+/// row of the brief, so one answer ends both, and each way to undo the answer
+/// brings back both.
+#[test]
+fn an_answer_to_a_task_ends_its_conversation_and_undo_brings_back_both() {
+    for verb in ["close", "decline", "defer"] {
+        for way in ["item", "ledger", "talk", "record", "later"] {
+            if way == "later" && verb != "defer" {
+                continue;
+            }
+            let l = Later::new(&format!("pair-{verb}-{way}"));
+            let s = &l.store;
+            let task = task_of_talk(&l);
+            let talk = || shown(&l.brief(NOW)).contains(&V);
+            assert!(talk());
+            let entry = answered(&l, task, verb, &["m-1"]);
+            assert!(!talk(), "{verb}");
+            // One press is one decision, and one thing in Later at most.
+            let page = iris_api::decisions(s, NOW + HOUR, 50, None).unwrap();
+            assert!(
+                serde_json::to_value(&page).unwrap()["decisions"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .all(|d| !d.to_string().contains("\"v-1\"")),
+                "{page:?}"
+            );
+            let later: &[&str] = if verb == "defer" { &[task] } else { &[] };
+            assert_eq!(things(&l.brief(NOW)), later);
+            // The other conversations and tasks stay.
+            assert_eq!(l.one::<i64>("SELECT count(*) FROM later"), 1);
+            let item = |id: &str| iris_api::item(s, id).unwrap().unwrap()["status"].clone();
+            match way {
+                "item" => {
+                    let undo = iris_api::Undo { entry: Some(entry) };
+                    let doc = iris_api::undo_decision(s, task, &undo, NOW).unwrap();
+                    assert_eq!(doc.unwrap()["status"], "open");
+                }
+                "ledger" => {
+                    iris_api::undo_entry(s, &entry, None, NOW).unwrap().unwrap();
+                    iris_apply::apply_states(s).unwrap();
+                }
+                // The page of the conversation, also with the record that it shows.
+                "talk" => assert!(remove_later(s, V, NOW).unwrap()),
+                "record" => {
+                    let away = iris_api::last_decision(s, V, NOW).unwrap().unwrap().away;
+                    assert!(take_back(s, V, away.unwrap().record, NOW).unwrap());
+                }
+                _ => assert!(remove_later(s, task, NOW).unwrap()),
+            }
+            assert_eq!(item(task), "open", "{verb} {way}");
+            assert!(talk(), "{verb} {way}");
+            assert_eq!(l.one::<i64>("SELECT back FROM later"), 1);
+        }
+    }
+}
+
+/// The answer to the task never fails because of the conversation. The
+/// conversation stays when it has a mail that the person did not see, when the
+/// person set it aside before, and when the request has no `seen`.
+#[test]
+fn an_answer_to_a_task_leaves_a_conversation_with_news() {
+    let l = Later::new("pair-news");
+    let task = task_of_talk(&l);
+    l.mail(1, "dee@contoso.example");
+    l.exec("UPDATE message SET understood_at = NULL, tries = 1 WHERE id = 4");
+    answered(&l, task, "close", &["m-1"]);
+    assert!(shown(&l.brief(NOW)).contains(&V));
+    assert_eq!(l.one::<i64>("SELECT count(*) FROM later"), 0);
+
+    let l = Later::new("pair-aside");
+    let task = task_of_talk(&l);
+    l.set(V, TOMORROW).unwrap().unwrap();
+    let entry = answered(&l, task, "close", &["m-1"]);
+    assert_eq!(things(&l.brief(NOW)), [V]);
+    // Undo of the task does not touch what the person set aside.
+    let undo = iris_api::Undo { entry: Some(entry) };
+    iris_api::undo_decision(&l.store, task, &undo, NOW).unwrap();
+    assert_eq!(things(&l.brief(NOW)), [V]);
+
+    let l = Later::new("pair-no-seen");
+    let task = task_of_talk(&l);
+    let body = iris_api::VerbBody::default();
+    iris_api::apply_verb(&l.store, task, "close", &body, NOW)
+        .unwrap()
+        .unwrap();
+    assert!(shown(&l.brief(NOW)).contains(&V));
+    // A list that is not of mails is a fault of the request, and nothing changes.
+    let l = Later::new("pair-bad-seen");
+    let task = task_of_talk(&l);
+    let body = iris_api::VerbBody {
+        seen: Some(vec!["v-1".into()]),
+        ..Default::default()
+    };
+    let e = iris_api::apply_verb(&l.store, task, "close", &body, NOW);
+    assert!(matches!(e, Err(Error::Query(_))));
+    assert_eq!(l.one::<i64>("SELECT count(*) FROM changeset"), 1);
+}
+
+/// When the task changed after the answer, the answer stands. The conversation
+/// still comes back alone, because nothing else hides it.
+#[test]
+fn a_conversation_comes_back_alone_when_its_task_changed_after_the_answer() {
+    let l = Later::new("pair-changed");
+    let task = task_of_talk(&l);
+    answered(&l, task, "close", &["m-1"]);
+    l.exec("UPDATE item SET status = 'cancelled' WHERE id = 4");
+    assert!(remove_later(&l.store, V, NOW).unwrap());
+    assert!(shown(&l.brief(NOW)).contains(&V));
+    let item = iris_api::item(&l.store, task).unwrap().unwrap();
+    assert_eq!(item["status"], "cancelled");
+}
+
+/// The same `defer` again writes nothing, also when only the second request
+/// names the mails that the person saw.
+#[test]
+fn the_same_defer_again_leaves_the_conversation() {
+    let l = Later::new("pair-retry");
+    let task = task_of_talk(&l);
+    let body = iris_api::VerbBody {
+        date: Some(TOMORROW.into()),
+        ..Default::default()
+    };
+    let first = iris_api::apply_verb(&l.store, task, "defer", &body, NOW)
+        .unwrap()
+        .unwrap();
+    assert_eq!(answered(&l, task, "defer", &["m-1"]), first["entry"]);
+    assert!(shown(&l.brief(NOW)).contains(&V));
+    assert_eq!(l.one::<i64>("SELECT count(*) FROM later"), 0);
+}
+
+/// A mail with two tasks: the brief shows the conversation with the one that
+/// waits. So the answer to the first leaves it, and the answer to the last ends
+/// it, in each order and also when the other one is set aside or gone.
+#[test]
+fn a_conversation_ends_with_the_last_task_of_its_mail() {
+    for (n, first) in ["close", "decline", "defer"].into_iter().enumerate() {
+        let l = Later::new(&format!("pair-two-{first}"));
+        let one = task_of_talk(&l);
+        l.item(
+            "commitment",
+            "open",
+            1,
+            json!({"direction": "you_owe", "kind": "task", "owner": {"kind": "self"},
+                   "counterparty": {"kind": "sender", "sender": "p-1",
+                                    "address": "dee@contoso.example"}}),
+        );
+        let (a, b) = if n == 1 { ("c-5", one) } else { (one, "c-5") };
+        answered(&l, a, first, &["m-1"]);
+        let now = l.brief(NOW);
+        let waits = now.you_owe.items.iter().any(|i| i["id"] == b);
+        assert!(shown(&now).contains(&V) && waits, "{first}");
+        assert_eq!(l.one::<i64>("SELECT count(*) FROM later"), 0);
+        answered(&l, b, "close", &["m-1"]);
+        assert!(!shown(&l.brief(NOW)).contains(&V), "{first}");
+    }
+}
+
+/// A task that others owe you is a row of its own, and its conversation too.
+#[test]
+fn an_answer_to_what_others_owe_leaves_the_conversation() {
+    let l = Later::new("pair-owed");
+    let task = task_of_talk(&l);
+    l.exec("UPDATE item SET doc = json_set(doc, '$.direction', 'owed_to_you') WHERE id = 4");
+    answered(&l, task, "close", &["m-1"]);
+    assert!(shown(&l.brief(NOW)).contains(&V));
+}
+
+/// A new mail after the answer brings the conversation back. The undo of the
+/// task then changes only the task.
+#[test]
+fn a_new_mail_after_the_answer_brings_the_conversation_back() {
+    let l = Later::new("pair-new-mail");
+    let task = task_of_talk(&l);
+    let entry = answered(&l, task, "close", &["m-1"]);
+    l.mail(1, "dee@contoso.example");
+    assert!(shown(&l.brief(NOW)).contains(&V));
+    let undo = iris_api::Undo { entry: Some(entry) };
+    iris_api::undo_decision(&l.store, task, &undo, NOW)
+        .unwrap()
+        .unwrap();
     assert!(shown(&l.brief(NOW)).contains(&V));
 }
