@@ -107,6 +107,16 @@ test("the end of the mail is not seen while the bar covers it, also when its wor
   await page.close();
 });
 
+test("a mail that is in view needs no “Read the mail” after its sheet came up", async () => {
+  const page = await start("#/brief", { reducedMotion: "no-preference" });
+  for (const id of ["c-3", "c-1", "c-3"]) {
+    await page.evaluate(async (id) => (await import("/src/ui/nav.svelte.ts")).pick(id), id);
+    await page.waitForFunction((id) => location.hash.endsWith(id) && !document.querySelector(".ghost") && !document.getAnimations().length, id);
+    assert.equal(await main(page).innerText(), id === "c-3" ? "Approve" : "Read the mail", id);
+  }
+  await page.close();
+});
+
 test("a double press on “Read the draft” sends nothing", async () => {
   const page = await start("#/brief/c-4", { reducedMotion: "no-preference" });
   const { x, y, width, height } = await main(page).boundingBox();

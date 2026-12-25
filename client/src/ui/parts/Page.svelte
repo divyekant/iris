@@ -57,9 +57,16 @@
   let far = $state({ text: false, mine: false });
   const has = $derived(screen.small && !!bar);
   const box = () => article?.parentElement as HTMLElement;
-  const last = (words: Words) => [...(article?.querySelectorAll(`[data-read="${words}"]`) ?? [])].at(-1)?.getBoundingClientRect();
+  /** Where the last of these words stand in the window. A motion does not change it: the words are there when it ends. */
+  function last(words: Words): { top: number; bottom: number } | undefined {
+    const end = [...(article?.querySelectorAll<HTMLElement>(`[data-read="${words}"]`) ?? [])].at(-1);
+    if (!end) return undefined;
+    let top = -box().scrollTop;
+    for (let e: Element | null = end; e instanceof HTMLElement; e = e.offsetParent) top += e.offsetTop;
+    return { top, bottom: top + end.offsetHeight };
+  }
   /** How far the end of these words is below the place where the person can read them: 16px above the bar, because words fade out there. */
-  const under = (r?: DOMRect) => (r ? r.bottom - dock.top + 16 : 0);
+  const under = (r = { bottom: -Infinity }) => r.bottom - dock.top + 16;
   function now() {
     dock.look();
     return { text: under(last("text")) > 0, mine: under(last("mine")) > 0 };
