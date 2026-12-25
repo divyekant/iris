@@ -19,8 +19,10 @@ export const keep = (key: string, open: string | false = false) => (box: HTMLEle
   const back = () => {
     if (want) {
       box.scrollTop = want;
-      if (box.scrollTop >= want - 1) want = 0;
-    } else if (waits) box.querySelector("[aria-current]")?.scrollIntoView({ block: "nearest" });
+      if (box.scrollTop < want - 1) return;
+      want = 0;
+    }
+    if (waits) box.querySelector("[aria-current]")?.scrollIntoView({ block: "nearest" });
   };
   const save = () => {
     if (!want) tops[key] = box.scrollTop;

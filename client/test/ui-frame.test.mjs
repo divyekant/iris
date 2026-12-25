@@ -313,10 +313,17 @@ test("the list shows the row of the open page, until the first press of the pers
   await page.getByRole("heading", { name: "billing@vendorhub.example" }).waitFor();
   await page.waitForFunction(() => document.querySelector(".roll").scrollTop > 0);
   assert.ok(await inView());
-  // Another page that opens from a page has its row in view, too.
-  await nav(page, "pick", "rules");
-  await page.waitForFunction(() => document.querySelector(".roll [aria-current]")?.textContent.includes("Your rules"));
-  await page.waitForFunction(() => document.querySelector(".roll [aria-current]").getBoundingClientRect().top >= 0);
+  // Another page that opens from a page has its row in view too, at once, in a list that stands lower and does not change its size.
+  const seen = await page.evaluate(async () => {
+    const box = document.querySelector(".roll");
+    const { pick } = await import("/src/ui/nav.svelte.ts");
+    const { flushSync } = await import("/@id/svelte");
+    const from = box.scrollTop;
+    flushSync(() => pick("rules"));
+    const now = box.querySelector("[aria-current]");
+    return [from > 0, now.textContent.includes("Your rules"), now.getBoundingClientRect().top >= 0];
+  });
+  assert.deepEqual(seen, [true, true, true]);
   // After a press, the list stands still, also when it gets longer.
   await page.mouse.move(200, 400);
   await page.mouse.wheel(0, 600);
