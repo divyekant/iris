@@ -362,6 +362,18 @@ test("a change behind your back never takes the place of what you looked at", as
   await page.getByText("Put all in the trash").waitFor();
   await pane(page, "Use the new rules").waitFor();
   await page.close();
+  // A no is for the file that you saw too, and the page did not read the new one yet.
+  for (const [seen, no] of [[file, "Keep the old rules"], [{ state: "invalid", error: { line: 14, message: "“archve” is not a verb" } }, "Drop my edit"], [{ state: "missing" }, "Write the file again"]]) {
+    now = policy({ file: seen });
+    page = await start(DESKTOP, "#/settings/rules", { policy: () => now });
+    await pane(page, no).waitFor();
+    now = policy({ file: { ...file, sha256: "1".repeat(64) } });
+    await pane(page, no).click();
+    await page.getByRole("alert").filter({ hasText: "The file changed a moment ago, so Iris did not touch it." }).waitFor();
+    await pane(page, "Look at the new change").waitFor();
+    assert.deepEqual(page.sent, []);
+    await page.close();
+  }
   // The question before a removal: it goes away with the rule that it is about.
   now = policy({ rules: [rule({ id: 5 })] });
   page = await start({ ...DESKTOP, clock: true }, "#/settings/rule/5", { policy: () => now });

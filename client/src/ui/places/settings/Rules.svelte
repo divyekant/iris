@@ -34,15 +34,15 @@
   };
   const why = $derived(now ? block(now) : "");
 
-  // A yes is for the change that you looked at. So the page keeps that one when the file changes again, until you ask for the new one.
+  // A yes or a no is for the file that you looked at. So the page keeps that one when the file changes again, until you ask for the new one.
   const opened = moment();
   let looked = $state.raw<Policy>();
   $effect(() => {
-    if (file?.state !== "changed") looked = undefined;
+    if (!why) looked = undefined;
     else if (!looked && policy.since > opened) looked = now;
   });
-  const hash = (p: Policy | undefined) => p?.file.state === "changed" && `${p.version} ${p.file.sha256}`;
-  const newer = $derived(!!looked && file?.state === "changed" && hash(looked) !== hash(now));
+  const other = (a: Policy | undefined, b: Policy | undefined) => a?.version !== b?.version || JSON.stringify(a?.file) !== JSON.stringify(b?.file);
+  const newer = $derived(!!looked && !!why && other(looked, now));
 
   type Answer = Policy & { saved?: string | null };
   let busy = $state<"" | "confirm" | "discard">("");
@@ -55,6 +55,8 @@
     const before = policy.data;
     try {
       await policy.write(async () => {
+        // shortcut: the engine drops each file, so look one more time if it is the one that you saw (#1362).
+        if (step === "discard" && other(before, await policy.read())) throw new Error("The file changed a moment ago, so Iris did not touch it. Look at it again.");
         const answer = await post<Answer>(`policy/${step}`, body);
         done = { ...said(answer.saved), version: answer.version };
         return answer;
@@ -97,7 +99,7 @@
   <Lost of={policy} what="your rules" />
   {#if now}
     {#if problem}<div class="box bad" role="alert"><b>{problem}</b></div>{/if}
-    {#if newer}<div class="box look" role="status"><b>The file changed again</b><span>Below is the change that you looked at. Look at the new one before you decide.</span></div>{/if}
+    {#if newer}<div class="box look" role="status"><b>The file changed again</b><span>Below is what you looked at. Look at the new change before you decide.</span></div>{/if}
     <Trouble policy={newer && looked ? looked : now} />
     {#if filed && !why && filed.version === now.version}<Result title={filed.title} text={filed.text} />{/if}
     {#if now.proposals?.length}
