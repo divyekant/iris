@@ -13,11 +13,11 @@
 
   /** A group shows this many rows, and its full list shows the rest. */
   const ROWS = 12;
-  const [asks, works, waits, changes, sends, steps, kept] = [jobsOf("needs_you"), jobsOf("working"), jobsOf("waiting"), requests(), box(), ledger(), hidden()];
-  const lists = [asks, works, waits, changes, sends, steps, kept];
+  const [work, changes, sends, steps, kept] = [jobsOf("open"), requests(), box(), ledger(), hidden()];
+  const lists = [work, changes, sends, steps, kept];
   const time = clock(() => (sends.data?.sends.length ? 1000 : 30_000));
 
-  const job = $derived(jobs({ needs_you: asks.data, working: works.data, waiting: waits.data }, changes.data, time.now));
+  const job = $derived(jobs(work.data, undefined, changes.data, time.now));
   const past = $derived(history(steps.data?.entries ?? [], kept.data?.count, time.now));
   const board = new Steady(
     lists,
@@ -27,10 +27,10 @@
       { name: "jobs", things: [...job.still, ...job.working, ...job.waiting] },
       ...past,
     ],
-    (id) => /^(l-|hidden$)/.test(id) || (id.startsWith("j-") && !!(works.data?.next || waits.data?.next)),
+    (id) => /^(l-|hidden$)/.test(id),
   );
 
-  const known = $derived(!!(asks.data && changes.data && sends.data));
+  const known = $derived(!!(work.data && changes.data && sends.data));
   const empty = $derived(lists.every((l) => l.data !== undefined) && board.groups.every((g) => !g.things.length));
   const title = $derived(empty ? "Nothing runs now." : known ? headline(board.of("asks"), board.of("outbox")) : NAMES.activity);
   // The newest steps, day by day. "What happened" is the title of today.
@@ -50,7 +50,7 @@
   <ActivityRows rows={rows.slice(0, ROWS)} none={name === "jobs" ? "No job runs now." : ""} more={rows.length > ROWS ? () => show(list) : undefined} label="Show all in {title}" />
 {/snippet}
 
-<ActivityTop {title} {board} reads={[["your jobs", asks], ["your jobs", works], ["your jobs", waits], ["the requests of your jobs", changes], ["the Outbox", sends], ["what happened", steps], ["what your rules hide", kept]]}>
+<ActivityTop {title} {board} reads={[["your jobs", work], ["the requests of your jobs", changes], ["the Outbox", sends], ["what happened", steps], ["what your rules hide", kept]]}>
   {#if empty}Jobs, mail that leaves and changes by Iris show here.{/if}
 </ActivityTop>
 {#if empty}
@@ -58,7 +58,7 @@
 {:else}
   {#if board.of("asks").length}<Group title="Waits for you">{@render group("asks", "Jobs", "jobs")}</Group>{/if}
   {#if board.of("outbox").length}<Group title="Outbox" way={() => show("outbox")}>{@render group("outbox", "Outbox", "outbox")}</Group>{/if}
-  {#if works.data && waits.data}
+  {#if work.data}
     <Group title="Jobs" way={() => show("jobs")}>
       {#snippet end()}<Btn label="New job" icon="plus" tiny act={start} />{/snippet}
       {@render group("jobs", "Jobs", "jobs")}

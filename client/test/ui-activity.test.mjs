@@ -19,14 +19,17 @@ const mail = (n, more = {}) => ({ draft: `d-${n}`, state: "held", approved: NOW.
 const box = (sends, on = true) => ({ sending: { on, since: null }, count: sends.length, sends, next: null });
 
 test("a job stands in one group, by what it waits for", () => {
-  const pages = {
-    needs_you: page([job(1, { state: "needs_you", question: "I read it. Pay it now?" }), job(2, { state: "needs_you", question: "Go on?", due: "2026-11-16T09:00:00Z" })]),
-    working: page([job(3), job(4), job(5), job(6)], { "j-3": session(), "j-4": session({ agent: "codex" }), "j-5": session({ state: "ended", end: "exit", exit: 1 }), "j-6": session({ agent: "claude-code" }) }),
-    waiting: page([job(7, { state: "waiting", wait: { thread: "t-1", until: "2026-11-18T09:00:00Z" } }), job(8, { state: "waiting", wait: { until: "2026-11-17T09:00:00Z" } })]),
-    done: page([job(9, { state: "done", end: "complete", updated: "2026-11-16T09:00:00Z" }), job(10, { state: "done", end: "cancel", updated: "2026-11-09T09:00:00Z" })]),
-  };
+  const open = page(
+    [
+      job(1, { state: "needs_you", question: "I read it. Pay it now?" }), job(2, { state: "needs_you", question: "Go on?", due: "2026-11-16T09:00:00Z" }),
+      job(3), job(4), job(5), job(6),
+      job(7, { state: "waiting", wait: { thread: "t-1", until: "2026-11-18T09:00:00Z" } }), job(8, { state: "waiting", wait: { until: "2026-11-17T09:00:00Z" } }),
+    ],
+    { "j-3": session(), "j-4": session({ agent: "codex" }), "j-5": session({ state: "ended", end: "exit", exit: 1 }), "j-6": session({ agent: "claude-code" }) },
+  );
+  const done = page([job(9, { state: "done", end: "complete", updated: "2026-11-16T09:00:00Z" }), job(10, { state: "done", end: "cancel", updated: "2026-11-09T09:00:00Z" })]);
   const asks = { ...fixtures.changesets.find((c) => c.id === "cs-79"), author: { kind: "agent", name: "claude-code", job: "j-6" } };
-  const got = Object.fromEntries(Object.entries(jobs(pages, [asks], NOW)).map(([name, rows]) => [name, rows.map(text)]));
+  const got = Object.fromEntries(Object.entries(jobs(open, done, [asks], NOW)).map(([name, rows]) => [name, rows.map(text)]));
   assert.deepEqual(got, {
     // The date that comes first is first. A job that asks to change something waits for you, and is not a second row.
     needs_you: ["Go on? | Goal 2 | 1 day late", "Pay it now? | Goal 1", "Send a mail | Claude Code asks to send it"],
@@ -37,18 +40,26 @@ test("a job stands in one group, by what it waits for", () => {
   });
 });
 
-test("each thing has one row, also when a job moves while Iris reads, or the clock of the engine went back", () => {
-  const moved = job(1, { state: "waiting", updated: "2026-11-17T09:00:00Z" });
-  const got = (pages) => Object.entries(jobs(pages, [], NOW)).flatMap(([name, rows]) => rows.map((t) => `${name} ${t.id}`));
-  assert.deepEqual(got({ working: page([job(1), job(2)]), waiting: page([moved]) }), ["working j-2", "waiting j-1"]);
-  assert.deepEqual(got({ waiting: page([moved]), needs_you: page([job(1, { state: "needs_you" })]) }), ["waiting j-1"]);
-  assert.deepEqual(got({ working: page([job(1)]), done: page([job(1, { state: "done" })]) }), ["working j-1"]);
-  const days = history(["2026-11-17T09:00:00Z", "2026-11-16T09:00:00Z", "2026-11-17T08:00:00Z"].map((at, n) => entry({ id: `l-${9 - n}`, at })), 0, NOW);
-  assert.deepEqual(days.map((g) => [g.name, ...g.things.map((t) => t.id)]), [["Today", "l-9", "l-7"], ["Yesterday", "l-8"]]);
+test("each thing has one row, also when a job ends while Iris reads, or the clock of the engine went back", () => {
+  // The end has the time of the step before it, and it is still the true one.
+  const got = Object.entries(jobs(page([job(1, { state: "needs_you", question: "Go on?" }), job(2)]), page([job(1, { state: "done" })]), [], NOW)).flatMap(([name, rows]) => rows.map((t) => `${name} ${t.id}`));
+  assert.deepEqual(got, ["working j-2", "done j-1"]);
+  // Property: for any order of the days, each day is one group, and today is the first one.
+  const AT = ["2026-11-17T09:00:00Z", "2026-11-16T09:00:00Z", "2026-11-15T09:00:00Z"];
+  for (let n = 0; n < 81; n++)
+    for (const hidden of [0, 4]) {
+      const at = [0, 1, 2, 3].map((k) => AT[Math.floor(n / 3 ** k) % 3]);
+      const days = history(at.map((at, k) => entry({ id: `l-${9 - k}`, at })), hidden, NOW);
+      const names = days.map((g) => g.name);
+      assert.equal(new Set(names).size, names.length);
+      assert.ok(names.indexOf("Today") <= 0);
+      assert.equal(names.includes("Today"), at.includes(AT[0]) || !!hidden);
+      assert.equal(days.flatMap((g) => g.things).length, 4 + (hidden ? 1 : 0));
+    }
 });
 
 test("a change that no job asked for is not in Activity: the brief has it", () => {
-  assert.deepEqual(jobs({}, [{ ...fixtures.changesets[0], author: { kind: "triage", name: null, job: null } }], NOW).needs_you, []);
+  assert.deepEqual(jobs(undefined, undefined, [{ ...fixtures.changesets[0], author: { kind: "triage", name: null, job: null } }], NOW).needs_you, []);
 });
 
 test("a mail that leaves counts down, and a mail that waits says why", () => {
@@ -153,14 +164,14 @@ test("the list does not move: a row keeps its place, and a new thing waits", () 
   for (let round = 0; round < 300; round++) {
     const [was, now] = [state(), state()];
     const here = new Map(now.flatMap((g) => g.things.map((t) => [t.id, t])));
-    const cut = (id) => id === "j-0";
+    const cut = (id, group) => id === "j-0" || group === "C";
     const { groups, news } = hold(was, now, cut);
     assert.deepEqual(ids(groups), ids(was));
     assert.equal(news, [...here.keys()].filter((id) => !ids(was).flat().includes(id)).length);
     for (const [g, group] of groups.entries())
       for (const [n, t] of group.things.entries()) {
         if (here.has(t.id)) assert.ok(t === here.get(t.id));
-        else if (cut(t.id)) assert.ok(t === was[g].things[n]);
+        else if (cut(t.id, group.name)) assert.ok(t === was[g].things[n]);
         else assert.deepEqual([t.calm, t.chip, t.sub], [true, undefined, "It does not wait any more"]);
       }
   }

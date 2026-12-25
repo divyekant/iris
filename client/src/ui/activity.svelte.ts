@@ -1,6 +1,6 @@
 // What Activity reads from the engine, and the list that stays in its place while the person looks at it (card R6-39).
 import { untrack } from "svelte";
-import { get, loadOutbox, type Job, type JobPage, type JobSession, type JobState, type LedgerEntry, type LedgerPage, type Outbox } from "../api";
+import { get, loadOutbox, type Job, type JobPage, type JobSession, type LedgerEntry, type LedgerPage, type Outbox } from "../api";
 import { hold, type Group } from "./activity";
 import type { Change } from "./brief";
 import { live, type Live } from "./load.svelte.ts";
@@ -25,11 +25,11 @@ async function first<T>(path: string, all: boolean, read: (url: string) => Promi
   return out;
 }
 
-const JOBS = (state: JobState) => `jobs?state=${state}&`;
-/** The jobs of one state, the newest first. Of the jobs that ask, all of them: the most urgent one can be old. */
-export const jobsOf = (state: JobState): Live<JobPage> =>
+const JOBS = (state: string) => `jobs?state=${state}&`;
+/** The jobs, the newest first. Of those that go on, all of them: the most urgent one can be old. */
+export const jobsOf = (state: "open" | "done"): Live<JobPage> =>
   live(JOBS(state), 10 * SECOND, async () => {
-    const { things, next, sessions } = await first<Job>(JOBS(state), state === "needs_you", (url) => get<JobPage>(url).then((p) => ({ things: p.jobs, next: p.next, sessions: p.sessions })));
+    const { things, next, sessions } = await first<Job>(JOBS(state), state === "open", (url) => get<JobPage>(url).then((p) => ({ things: p.jobs, next: p.next, sessions: p.sessions })));
     return { jobs: things, next, sessions };
   });
 const LEDGER = "ledger?";
@@ -66,12 +66,12 @@ const AWAY = 300 * SECOND;
 export class Steady {
   #now: () => Group[];
   #lists: Live<unknown>[];
-  #cut: (id: string) => boolean;
+  #cut: (id: string, group: string) => boolean;
   #from = $state.raw<number[]>([]);
   #shown = $state.raw<Group[] | null>(null);
   #seen = $derived.by(() => (this.#shown ? hold(this.#shown, this.#now(), this.#cut) : { groups: this.#now(), news: 0 }));
 
-  constructor(lists: Live<unknown>[], now: () => Group[], cut: (id: string) => boolean = () => false) {
+  constructor(lists: Live<unknown>[], now: () => Group[], cut: (id: string, group: string) => boolean = () => false) {
     this.#lists = lists;
     this.#now = now;
     this.#cut = cut;

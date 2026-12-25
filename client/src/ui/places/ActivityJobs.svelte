@@ -9,11 +9,10 @@
   import ActivityRows from "./ActivityRows.svelte";
   import ActivityTop from "./ActivityTop.svelte";
 
-  const pages = { needs_you: jobsOf("needs_you"), working: jobsOf("working"), waiting: jobsOf("waiting"), done: jobsOf("done") };
-  const changes = requests();
-  const lists = [...Object.values(pages), changes];
+  const [now, past, changes] = [jobsOf("open"), jobsOf("done"), requests()];
+  const lists = [now, past, changes];
   const time = clock(() => 30_000);
-  const all = $derived(jobs({ needs_you: pages.needs_you.data, working: pages.working.data, waiting: pages.waiting.data, done: pages.done.data }, changes.data, time.now));
+  const all = $derived(jobs(now.data, past.data, changes.data, time.now));
   const board = new Steady(
     lists,
     () => [
@@ -23,19 +22,19 @@
       { name: "Waits for a reply or a day", things: all.waiting },
       { name: "Ended", things: all.done },
     ],
-    (id) => id.startsWith("j-") && lists.some((l) => !!(l.data as { next?: string | null } | undefined)?.next),
+    // Only the jobs that ended come in parts, and an ended job stays as it is.
+    (_, group) => group === "Ended",
   );
-  const OF: Record<string, (typeof pages)["done"]> = { "Works now": pages.working, "Waits for a reply or a day": pages.waiting, Ended: pages.done };
   const empty = $derived(lists.every((l) => l.data !== undefined) && board.groups.every((g) => !g.things.length));
   walks(() => board.lane());
 </script>
 
-<ActivityTop title="Jobs" {board} reads={[["your jobs", pages.needs_you], ["your jobs", pages.working], ["your jobs", pages.waiting], ["the jobs that ended", pages.done], ["the requests of your jobs", changes]]}>
+<ActivityTop title="Jobs" {board} reads={[["your jobs", now], ["the jobs that ended", past], ["the requests of your jobs", changes]]}>
   {#if empty}A job is a goal with limits. For example: “Get the signed contract from Dana before Friday.”{/if}
 </ActivityTop>
 <p class="start"><Btn label="New job" icon="plus" tiny act={() => open("job/new")} /></p>
 {#each board.groups as { name, things } (name)}
-  {#if things.length}<Group title={name}><ActivityRows rows={things} more={OF[name]?.data?.next ? () => board.more(OF[name]) : undefined} /></Group>{/if}
+  {#if things.length}<Group title={name}><ActivityRows rows={things} more={name === "Ended" && past.data?.next ? () => board.more(past) : undefined} /></Group>{/if}
 {/each}
 
 <style>

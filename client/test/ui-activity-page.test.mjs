@@ -137,7 +137,7 @@ test("Activity shows 12 steps and 12 rows of a group, and a button to the rest",
   const jobs = Array.from({ length: 14 }, (_, n) => ({ id: `j-${n + 1}`, goal: `Goal ${n}`, created: "2026-11-16T09:00:00Z", updated: "2026-11-16T09:00:00Z", state: "needs_you", question: "Go on?" }));
   const page = await start(DESKTOP, "#/activity", {
     changesets: { changesets: [] },
-    jobs: (q) => ({ jobs: q.get("state") === "needs_you" ? jobs : [], next: null }),
+    jobs: (q) => ({ jobs: q.get("state") === "open" ? jobs : [], next: null }),
     ledger: { entries: Array.from({ length: 20 }, (_, n) => step(20 - n)), next: null },
   });
   await title(page, "Fourteen jobs wait for you. Two mails leave soon.");
@@ -203,4 +203,27 @@ test("long words and a small phone: nothing is cut or too wide", async () => {
     assert.deepEqual(page.errors, []);
     await page.close();
   }
+});
+
+test("each job that goes on is in the list, and a job that ended says so also when its row is far down in the ended ones", async () => {
+  const one = (n, more = {}) => ({ id: `j-${n}`, goal: `Goal ${n}`, created: "2026-11-16T09:00:00Z", updated: "2026-11-16T09:00:00Z", state: "working", ...more });
+  // 260 jobs with no agent, and one that works behind them.
+  let open = [...Array.from({ length: 260 }, (_, n) => one(300 - n)), one(7)];
+  const page = await start(DESKTOP, "#/activity/jobs", {
+    changesets: { changesets: [] },
+    jobs: (q) => {
+      const all = q.get("state") === "open" ? open : Array.from({ length: 80 }, (_, n) => one(900 - n, { state: "done", end: "complete" }));
+      const from = q.get("after") ? all.findIndex((j) => j.id === q.get("after")) + 1 : 0;
+      const jobs = all.slice(from, from + Number(q.get("limit")));
+      return { jobs, next: from + jobs.length < all.length ? jobs.at(-1).id : null, sessions: Object.fromEntries(jobs.filter((j) => j.state === "working").map((j) => [j.id, j.id === "j-7" ? { id: "se-1", agent: "iris", state: "running" } : null])) };
+    },
+  });
+  await row(page, "j-7").waitFor();
+  assert.match(await row(page, "j-7").innerText(), /Iris works on it/);
+  open = open.slice(0, -1);
+  await later(page, 11_000);
+  await row(page, "j-7").getByText("It does not wait any more").waitFor();
+  assert.equal(await button(page, "Show more").count(), 1);
+  assert.deepEqual(page.errors, []);
+  await page.close();
 });

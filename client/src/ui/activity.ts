@@ -32,29 +32,31 @@ export function job(j: Job, page: Pick<JobPage, "sessions">, now = new Date()): 
 /** A time that comes: "2:30 PM" for today, and else the day. */
 const soon = (at: string, now: Date) => (daysFrom(at, now) === 0 ? clockTime(at) : daysFrom(at, now) === 1 ? "tomorrow" : shortDay(at));
 
-export type Jobs = Partial<Record<JobState, JobPage>>;
-/** The jobs in groups. `still`: it is to work, but no agent does. A job that asks to change something waits for the person, whatever it does now, and its request is the row. */
-export function jobs(pages: Jobs, changes: Change[] = [], now = new Date()): Record<JobState | "still", Thing[]> {
+/**
+ * The jobs in groups. `open` is one answer with each job that goes on, so a job has one state in it, and `done` has those that ended.
+ * `still`: it is to work, but no agent does. A job that asks to change something waits for the person, whatever it does now, and
+ * its request is the row.
+ */
+export function jobs(open?: JobPage, done?: JobPage, changes: Change[] = [], now = new Date()): Record<JobState | "still", Thing[]> {
   const asks = new Map<string, Thing[]>();
   for (const c of changes) {
     const row = c.author.job && change(c);
     if (row) asks.set(c.author.job!, [...(asks.get(c.author.job!) ?? []), row]);
   }
-  // Each state has its own request, so a job that moves between two of them is in both answers. The newest one is true.
-  const newest = new Map<string, Job>();
-  for (const page of Object.values(pages)) for (const j of page?.jobs ?? []) if (!(Date.parse(newest.get(j.id)?.updated ?? "") >= Date.parse(j.updated))) newest.set(j.id, j);
-  const of = (state: JobState) => (pages[state]?.jobs ?? []).filter((j) => newest.get(j.id) === j);
+  // A job never goes on after its end, so the end is true when a job is in both answers.
+  const ended = new Set(done?.jobs.map((j) => j.id));
+  const all = open?.jobs.filter((j) => !ended.has(j.id)) ?? [];
   const first = (j: Job) => Date.parse(j.due ?? "") || Infinity;
-  const waits = [...of("needs_you")].sort((a, b) => (first(a) === first(b) ? 0 : first(a) - first(b)));
-  const rest = (state: JobState, fits: (j: Job) => unknown = () => true) => of(state).filter((j) => !asks.has(j.id) && fits(j)).map((j) => job(j, pages[state]!, now));
-  const still = (j: Job) => idle(pages.working!, j);
+  const waits = all.filter((j) => j.state === "needs_you").sort((a, b) => (first(a) === first(b) ? 0 : first(a) - first(b)));
+  const rest = (state: JobState, fits: (j: Job) => unknown = () => true) => all.filter((j) => j.state === state && !asks.has(j.id) && fits(j)).map((j) => job(j, open!, now));
+  const still = (j: Job) => idle(open!, j);
   return {
     needs_you: [...waits.map((j) => question(j, now)), ...[...asks.values()].flat()],
     still: rest("working", still),
     working: rest("working", (j) => !still(j)),
     waiting: rest("waiting"),
     // A request can stay open after the end of its job: then both are true.
-    done: of("done").map((j) => job(j, pages.done!, now)),
+    done: done?.jobs.map((j) => job(j, done, now)) ?? [],
   };
 }
 
@@ -189,9 +191,11 @@ export function history(entries: LedgerEntry[], hidden = 0, now = new Date()): G
     if (group) group.things.push(step(e));
     else out.push({ name, things: [step(e)] });
   }
+  let today = out.find((g) => g.name === "Today");
+  if (today) out.unshift(...out.splice(out.indexOf(today), 1));
   if (hidden) {
-    if (out[0]?.name !== "Today") out.unshift({ name: "Today", things: [] });
-    out[0].things.push({ id: "hidden", title: `${things(hidden, "thing")} hidden from your brief`, sub: "By your rules", face: { icon: "mail", square: true } });
+    if (!today) out.unshift((today = { name: "Today", things: [] }));
+    today.things.push({ id: "hidden", title: `${things(hidden, "thing")} hidden from your brief`, sub: "By your rules", face: { icon: "mail", square: true } });
   }
   return out;
 }
@@ -212,13 +216,13 @@ export function headline(asks: Thing[], sends: Thing[]): string {
 
 /**
  * What the person sees of `now`. The list does not move under the hand: a row keeps its place and changes only its words.
- * A row that is gone stays too, and says so. `cut` says that a thing can be missing in `now` because a list is long: such a row
- * stays as it was. `news` says how many new things wait for a press.
+ * A row that is gone stays too, and says so. `cut` says that a thing of a group can be missing in `now` because the list is long: such
+ * a row stays as it was. `news` says how many new things wait for a press.
  */
-export function hold(shown: Group[], now: Group[], cut: (id: string) => boolean = () => false): { groups: Group[]; news: number } {
+export function hold(shown: Group[], now: Group[], cut: (id: string, group: string) => boolean = () => false): { groups: Group[]; news: number } {
   const next = new Map(now.flatMap((g) => g.things.map((t) => [t.id, t] as const)));
   const known = new Set(shown.flatMap((g) => g.things.map((t) => t.id)));
-  const gone = (t: Thing): Thing => (cut(t.id) ? t : { ...t, sub: "It does not wait any more", said: false, chip: undefined, calm: true });
-  const groups = shown.map((g) => ({ ...g, things: g.things.map((t) => next.get(t.id) ?? gone(t)) }));
+  const gone = (t: Thing, group: string): Thing => (cut(t.id, group) ? t : { ...t, sub: "It does not wait any more", said: false, chip: undefined, calm: true });
+  const groups = shown.map((g) => ({ ...g, things: g.things.map((t) => next.get(t.id) ?? gone(t, g.name)) }));
   return { groups, news: [...next.keys()].filter((id) => !known.has(id)).length };
 }
