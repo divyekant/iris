@@ -101,6 +101,27 @@ test("a newer mail keeps the words and says so, and a change makes a new key", a
   await page.says("A new mail came into this conversation. Read it before you send.");
   assert.equal(page.field().value, "Hi Dana");
   assert.notEqual(saved().key, key);
+  // The words still answer the older mail, also after a new load of the page.
+  page.destroy();
+  page = await open();
+  await page.says("A new mail came into this conversation. Read it before you send.");
+  page.destroy();
+});
+
+/** A form as the old look keeps it: the mail that it answers is only in its signature. */
+const old = (form, parent = "m-9") => window.sessionStorage.setItem(`iris.write.t-${count}`, JSON.stringify({ account: "a-1", to: ["dana@acme.example"], cc: [], bcc: [], files: [], subject: "", body: "", intent: "", key: "k", flags: [], draft: null, sig: JSON.stringify([[`t-${count}`, parent], [], [], [], [], "", "", null]), ...form }));
+
+test("a form of the old look: the people that you changed stay, and the page says when a newer mail came", async () => {
+  old({ to: ["sam@acme.example"] });
+  let page = await open();
+  assert.equal(page.field().placeholder, "Reply to sam@acme.example");
+  assert.deepEqual(saved().to, ["sam@acme.example"]);
+  assert.doesNotMatch(page.target.textContent, /A new mail came/);
+  page.destroy();
+  count++;
+  old({ body: "Hi Dana" }, "m-8");
+  page = await open();
+  await page.says("A new mail came into this conversation. Read it before you send.");
   page.destroy();
 });
 
@@ -120,13 +141,12 @@ test("a reply and a reminder to one conversation are two mails", async () => {
 });
 
 test("what the person told Iris to say in the old look comes with them", async () => {
-  const old = { account: "a-1", to: ["dana@acme.example"], cc: [], bcc: [], files: [], subject: "Re: Contract", key: "k", sig: "", flags: [] };
-  window.sessionStorage.setItem(`iris.write.t-${count}`, JSON.stringify({ ...old, body: "", intent: "yes, wed" }));
+  old({ intent: "yes, wed" });
   let page = await open();
   assert.equal(page.field().value, "yes, wed");
   page.destroy();
   count++;
-  window.sessionStorage.setItem(`iris.write.t-${count}`, JSON.stringify({ ...old, body: "Hi Dana", intent: "yes, wed" }));
+  old({ body: "Hi Dana", intent: "yes, wed" });
   page = await open();
   page.words("Hi Dana!");
   assert.deepEqual([saved().body, saved().intent], ["Hi Dana!", "yes, wed"]);
@@ -158,6 +178,12 @@ test("Iris writes from your words, names the day that it chose, and Undo gives y
   await page.says("Iris wrote this for you");
   assert.deepEqual(posts()[0].body, { intent: "yes, wed", parent: "m-9", to: ["dana@acme.example"] });
   await page.says("“Wednesday” comes from Iris, not from the mail. Check it before you send.");
+  // The same day, written by you in another way, still comes from Iris. Without the day, there is nothing to check.
+  page.words("Hi Dana, I sign on wednesday!");
+  await page.says("“wednesday” comes from Iris");
+  page.words("Hi Dana, I sign.");
+  assert.doesNotMatch(page.target.textContent, /comes from Iris/);
+  page.words("Hi Dana, I sign on Wednesday.");
   // Again: from your words, not from the words of Iris.
   await page.press("Write it again");
   assert.equal((await until(() => posts()[1])).body.intent, "yes, wed");
@@ -171,7 +197,17 @@ test("Iris writes from your words, names the day that it chose, and Undo gives y
   await until(() => answer);
   page.words("yes, wed at 9");
   answer([200, { body: "Late words.", based_on: "m-9" }]);
-  await page.says("You wrote while Iris wrote, so Iris kept your words.");
+  await page.says("You changed the mail while Iris wrote, so Iris kept your words.");
+  assert.equal(page.field().value, "yes, wed at 9");
+  // The words of Iris can name a person who does not get the mail any more.
+  answer = undefined;
+  await page.press("Write it for me");
+  await until(() => answer);
+  await page.press("Add people");
+  page.type(page.$("[name=to]"), "sam@acme.example,");
+  answer([200, { body: "Hi Dana.", based_on: "m-9" }]);
+  await until(() => page.button("Write it for me"));
+  await page.says("You changed the mail while Iris wrote, so Iris kept your words.");
   assert.equal(page.field().value, "yes, wed at 9");
   page.destroy();
 });
@@ -209,6 +245,19 @@ test("Iris says before the first word that sending is off, or that it cannot sen
   page = await open();
   await page.says("Iris can read you@example.com, but it cannot send from it.");
   assert.equal(page.field(), null);
+  page.destroy();
+  // The same when it happens after the first word: the field goes, and the words stay.
+  engine.account = null;
+  forget();
+  page = await open();
+  page.words("Hi Dana");
+  page.destroy();
+  engine.account = "needs_sign_in";
+  forget();
+  page = await open();
+  await page.says("until you sign in again. Settings shows how. Your words stay.");
+  assert.equal(page.field(), null);
+  assert.equal(saved().body, "Hi Dana");
   page.destroy();
 });
 
