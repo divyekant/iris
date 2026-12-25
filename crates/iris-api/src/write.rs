@@ -45,8 +45,9 @@ pub enum Pressed {
     New(String),
     /// 200: an earlier try of the same press, `cs-N`.
     Again(String),
-    /// 409: the text, and the flags to show (empty if none).
-    Conflict(String, Vec<String>),
+    /// 409: the text, the flags to show (empty if none), and the addresses
+    /// that give the flag `new_recipient`.
+    Conflict(String, Vec<String>, Vec<String>),
 }
 
 /// The text of a 409 for a reply whose parent is not the newest mail.
@@ -125,9 +126,9 @@ pub fn write(store: &Store, b: &WriteBody, now_ms: i64) -> Result<Pressed> {
         Ok(Written::New(row)) => Ok(Pressed::New(cs(row))),
         Ok(Written::Again(row)) => Ok(Pressed::Again(cs(row))),
         Err(Refusal::Denied(why)) => Err(Error::Query(why)),
-        Err(Refusal::NewParent) => Ok(Pressed::Conflict(NEW_PARENT.into(), vec![])),
-        Err(Refusal::Flags(flags)) => Ok(Pressed::Conflict(LOOK.into(), flags)),
-        Err(Refusal::KeyTaken) => Ok(Pressed::Conflict(KEY_TAKEN.into(), vec![])),
+        Err(Refusal::NewParent) => Ok(Pressed::Conflict(NEW_PARENT.into(), vec![], vec![])),
+        Err(Refusal::Flags { flags, new }) => Ok(Pressed::Conflict(LOOK.into(), flags, new)),
+        Err(Refusal::KeyTaken) => Ok(Pressed::Conflict(KEY_TAKEN.into(), vec![], vec![])),
     }
 }
 

@@ -404,6 +404,22 @@ pub fn names(marks: &[Mark]) -> Vec<&'static str> {
         .collect()
 }
 
+/// Each address of `content` that gives the flag `new_recipient`: you never
+/// wrote to it.
+pub fn new_recipients(c: &Connection, account: &str, content: &Content) -> Result<Vec<String>> {
+    let mut new = Vec::new();
+    for (_, a) in recipients(content) {
+        if is_new(c, account, a)? {
+            new.push(a.clone());
+        }
+    }
+    Ok(new)
+}
+
+fn is_new(c: &Connection, account: &str, a: &str) -> Result<bool> {
+    Ok(!a.eq_ignore_ascii_case(account) && !iris_senders::sent_to(c, &a.to_ascii_lowercase())?)
+}
+
 /// The marks of a content. With `all` false, the store checks stop at the
 /// first new address and the first copied run: the flags are the same.
 fn scan(c: &Connection, account: &str, content: &Content, all: bool) -> Result<Vec<Mark>> {
@@ -416,10 +432,7 @@ fn scan(c: &Connection, account: &str, content: &Content, all: bool) -> Result<V
     };
     let addresses = recipients(content);
     for (field, a) in addresses {
-        if a.eq_ignore_ascii_case(account) {
-            continue;
-        }
-        if !iris_senders::sent_to(c, &a.to_ascii_lowercase())? {
+        if is_new(c, account, a)? {
             marks.push(mark("new_recipient", field, 0..a.len(), None));
             if !all {
                 break;

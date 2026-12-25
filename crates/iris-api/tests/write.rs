@@ -195,6 +195,7 @@ async fn a_press_writes_the_mail_after_its_warnings() {
     assert_eq!(code, StatusCode::CONFLICT, "{v}");
     assert_eq!(v["flags"], json!(["new_recipient"]));
     assert_eq!(v["error"], "Look at the warnings, then press Send again.");
+    assert_eq!(v["new_recipients"], new_mail(KEY, json!([]))["to"]);
     assert_eq!(count(&s, "SELECT count(*) FROM changeset"), 0);
     let (code, v) = call(
         &s,

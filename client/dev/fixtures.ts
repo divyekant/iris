@@ -919,8 +919,9 @@ function writeState(id: string): WriteState | undefined {
 /** POST /api/write. An address that no fixture names gives a warning first. */
 export function writePost(body: { to?: string[]; cc?: string[]; bcc?: string[]; flags?: string[] }): [number, unknown] {
   const all = [...(body.to ?? []), ...(body.cc ?? []), ...(body.bcc ?? [])];
-  const flags = all.some((a) => !a.endsWith("@northwind.example") && a !== "alex@example.com") ? ["new_recipient"] : [];
-  if (flags.length && !body.flags?.length) return [409, { error: "Look at the warnings, then send again.", flags }];
+  const fresh = all.filter((a) => !a.endsWith("@northwind.example") && a !== "alex@example.com");
+  const flags = fresh.length ? ["new_recipient"] : [];
+  if (flags.length && !body.flags?.length) return [409, { error: "Look at the warnings, then send again.", flags, new_recipients: fresh }];
   writes.push({ at: Date.now(), stopped: false });
   return [201, { write: `cs-${FIRST_WRITE + writes.length - 1}` }];
 }

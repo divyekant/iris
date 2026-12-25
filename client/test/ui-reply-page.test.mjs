@@ -42,7 +42,7 @@ for (const [name, options] of [["desktop", DESKTOP], ["phone", PHONE], ["small p
     assert.notEqual(await focus(page), "BODY");
     await button(page, "Send").click();
     // On the phone, the press closed the field. It is open again, with the reason.
-    await page.locator(".say").getByText("You never wrote to one of these addresses. If this is right, press Send again.").waitFor();
+    await page.locator(".say").getByText("You never wrote to a-very-long-name-of-a-person.and-more@a-long-name.of-a-company.example. If this is right, press Send again.").waitFor();
     assert.deepEqual(await misfits(page), []);
     await button(page, "Send").click();
     await page.getByText(/^Leaves in 0:\d\d$/).waitFor();

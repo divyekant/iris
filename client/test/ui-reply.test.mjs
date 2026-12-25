@@ -159,15 +159,15 @@ test("a mail that the engine can have keeps its key and its parent when a newer 
   page.destroy();
 });
 
-test("a warning about a new address marks each address, also one that is a name in an old header", async () => {
-  engine.start = { ...START, cc: ["lena@acme.example"], conversation: [{ ...START.conversation[0], id: "m-8", you: true, to: '"dana@acme.example" <lena@acme.example>' }, ...START.conversation] };
+test("a warning about a new address names and marks the address that the engine gives, and no other one", async () => {
+  engine.start = { ...START, cc: ["lena@acme.example"], conversation: [{ ...START.conversation[0], id: "m-8", you: true, to: '"lena@acme.example" <dana@acme.example>' }, ...START.conversation] };
   const page = await open();
   page.words("Hi Dana");
-  engine.write = () => [409, { error: "Look at the warnings.", flags: ["new_recipient"] }];
+  engine.write = () => [409, { error: "Look at the warnings.", flags: ["new_recipient"], new_recipients: ["Lena@acme.example"] }];
   await page.press("Send");
-  await page.says("You never wrote to one of these addresses.");
+  await page.says("You never wrote to lena@acme.example.");
   await page.press("Add people");
-  assert.deepEqual([...page.target.querySelectorAll(".look")].map((x) => x.title), ["dana@acme.example", "lena@acme.example"]);
+  assert.deepEqual([...page.target.querySelectorAll(".look")].map((x) => x.title), ["lena@acme.example"]);
   page.destroy();
 });
 

@@ -32,12 +32,12 @@ type Form = {
   /** What the person told Iris to say, in the old look. */
   intent?: string;
   // The old look does not know the next ones. `part`: this mail can have had more people and files.
-  from?: From; wrote?: Wrote; tried?: Tried; part?: boolean;
+  from?: From; wrote?: Wrote; tried?: Tried; part?: boolean; fresh?: string[];
 };
 /** The mail that the engine took. The old look writes it with no `form`. */
 type Taken = { write: string; to: string[]; subject: string; body: string; form?: Form };
 
-type Failed = { status?: number; body?: { flags?: string[] } };
+type Failed = { status?: number; body?: { flags?: string[]; new_recipients?: string[] } };
 
 const ADDRESS = /^[^\s@,<>]+@[^\s@,<>]+\.[^\s@,<>]+$/;
 /** The largest file that the engine takes. */
@@ -102,6 +102,8 @@ export class Reply {
   #body = $state("");
   #wrote = $state.raw<Wrote>();
   #flags = $state.raw<string[]>([]);
+  /** The addresses that the person never wrote to: the engine said it. It is a fact about an address, so it stays when the mail changes. */
+  #fresh = $state.raw<string[]>([]);
   /** Why the last step failed, and what happened to the words. */
   #wrong = $state("");
   #note = $state("");
@@ -157,7 +159,6 @@ export class Reply {
   });
   /** The person wrote to an older mail than the newest one. */
   readonly #newer = $derived(this.touched && !!this.start && !!this.#from?.parent && this.#from.parent !== this.start.parent.id);
-  readonly #known = $derived(new Set([...(this.start?.to ?? []), ...(this.start?.cc ?? []), ...(this.start?.all ?? []), ...(this.start?.conversation ?? []).map((m) => m.from.address ?? "")].map((a) => a.toLowerCase())));
   /** What to check before Send: a warning of the engine, a newer mail, or a day that Iris chose. */
   readonly #check = $derived.by(() => {
     if (this.#flags.length) return this.#warning();
@@ -179,11 +180,8 @@ export class Reply {
     const [first, ...rest] = list.map((a) => this.name(a));
     return !rest.length ? (first ?? "") : rest.length === 1 ? `${first} and ${rest[0]}` : `${first} and ${rest.length} others`;
   }
-  /**
-   * The engine warns about people, and this address can be the one. The engine does not say which one it is, and the
-   * header of an old mail is no proof that you wrote to an address. So a warning about a new address marks each one.
-   */
-  strange = (address: string): boolean => this.#flags.includes("new_recipient") || (this.#flags.includes("outside_thread") && !this.#known.has(address.toLowerCase()));
+  /** The engine warns about this address. */
+  strange = (address: string): boolean => this.#flags.includes("new_recipient") && this.#fresh.some((a) => a.toLowerCase() === address.toLowerCase());
   /** The first address of a line that is not complete. */
   bad = (field: Field): string | undefined => this.people[field].list.find((a) => !valid(a));
 
@@ -209,10 +207,9 @@ export class Reply {
   readonly byIris = $derived(!!this.#wrote?.text && this.#body === this.#wrote.text);
 
   #warning(): string {
-    const one = FIELDS.reduce((n, f) => n + this.people[f].list.length, 0) === 1;
+    const [first, ...rest] = unique(FIELDS.flatMap((f) => this.people[f].list)).filter(this.strange);
     const say: Record<string, string> = {
-      new_recipient: `You never wrote to ${one ? "this address" : "one of these addresses"}.`,
-      outside_thread: `${one ? "This address" : "One of these addresses"} is not in the conversation.`,
+      new_recipient: `You never wrote to ${first ?? "one of these addresses"}${rest.length ? ` and ${rest.length === 1 ? rest[0] : `${rest.length} others`}` : ""}.`,
       money: "Your mail names an amount of money.",
       date: "Your mail names a date.",
       attachment: "Your mail speaks of a file, but it has none.",
@@ -243,14 +240,14 @@ export class Reply {
     const { to, cc, bcc } = this.people;
     return {
       account: this.start?.account ?? "", to: [...to.list], cc: [...cc.list], bcc: [...bcc.list], files: this.files, subject: "", body: this.#body,
-      key: this.#key, sig: this.#sig, flags: this.#flags, toText: to.text, ccText: cc.text, bccText: bcc.text, draft: this.#draft, intent: this.#intent, from: this.#from, wrote: this.#wrote, tried: this.#tried, part: this.#part,
+      key: this.#key, sig: this.#sig, flags: this.#flags, toText: to.text, ccText: cc.text, bccText: bcc.text, draft: this.#draft, intent: this.#intent, from: this.#from, wrote: this.#wrote, tried: this.#tried, part: this.#part, fresh: this.#fresh,
     };
   }
   #apply(form: Form): void {
     this.people = { to: { list: unique(form.to), text: form.toText ?? "" }, cc: { list: unique(form.cc ?? []), text: form.ccText ?? "" }, bcc: { list: unique(form.bcc ?? []), text: form.bccText ?? "" } };
     [this.files, this.#body, this.#key, this.#sig, this.#flags] = [form.files ?? [], form.body ?? "", form.key ?? "", form.sig ?? "", form.flags ?? []];
     [this.#draft, this.#from, this.#wrote, this.#intent] = [form.draft ?? null, form.from ?? { parent: parentOf(this.#sig) }, form.wrote, form.intent ?? ""];
-    [this.#tried, this.#part] = [form.tried, !!form.part];
+    [this.#tried, this.#part, this.#fresh] = [form.tried, !!form.part, form.fresh ?? []];
     // The old look has a field for what Iris must say. Here, Iris writes from the words of the person.
     if (!this.#body.trim()) [this.#body, this.#intent] = [this.#intent, ""];
   }
@@ -444,6 +441,7 @@ export class Reply {
       const now = this.at?.start.data;
       if (now) this.begin(now);
       if (!lost) this.#flags = flags;
+      this.#fresh = unique([...this.#fresh, ...(e.body?.new_recipients ?? [])]);
       // With no answer, the engine can have the mail. The same words have the same key.
       if (lost) this.#wrong = "Iris does not know if it took the mail. Press Send again with the same words: Iris sends it only once.";
       else if (!flags.length && !this.#newer) this.#wrong = own(e);
