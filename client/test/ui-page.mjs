@@ -39,7 +39,9 @@ export const misfits = (page) =>
     const name = (el) => `"${el.textContent.trim().slice(0, 40) || el.ariaLabel || el.tagName}"`;
     for (const box of [document.documentElement, ...document.querySelectorAll(".roll, .scroll")])
       if (box.scrollWidth > box.clientWidth) bad.push(`${box.className || "the page"} is ${box.scrollWidth - box.clientWidth} px too wide`);
-    for (const el of document.querySelectorAll("button, a, input, select, textarea")) {
+    // The target of a radio button that nobody sees is its tile.
+    for (const control of document.querySelectorAll("button, a, input, select, textarea")) {
+      const el = control.type === "radio" ? control.closest("label") : control;
       const box = el.getBoundingClientRect();
       if (!box.width || el.type === "file") continue;
       // The target of a small button is a box around it (`::after`). The round corners of the open row are such boxes too, but only of 12 px.
@@ -48,7 +50,8 @@ export const misfits = (page) =>
       const width = box.width + Math.max(0, -px("left") - px("right"));
       // A field of one line has its whole box as the target.
       const height = el.tagName === "TEXTAREA" ? (el.closest(".say") ?? el).getBoundingClientRect().height : box.height + Math.max(0, -px("top") - px("bottom"));
-      if (height < 43.5 || width < 43.5) bad.push(`${name(el)} is ${width} x ${height} px`);
+      // A link in a sentence is as high as its line.
+      if (getComputedStyle(el).display !== "inline" && (height < 43.5 || width < 43.5)) bad.push(`${name(el)} is ${width} x ${height} px`);
       if (box.left < -0.5 || box.right > innerWidth + 0.5) bad.push(`${name(el)} leaves the window`);
     }
     return bad;

@@ -1,0 +1,87 @@
+// The text of a mail as blocks (client/src/ui/mail.ts). The text comes from outside.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { load } from "./render.mjs";
+
+const { blocks, door, plain, sender, site } = await load("/src/ui/mail.ts");
+const flat = (list) => list.map((b) => `${b.kind}: ${b.parts.map((p) => (p.said ? `«${p.text}»` : p.href ? `<${p.text}|${p.href}>` : p.text)).join("")}`);
+
+test("paragraphs, lists, titles and quotes", () => {
+  assert.deepEqual(flat(blocks("Hi Dana,\n\nversion 3 is attached.\nThanks,\nSam\n\n## Dates\n- Monday\n* Tuesday\n  at 9\n2. Friday\n\n> old words\n> more\n\n---\nBye")), [
+    "text: Hi Dana,", "text: version 3 is attached.\nThanks,\nSam", "head: Dates", "item: Monday", "item: Tuesday\nat 9", "item: 2. Friday", "quote: old words\nmore", "text: Bye",
+  ]);
+  assert.deepEqual(blocks(""), []);
+});
+
+test("the sentence that matters has a mark, also over a line end and with other spaces", () => {
+  assert.deepEqual(flat(blocks("Hi. Please read\nsection 4 by Friday. Thanks.", ["Please read section 4 by Friday."])), ["text: Hi. «Please read»\n«section 4 by Friday.» Thanks."]);
+  assert.deepEqual(flat(blocks("Costs $5 (net) [a]", ["$5 (net) [a]"])), ["text: Costs «$5 (net) [a]»"]);
+  // A quote that is not in the text marks nothing.
+  assert.deepEqual(flat(blocks("Hello", ["not here", "  ", ""])), ["text: Hello"]);
+  // A quote that holds a link marks the link.
+  assert.deepEqual(blocks("See [the plan](https://a.example/x) now", ["See [the plan](https://a.example/x)"])[0].parts, [
+    { text: "See ", said: true }, { text: "the plan", href: "https://a.example/x", host: "a.example", said: true }, { text: " now" },
+  ]);
+});
+
+test("a link opens only a web page, and says its real site", () => {
+  for (const [text, want] of [
+    ["[Open](https://www.shop.example/a?b=1)", [{ text: "Open", href: "https://www.shop.example/a?b=1", host: "shop.example" }]],
+    ["Go to https://a.example/b/. Now", [{ text: "Go to " }, { text: "a.example/b", href: "https://a.example/b/", host: "a.example" }, { text: ". Now" }]],
+    ["https://wiki.example/Function_(maths)", [{ text: "wiki.example/Function_(maths)", href: "https://wiki.example/Function_(maths)", host: "wiki.example" }]],
+    ["(see https://wiki.example/A_(b)_c.)", [{ text: "(see " }, { text: "wiki.example/A_(b)_c", href: "https://wiki.example/A_(b)_c", host: "wiki.example" }, { text: ".)" }]],
+    ["(https://a.example/x)", [{ text: "(" }, { text: "a.example/x", href: "https://a.example/x", host: "a.example" }, { text: ")" }]],
+    ["[Bank](https://bank.example@evil.example/x)", [{ text: "Bank", href: "https://bank.example@evil.example/x", host: "evil.example" }]],
+    ["[Bank](https://xn--bnk-6na.example/)", [{ text: "Bank", href: "https://xn--bnk-6na.example/", host: "xn--bnk-6na.example" }]],
+    ["[x](javascript:alert)", [{ text: "x (javascript:alert)" }]],
+    ["[x](data:text/html,1)", [{ text: "x (data:text/html,1)" }]],
+    ["[Write to us](mailto:help@a.example)", [{ text: "Write to us (help@a.example)" }]],
+    ["[help@a.example](mailto:help@a.example)", [{ text: "help@a.example" }]],
+    ["https://[bad", [{ text: "https://[bad" }]],
+  ]) assert.deepEqual(blocks(text)[0].parts, want, text);
+  assert.equal(site("ftp://a.example"), null);
+  assert.equal(site("//a.example"), null);
+  assert.equal(door(blocks("[See the plan](https://a.example)")[0]).host, "a.example");
+  assert.equal(door(blocks("Now [see the plan](https://a.example)")[0]), null);
+});
+
+test("a dangerous mail has no address to open, and its name is its address", () => {
+  const text = "Your account is closed.\n\n[Sign in](https://evil.example/x)\n\nhttps://evil.example/y";
+  const got = blocks(text, ["Your account is closed."], true);
+  assert.deepEqual(got.flatMap((b) => b.parts), [{ text: "Your account is closed." }, { text: "Sign in", host: "evil.example" }, { text: "evil.example/y", host: "evil.example" }]);
+  assert.deepEqual(got.map(door), [null, null, null]);
+  const bank = { name: "Example Bank", address: "help@evil.example" };
+  assert.deepEqual(sender(bank, false, true), { name: "help@evil.example", note: "Calls itself “Example Bank”", face: "H" });
+  assert.deepEqual(sender(bank), { name: "Example Bank", note: "help@evil.example", face: "EB" });
+  assert.deepEqual(sender({ address: "help@evil.example" }), { name: "help@evil.example", note: "", face: "H" });
+  assert.equal(sender({}, false, true).name, "Unknown sender");
+  assert.equal(plain("# Hi\n\n[Sign in](https://evil.example/x) now"), "Hi Sign in now");
+});
+
+test("no word of a mail gets lost, and no address opens that is not a web page", () => {
+  // Property: for random texts from the pieces that the rules read, the letters stay in their order.
+  const pieces = ["[", "](", ")", "(", "<", ">", "> ", "- ", "* ", "# ", "1. ", "\n", "\n\n", " ", "word", "Ünï", "🙂", "https://a.example/x", "http://", "[go](https://b.example/y)", "[no](javascript:z)", "[to](mailto:q@c.example)", "---", "***", ".", ",", "\t", "\u0000", "`", "|", "$&", "\\"];
+  let seed = 5;
+  const any = () => pieces[(seed = (seed * 48271) % 2147483647) % pieces.length];
+  const letters = (s) => s.replace(/https?:\/{0,2}(www\.)?/g, "").replace(/mailto:/g, "").replace(/[^\p{L}]/gu, "");
+  for (let i = 0; i < 4000; i++) {
+    const text = Array.from({ length: 1 + (i % 24) }, any).join("");
+    const quote = text.slice(i % 5, (i % 5) + (i % 13));
+    const got = blocks(text, [quote]);
+    for (const p of got.flatMap((b) => b.parts)) if (p.href) assert.match(p.href, /^https?:\/\/[^\s]+$/);
+    // The address behind words is only in `href`, and a long address alone shows its start.
+    const shown = got.flatMap((b) => b.parts.map((p) => (p.href && p.text.endsWith("…") ? p.href : p.text))).join("");
+    const want = text.replace(/\[([^[\]\n]{1,300})\]\((https?:[^()\s<>]+)\)/g, "$1");
+    assert.equal(letters(shown), letters(want), JSON.stringify(text));
+  }
+});
+
+test("a hostile text takes no long time", () => {
+  for (const piece of ["[", "[a](", "(", "> ", "- ", "https://", "[a](x(", "# ", " ", "*", "a "]) {
+    const text = piece.repeat(Math.ceil(32000 / piece.length));
+    const start = performance.now();
+    blocks(text, [text.slice(0, 2000), `${"a ".repeat(300)}b`]);
+    const ms = performance.now() - start;
+    assert.ok(ms < 500, `${JSON.stringify(piece)}: ${ms.toFixed(0)} ms`);
+  }
+});

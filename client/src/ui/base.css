@@ -47,7 +47,8 @@ h2,
 ul,
 ol,
 dl,
-dd {
+dd,
+blockquote {
   margin: 0;
   padding: 0;
 }
@@ -219,6 +220,32 @@ code {
   }
 }
 
+/* The words of a page. `lead`: what Iris says about the thing. `note`: a small line below it. */
+.lead {
+  margin-top: 12px;
+  font-size: var(--font-size-1);
+  line-height: 1.75rem;
+  overflow-wrap: anywhere;
+  text-wrap: pretty;
+}
+.note {
+  margin-top: 12px;
+  color: var(--color-text-muted);
+  font-size: var(--font-size--1);
+  line-height: 1.25rem;
+  text-wrap: pretty;
+}
+.page h2 {
+  margin: 32px 0 4px;
+  font-size: var(--font-size-1);
+  line-height: 1.75rem;
+}
+.page aside h2 {
+  margin: 0 0 4px;
+  color: var(--color-text-muted);
+  font-size: var(--font-size-0);
+  line-height: 1.5rem;
+}
 /* A box in a page: what you must know before you go on. `look`: check this first. `bad`: do not trust this. */
 .box {
   display: grid;
