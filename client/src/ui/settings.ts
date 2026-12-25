@@ -100,14 +100,16 @@ export function measuresRow(measures: Measures, now = new Date()): Said {
   return { sub: opens ? `You opened ${some(opens, "mail")} today` : "You opened no mail today" };
 }
 
+/** How the copy of a mailbox goes. `first`: Iris does not have all of it yet. */
+export function copies({ last_sync: last, mirror_ready_at }: Account): "failed" | "first" | "good" {
+  // "error: …" of a sync, "3 differences, then error: …" of a check, "stopped: …" of a run that did not end.
+  if (last?.result?.includes("error:") || last?.result?.startsWith("stopped:") || (last && !last.ended && !last.result && last.after_failure)) return "failed";
+  return mirror_ready_at ? "good" : "first";
+}
+
 export function accountRow(a: Account): Said {
   if (a.state === "removing") return { sub: "Iris removes it now" };
   if (a.state === "needs_sign_in") return { sub: "No new mail until you sign in", needs: true };
-  const { last_sync: last } = a;
-  // "error: …" of a sync, "3 differences, then error: …" of a check, "stopped: …" of a run that did not end.
-  if (last?.result?.includes("error:") || last?.result?.startsWith("stopped:") || (last && !last.ended && !last.result && last.after_failure))
-    return { sub: "The last copy failed. Iris tries again" };
-  if (!a.mirror_ready_at) return { sub: "Iris copies it now" };
   // Not yellow: an account that Iris can only read can be your choice.
-  return { sub: a.state === "read_only" ? "Iris can only read it" : "Up to date" };
+  return { sub: { failed: "The last copy failed. Iris tries again", first: "Iris copies it now", good: a.state === "read_only" ? "Iris can only read it" : "Up to date" }[copies(a)] };
 }
