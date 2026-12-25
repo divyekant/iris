@@ -99,20 +99,23 @@ export function laterOf(world: World, seed: Decided[]) {
 
   /** POST /api/later and /api/later/remove, for the text of the body. */
   function post(path: string, text: string): [number, unknown] {
-    let body: { id?: unknown; until?: unknown } | null;
+    let body: { id?: unknown; until?: unknown; record?: unknown } | null;
     try {
       body = JSON.parse(text);
     } catch {
       return [400, { error: "The body is not JSON." }];
     }
-    const { id, until } = body && typeof body === "object" ? body : {};
+    const { id, until, record: only } = body && typeof body === "object" ? body : {};
     if (typeof id !== "string") return [400, { error: "The body needs id." }];
     if (!/^(v|c|p|g|cs|j|rp|w)-[1-9]\d{0,17}$/.test(id)) return [400, { error: `"${id}" is not a thing that can go to Later` }];
     const missing: [number, unknown] = [404, { error: "Not found." }];
     if (path === "/later/remove") {
+      const step = only == null ? undefined : rows[Number(only) - 1];
+      if (only != null && step?.id !== id) return [400, { error: "record is not a record of this thing" }];
       if (id.startsWith("c-")) return world.undefer(id) ? [200, { id }] : missing;
       const row = rowOf(id);
-      if (row) Object.assign(row, { ended: true, back: true });
+      if (row && step && row !== step && !step.back) return [409, { error: "You set this aside again since then. Look at it again." }];
+      if (row && (!step || row === step)) Object.assign(row, { ended: true, back: true });
       return world.look(id) ? [200, { id }] : missing;
     }
     if (!isDay(until)) return [400, { error: "until must be a day (YYYY-MM-DD)" }];
@@ -120,19 +123,20 @@ export function laterOf(world: World, seed: Decided[]) {
     if (id.startsWith("c-")) {
       const done = world.defer(id, until);
       if (typeof done === "string") return [409, { error: done }];
-      return done ? [200, world.deferred().find((t) => t.id === id)] : missing;
+      return done ? [200, { ...world.deferred().find((t) => t.id === id), record: null }] : missing;
     }
     const seen = world.look(id);
     if (!seen) return missing;
     if (!seen.waits) return [409, { error: "This does not wait for you now. Look at the brief again." }];
     let row = rowOf(id);
-    if (row?.until !== until) {
+    const changed = row?.until !== until;
+    if (!row || changed) {
       end(id);
       const made: Row = { n: rows.length, id, until, since: new Date().toISOString(), mark: seen.mark, ended: false, back: false };
       rows.push((row = made));
-      record(() => ({ kind: "later", decision: "later", id, title: world.look(id)?.title ?? null, count: 1, until, undone: made.back, undo: hides(made) ? { path: "/api/later/remove", body: { id } } : null }), made.since);
+      record(() => ({ kind: "later", decision: "later", id, title: world.look(id)?.title ?? null, count: 1, until, undone: made.back, undo: hides(made) ? { path: "/api/later/remove", body: { id, record: made.n + 1 } } : null }), made.since);
     }
-    return [200, { id, title: seen.title, until, since: row.since }];
+    return [200, { id, title: seen.title, until, since: row.since, record: changed ? row.n + 1 : null }];
   }
 
   /** `later` of the brief: the first 20 things, and the days that the client applies itself. */
