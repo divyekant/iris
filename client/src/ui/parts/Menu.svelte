@@ -19,7 +19,8 @@
 
   let menu = $state<HTMLElement>();
   $effect(() => {
-    const opener = document.activeElement as HTMLElement | null;
+    // The button of the menu says that it is open. A press does not always give it the focus (Safari, a touch screen).
+    const opener = menu?.parentElement?.querySelector<HTMLElement>("[aria-expanded='true']");
     // The keyboard goes on in the menu. A menu that opened by touch shows no ring, because the browser
     // shows :focus-visible only after a key.
     tick().then(() => menu?.querySelector<HTMLElement>("button")?.focus({ preventScroll: true }));

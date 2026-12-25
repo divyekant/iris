@@ -132,6 +132,65 @@ test("Send with no words says what is missing, and the words stay when the page 
   await page.close();
 });
 
+test("a field for people over your words takes its own press", async () => {
+  for (const options of [DESKTOP, PHONE]) {
+    const page = await start(options, "#/brief/c-4");
+    await page.getByRole("textbox", { name: "Reply to Dana" }).click();
+    const to = page.getByRole("textbox", { name: "To", exact: true });
+    await to.click();
+    await page.keyboard.press("End");
+    await page.keyboard.type(", Priya Rao");
+    assert.equal(await to.inputValue(), "Dana Whitfield, Priya Rao");
+    await button(page, "Send").waitFor();
+    await page.close();
+  }
+});
+
+test("a press outside closes a menu whose button did not get the focus", async () => {
+  // Safari gives no focus to a button that you press. A click with no pointer does the same here.
+  const page = await start(DESKTOP, "#/brief/c-2");
+  for (const [name, label] of [["Later", /Bring it back/], ["More", "More"]]) {
+    await page.evaluate(() => document.activeElement.blur());
+    await button(page, name).dispatchEvent("click");
+    const menu = page.getByRole("group", { name: label });
+    await menu.waitFor();
+    await page.locator("main h1").click({ position: { x: 4, y: 4 } });
+    await menu.waitFor({ state: "detached" });
+    // Its button closes it with its own press, and Escape gives the keyboard back to the button.
+    await button(page, name).dispatchEvent("click");
+    await menu.waitFor();
+    await button(page, name).click();
+    await menu.waitFor({ state: "detached" });
+    await button(page, name).dispatchEvent("click");
+    await menu.waitFor();
+    await page.keyboard.press("Escape");
+    assert.equal(await focus(page), name);
+  }
+  await page.close();
+});
+
+test("the keyboard goes down a page in the order that you see", async () => {
+  for (const [options, order] of [[{ ...DESKTOP, viewport: { width: 1100, height: 800 } }, ["Northwind contract", "Later"]], [{ ...PHONE, viewport: { width: 390, height: 844 } }, ["Northwind contract", "Later"]], [DESKTOP, ["Later", "Ask to change", "No", "Approve", "Northwind contract"]]]) {
+    const page = await start(options, "#/brief/c-3");
+    await button(page, "More").focus();
+    const got = [];
+    for (const _ of order) got.push((await page.keyboard.press("Tab"), await focus(page)));
+    assert.deepEqual(got, order);
+    await page.close();
+  }
+});
+
+test("phone: the answers of a long page stand above the bar with the places", async () => {
+  const page = await start(PHONE, "#/brief/c-1");
+  const under = await page.evaluate(() => [...document.querySelectorAll(".answers button, nav button")].filter((e) => {
+    const { left, top, width, height } = e.getBoundingClientRect();
+    return ![0.1, 0.5, 0.9].every((y) => e.contains(document.elementFromPoint(left + width / 2, top + height * y)));
+  }).map((e) => e.textContent.trim()));
+  assert.deepEqual(under, []);
+  assert.ok((await page.locator(".answers button").count()) >= 4);
+  await page.close();
+});
+
 test("the keyboard walks through a menu, and Escape gives it back to the button", async () => {
   const page = await start(DESKTOP, "#/brief/c-2");
   await button(page, "Later").focus();

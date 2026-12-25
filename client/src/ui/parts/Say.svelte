@@ -29,7 +29,8 @@
   onfocusin={() => (inside = true)}
   onfocusout={(e) => (inside = e.relatedTarget instanceof Node && e.currentTarget.contains(e.relatedTarget))}
   onpointerdown={(e) => {
-    if (e.target === field) return;
+    // A field that takes words, such as one for people, keeps its own press.
+    if (e.target instanceof Element && e.target.closest("textarea, input, select")) return;
     e.preventDefault();
     if (e.target === e.currentTarget) field?.focus();
   }}

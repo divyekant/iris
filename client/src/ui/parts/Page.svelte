@@ -53,6 +53,9 @@
   </div>
 {/snippet}
 
+<!-- What stands around the page comes before the answers when it stands above them, so that the keyboard goes down the page in one way. -->
+{#snippet around()}{#if aside}<aside aria-label="Around this">{@render aside()}</aside>{/if}{/snippet}
+
 {#if screen.small}
   <div class="strip">
     <button type="button" class="back" onclick={back}><Icon name="back" line={2} /><span>{backName()}</span></button>
@@ -76,9 +79,10 @@
         {#if !face && line}<p class="about muted">{line}</p>{/if}
         {@render children?.()}
       </div>
+      {#if !screen.wide}{@render around()}{/if}
       {#if bar}<Answers {...bar} />{/if}
     </div>
-    {#if aside}<aside aria-label="Around this">{@render aside()}</aside>{/if}
+    {#if screen.wide}{@render around()}{/if}
   </article>
 </div>
 
@@ -173,27 +177,13 @@
   /* With less room, what stands around the page goes between the text and the answers. */
   @media (max-width: 1240px) {
     .page {
-      display: flex;
-      flex-direction: column;
+      grid-template-columns: minmax(0, 1fr);
       padding: 32px 32px 0;
     }
-    .col {
-      display: contents;
-    }
-    .text {
-      max-width: 680px;
-    }
     aside {
-      order: 1;
-      max-width: 680px;
       margin-top: 24px;
       padding-top: 24px;
       border-top: 1px solid var(--tint-line);
-    }
-    .page :global(.answers) {
-      order: 2;
-      width: 100%;
-      max-width: 680px;
     }
   }
   @media (max-width: 880px) {
@@ -220,9 +210,7 @@
     h1 {
       text-wrap: pretty;
     }
-    .text,
-    aside,
-    .page :global(.answers) {
+    .col {
       max-width: none;
     }
     aside {

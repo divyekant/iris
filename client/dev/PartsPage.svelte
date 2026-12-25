@@ -22,11 +22,11 @@
       ? { ask: { title: "End this job?", text: "The job stops, and its copy of the mail is gone.", no: { label: "Keep it", act: () => (asks = false) }, yes: { label: "End the job", tone: "danger", act: () => ((asks = false), (said = "You ended the job")) } } }
       : said
         ? { main: { label: "Next", tone: "go", act: () => {} } }
-        : id === "c-2"
+        : id === "c-2" || id === "c-4"
           ? {
               later: { act: (day) => (said = `Back on ${day}`), due: "2026-11-17" },
               words: {
-                hint: "Reply to Dana", empty: "Write your reply first.", top: "Reply to Dana. Iris wrote this for you", check: "“Friday” comes from Iris, not from the mail. Check it before you send.",
+                hint: "Reply to Dana", empty: "Write your reply first.", top: id === "c-4" ? people : "Reply to Dana. Iris wrote this for you", check: "“Friday” comes from Iris, not from the mail. Check it before you send.",
                 get text() { return kept[id] ?? ""; },
                 set text(value) { kept[id] = value; },
                 send: { label: "Send", act: () => ((said = "Your reply leaves in one minute"), delete kept[id]) },
@@ -39,6 +39,7 @@
   );
 </script>
 
+{#snippet people()}To <input aria-label="To" value="Dana Whitfield" style="height: 44px" />{/snippet}
 {#snippet aside()}<Way label="Northwind contract" act={() => open("g-1")} />{/snippet}
 
 <Page {title} face={{ text: "DW" }} line="Dana Whitfield waits for this" chip={{ text: "Today", tone: "soon" }} bar={id === "m-9" ? undefined : bar} {aside}
