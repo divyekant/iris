@@ -33,14 +33,16 @@
   const did = step(id, doc);
   /** You take back the trust in a sender that Iris held. Then Iris holds the sender again, and asks nothing. */
   const freed = $derived(did.shows === "back" && it?.answer === "trusted");
+  /** Your answer is taken back, and the next read failed. Iris can know the person now, and then there is no question. So the page asks nothing before it can read again. */
+  const unsure = $derived(did.shows === "back" && did.late);
   /** The answer of the person, at once, also before the engine has it. */
-  const said = $derived(did.as ? did.as.is : did.shows === "back" ? (freed ? null : "waiting") : it?.away?.until ? "later" : it?.answer);
+  const said = $derived(did.as ? did.as.is : did.shows === "back" ? (freed || unsure ? null : "waiting") : it?.away?.until ? "later" : it?.answer);
   const day = $derived((did.as ? did.as.day : it?.away?.until) ?? "");
   /** Your yes: at the gate, or to a mail that Iris held. */
   const yes = $derived(said === "accepted" || said === "trusted");
   function say(verb: "accept" | "decline") {
     const yes = verb === "accept";
-    answer(id, yes ? "Accepted" : "Ignored", doc, () => answerSender(id, verb), "done", { is: yes ? "accepted" : "declined" });
+    answer(id, yes ? "Accepted" : "Ignored", doc, () => answerSender(id, verb, "waiting"), "done", { is: yes ? "accepted" : "declined" });
   }
   function wait(day: string) {
     answer(id, backOn(day), doc, () => later(id, day), "later", { is: "later", day });
@@ -49,8 +51,8 @@
   const record = $derived(did.made ? did.made.record : it?.away?.record);
   function undo() {
     // What the page shows changes with the press, so take both now.
-    const [aside, mark] = [said === "later", record];
-    takeBack(id, doc, () => (aside ? bring(id, mark ?? undefined) : answerSender(id, "reopen")));
+    const [is, mark] = [said, record];
+    takeBack(id, doc, () => (is === "accepted" || is === "declined" || is === "trusted" ? answerSender(id, "reopen", is) : bring(id, mark ?? undefined)));
   }
 
   // The address of a person that you know, with another name behind it, is not that person yet.
@@ -61,8 +63,8 @@
   const title = $derived((!twin && it?.name) || (it?.address ?? ""));
   const line = $derived(
     said === "accepted" ? "You accepted this address" : said === "trusted" ? "You trust this address" : said === "declined" ? "You ignored this address"
-    : freed || it?.kind === "hostile" ? "Iris keeps this address out of your brief" : it?.kind === "person" ? "You know this person" : it?.kind === "service" ? "A company or a service"
-    : twin || !who ? "You do not know this address" : `You do not know ${who} yet`,
+    : freed || it?.kind === "hostile" ? "Iris keeps this address out of your brief" : it?.kind === "person" && !unsure ? "You know this person" : it?.kind === "service" ? "A company or a service"
+    : unsure ? "" : twin || !who ? "You do not know this address" : `You do not know ${who} yet`,
   );
   const chip = $derived(said === "waiting" && it ? find(known(), [id])?.chip : undefined);
   const draft = $derived(said === "waiting" && it?.items.some((item) => item.ready?.includes("draft")));

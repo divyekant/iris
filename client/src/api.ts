@@ -141,8 +141,8 @@ export type Bundle = Section & { rule: number; name: string };
 /** A sender at the gate. `known_as`: the address of a person you know with the same name (issue #370). `latest`: the date of its newest mail (R6-41). */
 export type GateSender = { id: string; address: string; name: string | null; known_as?: string | null; count: number; latest?: string | null; items: Item[] };
 export type GatePage = { count: number; senders: GateSender[]; next: string | null };
-/** The sender row after an answer at the gate. */
-export type GateAnswer = { id: string; address: string; name: string | null; kind: string; decided_by: string | null; declined: boolean };
+/** The sender row after an answer at the gate. `changed` is false when the sender had this answer already, for example from another window. */
+export type GateAnswer = { id: string; address: string; name: string | null; kind: string; decided_by: string | null; declined: boolean; changed?: boolean };
 
 /** GET /api/senders/{id}: one sender for its page (R6-26). `answer` is null when the person has nothing to answer. `away`: it waits until this day. `mails`: the newest 5, oldest first. `items`: the newest 3 of all forms. `letters`: the newest 4 things to read, also from a bundle. */
 export type OneSender = GateAnswer & { answer: "waiting" | "accepted" | "declined" | "trusted" | null; away?: { until: string | null; record: number } | null; known_as: string | null; count: number; first: string | null; mails: string[]; items: Item[]; letters: Item[] };
@@ -992,6 +992,7 @@ export function releaseMessage(id: string, verb: "release" | "unrelease"): Promi
   return post<Message>(`messages/${encodeURIComponent(id)}/${verb}`, {});
 }
 
-export function answerSender(id: string, answer: "accept" | "decline" | "reopen" | "trust"): Promise<GateAnswer> {
-  return post<GateAnswer>(`senders/${encodeURIComponent(id)}/${answer}`, {});
+/** `was`: the answer that the person saw. The engine refuses this one when the sender has another answer since then, for example from another window. */
+export function answerSender(id: string, answer: "accept" | "decline" | "reopen" | "trust", was?: "waiting" | "accepted" | "declined" | "trusted"): Promise<GateAnswer> {
+  return post<GateAnswer>(`senders/${encodeURIComponent(id)}/${answer}${was ? `?was=${was}` : ""}`, {});
 }

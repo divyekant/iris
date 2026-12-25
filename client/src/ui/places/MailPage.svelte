@@ -120,7 +120,7 @@
     const text = did.step === "trust" ? "Iris reads each mail from this address again." : alarm?.held ? "" : "Iris reads it again soon. What it finds comes to your brief.";
     return { title, text: did.refused ?? [text, alarm?.held && "Iris still keeps this mail out for its other reasons."].filter(Boolean).join(" ") };
   });
-  const distrust = (row: string) => run("trust", async () => void (await answerSender(row, "reopen")), "saved your answer", "Iris could not save your answer. Try again.");
+  const distrust = (row: string) => run("trust", async () => void (await answerSender(row, "reopen", "trusted")), "saved your answer", "Iris could not save your answer. Try again.");
 
   const original = () => download(id).catch((e: unknown) => tell({ text: own(e) || "Iris could not download the mail.", about: mail?.subject ?? undefined, bad: true }));
   /** The card on the page has the way back of this step, so More does not have it too. */

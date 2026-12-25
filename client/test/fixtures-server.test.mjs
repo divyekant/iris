@@ -412,6 +412,21 @@ test("Done on a notice again changes nothing, as in the engine", async () => {
   assert.equal((await post("notices/n-999/done", {}))[0], 404);
 });
 
+test("an answer to a sender names the answer that the person saw, as in the engine (R6-26)", async () => {
+  const verbs = { accept: "accepted", decline: "declined", reopen: "waiting" };
+  const states = Object.values(verbs);
+  for (const now of states) for (const was of states) for (const [verb, to] of Object.entries(verbs)) {
+    await post("senders/p-72/reopen");
+    for (const [first, gives] of Object.entries(verbs)) if (gives === now) await post(`senders/p-72/${first}`);
+    const [code, row] = await post(`senders/p-72/${verb}?was=${was}`);
+    const want = now === to ? [200, false] : now === was ? [200, true] : [409, undefined];
+    assert.deepEqual([code, row.changed], want, `${now}, ${verb} from ${was}`);
+    assert.equal((await get("senders/p-72")).answer, code === 200 ? to : now);
+  }
+  assert.equal((await post("senders/p-72/accept?was=yes"))[0], 400);
+  await post("senders/p-72/reopen");
+});
+
 test("the body of a request can be any text: only a JSON object goes on, with the values that it has (R6-26)", () => {
   let seed = 5;
   const any = (n) => (seed = (seed * 48271) % 2147483647) % n;

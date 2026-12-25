@@ -118,12 +118,12 @@ export default defineConfig(({ mode }) => {
             });
             return;
           }
-          const gate = url.match(/^\/senders\/([^/?]+)\/([a-z]+)$/);
+          const gate = url.match(/^\/senders\/([^/?]+)\/([a-z]+)(?:\?(.*))?$/);
           if (gate && req.method === "POST") {
-            const done = answerSender(decodeURIComponent(gate[1]), gate[2]);
-            res.statusCode = done ? 200 : 404;
+            const [code, done] = answerSender(decodeURIComponent(gate[1]), gate[2], new URLSearchParams(gate[3]).get("was")) ?? [404, { error: "Not found." }];
+            res.statusCode = code;
             res.setHeader("content-type", "application/json");
-            res.end(JSON.stringify(done ?? { error: "Not found." }));
+            res.end(JSON.stringify(done));
             return;
           }
           const release = url.match(/^\/messages\/([^/?]+)\/(release|unrelease)$/);

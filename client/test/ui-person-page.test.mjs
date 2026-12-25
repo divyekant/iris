@@ -151,6 +151,42 @@ test("another window answers a person that stays on the list: the row says the a
   await page.close();
 });
 
+test("another window answered first: this page never takes that answer back, and has no Undo for it", async () => {
+  // The list of the ignored people is old. "Ask again" there does not take back the yes of the other window.
+  const list = await at(PHONE, {}, "#/brief/ignored");
+  const other = (page, path) => page.request.post(new URL(`/api/senders/${path}`, page.url()).href, { data: {} });
+  const line = list.locator("article.page li");
+  await line.getByRole("button", { name: /^Ask again/ }).waitFor();
+  await other(list, "p-74/accept");
+  await line.getByRole("button", { name: /^Ask again/ }).click();
+  await line.getByRole("alert").getByText("This sender has another answer now. Look at it again.").waitFor();
+  await line.getByText("Accepted. New mail comes to your brief.").waitFor();
+  assert.deepEqual((await (await list.request.get(new URL("/api/senders/p-74", list.url()).href)).json()).answer, "accepted");
+  await other(list, "p-74/reopen");
+  await other(list, "p-74/decline");
+  await list.close();
+
+  const page = await at(DESKTOP, {}, MARIA);
+  await button(page, "Accept").waitFor();
+  await other(page, "p-71/accept");
+  await button(page, "Accept").click();
+  await page.getByText("You accepted Maria", { exact: true }).waitFor();
+  await button(page, "Next").waitFor();
+  assert.equal(await button(page, "Undo").count(), 0);
+  // The other window changes its mind: Ignore on this page, then the old Undo.
+  await other(page, "p-71/reopen");
+  await page.reload();
+  await button(page, "Ignore").click();
+  await button(page, "Undo").waitFor();
+  await other(page, "p-71/accept");
+  await button(page, "Undo").click();
+  await page.getByRole("alert").getByText("This sender has another answer now. Look at it again.").waitFor();
+  await page.getByText("You accepted Maria", { exact: true }).waitFor();
+  await other(page, "p-71/reopen");
+  assert.deepEqual(page.errors, []);
+  await page.close();
+});
+
 test("another window set the person aside until the same day: the page still brings them back", async () => {
   const page = await at(DESKTOP, {}, MARIA);
   await button(page, "Later").click();
@@ -216,15 +252,23 @@ test("the answer stays when the engine has it and the next read fails, also on a
   await page.getByText("You ignored Maria", { exact: true }).waitFor();
   // The way back does not wait for the next read.
   await button(page, "Undo").click();
-  await button(page, "Ignore").waitFor();
-  await page.getByText("Iris took your answer back, but it could not read this again.").waitFor();
-  // The day of Later has a way back of its own.
-  await button(page, "Later").click();
-  await page.getByRole("button", { name: /^Tomorrow/ }).click();
-  await button(page, "Bring it back").click();
-  await button(page, "Ignore").waitFor();
+  // Iris can know the sender now, and then an answer does nothing. So the page asks only after it could read again.
+  const unread = async () => {
+    await page.getByText("Iris took your answer back, but it could not read this again.").waitFor();
+    for (const name of ["Accept", "Ignore", "Later", "Undo", "Bring it back"]) assert.equal(await button(page, name).count(), 0, name);
+  };
+  await unread();
   down = false;
   await page.clock.runFor(61_000);
+  // The day of Later has a way back of its own.
+  await button(page, "Later").click();
+  down = true;
+  await page.getByRole("button", { name: /^Tomorrow/ }).click();
+  await button(page, "Bring it back").click();
+  await unread();
+  down = false;
+  await page.clock.runFor(61_000);
+  await button(page, "Ignore").waitFor();
   await page.locator("article.page").getByRole("alert").waitFor({ state: "detached" });
   assert.match(writes(page).at(-1), /^later\/remove p-71 \d+$/);
   await page.unrouteAll({ behavior: "ignoreErrors" });
@@ -365,6 +409,22 @@ test("the way back finds a person that you know now: the row says so, and has no
   assert.deepEqual([await misfits(page), page.errors], [[], []]);
   // The next test needs the old answer.
   assert.equal((await page.request.post(new URL("/api/senders/p-74/decline", page.url()).href, { data: {} })).status(), 200);
+  await page.close();
+});
+
+test("the question about an ignored person comes back, and no read says it: the list does not say it either", async () => {
+  let down = false;
+  const page = await at(DESKTOP, { "gate/declined": (all) => (down ? 500 : all), "senders/p-74": (s) => (down ? 500 : { ...s, kind: "person", answer: null }) }, "#/brief/ignored");
+  const line = page.locator("article.page li");
+  await line.getByRole("button", { name: /^Ask again/ }).waitFor();
+  down = true;
+  await line.getByRole("button", { name: /^Ask again/ }).click();
+  await line.getByText("Iris could not read which answer this person has now.").waitFor();
+  assert.doesNotMatch(await line.innerText(), /waits for your answer/);
+  down = false;
+  await line.getByRole("button", { name: /^Look again/ }).click();
+  await line.getByText("Iris does not ask about this person any more.").waitFor();
+  await page.request.post(new URL("/api/senders/p-74/decline", page.url()).href, { data: {} });
   await page.close();
 });
 

@@ -1102,6 +1102,8 @@ function gateNow(): GatePage {
   return { count: open.length, senders: open, next: null };
 }
 
+/** The words of `was`. */
+const states = ["waiting", "accepted", "declined", "trusted"];
 /** The answers to each sender, oldest first. */
 const answers = new Map<string, string[]>();
 
@@ -1117,14 +1119,17 @@ function oneSender(id: string): OneSender | undefined {
   };
 }
 
-/** Accept, decline or reopen a sender of the gate, as the engine does. */
-export function answerSender(id: string, answer: string): GateAnswer | undefined {
-  if (["p-9102", "p-9110"].includes(id) && ["trust", "reopen"].includes(answer)) return trust(id, answer);
+/** Accept, decline or reopen a sender of the gate, as the engine does. `was`: the answer that the person saw. */
+export function answerSender(id: string, answer: string, was: string | null = null): [number, GateAnswer | { error: string }] | undefined {
+  if (["p-9102", "p-9110"].includes(id) && ["trust", "reopen"].includes(answer)) return [200, trust(id, answer)];
   const sender = senders.find((s) => s.id === id);
   if (!sender || !["accept", "decline", "reopen"].includes(answer)) return undefined;
   const next = answer === "accept" ? "accepted" : answer === "decline" ? "declined" : "waiting";
   const accepted = answer === "accept";
-  if (state.get(id) !== next) {
+  const changed = state.get(id) !== next;
+  if (was !== null && !states.includes(was)) return [400, { error: "`was` is not an answer to a sender" }];
+  if (was !== null && changed && state.get(id) !== was) return [409, { error: "This sender has another answer now. Look at it again." }];
+  if (changed) {
     state.set(id, next);
     later.end(id);
     const said = answers.get(id) ?? [];
@@ -1134,7 +1139,7 @@ export function answerSender(id: string, answer: string): GateAnswer | undefined
     const then = () => said[n];
     later.record(() => ({ kind: "sender", decision: answer, id, title: sender.name ?? sender.address, count: 1, until: null, undone: answer !== "reopen" && then() === "reopen", undo: answer !== "reopen" && !then() ? { path: `/api/senders/${id}/reopen`, body: null } : null }));
   }
-  return { id, address: sender.address, name: sender.name, kind: accepted ? "person" : "stranger", decided_by: accepted ? "person" : "engine", declined: answer === "decline" };
+  return [200, { id, address: sender.address, name: sender.name, kind: accepted ? "person" : "stranger", decided_by: accepted ? "person" : "engine", declined: answer === "decline", changed }];
 }
 
 // "Handle this" (card R4-10): the mail that a start grants. Message m-55212 is not readable yet.

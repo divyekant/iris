@@ -66,15 +66,18 @@
   async function say(s: GateSender, verb: keyof typeof ANSWERS) {
     if (steps[s.id]?.now) return;
     if (!kept.some((k) => k.id === s.id)) kept = [...kept, s];
-    const was = shown(s.id)?.is ?? "declined";
+    const is = shown(s.id)?.is;
+    const was = is === "accepted" || is === "waiting" ? is : "declined";
     change(() => (steps[s.id] = { is: ANSWERS[verb], now: true, at: 0, wrong: "" }));
     try {
       await list.write(async () => {
         // The way back from "accepted" needs two steps: after the first one, the sender waits at the gate again.
-        if (was === "accepted") await answerSender(s.id, "reopen");
-        await answerSender(s.id, verb);
+        if (was === "accepted") await answerSender(s.id, "reopen", was);
+        await answerSender(s.id, verb, was === "accepted" ? "waiting" : was);
       });
-      change(() => Object.assign(steps[s.id], { now: false, at: moment() }));
+      // Iris can know the person now, and then it asks nothing. Only a read says that.
+      if (verb === "reopen" && list.failed) await look(s);
+      else change(() => Object.assign(steps[s.id], { now: false, at: moment() }));
     } catch (e) {
       const wrong = why(e, "Iris could not save your answer. Try again.");
       await look(s, wrong);

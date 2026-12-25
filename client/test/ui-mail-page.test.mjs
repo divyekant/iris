@@ -195,11 +195,11 @@ test("a look-alike sender with a bad link has both steps, and each one takes its
   // Both ways back are there at one time: the last one on the page, the other one under More. A refusal of that one is not about the card.
   const last = page.getByRole("status").filter({ hasText: "You said that it is honest" }).getByRole("button", { name: "Undo" });
   const other = async () => (await button(page, "More").click(), page.getByRole("button", { name: "Stop trusting this sender" }).click());
-  await page.route("**/api/senders/*/reopen", (r) => r.fulfill(json({ error: "This sender changed." }, 409)));
+  await page.route("**/api/senders/*/reopen*", (r) => r.fulfill(json({ error: "This sender changed." }, 409)));
   await other();
   await page.getByRole("alert").getByText("This sender changed.").waitFor();
   await last.waitFor();
-  await page.unroute("**/api/senders/*/reopen");
+  await page.unroute("**/api/senders/*/reopen*");
   await other();
   await button(page, "Trust this sender").waitFor();
   await last.click();
