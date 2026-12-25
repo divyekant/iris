@@ -35,9 +35,9 @@ test("desktop: the four places and Write, with the open place marked", async () 
   const page = await start(DESKTOP);
   await places(page).waitFor();
   assert.deepEqual(await places(page).getByRole("button").allInnerTexts(), ["Brief", "Find", "Activity", "Write", "Settings"]);
-  // The brief opened its first thing, and it keeps it.
+  // The brief opened its first thing, and it keeps it. Settings opens its first page.
   await later(page, "#/brief/rules");
-  for (const [name, hash] of [["Find", "#/find"], ["Activity", "#/activity"], ["Settings", "#/settings"], ["Brief", "#/brief/rules"]]) {
+  for (const [name, hash] of [["Find", "#/find"], ["Activity", "#/activity"], ["Settings", "#/settings/mode"], ["Brief", "#/brief/rules"]]) {
     await place(page, name).click();
     await list(page, name).waitFor();
     assert.equal(await at(page), hash);
@@ -288,7 +288,7 @@ test("another page of Iris does not stop the hold of a final step, and a reload 
     }, key);
   await hold("one");
   await nav(page, "go", "settings");
-  await later(page, "#/settings");
+  await later(page, "#/settings/mode");
   await page.evaluate(() => window.end);
   assert.deepEqual(sent, ["/api/one"]);
   await hold("two");

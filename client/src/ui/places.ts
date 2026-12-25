@@ -6,6 +6,9 @@ import ActivityJobs from "./places/ActivityJobs.svelte";
 import ActivityOutbox from "./places/ActivityOutbox.svelte";
 import Brief from "./places/Brief.svelte";
 import Change from "./places/Change.svelte";
+import Settings from "./places/Settings.svelte";
+import Mode from "./places/settings/Mode.svelte";
+import Zone from "./places/settings/Zone.svelte";
 
 /** The lists: "find" is the main list of Find, and "find/todo" is its list "To do". */
 export const LISTS: Record<string, Component | undefined> = {
@@ -14,7 +17,12 @@ export const LISTS: Record<string, Component | undefined> = {
   "activity/jobs": ActivityJobs,
   "activity/outbox": ActivityOutbox,
   "activity/history": ActivityHistory,
+  settings: Settings,
 };
 
 /** The pages: the first pattern that fits the page word of the address wins. A component gets that word as `id`, if it asks for it. */
-export const PAGES: [RegExp, Component<{ id: string }> | Component][] = [[/^cs-/, Change]];
+export const PAGES: [RegExp, Component<{ id: string }> | Component][] = [
+  [/^cs-/, Change],
+  [/^mode$/, Mode],
+  [/^zone$/, Zone],
+];
