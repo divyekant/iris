@@ -1,0 +1,233 @@
+// The settings of the new look: the words of each row, and the pages "What Iris may do" and "Time zone".
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { load } from "./render.mjs";
+import { DESKTOP, misfits, PHONE, serve } from "./ui-page.mjs";
+import * as fixtures from "../dev/fixtures.ts";
+
+const words = await load("/src/ui/settings.ts");
+const { start: open } = await serve("ui-settings");
+
+const policy = (more = {}) => ({ ...fixtures.policy, mode: "apply", file: { state: "same" }, ...more });
+const RUNS = { stopped: false, known: true };
+
+/**
+ * Open the new look at `hash`. `api` answers for the engine: a path such as "policy" or "POST policy/mode", and
+ * its answer, a pair of a status and an answer, or a function that gives one. Each POST is in `page.sent`.
+ */
+async function start(options, hash, api = {}) {
+  const page = await open(options, "", "dev/blank");
+  page.sent = [];
+  await page.route("**/api/**", async (route) => {
+    const request = route.request();
+    const post = request.method() === "POST";
+    const path = new URL(request.url()).pathname.slice(5);
+    if (post) page.sent.push([path, request.postDataJSON()]);
+    const own = { policy: () => policy(), ...api }[post ? `POST ${path}` : path];
+    if (!own) return route.continue();
+    const answer = await (typeof own === "function" ? own(request.postDataJSON()) : own);
+    if (answer === "lost") return route.abort();
+    const [status, json] = Array.isArray(answer) ? answer : [200, answer];
+    await route.fulfill({ status, json });
+  });
+  await page.goto(new URL(`/?look=new${hash}`, page.url()).href);
+  return page;
+}
+const row = (page, name) => page.locator(".list").getByRole("button", { name });
+
+test("the row of the rules says how many there are, or what needs you", () => {
+  assert.deepEqual(words.rulesRow(policy()), { sub: "8 rules" });
+  assert.deepEqual(words.rulesRow(policy({ rules: fixtures.policy.rules.slice(0, 1) })), { sub: "1 rule" });
+  assert.deepEqual(words.rulesRow(policy({ rules: [] })), { sub: "None yet" });
+  const error = { line: 3, message: "unknown verb" };
+  for (const [more, sub] of [
+    [{ file: fixtures.policy.file }, "Changed outside Iris"],
+    [{ file: { state: "invalid", error } }, "The file has an error"],
+    [{ file: { state: "missing" } }, "The file is missing"],
+    // Iris cannot use its own rules: this comes before the state of the file.
+    [{ error, file: { state: "missing" } }, "Iris cannot use them"],
+  ])
+    assert.deepEqual(words.rulesRow(policy(more)), { sub, needs: true });
+  // The first start: nobody made a file yet, so nothing is wrong.
+  assert.equal(words.block(policy({ version: null, file: { state: "missing" }, rules: [] })), "");
+});
+
+test("the title and the first row never say more than Iris does", () => {
+  const says = (more, stop = RUNS) => [words.headline(policy(more), stop), words.modeRow(policy(more), stop).sub];
+  assert.deepEqual(says({}), ["Iris follows your rules, and asks about the rest.", "It follows your rules"]);
+  assert.deepEqual(says({ mode: "observe" }), ["Iris only looks. It changes nothing.", "It only looks"]);
+  // Rules that only hide or forbid let Iris do nothing by itself.
+  const quiet = fixtures.policy.rules.filter((r) => r.effect !== "allow");
+  assert.ok(quiet.length);
+  for (const rules of [[], quiet]) assert.deepEqual(says({ rules }), ["Iris asks you before each change.", "It asks you each time"]);
+  assert.deepEqual(says({ error: { line: 1, message: "no" } }), ["Settings", "Nothing, until you correct your rules"]);
+  assert.deepEqual(says({}, { stopped: true, known: true }), ["Settings", "Nothing, until you press Resume"]);
+  assert.deepEqual(says({}, { stopped: false, known: false }), ["Settings", "Iris does not know if it is stopped"]);
+  assert.equal(words.headline(undefined, RUNS), "Settings");
+});
+
+test("the row of the model says what stops it, and never more money than there is", () => {
+  const said = (more) => words.modelRow({ ...fixtures.model, model: more && { ...fixtures.model.model, ...more } });
+  assert.deepEqual(said(null), { sub: "Not set yet", needs: true });
+  assert.deepEqual(said({}), { sub: "2.86 USD left" });
+  assert.deepEqual(said({ budget_left: "2.999999" }), { sub: "2.99 USD left" });
+  assert.deepEqual(said({ budget_left: "1234.5" }), { sub: "1,234.50 USD left" });
+  assert.deepEqual(said({ budget_left: "0.29" }), { sub: "0.29 USD left" });
+  assert.deepEqual(said({ budget_left: "0.004" }), { sub: "Less than 0.01 USD left" });
+  assert.deepEqual(said({ budget_left: null }), { sub: "Approve how much Iris may spend", needs: true });
+  for (const budget_left of ["0", "-0.02"]) assert.deepEqual(said({ budget_left }), { sub: "The money is used up", needs: true });
+  assert.deepEqual(said({ retry_at: "2026-11-17T10:20:00Z" }), { sub: "It does not answer now" });
+  // A model of your own has no price, so it needs no amount.
+  assert.deepEqual(said({ provider: "local", price_in: null, price_out: null, budget_left: null }), { sub: "Your own server" });
+});
+
+test("the row of an account is yellow only when you must act", () => {
+  const [account] = fixtures.status.accounts;
+  const said = (more) => words.accountRow({ ...account, ...more });
+  assert.deepEqual(said({}), { sub: "Up to date" });
+  assert.deepEqual(said({ state: "read_only" }), { sub: "Iris can only read it" });
+  assert.deepEqual(said({ state: "removing" }), { sub: "Iris removes it now" });
+  assert.deepEqual(said({ mirror_ready_at: null }), { sub: "Iris copies it now" });
+  assert.deepEqual(said({ state: "needs_sign_in" }), { sub: "No new mail until you sign in", needs: true });
+  const failed = { sub: "The last copy failed. Iris tries again" };
+  for (const last of [{ result: "error: 503" }, { result: "3 differences, 0 skipped, then error: 503" }, { result: "stopped: the process ended" }, { ended: null, result: null, after_failure: true }])
+    assert.deepEqual(said({ last_sync: { ...account.last_sync, ...last } }), failed);
+});
+
+test("the list shows each setting as it is now, and a part with no answer says so", async () => {
+  const page = await start(DESKTOP, "#/settings", { model: [500, { error: "The store is busy." }], policy: { ...policy(), file: fixtures.policy.file } });
+  // The first setting opens by itself, and adds no step to the history.
+  await page.getByRole("heading", { name: "What Iris may do" }).waitFor();
+  assert.equal(new URL(page.url()).hash, "#/settings/mode");
+  await row(page, /^Your rules Changed outside Iris Needs you$/).waitFor();
+  await row(page, /^What reads your mail Iris could not read this$/).waitFor();
+  await row(page, /^you@northwind\.example Up to date$/).waitFor();
+  await row(page, /^Time zone Europe\/London$/).click();
+  await page.getByRole("heading", { name: "Time zone" }).waitFor();
+  assert.equal(await row(page, /^Time zone/).getAttribute("aria-current"), "true");
+  assert.deepEqual(page.errors, []);
+  await page.close();
+});
+
+test("a press on a mode changes it at once, and of quick presses the last one counts", async () => {
+  let now = policy({ version: 3 });
+  const page = await start(DESKTOP, "#/settings/mode", {
+    policy: () => now,
+    "POST policy/mode": async ({ version, mode }) => {
+      await new Promise((done) => setTimeout(done, 60));
+      if (version !== now.version) return [409, { error: "The policy changed." }];
+      return (now = { ...now, mode, version: version + 1 });
+    },
+  });
+  const pane = page.getByRole("radiogroup", { name: "What Iris may do" });
+  await pane.getByText("Only look").click();
+  await pane.getByText("Follow my rules").click();
+  assert.equal(await pane.getByRole("radio", { checked: true }).getAttribute("value"), "apply");
+  await pane.getByText("Only look").click();
+  while (page.sent.length < 3) await page.waitForTimeout(20);
+  await row(page, /^What Iris may do It only looks$/).waitFor();
+  await page.waitForFunction(() => document.querySelector(".list h1").textContent === "Iris only looks. It changes nothing.");
+  assert.deepEqual(page.sent, [["policy/mode", { version: 3, mode: "observe" }], ["policy/mode", { version: 4, mode: "apply" }], ["policy/mode", { version: 5, mode: "observe" }]]);
+  assert.equal(await pane.getByRole("radio", { checked: true }).getAttribute("value"), "observe");
+  assert.equal(await page.getByRole("alert").count(), 0);
+  await page.close();
+});
+
+test("a mode that the engine refuses goes back, and the page says why", async () => {
+  const page = await start(DESKTOP, "#/settings/mode", { "POST policy/mode": [409, { error: "The policy file changed." }] });
+  const pane = page.getByRole("radiogroup", { name: "What Iris may do" });
+  await pane.getByText("Only look").click();
+  await page.getByRole("alert").filter({ hasText: "The policy file changed." }).waitFor();
+  assert.equal(await pane.getByRole("radio", { checked: true }).getAttribute("value"), "apply");
+  await page.close();
+});
+
+test("while the rules need you, the mode sends nothing and shows the way to the rules", async () => {
+  const page = await start(PHONE, "#/settings/mode", { policy: { ...policy(), file: fixtures.policy.file } });
+  const pane = page.getByRole("radiogroup", { name: "What Iris may do" });
+  await page.getByText("Your rules changed outside Iris", { exact: true }).waitFor();
+  await pane.getByText("Only look").tap();
+  await page.getByRole("alert").filter({ hasText: "Your rules come first." }).waitFor();
+  assert.equal(await pane.getByRole("radio", { checked: true }).getAttribute("value"), "apply");
+  assert.deepEqual(page.sent, []);
+  await page.getByRole("button", { name: "Look at your rules" }).tap();
+  assert.equal(new URL(page.url()).hash, "#/settings/rules");
+  await page.close();
+});
+
+test("one button stops Iris, and the same place resumes it", async () => {
+  let stopped = false;
+  const state = () => ({ stopped, since: stopped ? "2026-11-17T10:00:00Z" : null, live: stopped ? 2 : 0, busy: false });
+  const page = await start(DESKTOP, "#/settings/mode", {
+    stop: state,
+    "POST stop": () => ((stopped = true), state()),
+    "POST resume": () => ((stopped = false), { ...state(), resumed: true }),
+  });
+  const button = (name) => page.locator(".pane").getByRole("button", { name, exact: true });
+  await button("Stop Iris").focus();
+  await page.keyboard.press("Enter");
+  await button("Resume").waitFor();
+  await page.getByText("2 jobs still end. Press “Stop again” in a moment.").waitFor();
+  await row(page, /^What Iris may do Nothing, until you press Resume$/).waitFor();
+  assert.equal(await page.evaluate(() => document.activeElement.textContent), "Resume", "The keyboard stays on the button.");
+  await page.keyboard.press("Enter");
+  await button("Stop Iris").waitFor();
+  assert.deepEqual(page.sent.map(([path]) => path), ["stop", "resume"]);
+  await page.close();
+});
+
+test("when Iris does not know if it is stopped, the page says so and looks again", async () => {
+  let answer = [500, { error: "The store is busy." }];
+  const page = await start(DESKTOP, "#/settings/mode", { stop: () => answer, "POST stop": "lost" });
+  const button = (name) => page.locator(".pane").getByRole("button", { name, exact: true });
+  await row(page, /^What Iris may do Iris does not know if it is stopped$/).waitFor();
+  await button("Stop Iris").click();
+  await page.getByRole("status").filter({ hasText: "Iris did not answer the Stop. Try again" }).waitFor();
+  // The Stop came through, although its answer was lost.
+  answer = { stopped: true, since: "2026-11-17T10:00:00Z", live: 0, busy: false };
+  await button("Check again").focus();
+  await page.keyboard.press("Enter");
+  await button("Resume").waitFor();
+  await page.waitForFunction(() => document.activeElement.textContent === "Resume");
+  assert.equal(await button("Check again").count(), 0);
+  await page.close();
+});
+
+test("a new time zone counts at once, and a lost answer is not called saved", async () => {
+  let now = { time_zone: "Europe/London", time_zone_set: false };
+  let answer = ({ zone }) => (now = { time_zone: zone ?? "Europe/London", time_zone_set: !!zone });
+  const page = await start(DESKTOP, "#/settings/zone", { status: () => ({ ...fixtures.status, ...now }), "POST zone": (body) => answer(body) });
+  const zone = page.getByRole("combobox", { name: "Your time zone" });
+  assert.equal(await zone.evaluate((e) => e.selectedOptions[0].textContent), "Automatic (Europe/London)");
+  await zone.selectOption("America/Los_Angeles");
+  await page.getByText("Saved. It counts from now on.").waitFor();
+  await row(page, /^Time zone America\/Los Angeles$/).waitFor();
+  answer = () => "lost";
+  await zone.selectOption("Asia/Tokyo");
+  await page.getByRole("alert").filter({ hasText: "Iris does not know if it saved the time zone." }).waitFor();
+  assert.equal(await zone.inputValue(), "America/Los_Angeles");
+  assert.equal(await page.getByText("Saved. It counts").count(), 0);
+  assert.deepEqual(page.sent, [["zone", { zone: "America/Los_Angeles" }], ["zone", { zone: "Asia/Tokyo" }]]);
+  await page.close();
+});
+
+test("a setting that Iris could not read says so, and Try again reads it", async () => {
+  let bad = true;
+  const page = await start(DESKTOP, "#/settings/zone", { status: () => (bad ? [500, { error: "The store is busy." }] : fixtures.status) });
+  const box = page.locator(".pane").getByRole("alert");
+  await box.filter({ hasText: "Iris could not read your time zone" }).waitFor();
+  bad = false;
+  await box.getByRole("button", { name: "Try again" }).click();
+  await page.getByRole("combobox", { name: "Your time zone" }).waitFor();
+  await page.close();
+});
+
+test("the settings fit a small phone", async () => {
+  for (const viewport of [{ width: 390, height: 844 }, { width: 320, height: 568 }])
+    for (const hash of ["", "/mode", "/zone"]) {
+      const page = await start({ ...PHONE, viewport }, `#/settings${hash}`, { status: { ...fixtures.status, accounts: [{ ...fixtures.status.accounts[0], address: "a-very-long-name-of-a-person@a-very-long-name-of-a-company.example", state: "needs_sign_in" }] } });
+      await page.locator(hash ? ".pane h1" : ".list h1").waitFor();
+      assert.deepEqual(await misfits(page), [], `${viewport.width} ${hash}`);
+      await page.close();
+    }
+});
