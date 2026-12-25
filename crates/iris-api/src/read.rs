@@ -545,7 +545,7 @@ pub fn search(store: &Store, text: &str, limit: u32) -> Result<Vec<MessageSummar
 /// The answer of `GET /api/search`.
 #[derive(Debug, Serialize)]
 pub struct Found {
-    pub messages: Vec<MessageSummary>,
+    pub messages: Vec<DatedMail>,
     /// The IDs of the hits that are hostile mail (`hostile_mail!`). A screen
     /// must not show the name that such a sender gives itself.
     pub hostile: Vec<String>,
@@ -577,7 +577,7 @@ pub fn find(store: &Store, text: &str, open: bool, limit: u32) -> Result<Found> 
                 hostile.push(format!("m-{id}"));
             }
         }
-        let messages = summaries(c, &ids)?;
+        let messages = dated(c, &ids)?;
         let watch = iris_store::waiting_watch(c, text)?.map(|id| format!("w-{id}"));
         Ok(Found {
             messages,
@@ -587,9 +587,9 @@ pub fn find(store: &Store, text: &str, open: bool, limit: u32) -> Result<Found> 
     })?)
 }
 
-/// One mail of [`held`]: its summary, and the date that orders the list.
+/// One mail of a list: its summary, and when it came.
 #[derive(Debug, Serialize)]
-pub struct HeldMail {
+pub struct DatedMail {
     #[serde(flatten)]
     pub summary: MessageSummary,
     /// As [`Message::received`].
@@ -601,7 +601,7 @@ pub struct HeldMail {
 pub struct HeldList {
     /// The count of all hostile mail that is not gone, of any age.
     pub count: i64,
-    pub messages: Vec<HeldMail>,
+    pub messages: Vec<DatedMail>,
     /// The `after` value of the next page (an `m-` ID), or `None` on the last
     /// page.
     pub next: Option<String>,
@@ -669,16 +669,7 @@ pub fn held(store: &Store, limit: u32, after: Option<&str>) -> Result<HeldList> 
         page.truncate(limit as usize);
         Ok(Ok(HeldList {
             count,
-            messages: page
-                .iter()
-                .filter_map(|&row| message_row(c, row).transpose())
-                .map(|found| {
-                    found.map(|(summary, more)| HeldMail {
-                        summary,
-                        received: more.received,
-                    })
-                })
-                .collect::<rusqlite::Result<_>>()?,
+            messages: dated(c, &page)?,
             next: page
                 .last()
                 .filter(|_| more)
@@ -687,18 +678,24 @@ pub fn held(store: &Store, limit: u32, after: Option<&str>) -> Result<HeldList> 
     })?
 }
 
-/// The summaries of the messages `ids`, in order. A message that the sync
-/// marked gone after the search is left out.
-pub(crate) fn summaries(c: &Connection, ids: &[i64]) -> rusqlite::Result<Vec<MessageSummary>> {
+/// The messages `ids`, in order, each with when it came. A message that the
+/// sync marked gone after the search is left out.
+fn dated(c: &Connection, ids: &[i64]) -> rusqlite::Result<Vec<DatedMail>> {
     let mut out = Vec::with_capacity(ids.len());
     for &id in ids {
         if let Some((summary, more)) = message_row(c, id)? {
             if !more.gone {
-                out.push(summary);
+                let received = more.received;
+                out.push(DatedMail { summary, received });
             }
         }
     }
     Ok(out)
+}
+
+/// The summaries of the messages `ids`, as [`dated`].
+pub(crate) fn summaries(c: &Connection, ids: &[i64]) -> rusqlite::Result<Vec<MessageSummary>> {
+    Ok(dated(c, ids)?.into_iter().map(|m| m.summary).collect())
 }
 
 /// One message by its `m-` ID, also when it is gone.

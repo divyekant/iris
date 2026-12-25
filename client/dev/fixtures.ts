@@ -1,6 +1,6 @@
 // Answers of the local API, made from the examples of docs/spec/schema/examples.
 // The dev server (`pnpm dev --mode fixtures`) and the tests use them. They are not in the build.
-import type { DraftContent, Outbox, Action, AskAnswer, DraftView, Brief, GateAnswer, GatePage, Changeset, HandledPage, Item, ItemSummary, LedgerEntry, LedgerMessage, LedgerPage, LaterThing, Decided, Job, JobDetail, Matter, MatterList, MatterView, Message, Policy, ReplyStart, Rule, Status, Summary, Target, WriteState, Mode } from "../src/api";
+import type { DatedMail, DraftContent, Outbox, Action, AskAnswer, DraftView, Brief, GateAnswer, GatePage, Changeset, HandledPage, Item, ItemSummary, LedgerEntry, LedgerMessage, LedgerPage, LaterThing, Decided, Job, JobDetail, Matter, MatterList, MatterView, Message, Policy, ReplyStart, Rule, Status, Summary, Target, WriteState, Mode } from "../src/api";
 import { laterOf, type Seen } from "./later.ts";
 import type { MailFiles } from "../src/api";
 import type { Measures } from "../src/measures";
@@ -467,7 +467,7 @@ function summaryOf(id: string): Target {
 }
 
 /** The mails with a head, by the words of their head and text. With `open`, the last word can be the start of a word. */
-function search(text: string, open: boolean, limit: number): { messages: Summary[]; hostile: string[]; watch: string | null } | [number, unknown] {
+function search(text: string, open: boolean, limit: number): { messages: DatedMail[]; hostile: string[]; watch: string | null } | [number, unknown] {
   const empty = /(^|\s)(from|to|after|before|label|form):(\s|$)/.exec(text);
   if (empty) return [400, { error: `search: the filter ${empty[2]}: has no value` }];
   const split = (words: string) => words.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
@@ -478,7 +478,7 @@ function search(text: string, open: boolean, limit: number): { messages: Summary
     return words.every((word, i) => has.some((h) => h === word || (open && i === words.length - 1 && !/\s$/.test(text) && h.startsWith(word))));
   }).map((id) => summaryOf(id)).filter((m): m is Summary => !("gone" in m)).sort((a, b) => (b.date ?? "").localeCompare(a.date ?? ""));
   const same = watches.find((w) => w.state === "waits" && w.text === text.trim());
-  return { messages: messages.slice(0, limit), watch: same?.id ?? null, hostile: messages.map((m) => m.id).filter((id) => id === "m-9003") };
+  return { messages: messages.slice(0, limit).map((m) => ({ ...m, received: m.date })), watch: same?.id ?? null, hostile: messages.map((m) => m.id).filter((id) => id === "m-9003") };
 }
 
 const action = (a: Partial<Action> & Pick<Action, "n" | "verb" | "resolved">): Action => ({
@@ -1150,7 +1150,7 @@ const START: Record<string, [string, boolean][]> = {
 function startPreview(id: string) {
   const list = START[id];
   // The engine order: the thread, then the date.
-  return list && { messages: list.map(([m, readable], i) => ({ ...(summaryOf(m) as Summary), date: at(15, 9 + 3 * i, 12), readable })) };
+  return list && { messages: list.map(([m, readable], i) => ({ ...(summaryOf(m) as Summary), date: at(15, 9 + 3 * i, 12), received: at(15, 9 + 3 * i, 12), readable })) };
 }
 /** POST /api/jobs/<id>/answer, as the engine answers: the job with the answer, 400 for no text, 409 with no question (R5-05). */
 export function answerJob(id: string, body: { answer?: unknown; question?: unknown; updated?: unknown }): [number, unknown] {
@@ -1171,7 +1171,7 @@ export function answerJob(id: string, body: { answer?: unknown; question?: unkno
 /** GET /api/jobs/<id>/scope/<thread>: the messages of a fixture thread, with one that the agent cannot read yet. */
 function scopePreview(thread: string) {
   const ids = Object.values(START).flat().filter(([m]) => (summaryOf(m) as Summary).thread === thread);
-  return ids.length ? { messages: ids.map(([m, readable], i) => ({ ...(summaryOf(m) as Summary), date: at(15, 9 + 3 * i, 12), readable })) } : undefined;
+  return ids.length ? { messages: ids.map(([m, readable], i) => ({ ...(summaryOf(m) as Summary), date: at(15, 9 + 3 * i, 12), received: at(15, 9 + 3 * i, 12), readable })) } : undefined;
 }
 /** POST /api/jobs/<id>/edit, /scope and /scope/remove (decision D25), on the fixture jobs. */
 export function jobPost(path: string, body: { goal?: string; due?: string | null; thread?: string; messages?: string[]; ref?: string }): [number, unknown] {

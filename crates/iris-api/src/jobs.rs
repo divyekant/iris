@@ -478,8 +478,25 @@ fn grant_list(c: &Connection, row: i64) -> rusqlite::Result<Vec<i64>> {
     ids
 }
 
+/// `{"messages": [...]}`: the summary of each of `ids`, in order, with
+/// `received` (the date of the mail provider, because the sender chooses
+/// `date`) and `readable`.
+fn preview(c: &Connection, ids: impl IntoIterator<Item = i64>) -> iris_store::Result<Value> {
+    let mut messages = Vec::new();
+    for m in ids {
+        let Some((summary, more)) = message_row(c, m)? else {
+            continue;
+        };
+        let mut v = serde_json::to_value(summary).map_err(std::io::Error::other)?;
+        v["received"] = more.received.into();
+        v["readable"] = iris_workspace::readable(c, m)?.into();
+        messages.push(v);
+    }
+    Ok(json!({ "messages": messages }))
+}
+
 /// The mail that a start from `item` grants now (`GET /api/items/{id}/job`):
-/// `{"messages": [...]}`, the summary of each message with `readable`.
+/// see [`preview`].
 /// Gives `None` when no commitment or conversation has the ID.
 pub fn start_preview(store: &Store, item: &str) -> Result<Option<Value>> {
     let (form, row) = start_item(item)?;
@@ -489,16 +506,8 @@ pub fn start_preview(store: &Store, item: &str) -> Result<Option<Value>> {
             Check::NotFound => Ok(None),
             Check::Refused(why) => Err(Error::Conflict(why.into())),
             Check::Ok => {
-                let mut messages = Vec::new();
-                for m in grant_list(&tx, row)? {
-                    let Some((summary, _)) = message_row(&tx, m)? else {
-                        continue;
-                    };
-                    let mut v = serde_json::to_value(summary).map_err(std::io::Error::other)?;
-                    v["readable"] = iris_workspace::readable(&tx, m)?.into();
-                    messages.push(v);
-                }
-                Ok(Some(json!({ "messages": messages })))
+                let messages = grant_list(&tx, row)?;
+                Ok(Some(preview(&tx, messages)?))
             }
         };
         Ok(out)
@@ -786,8 +795,7 @@ fn job_state(c: &Connection, job: i64) -> rusqlite::Result<Option<String>> {
 }
 
 /// The mail that an add of `thread` to the scope of job `id` grants now
-/// (`GET /api/jobs/{id}/scope/{thread}`): `{"messages": [...]}`, the
-/// summary of each message with `readable`. `None` when the job or the
+/// (`GET /api/jobs/{id}/scope/{thread}`): see [`preview`]. `None` when the job or the
 /// thread does not exist. A done job is a 409.
 pub fn scope_preview(store: &Store, id: &str, thread: &str) -> Result<Option<Value>> {
     let Some(job) = iris_job::parse_job_id(id) else {
@@ -802,16 +810,8 @@ pub fn scope_preview(store: &Store, id: &str, thread: &str) -> Result<Option<Val
                 Err(e) => Err(e),
                 Ok(None) => Ok(None),
                 Ok(Some(t)) => {
-                    let mut messages = Vec::new();
-                    for m in thread_list(&tx, t)? {
-                        let Some((summary, _)) = message_row(&tx, m)? else {
-                            continue;
-                        };
-                        let mut v = serde_json::to_value(summary).map_err(std::io::Error::other)?;
-                        v["readable"] = iris_workspace::readable(&tx, m)?.into();
-                        messages.push(v);
-                    }
-                    Ok(Some(json!({ "messages": messages })))
+                    let messages = thread_list(&tx, t)?;
+                    Ok(Some(preview(&tx, messages)?))
                 }
             },
         };

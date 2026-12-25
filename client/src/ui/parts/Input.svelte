@@ -3,7 +3,7 @@
   import type { FullAutoFill } from "svelte/elements";
 
   let {
-    label, value = $bindable(""), kind = "text", choices, hint = "", why = "", note = "", rows = 3, auto = "off", oninput,
+    label, value = $bindable(""), kind = "text", choices, hint = "", why = "", note = "", rows = 3, auto = "off", still = false, oninput,
   }: {
     label: string;
     value?: string;
@@ -19,12 +19,14 @@
     note?: string;
     rows?: number;
     auto?: FullAutoFill;
+    /** What stands here goes out now, so nobody can change it. */
+    still?: boolean;
     oninput?: () => void;
   } = $props();
 
   const id = $props.id();
   const about = $derived([why && `${id}-why`, note && `${id}-note`].filter(Boolean).join(" ") || undefined);
-  const same = $derived({ id, "aria-invalid": why ? ("true" as const) : undefined, "aria-describedby": about, class: why ? "input wrong" : "input", oninput });
+  const same = $derived({ id, readonly: still || undefined, "aria-invalid": why ? ("true" as const) : undefined, "aria-describedby": about, class: why ? "input wrong" : "input", oninput });
 </script>
 
 <div class="field">
@@ -36,7 +38,11 @@
   {:else if kind === "secret"}
     <input {...same} type="password" placeholder={hint} autocomplete={auto} spellcheck="false" bind:value />
   {:else if kind === "date"}
-    <input {...same} type="date" bind:value />
+    <div class="date">
+      <input {...same} class="{same.class} {value ? '' : 'none'}" type="date" bind:value />
+      <!-- An empty field shows the pattern of the browser ("mm/dd/yyyy"), or nothing on an iPhone. -->
+      {#if !value}<span class="muted" aria-hidden="true">{hint}</span>{/if}
+    </div>
   {:else}
     <input {...same} type="text" inputmode={kind === "number" ? "decimal" : undefined} placeholder={hint} autocomplete={auto} bind:value />
   {/if}
@@ -64,6 +70,22 @@
   .input:focus {
     outline: 2px solid var(--color-primary);
     outline-offset: 0;
+  }
+  .date {
+    position: relative;
+  }
+  .date span {
+    position: absolute;
+    inset: 0 48px 0 16px;
+    display: flex;
+    align-items: center;
+    pointer-events: none;
+  }
+  .none:not(:focus) {
+    color: transparent;
+  }
+  .none:focus + span {
+    display: none;
   }
   .wrong:not(:focus) {
     box-shadow: inset 0 0 0 2px var(--color-error);

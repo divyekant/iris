@@ -6,11 +6,11 @@
   import Icon from "./Icon.svelte";
 
   let {
-    label, note = "", on, act, tick = false, chip,
-  }: { label: string; note?: string; on: boolean; act: () => void; tick?: boolean; chip?: ChipLook } = $props();
+    label, note = "", on, act, tick = false, chip, still = false,
+  }: { label: string; note?: string; on: boolean; act: () => void; tick?: boolean; chip?: ChipLook; /** What it says goes out now, so nobody can change it. */ still?: boolean } = $props();
 </script>
 
-<button type="button" class="switch" class:tick class:on role={tick ? "checkbox" : "switch"} aria-checked={on} onclick={() => change(act)}>
+<button type="button" class="switch" class:tick class:on role={tick ? "checkbox" : "switch"} aria-checked={on} aria-disabled={still || undefined} onclick={() => still || change(act)}>
   {#if tick}<i class="box1"><Icon name="tick" size={16} line={2.6} /></i>{/if}
   <span><strong>{label}</strong>{#if note}<small class="fine muted">{note}</small>{/if}</span>
   {#if chip}<Chip {...chip} />{/if}

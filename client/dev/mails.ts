@@ -1,5 +1,5 @@
 // Fixtures: the mails that the page of a mail shows in its own way, and the answers that change them.
-import type { GateAnswer, HeldMail, Message } from "../src/api";
+import type { GateAnswer, DatedMail, Message } from "../src/api";
 
 const at = (day: number, h: number, m = 0) => new Date(Date.UTC(2026, 10, day, h, m)).toISOString();
 /** Mails that the page of a mail shows in its own way: a dangerous one, a sender that looks like a known one, and mails that left the mailbox. */
@@ -44,7 +44,7 @@ export function trust(sender: string, answer: string): GateAnswer {
   return { id: sender, address: m.from.address ?? "", name: "Northwind Finance", kind: on ? "person" : "hostile", decided_by: on ? "person" : "engine", declined: false };
 }
 /** GET /api/held: the mails that Iris keeps out now, newest first. */
-export function held(query: URLSearchParams): { count: number; messages: HeldMail[]; next: string | null } {
+export function held(query: URLSearchParams): { count: number; messages: DatedMail[]; next: string | null } {
   const all = Object.values(SPECIAL).filter((m) => !m.gone && m.holds.some((reason) => reason !== "check")).map((m) => ({ ...m, received: m.received ?? "" }));
   const newest = all.sort((a, b) => b.received.localeCompare(a.received));
   const from = newest.findIndex((m) => m.id === query.get("after")) + 1;
