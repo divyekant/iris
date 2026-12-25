@@ -279,9 +279,12 @@ A ledger row of a change in `writing` after a crash or a lost answer:
 - After a 409 with `stale`, or a 400 for a press with a `draft`, the write
   views of both looks read the draft again. If its `change` is null, or the
   draft is gone, the open form keeps the words, says why, and offers no Send for
-  that draft (`shutBy` in `client/src/api.ts`). If the mail of the draft is
-  on its way or can have left, the view leads to that mail. If not, one step
-  takes the words into a new mail.
+  that draft (`shutBy` in `client/src/api.ts`). If Iris has the mail of
+  the draft, the view leads to the view that shows it: the Outbox, the review
+  or the history. While Iris saves it, no other view has it, so the form reads
+  the draft again until it waits. If the mail can have left with no send of
+  Iris, the line names the sent mail. If it did not leave, one step takes the
+  words into a new mail.
 
 `GET /api/write/{cs}` in the state `stopped` with a draft gets the field
 `change`:

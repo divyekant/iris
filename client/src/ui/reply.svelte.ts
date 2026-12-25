@@ -213,7 +213,13 @@ export class Reply {
   readonly shut = $derived.by(() => {
     const [shut, id] = [this.#shut, this.opened?.draft ?? this.#draft?.draft];
     if (!shut || !id || this.out) return undefined;
-    return { why: shut.why, step: shut.see ? { label: "Open Activity", tone: "go" as const, act: () => go("activity") } : { label: `Make a new ${this.thread ? "reply" : "mail"}`, tone: "go" as const, act: this.#anew } };
+    const way = (label: string, act: () => unknown) => ({ label, tone: "go" as const, act: () => void act() });
+    // Each step leads to a place that shows this mail. While Iris saves it, no other place does: this page follows it (`#watch`).
+    // For a mail that stopped and can have left, only the sent mail of the person says more.
+    const step = !shut.see ? way(`Make a new ${this.thread ? "reply" : "mail"}`, this.#anew)
+      : shut.see === "saving" || shut.see === "stopped" ? undefined
+      : shut.see === "review" ? way("Open your brief", () => go("brief")) : way("Open Activity", () => go("activity"));
+    return { why: shut.why, step };
   });
   /** The field for the words, for `words` of the answers of a page. Nothing while the mail is on its way, or when Iris cannot send. */
   readonly words = $derived(this.start && !this.going && !this.over && !this.shut && !this.#blocked ? this.#words() : undefined);
@@ -754,6 +760,12 @@ export class Reply {
     return step;
   }
   #reads: Promise<unknown> = Promise.resolve();
+  /** Another window sends the draft, and Iris saves it now: the page says what comes next. */
+  #watch(): void {
+    if (this.#shut?.see !== "saving" || this.out || !this.users) return;
+    clearTimeout(this.#timer);
+    this.#timer = setTimeout(() => void this.#renew().catch(() => this.#watch()), this.every);
+  }
   async #compare(): Promise<void> {
     const id = this.opened?.draft ?? this.#draft?.draft;
     const { out } = this;
@@ -767,6 +779,7 @@ export class Reply {
     // A mail of another account is a new one, so what happens to this draft does not stop it.
     const shut = this.opened || this.#target() === id ? shutBy(draft) : undefined;
     if (shut?.why !== this.#shut?.why) change(() => (this.#shut = shut));
+    this.#watch();
     if (draft && this.#draft?.draft === id) this.#draft = { ...this.#draft, version: draft.version };
     if (!draft?.change) return;
     const next = formOf(draft);

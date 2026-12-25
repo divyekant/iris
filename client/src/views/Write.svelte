@@ -294,6 +294,27 @@
   let now = $state(Date.now());
   let note = $state("");
 
+  /** Why the draft cannot change now. While Iris saves it, no other view shows the mail, so this one follows it. */
+  function lock(draft: string, d?: DraftContent) {
+    shut = shutBy(d);
+    if (!shut) return void (problem = "");
+    problem = `${shut.why} Your words here did not leave.`;
+    if (shut.see !== "saving") return;
+    const next = async () => {
+      const mine = () => alive && shut?.see === "saving" && changing?.draft === draft;
+      if (!mine()) return;
+      try {
+        const now = await get<DraftContent>(`drafts/${encodeURIComponent(draft)}`);
+        if (mine()) lock(draft, now);
+      } catch (e) {
+        if (!mine()) return;
+        if ((e as { status?: number }).status === 404) lock(draft);
+        else setTimeout(next, every);
+      }
+    };
+    setTimeout(next, every);
+  }
+
   /** The words go into a new mail. A new reply answers the newest mail, so the form shows that one first. */
   async function anew() {
     busy = true;
@@ -358,8 +379,8 @@
         if ("draft" in extra && stale && (answer?.stale || status === 400)) {
           let read = true;
           const d = await get<DraftContent>(`drafts/${encodeURIComponent(stale.draft)}`).catch((e) => void (read = (e as { status?: number }).status === 404));
-          if (read && changing === stale) shut = shutBy(d);
-          if (shut) problem = `${shut.why} Your words here did not leave.`;
+          const locked = read && changing === stale && !!shutBy(d);
+          if (locked) lock(stale.draft, d);
           else if (answer?.stale && d && changing === stale) {
             changing = { ...stale, version: d.version };
             problem = "This draft has other words in another place. If you press Send again, your words here take their place.";
@@ -686,10 +707,10 @@
     {/if}
     <div class="foot">
       {#if shut?.see}
-        <!-- The view that has the mail now. A mail that Iris saves is in the Outbox a moment later. -->
+        <!-- The view that has the mail now. While Iris saves it, no view has it, and this one follows it. A mail that can have left is in the sent mail, if at all. -->
         {#if shut.see === "review"}<a class="pill" href="#/review">Open Review</a>
-        {:else if shut.see === "waiting" || shut.see === "saving"}<a class="pill" href="#/outbox">Open the Outbox</a>
-        {:else}<a class="pill" href="#/history">Open History</a>{/if}
+        {:else if shut.see === "waiting"}<a class="pill" href="#/outbox">Open the Outbox</a>
+        {:else if shut.see === "sent"}<a class="pill" href="#/history">Open History</a>{/if}
       {:else if shut}
         <button type="button" class="pill" onclick={anew}>Make a new {reply ? "reply" : "mail"}</button>
       {:else}

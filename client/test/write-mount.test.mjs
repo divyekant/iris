@@ -1205,9 +1205,9 @@ test("#/write/d-N: when another window sends the draft, the words stay and Send 
   for (const [refuse, now, says, next] of [
     [[409, { error: "Changed.", stale: true }], [200, { ...DRAFT, change: null, send: { state: "waiting", draft: "d-7", sending: true, leaves_at: null } }], "This draft is on its way, from another place.", "Open the Outbox"],
     [[409, { error: "Changed.", stale: true }], [200, { ...DRAFT, change: null, send: { state: "review", draft: "d-7", reason: null } }], "This draft waits for your yes.", "Open Review"],
-    [[409, { error: "Changed.", stale: true }], [200, { ...DRAFT, change: null, send: { state: "saving" } }], "Iris saves this draft now, from another place. In a moment it waits in the Outbox.", "Open the Outbox"],
+    [[409, { error: "Changed.", stale: true }], [200, { ...DRAFT, change: null, send: { state: "saving" } }], "Iris saves this draft now, from another place. In a moment it waits in the Outbox.", undefined],
     [[400, { error: "The draft cannot change." }], [200, { ...DRAFT, change: null, send: { state: "sent", draft: "d-7" } }], "This draft left already, from another place.", "Open History"],
-    [[400, { error: "The draft cannot change." }], [200, { ...DRAFT, change: null, send: { state: "stopped", reason: "No answer.", draft: "d-7", left: "maybe" } }], "Iris does not know if this draft left.", "Open History"],
+    [[400, { error: "The draft cannot change." }], [200, { ...DRAFT, change: null, send: { state: "stopped", reason: "No answer.", draft: "d-7", left: "maybe" } }], "Iris does not know if this draft left.", undefined],
     [[400, { error: "The draft does not exist." }], [404, { error: "Not found." }], "Iris does not have this draft any more.", "Make a new mail"],
   ]) {
     window.sessionStorage.clear();
@@ -1228,6 +1228,15 @@ test("#/write/d-N: when another window sends the draft, the words stay and Send 
       assert.equal(net.posts().length, 1, "no second try");
       const step = app.target.querySelector(".foot .pill");
       assert.equal(step?.textContent, next);
+      if (now[1].send?.state === "saving") {
+        // No view has the mail yet, so this one follows it, also after a read that failed.
+        const { send } = now[1];
+        now[0] = 503;
+        await new Promise((done) => setTimeout(done, 50));
+        [now[0], now[1].send] = [200, { ...send, state: "waiting", draft: "d-7", sending: true, leaves_at: null }];
+        await until(() => (app.flushSync(), app.target.querySelector(".foot .pill")?.textContent === "Open the Outbox"));
+        assert.match(text(app.target), /This draft is on its way, from another place\. Your words here did not leave\./);
+      }
       if (next !== "Make a new mail") continue;
       step.click();
       app.flushSync();
