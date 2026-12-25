@@ -65,16 +65,18 @@ function about(rule: Rule): string {
   ].filter(Boolean).join(" ");
 }
 
-/** What a rule says: "Archive and mark as read: mail with only news from companies and services." A rule of one job says so in each place. */
+/**
+ * What a rule says: "Archive and mark as read: news from companies and services, if the mail has nothing else." One mail can have
+ * news and a receipt, and a rule that allows needs each part of it to fit (spec 2 section 6.2). A rule of one job says so in each place.
+ */
 export const sentence = (rule: Rule): string => says(rule) + (rule.job ? ` Only in the job ${rule.job}.` : "");
 function says(rule: Rule): string {
   if (rule.effect === "hide") return `Hide in the brief: ${about(rule)}.`;
   if (rule.effect === "bundle") return `Show ${about(rule)} as one line.`;
   if (rule.effect === "notify") return `Tell you at once about ${about(rule)}.`;
-  // A rule that allows fits a mail only when each thing in the mail is of this kind (spec 2 section 6.2).
   const { form, record_type, commitment_kind } = rule.when;
-  const only = rule.effect === "allow" && (form || record_type || commitment_kind) ? "mail with only " : "";
-  return `${cap(list(rule.verbs.map((v) => VERBS[v] ?? v)))}: ${only}${about(rule)}.`;
+  const alone = rule.effect === "allow" && (form || record_type || commitment_kind) ? ", if the mail has nothing else" : "";
+  return `${cap(list(rule.verbs.map((v) => VERBS[v] ?? v)))}: ${about(rule)}${alone}.`;
 }
 
 /** The limits in the engine are stricter than a rule that allows (spec 2 section 6.5): many changes at one time, a dangerous mail, a draft to a new person. */

@@ -3,7 +3,7 @@
   (docs/specs/2026-12-25-new-look.md, "The groups of the brief").
 -->
 <script lang="ts">
-  import { nav, open, pick, show } from "../nav.svelte.ts";
+  import { nav, open, pick, show, stands } from "../nav.svelte.ts";
   import { across, copying } from "../../format";
   import { briefNow } from "../brief.svelte.ts";
   import { beyond, headline, needs, silent, sum, type Group as Rows } from "../brief";
@@ -35,21 +35,21 @@
   const petals = $derived(list.groups.filter(needs).flatMap((g) => {
     const long = g.name === "Now" || g.name === "Iris needs you";
     const more = g.rest.flatMap((r) => Array.from({ length: Math.min(r.n, MOST) }, (_, i) => `${r.of} ${i}`));
-    return [...g.things.filter((t) => !t.calm).map((t) => t.id), ...more].map((id, i) => ({ id, gap: !i, long, on: id === nav.page }));
+    return [...g.things.filter((t) => !t.calm).map((t) => t.id), ...more].map((id, i) => ({ id, gap: !i, long, on: stands(id) }));
   }));
 
   // A long group shows its first rows. It never hides the open one.
   const FIRST = 12;
   const MORE = 20;
   let most: Record<string, number> = $state({});
-  const limit = (g: Rows) => Math.max(most[g.name] ?? FIRST, g.things.findIndex((t) => t.id === nav.page) + 1);
+  const limit = (g: Rows) => Math.max(most[g.name] ?? FIRST, g.things.findIndex((t) => stands(t.id)) + 1);
   const further = (g: Rows) => Math.min(MORE, g.things.length - limit(g));
 
   // A quiet group is one line. It opens by a press, with its open page, and when nothing else is there.
   let turned: Record<string, boolean> = $state({});
   const fold = (g: Rows) => {
     if (needs(g) || !list.count) return undefined;
-    const now = turned[g.name] ?? (!screen.small && g.things.some((t) => t.id === nav.page));
+    const now = turned[g.name] ?? (!screen.small && g.things.some((t) => stands(t.id)));
     return { open: now, act: () => ((turned[g.name] = !now), now || list.accept("quiet")) };
   };
 
@@ -103,7 +103,7 @@
   {#each list.groups as g (g.name)}
     <Group title={g.name} fold={fold(g)} sum={sum(g)}>
       {#each g.things.slice(0, limit(g)) as t (t.id)}
-        <Row id={t.id} title={t.title} sub={t.sub} said={t.said} face={t.face} chip={t.chip} calm={t.calm} on={t.id === nav.page} act={() => pick(t.id)} quick={t.code ? code : undefined} />
+        <Row id={t.id} title={t.title} sub={t.sub} said={t.said} face={t.face} chip={t.chip} calm={t.calm} on={stands(t.id)} act={() => pick(t.id)} quick={t.code ? code : undefined} />
         {#snippet code()}<Code id={t.id} code={t.code ?? ""} />{/snippet}
       {/each}
       {#if further(g) > 0}
@@ -121,6 +121,7 @@
     {#if list.part}<p class="foot" role="status">A part of your brief did not load. Iris tries again each minute.</p>{/if}
     <!-- The page has the dangerous mails of any age, so the way there is always the same. -->
     {#if brief}<p class="foot">{brief.hostile ? `Iris kept ${n(brief.hostile)} dangerous ${brief.hostile === 1 ? "mail" : "mails"} out of your brief in the last 7 days.` : "Iris keeps dangerous mails out of your brief."} <Way label="See all" act={() => open("held")} /></p>{/if}
+    {#if brief?.declined}<p class="foot">You ignored {n(brief.declined)} {brief.declined === 1 ? "person" : "people"}. <Way label="See who" act={() => open("ignored")} /></p>{/if}
     {#if brief?.not_understood}<p class="foot">Iris could not read {n(brief.not_understood)} {brief.not_understood === 1 ? "mail" : "mails"}. {brief.not_understood === 1 ? "It is" : "They are"} still in your mailbox.</p>{/if}
     {#if looks}<p class="foot">Iris only looks. It changed nothing in your mailbox.</p>{/if}
   </div>

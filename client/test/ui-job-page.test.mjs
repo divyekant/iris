@@ -8,7 +8,7 @@ import { DESKTOP, misfits, PHONE, serve } from "./ui-page.mjs";
 const { browser, base } = await serve("ui-job-page");
 const HOUR = 3_600_000;
 
-async function start(options, rules) {
+async function start(options, rules, to = "brief/j-150") {
   const page = await browser.newPage(options);
   page.setDefaultTimeout(5000);
   page.errors = [];
@@ -16,7 +16,7 @@ async function start(options, rules) {
   // The test moves the clock: the 5 seconds of Undo and the reads of the page.
   await page.clock.install();
   const at = await engine(page, rules);
-  await page.goto(base + "?look=new#/brief/j-150");
+  await page.goto(`${base}?look=new#/${to}`);
   await page.locator("main h1").waitFor();
   return { page, at, sent: (end) => at.calls.filter(([path]) => path === end).map(([, body]) => body) };
 }
@@ -204,10 +204,14 @@ test("a finished job shows what happened and asks nothing. A job that is gone sa
   await says(page, "Dana signed the contract for two years.");
   assert.equal(await page.locator("main textarea").count(), 0);
   await end(page);
-  const gone = await start(DESKTOP, { doc: null });
-  await says(gone.page, "Iris does not have this job.");
-  await says(gone.page, "It is not here any more, or its address is wrong.");
-  await end(gone.page);
+  // Its edit and the choice of its mail say the same.
+  for (const to of ["brief/j-150", "activity/jobs/edit/j-150", "activity/jobs/reads/j-150"]) {
+    const gone = await start(DESKTOP, { doc: null }, to);
+    await says(gone.page, "Iris does not have this job.");
+    await says(gone.page, "It is not here any more, or its address is wrong.");
+    assert.equal(await gone.page.getByText(/not found/i).count(), 0);
+    await end(gone.page);
+  }
 });
 
 test("no answer from the engine: the page keeps the job, and takes no decision", async () => {

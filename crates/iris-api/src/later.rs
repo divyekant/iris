@@ -134,6 +134,14 @@ fn newest(kind: &str, id: &str) -> String {
     }
 }
 
+/// The newest mail of the sender `row`, as the mark of Later counts it.
+pub(crate) fn newest_mail(c: &Connection, row: i64) -> rusqlite::Result<Option<i64>> {
+    let id: i64 = c.query_row(&format!("SELECT {}", newest("p", "?1")), [row], |r| {
+        r.get(0)
+    })?;
+    Ok((id > 0).then_some(id))
+}
+
 /// The SQL condition "the row `l` of `later` hides its thing on the day
 /// `today`". The thing can still be decided: [`waits`] says that.
 fn hides(kind: &str, today: &str) -> String {
@@ -423,7 +431,28 @@ fn bad_id(id: &str) -> Error {
 /// not wait now is [`Error::Conflict`]. A second request with the same day
 /// changes nothing, and the answer says so.
 pub fn set_later(store: &Store, id: &str, until: &str, now: i64) -> Result<Option<SetAside>> {
+    set_later_if(store, id, until, None, now)
+}
+
+/// [`set_later`] for a person who saw the mails `seen` (`m-103`) of a
+/// conversation or of a sender. It is [`Error::Conflict`] when the thing has a mail
+/// that the person did not see, so such a mail never goes away with the thing. For
+/// a conversation the rule is that of [`rest`]. A sender has too many mails to name,
+/// so `seen` holds the newest one (`newest` of the gate and of the page).
+pub fn set_later_if(
+    store: &Store,
+    id: &str,
+    until: &str,
+    seen: Option<&[String]>,
+    now: i64,
+) -> Result<Option<SetAside>> {
     let (kind, row) = parse(id).ok_or_else(|| bad_id(id))?;
+    let seen = seen.map(seen_mails).transpose()?;
+    if seen.is_some() && !matches!(kind, "v" | "p") {
+        return Err(Error::Query(
+            "seen is for a conversation or a sender".into(),
+        ));
+    }
     if !iris_changeset::is_date(until) {
         return Err(Error::Query("until must be a day (YYYY-MM-DD)".into()));
     }
@@ -446,6 +475,16 @@ pub fn set_later(store: &Store, id: &str, until: &str, now: i64) -> Result<Optio
         if !waits_now(tx, kind, row, now)? {
             return Ok(Err(Error::Conflict(
                 "This does not wait for you now. Look at the brief again.".into(),
+            )));
+        }
+        let news = match &seen {
+            None => false,
+            Some(seen) if kind == "v" => crate::write::unseen_mail(tx, row, seen)?,
+            Some(seen) => newest_mail(tx, row)? > seen.iter().max().copied(),
+        };
+        if news {
+            return Ok(Err(Error::Conflict(
+                "This has a mail that you did not see. Look at it first.".into(),
             )));
         }
         let same: Option<i64> = tx

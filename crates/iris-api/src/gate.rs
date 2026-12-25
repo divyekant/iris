@@ -41,6 +41,9 @@ pub struct GateSender {
     /// The date of the newest mail of the sender on the list, or `None` when
     /// no mail of its items has a date (card R6-41).
     pub latest: Option<String>,
+    /// The mail of the address that came last (`m-12`), also one that Iris did not
+    /// read yet: `seen` of [`crate::set_later_if`].
+    pub newest: Option<String>,
     /// The newest [`GATE_ITEMS`] items, newest first.
     pub items: Vec<Value>,
 }
@@ -240,18 +243,24 @@ pub(crate) fn read_gate(
             items.entry(sid).or_default().push(doc);
         }
     }
+    let mut newest = Vec::with_capacity(rows.len());
+    for r in &rows {
+        newest.push(newest_mail(c, r.0)?);
+    }
     Ok(GatePage {
         count: count_gate(c, now, declined)?,
         senders: rows
             .into_iter()
+            .zip(newest)
             .map(
-                |(id, address, name, count, _, known_as, dated)| GateSender {
+                |((id, address, name, count, _, known_as, dated), newest)| GateSender {
                     id: format_id(Kind::Sender, id),
                     address,
                     name,
                     known_as,
                     count,
                     latest: dated.map(rfc3339),
+                    newest,
                     items: items.remove(&id).unwrap_or_default(),
                 },
             )
@@ -316,21 +325,12 @@ pub fn one(store: &Store, id: &str, now: i64) -> Result<Option<Value>> {
         let Some(mut doc) = sender(c, row).optional()? else {
             return Ok(None);
         };
-        let yes = gate::accepted(c, row)?;
+        doc["answer"] = answer_now(c, now, row, &doc)?.into();
         let known_as: Option<String> = c.query_row(
             &format!("SELECT {KNOWN_AS} FROM sender s WHERE s.id = ?1"),
             [row],
             |r| r.get(0),
         )?;
-        doc["answer"] = if let Some(answer) = yes {
-            answer.into()
-        } else if doc["kind"] == "stranger" && doc["declined"] == true {
-            "declined".into()
-        } else if on_list(c, now, false, row)? {
-            "waiting".into()
-        } else {
-            Value::Null
-        };
         doc["away"] = json!(crate::later::away_now(c, "p", row, now)?);
         // A person that you know has the name by right.
         doc["known_as"] = known_as.filter(|_| doc["kind"] != "person").into();
@@ -347,6 +347,7 @@ pub fn one(store: &Store, id: &str, now: i64) -> Result<Option<Value>> {
             .collect::<rusqlite::Result<_>>()?;
         mails.reverse();
         doc["mails"] = mails.into();
+        doc["newest"] = newest_mail(c, row)?.into();
         let bundled = "json_extract(doc, '$.attention.state') = 'bundled'";
         for (name, filter, most) in [
             ("items", SHOWN.to_string(), GATE_ITEMS),
@@ -372,6 +373,34 @@ pub fn one(store: &Store, id: &str, now: i64) -> Result<Option<Value>> {
     })?)
 }
 
+/// The ID of the newest mail of the sender `row`.
+fn newest_mail(c: &Connection, row: i64) -> rusqlite::Result<Option<String>> {
+    Ok(crate::later::newest_mail(c, row)?.map(|m| format_id(Kind::Message, m)))
+}
+
+/// The answer of the person to the sender `row` now (`doc`: its [`sender`]
+/// row): `accepted`, `trusted`, `declined`, `waiting`, or `None` when the
+/// person has nothing to answer.
+fn answer_now(
+    c: &Connection,
+    now: i64,
+    row: i64,
+    doc: &Value,
+) -> rusqlite::Result<Option<&'static str>> {
+    Ok(if let Some(yes) = gate::accepted(c, row)? {
+        Some(yes)
+    } else if doc["kind"] == "stranger" && doc["declined"] == true {
+        Some("declined")
+    } else {
+        on_list(c, now, false, row)?.then_some("waiting")
+    })
+}
+
+/// [`answer_if`] for a caller that did not see an answer before.
+pub fn answer(store: &Store, id: &str, answer: &str, now_ms: i64) -> Result<Option<Value>> {
+    answer_if(store, id, answer, None, now_ms)
+}
+
 /// The answer `answer` (`accept`, `decline`, `reopen` or `trust`) of the
 /// person to the sender `id`. `trust` takes a sender out of quarantine that
 /// only the near-copy rule marks hostile (issue #49); `reopen` undoes it. Gives the sender row after the answer, or `None` when no
@@ -379,10 +408,24 @@ pub fn one(store: &Store, id: &str, now: i64) -> Result<Option<Value>> {
 /// sender that is not at the gate now (its kind is not `stranger`, or a rule
 /// took its items out) is [`Error::Conflict`].
 ///
+/// `was`: the answer that the person saw, as [`one`] says it. If the sender has
+/// another answer now, for example from another window, nothing changes and it
+/// is [`Error::Conflict`]. If the sender has the wanted answer already, that is
+/// no conflict. `changed` of the row says if this call changed the answer.
+///
 /// The answer, and the mark for understanding again of the mail of each
 /// sender whose hostile state changed, are one transaction (specification 1,
 /// section 6.7). The understanding worker runs the model later.
-pub fn answer(store: &Store, id: &str, answer: &str, now_ms: i64) -> Result<Option<Value>> {
+pub fn answer_if(
+    store: &Store,
+    id: &str,
+    answer: &str,
+    was: Option<&str>,
+    now_ms: i64,
+) -> Result<Option<Value>> {
+    if was.is_some_and(|w| !matches!(w, "waiting" | "accepted" | "declined" | "trusted")) {
+        return Err(Error::Query("`was` is not an answer to a sender".into()));
+    }
     if !matches!(answer, "accept" | "decline" | "reopen" | "trust") {
         return Ok(None);
     }
@@ -391,6 +434,19 @@ pub fn answer(store: &Store, id: &str, answer: &str, now_ms: i64) -> Result<Opti
         // A rule decides before the gate: the answer needs the sender on the
         // list of the gate in the same transaction.
         let at = |declined| on_list(tx, now_ms, declined, row);
+        let Some(doc) = sender(tx, row).optional()? else {
+            return Ok(Ok(None));
+        };
+        let before = answer_now(tx, now_ms, row, &doc)?;
+        let has = match answer {
+            "accept" => before == Some("accepted"),
+            "decline" => before == Some("declined"),
+            "trust" => before == Some("trusted"),
+            _ => matches!(before, None | Some("waiting")),
+        };
+        if was.is_some() && was != before && !has {
+            return Ok(Err("This sender has another answer now. Look at it again."));
+        }
         let done = match answer {
             "accept" => gate::accept(tx, row, now_ms, at(false)? || at(true)?)?,
             "decline" => gate::decline(tx, row, now_ms, at(false)?)?,
@@ -400,7 +456,9 @@ pub fn answer(store: &Store, id: &str, answer: &str, now_ms: i64) -> Result<Opti
         Ok(match done {
             Answer::Done { rerun } => {
                 iris_understand::store::rerun_senders(tx, &rerun, now_ms)?;
-                Ok(Some(sender(tx, row)?))
+                let mut doc = sender(tx, row)?;
+                doc["changed"] = (answer_now(tx, now_ms, row, &doc)? != before).into();
+                Ok(Some(doc))
             }
             Answer::NoSender => Ok(None),
             Answer::NotStranger(Some(iris_senders::Kind::Hostile)) => {

@@ -16,24 +16,27 @@ const rule = (more) => ({ id: 20, name: "A rule", effect: "allow", verbs: ["arch
 test("a rule is one sentence, and nothing of it is left out", () => {
   const says = (when, more) => words.sentence(rule({ when, ...more }));
   assert.equal(says({}), "Archive: mail.");
-  assert.equal(says({ form: "feed", sender_kind: "service", older_than_days: 3 }, { verbs: ["archive", "read"] }), "Archive and mark as read: mail with only news from companies and services that is older than 3 days.");
-  assert.equal(says({ form: "record", record_type: "receipt", older_than_days: 1 }), "Archive: mail with only receipts that are older than 1 day.");
-  assert.equal(says({ commitment_kind: "invitation", form: "commitment" }, { verbs: ["decline"] }), "Say no: mail with only invitations.");
-  // A rule that allows needs each thing in the mail to be of this kind. A rule that forbids or asks fits with one of them.
-  for (const effect of ["deny", "review"]) assert.equal(says({ form: "feed" }, { effect }), "Archive: news.");
+  assert.equal(says({ form: "feed", sender_kind: "service", older_than_days: 3 }, { verbs: ["archive", "read"] }), "Archive and mark as read: news from companies and services that is older than 3 days, if the mail has nothing else.");
+  assert.equal(says({ form: "record", record_type: "receipt", older_than_days: 1 }), "Archive: receipts that are older than 1 day, if the mail has nothing else.");
+  assert.equal(says({ commitment_kind: "invitation", form: "commitment" }, { verbs: ["decline"] }), "Say no: invitations, if the mail has nothing else.");
   assert.equal(says({ sender_kind: "hostile" }, { verbs: ["trash"] }), "Move to the trash: mail that looks dangerous.");
-  assert.equal(says({ sender_kind: "hostile", form: "conversation" }), "Archive: mail with only conversations that look dangerous.");
+  assert.equal(says({ sender_kind: "hostile", form: "conversation" }), "Archive: conversations that look dangerous, if the mail has nothing else.");
   assert.equal(says({ label: "Bills", sender: "@bank.example" }), "Archive: mail from @bank.example with the label “Bills”.");
   assert.equal(says({ recipients: "thread", author: "agent" }, { verbs: ["draft"] }), "Write a draft: mail to you or to the people of the conversation when a job asks for it.");
   assert.equal(says({ form: "feed" }, { effect: "bundle", verbs: [] }), "Show news as one line.");
   assert.equal(says({ sender: "a@b.example" }, { effect: "hide", verbs: [] }), "Hide in the brief: mail from a@b.example.");
   assert.equal(says({ form: "signal" }, { effect: "notify", verbs: [] }), "Tell you at once about alerts.");
+  // A mail can have news and a receipt. A rule that allows needs each part to fit, and one that forbids or asks needs only one part (spec 2 section 6.2).
+  for (const when of [{ form: "feed" }, { record_type: "receipt" }, { commitment_kind: "task" }]) {
+    const [allow, deny, review] = ["allow", "deny", "review"].map((effect) => says(when, { effect }));
+    assert.deepEqual([allow, review], [deny.replace(/\.$/, ", if the mail has nothing else."), deny]);
+  }
   // The engine checks each of these, so the sentence has each one that is not the same as another.
   assert.equal(says({ form: "commitment", commitment_kind: "task" }), says({ commitment_kind: "task" }));
-  assert.equal(says({ form: "feed", record_type: "receipt" }), "Archive: mail with only receipts that are also news.");
-  assert.equal(says({ record_type: "receipt", commitment_kind: "task" }), "Archive: mail with only receipts that are also tasks.");
+  assert.equal(says({ form: "feed", record_type: "receipt" }), "Archive: receipts that are also news, if the mail has nothing else.");
+  assert.equal(says({ record_type: "receipt", commitment_kind: "task" }), "Archive: receipts that are also tasks, if the mail has nothing else.");
   // What a later engine adds stays in view with its own name.
-  assert.equal(says({ size: 5, form: "poll" }, { verbs: ["shred"] }), "Shred: mail with only poll (size: 5).");
+  assert.equal(says({ size: 5, form: "poll" }, { verbs: ["shred"] }), "Shred: poll (size: 5), if the mail has nothing else.");
 });
 
 test("each verb that a rule can have has words of its own", async () => {
@@ -79,9 +82,9 @@ test("the change of the file shows each fact that changes", () => {
     assert.notEqual(line.title + line.text, `${line.title}${line.was}`, JSON.stringify(more));
   }
   const receipt = (form) => rule({ when: { ...(form && { form }), record_type: "receipt" } });
-  assert.deepEqual(says({ changed: [{ before: receipt("record"), after: receipt("feed") }] })[0], { tag: "Changed", title: "A rule", text: "Archive: mail with only receipts that are also news.", was: "Archive: mail with only receipts." });
-  assert.deepEqual(says({ changed: [{ before: receipt("record"), after: receipt() }] })[0], { tag: "Changed", title: "A rule", text: "Archive: mail with only receipts. It does the same as before.", was: "Archive: mail with only receipts." });
-  assert.deepEqual(says({ changed: [{ before, after: { ...before, effect: "deny" } }] })[0], { tag: "Changed", title: "A rule", text: "Never. Archive: news.", was: "Allowed. Archive: mail with only news." });
+  assert.deepEqual(says({ changed: [{ before: receipt("record"), after: receipt("feed") }] })[0], { tag: "Changed", title: "A rule", text: "Archive: receipts that are also news, if the mail has nothing else.", was: "Archive: receipts, if the mail has nothing else." });
+  assert.deepEqual(says({ changed: [{ before: receipt("record"), after: receipt() }] })[0], { tag: "Changed", title: "A rule", text: "Archive: receipts, if the mail has nothing else. It does the same as before.", was: "Archive: receipts, if the mail has nothing else." });
+  assert.deepEqual(says({ changed: [{ before, after: { ...before, effect: "deny" } }] })[0], { tag: "Changed", title: "A rule", text: "Never. Archive: news.", was: "Allowed. Archive: news, if the mail has nothing else." });
 });
 
 test("a line of what a rule did last says how the change stands now", () => {

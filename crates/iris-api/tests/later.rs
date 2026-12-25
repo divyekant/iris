@@ -2,7 +2,9 @@
 //! the person sets a thing of the brief aside until a day.
 
 use iris_api::gate::{answer, gate_page};
-use iris_api::{brief_section, later, remove_later, rest, set_later, take_back, Brief, Error};
+use iris_api::{
+    brief_section, later, remove_later, rest, set_later, set_later_if, take_back, Brief, Error,
+};
 use iris_changeset::{ActionId, Verb};
 use serde_json::{json, Map, Value};
 
@@ -906,6 +908,42 @@ fn the_page_of_a_sender_says_that_it_is_away() {
     assert_eq!(page(NOW), (json!("accepted"), Value::Null));
 }
 
+/// The invariant: a mail that the person did not see never goes away with its
+/// thing, also for a day. Both the row of the brief and the page name what they show.
+#[test]
+fn later_refuses_what_the_person_did_not_see() {
+    let l = Later::new("later-refuse");
+    let set = |id: &str, seen: &[&str]| {
+        let seen: Vec<String> = seen.iter().map(|m| m.to_string()).collect();
+        set_later_if(&l.store, id, TOMORROW, Some(&seen), NOW)
+    };
+    let refused = |r| matches!(r, Err(Error::Conflict(_)));
+    let newest = || {
+        let gate = gate_page(&l.store, NOW, false, 50, None).unwrap();
+        let of = |s: &&iris_api::gate::GateSender| s.id == P;
+        let row = gate.senders.iter().find(of).unwrap().newest.clone();
+        let page = iris_api::gate::one(&l.store, P, NOW).unwrap().unwrap();
+        assert_eq!(page["newest"], json!(row));
+        row.unwrap()
+    };
+    let saw = newest();
+    // A mail of each, that Iris did not read yet: it has no item.
+    l.mail(1, "dee@contoso.example");
+    l.mail(9, "ana@paypal.com");
+    l.exec("UPDATE message SET understood_at = NULL, tries = 0 WHERE id IN (4, 5)");
+    assert!(refused(set(V, &["m-1"])));
+    assert!(refused(set(P, &[&saw])));
+    assert!(refused(set(P, &[])));
+    assert_eq!(l.one::<i64>("SELECT count(*) FROM later"), 0);
+    assert_eq!(newest(), "m-5");
+    assert!(set(V, &["m-1", "m-4"]).unwrap().unwrap().record.is_some());
+    assert!(set(P, &["m-5"]).unwrap().unwrap().record.is_some());
+    // Another thing has no mails to name, and a wrong ID is no mail.
+    for (id, seen) in [(CS, "m-1"), (C, "m-1"), (V, "v-1"), (P, "x")] {
+        assert!(matches!(set(id, &[seen]), Err(Error::Query(_))), "{id}");
+    }
+}
+
 #[tokio::test]
 async fn done_over_http() {
     let l = Later::new("done-http");
@@ -930,6 +968,11 @@ async fn done_over_http() {
         )
     );
     for (uri, body, want) in [
+        (
+            "/api/later",
+            r#"{"id":"v-1","until":"2100-01-20","seen":[]}"#,
+            409,
+        ),
         ("/api/items/v-9/done", r#"{"seen":["m-1"]}"#, 404),
         ("/api/items/v-1/done", r#"{}"#, 400),
         ("/api/items/v-1/done", r#"{"seen":"m-1"}"#, 400),

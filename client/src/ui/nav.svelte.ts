@@ -74,6 +74,9 @@ export function up(): void {
 /** The name of what `up` opens. */
 export const upName = (): string => NAMES[nav.up ? parse(nav.up).place : nav.place];
 
+/** The open page belongs to the row `id`: it is the page of that thing, or a step of it, such as `edit/j-12`. */
+export const stands = (id: string): boolean => nav.page === id || nav.page.endsWith(`/${id}`);
+
 /** Open a row of the list. On the desktop the page takes the place of the open one, so a walk through the list adds no history. */
 export function pick(page: string, way?: Way): void {
   const sheet = screen.small && !nav.page;

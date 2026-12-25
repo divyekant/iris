@@ -572,7 +572,7 @@ async fn a_bundle_is_done_and_comes_back_as_one() {
     let back = "/api/changesets/cs-1/unskip";
     assert_eq!(statuses(&s), "new new new active new new");
     let made = |cs: Option<&str>| (StatusCode::OK, json!({ "changeset": cs }));
-    let seen = r#"{"newest":"s-4"}"#;
+    let seen = r#"{"takes":"3,2,1"}"#;
     assert_eq!(post(&s, skip, seen).await, made(Some("cs-1")));
     assert_eq!(statuses(&s), "skipped skipped skipped active new new");
     // The same request again finds nothing to do, and writes nothing.
@@ -593,6 +593,70 @@ async fn a_bundle_is_done_and_comes_back_as_one() {
     }
 }
 
+fn takes(s: &Store) -> String {
+    let page = iris_api::brief_section(s, 0, "bundle-3", 1, None);
+    let takes = page.unwrap().unwrap().bundle.unwrap().takes;
+    let brief = iris_api::brief(s, 0).unwrap();
+    let row = brief.bundles.iter().find(|b| b.rule == 3);
+    assert_eq!(row.map_or("", |b| b.takes.as_str()), takes);
+    takes
+}
+
+/// The invariant: Done on a bundle takes the letters that the bundle had when the
+/// person saw it and that it has now, and nothing else. A new letter can come, and
+/// a change of the rules can put an older letter in or out.
+#[tokio::test]
+async fn done_on_a_bundle_takes_only_what_the_person_saw() {
+    let s = bundled("bundle-saw");
+    let letters = [1, 2, 3, 5, 6];
+    let has = |mask: usize, n: usize| mask >> n & 1 == 1;
+    let set = |mask: usize| {
+        for (n, id) in letters.iter().enumerate() {
+            let state = if has(mask, n) { "bundled" } else { "shown" };
+            let sql = "UPDATE item SET doc = json_set(doc, '$.attention.state', ";
+            exec(&s, &format!("{sql}'{state}') WHERE id = {id}"));
+        }
+    };
+    let mut same = 0;
+    for way in 0..60_usize {
+        let (saw, now) = (way * 37 % 32, (way * way * 5 + way * 11 + 3) % 32);
+        // The order of the bundle is not the order in which it changes.
+        let at = way * 7 % 5;
+        exec(&s, &format!("UPDATE item SET created_at = (id + {at}) % 7"));
+        same += usize::from(saw != now && saw.count_ones() == now.count_ones());
+        set(saw);
+        let body = json!({ "takes": takes(&s) }).to_string();
+        set(now);
+        let (code, made) = post(&s, "/api/brief/bundle-3/skip", &body).await;
+        let want = |n| if has(saw & now, n) { "skipped" } else { "new" };
+        let want = [want(0), want(1), want(2), "active", want(3), want(4)];
+        assert_eq!((code, statuses(&s)), (StatusCode::OK, want.join(" ")));
+        assert_eq!(made["changeset"].is_null(), saw & now == 0);
+        if let Some(cs) = made["changeset"].as_str() {
+            post(&s, &format!("/api/changesets/{cs}/unskip"), "").await;
+        }
+        assert_eq!(statuses(&s), "new new new active new new");
+    }
+    assert!(same > 5, "{same}");
+}
+
+/// A bundle can have more letters than one Done takes: these are the newest.
+#[tokio::test]
+async fn done_on_a_bundle_takes_the_newest_letters() {
+    let s = bundled("bundle-long");
+    exec(
+        &s,
+        "WITH RECURSIVE n(i) AS (SELECT 7 UNION ALL SELECT i + 1 FROM n WHERE i < 1010)
+         INSERT INTO item(id, form, account_id, status, doc, created_at, updated_at)
+         SELECT i, 'feed', 1, 'new', json_set(doc, '$.id', 'f-' || i), 0, 0 FROM n, item WHERE item.id = 5",
+    );
+    let ids: Vec<i64> = takes(&s).split(',').map(|n| n.parse().unwrap()).collect();
+    assert_eq!(ids, (11..=1010).rev().collect::<Vec<_>>());
+    let long = json!({ "takes": format!("{},1", takes(&s)) }).to_string();
+    let answer = post(&s, "/api/brief/bundle-3/skip", &long).await;
+    assert_eq!(answer.0, StatusCode::BAD_REQUEST);
+}
+
 /// The page of a bundle shows a possible duplicate in the row of its original. So
 /// Done and its undo take both, and what stands above the person's row stays.
 #[tokio::test]
@@ -602,7 +666,7 @@ async fn done_on_a_bundle_takes_the_possible_duplicates_of_its_rows() {
     exec(&s, "UPDATE item SET duplicate_of = 2 WHERE id = 6");
     exec(&s, "UPDATE item SET duplicate_of = 6 WHERE id = 3");
     exec(&s, "UPDATE item SET duplicate_of = 5 WHERE id = 1");
-    let seen = r#"{"newest":"s-4"}"#;
+    let seen = r#"{"takes":"2,3,6"}"#;
     let (code, made) = post(&s, "/api/brief/bundle-3/skip", seen).await;
     assert_eq!((code, &made["changeset"]), (StatusCode::OK, &json!("cs-1")));
     assert_eq!(statuses(&s), "new skipped skipped active new skipped");
@@ -650,8 +714,13 @@ async fn done_on_a_bundle_takes_what_its_page_has() {
         chains += rows.iter().filter(|r| r.len() > 2).count();
         // The rows that the person saw: from the second one on.
         let seen = &rows[rows.len().min(1)..];
-        let Some(newest) = seen.first() else { continue };
-        let body = json!({ "newest": newest[0] }).to_string();
+        let new = rows.first().map_or(&[][..], |r| r.as_slice());
+        let takes = takes(&s);
+        let takes: Vec<&str> = takes
+            .split(',')
+            .filter(|n| !n.is_empty() && !new.contains(&format!("f-{n}").as_str()))
+            .collect();
+        let body = json!({ "takes": takes.join(",") }).to_string();
         let (code, made) = post(&s, "/api/brief/bundle-3/skip", &body).await;
         assert_eq!(code, StatusCode::OK);
         // A row of an alert has no letter that Done takes, and none of its duplicates.
@@ -690,7 +759,7 @@ async fn the_page_of_a_bundle_has_its_way_back() {
     // A skip of one letter is not "Done" on the bundle.
     let (code, _) = post(&s, "/api/items/f-5/skip", "{}").await;
     assert_eq!((code, undo().undo), (StatusCode::OK, None));
-    let seen = r#"{"newest":"s-4"}"#;
+    let seen = r#"{"takes":"3,2,1"}"#;
     let (code, made) = post(&s, "/api/brief/bundle-3/skip", seen).await;
     assert_eq!(code, StatusCode::OK);
     let cs = made["changeset"].as_str().map(String::from);
@@ -733,8 +802,8 @@ async fn an_undone_bundle_hides_no_older_way_back() {
         };
         let mut made = Vec::new();
         // The item 5 stands at the end of the bundle, and the item 1 at its top.
-        for newest in ["f-5", "f-1"] {
-            let body = json!({ "newest": newest }).to_string();
+        for takes in ["5", "1,2,3"] {
+            let body = json!({ "takes": takes }).to_string();
             let (_, m) = post(&s, "/api/brief/bundle-3/skip", &body).await;
             made.push(m["changeset"].as_str().unwrap().to_string());
         }
@@ -748,54 +817,6 @@ async fn an_undone_bundle_hides_no_older_way_back() {
         }
         assert_eq!(statuses(&s), "new new new active new new");
     }
-}
-
-/// What stands above `newest` in the bundle stays, in each order of the
-/// items. With a `newest` that left the bundle, nothing is done.
-#[tokio::test]
-async fn done_on_a_bundle_takes_only_what_stands_below() {
-    // The times of the items 1 to 6, `newest`, and what is done.
-    for (n, (times, newest, want)) in [
-        // The bundle is 1, 2, 3, 4, 5.
-        ("5 4 3 2 1 9", 3, "new new skipped active skipped new"),
-        (
-            "5 4 3 2 1 9",
-            1,
-            "skipped skipped skipped active skipped new",
-        ),
-        // The bundle is 2, 5, 1, 4, 3.
-        ("3 9 1 2 4 9", 5, "skipped new skipped active skipped new"),
-        ("3 9 1 2 4 9", 4, "new new skipped active new new"),
-        // The item 6 is in no bundle.
-        ("1 1 1 1 1 1", 6, "new new new active new new"),
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        let s = bundled(&format!("bundle-order-{n}"));
-        for (id, at) in (1..).zip(times.split(' ')) {
-            exec(
-                &s,
-                &format!("UPDATE item SET created_at = {at} WHERE id = {id}"),
-            );
-        }
-        let form = if newest == 4 { "s" } else { "f" };
-        let body = json!({ "newest": format!("{form}-{newest}") }).to_string();
-        let (code, _) = post(&s, "/api/brief/bundle-3/skip", &body).await;
-        assert_eq!((code, statuses(&s).as_str()), (StatusCode::OK, want), "{n}");
-    }
-    // The rule changed: the bundle has other items than the person saw.
-    let s = bundled("bundle-moved");
-    exec(
-        &s,
-        "UPDATE item SET doc = json_set(doc, '$.attention.rule', 4) WHERE id = 5",
-    );
-    let body = r#"{"newest":"f-5"}"#;
-    assert_eq!(
-        post(&s, "/api/brief/bundle-3/skip", body).await,
-        (StatusCode::OK, json!({ "changeset": null }))
-    );
-    assert_eq!(statuses(&s), "new new new active new new");
 }
 
 fn exec(s: &Store, sql: &str) {
@@ -841,19 +862,22 @@ async fn a_bundle_refuses_what_it_does_not_know() {
     skipped_by_an_agent(&s, "f-5");
     let bad = StatusCode::BAD_REQUEST;
     for (path, body, code) in [
-        ("brief/bundle-3/skip", r#"{"newest":"x"}"#, bad),
-        ("brief/bundle-3/skip", r#"{"newest":"m-9"}"#, bad),
+        ("brief/bundle-3/skip", r#"{"takes":"x"}"#, bad),
+        ("brief/bundle-3/skip", r#"{"takes":"1,,2"}"#, bad),
+        ("brief/bundle-3/skip", r#"{"takes":"-1"}"#, bad),
+        ("brief/bundle-3/skip", r#"{"takes":"+1"}"#, bad),
+        (
+            "brief/bundle-3/skip",
+            r#"{"takes":"1","newest":"f-1"}"#,
+            bad,
+        ),
         ("brief/bundle-3/skip", "{}", bad),
         (
             "brief/bundle-03/skip",
-            r#"{"newest":"f-3"}"#,
+            r#"{"takes":"3"}"#,
             StatusCode::NOT_FOUND,
         ),
-        (
-            "brief/feed/skip",
-            r#"{"newest":"f-3"}"#,
-            StatusCode::NOT_FOUND,
-        ),
+        ("brief/feed/skip", r#"{"takes":"3"}"#, StatusCode::NOT_FOUND),
         ("changesets/cs-9/unskip", "", StatusCode::NOT_FOUND),
         ("changesets/cs-1/unskip", "", StatusCode::CONFLICT),
         ("changesets/cs-2/unskip", "", StatusCode::CONFLICT),
