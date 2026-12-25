@@ -158,8 +158,10 @@
   /** The mail as text, to know if the person changed the draft that came into the form. */
   const words = (m: Saved) => JSON.stringify([unique(m.to), unique(m.cc), unique(m.bcc ?? []), (m.files ?? []).map((f) => [f.sha256, f.name, f.type]), m.subject, m.body, m.toText ?? "", m.ccText ?? "", m.bccText ?? ""]);
   const says = () => words({ account, to, cc, bcc, files, subject, body, key, sig, flags, toText, ccText, bccText });
-  // A form that an older Iris saved has no `base`: it is unchanged if it says what the draft says.
-  let base = form?.base ?? (opened ? words(fromDraft(opened)) : "");
+  // A form that an older Iris saved has no `base`. If it says what the draft says, that is its base.
+  // Else Iris cannot know which words are of the person.
+  const drafted = opened ? words(fromDraft(opened)) : undefined;
+  let base = form?.base ?? (!form || says() === drafted ? drafted : undefined);
   /** The words of the draft go into the form. */
   function fill(d: DraftContent) {
     [to, cc, bcc, files, body, toText, ccText, bccText] = [unique(d.to), unique(d.cc), unique(d.bcc), d.attachments, d.body, "", "", ""];
@@ -397,11 +399,12 @@
           const locked = read && changing === stale && !!shutBy(d);
           if (locked) lock(stale.draft, d);
           else if (answer?.stale && d && changing === stale) {
+            // Only words that are of the person for sure can go over the newer ones.
             const mine = says() !== base;
-            changing = { ...stale, version: d.version };
-            // Words that the person did not change here never go over the newer ones.
+            changing = base === undefined ? null : { ...stale, version: d.version };
             if (!mine) fill(d);
-            problem = mine ? "This draft has other words in another place. If you press Send again, your words here take their place." : "This draft changed in another place. Here are its words of now. Read them, then press Send again.";
+            problem = base === undefined ? "This draft changed in another place, and Iris does not know which words here are yours. The draft stays as it is. If you press Send again, your words here go as a new mail."
+              : mine ? "This draft has other words in another place. If you press Send again, your words here take their place." : "This draft changed in another place. Here are its words of now. Read them, then press Send again.";
           }
         }
       }
