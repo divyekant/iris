@@ -138,6 +138,8 @@ of the verb has this ledger entry too. The rules are:
 - The answer to the task never fails because of the conversation. A conversation stays in the
   brief if it has a mail of another person that is not in `seen`. It stays as it is if it is
   away or does not wait.
+- A conversation with another task that waits stays: it is one row with that task now. The
+  answer to the last of them ends it.
 - With no `seen`, the conversation stays: an agent and an old client change the task only.
 - The trigger `later_entry_undone` ends the rows of an entry when the ledger marks the entry
   as undone. So each way to undo the answer brings back both: the undo of the item, the undo

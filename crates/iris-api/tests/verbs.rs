@@ -422,9 +422,10 @@ async fn an_undo_takes_back_the_decision_that_it_names() {
 async fn the_same_defer_again_is_one_decision() {
     let s = store("defer-twice", "open");
     let day = r#"{"date":"2099-01-05"}"#;
-    for _ in 0..2 {
+    for changed in [true, false] {
         let (code, item) = post(&s, "/api/items/c-1/defer", day).await;
         assert_eq!((code, &item["entry"]), (StatusCode::OK, &json!("l-1")));
+        assert_eq!(item["changed"], json!(changed));
     }
     let (_, item) = post(&s, "/api/items/c-1/undo", r#"{"entry":"l-1"}"#).await;
     assert_eq!(item["status"], json!("open"));

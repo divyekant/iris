@@ -336,7 +336,7 @@ same request.
 |---|---|
 | `POST /api/items/{id}/close` | Body `{}` or `{"reason"}`. Sets the status `done`. The default reason is "Done.". |
 | `POST /api/items/{id}/decline` | Body `{}` or `{"reason"}`. Sets the status `declined`. The default reason is "Declined.". |
-| `POST /api/items/{id}/defer` | Body `{"date": "YYYY-MM-DD"}`, with an optional `reason`. Sets the status `deferred` and `deferred_until`. The commitment opens again at the start of that date in the time zone of the owner (`iris zone`; the default is the time zone of the computer). The same date again, with no `reason`, is the same decision while the person can take it back: the answer has its `entry`, and nothing is written. So a retry is safe. |
+| `POST /api/items/{id}/defer` | Body `{"date": "YYYY-MM-DD"}`, with an optional `reason`. Sets the status `deferred` and `deferred_until`. The commitment opens again at the start of that date in the time zone of the owner (`iris zone`; the default is the time zone of the computer). The same date again, with no `reason`, is the same decision while the person can take it back: the answer has its `entry` with `changed: false`, and nothing is written. So a retry is safe. |
 | `POST /api/brief/bundle-N/skip` | Body `{"newest": "f-14"}`: the item at the top of the bundle that the person saw. Skips it and each feed item that stands below it in the bundle of rule N, in one changeset of the person with one `skip` for each item, and one transaction. A possible duplicate of one of these shows in the same row, so it is skipped too. What stands above it came later, and stays. An item of another form stays. The answer is `{"changeset": "cs-3"}`. It has `null` when no item was there to skip, and when `newest` is not in the bundle any more: then nothing is written, so a retry is safe. A body that is not valid is a 400. A section that is not a bundle is a 404. |
 | `POST /api/changesets/{id}/unskip` | No body. Takes back each `skip` of this changeset of the person, in one transaction. A skip that is undone changes nothing, so a retry is safe. An item that changed after its skip stays as it is. The answer is `{}`. A changeset of another author, or with no skip that can go back, is a 409, and nothing is written. A changeset that does not exist is a 404. |
 | `GET /api/items/{id}/undo` | `{"entry": "l-12", "away": null}`. `away` is `{"until", "record"}` when the person set the conversation aside ([Later](#later)). `until` is a day, or null for "until a new mail comes". `record` is the number of the decision that hides it: `POST /api/later/remove` with it takes back this decision. `entry` is the ledger entry of the last decision on the item, when the person can take it back now. A decision is one of the verbs above, or `skip`, `mute` or `dismiss`. `entry` is null when there is no decision, when the decision also changed other items (then the undo is in the ledger), and when the item changed after it. An ID that no item has is a 404. |
@@ -355,7 +355,8 @@ not of a message is a 400.
 
 A `reason` is 1 to 500 characters and not blank. The answer is the item
 after the change, with `entry`: the ledger entry (`l-12`) of this change, for
-`POST /api/items/{id}/undo`. The verb changes only a commitment with the status `open`
+`POST /api/items/{id}/undo`. `changed` is false only when the item had this decision
+already, so another window can have made it. The verb changes only a commitment with the status `open`
 or `deferred`. For another commitment, the answer is a 409 with the reason,
 and the ledger keeps a `failed` entry. For an item of another form (for
 example `POST /api/items/r-1/close`), the answer is a 400, and nothing is

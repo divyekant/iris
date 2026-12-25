@@ -1106,6 +1106,33 @@ fn the_same_defer_again_leaves_the_conversation() {
     assert_eq!(l.one::<i64>("SELECT count(*) FROM later"), 0);
 }
 
+/// A mail with two tasks: the brief shows the conversation with the one that
+/// waits. So the answer to the first leaves it, and the answer to the last ends
+/// it, in each order and also when the other one is set aside or gone.
+#[test]
+fn a_conversation_ends_with_the_last_task_of_its_mail() {
+    for (n, first) in ["close", "decline", "defer"].into_iter().enumerate() {
+        let l = Later::new(&format!("pair-two-{first}"));
+        let one = task_of_talk(&l);
+        l.item(
+            "commitment",
+            "open",
+            1,
+            json!({"direction": "you_owe", "kind": "task", "owner": {"kind": "self"},
+                   "counterparty": {"kind": "sender", "sender": "p-1",
+                                    "address": "dee@contoso.example"}}),
+        );
+        let (a, b) = if n == 1 { ("c-5", one) } else { (one, "c-5") };
+        answered(&l, a, first, &["m-1"]);
+        let now = l.brief(NOW);
+        let waits = now.you_owe.items.iter().any(|i| i["id"] == b);
+        assert!(shown(&now).contains(&V) && waits, "{first}");
+        assert_eq!(l.one::<i64>("SELECT count(*) FROM later"), 0);
+        answered(&l, b, "close", &["m-1"]);
+        assert!(!shown(&l.brief(NOW)).contains(&V), "{first}");
+    }
+}
+
 /// A task that others owe you is a row of its own, and its conversation too.
 #[test]
 fn an_answer_to_what_others_owe_leaves_the_conversation() {

@@ -34,7 +34,8 @@ pub use iris_changeset::MAX_REASON;
 /// the verb cannot change (for example, a commitment that is `done`) is
 /// [`Error::Conflict`] with the reason of the failed ledger entry. `entry` of
 /// the answer is the ledger entry (`l-<n>`) of this change: [`undo_decision`]
-/// takes it back.
+/// takes it back. `changed` is false when the item had this decision already
+/// (the same `defer` again): then `entry` can be the decision of another window.
 pub fn apply_verb(
     store: &iris_store::Store,
     id: &str,
@@ -57,7 +58,7 @@ pub fn apply_verb(
         // A reason is new words of the person, so it makes a new entry.
         if let (Verb::Defer, Some(day), None) = (verb, &b.date, &b.reason) {
             if let Some(entry) = crate::later::deferred_by(tx, row, day, now_ms)? {
-                return Ok(Ok(entry));
+                return Ok(Ok((entry, false)));
             }
         }
         let (_, actions) = match approve_in(tx, &[id], verb, &args, &why, now_ms) {
@@ -86,7 +87,7 @@ pub fn apply_verb(
                 if b.seen.is_some() {
                     crate::later::rest_with(tx, row, entry, &seen, now_ms)?;
                 }
-                Ok(entry)
+                Ok((entry, true))
             }
             Some((_, _, error)) => Err(error.unwrap_or_else(|| "the change failed".into())),
             None => Err(tx
@@ -101,9 +102,10 @@ pub fn apply_verb(
     if let Some(e) = refused {
         return Err(e);
     }
-    let entry = done?.map_err(Error::Conflict)?;
+    let (entry, changed) = done?.map_err(Error::Conflict)?;
     Ok(item(store, id)?.map(|mut doc| {
         doc["entry"] = format!("l-{entry}").into();
+        doc["changed"] = changed.into();
         doc
     }))
 }

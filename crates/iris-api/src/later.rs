@@ -542,8 +542,10 @@ pub(crate) fn seen_mails(seen: &[String]) -> Result<Vec<i64>> {
 /// The brief shows a commitment that you owe and the conversation of its mail
 /// as one row, so [`rest`] of this conversation is a part of the answer, and
 /// the undo of the entry brings it back (migration 80). A conversation with a
-/// mail that is not in `seen` stays: it is a row of its own now. One that is
-/// away, or that does not wait, stays as it is.
+/// mail that is not in `seen` stays: it is a row of its own now. So does one
+/// with another task that waits: the brief shows them as one row now, and the
+/// answer to the last task ends it. One that is away, or that does not wait,
+/// stays as it is.
 pub(crate) fn rest_with(
     tx: &Connection,
     item: i64,
@@ -551,16 +553,21 @@ pub(crate) fn rest_with(
     seen: &[i64],
     now: i64,
 ) -> iris_store::Result<()> {
+    let tasks = &section_sql(now)[0].0;
     let talks: Vec<i64> = tx
-        .prepare(
+        .prepare(&format!(
             "SELECT DISTINCT v.id FROM item c
                JOIN item_source cs ON cs.item_id = c.id
                JOIN message cm ON cm.id = cs.message_id
                JOIN message vm ON vm.thread_id = cm.thread_id
                JOIN item_source vs ON vs.message_id = vm.id AND vs.role = 'origin'
                JOIN item v ON v.id = vs.item_id AND v.form = 'conversation'
-              WHERE c.id = ?1 AND c.form = 'commitment' AND c.doc ->> '$.direction' = 'you_owe'",
-        )?
+              WHERE c.id = ?1 AND c.form = 'commitment' AND c.doc ->> '$.direction' = 'you_owe'
+                AND NOT EXISTS (
+                  SELECT 1 FROM item_source os JOIN message om ON om.id = os.message_id
+                   WHERE om.thread_id = cm.thread_id AND os.item_id != c.id
+                     AND EXISTS (SELECT 1 FROM item WHERE id = os.item_id AND ({tasks})))"
+        ))?
         .query_map([item], |r| r.get(0))?
         .collect::<rusqlite::Result<_>>()?;
     for talk in talks {
