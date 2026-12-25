@@ -206,13 +206,13 @@ section 7).
 | Endpoint | Does |
 |---|---|
 | `GET /api/ledger?limit=&after=` | `{"entries": [...], "next"}`: each ledger entry, the newest first. `limit` is 1 to 200, default 50. `after` is the `next` value of the page before. An `after` that is not such a value is a 400. |
-| `POST /api/ledger/{id}/undo` | No body or `{}`: the undo of the whole entry. `{"messages": ["m-4"]}` (1 to 200 IDs): the undo of these messages only, see below. The person undoes the entry `id` (`l-12`): the engine makes an approved changeset of the person with the inverse action (section 7.4), and applies it at its next step. The answer is the entry after the start, with `undo_open` true. An entry with no undo now (an open undo, the state `writing` or `undone`, the undo `none`, or no changed message that is not gone) is a 409 with the reason, and nothing is written. An ID that no entry has, or that is not in the form `l-<n>`, is a 404. |
+| `POST /api/ledger/{id}/undo` | No body or `{}`: the undo of the whole entry. `{"messages": ["m-4"]}` (1 to 200 IDs): the undo of these messages only, see below. The person undoes the entry `id` (`l-12`): the engine makes an approved changeset of the person with the inverse action (section 7.4), and applies it at its next step. The answer is the entry after the start, with `undo_open` true. An entry with no undo now (an open undo has each message, the state `writing` or `undone`, the undo `none`, or no changed message that is not gone) is a 409 with the reason, and nothing is written. An ID that no entry has, or that is not in the form `l-<n>`, is a 404. |
 | `GET /api/ledger/{id}/messages?limit=&after=` | `{"messages": [...], "next"}`: the messages of the entry, in the order of their IDs. `limit` is 1 to 200, default 50. `after` is the `next` value of the page before. Each message has the form of `GET /api/messages?ids=` (with `gone`), and `state` and `can_undo`. An ID that no entry has is a 404. |
 
 The undo of some messages of an entry (card R6-42,
 `docs/specs/2026-12-25-one-mail-undo-and-files.md`):
 
-- The other messages of the entry keep their undo. More than one such undo can be open at the same time, for different messages.
+- The other messages of the entry keep their undo. More than one such undo can be open at the same time, for different messages. An undo with no body then takes the messages that no open undo has. So `can_undo` and `undo_open` of an entry can both be true.
 - A message that is back, or that an open undo has, needs no undo. If that is each message of the body, nothing is written, and the answer is 200 with the entry. So the same call again is safe, also when the entry is `undone`.
 - A message that the entry did not change, or that is gone, is a 409, and nothing is written. An empty list, `null`, an unknown field or a text that is not a message ID is a 400. A wrong body never undoes the whole entry.
 - `state` of a message is `changed` (the change stands), `returning` (an open undo has it), `back` (an undo brought it back), `unchanged` (Iris did not change it) or `unknown` (Iris cannot confirm the change). `can_undo` is true when an undo of this message can start now.

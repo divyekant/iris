@@ -1026,7 +1026,8 @@ applies it.
      `ledger_message_back`). No undo of the entry, also not a whole undo,
      changes a message that is back.
    - Two part undos of one entry can be open at the same time, if they have
-     no message in common.
+     no message in common. An undo of the entry while part undos are open is
+     a part undo of each message that is not back and that no open undo has.
    - After the first part undo of an entry, the entry becomes `undone` only
      when one or more of its messages are back, each message that it changed,
      and that is not gone, is back, and no undo of it is open. A message that

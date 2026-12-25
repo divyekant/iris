@@ -3,12 +3,14 @@
 --
 -- 1. The table ledger_undo_part names the messages of an undo that takes
 --    back only a part of its entry. An undo with no row takes back each one.
--- 2. The view ledger_message_back says if a message of an entry is back.
+-- 2. The view ledger_message_back says if a message of an entry is back, and
+--    if an open undo of the entry has it.
 -- 3. The trigger ledger_undo_insert permits more than one open undo of an
 --    entry, if each one is a part and no two parts share a message. Each
 --    other rule of migration 60 stays.
--- 4. The view ledger_can_undo needs a message that is not back. Each other
---    rule of migration 60 stays.
+-- 4. For an entry with messages, the view ledger_can_undo needs a message
+--    that is not back and that no open undo has. Each other rule of
+--    migration 60 stays.
 
 CREATE TABLE IF NOT EXISTS ledger_undo_part (
   action_id INTEGER NOT NULL REFERENCES changeset_action(id),
@@ -41,6 +43,9 @@ END;
 -- it, so an odd depth is back. A `trash` of a message with no INBOX also
 -- needs a later step 2 (`archive`) that confirmed the message, or that is
 -- applied and found nothing to change.
+--
+-- `open` is 1 when an open undo of the entry has the message: a whole undo,
+-- or a part with the message.
 CREATE VIEW IF NOT EXISTS ledger_message_back AS
   SELECT lm.ledger_id, lm.message_id, lm.pre, lm.post, lm.done, lm.listed,
     (WITH RECURSIVE chain(id, action_id, target, depth) AS (
@@ -67,7 +72,13 @@ CREATE VIEW IF NOT EXISTS ledger_message_back AS
                                      JOIN ledger_message sm ON sm.ledger_id = sl.id
                                        AND sm.message_id = lm.message_id AND sm.done = 1
                                      WHERE sl.action_id = b.id)))
-     FROM chain r ORDER BY r.id DESC LIMIT 1) AS back
+     FROM chain r ORDER BY r.id DESC LIMIT 1) AS back,
+    EXISTS (SELECT 1 FROM ledger_undo u JOIN changeset_action a ON a.id = u.action_id
+            WHERE u.ledger_id = lm.ledger_id
+              AND coalesce(a.state, 'proposed') IN ('proposed', 'in_review', 'approved')
+              AND (NOT EXISTS (SELECT 1 FROM ledger_undo_part WHERE action_id = a.id)
+                   OR EXISTS (SELECT 1 FROM ledger_undo_part p
+                              WHERE p.action_id = a.id AND p.message_id = lm.message_id))) AS open
   FROM ledger_message lm;
 
 DROP TRIGGER ledger_undo_insert;
@@ -144,9 +155,14 @@ CREATE VIEW ledger_can_undo AS
   WHERE l.state IN ('applied', 'failed') AND l.undo = 'inverse'
     AND (EXISTS (SELECT 1 FROM ledger_message_back lm
                  JOIN message m ON m.id = lm.message_id AND m.gone_at IS NULL
-                 WHERE lm.ledger_id = l.id AND lm.done = 1 AND lm.back = 0)
+                 WHERE lm.ledger_id = l.id AND lm.done = 1 AND lm.back = 0 AND lm.open = 0)
+         -- An entry with no messages: one open undo at a time.
+         OR (NOT EXISTS (SELECT 1 FROM ledger_undo u JOIN changeset_action a ON a.id = u.action_id
+                         WHERE u.ledger_id = l.id
+                           AND coalesce(a.state, 'proposed') IN ('proposed', 'in_review', 'approved'))
+             AND (
          -- A state entry changed items, not messages: its `post` holds them.
-         OR EXISTS (SELECT 1 FROM changeset_action o, json_each(l.post) p
+         EXISTS (SELECT 1 FROM changeset_action o, json_each(l.post) p
                     WHERE o.id = l.action_id
                       AND o.verb IN ('close', 'decline', 'defer', 'correct', 'skip', 'mute', 'dismiss')
                       AND json_type(l.ops, '$.corrections') = 'array')
@@ -191,7 +207,4 @@ CREATE VIEW ledger_can_undo AS
                                     OR (n.state IN ('applied', 'undone') AND n.call = 1)
                                     OR (n.state = 'failed' AND n.error IN (
                                       'Iris does not know if the draft changed. Look at it in Gmail.',
-                                      'The draft changed at Gmail during the change. Look at it in Gmail.'))))))
-    AND NOT EXISTS (SELECT 1 FROM ledger_undo u JOIN changeset_action a ON a.id = u.action_id
-                    WHERE u.ledger_id = l.id
-                      AND coalesce(a.state, 'proposed') IN ('proposed', 'in_review', 'approved'));
+                                      'The draft changed at Gmail during the change. Look at it in Gmail.'))))))));

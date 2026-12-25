@@ -1279,6 +1279,8 @@ async fn an_undo_of_one_message_keeps_the_others() {
     let (code, e) = call_body(&s, true, &undo, r#"{"messages":["m-2"]}"#).await;
     assert_eq!(code, StatusCode::OK, "{e}");
     assert_eq!((&e["undo_open"], &e["returned"]), (&json!(true), &json!(0)));
+    // Two messages are free, so the entry can still start an undo.
+    assert_eq!(e["can_undo"], true);
     let (_, p) = call(&s, false, &list).await;
     assert_eq!(
         states(&p),
@@ -1315,6 +1317,17 @@ async fn an_undo_of_one_message_keeps_the_others() {
     let (_, two) = call(&s, false, &format!("{list}?limit=2&after=m-2")).await;
     assert_eq!(two["messages"][0]["id"], "m-3");
     assert_eq!(two["next"], Value::Null);
+
+    // The undo of the entry takes the rest. Then no message is free.
+    call_body(&s, true, &undo, r#"{"messages":["m-1"]}"#).await;
+    let (code, e) = call(&s, true, &undo).await;
+    assert_eq!((code, &e["can_undo"]), (StatusCode::OK, &json!(false)));
+    let (_, p) = call(&s, false, &list).await;
+    assert_eq!(
+        states(&p),
+        of(&[("returning", false), ("back", false), ("returning", false)])
+    );
+    assert_eq!(call(&s, true, &undo).await.0, StatusCode::CONFLICT);
 }
 
 /// A wrong body is a 400, and never the undo of the whole entry. A message

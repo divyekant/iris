@@ -45,10 +45,16 @@ fn inverse(verb: &str) -> Option<Verb> {
 /// changed one or more messages or items, the entry becomes `undone`. An
 /// undo that changed nothing keeps the entry open (decision D18).
 ///
+/// While part undos of the entry are open ([`undo_messages`]), this is a part
+/// undo of each message that none of them has.
+///
 /// Gives [`Error::Undo`] if the entry has no undo now: it is in `writing`,
-/// final or undone, it changed no message, or an undo of it is open.
+/// final or undone, it changed no message, or an open undo has each message.
 pub fn undo(store: &Store, ledger: i64, now_ms: i64) -> Result<Vec<i64>> {
-    start(store, ledger, |c| make(c, ledger, &[], now_ms))
+    start(store, ledger, |c| {
+        let rest = rest(c, ledger)?;
+        make(c, ledger, &rest, now_ms)
+    })
 }
 
 /// [`undo`] for the messages `messages` (row IDs) of a mailbox entry only: a
@@ -101,13 +107,7 @@ fn start(
 fn part(c: &Connection, ledger: i64, messages: &[i64]) -> iris_changeset::Result<Vec<i64>> {
     let refused = |why: String| iris_changeset::Error::Refused(why);
     let mut st = c.prepare(
-        "SELECT lm.back, m.id IS NULL,
-                EXISTS (SELECT 1 FROM ledger_undo u JOIN changeset_action o ON o.id = u.action_id
-                        JOIN action_message am ON am.action_id = o.id
-                          AND am.message_id = lm.message_id
-                        WHERE u.ledger_id = lm.ledger_id
-                          AND coalesce(o.state, 'proposed')
-                              IN ('proposed', 'in_review', 'approved'))
+        "SELECT lm.back, m.id IS NULL, lm.open
          FROM ledger_message_back lm
          LEFT JOIN message m ON m.id = lm.message_id AND m.gone_at IS NULL
          WHERE lm.ledger_id = ?1 AND lm.message_id = ?2 AND lm.done = 1",
@@ -128,6 +128,21 @@ fn part(c: &Connection, ledger: i64, messages: &[i64]) -> iris_changeset::Result
         }
     }
     Ok(part)
+}
+
+/// The messages of the entry that no open undo has and that are not back, if
+/// an undo of the entry is open. Else an empty list: the whole entry.
+fn rest(c: &Connection, ledger: i64) -> rusqlite::Result<Vec<i64>> {
+    let mut st = c.prepare(
+        "SELECT lm.message_id FROM ledger_message_back lm
+         JOIN message m ON m.id = lm.message_id AND m.gone_at IS NULL
+         WHERE lm.ledger_id = ?1 AND lm.done = 1 AND lm.back = 0 AND lm.open = 0
+           AND EXISTS (SELECT 1 FROM ledger_undo u JOIN changeset_action a ON a.id = u.action_id
+                       WHERE u.ledger_id = ?1
+                         AND coalesce(a.state, 'proposed') IN ('proposed', 'in_review', 'approved'))",
+    )?;
+    let rows = st.query_map([ledger], |r| r.get(0))?;
+    rows.collect()
 }
 
 /// Make the undo of the entry, or of the messages `part` of it. An empty

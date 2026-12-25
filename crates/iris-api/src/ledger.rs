@@ -45,7 +45,8 @@ pub struct LedgerEntry {
     /// action, else of the revision of the action.
     pub reason: Option<String>,
     pub why: Option<String>,
-    /// True when an undo can start now (view `ledger_can_undo`).
+    /// True when an undo can start now (view `ledger_can_undo`). Also true
+    /// while the undo of some messages is open, if another message is free.
     pub can_undo: bool,
     /// True while an undo of the entry waits to apply or applies.
     pub undo_open: bool,
@@ -545,19 +546,11 @@ pub fn entry_messages(
         let Some(undoable) = undoable else {
             return Ok(None);
         };
-        // `returning` comes before `back`: step 2 of an undo can be open
-        // for a message that step 1 took out of the trash.
         let mut st = tx.prepare(
             "SELECT lm.message_id,
                     CASE WHEN lm.done = 0 THEN CASE WHEN lm.listed IS 'unknown' THEN 'unknown' ELSE 'unchanged' END
-                         WHEN EXISTS (SELECT 1 FROM ledger_undo u
-                                      JOIN changeset_action o ON o.id = u.action_id
-                                      JOIN action_message am ON am.action_id = o.id
-                                        AND am.message_id = lm.message_id
-                                      WHERE u.ledger_id = lm.ledger_id
-                                        AND coalesce(o.state, 'proposed')
-                                            IN ('proposed', 'in_review', 'approved')) THEN 'returning'
                          WHEN lm.back = 1 THEN 'back'
+                         WHEN lm.open = 1 THEN 'returning'
                          ELSE 'changed' END
              FROM ledger_message_back lm
              WHERE lm.ledger_id = ?1 AND lm.message_id > ?2

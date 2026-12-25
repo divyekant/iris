@@ -2922,10 +2922,6 @@ fn open_parts_have_no_mail_in_common() {
     applied(b.apply(a));
     let entry = b.entry(a);
     let one = b.undo_part(entry, &ms[..1]).unwrap();
-    assert!(matches!(
-        iris_apply::undo(&b.store, entry, now()),
-        Err(Error::Undo(_))
-    ));
     // The part of the second undo has only the message with no open undo.
     let two = b.undo_part(entry, &ms[..2]).unwrap();
     assert_eq!(applied(b.apply(two[0])).changed, 1);
@@ -2936,6 +2932,19 @@ fn open_parts_have_no_mail_in_common() {
     applied(b.apply(one[0]));
     assert_eq!(b.entry_state(entry).0, "undone");
     assert!(ms.iter().all(|&m| b.has(m, "INBOX")));
+
+    // A whole undo while a part is open takes the rest. After it, an open
+    // undo has each message, so one more is refused.
+    let a = b.approved("archive", &ms, PERSON);
+    applied(b.apply(a));
+    let entry = b.entry(a);
+    let one = b.undo_part(entry, &ms[..1]).unwrap();
+    let rest = iris_apply::undo(&b.store, entry, now()).unwrap();
+    let refused = iris_apply::undo(&b.store, entry, now());
+    assert!(matches!(refused, Err(Error::Undo(_))));
+    assert_eq!(applied(b.apply(rest[0])).changed, 2);
+    assert_eq!(applied(b.apply(one[0])).changed, 1);
+    assert_eq!(b.entry_state(entry).0, "undone");
 
     // While a whole undo is open, a part has nothing to do.
     let a = b.approved("archive", &ms, PERSON);
