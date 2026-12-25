@@ -16,7 +16,8 @@ function engine(items) {
   const undo = () => (items.some((i) => i.status === "skipped") ? `cs-${69 + made}` : null);
   const waits = () => items.filter((i) => i.status !== "skipped");
   const letters = () => waits().filter((i) => i.form === "feed");
-  const takes = () => letters().map((i) => i.id.slice(2)).join();
+  // One Done takes the newest 1,000 (`BUNDLE_DONE` of the engine).
+  const takes = () => letters().slice(0, 1000).map((i) => i.id.slice(2)).join();
   const part = (_, query) => {
     const limit = Number(query.get("limit"));
     const from = Number(query.get("after") ?? 0);
@@ -200,6 +201,21 @@ test("a rule puts an older thing in the bundle after the page: Done leaves it, a
   await button(page, "Done").click();
   await page.getByText("You find them in Activity.").waitFor();
   assert.ok(items.every((i) => i.status === "skipped"));
+  await page.close();
+});
+
+test("a bundle with more than 1,000 letters: the button does not say all, and the others stay with a Done of their own", async () => {
+  const items = letters(1003);
+  const page = await at(PHONE, engine(items), BUNDLE);
+  await button(page, "Done with the newest").click();
+  await page.getByText("What is below still waits for you.").waitFor();
+  await page.getByText("Letter 1003").waitFor();
+  assert.equal(await lines(page).count(), 3);
+  assert.deepEqual([await misfits(page), items.filter((i) => i.status === "new").length], [[], 3]);
+  await button(page, "Done with all").click();
+  await page.getByText("You find them in Activity.").waitFor();
+  assert.ok(items.every((i) => i.status === "skipped"));
+  assert.deepEqual(page.errors, []);
   await page.close();
 });
 

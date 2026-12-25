@@ -7,6 +7,8 @@
   const MORE = 50;
   /** The most things that one request can ask for. */
   const PART = 200;
+  /** The most letters that one Done takes (`BUNDLE_DONE` of the engine). */
+  const MOST = 1000;
   /** How many things of a bundle the person asked for. A kept `live` reads it, so it is here and not in the page. */
   const wanted = new SvelteMap<string, number>();
 
@@ -57,6 +59,8 @@
   const items = $derived(it?.items.slice(0, want()) ?? []);
   /** Done can take something of the bundle, also of the things that the page does not show yet. */
   const takes = $derived(!!it?.bundle.takes);
+  /** What Done takes. The engine names no more than `MOST` letters, so there can be older ones that stay. */
+  const label = $derived(it?.count === 1 ? "Done" : (it?.bundle.takes.split(",").length ?? 0) < MOST ? "Done with all" : "Done with the newest");
 
   // svelte-ignore state_referenced_locally
   const did = step(id, doc);
@@ -85,7 +89,7 @@
 
   const bar: Bar | undefined = $derived.by(() => {
     // Also under the way back of the last Done: new mail can come while the page is open.
-    if (did.shows !== "goes" && takes) return { main: { label: it?.count === 1 ? "Done" : "Done with all", act: finish } };
+    if (did.shows !== "goes" && takes) return { main: { label, act: finish } };
     return near(1) ? { main: { label: "Next", act: () => walk(1) } } : undefined;
   });
   const menu = [{ label: "See the rule", note: "And change it", act: () => open(`rule/${rule}`, { place: "settings", list: "" }) }];
