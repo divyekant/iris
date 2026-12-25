@@ -8,8 +8,5 @@ CREATE TABLE IF NOT EXISTS watch_skip (
   message_id INTEGER NOT NULL,
   PRIMARY KEY (watch_id, message_id)
 ) WITHOUT ROWID;
--- The watches of an older store: the same text is the same search.
-INSERT OR IGNORE INTO watch_skip(watch_id, message_id)
-  SELECT other.id, one.message_id FROM watch one
-    JOIN watch other ON other.text = one.text AND other.id <> one.id
-   WHERE one.message_id IS NOT NULL;
+-- `watch::skip_known` writes the rows for the watches of an older store. SQL
+-- cannot say which texts are the same search.

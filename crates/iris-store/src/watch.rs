@@ -75,6 +75,20 @@ fn skip_elsewhere(tx: &rusqlite::Connection, id: i64, search: &Query, m: i64) ->
     Ok(())
 }
 
+/// The rows of `watch_skip` for the mails that the watches have now (migration 79).
+pub(crate) fn skip_known(tx: &rusqlite::Connection) -> Result<()> {
+    let all: Vec<(i64, String, i64)> = tx
+        .prepare("SELECT id, text, message_id FROM watch WHERE message_id IS NOT NULL")?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    for (id, text, m) in all {
+        if let Ok(q) = Query::parse(&text) {
+            skip_elsewhere(tx, id, &q, m)?;
+        }
+    }
+    Ok(())
+}
+
 /// The first watch that waits for the same search ([`Query::key`]).
 fn waiting_for(tx: &rusqlite::Connection, search: &Query) -> Result<Option<i64>> {
     let key = search.key(tx)?;

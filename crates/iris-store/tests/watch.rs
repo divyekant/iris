@@ -373,16 +373,16 @@ fn one_mail_gives_one_notice_whatever_happens_to_its_watch() {
     }
 }
 
-/// Migration 79: a watch of an older store that waits does not take the mail
-/// that another watch with the same text has.
+/// Migration 79: a watch of an older store that comes back does not take the
+/// mail that another watch for the same search has.
 #[test]
 fn an_older_store_knows_which_mails_gave_a_notice() {
     let dir = TempDir::new("older");
     let (store, acc) = setup(&dir);
-    let first = store.add_watch("visa", NOW).unwrap();
+    let first = store.add_watch("VISA, letter", NOW).unwrap();
     store.remove_watch(first, Some(NOW)).unwrap();
-    let second = store.add_watch("visa", NOW).unwrap();
-    let a = put(&store, acc, msg("a", NOW, &["INBOX"], "visa", true));
+    let second = store.add_watch("letter visa", NOW).unwrap();
+    let a = put(&store, acc, msg("a", NOW, &["INBOX"], "visa letter", true));
     assert_eq!(store.check_watches(NOW).unwrap(), [(second, a)]);
     store
         .write(|tx| Ok(tx.execute_batch("DROP TABLE watch_skip; PRAGMA user_version = 78")?))

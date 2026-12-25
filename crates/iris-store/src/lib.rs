@@ -1176,6 +1176,9 @@ fn migrate(conn: &mut Connection, db: &Path) -> Result<()> {
             continue;
         }
         tx.execute_batch(sql)?;
+        if i + 1 == 79 {
+            watch::skip_known(&tx)?;
+        }
         tx.pragma_update(None, "user_version", i as i64 + 1)?;
         tx.commit()?;
     }
