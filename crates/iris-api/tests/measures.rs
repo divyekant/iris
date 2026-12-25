@@ -207,149 +207,32 @@ async fn a_use_counts_on_the_day_of_the_owner_and_not_of_the_browser() {
     }
 }
 
-/// Wait until `count` days are counted: a change counts apart from its
-/// answer. Gives the days, the oldest first, also when the time is over.
-fn wait_for_days(s: &Store, count: usize) -> Vec<String> {
-    let start = std::time::Instant::now();
-    loop {
-        let got: Vec<String> = days(s).into_iter().map(|(day, _)| day).collect();
-        if got.len() >= count || start.elapsed().as_secs() >= 10 {
-            return got;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(10));
-    }
-}
-
 /// Invariant: each day on which the person is active counts, also when the
-/// person only makes a change and reads nothing after it.
+/// person only makes a change and reads nothing after it. The day is the one
+/// at the start of the request, so a change of the time zone counts in the
+/// old zone. Stop alone counts nothing: it must not wait for the measures.
 #[tokio::test]
 async fn a_change_with_no_read_after_it_is_a_use() {
-    for (name, body) in [("zone", r#"{"zone":"UTC"}"#), ("stop", "")] {
-        let s = store(&format!("change-{name}"));
-        s.set_time_zone(Some("UTC")).unwrap();
-        let mut req =
-            Request::post(format!("/api/{name}")).header(iris_api::measures::DAY, today());
-        if !body.is_empty() {
-            req = req.header("content-type", "application/json");
-        }
-        let (code, answer) = call(&s, req.body(Body::from(body)).unwrap()).await;
-        assert_eq!(code, StatusCode::OK, "{answer}");
-        assert_eq!(wait_for_days(&s, 1), vec![today()], "{name}");
-    }
-}
-
-/// Invariant: a use is on `today`, also the change of the time zone itself.
-/// The owner says with it which zone is correct, so its use counts there.
-#[tokio::test]
-async fn a_change_of_the_zone_counts_in_the_new_zone() {
     // These two zones never have the same date.
-    for (name, from, to) in [
-        ("to-east", "Etc/GMT+12", "Pacific/Kiritimati"),
-        ("to-west", "Pacific/Kiritimati", "Etc/GMT+12"),
+    let (east, west) = ("Pacific/Kiritimati", "Etc/GMT+12");
+    for (name, uri, from, to) in [
+        ("to-east", "/api/zone", west, Some(east)),
+        ("to-west", "/api/zone", east, Some(west)),
+        ("stop", "/api/stop", west, None),
     ] {
-        let s = store(name);
+        let s = store(&format!("change-{name}"));
         s.set_time_zone(Some(from)).unwrap();
-        let req = Request::post("/api/zone")
-            .header(iris_api::measures::DAY, today())
-            .header("content-type", "application/json")
-            .body(Body::from(json!({ "zone": to }).to_string()))
-            .unwrap();
-        let (code, answer) = call(&s, req).await;
+        let before = get(&s).await["today"].as_str().unwrap().to_string();
+        let mut req = Request::post(uri).header(iris_api::measures::DAY, today());
+        let mut body = Body::empty();
+        if let Some(to) = to {
+            req = req.header("content-type", "application/json");
+            body = Body::from(json!({ "zone": to }).to_string());
+        }
+        let (code, answer) = call(&s, req.body(body).unwrap()).await;
         assert_eq!(code, StatusCode::OK, "{answer}");
-        let counted = wait_for_days(&s, 1);
-        assert_eq!(json!(counted), json!([get(&s).await["today"]]), "{to}");
-    }
-}
-
-/// Invariant: no change waits for the measures. Other threads hold each
-/// reader and the writer of the store, and many changes that use no
-/// connection still get their answer. After they are free, each day of the
-/// changes counts, also a day with only one change after many others.
-#[tokio::test]
-async fn a_change_does_not_wait_for_its_count() {
-    use std::sync::atomic::{AtomicI64, Ordering};
-    // NOON is on 2026-11-16. 200 seconds before the midnight after it.
-    static CLOCK: AtomicI64 = AtomicI64::new(NOON + 12 * 3_600_000 - 200_000);
-    let s = store("busy");
-    s.set_time_zone(Some("UTC")).unwrap();
-    let router = axum::Router::new()
-        .route("/change", axum::routing::post(|| async {}))
-        .layer(axum::middleware::from_fn_with_state(
-            iris_api::measures::Counter::with_clock(s.clone(), || CLOCK.load(Ordering::SeqCst)),
-            iris_api::measures::count,
-        ));
-    let (held, wait) = std::sync::mpsc::channel();
-    let holders = [false, false, true].map(|writes| {
-        let (s, held) = (s.clone(), held.clone());
-        let (free, until) = std::sync::mpsc::channel::<()>();
-        let hold = move || {
-            held.send(()).unwrap();
-            // The end of the test, or the limit for a test that hangs.
-            until.recv_timeout(std::time::Duration::from_secs(20)).ok();
-            Ok(())
-        };
-        let thread = std::thread::spawn(move || {
-            if writes {
-                s.write(|_| hold()).unwrap();
-            } else {
-                s.read(|_| hold()).unwrap();
-            }
-        });
-        (free, thread)
-    });
-    for _ in 0..3 {
-        wait.recv().unwrap();
-    }
-    let start = std::time::Instant::now();
-    // One change each second: 200 on the first day, and one on the next day.
-    for _ in 0..=200 {
-        let req = Request::post("/change")
-            .header(iris_api::measures::DAY, "2026-11-16")
-            .body(Body::empty())
-            .unwrap();
-        let res = router.clone().oneshot(req).await.unwrap();
-        assert_eq!(res.status(), StatusCode::OK);
-        CLOCK.fetch_add(1000, Ordering::SeqCst);
-    }
-    let took = start.elapsed();
-    for (free, thread) in holders {
-        drop(free);
-        thread.join().unwrap();
-    }
-    assert!(
-        took.as_secs() < 10,
-        "a change waited for its count: {took:?}"
-    );
-    assert_eq!(wait_for_days(&s, 2), vec!["2026-11-16", "2026-11-17"]);
-}
-
-/// Invariant: a use counts on the day on which the person acted. A change
-/// that starts before midnight and ends after it counts on the first day.
-#[tokio::test]
-async fn a_change_over_midnight_counts_on_the_day_of_its_start() {
-    use std::sync::atomic::{AtomicI64, Ordering};
-    // NOON is on 2026-11-16. One second before the midnight after it.
-    static CLOCK: AtomicI64 = AtomicI64::new(NOON + 12 * 3_600_000 - 1000);
-    let s = store("midnight");
-    let counter =
-        iris_api::measures::Counter::with_clock(s.clone(), || CLOCK.load(Ordering::SeqCst));
-    let slow = || async {
-        CLOCK.fetch_add(2000, Ordering::SeqCst);
-    };
-    let router = axum::Router::new()
-        .route("/slow", axum::routing::post(slow))
-        .layer(axum::middleware::from_fn_with_state(
-            counter,
-            iris_api::measures::count,
-        ));
-    for want in [vec!["2026-11-16"], vec!["2026-11-16", "2026-11-17"]] {
-        let req = Request::post("/slow")
-            .header(iris_api::measures::DAY, "2026-11-16")
-            .body(Body::empty())
-            .unwrap();
-        let res = router.clone().oneshot(req).await.unwrap();
-        assert_eq!(res.status(), StatusCode::OK);
-        assert_eq!(wait_for_days(&s, want.len()), want);
+        let want: Vec<_> = to.map(|_| (before, 0)).into_iter().collect();
+        assert_eq!(days(&s), want, "{name}");
     }
 }
 

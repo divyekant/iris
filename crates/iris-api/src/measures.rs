@@ -364,84 +364,21 @@ pub fn count_use(store: &Store, day: &str, open: Option<&str>, now_ms: i64) -> R
 pub struct Counter {
     store: Arc<Store>,
     day: Arc<Mutex<Days>>,
-    clock: fn() -> i64,
 }
 
-/// The days of [`Counter`]: the last day that a use was counted, each day
-/// that a request counts now, and the changes that wait for their count
-/// ([`Counter::count_later`]).
+/// The days of [`Counter`]: the last day that a use was counted, and each
+/// day that a request counts now.
 #[derive(Default)]
 struct Days {
     last: String,
     counting: std::collections::HashSet<String>,
-    /// The start of a change, for each quarter of an hour and each day of
-    /// the header. No day of any time zone starts inside such a quarter, so
-    /// one count is enough for all its changes, and no other day is lost.
-    changes: std::collections::BTreeMap<(i64, String), i64>,
-    /// True while a thread counts `changes`.
-    runs: bool,
 }
-
-/// A quarter of an hour in milliseconds: the offset of each time zone is a
-/// multiple of it.
-const QUARTER: i64 = 15 * 60_000;
 
 impl Counter {
     pub fn new(store: Arc<Store>) -> Self {
-        Self::with_clock(store, crate::now_ms)
-    }
-
-    /// A counter with the time of `clock`, in milliseconds since the epoch.
-    pub fn with_clock(store: Arc<Store>, clock: fn() -> i64) -> Self {
         Self {
             store,
             day: Arc::default(),
-            clock,
-        }
-    }
-
-    fn days(&self) -> std::sync::MutexGuard<'_, Days> {
-        self.day.lock().unwrap_or_else(|e| e.into_inner())
-    }
-
-    /// Count the use of a request that started at `now` with the day `sent`
-    /// in its header. Gives the day of the owner, or `None` for a day that
-    /// is not near `now`.
-    fn count_request(&self, sent: &str, now: i64, reads_measures: bool) -> Option<String> {
-        let day = day_of_use(&self.store, sent, now).ok().flatten()?;
-        self.count_day(&day, reads_measures);
-        Some(day)
-    }
-
-    /// Count the use of a change on a thread of its own, and return at once.
-    /// A count needs a connection of the store, and other requests can hold
-    /// each one. The thread is not one of the runtime, because its blocking
-    /// threads are for the requests ([`crate::BLOCKING_THREADS`]). There is
-    /// at most one, and it ends when no change waits.
-    fn count_later(&self, sent: String, now: i64) {
-        {
-            let mut d = self.days();
-            d.changes
-                .entry((now.div_euclid(QUARTER), sent))
-                .or_insert(now);
-            if std::mem::replace(&mut d.runs, true) {
-                return;
-            }
-        }
-        let counter = self.clone();
-        let next = move || {
-            let mut d = counter.days();
-            let change = d.changes.pop_first();
-            d.runs = change.is_some();
-            drop(d);
-            let ((_, sent), now) = change?;
-            counter.count_request(&sent, now, false);
-            Some(())
-        };
-        let thread = std::thread::Builder::new().name("iris-measures".into());
-        if thread.spawn(move || while next().is_some() {}).is_err() {
-            // The next change starts a thread, and that thread counts this one.
-            self.days().runs = false;
         }
     }
 
@@ -457,13 +394,13 @@ impl Counter {
         // request of another day counts its own: two requests can have two
         // days at midnight, or when the owner changes the time zone.
         let (first, mine) = {
-            let mut d = self.days();
+            let mut d = self.day.lock().unwrap_or_else(|e| e.into_inner());
             let first = d.last != day && d.counting.insert(day.to_owned());
             (first, first || d.last != day && reads_measures)
         };
         if mine {
-            let ok = count_use(&self.store, day, None, (self.clock)()).is_ok();
-            let mut d = self.days();
+            let ok = count_use(&self.store, day, None, crate::now_ms()).is_ok();
+            let mut d = self.day.lock().unwrap_or_else(|e| e.into_inner());
             if first {
                 d.counting.remove(day);
             }
@@ -480,40 +417,36 @@ impl Counter {
 /// is not near today counts nothing, and the request runs as usual: the
 /// measures never stop the web client.
 ///
-/// A read (`GET`) counts before it runs, so a read of the measures includes
-/// its own use. A change must not wait for the measures: the count needs a
-/// connection of the store, and other requests can hold each one. So a
-/// change counts apart from its answer ([`Counter::count_later`]). A change
-/// of the time zone counts in the new zone, the one that the owner calls
-/// correct: so its use is on [`Measures::today`], as each other use. When the
-/// engine stops in the moment before that count, the count is lost, and the
-/// next request of the day makes it.
+/// The use counts before the request runs. So a read of the measures
+/// includes its own use, and the day is the day on which the person acted,
+/// also when the request ends after midnight or changes the time zone. The
+/// count needs a connection of the store, as the request itself does.
+///
+/// `POST /api/stop` counts nothing, because Stop must take effect also when
+/// long reads hold each reader. The page with Stop reads before, and that
+/// read counts.
 pub async fn count(State(c): State<Counter>, req: Request, next: Next) -> Response {
-    let sent = req
+    if req.method() == Method::POST && req.uri().path() == "/api/stop" {
+        return next.run(req).await;
+    }
+    let day = req
         .headers()
         .get(DAY)
         .and_then(|v| v.to_str().ok())
-        .map(str::to_owned);
-    let Some(sent) = sent else {
-        return next.run(req).await;
-    };
-    // The person acts when the request starts. It can end after midnight.
-    let now = (c.clock)();
-    if req.method() != Method::GET {
-        let res = next.run(req).await;
-        c.count_later(sent, now);
-        return res;
-    }
-    let path = req.uri().path();
-    let open = path
-        .strip_prefix("/api/messages/")
+        .and_then(|sent| day_of_use(&c.store, sent, crate::now_ms()).ok().flatten());
+    let open = (req.method() == Method::GET)
+        .then(|| req.uri().path().strip_prefix("/api/messages/"))
+        .flatten()
         .filter(|id| !id.contains('/'))
         .map(str::to_owned);
-    let day = c.count_request(&sent, now, path == "/api/measures");
+    let reads_measures = req.uri().path() == "/api/measures";
+    if let Some(day) = &day {
+        c.count_day(day, reads_measures);
+    }
     let res = next.run(req).await;
     if let (Some(day), Some(id)) = (day, open) {
         if res.status().is_success() {
-            let _ = count_use(&c.store, &day, Some(&id), now);
+            let _ = count_use(&c.store, &day, Some(&id), crate::now_ms());
         }
     }
     res
