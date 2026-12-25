@@ -12,6 +12,9 @@ const step = (n, more = {}) => ({
   author: { kind: "person", name: null, job: null, goal: null }, decided_by: "person", rule: null, policy: null, reason: null, why: null, can_undo: true, undo_open: false, undone_by: null, undo_of: null, skipped: 0, tried: 0, retry: false, ...more,
 });
 
+// Iris follows the rules, so a mail leaves by itself.
+const STATUS = { ...(await (await fetch(`${base}api/status`)).json()), mode: "apply" };
+
 /** Open `hash`. `answers` is what the engine says for a path, and a test can change it. A function gets the address. */
 async function start(options, hash, answers = {}) {
   const page = await browser.newPage(options);
@@ -20,6 +23,7 @@ async function start(options, hash, answers = {}) {
   page.asked = [];
   page.on("pageerror", (e) => page.errors.push(String(e)));
   await page.clock.install({ time: NOW });
+  answers.status ??= STATUS;
   answers.outbox ??= box(send(14), send(15, { leaves: "2026-11-17T10:00:55Z" }));
   await page.route("**/api/**", (route) => {
     const url = new URL(route.request().url());
@@ -218,6 +222,45 @@ test("with sending off, the Outbox gives the command, and no mail counts down", 
   assert.deepEqual(await groups(page), ["Waits, because sending is off"]);
   assert.doesNotMatch(await row(page, "d-14").innerText(), /\d:\d\d/);
   await page.close();
+});
+
+test("Iris only looks, or you stopped it: no mail counts down, and each reason comes and goes while you look", async () => {
+  const LOOKS = "Waits until you choose “Follow my rules”";
+  const chips = (page) => page.locator(".list .row").filter({ hasText: /\d:\d\d|Leaves now/ }).count();
+  const status = { ...STATUS, mode: "observe" };
+  const answers = { status, stop: { stopped: false, since: null, live: 0, busy: false }, outbox: box(send(14), send(15)) };
+  const page = await start(DESKTOP, "#/activity/outbox", answers);
+  assert.deepEqual([await groups(page), await chips(page)], [[LOOKS], 0]);
+  /** The titles change without a press: the person does not see that a mail leaves when none does. */
+  const comes = async (name, count) => {
+    for (let i = 0; i < 20 && (await groups(page))[0] !== name; i++) (await later(page, 2000), await new Promise((r) => setTimeout(r, 25)));
+    assert.deepEqual([await groups(page), await chips(page), await page.getByRole("button", { name: /Show them/ }).count()], [[name], count, 0]);
+  };
+  answers.status = STATUS;
+  await comes("Leaves soon", 2);
+  answers.stop = { stopped: true, since: NOW.toISOString(), live: 0, busy: false };
+  await comes("Waits until you press Resume", 0);
+  // Resume gives each mail a new minute. The list asks for it at once, so no old time shows.
+  const next = new Date((await page.evaluate(() => Date.now())) + 58_000).toISOString();
+  await page.route("**/api/resume", (route) => {
+    answers.stop = { stopped: false, since: null, live: 0, busy: false };
+    answers.outbox = box(send(14, { leaves: next }), send(15, { leaves: next }));
+    return route.fulfill({ json: { ...answers.stop, resumed: true } });
+  });
+  await button(page, "Resume").click();
+  await page.getByRole("heading", { name: "Leaves soon" }).waitFor();
+  assert.match(await row(page, "d-14").innerText(), /0:5\d/);
+  assert.deepEqual(page.errors, []);
+  await page.close();
+  // The first page of Activity says it in its title, and one time above the rows. The strip of the phone has one word for it.
+  const first = await start(PHONE, "#/activity", { ...answers, status });
+  await title(first, /No mail leaves now\.$/);
+  assert.equal(await first.locator(".list").getByText(LOOKS, { exact: true }).count(), 1);
+  assert.equal(await first.locator('.list [data-k^="r:d-"]').filter({ hasText: /\d:\d\d/ }).count(), 0);
+  await first.evaluate(() => (location.hash = "#/activity/outbox/d-14"));
+  await first.locator(".strip .spot p").getByText("Waits,").waitFor();
+  assert.equal((await first.locator(".strip .spot p").innerText()).replace(/\s+/g, " "), "Waits, 1 of 2");
+  await first.close();
 });
 
 test("long words and a small phone: nothing is cut or too wide", async () => {
