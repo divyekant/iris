@@ -5,9 +5,9 @@
 //! today in the time zone of the owner, no newer event came ([`newest`]),
 //! and it still waits ([`waits`]). Each read computes these conditions, so
 //! no writer of mail, jobs or changes must bring a thing back.
-//! A decision on a conversation or a sender ends its row (the triggers of
-//! migration 75), so the thing shows when the person takes that decision
-//! back. [`settle_later`] makes the return after a new event final.
+//! A decision on a conversation, a sender or an action of a change ends its
+//! row (the triggers of migration 75), so the thing shows when it waits
+//! again. [`settle_later`] makes the return after a new event final.
 //!
 //! A commitment has no row: Later calls its verb `defer`, and lists each
 //! deferred commitment.

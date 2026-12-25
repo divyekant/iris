@@ -74,6 +74,7 @@ no new event came. So a trigger of the store ends the row in the write of the de
 |---|---|
 | `v-` | the status of the conversation leaves `active` (a mute) |
 | `p-` | `kind` or `declined_at` of the sender changes (accept, decline, trust, reopen) |
+| `cs-` | an action starts or stops to wait for the person: a decision on one action, or an approval of a rule that goes back to review (specification 2, section 5.4) |
 | `w-` | the person removes the watch |
 
 **A thing that came back stays back.** "Newest" can fall: Iris deletes a mail or its
@@ -83,8 +84,7 @@ the same "newest" as the lists, so it covers each kind and each path. The lists 
 for the step: it only makes the return final. If the mail goes in less than one minute, the
 thing goes back to Later, as before that mail.
 
-The other kinds need none: a decided or withdrawn change, a decided topic and a decided rule
-proposal never wait again, and each move of a job adds an event.
+The other kinds need none: a decided topic and a decided rule proposal never wait again, and each move of a job adds an event.
 
 **A commitment** comes back with the step `reopen_deferred` of the engine, as each `defer`
 does now. The engine runs it at its start and one time each minute, so a commitment comes
@@ -235,6 +235,7 @@ or 409, and nothing changes.
 | A mail arrives between the look of the person and the POST | The mark covers the mail, so the thing stays away. The day still brings it back. A limit issue records it | `later_mark_is_of_the_write` |
 | Two tabs set the same thing aside | The writes run one after the other. The last day wins, and one row is not ended | `later_twice_keeps_one_row` |
 | A POST is sent again after a lost answer, or two come at the same time | No second row or ledger entry, the same answer | `later_twice_keeps_one_row`, `the_same_request_at_the_same_time_is_one_decision` |
+| A rule approved one action of a change that is away. Its policy changes, and the action goes back to review | The change shows, with no new revision | `an_action_that_goes_back_to_review_shows_the_change` |
 | The person declines a sender that is away, then reopens it | The sender is at the gate again. The same for a mute and its undo | `a_decision_that_is_taken_back_shows_the_thing` |
 | A new mail brings a thing back, and Iris then deletes or moves the mail | The thing stays in the brief | `a_thing_that_came_back_stays_back` |
 | One `defer` of an agent holds two commitments, and the person removes one from Later | 409, and both stay deferred | `an_undo_of_a_shared_defer_is_refused` |

@@ -3,7 +3,8 @@
 
 use iris_api::gate::{answer, gate_page};
 use iris_api::{brief_section, later, remove_later, set_later, Brief, Error};
-use serde_json::{json, Value};
+use iris_changeset::{ActionId, Verb};
+use serde_json::{json, Map, Value};
 
 mod things;
 use things::*;
@@ -342,6 +343,44 @@ fn a_decision_that_is_taken_back_shows_the_thing() {
     // The person did not bring back the days: the decisions ended them.
     assert_eq!(l.one::<i64>("SELECT sum(back) FROM later"), 0);
     assert_eq!(l.one::<i64>("SELECT count(ended_at) FROM later"), 3);
+}
+
+/// An approved action can go back to review with no new revision, when the
+/// rule that approved it changed. Then the change shows. So does a change
+/// with one more decision of the person.
+#[test]
+fn an_action_that_goes_back_to_review_shows_the_change() {
+    let l = Later::new("back-to-review");
+    let (s, a) = (&l.store, agent());
+    let cs = iris_changeset::create(s, &a, NOW).unwrap();
+    for m in ["m-1", "m-2"] {
+        iris_changeset::add_action(s, cs, &a, Verb::Archive, &[m], &Map::new(), None).unwrap();
+    }
+    iris_changeset::submit(s, cs, &a, "Old news.", NOW).unwrap();
+    let id = format!("cs-{cs}");
+    let away = || l.brief(NOW).later.away.contains_key(&id);
+    let approve = |n: u32| {
+        let hash: String = l.one(&format!(
+            "SELECT hash FROM changeset_action WHERE changeset_id = {cs} AND n = {n}"
+        ));
+        let action = ActionId {
+            changeset: cs,
+            revision: 1,
+            n: n.into(),
+        };
+        iris_changeset::approve(s, action, &hash, NOW).unwrap();
+    };
+    l.set(&id, TOMORROW).unwrap().unwrap();
+    approve(2);
+    assert!(!away(), "the person works on the change");
+    l.set(&id, TOMORROW).unwrap().unwrap();
+    assert!(away());
+    l.exec(&format!(
+        "UPDATE changeset_action SET state = 'in_review', decided_by = 'engine',
+                reason = 'The rule changed.', decided_at = {NOW}
+          WHERE changeset_id = {cs} AND n = 2"
+    ));
+    assert!(!away());
 }
 
 /// A row whose thing is gone shows nowhere.

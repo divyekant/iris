@@ -44,8 +44,10 @@ END;
 -- A decision of the person on the thing ends its row. So when the person
 -- takes the decision back (an undo of `mute`, or a reopen of a sender), the
 -- thing waits again and shows: no new event came, so `mark` cannot say it.
--- The other kinds never wait again after a decision, and each move of a job
--- is an event. A trigger covers each writer of these columns.
+-- A decided action of a change can go back to review with no new revision,
+-- when the rule that approved it changed. The other kinds never wait again
+-- after a decision, and each move of a job is an event. A trigger covers
+-- each writer of these columns.
 CREATE TRIGGER later_item AFTER UPDATE OF status ON item
 WHEN old.form = 'conversation' AND old.status = 'active' AND new.status IS NOT 'active'
 BEGIN
@@ -57,4 +59,10 @@ WHEN old.kind IS NOT new.kind OR old.declined_at IS NOT new.declined_at
 BEGIN
   UPDATE later SET ended_at = CAST(unixepoch('subsec') * 1000 AS INTEGER)
    WHERE kind = 'p' AND row_id = new.id AND ended_at IS NULL;
+END;
+CREATE TRIGGER later_action AFTER UPDATE OF state ON changeset_action
+WHEN (old.state IN ('proposed', 'in_review')) IS NOT (new.state IN ('proposed', 'in_review'))
+BEGIN
+  UPDATE later SET ended_at = CAST(unixepoch('subsec') * 1000 AS INTEGER)
+   WHERE kind = 'cs' AND row_id = new.changeset_id AND ended_at IS NULL;
 END;
