@@ -314,8 +314,11 @@ engine computes them from the store. Nothing leaves the machine.
 
 Each request of the web client while the person is active (an input of the
 person in the last 5 minutes) has the header `x-iris-day: YYYY-MM-DD`, the
-local date of the person. A poll of a tab that nobody uses has no header.
-The API counts the measures from it:
+date of the client. A poll of a tab that nobody uses has no header.
+The API counts the measures on the day of the owner, in the time zone that the
+status gives (`time_zone`). The client does not know that zone before its first
+status, and its own date can be another one. The date of the header counts only
+when `time_zone` is `null`:
 
 - The first request of a day counts a use of that day, before the request
   runs. So a read of the measures already has the day.
@@ -323,8 +326,8 @@ The API counts the measures from it:
   that mail on that day. A mail counts once for each day, so a repeated
   request changes nothing.
 
-The day must be the date of the engine in UTC, or the day before or after
-it. A request with no header, or with another day, counts nothing and runs
+The date of the header must be the date of the engine in UTC, or the day before
+or after it. A request with no header, or with another day, counts nothing and runs
 as usual.
 
 ## State verbs

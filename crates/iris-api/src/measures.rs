@@ -14,8 +14,9 @@ use serde::Serialize;
 
 use crate::{rfc3339, Error, Result};
 
-/// The header of each request of the web client: the local date of the
-/// person, `YYYY-MM-DD`.
+/// The header of each request of the web client while the person is active:
+/// the date of the client, `YYYY-MM-DD`. The day that counts is the one of
+/// the owner ([`day_of_use`]).
 pub const DAY: &str = "x-iris-day";
 
 /// The number of the newest days of use that [`measures`] gives.
@@ -284,16 +285,10 @@ fn brief_seconds(ms: i64) -> i64 {
     (ms.max(0) + 999) / 1000
 }
 
-/// Count one use of the web client on `day` (the local date of the person,
-/// `YYYY-MM-DD`), and the open of the source mail `open` (an `m-` ID). A
-/// second count of the same use or open on the same day changes nothing,
-/// so a retry is safe. `now_ms` is the time of the engine. The day must be
-/// the date of the engine in UTC, or the day before or after it: the time
-/// zone of the person moves the date by at most one day.
-pub fn count_use(store: &Store, day: &str, open: Option<&str>, now_ms: i64) -> Result<()> {
-    let open = open
-        .map(|id| crate::read::row_of(id, iris_store::Kind::Message))
-        .transpose()?;
+/// True when `day` is a date (`YYYY-MM-DD`), and it is the date of `now_ms`
+/// in UTC, or the day before or after it: a time zone moves the date by at
+/// most one day.
+fn near(c: &rusqlite::Connection, day: &str, now_ms: i64) -> rusqlite::Result<bool> {
     let digits = day.len() == 10
         && day.bytes().enumerate().all(|(i, b)| {
             if i == 4 || i == 7 {
@@ -302,17 +297,47 @@ pub fn count_use(store: &Store, day: &str, open: Option<&str>, now_ms: i64) -> R
                 b.is_ascii_digit()
             }
         });
-    let near = digits
-        && store.read(|c| {
-            Ok(c.query_row(
-                "SELECT date(?1) IS ?1
-                   AND ?1 BETWEEN date(?2 / 1000, 'unixepoch', '-1 day')
-                              AND date(?2 / 1000, 'unixepoch', '+1 day')",
-                params![day, now_ms],
-                |r| r.get::<_, bool>(0),
-            )?)
-        })?;
-    if !near {
+    if !digits {
+        return Ok(false);
+    }
+    c.query_row(
+        "SELECT date(?1) IS ?1
+           AND ?1 BETWEEN date(?2 / 1000, 'unixepoch', '-1 day')
+                      AND date(?2 / 1000, 'unixepoch', '+1 day')",
+        params![day, now_ms],
+        |r| r.get(0),
+    )
+}
+
+/// The day that a request with the day `sent` counts: the day of `now_ms` in
+/// the time zone of the owner, which the status gives to the client too. The
+/// client does not know that zone before its first status, so its own date
+/// can be another one. It counts only when the computer has no name for its
+/// time zone, because then the client shows the zone of the browser. `None`
+/// when `sent` is no day near `now_ms`.
+pub fn day_of_use(store: &Store, sent: &str, now_ms: i64) -> Result<Option<String>> {
+    Ok(store.read(|c| {
+        if !near(c, sent, now_ms)? {
+            return Ok(None);
+        }
+        let zone = iris_store::time_zone(c)?;
+        Ok(Some(match zone.iana_name() {
+            Some(_) => iris_store::day_in(&zone, now_ms),
+            None => sent.to_owned(),
+        }))
+    })?)
+}
+
+/// Count one use of the web client on `day` (the date of the owner,
+/// `YYYY-MM-DD`), and the open of the source mail `open` (an `m-` ID). A
+/// second count of the same use or open on the same day changes nothing,
+/// so a retry is safe. `now_ms` is the time of the engine. The day must be
+/// the date of `now_ms` in UTC, or the day before or after it.
+pub fn count_use(store: &Store, day: &str, open: Option<&str>, now_ms: i64) -> Result<()> {
+    let open = open
+        .map(|id| crate::read::row_of(id, iris_store::Kind::Message))
+        .transpose()?;
+    if !store.read(|c| Ok(near(c, day, now_ms)?))? {
         return Err(Error::Query(format!(
             "the day must be a date (YYYY-MM-DD) of today: {day}"
         )));
@@ -359,9 +384,9 @@ impl Counter {
 }
 
 /// Count the measures of each request of the web client that has the
-/// header [`DAY`]: a use of that day before the request runs (so a read of
+/// header [`DAY`]: a use of its day ([`day_of_use`]) before the request runs (so a read of
 /// the measures includes it), and an open when `GET /api/messages/{id}`
-/// (the mail view) answers with success. A day that [`count_use`] refuses
+/// (the mail view) answers with success. A day that is not near today
 /// counts nothing, and the request runs as usual: the measures never stop
 /// the web client.
 pub async fn count(State(c): State<Counter>, req: Request, next: Next) -> Response {
@@ -369,7 +394,7 @@ pub async fn count(State(c): State<Counter>, req: Request, next: Next) -> Respon
         .headers()
         .get(DAY)
         .and_then(|v| v.to_str().ok())
-        .map(str::to_owned);
+        .and_then(|sent| day_of_use(&c.store, sent, crate::now_ms()).ok().flatten());
     let open = (req.method() == Method::GET)
         .then(|| req.uri().path().strip_prefix("/api/messages/"))
         .flatten()

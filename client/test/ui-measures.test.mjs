@@ -94,23 +94,10 @@ test("each day is the day of the owner, also when the browser has another date",
   await page.clock.setFixedTime(now);
   await page.route("**/api/status", (route) => route.fulfill({ json: { ...fixtures.status, time_zone: "Asia/Tokyo" } }));
   await page.route("**/api/measures", (route) => route.fulfill({ json: measures }));
-  const asked = page.waitForRequest("**/api/measures");
   await page.goto(new URL("/?look=new#/settings/measures", page.url()).href);
   await page.getByText("You opened 2 mails today. On November 14 it was 7.").waitFor();
   await page.getByText("On November 15 you did not open Iris.").waitFor();
   assert.match(await page.getByRole("img", { name: /^Mails that you opened/ }).getAttribute("aria-label"), /November 4: no use.*November 14: 7, November 15: no use, November 16: 5, November 17: 2\.$/);
-  assert.equal((await asked).headers()["x-iris-day"], "2026-11-17");
-  // The first requests of a page load come before the status. They have the day of the owner too, also in the old look.
-  for (const look of ["new", "old"]) {
-    const days = [];
-    const note = (r) => new URL(r.url()).pathname.startsWith("/api/") && days.push(r.headers()["x-iris-day"]);
-    page.on("request", note);
-    await page.goto(new URL(`/?look=${look}&again#/${look === "old" ? "" : "settings/"}measures`, page.url()).href);
-    await page.getByRole("img", { name: look === "old" ? /^Source mail opened/ : /^Mails that you opened/ }).waitFor();
-    page.off("request", note);
-    assert.ok(days.length > 1);
-    assert.deepEqual([...new Set(days)], ["2026-11-17"], look);
-  }
   await page.close();
 });
 

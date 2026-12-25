@@ -612,11 +612,9 @@ test("each measure says when it has no data, and the sentence names a missed tar
   assert.match(rows(at({ skipped: null, stopped: false }), now)[2].detail, /^A check stopped before its end\. Last check/);
 });
 
-test("each request while the person is active sends the day of the owner, and a poll of an idle tab does not", async () => {
+test("each request while the person is active sends the local day, and a poll of an idle tab does not", async () => {
   const { get } = await load("/src/api.ts");
   const { localDay, noteInput, ACTIVE_MS } = await load("/src/measures.ts");
-  const { access } = await load("/src/access.svelte.ts");
-  const zone = access.zone;
   const saved = globalThis.fetch;
   const sent = [];
   globalThis.fetch = async (url, init) => {
@@ -626,28 +624,16 @@ test("each request while the person is active sends the day of the owner, and a 
   try {
     // Invariant: a request sends the day only within ACTIVE_MS of an input of the person.
     noteInput(Date.now() - ACTIVE_MS - 1000);
-    access.zone = null;
     await get("notices");
     noteInput();
-    await get("notices");
+    await get("status");
     await get("messages/m-1");
-    const local = localDay();
-    // These two zones are 26 hours apart, so they never have the same date, and one of them is not that of the browser.
-    const days = [];
-    for (access.zone of ["Pacific/Kiritimati", "Etc/GMT+12"]) {
-      days.push(new Date(Date.now() + (access.zone === "Etc/GMT+12" ? -12 : 14) * 3_600_000).toISOString().slice(0, 10));
-      await get("messages/m-1");
-    }
-    assert.notEqual(days[0], days[1]);
     assert.deepEqual(sent, [
       ["/api/notices", undefined],
-      ["/api/notices", local],
-      ["/api/messages/m-1", local],
-      ["/api/messages/m-1", days[0]],
-      ["/api/messages/m-1", days[1]],
+      ["/api/status", localDay()],
+      ["/api/messages/m-1", localDay()],
     ]);
   } finally {
-    access.zone = zone;
     globalThis.fetch = saved;
   }
 });

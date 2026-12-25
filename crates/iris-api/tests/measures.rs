@@ -21,7 +21,10 @@ const NOON: i64 = 1_794_830_400_000;
 fn store(name: &str) -> Arc<Store> {
     let dir = std::env::temp_dir().join(format!("iris-api-measures-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
-    Arc::new(Store::open(&dir).unwrap())
+    let s = Store::open(&dir).unwrap();
+    // The day of a use is in the zone of the owner. The computer of the test can have another one.
+    s.set_time_zone(Some("UTC")).unwrap();
+    Arc::new(s)
 }
 
 async fn call(store: &Arc<Store>, req: Request<Body>) -> (StatusCode, Value) {
@@ -177,6 +180,30 @@ async fn use_and_open_count_on_the_day_of_the_person() {
     assert_eq!(got[0], json!({"day": day, "opens": 2}));
     assert_eq!(got[1], json!({"day": "2020-01-31", "opens": 30}));
     assert_eq!(got[27]["day"], "2020-01-05");
+}
+
+/// Invariant: a use and an open count on the day of the owner, whatever the
+/// date of the browser is. The first request of a page load comes before the
+/// client knows the zone, and the zone can change since the last visit.
+#[tokio::test]
+async fn a_use_counts_on_the_day_of_the_owner_and_not_of_the_browser() {
+    // These two zones are 26 hours apart, so they never have the same date.
+    for (name, zone, hours) in [
+        ("east", "Pacific/Kiritimati", 14),
+        ("west", "Etc/GMT+12", -12),
+    ] {
+        let s = store(&format!("zone-{name}"));
+        two_messages(&s);
+        s.set_time_zone(Some(zone)).unwrap();
+        for sent in [-1, 0, 1] {
+            let sent = iris_api::rfc3339(now() + sent * 86_400_000)[..10].to_string();
+            for uri in ["/api/status", "/api/messages/m-1", "/api/measures"] {
+                assert_eq!(visit(&s, uri, Some(&sent)).await, StatusCode::OK);
+            }
+        }
+        let owner = iris_api::rfc3339(now() + hours * 3_600_000)[..10].to_string();
+        assert_eq!(days(&s), vec![(owner, 1)], "{zone}");
+    }
 }
 
 /// Invariant: the opens of a day are the distinct mails that the person

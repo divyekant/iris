@@ -1,6 +1,6 @@
 // The measures of the manifesto, "How we measure Iris" (card R5-12). The engine
 // computes them on this machine (GET /api/measures). Nothing leaves the machine.
-// Each request of the web client while the person is active sends the day of the owner (header
+// Each request of the web client while the person is active sends its day (header
 // x-iris-day, in api.ts): the engine counts the day as a day of use, and a mail view as an
 // open. A poll of a tab that nobody uses sends no day, so it is not a day of use.
 import { access } from "./access.svelte.ts";
