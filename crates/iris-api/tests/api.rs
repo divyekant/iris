@@ -591,6 +591,60 @@ async fn conversations_by_their_latest_message() {
     assert_ne!(ids(&p["items"]), order);
 }
 
+/// The page says when the mail of each item arrived. The sender chooses the
+/// date of the header, and Iris can make an item long after its mail.
+#[tokio::test]
+async fn items_say_when_their_mail_arrived() {
+    let dir = temp("mailed");
+    let (store, _) = filled(&dir);
+    let made: Vec<String> = [3, 1, 2]
+        .into_iter()
+        .zip(1..)
+        .map(|(mail, n)| {
+            let doc = json!({"published": "2031-01-01T00:00:00Z"});
+            format!("f-{}", add_item(&store, "feed", "new", mail, n, doc))
+        })
+        .collect();
+    store
+        .write(|tx| {
+            for (mail, day) in [(1, 3), (2, 1), (3, 2)] {
+                let at = 1_790_000_000_000_i64 + day * 86_400_000;
+                tx.execute(
+                    "UPDATE message SET internal_date = ?2 WHERE id = ?1",
+                    [mail, at],
+                )?;
+                // The header says the opposite order.
+                tx.execute(
+                    "UPDATE header SET date = ?2 WHERE message_id = ?1",
+                    [mail, 2 * at - day * 172_800_000],
+                )?;
+            }
+            Ok(())
+        })
+        .unwrap();
+    let (_, p) = get(&store, "/api/items?form=feed").await;
+    assert_eq!(ids(&p["items"]), [&made[1], &made[0], &made[2]]);
+    let date = |day: i64| iris_api::rfc3339(1_790_000_000_000 + day * 86_400_000);
+    assert_eq!(
+        p["mailed"],
+        json!({ &made[1]: date(3), &made[0]: date(2), &made[2]: date(1) })
+    );
+    // Only for the items of the page.
+    let (_, p) = get(&store, "/api/items?form=feed&limit=1").await;
+    assert_eq!(p["mailed"], json!({ &made[1]: date(3) }));
+    // A mail that left the mailbox keeps its date.
+    store
+        .write(|tx| {
+            tx.execute_batch(
+                "UPDATE message SET gone_at = 1 WHERE id = 1; UPDATE item SET status = 'gone'",
+            )?;
+            Ok(())
+        })
+        .unwrap();
+    let (_, p) = get(&store, "/api/items?form=feed&status=gone&limit=1").await;
+    assert_eq!(p["mailed"], json!({ &made[1]: date(3) }));
+}
+
 #[tokio::test]
 async fn items_by_id_and_by_page() {
     let dir = temp("items");
@@ -2355,6 +2409,8 @@ async fn the_held_list_has_each_hostile_mail_once_newest_first() {
     assert_eq!(all["messages"][6]["received"], Value::Null);
     let (_, one) = get(&store, "/api/messages/m-6").await;
     assert_eq!(received(&one), dates[5]);
+    // The page of a mail says which mailbox has it, with two accounts.
+    assert_eq!(one["account"], "a-1");
     for limit in 1..=7 {
         let mut seen = Vec::new();
         let mut uri = format!("/api/held?limit={limit}");

@@ -14,8 +14,10 @@ import MailPage from "./places/MailPage.svelte";
 import Brief from "./places/Brief.svelte";
 import Ask from "./places/Ask.svelte";
 import Change from "./places/Change.svelte";
+import Job from "./places/Job.svelte";
 import Check from "./places/Check.svelte";
 import Did from "./places/Did.svelte";
+import Outgoing from "./places/Outgoing.svelte";
 import Slow from "./places/Slow.svelte";
 import Write from "./places/Write.svelte";
 import Handled from "./places/Handled.svelte";
@@ -49,9 +51,11 @@ export const PAGES: [RegExp, Component<{ id: string }> | Component][] = [
   [/^m-/, MailPage],
   [/^ask$/, Ask],
   [/^cs-/, Change],
+  [/^j-/, Job],
   [/^l-/, Did],
   [/^slow$/, Slow],
   [/^write/, Write as Component<{ id: string }>],
+  [/^d-/, Outgoing as Component<{ id: string }>],
   [/^check$/, Check],
   [/^handled$/, Handled],
   [/^hidden$/, Hidden],

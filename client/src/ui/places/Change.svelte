@@ -4,7 +4,7 @@
   approval names the changes that you saw (docs/spec/02-changeset-policy-ledger.md, section 5.5).
 -->
 <script lang="ts" module>
-  import { held, hold, unhold } from "../hold.svelte.ts";
+  import { held, hold, sure, unhold } from "../hold.svelte.ts";
 
   // What the person does with a request stays when its page closes: the answer that goes out now, and what is not ticked.
   type Step = { key: string; yes: string[]; no: string[]; words: string; unsure?: boolean; part?: boolean; end?: boolean };
@@ -37,6 +37,7 @@
   import Way from "../parts/Way.svelte";
   import type { Bar, FaceLook, Item, Step as Press } from "../parts/types";
   import { agoAt } from "../say";
+  import { settle } from "../settled.svelte.ts";
   import { near, walk } from "../walk.svelte.ts";
   import { words } from "../words.svelte.ts";
   import JobSide from "./JobSide.svelte";
@@ -116,11 +117,16 @@
   /** Do a step of the person once. Its key is new each time, because a request can come back to the person. */
   function run(step: Partial<Step>, work: () => Promise<unknown>, ms: number): Promise<boolean> {
     if (busy) return Promise.resolve(false);
-    const key = `${id}:${++count}`;
+    const name = `${id}:${++count}`;
     change(() => {
-      steps[id] = { yes: [], no: [], words: "", ...step, key };
+      steps[id] = { yes: [], no: [], words: "", ...step, key: name };
     });
-    return hold(key, work, why, ms);
+    const end = hold(name, work, why, ms);
+    // The row of the brief gets quiet only when nothing of the request waits for the person any more.
+    const all = waiting.every((a) => step.yes?.includes(key(a)) || step.no?.includes(key(a)));
+    const said = step.end ? "You ended it" : step.words ? "You asked for a change" : !all ? "" : step.yes?.length ? "You approved it" : step.no?.length ? "You said no" : "";
+    if (said) settle(id, said, "done", sure(end), `${it?.c.revision}`);
+    return end;
   }
   function why(e: unknown): string {
     const code = (e as { status?: number }).status;
@@ -227,7 +233,7 @@
         open: { label: "Ask to change", icon: "talk" },
       } : undefined,
       tell: tell(),
-      read: chosen.some(mail) ? "Read the mail" : undefined,
+      read: chosen.some(mail) ? "Read on" : undefined,
       no: chosen.length ? no : undefined,
       main: chosen.length ? { label: approve(chosen.length, waiting.length), tone: "go", act: () => decide(chosen) } : { ...no, tone: "go" },
     };

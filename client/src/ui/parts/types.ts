@@ -89,7 +89,7 @@ export type Bar = {
   no?: Step;
   /** The main step, at the right end. */
   main?: Step;
-  /** The words that the main step acts on are long, such as a mail to approve: the phone brings the person to the end of them first, with a button that says this ("Read the mail"). They have the attribute `data-read="text"`. */
+  /** The words that the main step acts on are long, such as a mail to approve: the phone brings the person to the end of them first, with a button that says this ("Read on"). They have the attribute `data-read="text"`. */
   read?: string;
   /** One line that says what the next press does. */
   tell?: string;

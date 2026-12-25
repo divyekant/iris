@@ -5,6 +5,7 @@
 -->
 <script lang="ts">
   import { onDestroy, tick } from "svelte";
+  import { accountFact } from "../../access.svelte.ts";
   import { answerSender, download, get, own, releaseMessage, wrote, type Item, type Message } from "../../api";
   import { capital } from "../../format";
   import { danger } from "../danger";
@@ -136,18 +137,22 @@
   let all = $state(false);
   const LONG = 120;
   const people = (list: string) => (all || list.length <= LONG + 40 ? list : `${list.slice(0, LONG)}…`);
-  const facts = $derived([
+  const lists = $derived([
     { name: "To", value: people(mail?.to || "The mail names nobody") },
     ...(mail?.cc ? [{ name: "Cc", value: people(mail.cc) }] : []),
+  ]);
+  const rest = $derived([
     ...(mail?.trusted_sender ? [{ name: "Sender", value: "You trust this address" }] : []),
+    ...accountFact(mail?.account),
   ]);
   const cut = $derived(!all && [mail?.to, mail?.cc].some((list) => (list?.length ?? 0) > LONG + 40));
 </script>
 
 {#snippet aside()}
   <div class="facts">
-    <Facts {facts} />
+    <Facts facts={lists} />
     {#if cut}<Btn label="Show each address" tiny act={() => (all = true)} />{/if}
+    {#if rest.length}<Facts facts={rest} />{/if}
   </div>
   {#if mail?.found.length}<Near title="From this mail" rows={mail.found} />{/if}
 {/snippet}
@@ -207,7 +212,7 @@
 <style>
   .facts {
     display: grid;
-    gap: 8px;
+    gap: 12px;
     justify-items: start;
   }
   .end {

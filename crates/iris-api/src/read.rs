@@ -171,6 +171,8 @@ pub struct MessageSummary {
 pub struct Message {
     #[serde(flatten)]
     pub summary: MessageSummary,
+    /// The account that has the message (`a-1`).
+    pub account: String,
     /// The date of the mail provider. The sender chooses `date`, so a screen
     /// shows this one for hostile mail. `None` when the provider gave none.
     pub received: Option<String>,
@@ -380,6 +382,12 @@ pub struct Page {
     pub items: Vec<Value>,
     /// The `before` value of the next page, or `None` on the last page.
     pub next: Option<String>,
+    /// For each item, the date that orders the list without `latest`: the
+    /// date that the mail provider gives to the origin message, also after
+    /// the mail left the mailbox (when the store does not have the message any
+    /// more: the time when Iris made the item). The sender chooses the
+    /// date of the header, so a list by date must not use that one.
+    pub mailed: serde_json::Map<String, Value>,
 }
 
 /// A filter of [`items`]. Each field that is `None` matches each item.
@@ -541,10 +549,14 @@ pub struct Found {
     /// The IDs of the hits that are hostile mail (`hostile_mail!`). A screen
     /// must not show the name that such a sender gives itself.
     pub hostile: Vec<String>,
+    /// The watch that waits for the same search. An add of a watch for this
+    /// text gives this one.
+    pub watch: Option<String>,
 }
 
-/// [`search`] for the screen, with the hits that are hostile mail. With
-/// `open`, the person still types: the last word can be the start of a word.
+/// [`search`] for the screen, with the hits that are hostile mail and the
+/// watch for this search. With `open`, the person still types: the last word
+/// can be the start of a word. A watch takes the full words.
 pub fn find(store: &Store, text: &str, open: bool, limit: u32) -> Result<Found> {
     check_limit(limit)?;
     let ids = match open {
@@ -566,7 +578,12 @@ pub fn find(store: &Store, text: &str, open: bool, limit: u32) -> Result<Found> 
             }
         }
         let messages = summaries(c, &ids)?;
-        Ok(Found { messages, hostile })
+        let watch = iris_store::waiting_watch(c, text)?.map(|id| format!("w-{id}"));
+        Ok(Found {
+            messages,
+            hostile,
+            watch,
+        })
     })?)
 }
 
@@ -849,7 +866,7 @@ pub fn items(store: &Store, filter: &Filter, limit: u32) -> Result<Page> {
     let (outer, inner) = (date("item"), date("i"));
     let items = store.read(|c| {
         let mut st = c.prepare(&format!(
-            "SELECT id, form, status, doc, {MATTER}, {ready} FROM item
+            "SELECT id, form, status, doc, {MATTER}, {ready}, {mailed} AS mailed FROM item
              WHERE (?1 IS NULL OR form = ?1)
                AND (status = ?2 OR (?2 IS NULL AND status != 'gone'))
                AND (?3 IS NULL OR json_extract(doc, '$.type') = ?3)
@@ -857,11 +874,12 @@ pub fn items(store: &Store, filter: &Filter, limit: u32) -> Result<Page> {
                AND (?4 IS NULL OR ({outer}, id) <
                     (SELECT {inner}, i.id FROM item i WHERE i.id = ?4))
              ORDER BY {outer} DESC, id DESC LIMIT ?5",
-            ready = ready_columns(c)?
+            ready = ready_columns(c)?,
+            mailed = mailed_sql("item")
         ))?;
         let rows = st.query_map(
             params![filter.form, filter.status, filter.kind, before, limit + 1],
-            ready_doc_of,
+            |r| Ok((ready_doc_of(r)?, r.get::<_, i64>("mailed")?)),
         )?;
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
     })?;
@@ -870,11 +888,20 @@ pub fn items(store: &Store, filter: &Filter, limit: u32) -> Result<Page> {
         items.truncate(limit as usize);
         items
             .last()
-            .and_then(|d| d["id"].as_str().map(str::to_string))
+            .and_then(|(d, _)| d["id"].as_str().map(str::to_string))
     } else {
         None
     };
-    Ok(Page { items, next })
+    let mailed = items
+        .iter()
+        .filter_map(|(d, at)| Some((d["id"].as_str()?.to_string(), rfc3339(*at).into())))
+        .collect();
+    let items = items.into_iter().map(|(d, _)| d).collect();
+    Ok(Page {
+        items,
+        next,
+        mailed,
+    })
 }
 
 /// The date of the origin message of the item row `t`, also when the message
@@ -1691,7 +1718,7 @@ pub(crate) fn message_row(
             "SELECT m.thread_id, coalesce(h.date, m.internal_date), h.from_name, h.from_addr,
                     h.subject, h.to_addrs, h.cc_addrs, b.text, m.gone_at IS NOT NULL, m.hostile,
                     m.released, m.gone_at IS NULL AND m.understood_at IS NULL,
-                    m.internal_date
+                    m.internal_date, m.account_id
              FROM message m LEFT JOIN header h ON h.message_id = m.id
              LEFT JOIN body b ON b.message_id = m.id WHERE m.id = ?1",
             [row],
@@ -1712,6 +1739,7 @@ pub(crate) fn message_row(
                     },
                     Message {
                         summary: empty_summary(),
+                        account: format_id(Kind::Account, r.get(13)?),
                         received: r.get::<_, Option<i64>>(12)?.map(rfc3339),
                         to: r.get(5)?,
                         cc: r.get(6)?,

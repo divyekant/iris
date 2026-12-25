@@ -77,3 +77,17 @@ test("each reason of the API has a sentence and a command that exists", () => {
   // A new reason still shows.
   assert.equal(say({ problem: "Something new." }).title, "Something new.");
 });
+
+test("a fault of the page itself has words for the person, and not for a programmer", async () => {
+  const { own } = await load("src/api.ts");
+  assert.equal(own(new Error("The mail changed.")), "The mail changed.");
+  for (const run of [() => undefined.map, () => JSON.parse("{"), () => nothing]) {
+    let fault;
+    try {
+      run();
+    } catch (e) {
+      fault = e;
+    }
+    assert.equal(own(fault), "Iris got an answer that this page cannot read.");
+  }
+});

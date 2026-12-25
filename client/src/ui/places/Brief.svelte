@@ -19,11 +19,13 @@
   import Way from "../parts/Way.svelte";
   import { clockTime, fullDay, shortDay } from "../say";
   import { screen } from "../screen.svelte.ts";
+  import { zoned } from "../zoned.svelte.ts";
 
   const list = briefNow();
   const brief = $derived(list.brief.data);
   const status = $derived(list.status.data);
-  const day = $derived(fullDay(list.now.toISOString()));
+  // The line keeps its place while the day is not sure.
+  const day = $derived(zoned() ? fullDay(list.now.toISOString()) : "\u00a0");
 
   // While the first copy runs, the brief grows.
   const copy = $derived(status && copying(status).length ? status.messages : null);
@@ -61,14 +63,12 @@
 
 {#snippet did()}<Way label={handled ? `Iris handled ${n(handled)} ${handled === 1 ? "mail" : "mails"} today` : "See what Iris did"} act={() => open("handled")} />{/snippet}
 
-{#if !brief}
-  {#if list.brief.error}
-    <Head title="Iris could not load your brief." over={day}>Nothing is lost.{#if list.groups.length}{" "}Here is the rest.{/if}</Head>
-    <p class="foot"><Btn label="Try again" tone="go" act={() => void list.retry()} /></p>
-  {:else}
-    <Head title="Your brief comes now." over={day}>{#if list.groups.length}Here is the rest.{/if}</Head>
-    {#if !list.groups.length}<div class="wait" role="status" aria-label="Your brief comes now">{#each { length: screen.small ? 6 : 8 } as _, i (i)}<i></i>{/each}</div>{/if}
-  {/if}
+{#if !zoned() || (!brief && !list.brief.error)}
+  <Head title="Your brief comes now." over={day}>{#if list.groups.length}Here is the rest.{/if}</Head>
+  {#if !list.groups.length}<div class="wait" role="status" aria-label="Your brief comes now">{#each { length: screen.small ? 6 : 8 } as _, i (i)}<i></i>{/each}</div>{/if}
+{:else if !brief}
+  <Head title="Iris could not load your brief." over={day}>Nothing is lost.{#if list.groups.length}{" "}Here is the rest.{/if}</Head>
+  <p class="foot"><Btn label="Try again" tone="go" act={() => void list.retry()} /></p>
 {:else}
   {#if copy}
     <Head title="Your first brief grows now." over={day}>
@@ -92,7 +92,7 @@
   {/if}
 {/if}
 
-{#if brief || list.brief.error || list.groups.length || quiet}
+{#if zoned() && (brief || list.brief.error || list.groups.length || quiet)}
   {#if list.news}
     <Hint icon="down" fresh k="news" act={() => list.accept()}>{list.news === 1 ? "1 new thing came in. Show it" : `${n(list.news)} new things came in. Show them`}</Hint>
   {/if}

@@ -135,7 +135,9 @@ a second job on purpose is a second form.
   the remove takes any item ID with its row number.
 - The job page (`GET /api/jobs/{id}`) gets a `scope` list: each active ref
   with its ID, its kind and a label (the subject of the first message of a
-  thread, the title of an item), and the count of granted messages.
+  thread that an agent can read now, the title of an item if an agent
+  can read the message that made it, or null), and the count and the newest
+  one of the granted messages that an agent can read now.
 
 ### Web client
 

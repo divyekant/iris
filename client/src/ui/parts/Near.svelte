@@ -1,6 +1,6 @@
 <!-- What is near a thing: other pages of Iris, under one title in its voice. -->
 <script lang="ts" module>
-  export type NearRow = { id: string; title: string; sub?: string; /** The number of its mark in the text of the page. */ n?: number; act: () => void };
+  export type NearRow = { id: string; title: string; sub?: string; /** The number of its mark in the text of the page. */ n?: number; act?: () => void };
 </script>
 
 <script lang="ts">
@@ -18,15 +18,23 @@
 <section>
   <h2 class="voice">{title}</h2>
   {#each rows as { id, title: name, sub, n, act } (id)}
-    <button type="button" class:marked={!!n} onclick={() => change(act)}>
-      {#if n}<span class="n" aria-hidden="true">{n}</span>{/if}
-      <strong>{name}<Icon name="ahead" size={12} line={2.4} /></strong>
-      {#if sub}<small class="fine muted">{sub}</small>{/if}
-    </button>
+    {#if act}
+      <button type="button" class:marked={!!n} onclick={() => change(act)}>
+        {#if n}<span class="n" aria-hidden="true">{n}</span>{/if}
+        <strong>{name}<Icon name="ahead" size={12} line={2.4} /></strong>
+        {#if sub}<small class="fine muted">{sub}</small>{/if}
+      </button>
+    {:else}
+      <!-- Iris does not have it any more, so there is no page to open. -->
+      <p><strong>{name}</strong>{#if sub}<small class="fine muted">{sub}</small>{/if}</p>
+    {/if}
   {/each}
 </section>
 
 <style>
+  p {
+    padding: 8px 0;
+  }
   button {
     display: block;
     width: calc(100% + 24px);

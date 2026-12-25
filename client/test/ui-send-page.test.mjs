@@ -97,7 +97,7 @@ test("what holds an approved mail: sending is off, Iris is stopped, observe mode
 test("phone: a long mail shows to its end before Approve, and No and the words to the author stay", async () => {
   const body = [{ text: "One more line of a long mail.\n".repeat(60) }, { text: "The last line." }];
   const { page } = await start(PHONE, one({ drafts: { 1: reminder({ body }) } }));
-  const read = button(page, "Read the mail");
+  const read = button(page, "Read on");
   await read.waitFor();
   assert.equal(await button(page, "Approve").count(), 0);
   await button(page, "No").waitFor();
@@ -180,7 +180,7 @@ test("the page of a mail fits on each screen, also with long words", async () =>
     const { page } = await start({ viewport, isMobile: small, hasTouch: small, reducedMotion: "reduce" }, one({ drafts: drafts(), actions: [send(1, { flags })], sending: false }));
     assert.deepEqual(await misfits(page), [], `${viewport.width} x ${viewport.height}`);
     // On the phone, the button shows the mail to its end first.
-    for (let i = 0; i < 20 && !(await said(page, "You approved this mail").count()); i++) (await button(page, /^(Approve|Read the mail)$/).click({ timeout: 500 }).catch(() => {}), await page.clock.runFor(300));
+    for (let i = 0; i < 20 && !(await said(page, "You approved this mail").count()); i++) (await button(page, /^(Approve|Read on)$/).click({ timeout: 500 }).catch(() => {}), await page.clock.runFor(300));
     await comes(page, "Waits, because sending is off");
     assert.deepEqual(await misfits(page), [], `${viewport.width} x ${viewport.height}, after the answer`);
     await end(page);
@@ -304,6 +304,20 @@ test("the person goes to another page while the no goes out: the draft does not 
   await new Promise((r) => setTimeout(r, 900));
   await page.clock.runFor(1000);
   assert.match(await page.evaluate(() => location.hash), /m-55210$/);
+  await end(page);
+});
+
+test("the row of the brief gets quiet only when nothing of the request waits for the person", async () => {
+  const { page } = await start(DESKTOP, one({ actions: [send(), send(2)], drafts: { 1: reminder(), 2: reminder({ draft: "d-22", to: [{ address: "sam@x.example" }] }) } }));
+  const row = page.locator(".list [data-k='r:cs-90']");
+  await row.waitFor();
+  await button(page, "More").first().click();
+  await page.getByText(/^Write the mail to .* myself/).first().click();
+  await page.waitForFunction(() => location.hash.includes("/write/d-2"));
+  assert.equal(await row.getByText("You said no").count(), 0);
+  await page.goBack();
+  await button(page, "No").click();
+  await row.getByText("You said no").waitFor();
   await end(page);
 });
 

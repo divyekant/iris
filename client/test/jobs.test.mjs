@@ -143,6 +143,15 @@ test("a wait on a thread that is gone says so, with no link", () => {
   assert.match(wait.text, /The mail is gone\./);
 });
 
+test("a wait on a thread that the agent cannot read has no link, and does not say that the mail is gone", () => {
+  const d = structuredClone(fx.jobDetails["j-12"]);
+  d.threads["t-8841"] = { id: "t-8841", gone: false, subject: null };
+  const wait = j.steps(d).find((s) => s.key === "e1");
+  assert.equal(wait.mail, undefined);
+  assert.match(wait.text, /waits for a reply/);
+  assert.doesNotMatch(wait.text, /gone/);
+});
+
 test("a wait never names who must reply: the newest mail of the thread can be your own", async () => {
   const d = structuredClone(fx.jobDetails["j-12"]);
   d.threads["t-8841"] = { ...d.threads["t-8841"], from: { name: "You", address: "you@example.com" } };

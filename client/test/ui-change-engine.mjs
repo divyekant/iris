@@ -115,6 +115,7 @@ export async function engine(page, { mode = "apply", stopped = false, author = {
         return n % 97 === 13 ? { id, gone: true } : { id, thread: `t-${n}`, date: time(now - (n % 50) * 24 * HOUR), from: { name, address: `news@${n % 4}.example` }, subject, labels: ["INBOX"] };
       }) } });
     }
+    if (path === "changesets") return route.fulfill({ json: { changesets: doc.state === "open" ? [doc] : [] } });
     if (path === "changesets/cs-90/drafts") return route.fulfill({ json: { drafts: doc.actions.filter((a) => ["proposed", "in_review"].includes(a.decision?.state) && at.drafts[a.n]).map((a) => ({ revision: a.revision, n: a.n, ...at.drafts[a.n] })) } });
     const draft = Object.values(at.drafts).find((d) => path === `drafts/${d.draft}`);
     const plain = (parts) => parts.map((p) => p.text).join("");

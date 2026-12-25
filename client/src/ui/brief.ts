@@ -43,6 +43,8 @@ export type Thing = {
   code?: string;
   /** The notices (`n-3`) and the watches (`w-2`) that brought it. They end with the answer to the thing. */
   told?: string[];
+  /** The question or the request that it is about. Another one under the same page needs a new answer. */
+  version?: string;
   /** The person answered it, and its page is still open. */
   calm?: boolean;
   /** Its source, if that source can have more than it gave. */
@@ -137,10 +139,14 @@ const code = (item: Item): Thing => ({
   code: item.code,
 });
 
+/** What a job wants from the person now. `session`: the last one, when nobody works on it. */
+export const jobVersion = (job: Pick<Job, "updated" | "state">, session?: string): string => (job.state === "working" ? `${job.updated} ${session ?? ""}` : job.updated);
 /** The words that ask. An agent tells the story first, and the page has all of it. */
-const asks = (question: string) => question.trim().split(/(?<=[.?!])\s+/).filter((part) => part.endsWith("?")).at(-1) ?? question;
-export const question = (job: Job, now: Date): Thing => ({ id: job.id, title: job.question ? asks(job.question) : job.goal, sub: job.goal, face: { icon: "agent", square: true }, chip: dueChip({ at: job.due }, now) });
-export const stalled = ({ job }: Idle, now: Date): Thing => ({ id: job.id, title: job.goal, sub: "No agent works on it", face: { icon: "agent", square: true }, chip: dueChip({ at: job.due }, now) });
+export const asks = (question: string) => question.trim().split(/(?<=[.?!])\s+/).filter((part) => part.endsWith("?")).at(-1) ?? question;
+/** Iris asks this at the due date of each job (`DUE_QUESTION` of iris-job), so the row says which job it is. */
+const DUE = "The due date passed. Answer to go on, or end the job.";
+export const question = (job: Job, now: Date): Thing => ({ id: job.id, title: job.question && job.question !== DUE ? asks(job.question) : job.goal, sub: job.question === DUE ? "The due date passed" : job.goal, face: { icon: "agent", square: true }, chip: dueChip({ at: job.due }, now), version: jobVersion(job) });
+export const stalled = ({ job, session }: Idle, now: Date): Thing => ({ id: job.id, title: job.goal, sub: "No agent works on it", face: { icon: "agent", square: true }, chip: dueChip({ at: job.due }, now), version: jobVersion(job, session) });
 
 const DOES: Record<string, string> = {
   archive: "archive", inbox: "bring back", label: "label", unlabel: "remove a label from", read: "mark as read", unread: "mark as unread", trash: "trash", untrash: "bring back",
@@ -151,6 +157,7 @@ export function change(c: Change): Thing | null {
   if (!open.length) return null;
   const iris = c.author.kind === "triage" || c.author.kind === "local" || c.author.name === "iris";
   const who = iris ? "Iris" : agentName(c.author.name);
+  const version = `${c.revision}`;
   const look: FaceLook = { icon: iris ? "iris" : "agent", square: true };
   const sends = open.filter(mail);
   if (sends.length) {
@@ -159,17 +166,17 @@ export function change(c: Change): Thing | null {
     const to = draft?.to.map((t) => t.address) ?? [];
     const title = sends.length > 1 ? `Send ${things(sends.length, "mail")}` : `${sends[0].verb === "send" ? "Send" : "Save"} a mail${to.length ? ` to ${to[0]}${to.length > 1 ? ` and ${to.length - 1} more` : ""}` : ""}`;
     const subject = draft?.subject.map((p) => p.text).join("");
-    return { id: c.id, title, sub: subject ? `${who} wrote “${subject}”` : `${who} asks to send it`, face: look };
+    return { id: c.id, title, sub: subject ? `${who} wrote “${subject}”` : `${who} asks to send it`, face: look, version };
   }
   const mails = new Set(open.flatMap((a) => a.resolved.messages)).size;
   const items = new Set(open.flatMap((a) => a.targets.items ?? [])).size;
   const what = mails ? things(mails, "mail") : things(items || open.length, "thing");
   const verbs = [...new Set(open.map((a) => a.verb))];
   const only: Action | false = verbs.length === 1 && new Set(open.map(verb)).size === 1 && open[0];
-  if (c.author.kind === "triage" && !only) return { id: c.id, title: `Tidy ${what} in your inbox`, sub: `Iris asks to ${list(verbs.map((v) => DOES[v] ?? v))} them`, face: look };
+  if (c.author.kind === "triage" && !only) return { id: c.id, title: `Tidy ${what} in your inbox`, sub: `Iris asks to ${list(verbs.map((v) => DOES[v] ?? v))} them`, face: look, version };
   const title = only ? `${verb(only)} ${only.verb === "restore" ? things(only.targets.ledger?.length ?? 0, "earlier change") : what}` : `Change ${what}`;
   const short = !only && verbs.every((v) => DOES[v]) ? ` to ${list(verbs.map((v) => DOES[v]))} them` : "";
-  return { id: c.id, title, sub: `${who} asks${short}`, face: look };
+  return { id: c.id, title, sub: `${who} asks${short}`, face: look, version };
 }
 
 const DAY = 86_400_000;
