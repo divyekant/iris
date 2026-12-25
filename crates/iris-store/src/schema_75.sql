@@ -66,3 +66,9 @@ BEGIN
   UPDATE later SET ended_at = CAST(unixepoch('subsec') * 1000 AS INTEGER)
    WHERE kind = 'cs' AND row_id = new.changeset_id AND ended_at IS NULL;
 END;
+-- The person removes a watch.
+CREATE TRIGGER later_watch_gone AFTER DELETE ON watch
+BEGIN
+  UPDATE later SET ended_at = CAST(unixepoch('subsec') * 1000 AS INTEGER)
+   WHERE kind = 'w' AND row_id = old.id AND ended_at IS NULL;
+END;

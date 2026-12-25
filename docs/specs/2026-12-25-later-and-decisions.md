@@ -84,7 +84,8 @@ the same "newest" as the lists, so it covers each kind and each path. The lists 
 for the step: it only makes the return final. If the mail goes in less than one minute, the
 thing goes back to Later, as before that mail.
 
-The other kinds need none: a decided topic and a decided rule proposal never wait again, and each move of a job adds an event.
+The other kinds need none: a decided topic and a decided rule proposal never wait again, and
+each move of a job adds an event.
 
 **A commitment** comes back with the step `reopen_deferred` of the engine, as each `defer`
 does now. The engine runs it at its start and one time each minute, so a commitment comes

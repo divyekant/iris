@@ -258,6 +258,8 @@ fn a_decided_thing_leaves_later() {
     iris_api::finish_job(s, 1, iris_job::End::Cancel, NOW).unwrap();
     assert!(iris_policy::propose::dismiss(s, 1, NOW / 1000).unwrap());
     assert!(iris_api::remove_watch(s, W).unwrap());
+    let open: i64 = l.one("SELECT count(*) FROM later WHERE kind = 'w' AND ended_at IS NULL");
+    assert_eq!(open, 0, "the removal of a watch ends its row at once");
     l.exec("UPDATE item SET status = 'quiet' WHERE id = 1");
     let b = l.brief(NOW);
     assert_eq!(things(&b), [C]);
