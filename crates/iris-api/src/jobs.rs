@@ -286,7 +286,8 @@ fn newest_session(c: &Connection, job: i64) -> Result<Value> {
 /// Which agent worked on `job`, and from when: `[{"at", "agent"}]`, the oldest
 /// first. A session that ended before its start did no work. One with the agent of the session before it adds nothing, so
 /// the list has one entry for each change of the agent. An event of the job
-/// names no agent; the page finds it here by the time.
+/// names no agent; the page finds it here by the time, so the time has its
+/// milliseconds, as an event does.
 fn agents(c: &Connection, job: i64) -> rusqlite::Result<Value> {
     let mut q = c.prepare_cached(
         "SELECT started_at, agent FROM (
@@ -295,7 +296,7 @@ fn agents(c: &Connection, job: i64) -> rusqlite::Result<Value> {
          WHERE before IS NULL OR before <> agent ORDER BY id",
     )?;
     let rows = q.query_map([job], |r| {
-        Ok(json!({ "at": rfc3339(r.get(0)?), "agent": r.get::<_, String>(1)? }))
+        Ok(json!({ "at": iris_job::rfc3339(r.get(0)?), "agent": r.get::<_, String>(1)? }))
     })?;
     rows.collect()
 }
@@ -312,7 +313,7 @@ fn summary(r: &rusqlite::Row) -> rusqlite::Result<Value> {
         .unwrap_or_else(|| json!({}));
     Ok(json!({
         "id": iris_changeset::format_changeset_id(r.get(0)?),
-        "at": rfc3339(r.get(1)?),
+        "at": iris_job::rfc3339(r.get(1)?),
         "state": r.get::<_, String>(2)?,
         "why": r.get::<_, Option<String>>(3)?,
         "actions": actions,

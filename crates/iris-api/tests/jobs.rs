@@ -258,7 +258,7 @@ async fn one_job_with_its_changesets_and_the_mail_of_its_waits() {
     assert_eq!(c["why"], "Old news.");
     // The policy of the first start proposes the action: it waits for you.
     assert_eq!(c["state"], "open");
-    assert_eq!(c["at"], iris_api::rfc3339(NOW + 10));
+    assert_eq!(c["at"], iris_job::rfc3339(NOW + 10));
     assert_eq!(c["actions"], json!({ "proposed": 1 }));
 
     let threads = v["threads"].as_object().unwrap();
@@ -596,13 +596,16 @@ async fn one_job_names_each_agent_that_worked_on_it() {
     .unwrap();
     iris_job::reap(&s, id, NOW + 45_001).unwrap();
     run(job, "codex", NOW + 50_000);
-    let at = |s: i64| format!("2026-11-16T00:00:{s}Z");
+    // An event and the next agent can be in one second: the page needs the milliseconds.
+    run(job, "claude-code", NOW + 50_900);
+    let at = |s: i64| format!("2026-11-16T00:00:{s}.000Z");
     assert_eq!(
         get(&s, &uri).await.1["agents"],
         json!([
             { "at": at(10), "agent": "codex" },
             { "at": at(40), "agent": "iris" },
             { "at": at(50), "agent": "codex" },
+            { "at": "2026-11-16T00:00:50.900Z", "agent": "claude-code" },
         ])
     );
 }
