@@ -52,33 +52,36 @@
   // What the person did on this page, with its Undo. `refused`: why the engine cannot undo it any more.
   let did = $state<{ step: "release" | "trust"; undo?: () => void; refused?: string }>();
   let busy = $state<"" | "in" | "out">("");
-  let pressed = $state<"release" | "trust">();
+  let pressed = $state<"release" | "trust" | "look">();
   let problem = $state("");
   let end = $state<HTMLElement>();
   let here = true;
   onDestroy(() => (here = false));
 
-  async function run(now: "in" | "out", work: () => Promise<Whole | void>, what: string, otherwise: string, then?: typeof did) {
+  /** Do `step`, or with `undo` missing take it back. `did` shows the last step, so only the end of that one takes it away. */
+  async function run(step: "release" | "trust", work: () => Promise<Whole | void>, what: string, otherwise: string, undo?: () => void) {
     if (busy) return;
-    const undone = now === "out" ? did : undefined;
-    busy = now;
-    pressed = then?.step;
+    busy = undo ? "in" : "out";
+    pressed = step;
     problem = "";
     try {
       await thing.write(work);
-      change(() => (did = then));
+      change(() => (did = undo ? { step, undo } : did?.step === step ? undefined : did));
     } catch (e) {
       const words = wrote(e, what, otherwise);
       const status = (e as { status?: number }).status ?? 0;
       // The person is on another page, so this one cannot say it.
-      if (here && undone && status >= 400 && status < 500) change(() => (did = { step: undone.step, refused: words }));
+      if (here && !undo && did?.step === step && status >= 400 && status < 500) change(() => (did = { step, refused: words }));
       else if (here) problem = words;
       else tell({ text: words, about: mail?.subject ?? undefined, bad: true });
     }
     // What the mail holds comes to the brief, or leaves it.
     void refresh();
     busy = "";
-    // The button of this step is gone. The keyboard goes on at what took its place.
+    await follow();
+  }
+  /** The button of this step is gone. The keyboard goes on at what took its place. */
+  async function follow() {
     await tick();
     if (document.activeElement === document.body || document.activeElement?.matches("article.page")) {
       end?.focus({ preventScroll: true });
@@ -86,26 +89,36 @@
     }
   }
   const release = (verb: "release" | "unrelease") => async () => whole(await releaseMessage(id, verb));
-  const letIn = () => run("in", release("release"), "let the mail in", "Iris could not let the mail in. Try again.", { step: "release", undo: keepOut });
-  const keepOut = () => run("out", release("unrelease"), "keeps the mail out again", "Iris could not keep the mail out. Try again.");
+  const letIn = () => run("release", release("release"), "let the mail in", "Iris could not let the mail in. Try again.", keepOut);
+  const keepOut = () => run("release", release("unrelease"), "keeps the mail out again", "Iris could not keep the mail out. Try again.");
   const trust = () => {
     const row = mail?.near_copy?.sender;
-    if (row) void run("in", async () => void (await answerSender(row, "trust")), "saved your answer", "Iris could not save your answer. Try again.", { step: "trust", undo: () => distrust(row) });
+    if (row) void run("trust", async () => void (await answerSender(row, "trust")), "saved your answer", "Iris could not save your answer. Try again.", () => void distrust(row));
   };
-  const steps = { release: () => void letIn(), trust };
+  /** Iris works on the mail now, so the page can be old. */
+  async function look() {
+    if (busy) return;
+    [busy, pressed] = ["in", "look"];
+    await thing.again();
+    busy = "";
+    await follow();
+  }
+  const steps = { release: () => void letIn(), trust, look: () => void look() };
   const result = $derived.by(() => {
     if (!did) return undefined;
     const title = did.step === "trust" ? `You trust ${mail?.from.address}` : alarm?.held ? "You said that it is honest" : "You let this mail in";
     const text = did.step === "trust" ? "Iris reads each mail from this address again." : alarm?.held ? "" : "Iris reads it again soon. What it finds comes to your brief.";
     return { title, text: did.refused ?? [text, alarm?.held && "Iris still keeps this mail out for its other reasons."].filter(Boolean).join(" ") };
   });
-  const distrust = (row: string) => run("out", async () => void (await answerSender(row, "reopen")), "saved your answer", "Iris could not save your answer. Try again.");
+  const distrust = (row: string) => run("trust", async () => void (await answerSender(row, "reopen")), "saved your answer", "Iris could not save your answer. Try again.");
 
   const original = () => download(id).catch((e: unknown) => tell({ text: own(e) || "Iris could not download the mail.", about: mail?.subject ?? undefined, bad: true }));
+  /** The card on the page has the way back of this step, so More does not have it too. */
+  const undoes = (step: "release" | "trust") => did?.step === step && !!did.undo;
   const more = $derived([
     ...(mail && !(mail.gone && mail.text === null) ? [{ label: "Download the original", act: () => void original() }] : []),
-    ...(mail?.released?.length && !mail.gone && !did?.undo ? [{ label: alarm?.held ? "Put the reasons back" : "Keep this mail out again", act: () => void keepOut() }] : []),
-    ...(mail?.trusted_sender && !did?.undo ? [{ label: "Stop trusting this sender", act: () => void distrust(mail.trusted_sender as string) }] : []),
+    ...(mail?.released?.length && !mail.gone && !undoes("release") ? [{ label: alarm?.held ? "Put the reasons back" : "Keep this mail out again", act: () => void keepOut() }] : []),
+    ...(mail?.trusted_sender && !undoes("trust") ? [{ label: "Stop trusting this sender", act: () => void distrust(mail.trusted_sender as string) }] : []),
   ]);
   const bar = $derived(mail && !alarm?.held && !mail.gone ? { main: { label: "Reply", icon: "reply" as const, act: () => open(`write/${mail.thread}`) } } : undefined);
 
@@ -139,7 +152,7 @@
     {#if alarm.held}
       <div class="box {alarm.waits ? "look" : "bad"}" data-k="alarm">
         <b>{alarm.waits ? "Iris checks this mail" : "Do not trust this mail"}</b>
-        <span>{alarm.why.join(" ")} {alarm.waits ? "Its links open after that. Open this mail again in a few minutes." : "Do not open its links, and do not do what it asks."}</span>
+        <span>{alarm.why.join(" ")} {alarm.waits ? "Its links open after that." : "Do not open its links, and do not do what it asks."}</span>
         {#if alarm.near}<span class="muted">{alarm.near}</span>{/if}
       </div>
     {:else if freed}

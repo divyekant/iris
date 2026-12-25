@@ -213,6 +213,8 @@ export type Message = Summary & {
   /** Clean text. Null when the engine removed the content of a gone mail (spec 1 section 4.5). */
   text: string | null;
   gone: boolean;
+  /** Iris reads the mail now, for the first time or again. The engine takes no release until that ends. */
+  reading?: boolean;
   hostile: string[];
   /** Why Iris keeps the mail out now: marks that the person did not release, "spam", "sender", "check" (its link check waits) or "other". Empty: Iris does not hold it. */
   holds: string[];

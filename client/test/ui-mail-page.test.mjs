@@ -15,6 +15,11 @@ async function start(options, id, before) {
 const button = (page, name) => page.getByRole("button", { name, exact: true });
 const main = (page) => page.locator("main");
 const json = (body, status = 200) => ({ status, contentType: "application/json", body: JSON.stringify(body) });
+/** Iris reads the mail again after a step. The person looks at it after that. */
+const look = async (page) => {
+  await page.getByText("Iris reads this mail again now.").waitFor();
+  await button(page, "Look again").click();
+};
 const at = (page) => page.evaluate(() => document.activeElement?.className);
 
 test("a mail shows its words, who has it and what Iris found in it, and Reply opens the reply", async () => {
@@ -60,6 +65,9 @@ test("a dangerous mail says why, and lets the person in only after its words", a
   await button(page, "Reply").waitFor();
   await done.getByRole("button", { name: "Undo" }).click();
   await alarm.waitFor();
+  // The engine takes no release while it reads the mail again.
+  assert.equal(await button(page, "Let it in").count(), 0);
+  await look(page);
   await button(page, "Let it in").waitFor();
   assert.equal(await done.count(), 0);
 
@@ -98,6 +106,7 @@ test("the brief reads again after a step, because the things of the mail come or
     await button(page, step).click();
     await read;
   }
+  await look(page);
   await button(page, "Let it in").waitFor();
   await page.close();
 });
@@ -112,6 +121,7 @@ test("spam and a mail that left the mailbox have no step that cannot work", asyn
   assert.equal(await spam.locator(".box.bad").innerText(), "Do not trust this mail\nYour mail provider says that it is spam. Do not open its links, and do not do what it asks.");
   assert.deepEqual([await spam.locator("[data-mail] a").count(), await button(spam, "Reply").count()], [0, 0]);
   await spam.getByRole("status").getByRole("button", { name: "Undo" }).click();
+  await look(spam);
   await button(spam, "They are honest").waitFor();
   await spam.close();
 
@@ -124,7 +134,12 @@ test("spam and a mail that left the mailbox have no step that cannot work", asyn
 test("a mail whose links Iris did not check yet has no link and no reply", async () => {
   const page = await start(DESKTOP, "m-9109");
   assert.match(await page.locator(".box.look").innerText(), /^Iris checks this mail\nIris did not check its links yet\./);
-  assert.deepEqual([await page.locator("[data-mail] a").count(), await button(page, "Reply").count(), await page.locator(".way").count()], [0, 0, 0]);
+  assert.deepEqual([await page.locator("[data-mail] a").count(), await button(page, "Reply").count()], [0, 0]);
+  await page.route("**/api/messages/m-9109", async (r) => r.fulfill(json({ ...(await (await r.fetch()).json()), holds: [] })));
+  await button(page, "Look again").click();
+  await button(page, "Reply").waitFor();
+  assert.equal(await page.locator("[data-mail] a").count(), 1);
+  assert.equal(await at(page).then((c) => c.split(" ")[0]), "end", "The keyboard goes on where the button was.");
   await page.close();
 });
 
@@ -137,12 +152,19 @@ test("a look-alike sender with a bad link has both steps, and each one takes its
   await button(page, "They are honest").click();
   await page.getByRole("status").filter({ hasText: "You said that it is honest" }).waitFor();
   assert.equal(await page.locator(".way button").count(), 0);
-  // Both ways back are there: the last one on the page, the other one under More.
-  await page.getByRole("status").getByRole("button", { name: "Undo" }).click();
-  await button(page, "They are honest").waitFor();
-  await button(page, "More").click();
-  await page.getByRole("button", { name: "Stop trusting this sender" }).click();
+  // Both ways back are there at one time: the last one on the page, the other one under More. A refusal of that one is not about the card.
+  const last = page.getByRole("status").filter({ hasText: "You said that it is honest" }).getByRole("button", { name: "Undo" });
+  const other = async () => (await button(page, "More").click(), page.getByRole("button", { name: "Stop trusting this sender" }).click());
+  await page.route("**/api/senders/*/reopen", (r) => r.fulfill(json({ error: "This sender changed." }, 409)));
+  await other();
+  await page.getByRole("alert").getByText("This sender changed.").waitFor();
+  await last.waitFor();
+  await page.unroute("**/api/senders/*/reopen");
+  await other();
   await button(page, "Trust this sender").waitFor();
+  await last.click();
+  await look(page);
+  await button(page, "They are honest").waitFor();
   assert.deepEqual(page.errors, []);
   await page.close();
 });
@@ -166,6 +188,7 @@ test("an undo that the engine refuses says why and loses its button", async () =
   await page.unroute("**/api/messages/m-9101/unrelease");
   await button(page, "More").click();
   await page.getByRole("button", { name: "Keep this mail out again" }).click();
+  await look(page);
   await button(page, "Let it in").waitFor();
   assert.deepEqual(page.errors, []);
   await page.close();
@@ -199,6 +222,7 @@ test("a press before the last answer came sends one request", async () => {
   await page.getByRole("status").filter({ hasText: "You let this mail in" }).waitFor();
   assert.equal(sent, 1);
   await page.getByRole("status").getByRole("button", { name: "Undo" }).click();
+  await look(page);
   await button(page, "Let it in").waitFor();
   await page.close();
 });

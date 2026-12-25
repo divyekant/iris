@@ -174,6 +174,10 @@ pub struct Message {
     /// text, never as markup.
     pub text: Option<String>,
     pub gone: bool,
+    /// Iris reads the message now, for the first time or again: its marks can
+    /// be of an older content. A release is not possible until that ends
+    /// (`iris_understand::store::release`).
+    pub reading: bool,
     /// The hostile marks of the message (specification 1, section 6.7).
     pub hostile: Vec<String>,
     /// Why Iris keeps the message out now, with no reason that the person
@@ -1538,7 +1542,7 @@ pub(crate) fn message_row(
         .query_row(
             "SELECT m.thread_id, coalesce(h.date, m.internal_date), h.from_name, h.from_addr,
                     h.subject, h.to_addrs, h.cc_addrs, b.text, m.gone_at IS NOT NULL, m.hostile,
-                    m.released
+                    m.released, m.gone_at IS NULL AND m.understood_at IS NULL
              FROM message m LEFT JOIN header h ON h.message_id = m.id
              LEFT JOIN body b ON b.message_id = m.id WHERE m.id = ?1",
             [row],
@@ -1563,6 +1567,7 @@ pub(crate) fn message_row(
                         cc: r.get(6)?,
                         text: r.get(7)?,
                         gone: r.get(8)?,
+                        reading: r.get(11)?,
                         hostile: hostile
                             .and_then(|h| serde_json::from_str(&h).ok())
                             .unwrap_or_default(),

@@ -3,9 +3,12 @@
 // writes none of them, except the domain of its address. The engine says if it holds the mail (`holds`), not this file.
 import { RELEASABLE, type Message } from "../api";
 
-type Mail = Pick<Message, "from" | "holds" | "released" | "near_copy" | "gone">;
-/** What the person can do, in words. `label`: the button. `release`: say that the checks are wrong. `trust`: trust the sender. */
-export type Way = { text: string; step?: "release" | "trust"; label?: string };
+type Mail = Pick<Message, "from" | "holds" | "reading" | "released" | "near_copy" | "gone">;
+/**
+ * What the person can do, in words. `label`: the button. `release`: say that the checks are wrong. `trust`: trust the
+ * sender. `look`: read the mail again, when Iris works on it now.
+ */
+export type Way = { text: string; step?: "release" | "trust" | "look"; label?: string };
 export type Danger = {
   /** Iris keeps the mail out now. */
   held: boolean;
@@ -53,7 +56,7 @@ export function danger(mail: Mail): Danger {
   const { holds } = mail;
   const from = domain(mail.from.address);
   if (!holds.length) return { held: false, waits: false, why: reasons(mail.released ?? [], from), near: "", ways: [] };
-  if (holds.every((reason) => reason === "check")) return { held: true, waits: true, why: reasons(holds, from), near: "", ways: [] };
+  if (holds.every((reason) => reason === "check")) return { held: true, waits: true, why: reasons(holds, from), near: "", ways: [{ text: "This takes a few minutes.", step: "look", label: "Look again" }] };
 
   const copy = holds.includes("sender") ? mail.near_copy : null;
   const why = copy ? ["Its address is almost the same as one that you know.", ...reasons(holds.filter((r) => r !== "sender"), from)] : reasons(holds, from);
@@ -65,7 +68,9 @@ export function danger(mail: Mail): Danger {
   const stays = (mine: string[]) => (holds.some((reason) => !mine.includes(reason)) ? " This mail stays out for its other reasons." : "");
   if (copy) ways.push({ text: `If you know this address, you can trust it. Iris then reads each mail from it.${stays(["sender"])}`, step: "trust", label: "Trust this sender" });
   const checks = holds.filter((reason) => RELEASABLE.includes(reason));
-  if (checks.length && !mail.gone) {
+  // The checks can be of an older content of the mail, so the engine takes no release now.
+  if (checks.length && !mail.gone && mail.reading) ways.push({ text: "Iris reads this mail again now. After that, you can say that it is honest.", step: "look", label: "Look again" });
+  else if (checks.length && !mail.gone) {
     const rest = stays(RELEASABLE);
     const what = [...(checks.some((r) => r !== "link") ? ["its sender"] : []), ...(checks.includes("link") ? ["its links"] : [])].join(" and ");
     ways.push({ text: rest ? `If you know that ${what} ${what === "its sender" ? "is" : "are"} honest, you can say so.${rest}` : "If you know that this mail is honest, you can let it in.", step: "release", label: !rest ? "Let it in" : what === "its sender" ? "It is honest" : "They are honest" });

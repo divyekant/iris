@@ -31,7 +31,9 @@ export function releasePost(id: string, verb: string): [number, unknown] {
   if (m.gone) return [409, { error: "This mail is gone." }];
   if (verb === "release" && !now.length) return [409, { error: "Iris holds this mail for a reason that you cannot release here." }];
   if (verb === "unrelease" && !m.released?.length) return [409, { error: "You did not release this mail." }];
-  return [200, (SPECIAL[id] = holding({ ...m, released: now }))];
+  SPECIAL[id] = holding({ ...m, released: now });
+  // Iris reads the mail again after each of them. The next look at it comes after that.
+  return [200, { ...SPECIAL[id], reading: true }];
 }
 /** The trust of the look-alike senders p-9102 and p-9110, and its end. */
 export function trust(sender: string, answer: string): GateAnswer {

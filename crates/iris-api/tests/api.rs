@@ -2151,6 +2151,7 @@ async fn the_holds_of_a_message_agree_with_the_gates_of_hostile_mail() {
             let (_, m) = get(&store, "/api/messages/m-3").await;
             let case = format!("{marks:?} spam {spam} sender {hostile} check {check}");
             assert_eq!(m["holds"], json!(want), "{case}");
+            assert_eq!(m["reading"], true, "Iris did not read this mail yet");
             assert!(m["text"].is_string(), "{case}");
             exec(&store, gates, []);
             let held: i64 = store

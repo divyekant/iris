@@ -12,11 +12,11 @@ const HOLDS = ["dmarc", "spoof", "link", "spam", "phishing", "check", "other", "
 const CAN = ["dmarc", "spoof", "link"];
 
 test("the words and the steps fit the reasons, for each set of reasons, senders and releases", () => {
-  for (const marks of parts(HOLDS)) for (const sender of ["", "sender", "copy"]) for (const released of [[], ["link"]]) for (const gone of [false, true]) {
+  for (const marks of parts(HOLDS)) for (const sender of ["", "sender", "copy"]) for (const released of [[], ["link"]]) for (const [gone, reading] of [[false, false], [true, false], [false, true]]) {
     const copy = sender === "copy";
     const holds = [...marks, ...(sender ? ["sender"] : [])];
-    const d = danger(mail({ holds, released, gone, near_copy: copy ? { sender: "p-1", of: "bamk.example" } : null }));
-    const at = JSON.stringify({ holds, released, sender, gone });
+    const d = danger(mail({ holds, released, gone, reading, near_copy: copy ? { sender: "p-1", of: "bamk.example" } : null }));
+    const at = JSON.stringify({ holds, released, sender, gone, reading });
     // The engine says if it holds the mail. Nothing here can make a held mail look safe.
     assert.equal(d.held, holds.length > 0, at);
     assert.equal(d.waits, holds.length === 1 && holds[0] === "check", at);
@@ -28,10 +28,10 @@ test("the words and the steps fit the reasons, for each set of reasons, senders 
     // Each step that the engine takes now is there, and no other one: a release for each check, and trust for a look-alike.
     const steps = d.ways.filter((w) => w.step);
     const can = holds.filter((h) => CAN.includes(h));
-    assert.deepEqual(steps.map((w) => w.step), [...(copy ? ["trust"] : []), ...(can.length && !gone ? ["release"] : [])], at);
+    assert.deepEqual(steps.map((w) => w.step), [...(copy ? ["trust"] : []), ...(d.waits || (can.length && reading) ? ["look"] : can.length && !gone ? ["release"] : [])], at);
     for (const way of d.ways) assert.equal(!!way.step, !!way.label, at);
     // A step promises to let the mail in only when nothing else holds it.
-    for (const way of steps) {
+    for (const way of steps.filter((w) => w.step !== "look")) {
       const rest = holds.some((h) => !(way.step === "trust" ? ["sender"] : CAN).includes(h));
       assert.equal(way.text.endsWith("This mail stays out for its other reasons."), rest, at);
       if (way.step === "release") assert.equal(way.label === "Let it in", !rest, at);
