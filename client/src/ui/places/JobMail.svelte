@@ -76,9 +76,10 @@
   });
   /** The rows are for the words from before the last key. They stay, because a list that blinks at each key is hard to read, but nobody can tick them. */
   const old = $derived(!!hits && hits.q !== query);
-  const has = $derived(new Set(doc.data?.scope?.map((r) => r.id)));
-  // Without words, these are the newest mails, and those that it reads already are no news.
-  const threads = $derived(told(hits?.messages ?? [], hits?.hostile).filter((t) => hits?.q || !has.has(t.thread)));
+  /** The conversations of the job, each with the newest mail that the job can read. A mail that came later is not in the job. */
+  const has = $derived(new Map(doc.data?.scope?.map((r) => [r.id, r.newest])));
+  // Without words, these are the newest mails. A conversation that the job reads up to its newest mail is no news.
+  const threads = $derived(told(hits?.messages ?? [], hits?.hostile).filter((t) => hits?.q || has.get(t.thread) !== t.first));
   const rows = $derived([...mind, ...threads.filter((t) => !mind.some((p) => p.thread === t.thread))]);
   const all = $derived(hits && hits.messages.length >= limit);
 
@@ -153,7 +154,7 @@
           {@const p = mind.find((x) => x.thread === r.thread)}
           {@const hit = threads.find((t) => t.thread === r.thread)}
           <li data-k="t:{r.thread}">
-            <Switch tick still={busy || (old && !p)} label={p?.mails ? title(p.mails, "Mail that the job cannot read now") : r.subject} note={p ? p.why || (p.mails ? found(p.mails) : "Iris looks at it") : has.has(r.thread) ? "It reads this already" : hit?.note} on={!!p} act={() => flip(r)} />
+            <Switch tick still={busy || (old && !p)} label={p?.mails ? title(p.mails, "Mail that the job cannot read now") : r.subject} note={p ? p.why || (p.mails ? found(p.mails) : "Iris looks at it") : has.has(r.thread) ? "It has this conversation already" : hit?.note} on={!!p} act={() => flip(r)} />
             {#if p?.mails}
               <!-- The job gets each of these, so the person sees each of these. -->
               <div class="mails">{#each p.mails as m (m.id)}<Line {...mailOf(m)} act={() => open(m.id)} />{/each}</div>

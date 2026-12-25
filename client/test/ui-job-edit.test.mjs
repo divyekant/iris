@@ -185,12 +185,27 @@ test("an inbox with no other mail says so, and names no mail that is not there",
   await end(page);
   // The job has the newest 50 mails, and an older one comes with "Show more".
   const mail = Array.from({ length: 51 }, (_, i) => ({ ...MAIL[2], id: `m-${900 - i}`, thread: i < 50 ? "t-3000" : "t-50", date: new Date(Date.UTC(2026, 9, 12) - i * 3_600_000).toISOString() }));
-  const full = await start(DESKTOP, { mail }, true);
+  const scope = [{ id: "t-3000", kind: "thread", label: "Renewal for 2027", messages: 6, newest: "m-900" }];
+  const full = await start(DESKTOP, { mail, doc: job("working", { scope }) }, true);
   await says(full.page, "The job reads your newest mails already.");
   await button(full.page, "Show more").click();
   await full.page.getByRole("checkbox", { name: /Quote for the new site/ }).waitFor();
   await says(full.page, "These are your newest mails.");
   await end(full.page);
+});
+
+test("a new mail of a conversation that the job has stands in the list, and one press gives it to the job", async () => {
+  const { page, at } = await start(DESKTOP, { mail: [{ ...MAIL[2], id: "m-3001", thread: "t-3000", subject: "Re: Renewal for 2027" }] }, true);
+  await says(page, "These are your newest mails.");
+  await says(page, "It has this conversation already");
+  await page.getByRole("checkbox", { name: /Renewal for 2027/ }).click();
+  await button(page, "Add this mail").click();
+  await page.getByText("The job can read it now").waitFor();
+  assert.deepEqual(at.calls.at(-1)[1], { thread: "t-3000", messages: ["m-3001"] });
+  // Now the job reads all of it, so it is no news.
+  await page.locator("main .btn, main button").getByText(/Add more mail|Choose the mail/).click();
+  await says(page, "Your inbox has no other mail now. Search for an older one.");
+  await end(page);
 });
 
 test("one search for each change of the words, and a late answer about a conversation changes nothing", async () => {

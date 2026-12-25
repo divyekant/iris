@@ -12,6 +12,7 @@
   const off: Record<string, boolean> = $state({});
   // The last words that went out with no answer that they arrived. The same words again keep their key, and the engine
   // writes one comment for one key. Other words, and the same words after an answer, are new words with a new key.
+  // A page load forgets this and the words in the field. Then the page shows the words that the engine has, so nobody must guess.
   const tries: Record<string, { revision: number; text: string; key: string }> = {};
   let count = 0;
 </script>

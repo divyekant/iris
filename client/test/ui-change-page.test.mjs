@@ -432,6 +432,27 @@ test("words that arrived with no answer go out again with their key, until the p
   await end(at.page);
 });
 
+test("after a page load, the request shows the words that arrived, and the field has no old words", async () => {
+  const at = await wishes();
+  const [mine, other] = ["Keep the receipts.", "Only the news."];
+  for (const [plan, text] of [[["down", "down"], other], [["lost", "lost"], mine]]) {
+    await at.open();
+    at.plan = plan;
+    await at.ask(text);
+    await at.go();
+    await says(at.page, DOUBT);
+    await at.page.reload();
+    await at.page.locator("main h1").waitFor();
+    // Only the second words arrived.
+    if (text === mine) await says(at.page, `“${mine}”`);
+    assert.equal(await at.page.getByText("You asked for a change").count(), text === mine ? 1 : 0);
+    assert.equal(await at.open(), "");
+    await button(at.page, "Close").click();
+  }
+  assert.deepEqual(at.said(), [mine]);
+  await end(at.page);
+});
+
 test("the mails of a change come 40 at a time, and a mail that is gone opens nothing", async () => {
   const { page } = await start(DESKTOP);
   const mails = page.locator("main li").first().locator(".line");
