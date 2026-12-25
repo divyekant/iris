@@ -84,7 +84,7 @@ export function step(page: string, doc: Doc): Pick<Step, "now" | "shows" | "wron
 }
 
 /** What the engine says about an answer. With `changed` false or no `record`, the thing had it already, for example from another window. */
-type Made = { changed?: boolean; entry?: string; record?: number | null } | null | undefined;
+type Made = { changed?: boolean; entry?: string; record?: number | null; changeset?: string } | null | undefined;
 
 /** Why a step did not work, for the person. `read`: the page has a newer answer of the engine, so it shows what is true. */
 export function why(error: unknown, otherwise: string, read = false): string {
@@ -114,7 +114,9 @@ function run(page: string, now: "goes" | "back", told: string[], doc: Doc, work:
     mine.yours = now === "goes" ? made?.changed !== false && made?.record !== null : undefined;
     mine.made = now === "goes" ? made : undefined;
     mine.at = moment();
-    // What brought the thing goes with it. If that fails, it is a row of its own again, so nothing is lost.
+    // What brought the thing goes with it. If that fails, it is a row of its own again, so nothing is lost. An answer that
+    // changed nothing has no way back, so it ends nothing.
+    if (mine.yours === false) return void (mine.told = []);
     const ended = await Promise.allSettled(told.map(ends));
     // One that was done already belongs to another window, so the way back does not touch it.
     if (now === "goes") mine.told = told.filter((_, i) => ended[i].status === "fulfilled" && (ended[i].value as Made)?.changed !== false);
@@ -144,7 +146,13 @@ export function answer(page: string, said: string, doc: Doc, work: () => Promise
   if (steps.get(page)?.now === "back") return void runs.get(page)?.then(() => answer(page, said, doc, work, side, as), () => {});
   if (steps.get(page)?.now) return;
   const told = (find(known(), [page])?.told ?? []).filter((id) => id !== page);
-  settle(page, said, side, run(page, "goes", told, doc, work, (id) => (id.startsWith("n-") ? doneNotice(id) : removeWatch(id)), "Iris could not save your answer. Try again.", as));
+  const over = [page];
+  const ends = async (id: string) => {
+    const made = await (id.startsWith("n-") ? doneNotice(id) : removeWatch(id));
+    over.push(id);
+    return made;
+  };
+  settle(page, said, side, run(page, "goes", told, doc, work, ends, "Iris could not save your answer. Try again.", as).then(() => over));
 }
 
 /** The person takes the answer back. Its notices and its watches come back with it. */

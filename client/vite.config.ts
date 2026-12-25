@@ -1,6 +1,7 @@
 import { defineConfig } from "vite";
 import { svelte } from "@sveltejs/vite-plugin-svelte";
 import { act, answer, answerJob, answerSender, jobPost, laterGet, laterPost, laterDone, askAnswer, replyDraft, decide, noticePost, undoPost, outboxPost, zonePost, policyPost, raw, startJob, stopPost, watchPost, withdraw, writePost, writeStop, file, undoDecision, modelPost } from "./dev/fixtures.ts";
+import { skipBundle, unskipBundle } from "./dev/fixtures.ts";
 import { releasePost } from "./dev/mails.ts";
 import { topicPost } from "./dev/topics.ts";
 import { engineProxy } from "./dev/proxy.ts";
@@ -178,6 +179,19 @@ export default defineConfig(({ mode }) => {
               res.statusCode = code;
               res.setHeader("content-type", "application/json");
               res.end(JSON.stringify(out));
+            });
+            return;
+          }
+          const bundle = url.match(/^\/(brief\/bundle-(\d+)\/skip|changesets\/(cs-\d+)\/unskip)$/);
+          if (bundle && req.method === "POST") {
+            let text = "";
+            req.on("data", (part: Buffer) => (text += part));
+            req.on("end", () => {
+              const body = JSON.parse(text || "{}");
+              const done = bundle[2] ? skipBundle(Number(bundle[2]), body) : unskipBundle(bundle[3]) ? {} : undefined;
+              res.statusCode = done ? 200 : 404;
+              res.setHeader("content-type", "application/json");
+              res.end(JSON.stringify(done ?? { error: "Not found." }));
             });
             return;
           }

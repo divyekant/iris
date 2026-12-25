@@ -16,6 +16,7 @@ import TypePage from "./places/TypePage.svelte";
 import MailPage from "./places/MailPage.svelte";
 import Brief from "./places/Brief.svelte";
 import Ask from "./places/Ask.svelte";
+import Bundle from "./places/Bundle.svelte";
 import Change from "./places/Change.svelte";
 import Job from "./places/Job.svelte";
 import JobEdit from "./places/JobEdit.svelte";
@@ -31,6 +32,7 @@ import Hidden from "./places/Hidden.svelte";
 import Ignored from "./places/Ignored.svelte";
 import NoticePage from "./places/NoticePage.svelte";
 import Person from "./places/Person.svelte";
+import Read from "./places/Read.svelte";
 import Signal from "./places/Signal.svelte";
 import Settings from "./places/Settings.svelte";
 import Mode from "./places/settings/Mode.svelte";
@@ -86,6 +88,8 @@ export const PAGES: [RegExp, Component<{ id: string }> | Component][] = [
   [/^check$/, Check],
   [/^handled$/, Handled],
   [/^hidden$/, Hidden],
+  [/^bundle\//, Bundle],
+  [/^f-/, Read],
   [/^n-/, NoticePage],
   [/^p-/, Person],
   [/^s-/, Signal],

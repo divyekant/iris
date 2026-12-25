@@ -223,6 +223,27 @@ test("a mail that came during a read is not in the answer: Later names what the 
   await page.close();
 });
 
+test("another window ignored the person first, and the notices do not come again: the notice of their mail is a row", async () => {
+  const one = (all) => ({ ...all, notices: all.notices.filter((n) => n.id === "n-3").map((n) => ({ ...n, message: { ...n.message, id: "m-60101", thread: "t-60101" } })) });
+  const page = await at(DESKTOP, { notices: one }, MARIA);
+  await button(page, "Ignore").waitFor();
+  const notice = page.locator('.list [data-k="r:n-3"]');
+  // The notice of the mail is in the row of the person.
+  assert.equal(await notice.count(), 0);
+  const other = (path) => page.request.post(new URL(`/api/senders/p-71/${path}`, page.url()).href, { data: {} });
+  assert.equal((await other("decline")).status(), 200);
+  page.answers = { notices: 503 };
+  await button(page, "Ignore").click();
+  await page.getByText("You ignored Maria").waitFor();
+  // It is there when the person goes on.
+  await page.evaluate(() => (location.hash = "#/brief/s-901"));
+  await notice.waitFor();
+  assert.deepEqual(page.sent.map(([path]) => path), ["senders/p-71/decline"]);
+  assert.equal((await other("reopen")).status(), 200);
+  assert.deepEqual(page.errors, []);
+  await page.close();
+});
+
 test("another window set the person aside until the same day: the page still brings them back", async () => {
   const page = await at(DESKTOP, {}, MARIA);
   await button(page, "Later").click();
