@@ -383,6 +383,60 @@ test("a copy of the tab sends other words with the same request: it gets its own
   await end(page);
 });
 
+test("from a thing, a new mail comes after a lost answer: Iris never starts a job that reads other mails than the page shows", async () => {
+  for (const made of [true, false]) {
+    let tries = 0;
+    const { page, at, paths } = await start(DESKTOP, {
+      fail: ({ path, sends, body }) => {
+        if (!sends || path !== "jobs") return 0;
+        if (++tries === 1) return made ? "lost" : "down";
+        // The real engine refuses other mails than the ones of now, if this request has no job.
+        return !made && !body.messages.includes("m-99999") ? 409 : 0;
+      },
+    }, "give/c-311");
+    await goal(page).fill("Send my comments.");
+    await button(page, "Start the job").click();
+    await says(page, "The job did not start");
+    await page.route("**/api/items/c-311/job", async (route) => {
+      const answer = await route.fetch();
+      const json = await answer.json();
+      await route.fulfill({ json: { ...json, messages: [...json.messages, { ...json.messages[0], id: "m-99999", subject: "One more point" }] } });
+    });
+    await page.reload();
+    await works(page, "New job");
+    await button(page, "Start the job").click();
+    if (made) {
+      await works(page, "Send my comments.");
+      await page.getByText("It does not read the same mails. What you chose is still in the form").waitFor();
+      assert.deepEqual(paths(), ["jobs", "jobs"], "Nobody starts.");
+      assert.deepEqual(at.calls[1][1].messages, at.calls[0][1].messages);
+    } else {
+      await says(page, "Fault of the test.");
+      assert.deepEqual(paths(), []);
+      await button(page, "Start the job").click();
+      await works(page, "Send my comments.");
+      await says(page, "Iris works on it now.");
+      assert.deepEqual(paths(), ["jobs", "run"]);
+      assert.ok(at.calls[0][1].messages.includes("m-99999"));
+    }
+    await end(page);
+  }
+});
+
+test("a copy of the tab with the same thing: the job of the other tab can read other mails, so the copy starts nobody", async () => {
+  const { job } = await import("./ui-job-engine.mjs");
+  const { page, at, paths } = await start(DESKTOP, {}, "give/c-311");
+  await goal(page).fill("Send my comments.");
+  at.request = await (await page.waitForFunction(() => JSON.parse(sessionStorage.getItem("iris.job.give/c-311"))?.request)).jsonValue();
+  at.taken = "j-150";
+  at.doc = job("working", { goal: "Send my comments.", session: null });
+  await button(page, "Start the job").click();
+  await works(page, "Send my comments.");
+  await page.getByText("This job has it already").waitFor();
+  assert.deepEqual(paths(), ["jobs"]);
+  await end(page);
+});
+
 test("Iris asks or ends before the answer of the start comes: the start worked", async () => {
   const { session } = await import("./ui-job-engine.mjs");
   for (const [event, end_, title] of [

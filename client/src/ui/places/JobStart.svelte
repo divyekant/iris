@@ -98,31 +98,37 @@
     const { due: day, until: old } = f;
     // A second try sends the same moment as the first one.
     const until = old !== undefined ? old : it ? dueValue(it, due) : keepDue(undefined, due);
+    const ids = list.map((m) => m.id);
+    let first = false;
+    let agrees = true;
     try {
       // One request makes one job. After the person saw that job, only other words or another day ask for a new one: not the ones of the job, and not the ones that made it.
-      if (f.shown !== undefined && ![f.shown, f.sent].includes(markOf(goal, due))) set({ request: crypto.randomUUID(), made: undefined, shown: undefined, sent: undefined });
-      if (f.made) return await goOn(f.made, goal, until, by, most);
-      // From here to the answer, the engine can have the job.
-      const messages = lost && f.asked ? f.asked : list.map((m) => m.id);
-      const first = f.sent === undefined;
+      if (f.shown !== undefined && ![f.shown, f.sent].includes(markOf(goal, due))) set({ request: crypto.randomUUID(), made: undefined, shown: undefined, sent: undefined, asked: undefined });
+      // A new mail can come before the second try. The job reads the mails of the first one, so it is not the job that the page shows now.
+      agrees = !f.asked || !mails?.data || [...f.asked].sort().join() === [...ids].sort().join();
+      if (f.made) return await goOn(f.made, goal, until, by, most, agrees);
+      // From here to the answer, the engine can have the job. Until it says no, each try names the mails of the first one: these are the mails of the job, or the engine refuses them.
+      const messages = f.asked ?? ids;
+      first = f.sent === undefined;
       // What the page chose for the person can change before a second try: the date of the thing, who can do it, the usual limit. Each try sends what the person saw at the first one.
       set({ due, until, who: by, ...(most ? { limit } : {}), asked: messages, sent: f.sent ?? markOf(goal, due) });
       const send = () => post<Job | null>("jobs", { goal, due: until, request: f.request, ...(thing ? { item: thing, messages } : {}) });
       const job = await send().catch(async (e) => {
         // A copy of a tab has the same request. This form sent nothing before, so a job with other words is the one of the other tab.
-        const theirs = first && e.body?.same ? await get<JobDetail>(`jobs/${e.body.job}`) : undefined;
+        const theirs = first && !thing && e.body?.same ? await get<JobDetail>(`jobs/${e.body.job}`) : undefined;
         if (!theirs || says(theirs.job, goal, until)) throw e;
         set({ request: crypto.randomUUID() });
         return send();
       });
       if (!job?.id) throw new Error("The answer has no job.");
       set({ made: job.id });
-      await begin(job.id, goal, by, most);
+      await (agrees ? begin(job.id, goal, by, most) : goOn(job.id, goal, until, by, most, false));
     } catch (e) {
       const { status = 0, body } = e as { status?: number; body?: { job?: string; same?: boolean } };
-      if (status === 409 && body?.job) return body.same ? await goOn(body.job, goal, until, by, most) : taken(body.job);
+      // From a thing, the copy of a tab does not know which mails the job of the other tab reads.
+      if (status === 409 && body?.job) return body.same && !(first && thing) ? await goOn(body.job, goal, until, by, most, agrees) : taken(body.job);
       // The engine looks for the job of this request first, so a sure "no" says that there is none.
-      if (status === 404 || status === 409) set({ asked: undefined, due: day, until: old });
+      if (status === 404 || status === 409) set({ asked: undefined, sent: undefined, due: day, until: old });
       trouble = own(e) || NONE;
       // The thing or its mail can be different now, and the page shows both.
       if (status) await Promise.all([item?.again(), mails?.again()]);
@@ -137,18 +143,18 @@
   /** The job has each choice of this form, also who does it. */
   const has = (d: JobDetail, goal: string, until: string | null, by: string, most: string) =>
     says(d.job, goal, until) && d.session?.agent === by && d.session.end !== "launch_failed" && (by !== "iris" || Number(d.cost?.limit_usd) === Number(most));
-  /** This form made the job before, and its start did not end. It goes on, if the job still says the same. This form changes no words of a job that is there. */
-  async function goOn(job: string, goal: string, until: string | null, by: string, most: string) {
+  /** This form made the job before, and its start did not end. It goes on, if the job still says the same and reads the same mails (`agrees`). This form changes nothing that a job says or reads. */
+  async function goOn(job: string, goal: string, until: string | null, by: string, most: string, agrees: boolean) {
     const d = await get<JobDetail>(`jobs/${job}`).catch(() => null);
     if (!d) return void (trouble = NONE);
-    const same = says(d.job, goal, until);
+    const same = agrees && says(d.job, goal, until);
     if (d.session || d.job.state !== "working" || !same) {
-      if (has(d, goal, until, by, most)) clear();
+      if (agrees && has(d, goal, until, by, most)) clear();
       else {
         // Somebody works on the job, or it ended, or it has other words.
         seen(same);
         const text = d.session?.end === "launch_failed" ? "The job is here, but it did not start" : d.session || d.job.state !== "working" ? "This job started before" : "This job is here already";
-        tell({ text, about: "What you chose is still in the form", step: here ? undefined : { label: "Open it", act: () => open(job) } });
+        tell({ text, about: `${agrees ? "" : "It does not read the same mails. "}What you chose is still in the form`, step: here ? undefined : { label: "Open it", act: () => open(job) } });
         return arrive(job, "");
       }
       return arrive(job, goal);
@@ -157,7 +163,7 @@
   }
   /** Another form or program made a job for the thing. The person sees that job. This form changes nothing in it, and stays, also when the job has the same words: they prove nothing. */
   function taken(job: string) {
-    set({ asked: undefined });
+    set({ asked: undefined, sent: undefined });
     tell({ text: "This job has it already", about: "What you chose is still in the form", step: here ? undefined : { label: "Open it", act: () => open(job) } });
     arrive(job, "");
   }

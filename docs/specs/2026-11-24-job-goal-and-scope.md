@@ -128,7 +128,14 @@ a second job on purpose is a second form.
 
   A copy of a browser tab has the same request ID. A form that sent nothing
   before, and gets `same: true` for a job with other words, is a copy. It
-  takes a new request ID and sends its start one more time.
+  takes a new request ID and sends its start one more time. From an item, the
+  copy does not know which mails that job reads, so it shows the job and
+  starts nobody.
+
+  From an item, each try sends the message IDs of the first one, until the
+  engine says no. So the form knows which mails the job reads. If the page
+  shows other mails now (a new mail came after a lost answer), the client
+  shows the job, says so and starts nobody.
 
   The start for a program of the person is no call: the job page shows the
   command. The start for Iris is `run` with the limit of the form. While
