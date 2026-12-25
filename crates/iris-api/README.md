@@ -26,7 +26,7 @@ data.
 
 ## Endpoints
 
-All endpoints in this table use `GET` and give JSON, except `/raw`. Times are RFC 3339 in
+All endpoints in this table use `GET` and give JSON, except `/raw` and the download of a file. Times are RFC 3339 in
 UTC. IDs have the format of specification 1, section 5.7 (`m-42`).
 
 | Endpoint | Gives |
@@ -46,6 +46,8 @@ UTC. IDs have the format of specification 1, section 5.7 (`m-42`).
 | `/api/search?q=&limit=` | `{"messages": [summary]}`, newest first. `q` is the search text of specification 1, section 5.6. `limit` is 1 to 200, default 50. |
 | `/api/messages/{id}` | One message: the summary, and `to`, `cc`, `text` (the clean text, or `null`), `gone`, `hostile` (the hostile marks, for example `["dmarc"]`), `sender_kind` (the kind of the sender row of the `From` address: `person`, `service`, `stranger` or `hostile`; a sender with no row or no kind is a `stranger`; if two rows have the address in a different case, the first kind of `hostile`, `stranger`, `service`, `person` is used, and a row with no kind counts as `stranger`) `released` (the hostile marks that the person released, below) and `items` (the IDs of the items that are not gone and that have the message as a source). |
 | `/api/messages/{id}/raw` | The raw source (RFC 5322) of the message, as a download (`message/rfc822`, `Content-Disposition: attachment`). |
+| `/api/messages/{id}/files` | `{"version", "files": [{"index", "name", "type", "size"}], "cut", "blocked"}`: the files of the message (card R6-42). See [Files of a mail](#files-of-a-mail). |
+| `/api/messages/{id}/files/{index}?version=` | The bytes of one file, as a download. See [Files of a mail](#files-of-a-mail). |
 | `/api/jobs?state=&limit=&after=` | `{"jobs": [...], "next", "sessions"}`: the jobs of the agents (card R4-09), newest first. `sessions` maps the ID of each `working` job of the page to its newest session, in the form of `session` of `/api/jobs/{id}`, or to null when the job has no session (issue 791). A job in another state has no entry. `state` is `open` (the default: `working`, `waiting` and `needs_you`) or one state: `working`, `waiting`, `needs_you` or `done`. Each job is the job document of `docs/spec/schema/job.schema.json` without `events`. `limit` is 1 to 200, default 50. `after` is the `next` value of the page before (a job ID, `j-12`); the page holds the jobs with a lower ID. Another `state`, or an `after` that is not a job ID, is a 400. |
 | `/api/items/{id}/summary` | `{"text", "based_on", "created", "model"}`: the summary of the thread of the origin message of the item (issue 478). `based_on` is the newest message that the summary read. The conditions are those of `"summary"` in `ready`: the item needs the person, and the summary is not stale. Else the answer is a 404. An ID that is not an item ID is a 400. Iris makes the summary in the background. This route only reads it. |
 | `/api/items/{id}/joinable` | `{"joinable": bool}`: true when the item (`c-`, `v-`, `r-` or `s-`) can join a matter now. The item is live (the rule of `matter_live`) and in no open matter. Another kind of ID is a 400. |
@@ -197,6 +199,20 @@ The changeset must be open for each decision. Each action of a decision must wai
 decisions write in one transaction. If one is refused (a hash that changed,
 an action that has a decision, a new revision that is a draft, or an action
 that is not in the changeset), nothing is written and the answer is a 409.
+
+## Files of a mail
+
+The files come from the raw message in the store
+(`docs/specs/2026-12-25-one-mail-undo-and-files.md`, section 3). Iris does not call
+the provider for a file.
+
+- A part of the message is a file when it has a file name, when its disposition is `attachment`, or when it is an attached message (one `.eml` file). Each other part is a file if it is not text and not a picture. So a picture in the text with no name is not in the list.
+- `name` is safe: no path, no control character, no character that changes the direction of the text, and at most 200 bytes. `type` is what the mail says: do not trust it. `size` is the size of the download in bytes.
+- `version` names the content that the list comes from. Send it with the download. If the message has other content now (a draft that changed), the answer is a 409: read the list again. A download with no valid `version` is a 400.
+- `cut` is true when a limit stopped the list, so the message can have more files.
+- `blocked` is null, or the reason why Iris does not give the files: hostile mail, and mail whose link check waits. The download is then a 409 with the same text.
+- A message whose source is not in the store is a 409 for both. An index that is not in the list is a 404.
+- The download always has `Content-Disposition: attachment`, `Content-Type: application/octet-stream`, `X-Content-Type-Options: nosniff` and `Content-Length`.
 
 ## Ledger
 
@@ -438,7 +454,7 @@ gets such a code through the engine socket.
 
 The API does not use a cookie. A browser sends a cookie to each port of a host,
 so a server of another OS user on another loopback port could get it. Storage
-belongs to one origin, with its port. A download of `/raw` needs the header
+belongs to one origin, with its port. A download of `/raw` or of a file needs the header
 too: fetch it, then save the blob. For a new code, run `iris open`.
 
 ## Bound address only
