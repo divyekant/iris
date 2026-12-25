@@ -33,14 +33,20 @@ function fold(text: string): { plain: string; at: Range[] } {
   return { plain, at };
 }
 
-/** Where each quote stands in the text. */
-function find(text: string, quotes: readonly string[]): Range[] {
+/** Where each quote stands in the text. The address behind the words of a link is not a place for it, because nobody sees it. */
+function find(text: string, quotes: readonly string[], links: readonly Link[]): Range[] {
   const wanted = quotes.map((quote) => fold(quote).plain).filter(Boolean);
   if (!wanted.length) return [];
   const { plain, at } = fold(text);
   return wanted.flatMap((quote): Range[] => {
-    const from = plain.indexOf(quote);
-    return from < 0 ? [] : [[at[from][0], at[from + quote.length - 1][1]]];
+    let next = 0;
+    for (let from = plain.indexOf(quote); from >= 0; from = plain.indexOf(quote, from + 1)) {
+      const range: Range = [at[from][0], at[from + quote.length - 1][1]];
+      while (links[next]?.to <= range[0]) next++;
+      const link = links[next];
+      if (!link?.words || range[0] < link.from + link.words.length || range[1] > link.to) return [range];
+    }
+    return [];
   });
 }
 
@@ -59,10 +65,46 @@ export function site({ text, host }: Part): string {
   return !host || text === host || text.startsWith(`${host}/`) ? "" : host;
 }
 
-// `[words](address)` or an address alone. An address can have pairs of round brackets. The address is always the complete one
-// of the mail, so a link never opens another page. No part of the pattern can take the letter of the part after it, so a
-// hostile text takes no long time.
-const LINK = /\[([^[\]\n]{1,300})\]\(([^()\s<>]+(?:\([^()\s<>]*\)[^()\s<>]*)*)\)|https?:\/\/[^\s<>()[\]"'`]+(?:\([^()\s<>]*\)[^\s<>()[\]"'`]*)*/g;
+/** An address in the text: alone, or behind words as `[words](address)`. */
+type Link = { from: number; to: number; words?: string; address: string };
+const START = /\[([^[\]\n]{1,300})\]\(|https?:\/\//gi;
+
+/**
+ * Each address of the text, by the rules of the engine (`clean_urls` in crates/iris-clean/src/url.rs). The address is always
+ * the complete one of the mail, so a link never opens another page. Each sign is read a fixed number of times, so a hostile
+ * text takes no long time.
+ */
+function linksOf(text: string): Link[] {
+  // The ")" of each "(". White space ends an address, so a pair cannot go over it.
+  const pair = new Map<number, number>();
+  let open: number[] = [];
+  for (const { 0: sign, index } of text.matchAll(/[()<>\s]/g)) {
+    if (sign === "(") open.push(index);
+    else if (sign !== ")") open = [];
+    else if (open.length) pair.set(open.pop() as number, index);
+  }
+  const out: Link[] = [];
+  START.lastIndex = 0;
+  for (let hit = START.exec(text); hit; hit = START.exec(text)) {
+    const from = hit.index;
+    let to = START.lastIndex;
+    if (hit[1] !== undefined) {
+      const end = pair.get(to - 1) ?? to;
+      if (end === to) START.lastIndex = from + 1;
+      else out.push({ from, to: (START.lastIndex = end + 1), words: hit[1], address: text.slice(to, end) });
+      continue;
+    }
+    for (let depth = 0; to < text.length && !/[\s<>"'[\]{}|\\^`]/.test(text[to]); to++) {
+      if (text[to] === "(") depth++;
+      else if (text[to] === ")" && !depth--) break;
+    }
+    // The end of a sentence is not a part of an address.
+    const address = text.slice(from, to).replace(/[.,;:!?]+$/, "");
+    out.push({ from, to: from + address.length, address });
+    START.lastIndex = to;
+  }
+  return out;
+}
 
 function link(words: string, address: string): Part {
   const goes = page(address);
@@ -74,34 +116,33 @@ function link(words: string, address: string): Part {
 
 /** A long address shows its site and the start of its path. */
 function short(href: string): string {
-  const rest = href.replace(/^https?:\/\/(www\.)?/, "").replace(/\/$/, "");
+  const rest = href.replace(/^https?:\/\/(www\.)?/i, "").replace(/\/$/, "");
   return rest.length > 48 ? `${rest.slice(0, 47)}…` : rest;
 }
 
-/** The parts of one line, which starts at `at` in the full text. */
-function parts(line: string, at: number, said: readonly Range[]): Part[] {
+/** The parts of the text between two places of one line. */
+function parts(text: string, start: number, end: number, said: readonly Range[], links: readonly Link[]): Part[] {
   const out: Part[] = [];
   const mark = (from: number, to: number) => said.some(([a, b]) => a < to && b > from);
   const words = (from: number, to: number) => {
     // Cut the words where a quote starts or ends.
     const cuts = [from, ...said.flat().filter((n) => n > from && n < to).sort((a, b) => a - b), to];
     for (let i = 1; i < cuts.length; i++) {
-      const text = line.slice(cuts[i - 1] - at, cuts[i] - at);
-      if (text) out.push(mark(cuts[i - 1], cuts[i]) ? { text, said: true } : { text });
+      const piece = text.slice(cuts[i - 1], cuts[i]);
+      if (piece) out.push(mark(cuts[i - 1], cuts[i]) ? { text: piece, said: true } : { text: piece });
     }
   };
-  let done = 0;
-  for (const hit of line.matchAll(LINK)) {
-    // The end of a sentence is not a part of an address.
-    const raw = hit[1] === undefined ? hit[0].replace(/[.,;:!?]+$/, "") : hit[0];
-    words(at + done, at + hit.index);
-    const goes = hit[1] === undefined ? page(raw) : null;
-    const part = hit[1] === undefined ? goes && { text: short(raw), ...goes } : link(hit[1], hit[2]);
-    if (!part) words(at + hit.index, at + hit.index + raw.length);
-    else out.push(mark(at + hit.index, at + hit.index + raw.length) ? { ...part, said: true } : part);
-    done = hit.index + raw.length;
+  let done = start;
+  for (const { from, to, words: shown, address } of links) {
+    const goes = shown === undefined ? page(address) : null;
+    const part = shown === undefined ? goes && { text: short(address), ...goes } : link(shown, address);
+    // An address that opens nothing is words.
+    if (!part) continue;
+    words(done, from);
+    out.push(mark(from, to) ? { ...part, said: true } : part);
+    done = to;
   }
-  words(at + done, at + line.length);
+  words(done, end);
   return out;
 }
 
@@ -110,11 +151,15 @@ function parts(line: string, at: number, said: readonly Range[]): Part[] {
  * gets no address to open and no mark, so no part of Iris can make a link of it.
  */
 export function blocks(text: string, quotes: readonly string[] = [], bad = false): Block[] {
-  const said = bad ? [] : find(text, quotes);
+  const links = linksOf(text);
+  const said = bad ? [] : find(text, quotes, links);
   const out: Block[] = [];
   let open: Block | null = null;
   let at = 0;
+  let next = 0;
   for (const line of text.split("\n")) {
+    const first = next;
+    while (links[next]?.from < at + line.length) next++;
     const mark = /^[ \t]*(?:(#{1,6}[ \t]+)|((?:[-*+•]|\d{1,3}[.)])[ \t]+)|((?:>[ \t]?)+))?/.exec(line) as RegExpExecArray;
     const kind = mark[1] ? "head" : mark[2] ? "item" : mark[3] ? "quote" : "text";
     const rest = line.slice(mark[0].length).trimEnd();
@@ -123,7 +168,7 @@ export function blocks(text: string, quotes: readonly string[] = [], bad = false
     if (!rest && !lead) open = kind === "quote" ? open : null;
     else if (/^[-*_=~][-*_=~ \t]+$/.test(line.trim())) open = null;
     else {
-      const more = parts(rest, at + mark[0].length, said);
+      const more = parts(text, at + mark[0].length, at + mark[0].length + rest.length, said, links.slice(first, next));
       if (lead) more.unshift({ text: lead });
       // A line goes on with the block above it. A title is one line, and each item starts a new block.
       if (open && open.kind !== "head" && (kind === "text" || (kind === "quote" && open.kind === "quote"))) open.parts.push({ text: "\n" }, ...more);
