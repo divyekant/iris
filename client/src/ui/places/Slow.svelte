@@ -30,7 +30,8 @@
     busy = true;
     wrong = "";
     try {
-      await status.write(async () => void (await postStatus("model/try", {})));
+      // The answer has the status of now, so a read that fails after it changes nothing.
+      await status.write(async () => (await postStatus("model/try", {})) ?? undefined);
     } catch (e) {
       // With no answer, the engine can have ended the wait.
       const why = `Iris could not try now. ${own(e)}`.trim();

@@ -22,6 +22,7 @@ async function start(options, at, hash = "#/brief/slow") {
     if (at.lost) return route.abort();
     if (at.fail) return route.fulfill({ status: 500, json: { error: "The store is busy." } });
     at.say = { model_fails: true };
+    at.status = at.then;
     return route.fulfill({ json: { ...(await (await route.fetch({ url: `${base}api/status`, method: "GET", postData: undefined })).json()), ...at.say } });
   });
   await page.goto(`${base}?look=new${hash}`);
@@ -60,6 +61,15 @@ test("Try now does not say that it works before the AI answered", async () => {
   await heading(page, "Iris does not wait for the AI now").waitFor();
   await hint(page).waitFor({ state: "detached" });
   assert.deepEqual(page.errors, []);
+  await page.close();
+});
+
+test("Try now worked, and each read after it fails: the page does not go back to the wait", async () => {
+  const page = await start(DESKTOP, { say: { model_retry_at: LATER, model_fails: true }, then: 500 });
+  await page.getByRole("button", { name: "Try now" }).click();
+  await heading(page, "The AI did not answer the last time").waitFor();
+  await page.clock.runFor(10_000);
+  assert.equal(await page.getByRole("button", { name: "Try now" }).count(), 0);
   await page.close();
 });
 
