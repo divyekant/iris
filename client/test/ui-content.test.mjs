@@ -43,6 +43,8 @@ test("a mail marks the sentence that matters, and a mail that lies has no link",
     await page.locator("[data-mail] a").evaluateAll((all) => all.map((a) => [a.href, a.target, a.rel])),
     [["https://files.example.com/northwind/contract-draft-v3", "_blank", "noreferrer"], ["https://sign.example.com/c/4471", "_blank", "noreferrer"]],
   );
+  // A finger has no hover: the real site of a link stands in the text.
+  assert.match(await page.locator("[data-mail=m-5]").innerText(), /in the shared folder\s+files\.example\.com/);
   const bad = page.locator("[data-mail=m-6]");
   assert.equal(await bad.locator("a, button").count(), 0);
   assert.match(await bad.innerText(), /^S\s+security@examp1e-bank\.test[^]*Calls itself “Example Bank”/);

@@ -44,14 +44,19 @@ function find(text: string, quotes: readonly string[]): Range[] {
   });
 }
 
-/** The site of a web address, or null when Iris does not open the address. */
-export function site(href: string): string | null {
+/** The web page of an address, or null when Iris does not open the address. `href` is the full address that Iris read, so the browser opens the site that Iris shows. */
+export function page(address: string): { href: string; host: string } | null {
   try {
-    const url = new URL(href);
-    return url.protocol === "https:" || url.protocol === "http:" ? url.host.replace(/^www\./, "") : null;
+    const { protocol, href, host } = new URL(address);
+    return protocol === "https:" || protocol === "http:" ? { href, host: host.replace(/^www\./, "") } : null;
   } catch {
     return null;
   }
+}
+
+/** The real site of a link, when its words do not say it: words can name another site than the link opens. */
+export function site({ text, host }: Part): string {
+  return !host || text === host || text.startsWith(`${host}/`) ? "" : host;
 }
 
 // `[words](address)` or an address alone. An address can have pairs of round brackets. The address is always the complete one
@@ -59,11 +64,11 @@ export function site(href: string): string | null {
 // hostile text takes no long time.
 const LINK = /\[([^[\]\n]{1,300})\]\(([^()\s<>]+(?:\([^()\s<>]*\)[^()\s<>]*)*)\)|https?:\/\/[^\s<>()[\]"'`]+(?:\([^()\s<>]*\)[^\s<>()[\]"'`]*)*/g;
 
-function link(words: string, href: string): Part {
-  const host = site(href);
-  if (host) return { text: words, href, host };
+function link(words: string, address: string): Part {
+  const goes = page(address);
+  if (goes) return { text: words, ...goes };
   // An address of a person: the words, and the address if the words do not say it.
-  const to = href.replace(/^mailto:/i, "");
+  const to = address.replace(/^mailto:/i, "");
   return { text: words.includes(to) ? words : `${words} (${to})` };
 }
 
@@ -90,8 +95,9 @@ function parts(line: string, at: number, said: readonly Range[]): Part[] {
     // The end of a sentence is not a part of an address.
     const raw = hit[1] === undefined ? hit[0].replace(/[.,;:!?]+$/, "") : hit[0];
     words(at + done, at + hit.index);
-    const part = hit[1] === undefined ? { text: short(raw), href: raw, host: site(raw) ?? "" } : link(hit[1], hit[2]);
-    if (part.host === "") words(at + hit.index, at + hit.index + raw.length);
+    const goes = hit[1] === undefined ? page(raw) : null;
+    const part = hit[1] === undefined ? goes && { text: short(raw), ...goes } : link(hit[1], hit[2]);
+    if (!part) words(at + hit.index, at + hit.index + raw.length);
     else out.push(mark(at + hit.index, at + hit.index + raw.length) ? { ...part, said: true } : part);
     done = hit.index + raw.length;
   }

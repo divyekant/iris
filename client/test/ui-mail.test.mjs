@@ -3,7 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { load } from "./render.mjs";
 
-const { blocks, door, plain, sender, site } = await load("/src/ui/mail.ts");
+const { blocks, door, page, plain, sender, site } = await load("/src/ui/mail.ts");
 const flat = (list) => list.map((b) => `${b.kind}: ${b.parts.map((p) => (p.said ? `«${p.text}»` : p.href ? `<${p.text}|${p.href}>` : p.text)).join("")}`);
 
 test("paragraphs, lists, titles and quotes", () => {
@@ -43,16 +43,31 @@ test("a link opens only a web page, and says its real site", () => {
     ["(https://a.example/x)", [{ text: "(" }, { text: "a.example/x", href: "https://a.example/x", host: "a.example" }, { text: ")" }]],
     ["[Bank](https://bank.example@evil.example/x)", [{ text: "Bank", href: "https://bank.example@evil.example/x", host: "evil.example" }]],
     ["[Bank](https://xn--bnk-6na.example/)", [{ text: "Bank", href: "https://xn--bnk-6na.example/", host: "xn--bnk-6na.example" }]],
+    // The browser would open these on the site of Iris. They open the site that Iris shows.
+    ["[Plan](http:evil.example/path)", [{ text: "Plan", href: "http://evil.example/path", host: "evil.example" }]],
+    ["[Plan](https:\\\\evil.example\\path)", [{ text: "Plan", href: "https://evil.example/path", host: "evil.example" }]],
     ["[x](javascript:alert)", [{ text: "x (javascript:alert)" }]],
     ["[x](data:text/html,1)", [{ text: "x (data:text/html,1)" }]],
     ["[Write to us](mailto:help@a.example)", [{ text: "Write to us (help@a.example)" }]],
     ["[help@a.example](mailto:help@a.example)", [{ text: "help@a.example" }]],
     ["https://[bad", [{ text: "https://[bad" }]],
   ]) assert.deepEqual(blocks(text)[0].parts, want, text);
-  assert.equal(site("ftp://a.example"), null);
-  assert.equal(site("//a.example"), null);
+  assert.equal(page("ftp://a.example"), null);
+  assert.equal(page("//a.example"), null);
   assert.equal(door(blocks("[See the plan](https://a.example)")[0]).host, "a.example");
   assert.equal(door(blocks("Now [see the plan](https://a.example)")[0]), null);
+});
+
+test("the words of a link cannot hide its real site", () => {
+  for (const [text, want] of [
+    ["[Open the plan](https://files.example/plan)", "files.example"],
+    ["[bank.example](https://evil.example)", "evil.example"],
+    ["[evil.example.bank.example](https://evil.example)", "evil.example"],
+    ["https://bank.example@evil.example/x", "evil.example"],
+    ["[evil.example](https://evil.example/x)", ""],
+    ["https://www.files.example/plan", ""],
+  ]) assert.equal(site(blocks(text)[0].parts[0]), want, text);
+  assert.equal(site({ text: "words" }), "");
 });
 
 test("a dangerous mail has no address to open, and its name is its address", () => {
@@ -70,7 +85,7 @@ test("a dangerous mail has no address to open, and its name is its address", () 
 
 test("no word of a mail gets lost, and no address opens that is not a web page", () => {
   // Property: for random texts from the pieces that the rules read, the letters stay in their order.
-  const pieces = ["[", "](", ")", "(", "<", ">", "> ", "- ", "* ", "# ", "1. ", "\n", "\n\n", " ", "word", "Ünï", "🙂", "https://a.example/x", "http://", "[go](https://b.example/y)", "[no](javascript:z)", "[to](mailto:q@c.example)", "---", "***", ".", ",", "\t", "\u0000", "`", "|", "$&", "\\"];
+  const pieces = ["[", "](", ")", "(", "<", ">", "> ", "- ", "* ", "# ", "1. ", "\n", "\n\n", " ", "word", "Ünï", "🙂", "https://a.example/x", "http://", "[go](https://b.example/y)", "[go](http:c.example/y)", "[no](javascript:z)", "[to](mailto:q@c.example)", "---", "***", ".", ",", "\t", "\u0000", "`", "|", "$&", "\\"];
   let seed = 5;
   const any = () => pieces[(seed = (seed * 48271) % 2147483647) % pieces.length];
   const letters = (s) => s.replace(/https?:\/{0,2}(www\.)?/g, "").replace(/mailto:/g, "").replace(/[^\p{L}]/gu, "");
@@ -78,9 +93,12 @@ test("no word of a mail gets lost, and no address opens that is not a web page",
     const text = Array.from({ length: 1 + (i % 24) }, any).join("");
     const quote = text.slice(i % 5, (i % 5) + (i % 13));
     const got = blocks(text, [quote]);
-    for (const p of got.flatMap((b) => b.parts)) if (p.href) assert.match(p.href, /^https?:\/\/[^\s]+$/);
+    for (const p of got.flatMap((b) => b.parts)) if (p.href) {
+      assert.match(p.href, /^https?:\/\/[^\s]+$/);
+      assert.equal(new URL(p.href, "http://127.0.0.1:4747/").host, p.host, "the browser opens the site that Iris shows");
+    }
     // The address behind words is only in `href`, and a long address alone shows its start.
-    const shown = got.flatMap((b) => b.parts.map((p) => (p.href && p.text.endsWith("…") ? p.href : p.text))).join("");
+    const shown = got.flatMap((b) => b.parts.map((p) => (p.href && p.text.endsWith("…") ? decodeURI(p.href) : p.text))).join("");
     const want = text.replace(/\[([^[\]\n]{1,300})\]\((https?:[^()\s<>]+)\)/g, "$1");
     assert.equal(letters(shown), letters(want), JSON.stringify(text));
   }
@@ -97,7 +115,7 @@ test("a link opens the complete address of the mail, also a very long one", () =
   for (let i = 0; i < 3000; i++) {
     const address = `https://a.example/${Array.from({ length: i % 9 }, () => any(["x", "y/", "%20", "(z)", "?q=", "&", "long".repeat(700), "-", "."])).join("")}e`;
     const text = any([`[go](${address})`, `(${address})`, `${address}, or`, `"${address}"`, `<${address}>`, `${address}\nnext`]);
-    assert.deepEqual(blocks(text).flatMap((b) => b.parts.flatMap((p) => p.href ?? [])), [address], text.slice(0, 200));
+    assert.deepEqual(blocks(text).flatMap((b) => b.parts.flatMap((p) => p.href ?? [])), [new URL(address).href], text.slice(0, 200));
   }
 });
 

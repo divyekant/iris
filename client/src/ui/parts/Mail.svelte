@@ -4,7 +4,7 @@
 -->
 <script lang="ts">
   import type { Snippet } from "svelte";
-  import { blocks, door, sender, type From, type Part } from "../mail";
+  import { blocks, door, sender, site, type From, type Part } from "../mail";
   import { agoAt } from "../say";
   import Btn from "./Btn.svelte";
   import Face from "./Face.svelte";
@@ -39,7 +39,8 @@
   const who = $derived(sender(from, you, bad));
 </script>
 
-{#snippet words(parts: Part[])}{#each parts as p, i (i)}{#if p.href}<a class:said={p.said} href={p.href} title={p.host} target="_blank" rel="noreferrer">{p.text}<Icon name="outside" size={12} line={2.2} /></a>{:else if p.said}<mark>{p.text}</mark>{:else}{p.text}{#if p.host && !p.text.includes(p.host)}{" "}<small class="fine muted">(this link goes to {p.host})</small>{/if}{/if}{/each}{/snippet}
+<!-- The real site of a link stands beside its words, also on a phone. -->
+{#snippet words(parts: Part[])}{#each parts as p, i (i)}{@const real = site(p)}{#if p.href}<a class:said={p.said} href={p.href} target="_blank" rel="noreferrer">{p.text}<Icon name="outside" size={12} line={2.2} /></a>{#if real}{" "}<small class="fine muted">{real}</small>{/if}{:else if p.said}<mark>{p.text}</mark>{:else}{p.text}{#if real}{" "}<small class="fine muted">(this link goes to {real})</small>{/if}{/if}{/each}{/snippet}
 
 <article class="mail">
   <Face text={who.face} {square} />
