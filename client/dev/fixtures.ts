@@ -856,7 +856,10 @@ export function startJob(): [number, unknown] {
   return [201, jobs["j-12"]];
 }
 /** POST /api/policy/grant, /api/policy/remove and /api/policy/mode on the fixture policy. */
-export function policyPost(path: string, body: { job?: string; verbs?: string[]; id?: number; mode?: Mode }): [number, unknown] {
+export function policyPost(path: string, body: { job?: string; verbs?: string[]; id?: number; mode?: Mode; sha256?: string }): [number, unknown] {
+  const { file } = policy;
+  const suggested = policy.proposals?.find((p) => p.id === body.id);
+  let saved: string | null = null;
   if (path === "/policy/grant" && body.job && body.verbs?.length) {
     const r = rule({ id: policy.next_id++, name: `In job ${body.job}, allow ${body.verbs.join(", ")} without review`, effect: "allow", verbs: body.verbs, when: { author: "agent" }, job: body.job, added: "2026-11-17", line: 70 });
     policy.rules = [...policy.rules, r];
@@ -864,9 +867,21 @@ export function policyPost(path: string, body: { job?: string; verbs?: string[];
     policy.rules = policy.rules.filter((r) => r.id !== body.id);
   } else if (path === "/policy/mode" && body.mode) {
     policy.mode = body.mode;
+  } else if (path === "/policy/confirm") {
+    if (file.state !== "changed" || file.sha256 !== body.sha256) return [409, { error: "The policy file changed." }];
+    const after = new Map(file.changed.map((c) => [c.before.id, c.after]));
+    policy.rules = [...policy.rules.filter((r) => !file.removed.some((x) => x.id === r.id)).map((r) => after.get(r.id) ?? r), ...file.added];
+    [policy.mode, policy.file] = [file.mode, { state: "same" }];
+  } else if (path === "/policy/discard") {
+    if (file.state !== "missing") saved = "policy.toml.saved";
+    policy.file = { state: "same" };
+  } else if ((path === "/policy/accept" || path === "/policy/dismiss") && suggested) {
+    policy.proposals = policy.proposals?.filter((p) => p !== suggested);
+    if (path === "/policy/dismiss") return [200, policy];
+    policy.rules = [...policy.rules, { ...suggested.rule, id: policy.next_id++ }];
   } else return [404, { error: "Not found." }];
   policy.version = (policy.version ?? 0) + 1;
-  return [200, policy];
+  return [200, path === "/policy/discard" ? { ...policy, saved } : policy];
 }
 
 /** The outbox of the fixture state: the holds run from the load of the dev server. */

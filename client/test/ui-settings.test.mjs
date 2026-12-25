@@ -2,38 +2,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { load } from "./render.mjs";
-import { DESKTOP, misfits, PHONE, serve } from "./ui-page.mjs";
+import { DESKTOP, misfits, PHONE } from "./ui-page.mjs";
+import { policy, row, settings } from "./ui-settings.mjs";
 import * as fixtures from "../dev/fixtures.ts";
 
 const words = await load("/src/ui/settings.ts");
-const { start: open } = await serve("ui-settings");
-
-const policy = (more = {}) => ({ ...fixtures.policy, mode: "apply", file: { state: "same" }, ...more });
+const start = await settings("ui-settings");
 const RUNS = { stopped: false, known: true };
-
-/**
- * Open the new look at `hash`. `api` answers for the engine: a path such as "policy" or "POST policy/mode", and
- * its answer, a pair of a status and an answer, or a function that gives one. Each POST is in `page.sent`.
- */
-async function start(options, hash, api = {}) {
-  const page = await open(options, "", "dev/blank");
-  page.sent = [];
-  await page.route("**/api/**", async (route) => {
-    const request = route.request();
-    const post = request.method() === "POST";
-    const path = new URL(request.url()).pathname.slice(5);
-    if (post) page.sent.push([path, request.postDataJSON()]);
-    const own = { policy: () => policy(), ...api }[post ? `POST ${path}` : path];
-    if (!own) return route.continue();
-    const answer = await (typeof own === "function" ? own(request.postDataJSON()) : own);
-    if (answer === "lost") return route.abort();
-    const [status, json] = Array.isArray(answer) ? answer : [200, answer];
-    await route.fulfill({ status, json });
-  });
-  await page.goto(new URL(`/?look=new${hash}`, page.url()).href);
-  return page;
-}
-const row = (page, name) => page.locator(".list").getByRole("button", { name });
 
 test("the row of the rules says how many there are, or what needs you", () => {
   assert.deepEqual(words.rulesRow(policy()), { sub: "8 rules" });
