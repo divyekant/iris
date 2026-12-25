@@ -1,5 +1,5 @@
 // The words of the page "How much Iris helps". The numbers and the targets come from ../measures.
-import { bars, rows, since, type Measures, type Row } from "../measures";
+import { average, bars, rows, since, type Measures, type Row } from "../measures";
 import { monthDay } from "./say";
 import { some } from "./settings";
 
@@ -26,5 +26,7 @@ export function split(m: Measures): { you: Row[]; technical: Row[] } {
   const miss = (r: Row) => (r.tone === "missed" ? " It misses the target." : "");
   const all = rows(m, (day) => monthDay(day)).map((r) => ({ ...r, name: say(r.name), detail: say(r.detail) + miss(r) }));
   const yours = (r: Row) => /^(Days|Changes) /.test(r.name);
-  return { you: all.filter(yours), technical: all.filter((r) => !yours(r)) };
+  const { perDay, days } = average(m);
+  const mean: Row[] = days ? [{ name: "Mails that you opened a day", value: perDay, detail: `On the ${days === 1 ? "day" : `${days} days`} of the bars on which you used Iris. Lower is better.`, tone: "flat" }] : [];
+  return { you: [...mean, ...all.filter(yours)], technical: all.filter((r) => !yours(r)) };
 }

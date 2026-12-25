@@ -36,6 +36,7 @@ test("the days with no use start after your first day, and today is not one of t
 test("each measure is in one of the two lists, and each one says that it misses its target", () => {
   const { you, technical } = words.split(used(WEEKS, { memory: { rss_kib: 90_000, messages: 100 } }));
   assert.deepEqual(you.map((r) => [r.name, r.value, r.detail]), [
+    ["Mails that you opened a day", "5", "On the 13 days of the bars on which you used Iris. Lower is better."],
     ["Days you used Iris", "13 of 14", "In the last 14 days. Target: each day. It misses the target."],
     ["Changes you approved as proposed", "47 of 50", "94%. Higher is better."],
     ["Changes that you undid", "1 of 48", "2%. Lower is better."],
@@ -50,6 +51,13 @@ test("each measure is in one of the two lists, and each one says that it misses 
     assert.ok(!JSON.stringify(all).includes("Gmail"));
     if (!mirror.some((m) => m.checked)) assert.equal(all.technical[1].detail, "Run iris mirror verify to compare the mirror with your mail server. Target: zero.");
   }
+});
+
+test("the usual number of mails counts only the days on which you used Iris", () => {
+  const mean = (opens) => words.split(used(opens)).you.filter((r) => r.name === "Mails that you opened a day").map((r) => [r.value, r.detail]);
+  assert.deepEqual(mean([4, null, 1]), [["2.5", "On the 2 days of the bars on which you used Iris. Lower is better."]]);
+  assert.deepEqual(mean([3]), [["3", "On the day of the bars on which you used Iris. Lower is better."]]);
+  assert.deepEqual(mean([]), []);
 });
 
 test("the page shows a bar for each day, and the technical measures come with a press", async () => {

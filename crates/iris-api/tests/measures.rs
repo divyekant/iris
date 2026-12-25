@@ -207,6 +207,25 @@ async fn a_use_counts_on_the_day_of_the_owner_and_not_of_the_browser() {
     }
 }
 
+/// Invariant: each day on which the person is active counts, also when the
+/// person only makes a change and reads nothing after it. Stop alone counts
+/// nothing: its answer must not wait for the measures.
+#[tokio::test]
+async fn a_change_with_no_read_after_it_is_a_use() {
+    for (uri, used) in [("/api/zone", true), ("/api/stop", false)] {
+        let s = store(&format!("change-{used}"));
+        let mut req = Request::post(uri).header(iris_api::measures::DAY, today());
+        if used {
+            req = req.header("content-type", "application/json");
+        }
+        let body = if used { r#"{"zone":"UTC"}"# } else { "" };
+        let (code, answer) = call(&s, req.body(Body::from(body)).unwrap()).await;
+        assert_eq!(code, StatusCode::OK, "{answer}");
+        let want = if used { vec![(today(), 0)] } else { vec![] };
+        assert_eq!(days(&s), want, "{uri}");
+    }
+}
+
 /// Invariant: the opens of a day are the distinct mails that the person
 /// opened on it, whatever the count of requests. A retry of an open whose
 /// answer got lost (the write is done) changes nothing.

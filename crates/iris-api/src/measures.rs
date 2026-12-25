@@ -411,35 +411,47 @@ impl Counter {
     }
 }
 
-/// Count the measures of each read (`GET`) of the web client that has the
-/// header [`DAY`]: a use of its day ([`day_of_use`]) before the request runs
-/// (so a read of the measures includes it), and an open when
+/// Count the measures of each request of the web client that has the header
+/// [`DAY`]: a use of its day ([`day_of_use`]), and an open when
 /// `GET /api/messages/{id}` (the mail view) answers with success. A day that
 /// is not near today counts nothing, and the request runs as usual: the
 /// measures never stop the web client.
 ///
-/// A change (`POST`) counts nothing, because it must not wait for the
-/// measures: Stop answers also when long reads hold each reader. The client
-/// reads before and after each change, so no day of use gets lost.
+/// A read (`GET`) counts before it runs, so a read of the measures includes
+/// its own use. A change counts after it ran, because it must not wait for
+/// the measures: they need a reader, and two long reads can hold each one.
+/// `POST /api/stop` counts nothing, so its answer does not wait for them
+/// either. The page with Stop reads before, and that read counts.
 pub async fn count(State(c): State<Counter>, req: Request, next: Next) -> Response {
-    if req.method() != Method::GET {
-        return next.run(req).await;
-    }
-    let day = req
+    let path = req.uri().path();
+    let read = req.method() == Method::GET;
+    let sent = req
         .headers()
         .get(DAY)
         .and_then(|v| v.to_str().ok())
-        .and_then(|sent| day_of_use(&c.store, sent, crate::now_ms()).ok().flatten());
-    let open = req
-        .uri()
-        .path()
-        .strip_prefix("/api/messages/")
+        .map(str::to_owned);
+    let Some(sent) = sent.filter(|_| read || path != "/api/stop") else {
+        return next.run(req).await;
+    };
+    let open = read
+        .then(|| path.strip_prefix("/api/messages/"))
+        .flatten()
         .filter(|id| !id.contains('/'))
         .map(str::to_owned);
-    let reads_measures = req.uri().path() == "/api/measures";
-    if let Some(day) = &day {
-        c.count_day(day, reads_measures);
+    let reads_measures = path == "/api/measures";
+    let count = || {
+        let day = day_of_use(&c.store, &sent, crate::now_ms()).ok().flatten();
+        if let Some(day) = &day {
+            c.count_day(day, reads_measures);
+        }
+        day
+    };
+    if !read {
+        let res = next.run(req).await;
+        count();
+        return res;
     }
+    let day = count();
     let res = next.run(req).await;
     if let (Some(day), Some(id)) = (day, open) {
         if res.status().is_success() {

@@ -320,11 +320,12 @@ Each request of the web client while the person is active (an input of the
 person in the last 5 minutes) has the header `x-iris-day: YYYY-MM-DD`, the
 date of the browser. A poll of a tab that nobody uses has no header. The
 header says only that the person is active. The API counts on the day of the
-owner (`today`), because the browser can have another date. It counts from
-each `GET`. A `POST` counts nothing, so that no change waits for the measures:
+owner (`today`), because the browser can have another date. A `POST` counts
+after it ran, so that no change waits for the measures, and `POST /api/stop`
+counts nothing:
 
-- The first request of a day counts a use of that day, before the request
-  runs. So a read of the measures already has the day.
+- The first request of a day counts a use of that day. A `GET` counts before
+  it runs, so a read of the measures already has the day.
 - `GET /api/messages/{id}` (the mail view) with success counts an open of
   that mail on that day. A mail counts once for each day, so a repeated
   request changes nothing.
