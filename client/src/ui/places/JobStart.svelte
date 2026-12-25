@@ -100,12 +100,12 @@
     const until = old !== undefined ? old : it ? dueValue(it, due) : keepDue(undefined, due);
     try {
       // One request makes one job. After the person saw that job, only other words or another day ask for a new one.
-      if (f.shown !== undefined && f.shown !== markOf(goal, due)) set({ request: crypto.randomUUID(), made: undefined, shown: undefined });
+      if (f.shown !== undefined && f.shown !== markOf(goal, due)) set({ request: crypto.randomUUID(), made: undefined, shown: undefined, sent: undefined });
       if (f.made) return await goOn(f.made, goal, until, by, most);
       // From here to the answer, the engine can have the job.
       const messages = lost && f.asked ? f.asked : list.map((m) => m.id);
       // What the page chose for the person can change before a second try: the date of the thing, who can do it, the usual limit. Each try sends what the person saw at the first one.
-      set({ due, until, who: by, ...(most ? { limit } : {}), asked: messages });
+      set({ due, until, who: by, ...(most ? { limit } : {}), asked: messages, sent: f.sent ?? markOf(goal, due) });
       const job = await post<Job | null>("jobs", { goal, due: until, request: f.request, ...(thing ? { item: thing, messages } : {}) });
       if (!job?.id) throw new Error("The answer has no job.");
       set({ made: job.id });
@@ -124,10 +124,14 @@
     }
   }
   /**
-   * The person sees the job of this form now, and it is not as they chose. `same`: it has the words and the day of the form, so
-   * the same form never makes a second one.
+   * The person sees the job of this form now, and it is not as they chose. `same`: it has the words and the day of the form.
+   * Then, or if the form still says what it sent, it never makes a second job: another page can change the words of the first
+   * one. Words that the person wrote since then can make one.
    */
-  const seen = (same: boolean) => set({ shown: same ? markOf(f.goal.trim(), due) : "" });
+  const seen = (same: boolean) => {
+    const mark = markOf(f.goal.trim(), due);
+    set({ shown: same || f.sent === mark ? mark : "" });
+  };
   /** The job has each choice of this form, also who does it. */
   const has = (d: JobDetail, goal: string, until: string | null, by: string, most: string) =>
     d.job.goal === goal && sameDue(d.job.due, until) && d.session?.agent === by && d.session.end !== "launch_failed" && (by !== "iris" || Number(d.cost?.limit_usd) === Number(most));
@@ -146,7 +150,10 @@
       return arrive(job, goal);
     }
     try {
-      if (d.job.goal !== goal || !sameDue(d.job.due, until)) await post(`jobs/${job}/edit`, { goal, due: until, unstarted: true });
+      if (d.job.goal !== goal || !sameDue(d.job.due, until)) {
+        await post(`jobs/${job}/edit`, { goal, due: until, unstarted: true });
+        set({ sent: markOf(goal, due) });
+      }
     } catch (e) {
       return void (trouble = own(e) || NONE);
     }

@@ -312,6 +312,31 @@ test("after a lost answer, the person can end the start also when Iris cannot wo
   }
 });
 
+test("another page changes the words of the job after a lost answer: the same form makes no second job, and new words do", async () => {
+  const { session } = await import("./ui-job-engine.mjs");
+  let lost = true;
+  const { page, at } = await start(DESKTOP, { fail: ({ path, sends }) => (sends && path === "jobs" && lost ? ((lost = false), "lost") : 0) });
+  const requests = () => new Set(at.calls.filter(([path]) => path === "jobs").map(([, body]) => body.request)).size;
+  await goal(page).fill("Book a dentist.");
+  await button(page, "Start the job").click();
+  await says(page, "The job did not start");
+  at.doc = { ...at.doc, job: { ...at.doc.job, goal: "Book a vet." }, session: session({ agent: "iris", state: "running", end: null, ended: null }) };
+  for (let i = 0; i < 3; i++) {
+    await button(page, "Start the job").click();
+    await works(page, "Book a vet.");
+    assert.equal(requests(), 1, "The form still says what it sent.");
+    await page.evaluate(() => (location.hash = "#/brief/job/new"));
+    await works(page, "New job");
+    assert.equal(await goal(page).inputValue(), "Book a dentist.");
+    // A notice can cover the button.
+    await (i === 1 ? page.reload() : button(page, "Close").click());
+  }
+  await goal(page).fill("Book a hotel.");
+  await button(page, "Start the job").click();
+  await until(() => requests() === 2);
+  await end(page);
+});
+
 test("Iris asks or ends before the answer of the start comes: the start worked", async () => {
   const { session } = await import("./ui-job-engine.mjs");
   for (const [event, end_, title] of [

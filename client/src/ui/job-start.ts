@@ -56,6 +56,8 @@ export type Form = {
   asked?: string[];
   /** The job that the engine made for this form. Its start did not end. */
   made?: string;
+  /** The words and the day (`markOf`) that this request gave the job. */
+  sent?: string;
   /** The words and the day (`markOf`) that the person saw in a job of this request, when the job is not as they chose. Other words make another job. */
   shown?: string;
 };
@@ -84,9 +86,9 @@ const maybe = (v: unknown): v is string | undefined => v === undefined || text(v
 const isProgram = (v: unknown): v is string => v === "claude-code" || v === "codex";
 /** The form of `page` from before a reload. Somebody can change what the browser keeps, so each part has its check. */
 export function formOf(page: string): Form | undefined {
-  const { goal, due, who, limit, request, asked, made, until, shown } = parsed(() => sessionStorage, FORM(page)) ?? {};
-  if (!text(goal) || !request || !text(request) || !maybe(due) || (who !== undefined && who !== "iris" && !isProgram(who)) || !maybe(limit) || !maybe(shown)) return undefined;
-  return { goal, due, who, limit, request, shown, asked: Array.isArray(asked) && asked.every(text) ? asked : undefined, made: text(made) && /^j-\d+$/.test(made) ? made : undefined, until: until === null || text(until) ? until : undefined };
+  const { goal, due, who, limit, request, asked, made, until, shown, sent } = parsed(() => sessionStorage, FORM(page)) ?? {};
+  if (!text(goal) || !request || !text(request) || !maybe(due) || (who !== undefined && who !== "iris" && !isProgram(who)) || !maybe(limit) || !maybe(shown) || !maybe(sent)) return undefined;
+  return { goal, due, who, limit, request, shown, sent, asked: Array.isArray(asked) && asked.every(text) ? asked : undefined, made: text(made) && /^j-\d+$/.test(made) ? made : undefined, until: until === null || text(until) ? until : undefined };
 }
 export const keepForm = (page: string, form?: Form): void => put(() => sessionStorage, FORM(page), form);
 
