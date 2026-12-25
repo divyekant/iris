@@ -88,6 +88,9 @@ const formOf = ({ draft, account, to, cc, bcc, subject, body, attachments, chang
   account, to, cc, bcc, files: attachments, subject, body, key: "", sig: "", flags: [], draft: change === "update" ? { draft, account } : null,
 });
 
+/** The accounts that Iris has. The engine still names an account while it deletes its mail, but nothing leaves from it any more. */
+const having = (status?: Status) => (status?.accounts ?? []).filter((a) => a.state !== "removing");
+
 export class Reply {
   /** The mail that this reply answers, from the engine. */
   start = $state.raw<ReplyStart>();
@@ -156,13 +159,14 @@ export class Reply {
   // ---- What the page shows ----
 
   /** The accounts, and the one that sends this mail. A reply leaves from the account of its conversation. */
-  readonly accounts = $derived(this.at?.status.data?.accounts ?? []);
+  readonly accounts = $derived(having(this.at?.status.data));
   readonly from = $derived.by(() => (!this.thread && this.#account ? this.#account : (this.start?.account ?? "")));
   /** The account of this new mail is not in Iris any more. The person chooses another one: Iris never changes the sender of a mail. */
   readonly orphan = $derived.by(() => !this.thread && !!this.accounts.length && !!this.from && !this.accounts.some((a) => `a-${a.id}` === this.from));
   /** Why Iris cannot send from this account, and where to change it. */
   readonly #blocked = $derived.by(() => {
     const { state, address } = this.accounts.find((a) => `a-${a.id}` === this.from) ?? {};
+    if (this.thread && this.from && this.at?.status.data && !address) return "The account of this conversation is not in Iris any more, so Iris cannot send a reply.";
     if (state === "read_only") return `Iris can read ${address}, but it cannot send from it. To let it send, run iris account add client.json --write on the machine that runs Iris, and sign in again.`;
     return state === "needs_sign_in" ? `Iris cannot send from ${address} until you sign in again. Settings shows how.` : "";
   });
@@ -707,8 +711,9 @@ export function replyTo(thread: string, { remind = false, every = 2000, draft }:
 /** A new mail, or a draft that is not a reply, for a page. Call it while the component starts. */
 export function mailOf(draft?: DraftContent, { every = 2000 } = {}): Reply {
   const at = around();
+  const accounts = $derived(having(at.status.data));
   // It leaves from the first account that can send.
-  const account = $derived((at.status.data?.accounts.find((a) => a.state !== "read_only" && a.state !== "needs_sign_in") ?? at.status.data?.accounts[0])?.id);
+  const account = $derived((accounts.find((a) => a.state !== "read_only" && a.state !== "needs_sign_in") ?? accounts[0])?.id);
   const start = $derived<ReplyStart | undefined>(account === undefined ? undefined : { account: `a-${account}`, parent: { id: "", from: {}, date: null, text: null }, to: [], cc: [], subject: "", topic: "", conversation: [], earlier: 0 });
   return seat(writePlace(draft?.draft ?? "new"), every, at, () => new Reply("", false, draft), () => start);
 }

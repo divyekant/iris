@@ -128,6 +128,29 @@ test("the account of a mail that you write does not change when it cannot send a
   assert.equal(page.field("body").value, "Hello Dana");
 });
 
+test("an account that Iris removes now sends nothing: it is no choice, and its mail waits for another one", async () => {
+  const [first, second] = engine.accounts;
+  engine.accounts = [{ ...first, state: "removing" }, second];
+  let page = await open();
+  assert.ok(!page.target.textContent.includes(first.address));
+  compose(page);
+  engine.accounts = [{ ...first, state: null }, { ...second, state: "removing" }];
+  await again("status");
+  await page.says("The account of this mail is not in Iris any more.");
+  assert.equal(page.field("body").value, "Hello Dana");
+  await page.press("Discard");
+  page.destroy();
+  engine.accounts = [{ ...first, state: "removing" }];
+  forget();
+  page = await mount("/src/ui/places/Write.svelte", { id: "write" });
+  await until(() => (page.flushSync(), page.target.textContent.includes("Add an account first.")));
+  page.destroy();
+  page = await mount("/src/ui/places/Write.svelte", { id: "write/t-1" });
+  await until(() => (page.flushSync(), page.target.textContent.includes("The account of this conversation is not in Iris any more")));
+  assert.equal(page.target.querySelector("textarea"), null);
+  page.destroy();
+});
+
 test("a mail whose account went away keeps its words, and waits for another account", async () => {
   for (const rest of [engine.accounts.filter((a) => a.id !== 3), [engine.accounts[1]]]) {
     let page = await open();
