@@ -175,10 +175,13 @@ export function groups(s: Sources, now = new Date()): Group[] {
   // What is due, and what the person or an agent waits for. `at` sorts a group: the first date comes first.
   const owed = brief.you_owe.items.map((item) => ({ item, thing: commitment(item, now), at: dueTime(item), soon: !!due(item, now)?.tone }));
   const jobs = (s.questions ?? []).map((job) => ({ thing: question(job, now), at: dueTime(job) }));
-  // The notice of a job is open as long as its question, and the question has the better words. Without the
-  // questions of the engine, the notice is the row.
-  if (!s.questions) for (const n of s.notices?.notices ?? []) if (n.job && !jobs.some((j) => j.thing.id === n.job)) jobs.push({ thing: { id: n.job, title: n.text, sub: "This job needs your answer", face: { icon: "agent", square: true } }, at: Infinity });
   const idle = (s.idle ?? []).map((i) => ({ thing: stalled(i, now), at: dueTime(i.job), soon: !!i.job.due && daysFrom(i.job.due, now) <= 2 }));
+  // The notice of a job is open as long as its question, and the question has the better words. But the engine answers for
+  // the two at different moments, so a notice can come first. Then the notice is the row.
+  for (const n of s.notices?.notices ?? []) {
+    if (!n.job || [...jobs, ...idle].some((j) => j.thing.id === n.job)) continue;
+    jobs.push({ thing: { id: n.job, title: n.text, sub: "This job needs your answer", face: { icon: "agent", square: true } }, at: Infinity });
+  }
 
   // One conversation can bring a task, a new person, a notice and a watched mail. They are one row: `byThread` finds it.
   // What others owe the person is not in it: that group is quiet, and a new mail must not go in there.
@@ -229,15 +232,16 @@ export function groups(s: Sources, now = new Date()): Group[] {
 
   // A code or an alert that is over is not there, also when the engine did not say it yet.
   const alerts = unexpired(brief.signals.items, now);
-  // An alert does not have the date of its mail. Iris makes the alerts in the order of their mails, so `created` gives the
-  // same order. The time when one is over does not: a mail can say its own time.
-  const newest = (a: Item, b: Item) => time(b.created) - time(a.created);
+  // The date of the mail. The time when Iris made the alert gives another order: after a pause, Iris reads the newest thread first.
+  // The time when an alert is over does too: a mail can say its own time.
+  const mailed = (item: Item) => time(brief.signals.mailed?.[item.id] ?? item.created);
+  const newest = (a: Item, b: Item) => mailed(b) - mailed(a);
   // The newest code comes first: the person asked for it a moment ago, and the older ones do not work any more.
   const codes = alerts.filter((i) => liveCode(i, now)).sort(newest);
   const other2 = alerts.filter((i) => !codes.includes(i));
   for (const item of other2) {
     // It stays "just in" until its time is over.
-    if (item.kind === "security") fresh.set(signal(item), time(item.created));
+    if (item.kind === "security") fresh.set(signal(item), mailed(item));
   }
 
   const byDate = <T extends { at: number }>(rows: T[]) => rows.sort((a, b) => (a.at === b.at ? 0 : a.at - b.at));
@@ -298,7 +302,12 @@ export function beyond({ of, n }: Rest): { text: string; list?: "todo" | "conver
 /** A row and its place in the list. A thing that is gone keeps its place, so that it comes back there. */
 type Place = { name: GroupName; thing: Thing; here: boolean };
 /** The list on the screen, from the first row to the last. */
-export type Board = { places: Place[]; rest: Rest[] };
+export type Board = {
+  places: Place[];
+  rest: Rest[];
+  /** What the person answered in this visit. Only their own answer takes a row to another group. */
+  own: string[];
+};
 export type Since = {
   /** What is on the screen now. */
   board?: Board;
@@ -315,11 +324,13 @@ export type Since = {
  * - A row keeps its group and its place. If something new makes it more urgent, its new place waits.
  * - A new thing waits, but not when its page is open.
  * - No number grows. `news` says how many things that need the person wait.
- * - What needs the person no more, such as a thing that they set aside, goes to its quiet group.
+ * - What needs the person no more goes away, for example when an agent did it.
+ * - Only a thing that the person answered goes to another group: what they set aside is in "Later" at once.
  * - An answered thing keeps its place while its page is open.
  */
-export function arrange(now: Group[], { board: old = { places: [], rest: [] }, page, answers, all = false }: Since): { groups: Group[]; news: number; board: Board } {
+export function arrange(now: Group[], { board: old = { places: [], rest: [], own: [] }, page, answers, all = false }: Since): { groups: Group[]; news: number; board: Board } {
   const answered = (t: Thing) => Object.hasOwn(answers, t.id);
+  const own = [...new Set([...(all ? [] : old.own), ...Object.keys(answers)])];
   const order = (name: GroupName) => NAMES.indexOf(name);
   const places: Place[] = all ? now.flatMap(({ name, things: rows }) => rows.map((thing) => ({ name, thing, here: false }))) : old.places.map((p) => ({ ...p, here: false }));
   const before = all ? [] : places.filter((_, n) => old.places[n].here);
@@ -342,31 +353,33 @@ export function arrange(now: Group[], { board: old = { places: [], rest: [] }, p
   // A notice that became a task has the place of the notice.
   const became = (t: Thing, was: Thing) => !ids.has(was.id) && !!t.told?.some((id) => id === was.id || was.told?.includes(id));
   let up = 0;
-  const waits: { group: Group; thing: Thing }[] = [];
+  const waits: { group: Group; thing: Thing; known: boolean }[] = [];
   for (const group of now) {
     for (const thing of group.things) {
       if (answered(thing)) continue;
       const known = places.filter((p) => !p.here && (p.thing.id === thing.id || became(thing, p.thing)));
-      const mine = known.filter((p) => needs(p) === needs(group));
+      const moves = own.includes(thing.id);
+      // After an answer, a quiet thing goes to its group of now: from "You wait for" to "Later".
+      const mine = known.filter((p) => needs(p) === needs(group) && (needs(p) || !moves || p.name === group.name));
       const place = mine.find((p) => p.thing.id === thing.id) ?? mine[0];
       if (place) {
         Object.assign(place, { thing, here: true });
         if (needs(group) && order(group.name) < order(place.name)) up++;
-      } else if (thing.id === page || (known.length && !needs(group))) put(group.name, thing, group.things.slice(0, group.things.indexOf(thing)));
-      else waits.push({ group, thing });
+      } else if (moves || (thing.id === page && !known.length)) put(group.name, thing, group.things.slice(0, group.things.indexOf(thing)));
+      else waits.push({ group, thing, known: !!known.length });
     }
   }
 
   // A source that has more than it gave has numbers only. When it gives less of them than before, the last rows
-  // were in its number. When a row left its answer, the row can be in its number now.
+  // were in its number. When a row left its answer, the row can be in its number now, but not after an answer of the person.
   const rest: Rest[] = [];
   const more = now.flatMap((g) => g.rest);
   const had = all ? more : old.rest;
   const n = (list: Rest[], of: Rest["of"]) => list.find((r) => r.of === of)?.n ?? 0;
   for (const need of [true, false]) {
     const given = had.filter((r) => needs(r) === need).reduce((sum, r) => sum + Math.max(0, r.n - n(more, r.of)), 0);
-    if (given) for (const { group, thing } of waits.filter((w) => needs(w.group) === need).slice(-given)) put(group.name, thing, group.things.slice(0, group.things.indexOf(thing)));
-    let left = before.filter((p) => !p.here && needs(p) === need && !answered(p.thing)).length;
+    if (given) for (const { group, thing } of waits.filter((w) => !w.known && needs(w.group) === need).slice(-given)) put(group.name, thing, group.things.slice(0, group.things.indexOf(thing)));
+    let left = before.filter((p) => !p.here && needs(p) === need && !own.includes(p.thing.id)).length;
     for (const r of more.filter((r) => needs(r) === need)) {
       const shown = Math.min(r.n, n(had, r.of) + left);
       left -= Math.max(0, shown - n(had, r.of));
@@ -377,7 +390,7 @@ export function arrange(now: Group[], { board: old = { places: [], rest: [] }, p
   const row = (t: Thing): Thing => (answered(t) ? { ...t, sub: answers[t.id].said, said: false, chip: undefined, code: undefined, calm: true } : t);
   const groups = grouped((name) => places.filter((p) => p.here && p.name === name).map((p) => row(p.thing)), rest);
   const total = (list: Group[]) => list.filter(needs).reduce((sum, g) => sum + count(g.things.map(row), g.rest), 0);
-  return { groups, news: total(now) - total(groups) + up, board: { places, rest } };
+  return { groups, news: total(now) - total(groups) + up, board: { places, rest, own } };
 }
 
 /** What a group that is closed holds, in a few words. */

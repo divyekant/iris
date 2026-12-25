@@ -54,12 +54,16 @@ test("late or due in two days is now, the rest can wait, and the first date come
 });
 
 test("a code is first until its time is over, then it is not there, and the newest code is the first one", () => {
-  // The newest one is over before the others: the mail can say its own time.
-  const code = (n, expires) => alert(n, { kind: "code", code: "482913", expires, created: `2026-11-16T09:0${n === 2 ? 4 : 0}:0${n}Z` });
-  const brief = { ...empty, signals: section(code(1, "2026-11-16T09:15:00Z"), code(2, "2026-11-16T09:06:00Z"), code(3, "2026-11-16T09:04:00Z"), alert(4, { kind: "delivery" })), you_owe: section(todo(5, { due: { date: "2026-11-01", strict: true } })) };
+  // The newest mail is over before the others, because a mail can say its own time. And Iris read it first, because it read the newest thread first.
+  const code = (n, expires) => alert(n, { kind: "code", code: "482913", expires, created: `2026-11-16T09:04:0${n === 2 ? 0 : n}Z` });
+  const mailed = { "s-1": "2026-11-16T09:00:00Z", "s-2": "2026-11-16T09:03:00Z", "s-3": "2026-11-16T08:49:00Z" };
+  const brief = { ...empty, signals: { ...section(code(1, "2026-11-16T09:15:00Z"), code(2, "2026-11-16T09:06:00Z"), code(3, "2026-11-16T09:04:00Z"), alert(4, { kind: "delivery" })), mailed }, you_owe: section(todo(5, { due: { date: "2026-11-01", strict: true } })) };
   assert.deepEqual(seen({ brief }), { Now: "s-2 s-1 c-5", "To read": "s-4" });
   assert.deepEqual(row("s-1", { brief }), { id: "s-1", title: "Example Bank code", sub: "Ends at 9:15 AM", face: { text: "EB", square: true }, code: "482913" });
   assert.deepEqual(seen({ brief }, new Date("2026-11-16T09:20:00Z")), { Now: "c-5", "To read": "s-4" });
+  // The same for security alerts. They stand between the notices, by the dates of the mails.
+  const alerts = { ...section(alert(1, { created: "2026-11-16T09:04:09Z" }), alert(2, { created: "2026-11-16T09:04:00Z" })), mailed: { "s-1": "2026-11-15T09:00:00Z", "s-2": "2026-11-16T09:00:00Z" } };
+  assert.deepEqual(seen({ brief: { ...empty, signals: alerts }, notices: { count: 1, notices: [told(3)] } }), { "Just in": "s-2 n-3 s-1" });
 });
 
 test("one mail is one row, and its notice moves the row up", () => {
@@ -70,7 +74,7 @@ test("one mail is one row, and its notice moves the row up", () => {
   const list = [notice(1, 1), notice(2, 2), notice(3, 9), notice(5, 8, { job: "j-1" })];
   const sources = { brief, questions: [], notices: { count: 4, notices: list }, watches: [watch(1, 3), watch(2, 9), watch(3, 7, { state: "waits", message: null }), watch(4, 0, { message: null })] };
   // t-1 and t-3 go up. t-2 is due today, so it stays in "Now". t-9 came with a watch and a notice: one row.
-  assert.deepEqual(seen(sources), { Now: "c-2", "Just in": "w-4 v-3 w-2 c-1", "Can wait": "v-4" });
+  assert.deepEqual(seen(sources), { Now: "j-1 c-2", "Just in": "w-4 v-3 w-2 c-1", "Can wait": "v-4" });
   assert.deepEqual(["c-1", "c-2", "v-3", "w-2", "v-4"].map((id) => row(id, sources).told), [["n-1"], ["n-2"], ["w-1"], ["w-2", "n-3"], undefined]);
   assert.equal(row("w-2", sources).sub, "Harbor Clinic, 8:29 AM");
   assert.equal(row("w-4", sources).title, "A mail with “visa” came");
@@ -108,10 +112,11 @@ test("a job asks now, and a job that no agent works on waits for its date", () =
   };
   assert.deepEqual(seen(sources), { Now: "j-2 c-1 j-3 j-1", "Can wait": "j-4" });
   assert.deepEqual([row("j-2", sources).title, row("j-2", sources).sub, row("j-3", sources).sub, row("j-1", sources).title], ["Which tax year?", "Goal 2", "No agent works on it", "Pay it, or ask Brightline?"]);
-  // The notice of the job is the row when the questions did not load. With the questions, they decide.
+  // The notice of the job is the row when the question is not there: the questions did not load, or they came a moment before the job asked.
   const notices = { count: 1, notices: [{ id: "n-1", rule: null, job: "j-7", rule_name: "Job question", title: "j-7", text: "Goal 7", created: "2026-11-16T08:00:00Z", message: null }] };
   assert.deepEqual(all({ notices }).map((t) => [t.id, t.title, t.sub]), [["j-7", "Goal 7", "This job needs your answer"]]);
-  assert.deepEqual(all({ notices, questions: [] }), []);
+  assert.deepEqual(all({ notices, questions: [job(1, { question: "Now?" })] }).map((t) => t.id), ["j-1", "j-7"]);
+  assert.deepEqual(all({ notices, questions: [], idle: [{ job: job(7), said: "" }] }).map((t) => t.sub), ["No agent works on it"]);
   assert.deepEqual(all({ notices, questions: [job(7, { question: "Which year?" })] }).map((t) => [t.id, t.title]), [["j-7", "Which year?"]]);
 });
 
@@ -373,29 +378,35 @@ test("no row moves, no number grows and nothing is lost, for each way that the m
     let answers = {};
     let page = "";
     let board = arrange(groups(now, NOW), { page, answers, all: true }).board;
-    let saw = new Set(board.places.map((p) => p.thing.id));
+    const saw = new Set(board.places.map((p) => p.thing.id));
+    // What the person answered in this run. Only these can go to another group.
+    const own = new Set();
     let was = arrange(groups(now, NOW), { board, page, answers });
     for (let step = 0; step < 12; step++) {
       const kind = any(4);
       const rows = was.groups.flatMap((g) => g.things);
       if (kind === 0 && rows.length) page = rows[any(rows.length)].id;
       else if (kind === 1 && page) answers = { ...answers, [page]: { said: "Done" } };
+      // The person goes on, and the engine has the answers.
+      else if (kind === 2) [page, answers, now] = ["", {}, state()];
       else now = state();
       const all = groups(now, NOW);
       const next = arrange(all, { board: was.board, page, answers });
       const name = `run ${run}, step ${step}`;
       const flat = (list) => list.flatMap((g) => g.things.map((t) => `${g.name} ${t.id}`));
       const need = (list) => list.filter(needs);
+      Object.keys(answers).forEach((id) => own.add(id));
       const sum = (list) => need(list).reduce((n, g) => n + g.count, 0);
       // The rows of before stand in the same order, and in the same group.
       const [a, b] = [flat(was.groups), flat(next.groups)];
       assert.deepEqual(a.filter((x) => b.includes(x)), b.filter((x) => a.includes(x)), name);
-      for (const g of next.groups.filter(needs)) for (const t of g.things) {
-        const old = need(was.groups).find((x) => x.things.some((y) => y.id === t.id));
-        if (old) assert.equal(old.name, g.name, `${name}: ${t.id}`);
+      for (const g of next.groups) for (const t of g.things) {
+        const old = was.groups.find((x) => x.things.some((y) => y.id === t.id));
+        if (old && !(own.has(t.id) && !(needs(old) && needs(g)))) assert.equal(old.name, g.name, `${name}: ${t.id}`);
       }
       // Only a thing that the person saw before can come back.
-      const back = flat(need(next.groups)).filter((x) => !flat(need(was.groups)).includes(x) && saw.has(x.split(" ").at(-1))).length;
+      const count = (list) => need(list).flatMap((g) => g.things.filter((t) => !t.calm).map((t) => t.id));
+      const back = count(next.groups).filter((id) => !count(was.groups).includes(id) && saw.has(id)).length;
       assert.ok(sum(next.groups) <= sum(was.groups) + back, `${name}: from ${sum(was.groups)} to ${sum(next.groups)}`);
       // Each thing that needs the person is in the list or behind the line.
       const waits = need(all).flatMap((g) => g.things).filter((t) => !(t.id in answers)).length + need(all).flatMap((g) => g.rest).reduce((n, r) => n + r.n, 0);
@@ -429,10 +440,24 @@ test("a new quiet thing waits in silence, and a thing that comes back from Later
   const start = ["Can wait 2: c-1 c-2, To read 1: f-7, Later 1: c-3", 0];
   assert.deepEqual(list.start, start);
   assert.deepEqual(list.see(at([1, 2], [3], 8, 7)), start);
+  assert.deepEqual(list.see(at([1], [2, 3], 7)), ["Can wait 1: c-1, To read 1: f-7, Later 1: c-3", 0], "An agent set c-2 aside: it goes away, and it is in Later after the next press.");
+  assert.deepEqual(list.look("c-2"), ["Can wait 1: c-1, To read 1: f-7, Later 1: c-3", 0], "Its open page does not move it either.");
+  assert.deepEqual(list.see(at([1, 2], [3], 7)), start);
+  list.look("c-2", { "c-2": { said: "Back tomorrow" } });
   assert.deepEqual(list.see(at([1], [2, 3], 7)), ["Can wait 1: c-1, To read 1: f-7, Later 2: c-2 c-3", 0], "The person set c-2 aside.");
   assert.deepEqual(list.see(at([1, 2], [3], 7)), start, "The person took it back.");
   assert.deepEqual(list.see(at([1, 2, 3], [], 7)), ["Can wait 2: c-1 c-2, To read 1: f-7", 1], "The day of c-3 came.");
-  assert.deepEqual(list.look("c-3"), ["Can wait 3: c-1 c-2 c-3, To read 1: f-7", 0]);
+  assert.deepEqual(list.look("c-3"), ["Can wait 2: c-1 c-2, To read 1: f-7", 1], "A row that the person saw goes to another group only with a press.");
+  assert.deepEqual(list.press(), ["Can wait 3: c-1 c-2 c-3, To read 1: f-7", 0]);
+});
+
+test("what another person owes goes to Later when the person sets it aside, and comes back to its place", () => {
+  const owed = (n, more = {}) => todo(n, { direction: "owed_to_you", owner: dana, counterparty: you, ...more });
+  const at = (open, aside) => ({ brief: { ...empty, owed_to_you: section(...open.map((n) => owed(n))) }, later: aside.map((n) => owed(n, { status: "deferred", deferred_until: "2026-11-17" })) });
+  const list = screen(at([1, 2], []));
+  assert.deepEqual(list.see(at([1, 2], []), "c-1", { "c-1": { said: "Back tomorrow" } }), ["You wait for 1: (c-1 Back tomorrow) c-2", 0]);
+  assert.deepEqual(list.see(at([2], [1])), ["You wait for 1: c-2, Later 1: c-1", 0]);
+  assert.deepEqual(list.see(at([1, 2], [])), ["You wait for 2: c-1 c-2", 0]);
 });
 
 test("the words of the title and of a closed group", () => {
