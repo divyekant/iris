@@ -585,6 +585,11 @@ async fn a_bundle_refuses_what_it_does_not_know() {
     let s = bundled("bundle-bad");
     for (path, body, code) in [
         ("bundle-3/skip", r#"{"last":"x"}"#, StatusCode::BAD_REQUEST),
+        (
+            "bundle-3/skip",
+            r#"{"last":"m-9"}"#,
+            StatusCode::BAD_REQUEST,
+        ),
         ("bundle-3/skip", "{}", StatusCode::BAD_REQUEST),
         ("bundle-03/skip", r#"{"last":"f-5"}"#, StatusCode::NOT_FOUND),
         ("feed/skip", r#"{"last":"f-5"}"#, StatusCode::NOT_FOUND),

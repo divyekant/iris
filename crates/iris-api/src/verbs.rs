@@ -156,8 +156,11 @@ pub fn skip_bundle(
     b: &SkipBody,
     now_ms: i64,
 ) -> Result<Option<Skipped>> {
-    let (_, last) = iris_store::parse_id(&b.last)
-        .ok_or_else(|| Error::Query("last is not an item ID".into()))?;
+    use iris_store::Kind::{Commitment, Conversation, Feed, Record, Signal};
+    let last = match iris_store::parse_id(&b.last) {
+        Some((Commitment | Conversation | Feed | Record | Signal, row)) => row,
+        _ => return Err(Error::Query("last is not an item ID".into())),
+    };
     let (verb, args, why) = parse("skip", &VerbBody::default())?;
     let mut refused = None;
     let done = store.write(|tx| {

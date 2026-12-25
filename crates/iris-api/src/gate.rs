@@ -14,7 +14,7 @@ use serde_json::{json, Value};
 
 use crate::read::{
     declined_list_sql, decode_cursor, encode_cursor, head, ready_columns, ready_doc_of, rfc3339,
-    row_of, section_sql, MATTER, MAX_LIMIT, SHOWN,
+    row_of, section_sql, FROM_HOSTILE, MATTER, MAX_LIMIT, SHOWN,
 };
 use crate::{Error, Result};
 
@@ -273,8 +273,8 @@ pub const SENDER_MAILS: usize = 5;
 /// - `count` and `first`: the count and the first date of the live mail that
 ///   came from the address. `mails`: the IDs of the newest [`SENDER_MAILS`],
 ///   oldest first.
-/// - `items`: the newest [`GATE_ITEMS`] items that this mail made and that no
-///   rule hides.
+/// - `items`: the newest [`GATE_ITEMS`] items that this mail made, that no
+///   rule hides and that are not from hostile mail.
 ///
 /// `None` when no sender has the ID.
 pub fn one(store: &Store, id: &str, now: i64) -> Result<Option<Value>> {
@@ -326,7 +326,7 @@ pub fn one(store: &Store, id: &str, now: i64) -> Result<Option<Value>> {
             .prepare(&format!(
                 "SELECT id, form, status, doc, {MATTER}, {} FROM item
                   WHERE id IN (SELECT i.item_id FROM item_source i JOIN ({mail}) x ON x.id = i.message_id)
-                    AND status != 'gone' AND {SHOWN}
+                    AND status != 'gone' AND {SHOWN} AND NOT {FROM_HOSTILE}
                   ORDER BY created_at DESC, id DESC LIMIT {GATE_ITEMS}",
                 ready_columns(c)?
             ))?

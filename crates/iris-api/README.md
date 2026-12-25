@@ -398,8 +398,8 @@ list: the sender row, and `{"answer", "known_as", "count", "first", "mails",
 `known_as` is the address of a known person with the same name, or null.
 `count` and `first` are the count and the first date of the mail that came
 from the address and is in the mailbox. `mails` has the IDs of its newest 5
-mails, oldest first. `items` has the newest 3 items that this mail made and
-that no rule hides. A `p-` ID that no sender has is a 404.
+mails, oldest first. `items` has the newest 3 items that this mail made, that
+no rule hides and that are not from hostile mail. A `p-` ID that no sender has is a 404.
 
 ### Release a message from quarantine
 

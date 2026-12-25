@@ -955,6 +955,16 @@ async fn one_sender_has_its_answer_and_its_mail_also_on_no_list() {
     let bo = g.get(&page(&s.bo)).await;
     assert_eq!(bo["known_as"], "ana@paypal.com");
 
+    // Hostile mail stays in the list of the mails, and gives no item.
+    let mark = "UPDATE message SET hostile = ?1 WHERE id IN (1, 2)";
+    g.exec(mark, [Some(r#"["spam"]"#)]);
+    let spam = g.get(&page(&s.ana)).await;
+    assert_eq!(
+        (&spam["items"], &spam["mails"]),
+        (&json!([]), &ana["mails"])
+    );
+    g.exec(mark, [None::<&str>]);
+
     // A rule that hides its items takes a sender off the gate. Mail that is gone does not count.
     g.exec(
         "UPDATE item SET doc = json_set(doc, '$.attention.state', 'hidden')",
