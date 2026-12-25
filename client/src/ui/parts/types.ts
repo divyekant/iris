@@ -27,6 +27,8 @@ export type Step = {
   icon?: IconName;
   /** The step needs words or a choice first. It shows as an outline, and `act` says what is missing. */
   off?: boolean;
+  /** The step needs no engine, such as "Copy". So it stays violet while Iris does not answer. */
+  local?: boolean;
   /** The words while the step runs. A second press does nothing. */
   busy?: string;
 };

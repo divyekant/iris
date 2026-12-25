@@ -127,17 +127,24 @@ fn search_100k_under_100ms() {
         "to:owner", // matches all: the worst case for the sort
         "zzzqqq",   // no match
     ];
+    // The search while you type: the start of a word, from one letter on.
+    let open = ["s", "in", "inv", "sign", "meeting inv", "zzzqqq"];
     let mut worst = Duration::ZERO;
-    for q in queries {
+    let all = queries.map(|q| (q, false)).into_iter();
+    for (q, typing) in all.chain(open.map(|q| (q, true))) {
+        let search = |q| match typing {
+            true => store.search_open(q, 50),
+            false => store.search(q, 50),
+        };
         // The first run reads the pages from disk. Time the second run too.
         let t = Instant::now();
-        let hits = store.search(q, 50).unwrap();
+        let hits = search(q).unwrap();
         let cold = t.elapsed();
         let t = Instant::now();
-        store.search(q, 50).unwrap();
+        search(q).unwrap();
         let warm = t.elapsed();
         println!(
-            "{q:45} {:3} hits  cold {cold:>10.2?}  warm {warm:>10.2?}",
+            "{q:45} {typing:5} {:3} hits  cold {cold:>10.2?}  warm {warm:>10.2?}",
             hits.len()
         );
         worst = worst.max(cold).max(warm);

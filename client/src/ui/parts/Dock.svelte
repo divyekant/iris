@@ -55,7 +55,7 @@
   /** While the person did not see the end of the words that a step acts on, its button brings them there first. */
   function first(step: Step, on: Words): Step {
     const say = !step.busy && dock.seat?.unread(on);
-    return say ? { ...step, label: say, icon: "down", act: () => dock.seat?.read(on) } : { ...step, icon: undefined };
+    return say ? { ...step, label: say, icon: "down", local: true, act: () => dock.seat?.read(on) } : { ...step, icon: undefined };
   }
   const write = (dock.write = () =>
     change(() => (dock.open = "words"), {

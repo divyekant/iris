@@ -11,6 +11,8 @@ export type Way = {
   from?: "left" | "right";
   /** How far the finger pushed the row that leaves the list, in px. It goes on from there. */
   push?: number;
+  /** Only the band over the page changes. All below it moves with it. */
+  band?: boolean;
   /** Runs when the new state is on the page, still in the press itself. A field that gets the focus here opens the keyboard of a phone. */
   then?: () => void;
 };

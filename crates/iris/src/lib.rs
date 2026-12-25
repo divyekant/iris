@@ -828,6 +828,7 @@ pub fn run(cli: Cli) -> Result<(), socket::Failure> {
             status: status.as_deref(),
             kind: kind.as_deref(),
             before: before.as_deref(),
+            latest: false,
         };
         print!(
             "{}",
@@ -1454,6 +1455,7 @@ fn mcp(dir: PathBuf) -> Result<(), String> {
                     status: status.as_deref(),
                     kind: kind.as_deref(),
                     before: before.as_deref(),
+                    latest: false,
                 };
                 match open() {
                     Err(e) => Outcome::fail(socket::code::ERROR, e),
