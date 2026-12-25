@@ -1520,6 +1520,32 @@ async fn each_item_of_the_brief_is_shown_bundled_or_hidden_once() {
     }
 }
 
+/// The Records view shows this count above the table of `/api/items`.
+#[tokio::test]
+async fn the_count_of_a_record_type_is_the_length_of_its_list() {
+    let dir = temp("record-counts");
+    let (store, _) = filled(&dir);
+    let service = sender(&store, "shop@two.example", Some("service"));
+    let receipt = |created| {
+        let doc = json!({"type": "receipt", "issuer": party(&service)});
+        add_item(&store, "record", "new", 14, created, doc)
+    };
+    let (first, second) = (receipt(1), receipt(2));
+    receipt(3);
+    exec(
+        &store,
+        "UPDATE item SET duplicate_of = ?1 WHERE id = ?2",
+        [first, second],
+    );
+    let (_, list) = get(&store, "/api/items?form=record&type=receipt").await;
+    let shown = list["items"].as_array().unwrap().len();
+    let (_, counts) = get(&store, "/api/records").await;
+    assert_eq!((shown, counts), (3, json!({"receipt": 3})));
+    // The brief shows a possible duplicate with its original.
+    let (_, brief) = get(&store, "/api/brief").await;
+    assert_eq!(brief["records"], json!({"receipt": 2}));
+}
+
 #[tokio::test]
 async fn a_bundle_has_the_name_of_its_rule_and_a_bad_bundle_name_is_a_404() {
     let dir = temp("bundle-name");
@@ -2264,6 +2290,39 @@ async fn the_held_list_has_each_hostile_mail_once_newest_first() {
     ] {
         let (code, _) = get(&store, &format!("/api/held?{bad}")).await;
         assert_eq!(code, StatusCode::BAD_REQUEST, "{bad}");
+    }
+}
+
+/// The brief leads to the held list, so both have the same new mails: at once
+/// after a release, and with no mail that only waits for its link check.
+#[tokio::test]
+async fn the_brief_counts_the_mails_of_the_held_list() {
+    let dir = temp("held-brief");
+    let (store, _) = filled_n(&dir, 4);
+    exec(
+        &store,
+        "UPDATE message SET hostile = NULL, internal_date = unixepoch() * 1000",
+        [],
+    );
+    // The store marks each new mail for its link check, and no worker runs here.
+    for (marks, released, count) in [
+        ("[]", "[]", 0),
+        ("[\"dmarc\"]", "[]", 1),
+        ("[\"dmarc\"]", "[\"dmarc\"]", 0),
+        ("[\"dmarc\",\"spam\"]", "[\"dmarc\"]", 1),
+    ] {
+        exec(
+            &store,
+            "UPDATE message SET hostile = ?1, released = ?2 WHERE id = 1",
+            [marks, released],
+        );
+        let (_, brief) = get(&store, "/api/brief").await;
+        let (_, held) = get(&store, "/api/held").await;
+        assert_eq!(
+            (&brief["hostile"], &held["count"]),
+            (&json!(count), &json!(count)),
+            "{marks} {released}"
+        );
     }
 }
 

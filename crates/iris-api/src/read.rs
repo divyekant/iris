@@ -552,9 +552,9 @@ const NOT_RELEASED: &str = "(SELECT id, internal_date,
   FROM message WHERE gone_at IS NULL) m";
 
 /// The hostile mail that is not gone, newest first (card R6-38): the mail
-/// that `hostile` of the brief counts, with no limit of 7 days, and with no mail that the person
-/// released. The order is
-/// the date of the mail provider, because the sender chooses the date of the
+/// that `hostile` of the brief counts, with no limit of 7 days. A mail that
+/// the person released is not there, and a mail that only waits for its link
+/// check is not known to be hostile. The order is the date of the mail provider, because the sender chooses the date of the
 /// header. `after` is the `next` value of the page before. That mail can
 /// leave the list (it is gone, or the person released it), and the next page
 /// still starts after its place.
@@ -1259,16 +1259,16 @@ fn read_section(
     ))
 }
 
-/// The count of each record type that is not gone and whose head matches
-/// `cond`. A possible duplicate pair counts once (specification 1, section
-/// 7.5).
-fn count_records(c: &Connection, cond: &str) -> iris_store::Result<serde_json::Map<String, Value>> {
+/// The count of each record type of the records that match `filter`.
+fn count_records(
+    c: &Connection,
+    filter: &str,
+) -> iris_store::Result<serde_json::Map<String, Value>> {
     let mut records = serde_json::Map::new();
     let mut st = c.prepare(&format!(
         "SELECT json_extract(doc, '$.type'), count(*) FROM item
-         WHERE {} AND {cond}
-         GROUP BY 1 ORDER BY 1",
-        head(RECORD)
+         WHERE {filter}
+         GROUP BY 1 ORDER BY 1"
     ))?;
     for row in st.query_map([], |r| {
         Ok((r.get::<_, Option<String>>(0)?, r.get::<_, i64>(1)?))
@@ -1280,9 +1280,11 @@ fn count_records(c: &Connection, cond: &str) -> iris_store::Result<serde_json::M
 }
 
 /// The count of each record type that is not gone, also of the records
-/// that a rule hides or bundles: the counts of the Records view.
+/// that a rule hides or bundles: the counts of the Records view. Its tables
+/// come from [`items`], which gives each record of a possible duplicate pair,
+/// so each one counts here.
 pub fn records(store: &Store) -> Result<serde_json::Map<String, Value>> {
-    Ok(store.read(|c| count_records(c, "1"))?)
+    Ok(store.read(|c| count_records(c, RECORD))?)
 }
 
 pub fn brief(store: &Store, now: i64) -> Result<Brief> {
@@ -1291,12 +1293,13 @@ pub fn brief(store: &Store, now: i64) -> Result<Brief> {
     let brief = store.read_snapshot(|c| {
         let section =
             |sql: &(String, String)| read_section(c, sql, &tails, MAX_LIMIT, None).map(|(s, _)| s);
-        let records = count_records(c, SHOWN)?;
-        // The same definition as the items that the reads hide (issue 112).
+        // A possible duplicate pair counts once (specification 1, section 7.5).
+        let records = count_records(c, &format!("{} AND {SHOWN}", head(RECORD)))?;
+        // The same mails as in `held`, so that the brief never leads to an
+        // empty list.
         let hostile = c.query_row(
-            concat!(
-                "SELECT count(*) FROM message m
-                 WHERE m.gone_at IS NULL AND m.internal_date >= ?1 AND ",
+            &format!(
+                "SELECT count(*) FROM {NOT_RELEASED} WHERE m.internal_date >= ?1 AND {}",
                 iris_store::hostile_mail!()
             ),
             [now - 7 * DAY_MS],
