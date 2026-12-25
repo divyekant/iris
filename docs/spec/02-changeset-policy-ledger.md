@@ -593,7 +593,8 @@ An `allow` rule never matches an action with no message.
   other text and comments. If the file on disk is not the same as the active
   policy, the person first confirms or discards that difference.
   A discard names the file that the person saw, and another file stays. So
-  does a file that Iris cannot read, because nobody can name it.
+  does a file that Iris cannot read or that is too large, because nobody can
+  name it.
   A discard writes the text of the active policy to `policy.toml`. At the
   first start there is no active text, so no new file is written. A change
   and a discard keep the old file as a copy (`policy.toml.saved-<seconds>`)

@@ -213,11 +213,13 @@ pub struct Rule {
 }
 
 impl Rule {
-    /// The two rules decide the same. The name, the author, the date and the
-    /// place in the file do not count.
+    /// The two rules decide the same. The name, the author, the date, the
+    /// place in the file and the order of the verbs do not count.
     pub fn does_the_same(&self, other: &Rule) -> bool {
+        let has = |a: &Rule, b: &Rule| a.verbs.iter().all(|v| b.verbs.contains(v));
         self.effect == other.effect
-            && self.verbs == other.verbs
+            && has(self, other)
+            && has(other, self)
             && self.when == other.when
             && self.job == other.job
     }
@@ -297,10 +299,15 @@ pub fn load(data_dir: &Path) -> Result<Option<Loaded>, Error> {
 
 /// Names what `policy.toml` holds now, so that a discard drops only the file
 /// that the person saw: `missing`, or the hash of all its bytes. For a valid
-/// file it is [`Loaded::sha256`]. `None`: Iris cannot read the file.
+/// file it is [`Loaded::sha256`]. `None`: Iris cannot read the file, or it is
+/// larger than [`MAX_BYTES`]. The read stops at that limit.
 pub fn file_mark(data_dir: &Path) -> Option<String> {
-    match iris_store::file_sha256(&data_dir.join(FILE)) {
-        Ok(sha) => Some(sha),
+    use std::io::Read;
+    let mut bytes = Vec::new();
+    let read = std::fs::File::open(data_dir.join(FILE))
+        .and_then(|f| f.take(MAX_BYTES as u64 + 1).read_to_end(&mut bytes));
+    match read {
+        Ok(n) => (n <= MAX_BYTES).then(|| hex(&bytes)),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Some("missing".into()),
         Err(_) => None,
     }
@@ -308,7 +315,11 @@ pub fn file_mark(data_dir: &Path) -> Option<String> {
 
 /// The SHA-256 hash of a policy text, in lower-case hex.
 pub fn sha256_hex(text: &str) -> String {
-    Sha256::digest(text.as_bytes())
+    hex(text.as_bytes())
+}
+
+fn hex(bytes: &[u8]) -> String {
+    Sha256::digest(bytes)
         .iter()
         .map(|b| format!("{b:02x}"))
         .collect()

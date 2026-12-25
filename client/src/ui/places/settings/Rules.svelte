@@ -88,7 +88,7 @@
         main: { label: "Use the new rules", tone: "go", busy: busy === "confirm" ? "Iris does it" : undefined, act: () => void send("confirm", { sha256 }, () => ({ title: "Iris uses the new rules now", text: "They are below." })) },
       };
     }
-    // Nobody can name a file that Iris cannot read, so only you can take it away.
+    // Nobody can name a file that Iris cannot read or that is too large, so only you can take it away.
     if (file.state === "invalid" && file.sha256) return { main: { label: "Drop my edit", busy: waits, act: () => void drop() } };
     if (file.state === "missing") return { main: { label: "Write the file again", tone: "go", busy: waits, act: () => void again() } };
   });

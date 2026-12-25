@@ -31,7 +31,7 @@
   const policy = live<Policy>("policy", 30_000);
   // svelte-ignore state_referenced_locally
   const number = Number(id.split("/")[1]);
-  const textOf = (rule: Rule | undefined) => rule && JSON.stringify([rule.effect, rule.verbs, rule.when, rule.job]);
+  const textOf = (rule: Rule | undefined) => rule && JSON.stringify([rule.effect, [...rule.verbs].sort(), rule.when, rule.job]);
   // What the rule did last. The engine looks for it, because it can be far back in the history.
   // It gives the changes of the text that the rule has at that moment. So the answer names this text, and it counts only when
   // the rules did not change around the read.
@@ -68,6 +68,8 @@
   // The question is about the rule that you saw. When the rule changes, the question goes away.
   let asked = $state.raw<Rule>();
   const asks = $derived(!gone && asked && there && same(asked, there) ? asked : undefined);
+  // The page asked for nothing, so this is a sure "no", as a 409 of the engine is.
+  const no = (why: string) => Object.assign(new Error(why), { status: 409 });
   function remove(rule: Rule) {
     asked = undefined;
     const key = `rule/${number}/${++count}`;
@@ -79,8 +81,8 @@
           // The person said yes to the rule on this page. The file can have another one with this number now.
           const now = await policy.read();
           const mine = now.rules.find((r) => r.id === number);
-          if (!mine) throw new Error("The rule was not there any more.");
-          if (!same(mine, rule)) throw new Error("This rule changed a moment ago, so Iris did not remove it. Look at it again.");
+          if (!mine) throw no("The rule was not there any more.");
+          if (!same(mine, rule)) throw no("This rule changed a moment ago, so Iris did not remove it. Look at it again.");
           return post<Policy>("policy/remove", { version: now.version ?? 0, id: number });
         }, (now) => (removed[number].lost = !now.rules.some((r) => r.id === number))),
       (e) => wrote(e, "removed the rule", "Iris could not remove the rule. Try again."),

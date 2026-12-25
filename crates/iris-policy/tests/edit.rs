@@ -341,9 +341,9 @@ fn a_discard_drops_only_the_file_that_the_person_saw() {
     std::fs::write(&path, &text).unwrap();
     confirm(&s, &sha256_hex(&text), 1).unwrap();
     // No file, a valid one, one with an error, one that is not text, and two
-    // that are too large and differ only at the end.
-    let large = vec![b'#'; 300 * 1024];
-    let other = [&large[..], b"#"].concat();
+    // of the largest size that differ only at the end.
+    let large = [&vec![b'#'; MAX_BYTES - 1][..], b"a"].concat();
+    let other = [&large[..MAX_BYTES - 1], b"b"].concat();
     let files: [Option<&[u8]>; 6] = [
         None,
         Some(b"version = 0\nmode = \"observe\"\n"),
@@ -381,8 +381,15 @@ fn a_discard_drops_only_the_file_that_the_person_saw() {
     let (_e, first) = store("discard-first");
     assert_eq!(discard(&first, &seen).unwrap(), Discarded::FileChanged);
     assert_eq!(discard(&first, "missing").unwrap(), Discarded::Nothing);
-    // Nobody can name a file that Iris cannot read, so it stays.
+    // Nobody can name a file that is too large, or one that Iris cannot
+    // read. So it stays. The size here is 1 TB with no content, so a read of
+    // all of it does not end in time.
     put(None);
+    let huge = std::fs::File::create(&path).unwrap();
+    huge.set_len(1 << 40).unwrap();
+    assert_eq!(file_mark(s.dir()), None);
+    assert_eq!(discard(&s, "missing").unwrap(), Discarded::FileChanged);
+    std::fs::remove_file(&path).unwrap();
     std::fs::create_dir(&path).unwrap();
     assert_eq!(file_mark(s.dir()), None);
     for seen in ["missing", "", &sha256_hex(&text)] {
@@ -458,4 +465,24 @@ fn a_read_during_a_policy_write_does_not_see_a_missing_file() {
     let start = std::time::Instant::now();
     assert_eq!(file_state(&s).unwrap(), FileState::Missing);
     assert!(start.elapsed() < std::time::Duration::from_millis(10));
+}
+
+/// Only what a rule does counts, not how the file writes it.
+#[test]
+fn a_rule_does_the_same_in_each_order_of_its_verbs() {
+    let rule = |effect: &str, verbs: &str| {
+        let text = format!(
+            "version = 0\nmode = \"apply\"\n[[rule]]\nid = 1\nname = \"Tidy\"\neffect = \"{effect}\"\nverbs = [{verbs}]\nwhen = {{ form = \"feed\" }}\nby = \"person\"\nadded = 2026-11-10\n"
+        );
+        parse(&text).unwrap().rules.remove(0)
+    };
+    let both = rule("allow", r#""archive", "read""#);
+    assert!(both.does_the_same(&rule("allow", r#""read", "archive""#)));
+    for other in [
+        rule("allow", r#""read""#),
+        rule("allow", r#""read", "archive", "trash""#),
+        rule("deny", r#""read", "archive""#),
+    ] {
+        assert!(!both.does_the_same(&other) && !other.does_the_same(&both));
+    }
 }
