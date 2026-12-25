@@ -52,11 +52,16 @@ test("each flag of a mail is in the box, with the words that gave it", () => {
 
 test("what became of an approved mail: Iris never says that it did not leave when it does not know", () => {
   const as = (state, rest = {}) => act("send", { decision: { state, by: "person", ...rest } });
-  assert.equal(became(as("held")), "");
-  assert.equal(became(as("applied"), { at: "2026-11-17T10:04:00Z" }, NOW), "Sent at 10:04 AM");
-  assert.equal(became(as("denied", { reason: "Cancelled in the outbox." })), "You stopped it, so it did not leave");
-  assert.equal(became(as("failed"), { error: "unknown: Gmail shows no sent message" }), "Iris does not know if this mail left");
-  assert.equal(became(as("failed"), { error: "the address does not exist." }), "It did not leave: the address does not exist");
+  assert.equal(became(as("held"), request([])), "");
+  assert.equal(became(as("applied"), request([]), { at: "2026-11-17T10:04:00Z" }, NOW), "Sent at 10:04 AM");
+  assert.equal(became(as("denied", { reason: "Cancelled in the outbox." }), request([])), "You stopped it, so it did not leave");
+  assert.equal(became(as("failed"), request([]), { error: "unknown: Gmail shows no sent message" }), "Iris does not know if this mail left");
+  assert.equal(became(as("failed"), request([]), { error: "the address does not exist." }), "It did not leave: the address does not exist");
+  // The card says who took the request back, as the answer to the request does.
+  const taken = (rest) => became(as("cancelled", { by: "author" }), { ...request([]), ...rest });
+  assert.equal(taken({ state: "withdrawn", withdrawn_by: "person" }), "You took it back, so it did not leave");
+  assert.equal(taken({ state: "withdrawn", withdrawn_by: "author" }), "Claude Code took it back, so it did not leave");
+  assert.equal(taken({ state: "withdrawn" }), "It did not leave");
 });
 
 test("the answer keeps a mail that you stopped apart from a no", () => {

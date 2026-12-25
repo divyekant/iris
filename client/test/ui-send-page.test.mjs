@@ -337,3 +337,14 @@ test("a mail that leaves while the person reads an older version of the request 
   await said(page, /^Sent at/).waitFor();
   await end(page);
 });
+
+test("the author takes the request back in the minute of its mail: the card and the answer say the same", async () => {
+  const { page, at } = await start(DESKTOP, one());
+  await button(page, "Approve").click();
+  await comes(page, /^Leaves in 0:/);
+  Object.assign(at.doc, { state: "withdrawn", withdrawn_by: "author" });
+  for (const a of at.doc.actions) a.decision = { state: "cancelled", by: "author" };
+  await comes(page, "Claude Code took it back, so it did not leave");
+  await said(page, "Claude Code took this back").waitFor();
+  await end(page);
+});

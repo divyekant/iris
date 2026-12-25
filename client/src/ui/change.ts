@@ -148,15 +148,18 @@ const at = (value: string, now: Date) => (daysFrom(value, now) === 0 ? `at ${clo
 export const waited = (a: Action): boolean => ["approved", "held"].includes(a.decision?.state ?? "");
 /** You approved this mail and stopped it in its minute. The store takes a no to an approved mail only with this reason. */
 const stopped = (a: Action): boolean => a.verb === "send" && a.decision?.state === "denied" && a.decision.by === "person" && !!a.decision.reason?.startsWith("Cancelled in the outbox");
-/** What became of a mail that you approved. Empty while it waits to leave. */
-export function became(a: Action, entry?: LedgerEntry, now = new Date()): string {
+/** Who took the request back: "You", or its author. Empty when nobody did, or when the engine does not say who. */
+const taker = (c: Changeset): string => (c.state !== "withdrawn" ? "" : c.withdrawn_by === "person" || c.author.kind === "person" ? "You" : c.withdrawn_by ? who(c) : "");
+/** What became of a mail that you approved, in its request `c`. Empty while it waits to leave. */
+export function became(a: Action, c: Changeset, entry?: LedgerEntry, now = new Date()): string {
   const { state, reason } = a.decision ?? {};
   if (stopped(a)) return "You stopped it, so it did not leave";
   if (waited(a)) return "";
   if (state === "applied") return `Sent${entry?.at ? ` ${at(entry.at, now)}` : ""}`;
   const why = entry?.error ?? reason;
   if (state === "failed") return why?.startsWith("unknown") ? "Iris does not know if this mail left" : `It did not leave${end(why)}`;
-  return state === "cancelled" ? "You took it back, so it did not leave" : `It did not leave${end(why)}`;
+  if (state === "cancelled") return taker(c) ? `${taker(c)} took it back, so it did not leave` : "It did not leave";
+  return `It did not leave${end(why)}`;
 }
 /** What a no does. Another change of the same request can be done: a rule allowed it, or you did. */
 export function nothing(c: Changeset): string {
@@ -186,8 +189,7 @@ export function answer({ c, entries, letters }: Asked, halt: Halt, now = new Dat
   const parts = { yes, no };
 
   if (c.state === "withdrawn") {
-    const you = c.withdrawn_by === "person" || c.author.kind === "person";
-    const title = you ? "You took this back" : c.withdrawn_by ? `${who(c)} took this back` : "This request is over";
+    const title = taker(c) ? `${taker(c)} took this back` : "This request is over";
     const sent = yes.some((a) => a.verb === "send" && a.decision?.state === "applied");
     return { title, text: made.length || sent || others ? "What Iris did before stays." : back.length ? "Your mailbox is as it was." : none, undo, ...parts };
   }

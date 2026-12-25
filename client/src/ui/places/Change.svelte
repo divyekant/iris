@@ -21,6 +21,7 @@
   import { HOLD } from "../../act";
   import { own, post, UNREACHABLE, type Action, type Changeset, type Status } from "../../api";
   import { key, mail, shown, waits } from "../../review";
+  import { stopState } from "../../stop.svelte.ts";
   import { answer, approve, asked, asks, became, did, detail, ended, fate, listens, looks, nothing, replied, ruled, some, title, waited, wanted, who, type Answer, type Halt } from "../change";
   import { batches, load, type Read } from "../change-read";
   import { outbox } from "../leaving.svelte.ts";
@@ -46,7 +47,6 @@
   // svelte-ignore state_referenced_locally
   const doc: Live<Read> = live<Read>(`request:${id}`, 5000, () => load(id, doc.data));
   const status = live<Status>("status", 30_000);
-  const stop = live<{ stopped: boolean }>("stop", 30_000);
   const box = outbox();
   // svelte-ignore state_referenced_locally
   const mine = words(id);
@@ -75,7 +75,7 @@
   const all = $derived(seen ? asked(seen) : []);
   const waiting = $derived(all.filter(waits));
   /** Why Iris does not make these changes now. A step that Iris does also while it only looks says nothing about another one. */
-  const halts = (actions: Action[]): Halt => (stop.data?.stopped ? "stopped" : looks(status.data?.mode, actions) ? "looks" : "");
+  const halts = (actions: Action[]): Halt => (stopState.stopped ? "stopped" : looks(status.data?.mode, actions) ? "looks" : "");
   const halt = $derived(halts(waiting.length ? waiting : all));
   /** What Iris holds while it only looks. It does each other change also then. */
   const stays = $derived(waiting.filter((a) => looks("observe", [a])));
@@ -203,7 +203,7 @@
   const bar: Bar | undefined = $derived.by(() => {
     if (!c || result || asking) return go;
     if (lost) return { tell: "Iris does not answer, so you cannot decide now.", main: { label: "Try again", act: () => void doc.again() } };
-    if (fresh) return { tell: "Your answer is for the newest version only.", main: { label: "Read the new version", tone: "go", act: () => (kept = doc.data) } };
+    if (fresh) return { tell: "Your answer is for the newest version only.", main: { label: "Read the new version", tone: "go", local: true, act: () => (kept = doc.data) } };
     // The author writes a new version, so the engine takes no approval of this one.
     if (c.state === "draft") return { tell: `${by} writes a new version. It comes back to your brief.`, no: { label: "No", act: withdraw }, main: go?.main };
     const no: Press = { label: "No", act: () => decide([]) };
@@ -306,7 +306,7 @@
       {@const letter = letters[key(a)]}
       <Leaving
         draft={a.targets.drafts?.[0] ?? ""} title={`The mail to ${(letter && whom(letter)) || "its receiver"}`} text={letter ? plain(letter.body) : "Iris does not have the words of this mail any more."}
-        end={goes?.state === "waits" && c.actions.some((b) => key(b) === key(a) && waits(b)) ? "Leaves one minute after these 5 seconds" : became(a, a.ledger ? newest?.entries[a.ledger] : undefined)} halt={halts([a])} ended={() => doc.again()}
+        end={goes?.state === "waits" && c.actions.some((b) => key(b) === key(a) && waits(b)) ? "Leaves one minute after these 5 seconds" : became(a, (newest ?? it!).c, a.ledger ? newest?.entries[a.ledger] : undefined)} halt={halts([a])} ended={() => doc.again()}
       />
     {/each}
 
