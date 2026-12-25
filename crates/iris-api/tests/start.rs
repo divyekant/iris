@@ -547,6 +547,47 @@ async fn an_item_that_closed_after_the_preview_starts_no_job() {
     assert_eq!(d.start("v-13").await.0, StatusCode::CREATED);
 }
 
+/// The engine says which form made the job of an item: `same` only for the
+/// request ID of that form, also after the item closed or the job ended.
+#[tokio::test]
+async fn a_start_from_an_item_knows_its_own_request() {
+    let d = open("same");
+    let messages = d.preview("c-1").await;
+    let body = |request: &str| json!({"item": "c-1", "goal": "Go.", "messages": messages, "request": request});
+    let refused = |v: &Value, same: bool| (v["job"] == "j-1") && v["same"] == json!(same);
+    // A refused start keeps no request.
+    let (code, v) = d
+        .post(
+            "/api/jobs",
+            json!({"item": "c-1", "goal": "Go.", "messages": [], "request": "r-1"}),
+        )
+        .await;
+    assert_eq!((code, v.get("job")), (StatusCode::CONFLICT, None), "{v}");
+    let (code, v) = d.post("/api/jobs", body("r-1")).await;
+    assert_eq!(code, StatusCode::CREATED, "{v}");
+    assert_eq!(d.scope("j-1").len(), 3);
+    // Another form, and a client with no request.
+    let (code, v) = d.post("/api/jobs", body("r-2")).await;
+    assert!(code == StatusCode::CONFLICT && refused(&v, false), "{v}");
+    let (code, v) = d.start("c-1").await;
+    assert!(code == StatusCode::CONFLICT && refused(&v, false), "{v}");
+    // The same form, now and after each end.
+    let ends = [
+        "SELECT 1",
+        "UPDATE item SET status = 'done' WHERE id = 1",
+        "UPDATE item SET status = 'gone' WHERE id = 1",
+    ];
+    for sql in ends {
+        d.1.write(|tx| Ok(tx.execute_batch(sql)?)).unwrap();
+        let (code, v) = d.post("/api/jobs", body("r-1")).await;
+        assert!(
+            code == StatusCode::CONFLICT && refused(&v, true),
+            "{sql}: {v}"
+        );
+    }
+    assert_eq!(d.jobs(), 1);
+}
+
 /// Decision D25: a job from a typed goal, with no mail. A retry with the
 /// same request ID makes no second job.
 #[tokio::test]
@@ -560,6 +601,7 @@ async fn a_typed_goal_starts_a_job_with_no_mail_once_for_each_request() {
     assert!(d.scope("j-1").is_empty());
     let (code, again) = d.post("/api/jobs", body).await;
     assert_eq!((code, &again["job"]), (StatusCode::CONFLICT, &json!("j-1")));
+    assert_eq!(again["same"], json!(true));
     let (code, other) = d
         .post(
             "/api/jobs",
@@ -567,17 +609,23 @@ async fn a_typed_goal_starts_a_job_with_no_mail_once_for_each_request() {
         )
         .await;
     assert_eq!((code, &other["id"]), (StatusCode::CREATED, &json!("j-2")));
-    // No request, an item with a request, messages with no item, or a bad
-    // request ID: 400.
+    // A space makes another ID.
+    let (code, other) = d
+        .post("/api/jobs", json!({"goal": "Go.", "request": " r-1"}))
+        .await;
+    assert_eq!((code, &other["id"]), (StatusCode::CREATED, &json!("j-3")));
+    // No request, messages with no item, or a bad request ID: 400.
     for bad in [
         json!({"goal": "A."}),
-        json!({"goal": "A.", "request": "r-3", "item": "c-1", "messages": []}),
+        json!({"goal": "A.", "request": null, "item": "c-1", "messages": []}),
+        json!({"goal": "A.", "request": " ", "item": "c-1", "messages": []}),
         json!({"goal": "A.", "request": "r-3", "messages": []}),
         json!({"goal": "A.", "request": "r-3", "messages": null}),
         json!({"goal": "A.", "request": "r-3", "item": null}),
         json!({"goal": "A.", "request": null}),
         json!({"goal": "A.", "request": " "}),
         json!({"goal": "A.", "request": "x".repeat(65)}),
+        json!({"goal": "A.", "request": format!("{}x", " ".repeat(64))}),
         json!({"goal": " ", "request": "r-3"}),
         json!({"goal": "A.", "due": "soon", "request": "r-3"}),
     ] {

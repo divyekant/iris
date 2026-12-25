@@ -22,6 +22,7 @@
   import { editJob, removeRef } from "../../jobs";
   import { doer, refMails, refName } from "../job";
   import { calls, due, general, goal, limit, may, names, stricter, wrong } from "../job-edit";
+  import { programOf } from "../job-start";
   import { held, hold, unhold } from "../hold.svelte.ts";
   import { live } from "../load.svelte.ts";
   import { back, open } from "../nav.svelte.ts";
@@ -147,7 +148,7 @@
       <Input label="Goal" kind="area" why={bad.goal} still={still} bind:value={() => goal(e, d), (v) => set((e) => (e.goal = v))} />
       <div class="pair">
         <Input label="Due" kind="date" hint="No date" why={bad.due} still={still} bind:value={() => due(e, d), (v) => set((e) => (e.due = v))} />
-        <Input label="The AI costs you at most, in USD" kind="number" note={d.session && d.session.agent !== "iris" ? "Only if Iris does it" : ""} why={bad.limit} still={still} bind:value={() => limit(e, d), (v) => set((e) => (e.limit = v))} />
+        <Input label="The AI costs you at most, in USD" kind="number" note={(d.session ? d.session.agent !== "iris" : programOf(job)) ? "Only if Iris does it" : ""} why={bad.limit} still={still} bind:value={() => limit(e, d), (v) => set((e) => (e.limit = v))} />
       </div>
       <h2 class="voice">It may do without asking</h2>
       {#if policy.data}

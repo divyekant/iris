@@ -7,6 +7,7 @@ import { job, session } from "./ui-job-engine.mjs";
 const vite = await createServer({ root: new URL("..", import.meta.url).pathname, cacheDir: "node_modules/.vite-ui-job", server: { middlewareMode: true, hmr: false, ws: false }, logLevel: "error" });
 after(() => vite.close());
 const j = await vite.ssrLoadModule("/src/ui/job.ts");
+const { dayIn, formOf, keepForm, programOf } = await vite.ssrLoadModule("/src/ui/job-start.ts");
 const e = await vite.ssrLoadModule("/src/ui/job-edit.ts");
 const HOUR = 3_600_000;
 const time = (ms) => new Date(ms).toISOString();
@@ -127,8 +128,35 @@ test("what it costs, and who can start it", () => {
   const model = (m) => ({ model: m, jobs: { model: "a", limit_usd: "0.5" } });
   assert.equal(j.able(model({ provider: "anthropic", has_key: true })), true);
   for (const m of [null, { provider: "anthropic", has_key: false }, { provider: "local", has_key: true }]) assert.equal(j.able(model(m)), false);
-  assert.equal(j.command(job()), "iris job run --agent claude-code j-150");
-  assert.equal(j.command(job("working", { session: session({ agent: "iris" }) })), "iris job run --agent claude-code j-150");
+  assert.equal(j.command(job(), "codex"), "iris job run --agent codex j-150");
+  // The last program goes on. The choice of the person counts before the first start.
+  assert.deepEqual(j.programs(job(), "codex"), ["claude-code"]);
+  assert.deepEqual(j.programs(job("working", { session: null }), "codex"), ["codex"]);
+  // Nobody knows which one: the page does not pick one.
+  for (const s of [null, session({ agent: "iris" })]) assert.deepEqual(j.programs(job("working", { session: s })), ["claude-code", "codex"]);
+  assert.deepEqual(j.programs(job("working", { session: session({ agent: "iris" }) }), "codex"), ["claude-code", "codex"]);
+});
+
+test("the day in a goal is the next one with that name, and two days give none", () => {
+  const now = new Date("2026-11-18T12:00:00Z"); // A Wednesday.
+  const day = (goal) => dayIn(goal, now, "UTC")?.day;
+  assert.deepEqual(["Do it today", "tomorrow!", "on Friday", "by wednesday", "on Tuesday", "before December 1", "the 1st of Dec.", "by Nov 3rd", "Feb 29"].map(day), [
+    "2026-11-18", "2026-11-19", "2026-11-20", "2026-11-18", "2026-11-24", "2026-12-01", "2026-12-01", "2027-11-03", "2028-02-29",
+  ]);
+  assert.equal(day("Friday, or on friday"), "2026-11-20");
+  for (const none of ["", "Book a dentist", "Friday or Monday", "Fridays", "Nov 31", "may I ask 5 people"]) assert.equal(day(none), undefined, none);
+  // A year in the words counts, and words that say another day than the next one give nothing.
+  assert.deepEqual(["Send it by Dec 1, 2027", "1 December 2028", "Dec 1 in 2026", "by Nov 20 2,400 EUR", "Pay by Friday, 2400 EUR", "Friday, 2026"].map(day), ["2027-12-01", "2028-12-01", "2026-12-01", "2026-11-20", "2026-11-20", "2026-11-20"]);
+  assert.equal(dayIn("Send it by Dec 1, 2027.", now, "UTC").said, "Dec 1, 2027");
+  for (const none of ["Dec 1, 2025", "Dec 1, 2400", "Friday, 2027", "Tomorrow, 2028", "Feb 29, 2027", "Dec 1 '27", "Friday next week", "Dec 1 next year", "Summarize last Friday’s meeting", "next Friday", "Every Friday", "since May 1", "last week on Friday", "last week's Friday call", "from tomorrow on", "the second Friday", "Friday, not last Friday", "Dec 1, or Dec 1, 2027", "Finish on Friday in two weeks", "Friday after next", "In 2 weeks, on Friday", "the Friday after", "a week from Friday", "Friday week", "Two Fridays from now, on Friday", "Friday, but not this week", "a fortnight on Friday"]) assert.equal(day(none), undefined, none);
+  // Each day of 9 years: its name gives the day itself, or a later one that is not more than 8 years away.
+  for (let t = Date.UTC(2026, 0, 1); t < Date.UTC(2035, 0, 1); t += 24 * HOUR) {
+    const d = new Date(t);
+    const words = d.toLocaleDateString("en-US", { month: "long", day: "numeric", timeZone: "UTC" });
+    assert.equal(dayIn(`Until ${words}.`, d, "UTC")?.day, d.toISOString().slice(0, 10));
+    assert.equal(dayIn(`Until ${words}, ${d.getUTCFullYear() + 1}.`, d, "UTC")?.day, words === "February 29" ? undefined : `${d.getUTCFullYear() + 1}${d.toISOString().slice(4, 10)}`);
+    assert.equal(dayIn(d.toLocaleDateString("en-US", { weekday: "long", timeZone: "UTC" }), d, "UTC")?.day, d.toISOString().slice(0, 10));
+  }
 });
 
 test("the calls of an edit end when the engine has each of them, and a wrong field sends nothing", () => {
@@ -172,6 +200,33 @@ test("the calls of an edit end when the engine has each of them, and a wrong fie
   assert.equal(e.wrong({ goal: "Sign it 😀", may: {}, cut: {} }).goal, undefined);
   for (const due of ["0001-01-01", "1969-12-30", "10000-01-01"]) assert.ok(e.wrong({ due, may: {}, cut: {} }).due, due);
   for (const due of ["1970-01-02", "9999-12-30"]) assert.equal(e.wrong({ due, may: {}, cut: {} }).due, undefined, due);
+});
+
+test("a form from the browser is whole or not there, also when somebody changed what the browser keeps", () => {
+  const kept = new Map();
+  const store = { getItem: (k) => kept.get(k) ?? null, setItem: (k, v) => kept.set(k, v), removeItem: (k) => kept.delete(k) };
+  Object.assign(globalThis, { sessionStorage: store, localStorage: store });
+  const form = { goal: "Book a dentist.", due: "2026-11-20", who: "iris", limit: "2", request: "r-1", asked: ["m-1"], made: "j-1", until: null, sent: "2026-11-20 Book a dentist.", shown: "2026-11-20 Book a dentist." };
+  keepForm("job/new", form);
+  assert.deepEqual(formOf("job/new"), form);
+  // Each part of a good form gets each of these values, and the text of it is cut at each place.
+  const odd = ["codex; touch x #", "codex", null, 0, 1, true, "", "x", [], [null], [1], [{}], [{ goal: 1, due: null }], [{ goal: "a", due: 2 }], [{ goal: "a" }], [[]], {}, { goal: "a" }];
+  const text = (v) => typeof v === "string";
+  const check = (raw) => {
+    kept.set("iris.job.job/new", raw);
+    kept.set("iris.job.programs", raw);
+    assert.ok(["", "claude-code", "codex"].includes(programOf("goal")), raw);
+    const f = formOf("job/new");
+    if (!f) return;
+    assert.ok(text(f.goal) && text(f.request) && f.request && [f.due, f.limit, f.sent, f.shown, f.until ?? undefined].every((v) => v === undefined || text(v)), raw);
+    assert.ok([undefined, "iris", "claude-code", "codex"].includes(f.who), raw);
+    assert.ok(f.asked === undefined || (Array.isArray(f.asked) && f.asked.every(text)), raw);
+    assert.ok(f.made === undefined || /^j-\d+$/.test(f.made), raw);
+  };
+  for (const v of odd) check(JSON.stringify(v));
+  for (const name of Object.keys(form)) for (const v of odd) check(JSON.stringify({ ...form, [name]: v }));
+  const raw = JSON.stringify(form);
+  for (let i = 0; i <= raw.length; i++) (check(raw.slice(0, i)), check(raw.slice(i)));
 });
 
 test("each amount that the form takes is one that the engine takes, and each amount of the engine goes in", () => {

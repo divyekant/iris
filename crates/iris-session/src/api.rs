@@ -33,15 +33,18 @@ pub struct Started {
 }
 
 impl ApiLauncher<'_> {
-    /// The register, with the new limit of the job if there is one. Gives the
-    /// session and its model. An error writes no row.
+    /// The register, with the new limit of the job if there is one. `unstarted`:
+    /// only if no agent had the job yet. Gives the session and its model. An
+    /// error writes no row.
     pub fn begin(
         &self,
         job: i64,
         agent: &str,
         limit: Option<i64>,
+        unstarted: bool,
     ) -> Result<(i64, String), String> {
-        let got = cost::register_api_limit(self.store, job, agent, limit, (self.now)())
+        let now = (self.now)();
+        let got = cost::register_api_limit(self.store, job, agent, limit, unstarted, now)
             .map_err(|e| e.to_string())?;
         (self.after)(Step::Registered, got.0);
         Ok(got)
@@ -88,7 +91,7 @@ impl ApiLauncher<'_> {
             };
             if end == EndReason::Revoke && !retried {
                 retried = true;
-                match self.begin(job, agent, None) {
+                match self.begin(job, agent, None, false) {
                     Ok(next) => {
                         (session, model) = next;
                         continue;
