@@ -57,8 +57,8 @@ const ask = (id: string, title: string, who: ReturnType<typeof stranger>, due: s
 const maria = stranger("p-71", "Maria Ruiz", "maria@brightpath.example");
 const leo = stranger("p-72", "Leo Park", "leo@quartzlabs.example");
 const vendor = stranger("p-73", null, "billing@vendorhub.example");
-/** A commitment that the person set aside. */
-const aside: Item = { ...items[0], id: "c-301", title: "Book the room for the workshop", status: "deferred", deferred_until: "2026-11-20", due: undefined, ready: undefined };
+/** A commitment that the person set aside. Its day is always a later day, so it stays in Later. */
+const aside: Item = { ...items[0], id: "c-301", title: "Book the room for the workshop", status: "deferred", deferred_until: new Date(Date.now() + 5 * 86_400_000).toISOString().slice(0, 10), due: undefined, ready: undefined };
 
 /** The items of the stranger gate (spec 1 section 6.7): three senders that you do not know. */
 export const strangers: Item[] = [
@@ -869,7 +869,14 @@ const decidedBefore: Decided[] = [
 ];
 
 /** The person closed, declined or deferred the item, so the brief does not show it. */
-const isGone = (id: string) => ["done", "declined", "deferred"].includes(everyItem().find((i) => i.id === id)?.status ?? "");
+const isGone = (id: string) => ["done", "declined", "deferred"].includes(everyItem().find((i) => i.id === id && !reopen(i))?.status ?? "");
+/** The step of the engine at the start of a day: a deferred commitment is open again on its day. */
+function reopen(i: Item): boolean {
+  if (i.form !== "commitment" || i.status !== "deferred" || (i.deferred_until ?? "") > today()) return false;
+  Object.assign(i, { status: "open", deferred_until: undefined });
+  setUndo(i, false);
+  return true;
+}
 const waitsForReview = (c: Changeset) => c.state === "open" ? c.actions.filter((a) => ["proposed", "in_review"].includes(a.decision?.state ?? "")) : [];
 
 /** A thing of Later as it is now (`waits`, `title` and `newest` of the engine). */
@@ -878,7 +885,7 @@ function look(id: string): Seen | undefined {
   const kind = id.split("-")[0];
   if (kind === "p") {
     const s = senders.find((x) => x.id === id);
-    return s && seen(s.name ?? s.address, page("waiting").senders.some((x) => x.id === id));
+    return s && seen(s.name ?? s.address, page("waiting").senders.some((x) => x.id === id), s.latest ?? "");
   }
   if (kind === "cs") {
     const c = changesets.find((x) => x.id === id);
@@ -901,17 +908,18 @@ function look(id: string): Seen | undefined {
     return w && seen(w.text, w.state === "arrived", w.message?.id);
   }
   const v = everyItem().find((x) => x.id === id && x.form === "conversation");
-  return v && seen(v.title, conversations().some((x) => x.id === id));
+  return v && seen(v.title, conversations().some((x) => x.id === id), (v as { latest?: { at?: string } }).latest?.at);
 }
 
 const commitment = (id: string) => everyItem().find((x) => x.id === id && x.form === "commitment");
+const today = () => new Intl.DateTimeFormat("en-CA", { timeZone: status.time_zone ?? "UTC" }).format(new Date());
 const later = laterOf(
   {
-    today: () => new Intl.DateTimeFormat("en-CA", { timeZone: status.time_zone ?? "UTC" }).format(new Date()),
+    today,
     look,
     deferred: () =>
       everyItem()
-        .filter((i) => i.form === "commitment" && i.status === "deferred")
+        .filter((i) => i.form === "commitment" && !reopen(i) && i.status === "deferred")
         .map((i): LaterThing => ({ id: i.id, title: i.title ?? null, until: i.deferred_until ?? "", since: newestVerb(i)?.entry.at ?? null })),
     defer: (id, until) => {
       const c = commitment(id);

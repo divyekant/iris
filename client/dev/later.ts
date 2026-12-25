@@ -54,16 +54,19 @@ function pageOf<T>(list: { key: Key; value: T }[], like: string, q: URLSearchPar
 
 /** What a decision says now, or `null` when it left the list. */
 type View = () => Omit<Decided, "at"> | null;
+/** The order of two decisions with one time, as `sources` of the engine. */
+const SOURCES: Decided["kind"][] = ["item", "sender", "change", "topic", "rule", "watch", "later"];
 
 export function laterOf(world: World, seed: Decided[]) {
   const rows: Row[] = [];
   const log: { n: number; at: string; view: View }[] = [...seed].reverse().map(({ at, ...rest }, n) => ({ n, at, view: () => rest }));
   const record = (view: View, at = new Date().toISOString()) => void log.push({ n: log.length, at, view });
 
-  /** The row that hides the thing now. */
+  /** The row hides the thing now. A new event ends the row for good (`settle_later`), also when the mark falls back. */
   const hides = (r: Row) => {
-    const seen = !r.ended && r.until > world.today() ? world.look(r.id) : undefined;
-    return !!seen && seen.waits && seen.mark === r.mark;
+    const seen = r.ended ? undefined : world.look(r.id);
+    if (seen && seen.mark !== r.mark) r.ended = true;
+    return !!seen && !r.ended && seen.waits && r.until > world.today();
   };
   const rowOf = (id: string) => rows.find((r) => r.id === id && hides(r));
   /** A decision on the thing ends its row (the triggers of migration 76). */
@@ -82,12 +85,12 @@ export function laterOf(world: World, seed: Decided[]) {
   }
 
   function decisions(q: URLSearchParams): [number, DecisionPage | { error: string }] {
-    // The newest first: the key falls with each record.
+    // The newest first: the time, then the source, then the row. Each part is negative, so the list rises.
     const all = log.flatMap(({ n, at, view }) => {
       const v = view();
-      return v ? [{ key: [-n], value: { ...v, at } }] : [];
+      return v ? [{ key: [-Date.parse(at), -SOURCES.indexOf(v.kind), -n], value: { ...v, at } }] : [];
     });
-    const got = pageOf(all.reverse(), "number", q);
+    const got = pageOf(all.sort((a, b) => compare(a.key, b.key)), "number,number,number", q);
     return typeof got === "string" ? [400, { error: got }] : [200, { decisions: got.values, next: got.next }];
   }
 

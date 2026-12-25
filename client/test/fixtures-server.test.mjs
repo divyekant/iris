@@ -56,7 +56,8 @@ const post = async (path, body) => {
   return [got.status, await got.json()];
 };
 const undoOf = ({ undo }) => post(undo.path.slice("/api/".length), undo.body);
-const newest = async () => (await get("decisions")).decisions[0];
+// By kind: decisions of two kinds in one millisecond have the order of their kinds.
+const newest = async (kind) => (await get("decisions")).decisions.find((d) => d.kind === kind);
 const isAway = async (id) => (await get("later")).things.some((t) => t.id === id);
 const until = "2099-01-05";
 
@@ -73,7 +74,7 @@ test("Later: each kind of thing goes away from the brief and comes back (R6-41)"
     assert.equal(code, 200, id);
     assert.equal(thing.until, until);
     assert.ok(thing.title && thing.since, id);
-    assert.equal((await newest()).id, id);
+    assert.equal((await newest(id.startsWith("c-") ? "item" : "later")).id, id);
     // The same day again changes nothing.
     const before = await get("decisions");
     assert.deepEqual(await post("later", { id, until }), [200, thing]);
@@ -147,6 +148,12 @@ test("Later: a thing comes back on its day, and when something new comes (R6-41)
   assert.deepEqual(shown(), back);
   assert.equal(set(), 200);
   assert.deepEqual(shown(), away);
+  // The new mail was deleted: the thing does not go away again.
+  mark = "3";
+  assert.deepEqual(shown(), back);
+  mark = "2";
+  assert.deepEqual(shown(), back);
+  assert.equal(set(), 200);
   waits = false;
   assert.deepEqual(shown(), back);
   assert.equal(set(), 409);
@@ -155,15 +162,15 @@ test("Later: a thing comes back on its day, and when something new comes (R6-41)
 test("Later: a decision ends it, and the way back shows the thing again (R6-41)", async () => {
   const sender = (await get("brief")).gate.senders[0].id;
   const v = (await get("brief")).conversations.items[0].id;
-  for (const [id, ...calls] of [
-    [sender, `senders/${sender}/decline`, `senders/${sender}/reopen`],
-    [v, `items/${v}/close`],
-    ["w-3", "watches/w-3/remove"],
+  for (const [id, kind, ...calls] of [
+    [sender, "sender", `senders/${sender}/decline`, `senders/${sender}/reopen`],
+    [v, "item", `items/${v}/close`],
+    ["w-3", "watch", "watches/w-3/remove"],
   ]) {
     assert.equal((await post("later", { id, until }))[0], 200, id);
     for (const call of calls) assert.equal((await post(call))[0], 200, call);
     assert.equal(await isAway(id), false, id);
-    if (calls.length === 1) await undoOf(await newest());
+    if (calls.length === 1) await undoOf(await newest(kind));
     assert.equal(await isAway(id), false, id);
   }
   const brief = await get("brief");
@@ -171,7 +178,7 @@ test("Later: a decision ends it, and the way back shows the thing again (R6-41)"
   // An accepted sender does not wait at the gate.
   await post(`senders/${sender}/accept`);
   assert.equal((await post("later", { id: sender, until }))[0], 409);
-  await undoOf(await newest());
+  await undoOf(await newest("sender"));
 });
 
 test("Decisions: each verb on an item has the undo of its ledger entry (R6-41)", async () => {
@@ -180,13 +187,13 @@ test("Decisions: each verb on an item has the undo of its ledger entry (R6-41)",
   const item = await get(`items/${id}`);
   for (const verb of ["close", "decline", "defer"]) {
     await post(`items/${id}/${verb}`, { date: until });
-    const d = await newest();
+    const d = await newest("item");
     assert.deepEqual([d.kind, d.decision, d.id, d.until, d.undone], ["item", verb, id, verb === "defer" ? until : null, false]);
     assert.match(d.undo.path, /^\/api\/ledger\/l-\d+\/undo$/);
     assert.equal((await get("brief")).you_owe.items.some((i) => i.id === id), false);
     if (verb !== "defer") assert.equal((await post("later", { id, until }))[0], 409);
     assert.equal((await undoOf(d))[0], 200);
-    assert.deepEqual([(await newest()).undone, (await newest()).undo], [true, null]);
+    assert.deepEqual([(await newest("item")).undone, (await newest("item")).undo], [true, null]);
     assert.deepEqual(await get(`items/${id}`), item);
     assert.deepEqual(await get("brief"), first);
   }
@@ -205,12 +212,12 @@ test("Decisions: a closed watch and a new sender come back with the call of `und
   const sender = (await get("brief")).gate.senders[0].id;
   await post("watches/w-2/remove");
   await post(`senders/${sender}/decline`);
-  const [answer, watch] = (await get("decisions")).decisions;
+  const [answer, watch] = [await newest("sender"), await newest("watch")];
   assert.deepEqual([answer.kind, answer.id, watch.kind, watch.id], ["sender", sender, "watch", "w-2"]);
   for (const d of [answer, watch]) assert.equal((await undoOf(d))[0], 200);
   assert.deepEqual(await get("watches"), watches);
   assert.equal((await get("brief")).gate.senders[0].id, sender);
-  const [reopen, declined] = (await get("decisions")).decisions;
+  const [reopen, declined] = (await get("decisions")).decisions.filter((d) => d.kind === "sender");
   assert.deepEqual([reopen.decision, reopen.undo, declined.undone, declined.undo], ["reopen", null, true, null]);
   assert.equal((await get("decisions")).decisions.some((d) => d.kind === "watch" && d.id === "w-2"), false);
 });
@@ -232,7 +239,7 @@ test("Decisions: a restore is refused while 100 watches wait (R6-41)", async () 
 test("Decisions: a denial of changes is one decision, and it ends Later (R6-41)", async () => {
   await post("later", { id: "cs-79", until });
   await post("changesets/cs-79/decide", { actions: [1, 2].map((n) => ({ revision: 1, n, approve: false })) });
-  const d = await newest();
+  const d = await newest("change");
   assert.deepEqual([d.kind, d.decision, d.id, d.count, d.undo], ["change", "deny", "cs-79", 2, null]);
   assert.equal(await isAway("cs-79"), false);
   assert.equal((await post("later", { id: "cs-79", until }))[0], 409);
@@ -254,4 +261,49 @@ test("Later and decisions give pages, and refuse a wrong page (R6-41)", async ()
     assert.deepEqual(seen, all);
     for (const q of ["limit=0", "limit=201", "limit=x", "after=", "after=zz", "after=5b5d"]) assert.equal((await fetch(`${base}api/${path}?${q}`)).status, 400, `${path}?${q}`);
   }
+});
+
+test("Later and decisions: one time gives the order of the kinds, and a page ends at any place (R6-41)", () => {
+  const at = "2030-01-01T00:00:00Z";
+  const seed = ["sender", "later", "item", "watch", "sender"].map((kind, n) => ({ kind, decision: "x", id: `p-${n}`, title: null, at, count: 1, until: null, undone: false, undo: null }));
+  const things = Array.from({ length: 7 }, (_, n) => ({ id: `c-${n + 1}`, title: null, until: `2030-02-0${1 + (n % 3)}`, since: null }));
+  const lists = laterOf({ today: () => "2030-01-01", look: () => undefined, deferred: () => things, defer: () => false, undefer: () => false }, seed);
+  const kinds = lists.decisions(new URLSearchParams())[1].decisions.map((d) => d.kind);
+  assert.deepEqual(kinds, ["later", "watch", "sender", "sender", "item"]);
+  // Fuzz of the cursor, with a fixed start: a good one gives the rest of the list, and each other text is a 200 or a 400.
+  let x = 20261225;
+  const random = (n) => (x = (Math.imul(x, 1103515245) + 12345) >>> 0) % n;
+  for (const [read, key] of [[lists.later, "things"], [lists.decisions, "decisions"]]) {
+    const page = (limit, after) => read(new URLSearchParams({ limit: String(limit), ...(after === undefined ? {} : { after }) }));
+    const all = page(200)[1][key];
+    for (let n = 1; n < all.length; n++) {
+      const { next } = page(n)[1];
+      assert.deepEqual(page(200, next)[1][key], all.slice(n));
+      for (let i = 0; i < 500; i++) {
+        const chars = [...next];
+        for (let k = 0; k <= random(4); k++) chars.splice(random(chars.length), random(2), String.fromCharCode(random(i % 2 ? 128 : 6) + (i % 2 ? 0 : 97)));
+        const [code, body] = page(200, chars.join(""));
+        assert.ok(code === 400 ? body.error : code === 200 && body[key].every((v) => all.some((w) => w.id === v.id)), chars.join(""));
+      }
+    }
+    for (const bad of ["null", "[]", "{}", "[1]", "[null,1,1]", "[[1],1,1]", '["a","b","c"]']) assert.equal(page(1, Buffer.from(bad).toString("hex"))[0], 400, bad);
+  }
+});
+
+test("Later: new mail and the day bring a thing of the dev server back (R6-41)", async () => {
+  const f = await vite.ssrLoadModule("/dev/fixtures.ts");
+  const things = () => f.laterGet("/later")[1].things.map((t) => t.id);
+  const sender = f.gate.senders[1];
+  const talk = f.items.find((i) => i.form === "conversation");
+  for (const [id, mail] of [[sender.id, () => (sender.latest = "2030-01-01T00:00:00Z")], [talk.id, () => (talk.latest = { ...talk.latest, at: "2030-01-01T00:00:00Z" })]]) {
+    assert.equal(f.laterPost("/later", JSON.stringify({ id, until }))[0], 200);
+    assert.ok(things().includes(id));
+    mail();
+    assert.equal(things().includes(id), false, id);
+  }
+  const owed = f.brief.you_owe.items[0].id;
+  f.laterPost("/later", JSON.stringify({ id: owed, until }));
+  f.items.find((i) => i.id === owed).deferred_until = "2020-01-01";
+  assert.equal(things().includes(owed), false);
+  assert.ok(f.answer("/brief").you_owe.items.some((i) => i.id === owed));
 });
