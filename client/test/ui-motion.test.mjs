@@ -240,6 +240,7 @@ test("a fault in the motion does not stop the change", async () => {
   assert.equal(await page.evaluate(() => location.hash), "#/brief/c-4");
   // On the phone, the picture of the closed page must not stay over the list.
   await page.setViewportSize(PHONE.viewport);
+  await page.locator(".app.sheet").waitFor();
   await page.evaluate(async () => (await import("/src/ui/nav.svelte.ts")).back());
   assert.deepEqual([await count(page, "main"), await count(page, ".ghost")], [0, 0]);
   assert.deepEqual(page.errors, []);

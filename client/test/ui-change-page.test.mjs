@@ -199,7 +199,10 @@ test("a very large answer that fails in the middle: each change shows what the e
   await button(page, "Approve").click();
   await comes(page, "You approved all 501");
   assert.deepEqual(sent("/decide").map(([, { actions }]) => actions.length), [500, 1]);
-  assert.ok(at.doc.actions.every((a) => a.decision.state === "applied"));
+  // Iris does the last change a moment after the answer.
+  const all = () => at.doc.actions.every((a) => a.decision.state === "applied");
+  for (let n = 0; n < 50 && !all(); n++) await page.waitForTimeout(100);
+  assert.ok(all());
   await end(page);
 });
 
