@@ -192,7 +192,7 @@ pub const SYNC_STOPPED: &str = "stopped: the process ended before the sync ended
 pub use id::{format_id, parse_id, Kind};
 pub use search::{day_ms, Query};
 pub use tokens::{index_tokens, Token};
-pub use watch::{Watch, ARRIVED, SINCE_MARGIN_MS, TEXT_MAX, WAIT_MAX};
+pub use watch::{can_restore_watch, Watch, ARRIVED, SINCE_MARGIN_MS, TEXT_MAX, WAIT_MAX};
 
 /// The schema migrations, in order. Item `n` makes `PRAGMA user_version` `n + 1`.
 /// Migrations go forward only. Never change a migration after it merged: add one.
@@ -272,6 +272,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("schema_73.sql"),
     include_str!("schema_74.sql"),
     include_str!("schema_75.sql"),
+    include_str!("schema_76.sql"),
 ];
 
 /// The SQLite settings of specification 1, section 5.2, for each connection,

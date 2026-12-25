@@ -240,7 +240,7 @@ fn deferred_sql() -> String {
 }
 
 /// The title of the thing `row_id` of `kind`.
-fn title(c: &Connection, kind: &str, row: i64) -> iris_store::Result<Option<String>> {
+pub(crate) fn title(c: &Connection, kind: &str, row: i64) -> iris_store::Result<Option<String>> {
     let sql = match kind {
         "v" | "c" => {
             "SELECT CASE WHEN json_type(doc, '$.title') = 'text'
@@ -252,7 +252,7 @@ fn title(c: &Connection, kind: &str, row: i64) -> iris_store::Result<Option<Stri
         "g" => "SELECT title FROM matter WHERE id = ?1",
         "w" => "SELECT text FROM watch WHERE id = ?1",
         _ => {
-            return Ok(iris_policy::propose::get(c, row)?.map(|p| p.rule(0, "").name));
+            return iris_policy::propose::rule_name(c, row);
         }
     };
     let t: Option<Option<String>> = c.query_row(sql, [row], |r| r.get(0)).optional()?;
@@ -261,8 +261,21 @@ fn title(c: &Connection, kind: &str, row: i64) -> iris_store::Result<Option<Stri
 }
 
 /// The ID of the thing `row` of `kind`.
-fn id_of(kind: &str, row: i64) -> String {
+pub(crate) fn id_of(kind: &str, row: i64) -> String {
     format!("{kind}-{row}")
+}
+
+/// The row `id` of `later` hides its thing at the time `now`.
+pub(crate) fn is_away(c: &Connection, now: i64, id: i64) -> iris_store::Result<bool> {
+    let today = iris_store::today(c, now)?;
+    Ok(c.query_row(
+        &format!(
+            "SELECT EXISTS (SELECT 1 FROM ({}) WHERE row = ?1)",
+            away_sql(now, &today)
+        ),
+        [id],
+        |r| r.get(0),
+    )?)
 }
 
 /// One page of the things that are away at the time `now`.
@@ -481,7 +494,7 @@ fn exists(c: &Connection, kind: &str, row: i64) -> iris_store::Result<bool> {
         "p" => "sender WHERE id = ?1",
         "g" => "matter WHERE id = ?1",
         "rp" => "rule_proposal WHERE id = ?1",
-        _ => "watch WHERE id = ?1",
+        _ => "watch WHERE id = ?1 AND removed_at IS NULL",
     };
     Ok(c.query_row(
         &format!("SELECT EXISTS (SELECT 1 FROM {table})"),
