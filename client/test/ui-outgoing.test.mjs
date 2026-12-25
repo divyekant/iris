@@ -254,6 +254,15 @@ test("a draft whose words went into a newer mail leads to that one, and sends no
   assert.ok(!page.button("Send") && !page.button("Edit"));
 });
 
+test("a closed reply with no newer mail leads to a new mail, not to a reply that cannot open", async () => {
+  engine.id = "d-78";
+  engine.draft = { ...DRAFT, thread: "t-1" };
+  engine.send = stopped({ draft: "d-78", reason: "The conversation is in the bin." });
+  await open();
+  await page.says("The conversation is in the bin.", "Write a new mail");
+  assert.ok(!page.button("Write a new reply"));
+});
+
 test("a draft with no send does not say that it leaves", async () => {
   [engine.send, engine.draft] = [null, { ...DRAFT, thread: "t-1", newer_mail: true }];
   await open();

@@ -42,9 +42,10 @@
     if (own) return bar;
     if (data && later) return { main: { label: "Open the newer mail", tone: "go", act: () => open(later) } };
     if (!data) return undefined;
-    const { thread } = data;
     if (!closed) return undefined;
-    return { main: thread ? { label: "Write a new reply", tone: "go", act: () => open(`write/${thread}`) } : { label: "Write a new mail", tone: "go", act: () => open("write") } };
+    // Only a newer mail stops a reply that a new one can take the place of. The conversation can be in the bin.
+    const { thread, newer_mail } = data;
+    return { main: newer_mail && thread ? { label: "Write a new reply", tone: "go", act: () => open(`write/${thread}`) } : { label: "Write a new mail", tone: "go", act: () => open("write") } };
   });
 </script>
 
