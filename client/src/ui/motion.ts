@@ -9,6 +9,8 @@ export { early, leaves } from "./moves";
 export type Way = {
   /** Where the new page comes from: `left` for a step back, `right` for a step on. */
   from?: "left" | "right";
+  /** How far the finger pushed the row that leaves the list, in px. It goes on from there. */
+  push?: number;
   /** Runs when the new state is on the page, still in the press itself. A field that gets the focus here opens the keyboard of a phone. */
   then?: () => void;
 };

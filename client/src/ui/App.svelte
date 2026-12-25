@@ -7,15 +7,19 @@
   import type { Component } from "svelte";
   import { access } from "../access.svelte.ts";
   import { dock } from "./dock.svelte.ts";
+  import { glide } from "./glide";
+  import { hand, type Way } from "./hand";
   import type { IconName } from "./icons";
-  import { go, nav, open } from "./nav.svelte.ts";
+  import { go, nav, open, shut } from "./nav.svelte.ts";
   import Dock from "./parts/Dock.svelte";
   import Icon from "./parts/Icon.svelte";
+  import Notice from "./parts/Notice.svelte";
   import { LISTS, PAGES } from "./places";
   import NotYet from "./places/NotYet.svelte";
   import { address, NAMES, PLACES, type Place } from "./route";
   import { screen } from "./screen.svelte.ts";
   import { keep } from "./scroll";
+  import { near, walk } from "./walk.svelte.ts";
 
   const top = PLACES.filter((name) => name !== "settings");
   const list = $derived([nav.place, nav.list].filter(Boolean).join("/"));
@@ -24,6 +28,22 @@
   // Write is a page over the place, not a place. A reply and a draft have their own addresses.
   const writing = $derived(/^write(\/|$)/.test(nav.page));
   const write = () => writing || open("write");
+
+  // The phone: a push to the side brings the next thing or the one before, and a pull down at the top of the page closes the sheet.
+  let pane = $state<HTMLElement>();
+  const moved = (way: Way) => (way === "y" ? pane : pane?.querySelector<HTMLElement>(".scroll")) as HTMLElement;
+  const next = (by: number) => (by < 0 ? 1 : -1);
+  const swipe = hand({
+    can: (at) => (at.closest(".menu, pre, input, textarea, select") ? "" : at.closest(".strip") ? "y" : at.closest(".scroll")?.scrollTop ? "x" : "xy"),
+    move: (way, by) => void (moved(way).style.transform = way === "y" ? `translateY(${by}px)` : `translateX(${near(next(by)) ? by : by * 0.2}px)`),
+    end(way, by) {
+      if (way === "y" && by > 110) return shut();
+      if (way === "x" && Math.abs(by) > 80 && near(next(by))) return walk(next(by));
+      const part = moved(way);
+      glide(part, { transform: part.style.transform }, { transform: "none" });
+      part.style.transform = "";
+    },
+  });
 </script>
 
 {#snippet place(name: Place, look: string)}
@@ -63,8 +83,9 @@
   </section>
   {#if nav.page || !screen.small}
     <!-- Each page starts new. What must stay, such as the words of the person, is not in the component. -->
-    <main class="pane">{#key address(nav)}{#if View}<View id={nav.page} />{:else}<NotYet />{/if}{/key}</main>
+    <main class="pane" bind:this={pane} {@attach screen.small && swipe}>{#key address(nav)}{#if View}<View id={nav.page} />{:else}<NotYet />{/if}{/key}</main>
   {/if}
+  <Notice />
 </div>
 {#if screen.small}
   <Dock>
@@ -226,6 +247,7 @@
     .pane {
       display: flex;
       flex-direction: column;
+      box-shadow: var(--shadow);
     }
     .band {
       padding: 8px 16px;

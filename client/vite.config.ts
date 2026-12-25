@@ -1,6 +1,6 @@
 import { defineConfig } from "vite";
 import { svelte } from "@sveltejs/vite-plugin-svelte";
-import { act, answer, answerJob, answerSender, jobPost, askAnswer, replyDraft, decide, noticePost, undoEntry, outboxPost, zonePost, policyPost, raw, startJob, stopPost, watchPost, withdraw } from "./dev/fixtures.ts";
+import { act, answer, answerJob, answerSender, jobPost, askAnswer, replyDraft, decide, noticePost, undoPost, outboxPost, zonePost, policyPost, raw, startJob, stopPost, watchPost, withdraw } from "./dev/fixtures.ts";
 import { engineProxy } from "./dev/proxy.ts";
 
 // `pnpm dev` sends /api to an engine on 127.0.0.1:4800 (`iris serve`).
@@ -65,10 +65,14 @@ export default defineConfig(({ mode }) => {
           }
           const undo = url.match(/^\/ledger\/([^/?]+)\/undo$/);
           if (undo && req.method === "POST") {
-            const done = undoEntry(decodeURIComponent(undo[1]));
-            res.statusCode = done ? 200 : 409;
-            res.setHeader("content-type", "application/json");
-            res.end(JSON.stringify(done ?? { error: "This change has no undo now." }));
+            let text = "";
+            req.on("data", (part: Buffer) => (text += part));
+            req.on("end", () => {
+              const [code, answer] = undoPost(decodeURIComponent(undo[1]), text);
+              res.statusCode = code;
+              res.setHeader("content-type", "application/json");
+              res.end(JSON.stringify(answer));
+            });
             return;
           }
           const decision = url.match(/^\/changesets\/([^/?]+)\/(decide|withdraw)$/);

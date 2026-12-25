@@ -80,7 +80,7 @@
 {#snippet into(k: string)}<button type="button" class="into" data-k={k} onclick={() => write()}>{words?.hint}</button>{/snippet}
 {#snippet tell()}{#if bar?.tell}<p class="tell fine muted" data-k="tell">{bar.tell}</p>{/if}{/snippet}
 
-<div class="box" class:veil={days || dock.mode === "ask"}>
+<div class="foot" class:veil={days || dock.mode === "ask"}>
   <div class="dock" data-mode={dock.mode} class:days class:line={dock.line} bind:this={box}>
     {#if dock.mode === "places"}
       <nav aria-label="Places">{@render places()}</nav>
@@ -117,7 +117,7 @@
 </div>
 
 <style>
-  .box {
+  .foot {
     position: fixed;
     z-index: 7;
     right: 0;
@@ -126,7 +126,7 @@
     left: 0;
   }
   /* A question or an open menu: the page behind it steps back. A press there closes the menu. */
-  .box::before {
+  .foot::before {
     content: "";
     position: absolute;
     right: 0;

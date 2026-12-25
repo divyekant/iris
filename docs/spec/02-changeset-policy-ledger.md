@@ -1034,6 +1034,23 @@ applies it.
    messages as unchanged. The same rule applies to `restore`: a `restore`
    that changed no item keeps the state entry open.
 
+6. The person can undo some messages of an entry
+   (`docs/specs/2026-12-25-one-mail-undo-and-files.md`). The table
+   `ledger_undo_part` names the messages of such a part undo, and its
+   actions change only these messages. Each rule of steps 1 to 5 applies,
+   with these differences:
+   - A message is *back* when the newest confirmed change of it in the chain
+     of undos of the entry is an undo of the entry (the view
+     `ledger_message_back`). No undo of the entry, also not a whole undo,
+     changes a message that is back.
+   - Two part undos of one entry can be open at the same time, if they have
+     no message in common. An undo of the entry while part undos are open is
+     a part undo of each message that is not back and that no open undo has.
+   - After the first part undo of an entry, the entry becomes `undone` only
+     when one or more of its messages are back, each message that it changed,
+     and that is not gone, is back, and no undo of it is open. A message that
+     an undo skipped keeps its undo.
+
 An undo of an undo is a new action, not a delete of the record.
 
 #### Failure list of the undo
@@ -1046,7 +1063,7 @@ An undo of an undo is a new action, not a delete of the record.
 | The undo of a `correct` that changes more than its field (an address of the owner makes the whole party `self`) | The undo sets only the field back, and the party stays `self` | The entry holds the top-level value of the field, and the undo sets the whole value back. |
 | The undo of a `correct` of a party address | The party keeps the sender ID of the corrected address | The apply of `restore` sets the sender ID of each party from its address, with the rule of a correction. Migration 26 links `restore` with no arguments only to a state entry, as step 1. |
 | An undo of an entry in `writing`, `undone`, or with the undo `none` | The undo changes messages of an apply that did not end, or reverses a change two times | `undo` refuses it (`Error::Undo`). The trigger `ledger_undo_insert` refuses the link. |
-| A second undo while an undo of the entry is open | Two undos change the same messages, or a one-action undo ends the entry while action 2 of another undo waits | `undo` refuses it until each action of the open undo ended. The trigger refuses a link while an action of another undo changeset of the entry is open, and a second link of the same step in one changeset. Action 2 of a `trash` undo applies also after a failed action 1, so the undo ends. |
+| A second undo while an undo of the entry is open | Two undos change the same messages, or a one-action undo ends the entry while action 2 of another undo waits | `undo` refuses it until each action of the open undo ended. Only two part undos with no message in common can be open together (step 6). The trigger refuses each other link while an action of another undo changeset of the entry is open, and a second link of the same step in one changeset. Action 2 of a `trash` undo applies also after a failed action 1, so the undo ends. |
 | A link of an action whose target is not the whole entry (`{"ledger": ["l-N"]}`), whose verb is not the inverse of the entry, with other arguments, a step 2 of an entry that is not `trash`, or a step 2 with no step 1 of the same entry in the same changeset | A link lets an action skip the mode, or makes `untrash` for an entry that is not a trash | The trigger `ledger_undo_insert` refuses the link. The end of a ledger entry records an undo only when the entry of step 1 exists, so it never fails on the link. The trigger `ledger_undo_action` refuses a change of the verb, the targets or the arguments of a linked action, also in a draft. Submit denies a linked action with another target, and also denies `untrash` unless the action is step 1 of the undo of a `trash` entry. The apply changes only the messages that the entry changed, whatever the targets. |
 | An entry with no message with `done`, or each such message gone | An undo that changes nothing | `undo` refuses it. Nothing is written. |
 | An undo that skips each message (a later entry of Iris changed it, or it changed at Gmail) | The undo uses up the undo of the entry, and a later undo of the blocker cannot reach the entry again | The undo action is `applied` with 0 changed messages, and the entry keeps its state (decision D18, issue #463). The person can undo the entry again later. |

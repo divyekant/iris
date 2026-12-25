@@ -62,10 +62,10 @@ apply, `ledger_can_undo`, the end of an undo, and the API.
 | Rule | Where |
 |---|---|
 | An undo never changes a mail that is back. The apply counts it as unchanged. | The page query of `iris_apply::apply` |
-| Two open undos of one entry have no mail in common. A whole undo has each mail, so it is alone. | The trigger `ledger_undo_insert` |
+| Two open undos of one entry have no mail in common. An undo of the entry while part undos are open is a part undo of the rest: each mail that is not back and that no open undo has. A whole undo has each mail, so it is alone. | `iris_apply::undo` and the trigger `ledger_undo_insert` |
 | A part names only mails that the entry changed (`done`), and only for an entry of a mailbox verb. Its rows exist before the link, and do not change after it. | The triggers `ledger_undo_insert` and `ledger_undo_part_*` |
 | An entry that never had a part undo becomes `undone` after a whole undo as today. An entry that had a part undo becomes `undone` after a part undo or a whole undo only when each mail that it changed, and that is not gone, is back, and no other undo of it is open. So a mail that the whole undo skipped keeps its undo. `undone_by` is then the entry of step 1 of the last undo. | The end of an undo in `iris-apply` |
-| For an entry of a mailbox verb, `can_undo` is true only if one or more mails are not back. The rules of a state entry and of a draft change do not change: they have no mail in the ledger. | The view `ledger_can_undo` |
+| For an entry of a mailbox verb, `can_undo` is true only if one or more mails are not back and are in no open undo. So `can_undo` and `undo_open` can both be true. The rules of a state entry and of a draft change do not change: they have no mail in the ledger. | The view `ledger_can_undo` |
 
 An `undone` entry stays `undone`, as today. If the person undoes the last part undo,
 its mail is not back, and the page shows it as `changed` with `can_undo` false. The
@@ -86,7 +86,7 @@ back three mails with three presses, also while the account is offline.
 ### 2. The API of the undo
 
 `POST /api/ledger/{id}/undo` takes an optional body `{"messages": ["m-4"]}`, with
-1 to 200 IDs. No body, or `{}`, is the whole undo, as today. The answer is the
+1 to 200 IDs. No body, or `{}`, is the undo of the entry, as today. The answer is the
 entry.
 
 For each mail of the body, in one transaction with the write:
@@ -219,7 +219,7 @@ For all other input, the safe result is a 4xx answer with no write, or a list wi
 |---|---|---|
 | Two presses for the same mail, in two tabs | One undo. The second answer is the entry | `a_second_part_undo_of_a_mail_writes_nothing` |
 | Part undos of two mails at the same time | Both apply. The entry becomes `undone` after the last one | `open_parts_have_no_mail_in_common` |
-| A whole undo while a part is open, or a part while a whole undo is open | The whole undo is a 409. The part has nothing to do for a mail of the whole undo | The same test |
+| A whole undo while a part is open, or a part while a whole undo is open | The undo of the entry takes the rest, or is a 409 if no mail is left. The part has nothing to do for a mail of the whole undo | The same test |
 | The person archives a mail again after it came back, then undoes the rest | The mail stays archived | `a_whole_undo_leaves_a_mail_that_is_back` |
 | A part undo gives back A. A later action changes B. A whole undo gives back C and skips B. Then the person undoes the later action | The entry stays `applied`, and B can come back | `a_whole_undo_after_a_part_keeps_a_skipped_mail_undoable` |
 | The undo of a part undo (the mail is archived again) | The mail is not back, and the person can take it back again | `the_undo_of_a_part_makes_the_mail_undoable` |

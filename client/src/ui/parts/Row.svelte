@@ -1,13 +1,16 @@
-<!-- One row of a list: what waits, from whom, and how soon. A press opens it. -->
+<!-- One row of a list: what waits, from whom, and how soon. A press opens it. On the phone, a push to the right is Done, and to the left Later. -->
 <script lang="ts">
   import type { Snippet } from "svelte";
+  import { glide } from "../glide";
+  import { hand } from "../hand";
   import { change } from "../motion";
+  import { screen } from "../screen.svelte.ts";
   import Chip from "./Chip.svelte";
   import Face from "./Face.svelte";
-  import type { ChipLook, FaceLook } from "./types";
+  import type { ChipLook, FaceLook, Push } from "./types";
 
   let {
-    id, title, sub = "", face, chip, act, on = false, calm = false, said = false, quick,
+    id, title, sub = "", face, chip, act, on = false, calm = false, said = false, quick, push,
   }: {
     id: string;
     title: string;
@@ -23,13 +26,57 @@
     said?: boolean;
     /** A button of its own at the end of the row, 120px wide, such as the copy of a code. */
     quick?: Snippet;
+    push?: Push;
   } = $props();
+
+  /** px: a push that is shorter does nothing. */
+  const FAR = 90;
+  let row = $state<HTMLElement>();
+  let by = $state(0);
+  // The row is out of the list on this side, and its step runs.
+  let out = $state(0);
+  const side = $derived(out || Math.sign(by));
+  const step = $derived(side > 0 ? push?.done : push?.later);
+  const lane = $derived(!side ? undefined : side < 0 ? (step ? "later" : undefined) : step ? "done" : "no");
+  // A push that can do nothing is heavy. To the right, it goes as far as the words that say why.
+  const px = $derived(step ? by : lane ? Math.min(by * 0.8, 152) : by * 0.2);
+  const at = $derived(out ? `translateX(${out * 100}%)` : by ? `translateX(${px}px)` : undefined);
+  const swipes = $derived(screen.small && !!push);
+
+  let run: Animation | null = null;
+  /** The row goes back to its place. What the push does stands under it until it is there. */
+  function home(from: Keyframe) {
+    const there = () => (by = out = 0);
+    run = glide(row, from, { transform: "none" });
+    if (run) run.onfinish = there;
+    else there();
+  }
+  /** A new push starts at the place of the row. */
+  function can() {
+    if (out) return "";
+    run?.cancel();
+    by = 0;
+    return "x";
+  }
+  async function end(_: string, x: number) {
+    const from = { transform: at ?? "none" };
+    if (!step || Math.abs(x) < FAR) return home(from);
+    const go = async () => step();
+    let work: Promise<unknown> | undefined;
+    // `go` keeps a fault of the step, so that the row always comes home.
+    change(() => ((work = go()), (out = side), (by = 0)), { push: x });
+    if (row?.isConnected) glide(row, from, { transform: `translateX(${out * 100}%)` });
+    await work?.catch((e) => console.error("The push failed.", e));
+    // It is still in the list: the step failed, or it changed nothing.
+    if (row?.isConnected) home({ transform: `translateX(${out * 100}%)` });
+  }
 </script>
 
-<div class="slide" data-k="r:{id}">
+<div class="slide" class:swipes class:far={!!out || (!!step && Math.abs(by) >= FAR)} data-lane={lane} data-k="r:{id}" {@attach swipes && hand({ can, move: (_, x) => (by = x), end })}>
+  {#if lane}<span class="lane" aria-hidden="true">{lane === "done" ? "Done" : lane === "later" ? "Later" : "Needs your answer"}</span>{/if}
   <!-- The light behind the open row. It is under the words of all rows, so it can go from one row to the next. -->
   {#if on}<i class="here"></i>{/if}
-  <button type="button" class="row" class:on class:calm aria-current={on ? "true" : undefined} onclick={() => change(act)}>
+  <button type="button" class="row" class:on class:calm style:transform={at} bind:this={row} aria-current={on ? "true" : undefined} onclick={() => change(act)}>
     <Face {...face} />
     <span class="words">
       <strong>{title}</strong>
@@ -133,23 +180,57 @@
     transform: translateY(-50%);
   }
 
+  /* What the push does stands under the row. The color fills when the push is long enough. */
+  .lane {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    padding: 0 24px;
+    background: var(--tint-text-strong);
+    font-weight: 600;
+    transition: background var(--time-fast) var(--ease), color var(--time-fast) var(--ease);
+  }
+  [data-lane="later"] .lane {
+    justify-content: flex-end;
+  }
+  [data-lane="done"] .lane {
+    background: color-mix(in srgb, var(--color-primary) 40%, var(--color-list));
+  }
+  .far[data-lane="done"] .lane {
+    background: var(--color-primary);
+    color: var(--color-on-primary);
+  }
+  .far[data-lane="later"] .lane {
+    background: var(--tint-press);
+  }
+  [data-lane="no"] .lane {
+    padding: 0 20px;
+    font-size: var(--font-size--1);
+    font-weight: 500;
+  }
+
   @media (max-width: 880px) {
     .slide {
       overflow: hidden;
+    }
+    .swipes {
+      touch-action: pan-y pinch-zoom;
     }
     .row {
       min-height: 56px;
       padding-left: 20px;
       border-radius: 0;
+      background: var(--color-list);
     }
     .here {
       display: none;
     }
     .row:not(.on):hover {
-      background: none;
+      background: var(--color-list);
     }
-    .row:active {
-      background: var(--tint-text);
+    .row:not(.on):active {
+      background: color-mix(in srgb, var(--color-list) 88%, var(--color-text));
     }
     small {
       display: -webkit-box;
