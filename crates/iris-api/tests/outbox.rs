@@ -372,9 +372,17 @@ async fn a_cancelled_send_offers_a_change_of_its_draft() {
     let (code, d) = call(&s, "GET", "/api/drafts/d-1").await;
     assert_eq!(code, StatusCode::OK, "{d}");
     assert_eq!(d["change"], Value::Null, "the send waits: {d}");
+    assert_eq!(d["send"]["state"], "waiting", "{d}");
     let (code, _) = call(&s, "POST", "/api/outbox/d-1/cancel").await;
     assert_eq!(code, StatusCode::OK);
     let (_, d) = call(&s, "GET", "/api/drafts/d-1").await;
     assert_eq!(d["change"], "update", "{d}");
     assert_eq!(d["subject"], "Q4 plan", "{d}");
+    assert_eq!(d["send"]["state"], "stopped", "{d}");
+    assert_eq!(d["send"]["left"], Value::Null, "{d}");
+    // The next send of the same draft is the one that counts.
+    approved_send(&s, now());
+    iris_changeset::hold(&s, 1, now()).unwrap();
+    let (_, d) = call(&s, "GET", "/api/drafts/d-1").await;
+    assert_eq!(d["send"]["state"], "waiting", "{d}");
 }

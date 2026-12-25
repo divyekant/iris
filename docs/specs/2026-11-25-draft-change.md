@@ -269,6 +269,22 @@ A ledger row of a change in `writing` after a crash or a lost answer:
   `draft` and makes a new draft, as today (section "Not in scope").
 - The send mark, the flags check and the key work as in the write spec.
   The request hash includes `draft`.
+- The optional field `version` is the `version` of `GET /api/drafts/{d-N}`
+  that the person saw. If the draft has another version, the transaction
+  ends with no write, and the answer is 409 with `stale: true`. So words of
+  one window never go over newer words of another one. The write views of both
+  looks send it with each `draft`. The check runs after
+  the key check: a second try of the same press still finds its write. The
+  request hash does not include `version`.
+- After a 409 with `stale`, or a 400 for a press with a `draft`, the write
+  views of both looks read the draft again. If its `change` is null, or the
+  draft is gone, the open form keeps the words, says why, and offers no Send for
+  that draft (`shutBy` in `client/src/api.ts`). If Iris has the mail of
+  the draft, the view leads to the view that shows it: the Outbox, the review
+  or the history. While Iris saves it, no other view has it, so the form reads
+  the draft again until it waits. If the mail can have left with no send of
+  Iris, the line names the sent mail. If it did not leave, one step takes the
+  words into a new mail.
 
 `GET /api/write/{cs}` in the state `stopped` with a draft gets the field
 `change`:
@@ -282,7 +298,8 @@ A ledger row of a change in `writing` after a crash or a lost answer:
 The client reads the content of the draft from `GET /api/drafts/{d-N}`
 (a new read route: `to`, `cc`, `bcc`, `subject`, `body`, `attachments`,
 and the account and the thread). The route also gives `change`, with the
-values of the table above for the draft now, and `newer_mail` as in the
+values of the table above for the draft now, `version` (another value after
+each change of the draft and each new action on it), and `newer_mail` as in the
 stopped state (only when it is true). The engine computes these values
 with one function, so the draft answer and the
 write state never disagree (issue 941).
@@ -320,7 +337,11 @@ still leave, the view shows no form. It
 says why and links to a new write: "A new mail came into this thread.
 Write a new reply." with a link to the reply of the thread when
 `newer_mail` is true, else "This draft cannot change now." with a link
-to a new mail. A saved form of the draft link does not show.
+to a new mail. In the default look, a saved form of the draft link does
+not show. It stays in the window, and it shows when the draft can change
+again. The new look (`docs/specs/2026-12-25-new-look.md`) shows the words
+of a saved form with no field and no Send, also when the draft is gone
+(404), with the reason and the next step of the rule above.
 
 If the draft read of the Outbox fails after a cancel, each later poll of
 the Outbox tries it again, until the engine answers.
