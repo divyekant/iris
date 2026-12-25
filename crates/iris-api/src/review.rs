@@ -400,8 +400,12 @@ pub struct HandledAction {
     pub verb: String,
     /// The arguments of the verb, for example the label of `label`.
     pub args: Value,
-    /// The count of messages of the action.
+    /// The count of messages of the action. For an action on items, the
+    /// messages that the items come from: the action does not change them.
     pub messages: i64,
+    /// The items of a state verb, and the title of the first item.
+    pub items: i64,
+    pub title: Option<String>,
     /// The state after the rule decision: `approved`, `held`, `applied`,
     /// `failed`, `undone` or `denied`.
     pub state: String,
@@ -413,6 +417,8 @@ pub struct HandledAction {
     pub reason: Option<String>,
     /// The time of the decision.
     pub at: Option<String>,
+    /// The entry of the ledger (`l-<n>`), after the apply started.
+    pub ledger: Option<String>,
 }
 
 /// One page of [`handled`].
@@ -460,9 +466,12 @@ pub fn handled(store: &Store, limit: u32, after: Option<&str>) -> Result<Handled
         let mut st = c.prepare_cached(&format!(
             "SELECT a.id, a.changeset_id, a.revision, a.n, a.verb,
                     (SELECT count(*) FROM action_message m WHERE m.action_id = a.id),
-                    a.state, a.rule, a.policy, a.why, a.reason, a.decided_at, a.args
+                    a.state, a.rule, a.policy, a.why, a.reason, a.decided_at, a.args,
+                    (SELECT l.id FROM ledger l WHERE l.action_id = a.id),
+                    (SELECT count(*) FROM action_item ai WHERE ai.action_id = a.id), {}
              FROM changeset_action a
              WHERE {} AND a.id < ?1 ORDER BY a.id DESC LIMIT ?2",
+            crate::ledger::title_sql(),
             crate::read::BY_RULE
         ))?;
         let rows = st
@@ -483,6 +492,9 @@ pub fn handled(store: &Store, limit: u32, after: Option<&str>) -> Result<Handled
                         at: r.get::<_, Option<i64>>(11)?.map(crate::rfc3339),
                         // A CHECK of the store keeps `args` valid JSON.
                         args: serde_json::from_str(&r.get::<_, String>(12)?).unwrap_or(Value::Null),
+                        ledger: r.get::<_, Option<i64>>(13)?.map(|l| format!("l-{l}")),
+                        items: r.get(14)?,
+                        title: r.get(15)?,
                     },
                 ))
             })?

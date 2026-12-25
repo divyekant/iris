@@ -599,6 +599,23 @@ async fn a_state_verb_names_its_item() {
     }
     assert_eq!(e["messages"], 0);
     assert_eq!(e["can_undo"], true);
+    // When a rule decided it, the list of handled actions names the item too.
+    s.write(|tx| {
+        tx.execute_batch("DROP TRIGGER action_decision")?;
+        tx.execute_batch(&format!("UPDATE changeset_action SET {RULE}"))?;
+        Ok(())
+    })
+    .unwrap();
+    let (_, p) = call(&s, false, "/api/handled").await;
+    let h = &p["actions"][0];
+    assert_eq!(h["verb"], "close");
+    assert_eq!(h["ledger"], e["id"]);
+    assert_eq!(h["items"], 1);
+    assert_eq!(h["title"], doc["title"]);
+    s.write(|tx| Ok(tx.execute_batch(HOSTILE[0].0)?)).unwrap();
+    let (_, p) = call(&s, false, "/api/handled").await;
+    assert_eq!(p["actions"][0]["title"], Value::Null);
+    s.write(|tx| Ok(tx.execute_batch(HOSTILE[0].1)?)).unwrap();
     let undo = format!("/api/ledger/{}/undo", e["id"].as_str().unwrap());
     let (code, _) = call(&s, true, &undo).await;
     assert_eq!(code, StatusCode::OK);
@@ -1241,6 +1258,15 @@ async fn an_entry_lists_its_unconfirmed_messages() {
     assert_eq!(ids(&all), ["m-1", "m-2"]);
     assert_eq!(all["next"], Value::Null);
     assert_eq!(all["messages"][0]["subject"], "Hi");
+    // The way to the mail at Gmail (card R6-39). Another provider has none.
+    assert_eq!(
+        all["messages"][1]["gmail"],
+        json!({"account": "owner@example.com", "id": "g2"})
+    );
+    s.write(|tx| Ok(tx.execute("UPDATE account SET provider = 'outlook'", [])?))
+        .unwrap();
+    let (_, other) = call(&s, false, &format!("/api/ledger/l-{l}/unknown")).await;
+    assert_eq!(other["messages"][1]["gmail"], Value::Null);
 
     let (_, first) = call(&s, false, &format!("/api/ledger/l-{l}/unknown?limit=1")).await;
     assert_eq!(ids(&first), ["m-1"]);
@@ -1426,4 +1452,21 @@ async fn the_mails_of_an_entry_say_which_ones_are_hostile() {
         s.write(|tx| Ok(tx.execute_batch(clear)?)).unwrap();
         assert_eq!(hostile().await, [json!(false), json!(false)], "{clear}");
     }
+}
+
+/// An action that a rule decided names its entry of the ledger, so the page
+/// of handled actions can open the change (card R6-39).
+#[tokio::test]
+async fn a_handled_action_names_its_entry() {
+    let dir = temp("handled-entry");
+    let s = store(&dir);
+    archived(&s, "person", &[3], PERSON);
+    let l = archived(&s, "agent", &[1, 2], RULE);
+    let (code, p) = call(&s, false, "/api/handled").await;
+    assert_eq!(code, StatusCode::OK);
+    assert_eq!(p["count"], 1);
+    assert_eq!(p["actions"][0]["ledger"], format!("l-{l}"));
+    assert_eq!(p["actions"][0]["messages"], 2);
+    assert_eq!(p["actions"][0]["items"], 0);
+    assert_eq!(p["actions"][0]["title"], Value::Null);
 }

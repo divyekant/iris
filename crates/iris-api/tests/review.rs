@@ -528,6 +528,8 @@ async fn lists_each_action_that_a_rule_decided() {
             assert_eq!(a["policy"], 1);
             assert_eq!(a["why"], "Old mail.");
             assert_eq!(a["reason"], "Rule 2 allows it.");
+            // No apply started, so there is no entry of the ledger.
+            assert_eq!(a["ledger"], Value::Null);
             got.push(a["changeset"].as_str().unwrap().to_string());
         }
         match p["next"].as_str() {

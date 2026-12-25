@@ -151,7 +151,7 @@ export function did(e: LedgerEntry): string {
 }
 
 /** The name that a rule had when it decided (spec 2, section 6.3). The engine writes "Rule 5 (Old newsletters) allows archive." */
-export const rule = (e: Pick<LedgerEntry, "reason" | "rule">): string => {
+export const rule = (e: { reason: string | null; rule: number | null }): string => {
   const name = /^Rule \d+ \((.+)\) allows [a-z_]+\.$/.exec(e.reason ?? "")?.[1];
   return name ? `Your rule “${name}”` : `Your rule ${e.rule ?? ""}`.trim();
 };
