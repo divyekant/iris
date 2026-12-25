@@ -197,84 +197,199 @@ fn state_in(
     let Some((state, reason, send, draft, foreign, sent, changeset, pressed)) = mark else {
         return Ok(None);
     };
+    let stopped = |why: &str| stopped(store, c, draft, why, now_ms);
+    if let Some(send) = send {
+        return Ok(Some(send_state(
+            store,
+            c,
+            send,
+            draft,
+            changeset == "withdrawn",
+            now_ms,
+        )?));
+    }
+    // Step 2a makes no send for this mark any more, whatever the state of
+    // its draft action (spec section 4).
+    if pressed <= now_ms - iris_changeset::MARK_MS {
+        return Ok(Some(stopped(TOO_OLD)?));
+    }
+    Ok(Some(match state.as_str() {
+        "cancelled" => stopped("You stopped this mail.")?,
+        "applied" if changeset == "withdrawn" => stopped(WITHDRAWN)?,
+        "applied" if sent => stopped("The mail went out from Gmail.")?,
+        "applied" if foreign => stopped("The draft changed in Gmail. Send it from Gmail.")?,
+        "approved" | "applied" => json!({"state": "saving"}),
+        _ => stopped(reason.as_deref().unwrap_or("Iris could not save the mail."))?,
+    }))
+}
+
+/// The reason of a mail that the person stopped after the draft was made.
+const WITHDRAWN: &str = "You stopped this mail. The draft stays in your Gmail drafts.";
+
+/// The state `stopped` of a mail with the draft `draft`, with the reason `why`.
+fn stopped(
+    store: &Store,
+    c: &Connection,
+    draft: Option<i64>,
+    why: &str,
+    now_ms: i64,
+) -> rusqlite::Result<Value> {
+    let mut v = json!({"state": "stopped", "reason": why,
+                       "draft": draft.map(|d| format_id(Kind::Draft, d))});
+    let Some(d) = draft else {
+        return Ok(v);
+    };
+    // How the next press of Send writes the draft (draft change spec,
+    // section 5). `newer_mail` says why a reply has no change: a newer mail
+    // came into its thread (issue #1077).
+    let (change, newer_mail) = change(store, c, d, 0, now_ms)?;
+    v["change"] = json!(change);
+    if newer_mail {
+        v["newer_mail"] = json!(true);
+    }
+    // `left` keeps the client from a second mail: "yes" when the draft went
+    // out, and "maybe" while the claim of a send has no definite end.
+    let sent: bool = c.query_row(
+        "SELECT sent_at IS NOT NULL FROM draft WHERE id = ?1",
+        [d],
+        |r| r.get(0),
+    )?;
+    if sent {
+        v["left"] = json!("yes");
+    } else if claimed(c, d)? {
+        v["left"] = json!("maybe");
+    }
+    Ok(v)
+}
+
+/// The state of the `send` action `send` of the draft `draft`, section 4.
+/// `withdrawn`: the person stopped its changeset.
+fn send_state(
+    store: &Store,
+    c: &Connection,
+    send: i64,
+    draft: Option<i64>,
+    withdrawn: bool,
+    now_ms: i64,
+) -> rusqlite::Result<Value> {
     // A send with Bcc waits for the gate of its provider, also after the hold.
     let bcc_check = match draft {
         Some(d) => iris_apply::bcc_waits(c, d)?,
         None => None,
     };
-    let (change, newer_mail) = match draft {
-        Some(d) => change(store, c, d, 0, now_ms)?,
-        None => (None, false),
-    };
-    let draft_row = draft;
-    let draft = draft.map(|d| format_id(Kind::Draft, d));
-    // A stopped write with a draft says how the next press of Send writes
-    // it (draft change spec, section 5).
-    // `newer_mail` says why a reply has no change: a newer mail came into
-    // its thread (issue #1077).
-    // `left` keeps the client from a second mail: "yes" when the draft went
-    // out, and "maybe" while the claim of a send has no definite end.
-    let left = match draft_row {
-        _ if sent => Some("yes"),
-        Some(d) if claimed(c, d)? => Some("maybe"),
-        _ => None,
-    };
-    let stopped = |why: &str| {
-        let mut v = json!({"state": "stopped", "reason": why, "draft": draft});
-        if draft.is_some() {
-            v["change"] = json!(change);
-        }
-        if newer_mail {
-            v["newer_mail"] = json!(true);
-        }
-        if let Some(left) = left {
-            v["left"] = json!(left);
-        }
-        v
-    };
-    if let Some(send) = send {
-        let (s, why, decided_at): (String, Option<String>, Option<i64>) = c.query_row(
-            "SELECT a.state, coalesce(a.reason, l.error), a.decided_at FROM changeset_action a
+    let draft_id = draft.map(|d| format_id(Kind::Draft, d));
+    let (s, why, decided_at): (String, Option<String>, Option<i64>) = c.query_row(
+        "SELECT a.state, coalesce(a.reason, l.error), a.decided_at FROM changeset_action a
              LEFT JOIN ledger l ON l.action_id = a.id WHERE a.id = ?1",
-            [send],
+        [send],
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+    )?;
+    let on: Option<i64> = c.query_row("SELECT on_at FROM send_switch WHERE id = 1", [], |r| {
+        r.get(0)
+    })?;
+    Ok(match s.as_str() {
+        "approved" | "held" => json!({
+            "state": "waiting",
+            "draft": draft_id,
+            "sending": on.is_some(),
+            "bcc_check": bcc_check,
+            "leaves_at": on.zip(decided_at)
+                .map(|(on, at)| rfc3339(at.max(on) + iris_apply::HOLD_MS)),
+        }),
+        "in_review" => json!({"state": "review", "draft": draft_id, "reason": why}),
+        "applied" => json!({"state": "sent", "draft": draft_id}),
+        "cancelled" if withdrawn => stopped(store, c, draft, WITHDRAWN, now_ms)?,
+        _ => stopped(
+            store,
+            c,
+            draft,
+            why.as_deref().unwrap_or("The send stopped."),
+            now_ms,
+        )?,
+    })
+}
+
+/// The state of the newest send of `draft`, and the content of its press when
+/// the draft does not have that content: Iris saves it now, or the press
+/// stopped before Iris saved it. The newest words of the mail are the ones of
+/// the press then, for each window. After a change of the draft at the
+/// provider, the draft has the newest words.
+///
+/// A press on Send is a send from the start to the end: its state is always
+/// the state of its write (`state_in`). So the page of the draft and the
+/// page of the press agree, also before step 2a makes the `send` action and
+/// after submit refused that action (it has no `action_draft` row then).
+/// While Iris saves the mail, `write` is the changeset to withdraw, because
+/// the outbox has nothing to cancel yet. An action of an agent that no rule
+/// and no person looked at yet, or that submit refused, is not a send.
+///
+/// A send that can still leave comes before each newer one that stopped, as
+/// in `iris_changeset::send_of_draft`, which the cancel uses.
+fn newest_send(
+    store: &Store,
+    c: &Connection,
+    draft: i64,
+    now_ms: i64,
+) -> iris_store::Result<Option<(Value, Option<iris_compose::Content>)>> {
+    let send: Option<(i64, bool, bool)> = c
+        .query_row(
+            "SELECT a.id, c.state = 'withdrawn', a.state IN ('approved', 'held') AS open
+             FROM action_draft ad
+             JOIN changeset_action a ON a.id = ad.action_id
+             JOIN changeset c ON c.id = a.changeset_id
+             WHERE ad.draft_id = ?1 AND a.verb = 'send'
+               AND (a.decided_at IS NOT NULL OR a.state = 'in_review')
+             ORDER BY open DESC, a.id DESC LIMIT 1",
+            [draft],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-        )?;
-        let on: Option<i64> =
-            c.query_row("SELECT on_at FROM send_switch WHERE id = 1", [], |r| {
-                r.get(0)
-            })?;
-        return Ok(Some(match s.as_str() {
-            "approved" | "held" => json!({
-                "state": "waiting",
-                "draft": draft,
-                "sending": on.is_some(),
-                "bcc_check": bcc_check,
-                "leaves_at": on.zip(decided_at)
-                    .map(|(on, at)| rfc3339(at.max(on) + iris_apply::HOLD_MS)),
-            }),
-            "in_review" => json!({"state": "review", "draft": draft, "reason": why}),
-            "applied" => json!({"state": "sent", "draft": draft}),
-            "cancelled" if changeset == "withdrawn" => {
-                stopped("You stopped this mail. The draft stays in your Gmail drafts.")
-            }
-            _ => stopped(why.as_deref().unwrap_or("The send stopped.")),
-        }));
+        )
+        .optional()?;
+    // The newest press, whose own `send` action is no newer send.
+    let press: Option<(i64, i64, bool)> = c
+        .query_row(
+            "SELECT a.id, a.changeset_id, a.state <> 'applied' AND w.created_at >=
+                      (SELECT updated_at FROM draft WHERE id = ?1)
+             FROM write_send w
+             JOIN changeset_action a ON a.id = w.action_id
+             WHERE coalesce(w.send_action_id, a.id) >= ?2 AND NOT ?3
+               AND a.id IN (SELECT action_id FROM draft WHERE id = ?1
+                            UNION ALL SELECT action_id FROM action_draft WHERE draft_id = ?1)
+             ORDER BY a.id DESC LIMIT 1",
+            rusqlite::params![
+                draft,
+                send.map_or(0, |(id, ..)| id),
+                send.is_some_and(|(_, _, open)| open)
+            ],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .optional()?;
+    let Some((action, cs, newer)) = press else {
+        return Ok(match send {
+            Some((send, withdrawn, _)) => Some((
+                send_state(store, c, send, Some(draft), withdrawn, now_ms)?,
+                None,
+            )),
+            None => None,
+        });
+    };
+    let Some(mut v) = state_in(store, c, cs, now_ms)? else {
+        return Ok(None);
+    };
+    if v["state"] == "saving" {
+        v["write"] = json!(iris_changeset::format_changeset_id(cs));
+    } else if v["state"] == "stopped" {
+        // A change that stopped before its apply names no draft: it is this one.
+        let why = v["reason"].as_str().unwrap_or_default();
+        v = stopped(store, c, Some(draft), why, now_ms)?;
     }
-    // Step 2a makes no send for this mark any more, whatever the state of
-    // its draft action (spec section 4).
-    if pressed <= now_ms - iris_changeset::MARK_MS {
-        return Ok(Some(stopped(TOO_OLD)));
-    }
-    Ok(Some(match state.as_str() {
-        "cancelled" => stopped("You stopped this mail."),
-        "applied" if changeset == "withdrawn" => {
-            stopped("You stopped this mail. The draft stays in your Gmail drafts.")
-        }
-        "applied" if sent => stopped("The mail went out from Gmail."),
-        "applied" if foreign => stopped("The draft changed in Gmail. Send it from Gmail."),
-        "approved" | "applied" => json!({"state": "saving"}),
-        _ => stopped(reason.as_deref().unwrap_or("Iris could not save the mail.")),
-    }))
+    let content = match newer {
+        true => iris_changeset::action_content(c, action).map_err(|e| match e {
+            iris_changeset::Error::Store(e) => e,
+            e => iris_store::Error::Query(e.to_string()),
+        })?,
+        false => None,
+    };
+    Ok(Some((v, content.map(|(_, content)| content))))
 }
 
 /// True if a send claimed the draft and no answer proves that it did not run.
@@ -371,14 +486,22 @@ pub(crate) fn change(
 /// spec, section 5): `to`, `cc`, `bcc`, `subject`, `body`, `attachments`,
 /// the account and the thread, and `change`: how the next press of Send
 /// writes the draft, and `newer_mail`, the same values as the state of a
-/// stopped write. The Outbox reads it after a cancel (issue 941). `None`
+/// stopped write. The Outbox reads it after a cancel (issue 941). `send` is
+/// the state of the newest send of the draft, with the values of the
+/// state of a write, or null (`newest_send`). `None`
 /// for a draft that does not exist, of an account that Iris removes, or
 /// with content that Iris does not write.
 pub fn draft_content(store: &Store, id: &str, now_ms: i64) -> Result<Option<Value>> {
     let Some((Kind::Draft, row)) = parse_id(id) else {
         return Ok(None);
     };
-    type Found = (i64, Option<i64>, String, (Option<&'static str>, bool));
+    type Found = (
+        i64,
+        Option<i64>,
+        String,
+        (Option<&'static str>, bool),
+        Option<(Value, Option<iris_compose::Content>)>,
+    );
     let found: Option<Found> = store.read(|c| {
         let tx = c.unchecked_transaction()?;
         let found = tx
@@ -392,18 +515,21 @@ pub fn draft_content(store: &Store, id: &str, now_ms: i64) -> Result<Option<Valu
             .optional()?;
         Ok(match found {
             Some((account, thread, content)) => {
-                Some((account, thread, content, change(store, &tx, row, 0, now_ms)?))
+                let changed = change(store, &tx, row, 0, now_ms)?;
+                let send = newest_send(store, &tx, row, now_ms)?;
+                Some((account, thread, content, changed, send))
             }
             None => None,
         })
     })?;
-    let Some((account, thread, content, (change, newer_mail))) = found else {
+    let Some((account, thread, content, (change, newer_mail), send)) = found else {
         return Ok(None);
     };
-    let Some(m) = serde_json::from_str::<Value>(&content)
-        .ok()
-        .and_then(|v| serde_json::from_value::<iris_compose::Content>(v["content"].clone()).ok())
-    else {
+    let (send, words) = send.unzip();
+    let Some(m) = words.flatten().or_else(|| {
+        let v = serde_json::from_str::<Value>(&content).ok()?;
+        serde_json::from_value(v["content"].clone()).ok()
+    }) else {
         return Ok(None);
     };
     let mut v = json!({
@@ -417,6 +543,7 @@ pub fn draft_content(store: &Store, id: &str, now_ms: i64) -> Result<Option<Valu
         "body": m.body,
         "attachments": m.attachments,
         "change": change,
+        "send": send,
     });
     // As in the stopped state: only when a newer mail stops the change.
     if newer_mail {
