@@ -41,10 +41,16 @@ test("each measure is in one of the two lists, and each one says that it misses 
     ["Changes you approved as proposed", "47 of 50", "94%. Higher is better."],
     ["Changes that you undid", "1 of 48", "2%. Lower is better."],
   ]);
-  assert.deepEqual(technical.map((r) => r.name), ["Time to the first brief", "Differences from Gmail", "Memory of the engine", "Sends without review after dangerous mail"]);
+  assert.deepEqual(technical.map((r) => r.name), ["Time to the first brief", "Differences from your mail server", "Memory of the engine", "Sends without review after dangerous mail"]);
   assert.equal(technical[0].detail, "From the connect step on November 3. Target: 10 minutes or less.");
   assert.deepEqual(technical.map((r) => /It misses the target\.$/.test(r.detail)), [false, false, true, false]);
   assert.ok(!JSON.stringify([you, technical]).includes("hostile"));
+  // An account can be at Outlook or at another server. With and without a check, no row names Gmail.
+  for (const mirror of [[], [{ account: "me@outlook.example", checked: null, differences: null, complete: false, skipped: null, stopped: false }], fixtures.measures.mirror]) {
+    const all = words.split(used(WEEKS, NOW, { mirror }), NOW);
+    assert.ok(!JSON.stringify(all).includes("Gmail"));
+    if (!mirror.some((m) => m.checked)) assert.equal(all.technical[1].detail, "Run iris mirror verify to compare the mirror with your mail server. Target: zero.");
+  }
 });
 
 test("the page shows a bar for each day, and the technical measures come with a press", async () => {

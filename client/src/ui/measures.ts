@@ -21,8 +21,8 @@ export function away(m: Measures, now = new Date()): string {
 
 /** The rows about you, and the technical ones. A row says in words that it misses its target. */
 export function split(m: Measures, now = new Date()): { you: Row[]; technical: Row[] } {
-  // The new look says "dangerous mail".
-  const say = (text: string) => text.replaceAll("hostile", "dangerous");
+  // The new look says "dangerous mail". The mail of an account can be at Outlook or at another server too, not only at Gmail.
+  const say = (text: string) => text.replaceAll("hostile", "dangerous").replaceAll("Gmail", "your mail server");
   const miss = (r: Row) => (r.tone === "missed" ? " It misses the target." : "");
   const all = rows(m, now, (day) => monthDay(day)).map((r) => ({ ...r, name: say(r.name), detail: say(r.detail) + miss(r) }));
   const yours = (r: Row) => /^(Days|Changes) /.test(r.name);
