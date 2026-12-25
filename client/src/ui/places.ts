@@ -7,6 +7,7 @@ import ActivityOutbox from "./places/ActivityOutbox.svelte";
 import Find from "./places/Find.svelte";
 import Held from "./places/Held.svelte";
 import Seek from "./places/Seek.svelte";
+import Shelves from "./places/Shelves.svelte";
 import TopicPage from "./places/TopicPage.svelte";
 import Topics from "./places/Topics.svelte";
 import RecordPage from "./places/RecordPage.svelte";
@@ -44,6 +45,10 @@ import AddAccount from "./places/settings/AddAccount.svelte";
 export const LISTS: Record<string, Component | undefined> = {
   brief: Brief,
   find: Find,
+  "find/todo": Shelves,
+  "find/conversations": Shelves,
+  "find/alerts": Shelves,
+  "find/reading": Shelves,
   activity: Activity,
   "activity/jobs": ActivityJobs,
   "activity/outbox": ActivityOutbox,

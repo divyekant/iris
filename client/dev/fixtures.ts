@@ -90,6 +90,25 @@ export const ignored: GatePage = {
 /** A second late promise of Alex in the same thread: the one nudge names it too (decision D8). */
 const alexNotes = { ...(owedToYou as unknown as Item), id: "c-208", title: "Release notes", model: "iris/1.1", account: "a-2", ready: ["draft"], sources: [{ message: "m-54001", thread: "t-8700", role: "origin", quote: "I will also send the release notes." }] } as unknown as Item;
 
+/** Things that are over, or older than the brief shows. Only the full lists have them. */
+const feedItem = (n: number, title: string, status: string, published: string): Item => ({ ...byForm("feed")[0], id: `f-${n}`, title, status, published, attention: undefined, sources: [{ message: `m-${n}`, thread: `t-${n}`, role: "origin" }] });
+const alert = (n: number, title: string, name: string, status = "active"): Item => ({ ...byForm("signal")[0], id: `s-${n}`, kind: "security", title, issuer: { kind: "sender", sender: `p-${n}`, name, address: `alerts@${n}.example` }, status, code: undefined, expires: undefined, sources: [{ message: `m-${n}`, thread: `t-${n}`, role: "origin" }] });
+const talk = (n: number, title: string, name: string, snippet: string, at: string, status = "active"): Item => {
+  const from = stranger(`p-${n}`, name, `${n}@people.example`);
+  return { ...byForm("conversation")[0], id: `v-${n}`, title, status, your_turn: false, new: 0, thread: `t-${n}`, participants: [{ kind: "self" }, from], latest: { at, from, snippet }, sources: [{ message: `m-${n}`, thread: `t-${n}`, role: "origin" }] };
+};
+const earlier: Item[] = [
+  { ...items[0], id: "c-150", title: "Send the Q3 numbers to Priya", status: "done", counterparty: stranger("p-150", "Priya Raman", "priya@northwind.example"), due: { date: "2026-10-08" }, ready: undefined, sources: [{ message: "m-55210", thread: "t-9120", role: "origin" }] } as Item,
+  { ...items[0], id: "c-151", title: "Speak at the winter meetup", status: "declined", counterparty: leo, due: undefined, ready: undefined, sources: [{ message: "m-60102", thread: "t-60102", role: "origin" }] } as Item,
+  talk(160, "Q4 numbers for the board", "Priya Raman", "Thanks, I will add them to the deck.", "2026-11-15T14:20:00Z"),
+  talk(161, "Keys for the new office", "Harbor Property", "You can collect them at the desk.", "2026-10-28T09:00:00Z", "quiet"),
+  talk(162, "Lunch menu", "Office Kitchen", "Soup and bread on Monday.", "2026-11-13T09:00:00Z", "muted"),
+  alert(170, "Your card was used for 64.20 EUR", "Example Bank"),
+  alert(171, "Your parcel is at the front desk", "Example Post", "dismissed"),
+  feedItem(180, "Smaller inboxes, one year later", "new", "2026-11-16T07:00:00Z"),
+  feedItem(181, "The two-minute rule", "read", "2026-11-09T07:00:00Z"),
+];
+
 export const brief: Brief = {
   // Iris prepared a reply for the first item (card R3-09), and a summary of its long thread (issue 478).
   you_owe: of(byForm("commitment").filter((i) => i.direction === "you_owe").map((i, n) => (n ? i : { ...i, ready: ["draft", "summary"] }))),
@@ -883,10 +902,16 @@ export function answer(path: string): unknown {
     const free = ![...matters.proposed, ...matters.confirmed].some((m) => m.items.includes(id));
     return { joinable: !!item && free && ["commitment", "conversation", "record", "signal"].includes(item.form) };
   }
-  if (name === "items" && id) return [...everyItem(), ...kept, ...hidden].find((i) => i.id === id);
-  if (name === "items" && q.get("status") === "deferred") return itemPage(everyItem().filter((i) => i.status === "deferred"));
+  if (name === "items" && id) return [...everyItem(), ...kept, ...hidden, ...earlier].find((i) => i.id === id);
+  if (name === "items" && q.get("status") === "deferred" && !q.get("form")) return itemPage(everyItem().filter((i) => i.status === "deferred"));
   if (name === "items" && q.get("form") === "record" && q.get("type")) return records(q, items.filter((i) => i.form === "record"));
-  if (name === "items") return itemPage(items.filter((i) => (!q.get("form") || i.form === q.get("form")) && (!q.get("type") || i.type === q.get("type"))));
+  if (name === "items") {
+    const [form, type, status] = ["form", "type", "status"].map((key) => q.get(key));
+    const all = [...items, alexNotes, aside, ...earlier].filter((i) => (!form || i.form === form) && (!type || i.type === type) && (status ? i.status === status : i.status !== "gone"));
+    const from = q.get("before") ? all.findIndex((i) => i.id === q.get("before")) + 1 : 0;
+    const page = all.slice(from, from + Number(q.get("limit") ?? 50));
+    return itemPage(page, from + page.length < all.length ? page.at(-1)!.id : null);
+  }
   if (name === "messages" && id && url.pathname.endsWith("/files")) return files(id);
   if (name === "messages" && id) return message(id);
   if (name === "messages" && q.get("ids")) return { messages: q.get("ids")!.split(",").map(summaryOf) };
