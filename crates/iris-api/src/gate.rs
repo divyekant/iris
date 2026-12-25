@@ -13,8 +13,8 @@ use serde::Serialize;
 use serde_json::{json, Value};
 
 use crate::read::{
-    declined_list_sql, decode_cursor, encode_cursor, head, ready_columns, ready_doc_of, row_of,
-    section_sql, MATTER, MAX_LIMIT, SHOWN,
+    declined_list_sql, decode_cursor, encode_cursor, head, ready_columns, ready_doc_of, rfc3339,
+    row_of, section_sql, MATTER, MAX_LIMIT, SHOWN,
 };
 use crate::{Error, Result};
 
@@ -38,6 +38,9 @@ pub struct GateSender {
     pub known_as: Option<String>,
     /// The count of items of the sender at the gate (or declined).
     pub count: i64,
+    /// The date of the newest mail of the sender on the list, or `None` when
+    /// no mail of its items has a date (card R6-41).
+    pub latest: Option<String>,
     /// The newest [`GATE_ITEMS`] items, newest first.
     pub items: Vec<Value>,
 }
@@ -52,20 +55,20 @@ pub struct GatePage {
     pub next: Option<String>,
 }
 
-/// The time of an item for the order of the gate: the newest message of a
-/// conversation, else the origin message, else the time the item was made.
-const AT: &str = "coalesce(
+/// The date of the newest mail of an item: the newest message of a
+/// conversation, else the origin message. The order of the gate uses the time
+/// the item was made (`created_at`) when this is NULL.
+const MAILED: &str = "coalesce(
     CASE WHEN form = 'conversation'
          THEN CAST(unixepoch(json_extract(doc, '$.latest.at'), 'subsec') * 1000 AS INTEGER) END,
     (SELECT m.internal_date FROM item_source s JOIN message m ON m.id = s.message_id
-      WHERE s.item_id = item.id AND s.role = 'origin'),
-    created_at)";
+      WHERE s.item_id = item.id AND s.role = 'origin'))";
 
 /// The items and their senders of the list: the items of the `strangers`
 /// section and their stranger parties, or (with `declined`) the items of
 /// declined senders and these senders. A conversation of a declined sender
 /// with a known person is in Conversations and on the declined list. Gives the common table expressions
-/// `g(id, form, doc, at)` and `party(item, sender)`. Both are materialized:
+/// `g(id, form, doc, mailed, at)` and `party(item, sender)`. Both are materialized:
 /// each query reads them more than one time.
 fn parties(now: i64, declined: bool) -> String {
     let base = if declined {
@@ -77,7 +80,8 @@ fn parties(now: i64, declined: bool) -> String {
     };
     let state = if declined { "NOT NULL" } else { "NULL" };
     format!(
-        "g AS MATERIALIZED (SELECT id, form, doc, {AT} AS at FROM item WHERE {base}),
+        "g AS MATERIALIZED (SELECT *, coalesce(mailed, made) AS at FROM
+           (SELECT id, form, doc, {MAILED} AS mailed, created_at AS made FROM item WHERE {base})),
          cand(item, sender) AS (
            SELECT id, CAST(substr(json_extract(doc, '$.counterparty.sender'), 3) AS INTEGER)
              FROM g WHERE form = 'commitment' AND json_extract(doc, '$.direction') = 'you_owe'
@@ -136,19 +140,29 @@ pub(crate) fn read_gate(
     };
     let mut st = c.prepare(&format!(
         "WITH {with},
-         s AS (SELECT sender.id, sender.address, sender.name, count(*) AS n, max(g.at) AS at
+         s AS (SELECT sender.id, sender.address, sender.name, count(*) AS n, max(g.at) AS at,
+                      max(g.mailed) AS mailed
                  FROM party JOIN sender ON sender.id = party.sender JOIN g ON g.id = party.item
                 GROUP BY sender.id)
          SELECT id, address, name, n, at,
                 -- An index search: sender_person_name_nocase (migration 68).
                 (SELECT k.address FROM sender k
                   WHERE k.kind = 'person' AND k.id != s.id AND trim(s.name) != ''
-                    AND k.name = s.name COLLATE NOCASE ORDER BY k.id LIMIT 1)
+                    AND k.name = s.name COLLATE NOCASE ORDER BY k.id LIMIT 1),
+                mailed
            FROM s WHERE {seek}
          ORDER BY at DESC, id DESC LIMIT {}",
         limit + 1
     ))?;
-    type Row = (i64, String, Option<String>, i64, i64, Option<String>);
+    type Row = (
+        i64,
+        String,
+        Option<String>,
+        i64,
+        i64,
+        Option<String>,
+        Option<i64>,
+    );
     let mut rows: Vec<Row> = st
         .query_map(rusqlite::params_from_iter(after.unwrap_or_default()), |r| {
             Ok((
@@ -158,6 +172,7 @@ pub(crate) fn read_gate(
                 r.get(3)?,
                 r.get(4)?,
                 r.get(5)?,
+                r.get(6)?,
             ))
         })?
         .collect::<rusqlite::Result<_>>()?;
@@ -195,14 +210,17 @@ pub(crate) fn read_gate(
         count: count_gate(c, now, declined)?,
         senders: rows
             .into_iter()
-            .map(|(id, address, name, count, _, known_as)| GateSender {
-                id: format_id(Kind::Sender, id),
-                address,
-                name,
-                known_as,
-                count,
-                items: items.remove(&id).unwrap_or_default(),
-            })
+            .map(
+                |(id, address, name, count, _, known_as, mailed)| GateSender {
+                    id: format_id(Kind::Sender, id),
+                    address,
+                    name,
+                    known_as,
+                    count,
+                    latest: mailed.map(rfc3339),
+                    items: items.remove(&id).unwrap_or_default(),
+                },
+            )
             .collect(),
         next,
     })

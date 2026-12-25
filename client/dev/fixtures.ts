@@ -67,16 +67,16 @@ export const gate: GatePage = {
   count: 3,
   next: null,
   senders: [
-    { id: "p-71", name: "Maria Ruiz", address: "maria@brightpath.example", count: 2, items: [{ ...strangers[1], ready: ["draft"] }, strangers[0]] },
-    { id: "p-72", name: "Leo Park", address: "leo@quartzlabs.example", count: 1, items: [strangers[2]] },
-    { id: "p-73", name: null, address: "billing@vendorhub.example", count: 1, items: [strangers[3]] },
+    { id: "p-71", name: "Maria Ruiz", address: "maria@brightpath.example", count: 2, latest: "2026-11-16T07:55:00Z", items: [{ ...strangers[1], ready: ["draft"] }, strangers[0]] },
+    { id: "p-72", name: "Leo Park", address: "leo@quartzlabs.example", count: 1, latest: "2026-11-15T16:20:00Z", items: [strangers[2]] },
+    { id: "p-73", name: null, address: "billing@vendorhub.example", count: 1, latest: "2026-11-15T09:05:00Z", items: [strangers[3]] },
   ],
 };
 /** One sender that you ignored at the gate. */
 export const ignored: GatePage = {
   count: 1,
   next: null,
-  senders: [{ id: "p-74", name: "Dana Brooks", address: "dana@leadgen.example", count: 1, items: [ask("c-405", "Book a call about your Q1 plans", stranger("p-74", "Dana Brooks", "dana@leadgen.example"), null, "m-60001", "Do you have 15 minutes this week?")] }],
+  senders: [{ id: "p-74", name: "Dana Brooks", address: "dana@leadgen.example", count: 1, latest: "2026-11-12T10:00:00Z", items: [ask("c-405", "Book a call about your Q1 plans", stranger("p-74", "Dana Brooks", "dana@leadgen.example"), null, "m-60001", "Do you have 15 minutes this week?")] }],
 };
 
 /** A second late promise of Alex in the same thread: the one nudge names it too (decision D8). */
@@ -679,7 +679,7 @@ export function answer(path: string): unknown {
   if (name === "matters") return matters;
   if (name === "jobs" && id) return jobDetails[id];
   if (name === "jobs") return jobPage(q.get("state"));
-  if (name === "notices") return notices;
+  if (name === "notices") return { count: notices.length, notices, next: null };
   if (name === "measures") return measures;
   if (name === "threads" && id === "t-8841" && url.pathname.endsWith("/reply")) return replyStart;
   if (name === "threads" && id === "t-8700" && url.pathname.endsWith("/draft")) return nudgeDraft;
