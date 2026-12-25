@@ -1,5 +1,6 @@
 // What the person answered. The row of the thing gets quiet, says the answer, and keeps its place as
 // long as the page is open. Then it goes away, to the side of the answer.
+import { silence } from "../api";
 import { find } from "./brief";
 import { moment } from "./load.svelte.ts";
 import { change, leaves } from "./motion";
@@ -34,19 +35,34 @@ export function settle(page: string, said: string, side: "done" | "later", work:
       await patient(refresh());
       if (still()) mine.at = at;
     },
-    () => still() && change(() => delete answers[page]),
+    async (e: unknown) => {
+      // If the engine has the answer, the lists know it before the row says the thing again.
+      if (silence(e)) await patient(refresh());
+      if (still()) change(() => delete answers[page]);
+    },
   );
 }
 
-/** The person takes the answer back. `work` ends when the engine did that. The thing is at its place then. If it fails, the answer stays. */
+/**
+ * The person takes the answer back. `work` ends when the engine did that. The thing is at its place then. If it fails, the answer stays.
+ * An answer of an earlier visit is not here any more. So the thing gets one for this moment: then the list knows that the
+ * person brought it back, and it is not new.
+ */
 export function unsettle(page: string, work: Promise<unknown>): void {
+  const had = Object.hasOwn(answers, page);
+  if (!had) change(() => (answers[page] = { said: "Comes back", told: [], aside: false }));
   const mine = answers[page];
+  const end = () => answers[page] === mine && change(() => delete answers[page]);
   work.then(
     async () => {
       await patient(refresh());
-      if (answers[page] === mine) change(() => delete answers[page]);
+      end();
     },
-    () => {},
+    async (e: unknown) => {
+      if (silence(e)) await patient(refresh());
+      // A list that has the thing again says that the engine took the answer back.
+      if (!had || (silence(e) && find(known(), [page]))) end();
+    },
   );
 }
 

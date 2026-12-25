@@ -1,6 +1,8 @@
 //! Watches (card R5-07, `docs/specs/2026-11-16-watch.md`): a search text
 //! that gives one notice when a new message matches.
 
+use std::collections::BTreeMap;
+
 use rusqlite::{params, OptionalExtension};
 
 use crate::{Error, Query, Result, Store};
@@ -52,6 +54,83 @@ const WAITS: &str = concat!("(watch.removed_at IS NULL AND NOT ", safe_match!(),
 
 const FULL: Error = Error::Watch("100 watches wait already: remove one first");
 
+/// The number of a search (column `watch.search`): the same for each watch
+/// whose text has the same [`Query::key`]. It looks at the watches with the SQL
+/// condition `among`, and gives `None` when none of them has this search.
+fn number_of(c: &rusqlite::Connection, search: &Query, among: &str) -> Result<Option<i64>> {
+    let key = search.key(c)?;
+    // One text of each search is enough, because all of them have one key.
+    let all: Vec<(i64, String)> = c
+        .prepare(&format!(
+            "SELECT search, text FROM watch WHERE {among} GROUP BY search"
+        ))?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    for (number, text) in all {
+        // A text that a later version refuses is no search.
+        if let Ok(other) = Query::parse(&text) {
+            if other.key(c)? == key {
+                return Ok(Some(number));
+            }
+        }
+    }
+    Ok(None)
+}
+
+/// The first watch that waits and has the search number `number`.
+fn waits_with(c: &rusqlite::Connection, number: Option<i64>) -> Result<Option<i64>> {
+    Ok(c.query_row(
+        &format!("SELECT id FROM watch WHERE search = ?1 AND {WAITS} ORDER BY id LIMIT 1"),
+        [number],
+        |r| r.get(0),
+    )
+    .optional()?)
+}
+
+/// The watch that waits for the same search as `text`: [`Store::add_watch`]
+/// gives this one, and makes no new watch.
+pub fn waiting_watch(c: &rusqlite::Connection, text: &str) -> Result<Option<i64>> {
+    waits_with(c, number_of(c, &Query::parse(text)?, WAITS)?)
+}
+
+/// Migration 81: give each watch the number of its search, and write the
+/// mails that the watches have now to `watch_mail`. SQL cannot say which
+/// texts are the same search.
+///
+/// An older store does not know the mails that a watch had before the one that
+/// it has now. Each of them was in the store when the watch got a mail last. So
+/// a watch that was there at that time takes no mail that is in the store now. A
+/// watch that came after that time takes only later mail from its start.
+pub(crate) fn number_all(tx: &rusqlite::Connection) -> Result<()> {
+    let all: Vec<(i64, String)> = tx
+        .prepare("SELECT id, text FROM watch ORDER BY id")?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    let mut numbers = BTreeMap::new();
+    let mut set = tx.prepare("UPDATE watch SET search = ?2 WHERE id = ?1")?;
+    for (id, text) in all {
+        let number = match Query::parse(&text) {
+            Ok(q) => *numbers.entry(q.key(tx)?).or_insert(id),
+            Err(_) => id,
+        };
+        set.execute([id, number])?;
+    }
+    tx.execute(
+        "INSERT OR IGNORE INTO watch_mail(search, message_id)
+         SELECT search, message_id FROM watch WHERE message_id IS NOT NULL",
+        [],
+    )?;
+    tx.execute(
+        "UPDATE watch SET after_message =
+             max(after_message, (SELECT coalesce(max(id), 0) FROM message))
+           FROM (SELECT search AS number, max(arrived_at) AS last FROM watch
+                  WHERE message_id IS NOT NULL GROUP BY search)
+          WHERE search = number AND created_at <= last",
+        [],
+    )?;
+    Ok(())
+}
+
 /// Refuse one more watch that waits when [`WAIT_MAX`] watches wait.
 fn check_room(tx: &rusqlite::Connection) -> Result<()> {
     let waiting: i64 = tx.query_row(
@@ -96,7 +175,10 @@ pub struct Watch {
 impl Store {
     /// Add a watch for `text` (the search syntax of specification 1,
     /// section 5.6). Only a message that the mirror gets after this call
-    /// can match. Gives the row ID.
+    /// can match. Gives the row ID. When a watch waits for the same words
+    /// already ([`Query::key`]), it gives that one: two
+    /// watches would give two notices for one mail. The check and the write
+    /// are one transaction, so two windows cannot add both.
     pub fn add_watch(&self, text: &str, now_ms: i64) -> Result<i64> {
         let text = text.trim();
         if text.is_empty() {
@@ -105,15 +187,24 @@ impl Store {
         if text.chars().count() > TEXT_MAX {
             return Err(Error::Watch("the search text has more than 500 characters"));
         }
-        Query::parse(text)?;
+        let search = Query::parse(text)?;
         self.write(|tx| {
+            let number = number_of(tx, &search, "search IS NOT NULL")?;
+            if let Some(id) = waits_with(tx, number)? {
+                return Ok(id);
+            }
             check_room(tx)?;
             tx.execute(
-                "INSERT INTO watch(text, created_at, after_message)
-                 VALUES (?1, ?2, (SELECT coalesce(max(id), 0) FROM message))",
-                params![text, now_ms],
+                "INSERT INTO watch(text, created_at, after_message, search)
+                 VALUES (?1, ?2, (SELECT coalesce(max(id), 0) FROM message), ?3)",
+                params![text, now_ms, number],
             )?;
-            Ok(tx.last_insert_rowid())
+            let id = tx.last_insert_rowid();
+            tx.execute(
+                "UPDATE watch SET search = id WHERE id = ?1 AND search IS NULL",
+                [id],
+            )?;
+            Ok(id)
         })
     }
 
@@ -143,7 +234,7 @@ impl Store {
     /// Gives false if there is no such watch.
     pub fn remove_watch(&self, id: i64, person_at: Option<i64>) -> Result<bool> {
         self.write(|tx| {
-            Ok(match person_at {
+            let done = match person_at {
                 Some(at) => tx.execute(
                     "UPDATE watch SET removed_at = ?2 WHERE id = ?1 AND removed_at IS NULL",
                     params![id, at],
@@ -152,7 +243,14 @@ impl Store {
                     "DELETE FROM watch WHERE id = ?1 AND removed_at IS NULL",
                     [id],
                 )?,
-            } > 0)
+            };
+            // The mails of a search go with its last watch. A new watch finds
+            // only the mail that comes after its start.
+            tx.execute(
+                "DELETE FROM watch_mail WHERE search NOT IN (SELECT search FROM watch)",
+                [],
+            )?;
+            Ok(done > 0)
         })
     }
 
@@ -173,8 +271,9 @@ impl Store {
 
     /// Find the first new match of each watch that waits, and keep it. Each
     /// watch matches one time only. A watch whose match became hostile mail
-    /// waits again. Gives the pairs (watch, message) that matched in this
-    /// call.
+    /// waits again. A mail that this watch or another one for the same words
+    /// had already is not a match: one mail gives one notice, and the watch looks at the next
+    /// mail. Gives the pairs (watch, message) that matched in this call.
     pub fn check_watches(&self, now_ms: i64) -> Result<Vec<(i64, i64)>> {
         let waiting: Vec<(i64, String, i64, i64)> = self.read(|c| {
             let mut st = c.prepare(&format!(
@@ -192,7 +291,8 @@ impl Store {
             // The search and the write are one transaction, so a message
             // that goes gone between the two cannot match.
             let hit = self.write(|tx| {
-                let Some(m) = q.first_arrival(tx, after, created_at - SINCE_MARGIN_MS)? else {
+                let since = created_at - SINCE_MARGIN_MS;
+                let Some(m) = q.first_arrival(tx, id, after, since)? else {
                     return Ok(None);
                 };
                 let set = tx.execute(
@@ -202,7 +302,15 @@ impl Store {
                     ),
                     params![id, m, now_ms],
                 )?;
-                Ok((set > 0).then_some(m))
+                if set == 0 {
+                    return Ok(None);
+                }
+                tx.execute(
+                    "INSERT INTO watch_mail(search, message_id)
+                     SELECT search, ?2 FROM watch WHERE id = ?1",
+                    [id, m],
+                )?;
+                Ok(Some(m))
             })?;
             if let Some(m) = hit {
                 found.push((id, m));

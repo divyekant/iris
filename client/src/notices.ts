@@ -15,6 +15,8 @@ export type Notice = {
   /** The subject, or the goal of the job, one line. */
   text: string;
   created: string;
+  /** False: a model is set, and it did not read the mail. Then `title` and `text` are words of Iris. An older engine leaves it out. */
+  checked?: boolean;
   /** The mail. Null for a job notice, and when the mail left the mailbox. */
   message: Summary | null;
 };
@@ -32,7 +34,8 @@ export async function loadNotices(): Promise<Notice[]> {
   }
 }
 
-export const doneNotice = (id: string) => post<{ done: string }>(`notices/${encodeURIComponent(id)}/done`, {});
+/** `changed`: this call did it. False: it was done already, for example in another window. */
+export const doneNotice = (id: string) => post<{ done: string; changed: boolean }>(`notices/${encodeURIComponent(id)}/done`, {});
 
 /** The engine adds notices each 10 seconds. */
 export const NOTICE_POLL = 10_000;

@@ -375,10 +375,11 @@ fn each_tool_gives_the_output_and_the_code_of_its_verb() {
             json!({ "changeset": "cs-999", "why": "x" }),
         ),
     ];
-    // A watch add on each path: the same text, with the ID of its own watch.
+    // A watch add on each path: the same words have one watch, so the second
+    // add gives the ID of the first one.
     let (mcp, code, _) = c.run3("watch_add", json!({ "text": "visa" }));
     let (text, cli_code, _) = cli(&["watch", "add", "visa"]);
-    assert_eq!((mcp.replacen("w-1", "w-2", 1), code), (text, cli_code));
+    assert_eq!((mcp, code), (text, cli_code));
     let cases: Vec<(Vec<&str>, &str, Value)> = cases
         .into_iter()
         .chain([

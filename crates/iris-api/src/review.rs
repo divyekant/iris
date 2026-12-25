@@ -265,20 +265,27 @@ pub fn messages_by_id(store: &Store, ids: &str) -> Result<Vec<Value>> {
 
 /// The summary of the message `row` with `gone` false, or only its ID with
 /// `gone` true. `hostile` is true for hostile mail ([`iris_store::hostile_mail!`]):
-/// the name and the subject of such mail can mislead the person.
+/// the name and the subject of such mail can mislead the person. `held` is
+/// true for that mail and for mail that waits for its link check
+/// ([`iris_store::may_be_hostile!`]): a page opens no link of it.
 pub(crate) fn message_or_gone(c: &Connection, row: i64) -> rusqlite::Result<Value> {
     Ok(match message_row(c, row)? {
         Some((summary, more)) if !more.gone => {
             let mut v = serde_json::to_value(summary).unwrap_or(Value::Null);
             v["gone"] = false.into();
-            v["hostile"] = c
+            let (marked, held): (bool, bool) = c
                 .prepare_cached(concat!(
                     "SELECT ",
                     iris_store::hostile_mail!(),
+                    ", ",
+                    iris_store::hostile_mail!(),
+                    " OR ",
+                    iris_store::may_be_hostile!(),
                     " FROM message m WHERE m.id = ?1"
                 ))?
-                .query_row([row], |r| r.get::<_, bool>(0))?
-                .into();
+                .query_row([row], |r| Ok((r.get(0)?, r.get(1)?)))?;
+            v["hostile"] = marked.into();
+            v["held"] = held.into();
             v
         }
         _ => json!({ "id": format_id(Kind::Message, row), "gone": true }),

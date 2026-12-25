@@ -12,13 +12,15 @@
   import Old from "./Old.svelte";
 
   let {
-    mails, main = [], before = 0, files,
+    mails, main = [], before = 0, still = false, files,
   }: {
     mails: ThreadMail[];
     /** The mails that are open from the start, with the newest one. */
     main?: string[];
     /** How many mails are older than the first one here. Iris does not show them. */
     before?: number;
+    /** The mails can be old, so no link of them opens. They look the same. */
+    still?: boolean;
     /** What stands at the end of a mail: its files. */
     files?: Snippet<[string]>;
   } = $props();
@@ -47,7 +49,7 @@
   {#each list as { id, ...mail } (id)}
     <div data-mail={id} data-k="mail:{id}" tabindex="-1">
       {#if isOpen(id)}
-        <Mail {...mail}>{#snippet end()}{@render files?.(id)}{/snippet}</Mail>
+        <Mail {...mail} {still}>{#snippet end()}{@render files?.(id)}{/snippet}</Mail>
       {:else}
         <Old from={mail.from} you={mail.you} date={mail.date} text={mail.text} square={mail.square} bad={mail.bad} act={() => show(id, () => opened.push(id))} />
       {/if}
