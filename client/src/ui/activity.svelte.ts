@@ -1,6 +1,6 @@
 // What Activity reads from the engine, and the list that stays in its place while the person looks at it (card R6-39).
 import { untrack } from "svelte";
-import { get, type Job, type JobPage, type JobSession, type LedgerEntry, type LedgerMessage, type LedgerMessages, type LedgerPage, type Outbox, type OutboxSend } from "../api";
+import { get, type Brief, type HandledAction, type HandledPage, type Item, type Job, type JobPage, type JobSession, type LedgerEntry, type LedgerMessage, type LedgerMessages, type LedgerPage, type Outbox, type OutboxSend, type Page as Items } from "../api";
 import { hold, type Group } from "./activity";
 import type { Change } from "./brief";
 import { live, type Live } from "./load.svelte.ts";
@@ -52,6 +52,20 @@ export const mailsOf = (id: string): Live<LedgerMessages> =>
     const { things, next } = await first<LedgerMessage>(`ledger/${id}/messages?`, () => false, (url) => get<LedgerMessages>(url).then((p) => ({ things: p.messages, next: p.next })));
     return { messages: things, next };
   });
+/** What a rule decided without the person, the newest first. An action that waits can start while the page is open. */
+export const handled = (): Live<HandledPage> =>
+  live("handled?", 10 * SECOND, async () => {
+    const { things, next } = await first<HandledAction>("handled?", () => false, (url) => get<HandledPage>(url).then((p) => ({ things: p.actions, next: p.next })));
+    return { count: things.length, actions: things, next };
+  });
+/** The things that the rules keep out of the brief, the newest first. `count` is the count of all of them. */
+export const kept = (): Live<Items & { count: number }> =>
+  live("brief/hidden?", 10 * SECOND, async () => {
+    const duplicates: Items["duplicates"] = {};
+    let count = 0;
+    const { things, next } = await first<Item>("brief/hidden?", () => false, (url) => get<Items & { count: number }>(url).then((p) => ((count = p.count), Object.assign(duplicates, p.duplicates), { things: p.items, next: p.next })));
+    return { items: things, next, duplicates, count };
+  });
 /** Read one part more of a list that has more. */
 export function more(list: Live<unknown>): Promise<void> {
   want[list.path] = (want[list.path] ?? PART) + PART;
@@ -71,7 +85,9 @@ export const box = (): Live<Outbox> =>
     return { ...page!, sends: things, next };
   });
 export const requests = (): Live<Change[]> => source("changes", 10 * SECOND);
-export const hidden = (): Live<{ count: number }> => live("brief/hidden?limit=1", 60 * SECOND);
+/** The brief counts the mails to check. */
+export const brief = (): Live<Brief> => source("brief");
+export const hidden = (): Live<{ count: number }> => live("brief/hidden?limit=1", 10 * SECOND);
 
 /** The time of now, each `every` ms. */
 export function clock(every: () => number): { readonly now: Date } {
@@ -160,6 +176,10 @@ export class Steady {
   /** Each thing of now stands at its place. Only then can the list say that it has nothing. */
   get current(): boolean {
     return !this.news && !this.moved;
+  }
+  /** The list of now has other rows than the ones that stand here. A row can be gone, or new ones can push it further down. */
+  get changed(): boolean {
+    return !this.current || this.groups.some((g) => g.things.some((t) => t.calm));
   }
   /** The list has no row, and each of `lists` answered. */
   get empty(): boolean {

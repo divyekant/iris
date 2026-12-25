@@ -48,6 +48,9 @@ export function unsettle(page: string, work: Promise<unknown>): void {
   );
 }
 
+/** The page has something new that the answer does not cover, so its row asks again. */
+export const reopen = (page: string): void => void (answers[page] && change(() => delete answers[page]));
+
 // Forget an answer when no old list has the thing any more. As long as one has it, only this answer knows better:
 // a list that did not load tries again by its own clock. The open page keeps its row.
 $effect.root(() => {
