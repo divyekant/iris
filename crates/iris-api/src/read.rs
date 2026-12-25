@@ -225,8 +225,9 @@ pub struct Section {
     pub count: i64,
     pub items: Vec<Value>,
     /// Possible duplicates (specification 1, section 7.5): for an item of
-    /// `items`, the IDs of the newer items with `duplicate_of` set to it. The
-    /// brief shows the pair once, so the newer items are not in `items`.
+    /// `items`, the IDs of the newer items with `duplicate_of` set to it, or to
+    /// one of these. The brief shows them once, so the newer items are not in
+    /// `items`.
     #[serde(skip_serializing_if = "serde_json::Map::is_empty")]
     pub duplicates: serde_json::Map<String, Value>,
     /// For each signal of `items`, the date of the mail that made it, also when
@@ -1016,6 +1017,18 @@ fn tails(now: i64) -> String {
     format!("({all}) AND NOT ({})", heads(now))
 }
 
+/// The step of a recursive query from the item row `{of}.id` to each possible
+/// duplicate of it that shows in the same row of the brief: `d` is that item.
+/// `tails` is [`tails`]. A duplicate can have a duplicate too, and the row has
+/// all of them. A page and "Done" on a bundle both use this step, so "Done"
+/// takes no item that the page does not have.
+fn twins_of(of: &str, tails: &str) -> String {
+    format!(
+        "JOIN item d ON d.duplicate_of = {of}.id
+           AND EXISTS (SELECT 1 FROM item WHERE id = d.id AND ({tails}))"
+    )
+}
+
 /// The filter and the order of the bundle of rule `rule`: newest first.
 fn bundle_sql(now: i64, rule: u32) -> (String, String) {
     (
@@ -1040,16 +1053,16 @@ pub(crate) fn unread_of_bundle(
     now: i64,
 ) -> iris_store::Result<Vec<String>> {
     let (filter, order) = bundle_sql(now, rule);
-    let tails = tails(now);
+    let twins = twins_of("done", &tails(now));
     let mut st = c.prepare(&format!(
         "WITH RECURSIVE
            b AS (SELECT id, form, row_number() OVER (ORDER BY {order}) AS place FROM item WHERE {filter}),
            done(id, place) AS (
              SELECT id, place FROM b WHERE form = 'feed' AND place >= (SELECT place FROM b WHERE id = ?1)
              UNION
-             SELECT d.id, done.place FROM done JOIN item d ON d.duplicate_of = done.id
-              WHERE d.form = 'feed' AND d.id IN (SELECT id FROM item WHERE {tails}))
+             SELECT d.id, done.place FROM done {twins})
          SELECT item.doc ->> '$.id' FROM done JOIN item ON item.id = done.id
+          WHERE item.form = 'feed'
           ORDER BY done.place, done.id"
     ))?;
     let ids = st.query_map([newest], |r| r.get(0))?;
@@ -1310,7 +1323,9 @@ fn read_section(
     // A possible duplicate whose original is in the same place shows with
     // the original, not as a line of its own.
     let mut st = c.prepare(&format!(
-        "SELECT id, form FROM item WHERE duplicate_of = ?1 AND ({tails}) ORDER BY id"
+        "WITH RECURSIVE twin(id) AS (VALUES (?1) UNION SELECT d.id FROM twin {})
+         SELECT id, form FROM item WHERE id IN (SELECT id FROM twin) AND id != ?1 ORDER BY id",
+        twins_of("twin", tails)
     ))?;
     for doc in &items {
         let Some(id) = doc["id"].as_str() else {

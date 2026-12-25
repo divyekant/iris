@@ -609,6 +609,73 @@ async fn done_on_a_bundle_takes_the_possible_duplicates_of_its_rows() {
     assert_eq!(statuses(&s), "new new new active new new");
 }
 
+/// "Done" on a bundle takes each letter that the page has from the person's row
+/// on, also as a possible duplicate, and no other item: for each way in which the
+/// items can be duplicates of each other.
+#[tokio::test]
+async fn done_on_a_bundle_takes_what_its_page_has() {
+    let s = bundled("bundle-pairs");
+    let ids = ["f-1", "f-2", "f-3", "s-4", "f-5", "f-6"];
+    let mut chains = 0;
+    for way in 0..60_usize {
+        // Item `n` is a duplicate of one of the other items, or of none.
+        let mut left = way * 7919;
+        let of: Vec<_> = (0..6)
+            .map(|n| {
+                let to = left % 7;
+                left = left / 7 + way;
+                (to != n && to < 6).then_some(to as i64 + 1)
+            })
+            .collect();
+        for (n, to) in of.iter().enumerate() {
+            let to = to.map_or("NULL".to_string(), |t| t.to_string());
+            exec(
+                &s,
+                &format!("UPDATE item SET duplicate_of = {to} WHERE id = {}", n + 1),
+            );
+        }
+        let page = iris_api::brief_section(&s, 0, "bundle-3", 200, None);
+        let page = page.unwrap().unwrap().section;
+        let rows: Vec<Vec<&str>> = page
+            .items
+            .iter()
+            .map(|i| {
+                let id = i["id"].as_str().unwrap();
+                let twins = page.duplicates.get(id).and_then(|d| d.as_array());
+                let twins = twins.into_iter().flatten().filter_map(|t| t.as_str());
+                std::iter::once(id).chain(twins).collect()
+            })
+            .collect();
+        chains += rows.iter().filter(|r| r.len() > 2).count();
+        // The rows that the person saw: from the second one on.
+        let seen = &rows[rows.len().min(1)..];
+        let Some(newest) = seen.first() else { continue };
+        let body = json!({ "newest": newest[0] }).to_string();
+        let (code, made) = post(&s, "/api/brief/bundle-3/skip", &body).await;
+        assert_eq!(code, StatusCode::OK);
+        // A row of an alert has no letter that Done takes, and none of its duplicates.
+        let took = |id: &str| {
+            let of = |r: &&Vec<&str>| r[0].starts_with("f-") && r.contains(&id);
+            id.starts_with("f-") && seen.iter().any(|r| of(&r))
+        };
+        let want: Vec<&str> = ids
+            .iter()
+            .map(|id| match () {
+                _ if took(id) => "skipped",
+                _ if *id == "s-4" => "active",
+                _ => "new",
+            })
+            .collect();
+        assert_eq!(statuses(&s), want.join(" "), "{of:?} {rows:?}");
+        if let Some(cs) = made["changeset"].as_str() {
+            let back = format!("/api/changesets/{cs}/unskip");
+            assert_eq!(post(&s, &back, "").await.0, StatusCode::OK);
+        }
+        assert_eq!(statuses(&s), "new new new active new new");
+    }
+    assert!(chains > 5, "{chains}");
+}
+
 /// The page of a bundle says what can go back, also for a new visit: the
 /// newest "Done" on the bundle of which a skip stands.
 #[tokio::test]

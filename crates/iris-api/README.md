@@ -99,7 +99,7 @@ Each list field is `{"count", "items"}`. `count` is the full count. `items`
 holds at most 200 items. Times sort as instants, not as text, so a time
 offset does not change the order. A list field can also have `duplicates`:
 for an item in `items`, the IDs of the newer items whose `duplicate_of` is that
-item (specification 1, section 7.5). The brief shows such a pair once, so the
+item or one of these (specification 1, section 7.5). The brief shows them once, so a
 newer item is not in `items` and not in `count`. A list with signals has `mailed`:
 for each signal in `items`, the date of the mail that made it (`{"s-4": "2026-11-16T09:00:00Z"}`),
 also when the mail left the mailbox, or the time when Iris made the signal if Iris does not
