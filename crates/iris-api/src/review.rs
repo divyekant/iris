@@ -29,12 +29,16 @@ pub struct Review {
 /// brief counts only what the review shows.
 pub(crate) const OPEN: &str = "c.state = 'open'";
 
-pub(crate) fn review_counts(c: &Connection) -> rusqlite::Result<Review> {
+/// The counts leave out a changeset that the person set aside until a later
+/// day (card R6-41). The list of the review shows it.
+pub(crate) fn review_counts(c: &Connection, now: i64) -> rusqlite::Result<Review> {
+    let today = iris_store::today(c, now)?;
     c.query_row(
         &format!(
             "SELECT count(DISTINCT a.changeset_id), count(*) FROM changeset_action a
              JOIN changeset c ON c.id = a.changeset_id
-             WHERE {OPEN} AND a.state IN ('proposed', 'in_review')"
+             WHERE {OPEN} AND a.state IN ('proposed', 'in_review') AND {}",
+            crate::later::not_away("cs", "c.id", &today)
         ),
         [],
         |r| {
