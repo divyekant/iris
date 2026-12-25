@@ -1,6 +1,7 @@
 import { defineConfig } from "vite";
 import { svelte } from "@sveltejs/vite-plugin-svelte";
 import { act, answer, answerJob, answerSender, jobPost, askAnswer, replyDraft, decide, noticePost, undoPost, outboxPost, zonePost, policyPost, raw, startJob, stopPost, watchPost, withdraw } from "./dev/fixtures.ts";
+import { releasePost } from "./dev/mails.ts";
 import { engineProxy } from "./dev/proxy.ts";
 
 // `pnpm dev` sends /api to an engine on 127.0.0.1:4800 (`iris serve`).
@@ -83,6 +84,14 @@ export default defineConfig(({ mode }) => {
             res.statusCode = done ? 200 : 404;
             res.setHeader("content-type", "application/json");
             res.end(JSON.stringify(done ?? { error: "Not found." }));
+            return;
+          }
+          const release = url.match(/^\/messages\/([^/?]+)\/(release|unrelease)$/);
+          if (release && req.method === "POST") {
+            const [code, out] = releasePost(decodeURIComponent(release[1]), release[2]);
+            res.statusCode = code;
+            res.setHeader("content-type", "application/json");
+            res.end(JSON.stringify(out));
             return;
           }
           const verb = url.match(/^\/items\/([^/?]+)\/(close|decline|defer)$/);

@@ -6,5 +6,5 @@ import Mail from "./PartsMail.svelte";
 import Page from "./PartsPage.svelte";
 
 LISTS.brief = List;
-PAGES.push([/^m-1$/, Mail], [/^j-1$/, Form], [/^[cmgvs]-\d+$/, Page]);
+PAGES.unshift([/^m-1$/, Mail], [/^j-1$/, Form], [/^[cmgvs]-\d+$/, Page]);
 import("../src/ui/start");

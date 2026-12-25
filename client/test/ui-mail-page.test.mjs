@@ -1,0 +1,167 @@
+// The page of one mail in the new look (src/ui/places/MailPage.svelte), on the fixtures dev server.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { DESKTOP, misfits, PHONE, serve } from "./ui-page.mjs";
+
+const { start: opens } = await serve("ui-mail-page");
+async function start(options, id, before) {
+  const page = await opens(options);
+  // The answers that a test changes must be there before the page opens.
+  await before?.(page);
+  await page.evaluate((to) => (location.hash = to), `#/find/${id}`);
+  await page.locator("main h1").and(page.locator(":not(:text('This part'))")).waitFor();
+  return page;
+}
+const button = (page, name) => page.getByRole("button", { name, exact: true });
+const main = (page) => page.locator("main");
+const json = (body, status = 200) => ({ status, contentType: "application/json", body: JSON.stringify(body) });
+const at = (page) => page.evaluate(() => document.activeElement?.className);
+
+test("a mail shows its words, who has it and what Iris found in it, and Reply opens the reply", async () => {
+  const page = await start(DESKTOP, "m-9107");
+  await page.getByRole("heading", { name: "Contract draft v3" }).waitFor();
+  await main(page).getByText("Can you review section 4 by Tuesday?").waitFor();
+  assert.match(await main(page).innerText(), /A mail to you[^]*dana@northwind\.example/);
+  // An item that is not there any more has no row.
+  assert.deepEqual(await page.locator("aside section button").evaluateAll((all) => all.map((b) => b.innerText.split("\n"))), [["Review contract section 4", "To do"], ["Receipt: Example Books, 24.50 EUR", "Receipt"]]);
+  // A long list of people shows its start, and all of it after a press.
+  assert.equal(await page.getByText("person40@northwind.example").count(), 0);
+  await button(page, "Show each address").click();
+  await page.getByText("person40@northwind.example").waitFor();
+  assert.equal(await button(page, "Show each address").count(), 0);
+  await button(page, "Reply").click();
+  await page.waitForFunction(() => location.hash === "#/find/write/t-9107");
+  await page.goBack();
+  await page.locator("aside section button").first().click();
+  await page.waitForFunction(() => location.hash === "#/find/c-311");
+  assert.deepEqual(page.errors, []);
+  await page.close();
+});
+
+test("a dangerous mail says why, and lets the person in only after its words", async () => {
+  const page = await start(PHONE, "m-9101");
+  const alarm = page.locator(".box.bad");
+  assert.match(await alarm.innerText(), /^Do not trust this mail\nIts address can be false: examp1e-bank\.example did not confirm this mail\. A link in it can lie/);
+  const mail = page.locator("[data-mail]");
+  assert.equal(await mail.locator("a, button").count(), 0);
+  assert.match(await mail.innerText(), /help@examp1e-bank\.example[^]*Calls itself “Example Bank”[^]*this link goes to unlock\.examp1e-bank\.example/);
+  assert.equal(await button(page, "Reply").count(), 0, "Nobody replies to a dangerous mail by accident.");
+  // The step stands below the reason and the mail.
+  const y = async (part) => (await part.boundingBox()).y;
+  assert.ok((await y(alarm)) < (await y(mail)) && (await y(mail)) < (await y(button(page, "Let it in"))));
+
+  await button(page, "Let it in").click();
+  const done = page.getByRole("status").filter({ hasText: "You let this mail in" });
+  await done.waitFor();
+  assert.equal(await at(page).then((c) => c.split(" ")[0]), "end", "The keyboard goes on at the result.");
+  assert.equal(await alarm.count(), 0);
+  assert.match(await page.locator(".box.look").innerText(), /^Be careful with this mail\nYou let it in\. Its address can be false/);
+  assert.deepEqual(await mail.locator("a").evaluateAll((all) => all.map((a) => a.href)), ["https://unlock.examp1e-bank.example/a"]);
+  await button(page, "Reply").waitFor();
+  await done.getByRole("button", { name: "Undo" }).click();
+  await alarm.waitFor();
+  await button(page, "Let it in").waitFor();
+  assert.equal(await done.count(), 0);
+
+  // Later, the way back is under More.
+  await button(page, "Let it in").click();
+  await done.waitFor();
+  await page.reload();
+  await page.locator(".box.look").waitFor();
+  assert.equal(await done.count(), 0);
+  await button(page, "More").click();
+  await page.getByRole("button", { name: "Keep this mail out again" }).click();
+  await alarm.waitFor();
+  assert.deepEqual(page.errors, []);
+  await page.close();
+});
+
+test("a sender that looks like a known one says the letter, and trust has a way back", async () => {
+  const page = await start(DESKTOP, "m-9102");
+  await page.getByText("You know northwind.example. This mail comes from northwlnd.example, with “l” in place of “i”.").waitFor();
+  await button(page, "Trust this sender").click();
+  await page.getByRole("status").filter({ hasText: "You trust billing@northwlnd.example" }).waitFor();
+  assert.match(await page.locator("aside").innerText(), /Sender\s+You trust this address/);
+  await page.getByRole("status").getByRole("button", { name: "Undo" }).click();
+  await button(page, "Trust this sender").waitFor();
+  assert.deepEqual(page.errors, []);
+  await page.close();
+});
+
+test("spam and a mail that left the mailbox have no step that cannot work", async () => {
+  const spam = await start(DESKTOP, "m-9106");
+  await spam.getByText("move it out of spam in your mailbox").waitFor();
+  assert.equal(await button(spam, "Let it in").count(), 0);
+  await spam.close();
+
+  const gone = await start(DESKTOP, "m-9103");
+  await gone.getByText("This mail left your mailbox more than 30 days ago, so Iris removed its text.").waitFor();
+  assert.deepEqual([await button(gone, "Reply").count(), await button(gone, "More").count()], [0, 0]);
+  await gone.close();
+});
+
+test("a step that fails says so and changes nothing, now or later", async () => {
+  const page = await start(DESKTOP, "m-9101", (p) => p.route("**/api/messages/m-9101/release", (r) => r.fulfill(json({ error: "Iris reads this mail again now. Try again in a moment." }, 409))));
+  await button(page, "Let it in").click();
+  await page.getByRole("alert").filter({ hasText: "Iris reads this mail again now. Try again in a moment." }).waitFor();
+  assert.equal(await page.locator(".box.bad").count(), 1);
+  assert.equal(await page.getByRole("status").filter({ hasText: "You let" }).count(), 0);
+
+  // The person went on to another page before the answer came.
+  await page.unroute("**/api/messages/m-9101/release");
+  let answer;
+  await page.route("**/api/messages/m-9101/release", (r) => void (answer = () => r.fulfill(json({ error: "The disk is full." }, 500))));
+  await button(page, "Let it in").click();
+  await button(page, "One moment").waitFor();
+  await page.evaluate(() => (location.hash = "#/find/m-9107"));
+  await page.getByRole("heading", { name: "Contract draft v3" }).waitFor();
+  await answer();
+  await page.getByText("The disk is full.").waitFor();
+  assert.deepEqual(page.errors, []);
+  await page.close();
+});
+
+test("a press before the last answer came sends one request", async () => {
+  let sent = 0;
+  const page = await start(DESKTOP, "m-9101", (p) => p.route("**/api/messages/m-9101/release", async (r) => (sent++, await new Promise((ok) => setTimeout(ok, 300)), r.continue())));
+  await button(page, "Let it in").dblclick();
+  await page.getByRole("status").filter({ hasText: "You let this mail in" }).waitFor();
+  assert.equal(sent, 1);
+  await page.getByRole("status").getByRole("button", { name: "Undo" }).click();
+  await button(page, "Let it in").waitFor();
+  await page.close();
+});
+
+test("a mail that does not open says why, and a second try opens it", async () => {
+  const none = await start(PHONE, "m-404");
+  await none.getByRole("heading", { name: "Iris does not have this mail." }).waitFor();
+  await none.close();
+
+  let broken = true;
+  const page = await start(PHONE, "m-9107", (p) => p.route("**/api/messages/m-9107", (r) => (broken ? r.fulfill(json({ error: "The disk is full." }, 500)) : r.continue())));
+  await page.getByRole("heading", { name: "Iris cannot show this mail now." }).waitFor();
+  await page.getByText("The disk is full.").waitFor();
+  broken = false;
+  await button(page, "Try again").click();
+  await page.getByRole("heading", { name: "Contract draft v3" }).waitFor();
+  assert.deepEqual(page.errors, []);
+  await page.close();
+});
+
+test("an item that does not answer hides nothing", async () => {
+  const page = await start(DESKTOP, "m-9107", (p) => p.route("**/api/items/c-311", (r) => r.fulfill(json({ error: "The disk is full." }, 500))));
+  await page.locator("aside section").getByRole("button", { name: "Something to do" }).waitFor();
+  await page.locator("aside section").getByRole("button", { name: "Receipt: Example Books" }).waitFor();
+  await page.close();
+});
+
+for (const [name, viewport] of [["a small phone", { width: 320, height: 300 }], ["a phone", PHONE.viewport]])
+  test(`each kind of mail fits on ${name}`, async () => {
+    const page = await opens({ ...PHONE, viewport });
+    for (const id of ["m-9101", "m-9102", "m-9103", "m-9104", "m-9105", "m-9106", "m-9107", "m-9108"]) {
+      await page.evaluate((to) => (location.hash = to), `#/find/${id}`);
+      await page.locator(`[data-mail=${id}]`).waitFor();
+      assert.deepEqual(await misfits(page), [], id);
+    }
+    await page.close();
+  });

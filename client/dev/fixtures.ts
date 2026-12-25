@@ -2,6 +2,7 @@
 // The dev server (`pnpm dev --mode fixtures`) and the tests use them. They are not in the build.
 import type { Outbox, Action, AskAnswer, DraftView, Brief, GateAnswer, GatePage, Changeset, HandledPage, Item, ItemSummary, LedgerEntry, LedgerMessage, LedgerPage, Job, JobDetail, Matter, MatterList, MatterView, Message, Policy, ReplyStart, Rule, Status, Summary, Target } from "../src/api";
 import type { Measures } from "../src/measures";
+import { SPECIAL, trust } from "./mails.ts";
 import youOwe from "../../docs/spec/schema/examples/commitment-you-owe.json" with { type: "json" };
 import owedToYou from "../../docs/spec/schema/examples/commitment-owed-to-you.json" with { type: "json" };
 import payment from "../../docs/spec/schema/examples/commitment-payment.json" with { type: "json" };
@@ -229,6 +230,7 @@ export function undoPost(id: string, text: string): [number, unknown] {
 }
 
 export function message(id: string): Message | undefined {
+  if (SPECIAL[id]) return SPECIAL[id];
   const item = items.find((i) => i.sources.some((s) => s.message === id));
   if (!item) return askMail(id);
   const source = item.sources.find((s) => s.message === id)!;
@@ -791,6 +793,7 @@ function briefNow(): Brief {
 
 /** Accept, decline or reopen a sender of the gate, as the engine does. */
 export function answerSender(id: string, answer: string): GateAnswer | undefined {
+  if (id === "p-9102" && ["trust", "reopen"].includes(answer)) return trust(answer);
   const sender = senders.find((s) => s.id === id);
   if (!sender || !["accept", "decline", "reopen"].includes(answer)) return undefined;
   state.set(id, answer === "accept" ? "accepted" : answer === "decline" ? "declined" : "waiting");
