@@ -253,17 +253,23 @@ pub fn messages_by_id(store: &Store, ids: &str) -> Result<Vec<Value>> {
     Ok(store.read(|c| {
         let mut out = Vec::with_capacity(rows.len());
         for &row in &rows {
-            out.push(match message_row(c, row)? {
-                Some((summary, more)) if !more.gone => {
-                    let mut v = serde_json::to_value(summary).unwrap_or(Value::Null);
-                    v["gone"] = false.into();
-                    v
-                }
-                _ => json!({ "id": format_id(Kind::Message, row), "gone": true }),
-            });
+            out.push(message_or_gone(c, row)?);
         }
         Ok(out)
     })?)
+}
+
+/// The summary of the message `row` with `gone` false, or only its ID with
+/// `gone` true.
+pub(crate) fn message_or_gone(c: &Connection, row: i64) -> rusqlite::Result<Value> {
+    Ok(match message_row(c, row)? {
+        Some((summary, more)) if !more.gone => {
+            let mut v = serde_json::to_value(summary).unwrap_or(Value::Null);
+            v["gone"] = false.into();
+            v
+        }
+        _ => json!({ "id": format_id(Kind::Message, row), "gone": true }),
+    })
 }
 
 #[cfg(test)]
