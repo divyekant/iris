@@ -5,6 +5,7 @@
   import { open, show } from "../nav.svelte.ts";
   import Btn from "../parts/Btn.svelte";
   import Group from "../parts/Group.svelte";
+  import StopIris from "../parts/StopIris.svelte";
   import { NAMES } from "../route";
   import { walks } from "../walk.svelte.ts";
   import ActivityRows from "./ActivityRows.svelte";
@@ -51,6 +52,7 @@
 
 <ActivityTop {title} {board} reads={[["your jobs", work], ["the requests of your jobs", changes], ["the Outbox", sends], ["what happened", steps], ["what your rules hide", kept]]}>
   {#if board.empty && board.current}Jobs, mail that leaves and changes by Iris show here.{/if}
+  <StopIris />
 </ActivityTop>
 {#if board.empty}
   <p class="start"><Btn label="New job" tone="go" act={start} /></p>

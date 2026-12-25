@@ -110,12 +110,29 @@ fn parties(now: i64, declined: bool) -> String {
     )
 }
 
+/// The SQL of the senders with an item at the gate at the time `now`, also
+/// those that the person set aside (`crate::later`).
+pub(crate) fn waiting_sql(now: i64) -> String {
+    format!("WITH {} SELECT sender FROM party", parties(now, false))
+}
+
+/// The filter of the rows of `party` that a list shows: the gate leaves out
+/// a sender that the person set aside until a later day (card R6-41).
+fn shown(c: &Connection, now: i64, declined: bool) -> rusqlite::Result<String> {
+    if declined {
+        return Ok("1".into());
+    }
+    let today = iris_store::today(c, now)?;
+    Ok(crate::later::not_away("p", "party.sender", &today))
+}
+
 /// The count of senders of the gate (or of the declined senders).
 pub(crate) fn count_gate(c: &Connection, now: i64, declined: bool) -> rusqlite::Result<i64> {
     c.query_row(
         &format!(
-            "WITH {} SELECT count(DISTINCT sender) FROM party",
-            parties(now, declined)
+            "WITH {} SELECT count(DISTINCT sender) FROM party WHERE {}",
+            parties(now, declined),
+            shown(c, now, declined)?
         ),
         [],
         |r| r.get(0),
@@ -123,7 +140,8 @@ pub(crate) fn count_gate(c: &Connection, now: i64, declined: bool) -> rusqlite::
 }
 
 /// The sender row `sender` has an item on the list: at the gate, or (with
-/// `declined`) on the list of declined senders.
+/// `declined`) on the list of declined senders. A sender that the person set
+/// aside is at the gate, so the person can answer it from Later.
 fn on_list(c: &Connection, now: i64, declined: bool, sender: i64) -> rusqlite::Result<bool> {
     c.query_row(
         &format!(
@@ -151,6 +169,7 @@ pub(crate) fn read_gate(
     after: Option<&[SqlValue]>,
 ) -> iris_store::Result<GatePage> {
     let with = parties(now, declined);
+    let shown = shown(c, now, declined)?;
     let seek = if after.is_some() {
         "(at, id) < (?1, ?2)"
     } else {
@@ -161,7 +180,7 @@ pub(crate) fn read_gate(
          s AS (SELECT sender.id, sender.address, sender.name, count(*) AS n, max(g.at) AS at,
                       max(g.dated) AS dated
                  FROM party JOIN sender ON sender.id = party.sender JOIN g ON g.id = party.item
-                GROUP BY sender.id)
+                WHERE {shown} GROUP BY sender.id)
          SELECT id, address, name, n, at,
                 {KNOWN_AS},
                 dated

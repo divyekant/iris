@@ -45,7 +45,7 @@ const at = (place: Place, list = "", page = ""): Spot => ({ place, list, page })
 // What each view of the old look is now. The Mac app, the notices and the bookmarks use these addresses.
 const OLD: Record<string, Spot> = {
   matters: at("find", "topics"),
-  ask: at("find"),
+  ask: at("find", "", "ask"),
   review: at("brief"),
   handled: at("activity", "", "handled"),
   jobs: at("activity", "jobs"),

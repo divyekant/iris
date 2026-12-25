@@ -36,6 +36,7 @@ UTC. IDs have the format of specification 1, section 5.7 (`m-42`).
 | `/api/brief` | The first brief of specification 1, section 8. See [Brief](#brief). The first brief with content writes the time of the first brief (see [Measures](#measures)). |
 | `/api/brief/{section}?limit=&after=` | One page of a list section of the brief (`you_owe`, `owed_to_you`, `conversations`, `feed`, `signals` or `strangers`), of the bundle of rule N (`bundle-N`, newest first), or of the items that a `hide` rule leaves out (`hidden`, newest first; each item has the rule and the reason in `attention`): `{"count", "items", "next"}`, in the same order and with the same filter as the brief. The page has `duplicates` only when an item of the page has a duplicate, and `mailed` only when an item is a signal, as in the brief. `limit` is 1 to 200, default 50. `after` is the `next` value of the page before. With no `after`, the page starts at the first item. `next` is a text value that holds the section name and the sort keys of the last item of the page. Do not make or change it. The API does not sign it, so a made cursor gives the items after its keys. The next page starts after these keys in the order of the section. An item that leaves the section, or that changes its sort key behind these keys, moves no other item. An item whose sort key moves across these keys between two pages can show twice or not show. For a new view, read the section again from the start. An empty `after`, or an `after` that is not a cursor of the same section, is a 400. An unknown section is a 404. `bundle-N` is a 404 when the active policy has no `bundle` rule N and no item of the brief is in its bundle. |
 | `/api/handled?limit=&after=` | `{"count", "actions": [...], "next"}`: each action that a rule decided without the person, in its state now (`approved`, `held`, `applied`, `failed`, `undone` or `denied`; not `in_review`, which the review lists), the newest first. A `failed` action can have changed some of its messages. `count` is the count of all such actions. Each action is `{"changeset", "revision", "n", "verb", "args", "messages", "state", "rule", "policy", "why", "reason", "at"}`. `messages` is the count of its messages. `why` is the reason of the author, and `reason` is the reason of the decision. `limit` is 1 to 200, default 50. `after` is the `next` value of the page before. An `after` that is not such a value is a 400. |
+| `/api/later?limit=&after=` | What the person set aside until a day. See [Later](#later). |
 | `/api/gate?limit=&after=` | The senders that wait at the stranger gate. See [Stranger gate](#stranger-gate). |
 | `/api/gate/declined?limit=&after=` | The senders that the person declined at the gate, with their items that would wait there. See [Stranger gate](#stranger-gate). |
 | `/api/changesets` | `{"changesets": [...]}`: each open changeset (specification 2, section 5.1), the newest changeset first. A changeset is open while one or more of its actions is `proposed`, `in_review`, `approved` or `held`. The answer streams in parts of 64 KiB. |
@@ -71,7 +72,7 @@ The text of a message is data. Show it as text, never as markup.
 |---|---|
 | `you_owe` | Open commitments with the direction `you_owe`, where the counterparty is a `person` or a `service`. Order: by `due`, an item with no `due` last, then by created. |
 | `owed_to_you` | Open commitments with the direction `owed_to_you`, where the owner is a `person` or a `service`. Oldest first. |
-| `conversations` | Active conversations with `new` greater than 0 or `your_turn` true, and with no stranger participant and no declined participant. A conversation with a stranger is only in `strangers`. A conversation with a declined stranger and no other stranger is in no section. Newest `latest.at` first. |
+| `conversations` | Active conversations with `new` greater than 0 or `your_turn` true, that the person did not set aside, and with no stranger participant and no declined participant. A conversation with a stranger is only in `strangers`. A conversation with a declined stranger and no other stranger is in no section. Newest `latest.at` first. |
 | `records` | The count of each record type that is not gone, for example `{"receipt": 3}`. |
 | `feed` | Feed items with the status `new`, in the order of the publisher address, then newest first. |
 | `signals` | Active signals whose `expires` time is later than now. The time that expires first comes first. `mailed` gives the date of the mail of each signal. |
@@ -80,9 +81,10 @@ The text of a message is data. Show it as text, never as markup.
 | `declined` | The count of senders of `/api/gate/declined`. |
 | `hostile` | The count of hostile mail of the last 7 days. |
 | `not_understood` | The count of messages that the model failed 3 times. |
-| `proposal` | The triage proposal: `{"count", "verbs": {"archive": 412}}`, the count of messages of the actions of the open triage changesets that are `proposed` or `in_review` (specification 2, section 5.4). The engine stores these changesets (`iris-triage`), and `/api/changesets` lists them. |
+| `proposal` | The triage proposal: `{"count", "verbs": {"archive": 412}}`, the count of messages of the actions of the open triage changesets that are `proposed` or `in_review` (specification 2, section 5.4). A changeset that the person set aside does not count. The engine stores these changesets (`iris-triage`), and `/api/changesets` lists them. |
 | `handled` | What Iris did without the person: `{"count", "verbs"}`. `verbs` counts the messages of the actions that a rule decided, for each verb (`/api/handled` lists them). `count` is `hidden` and these messages together. |
-| `review` | `{"changesets", "actions"}`: the count of the actions that wait for a person (`proposed` or `in_review`, specification 2, section 5.5) in the open changesets of `/api/changesets`, and of those changesets. A changeset whose new revision is a draft is not open, so it is not counted. |
+| `later` | What the person set aside: `{"count", "things", "next", "away"}`. The first 20 things of `/api/later`. `away` holds the day of each change, job, matter, rule proposal and watch that is away, by ID. See [Later](#later). |
+| `review` | `{"changesets", "actions"}`: the count of the actions that wait for a person (`proposed` or `in_review`, specification 2, section 5.5) in the open changesets of `/api/changesets`, and of those changesets. A changeset whose new revision is a draft is not open, so it is not counted. A changeset that the person set aside is not counted. |
 | `oldest_fetched` | The date of the oldest fetched message that is not gone, or `null`. While the first sync continues, the brief covers only the mail from this date (specification 1, section 4.2). |
 | `bundles` | One entry for each `bundle` rule that bundles one or more items of the brief, in the order of the rule ID: `{"rule", "name", "count", "items"}`. `name` is the name of the rule in the active policy, or `Rule <id>` if the active policy has no such rule. `items` holds the newest 20 items. `/api/brief/bundle-<rule>` gives all. |
 | `hidden` | The count of items of the brief that a `hide` rule leaves out. `/api/brief/hidden` lists them. |
@@ -354,6 +356,44 @@ then the send. The send leaves after the hold, and only while sending is on.
 | `GET /api/threads/{t-N}/reply` | The start values of a reply: `account`, `parent` (`id`, `from`, `date`, and `text` cut to 600 characters), `to`, `cc`, `all`, `subject`, `topic` (the subject of the parent), `conversation` and `earlier`. `conversation` is the newest 20 mails of the thread that a reply can answer, oldest first, with the parent last: `id`, `from`, `date`, `to`, `you` (the mail has the label `SENT`), `hostile` (a hostile mark, a link check that waits, or a hostile sender), `text` (cut to 4,000 characters) and `cut`. `earlier` is the count of the older mails. The parent is the newest mail of the thread that is not spam, trash or a draft. If the person wrote it (it has the label `SENT`), the reply goes to its recipients. Otherwise it goes to its `Reply-To` addresses, or to its sender if it has none, also when its `From` is the address of the person. `all` is the other people of the parent for reply all: its `From`, `To` and `Cc` (only `Cc` for a mail of the person), each once, with no address of the account or of `to` (issue #455). A thread with no mail to reply to is a 409. A parent that Iris did not read yet (new content after a sync, before understanding, or a mail with no raw content) is a 409. A thread that does not exist is a 404. |
 | `POST /api/threads/{t-N}/draft` | A draft of the reply in the voice of the person (R3-04 intent path, `iris_voice::draft`). Body `{"intent": "...", "parent": "m-N"}`; the intent can be empty, and `parent` is the mail that the form shows (409 before the call if the reply parent is another mail now). One model call through the budget of understanding, and one more call if the answer is not a valid draft (not a refusal). The draft is saved in `reply_draft` and comes back as `body`, with `based_on`, `samples`, `unknown_cost` and `overrun`. It writes nothing to Gmail. 404 for a thread that does not exist; 400 for an intent over 2,000 characters; 409 for a thread with hostile mail, with mail that understanding did not read, or that changed during the call; 503 with no model, no budget, or when the lock of understanding stays held for 60 seconds (a running understanding run stops before its next message, #279); 502 if the model fails. |
 
+## Later
+
+The person sets a thing of the brief aside until a day (card R6-41,
+`docs/specs/2026-12-25-later-and-decisions.md`).
+
+| Endpoint | Does |
+|---|---|
+| `POST /api/later` | Body `{"id", "until"}`. `until` is a day (`YYYY-MM-DD`) after today in the time zone of the owner. The answer is the thing. A second request with the same day changes nothing. A request with another day changes the day. |
+| `POST /api/later/remove` | Body `{"id"}`. Brings the thing back now, and gives `{"id"}`. A thing that is not away gives 200 with no change. For a commitment, the engine undoes its `defer` entries in one transaction. If a later change of the commitment stands, or an entry holds other items too, the answer is a 409 with the reason, and nothing changes. |
+| `GET /api/later?limit=&after=` | `{"count", "things", "next"}`, the first day first. `limit` is 1 to 200, default 50. |
+
+A thing is `{"id", "title", "until", "since"}`. `since` is `null` for a
+commitment with no `defer` entry in the ledger. The title can be text of a mail or of an
+agent. It is data.
+
+| ID | Thing | Something new that brings it back before the day |
+|---|---|---|
+| `v-` | A conversation of the section `conversations` | A new mail in its thread |
+| `cs-` | A change that waits for the person | A new revision |
+| `j-` | A job that asks a question, or whose agent stopped | A new event or a new session |
+| `p-` | A sender at the stranger gate | A new mail from its address |
+| `g-` | A matter that Iris proposes | None |
+| `rp-` | A rule that Iris proposes: `rp-` and the `id` of the proposal in `/api/policy` | None |
+| `w-` | A watch whose mail arrived | Another mail that matches |
+| `c-` | A commitment. The engine calls the verb `defer`, or its undo | None |
+
+The brief leaves out a thing that is away. The sections `conversations` and `gate`, the
+counts and the pages leave it out in the engine. The client leaves out the IDs of `away`,
+because `/api/changesets`, `/api/jobs`, `/api/matters`, `/api/policy` and `/api/watches`
+still give each entry. A thing that the person decides, or that ends, leaves Later. If the
+person takes that decision back, the thing waits again and shows. A thing comes back at the
+first read of its day. A commitment comes back with the next step of the engine, at most
+about one minute after the start of the day: until then, Later has it. A
+deadline does not move: a change that is away still expires.
+
+An ID of another kind, or a day that is not after today, is a 400. A thing that is not
+there is a 404. A thing that does not wait for the person now is a 409.
+
 ## Stranger gate
 
 The gate is the `strangers` section of the brief, by sender (specification
@@ -373,7 +413,7 @@ is 1 to 200, default 50. `after` is the `next` value of the page before of
 the same list. Another `after` is a 400.
 
 - `/api/gate`: each sender of the kind `stranger` (or with no kind yet) that
-  the person did not decline, with its items of `strangers`. A conversation
+  the person did not decline or set aside ([Later](#later)), with its items of `strangers`. A conversation
   is under each of its strangers.
 - `/api/gate/declined`: each declined sender, with its open commitments and
   active conversations that would wait at the gate. A conversation that has
