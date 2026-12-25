@@ -35,7 +35,8 @@ test("desktop: the four places and Write, with the open place marked", async () 
   const page = await start(DESKTOP);
   await places(page).waitFor();
   assert.deepEqual(await places(page).getByRole("button").allInnerTexts(), ["Brief", "Find", "Activity", "Write", "Settings"]);
-  for (const [name, hash] of [["Find", "#/find"], ["Activity", "#/activity"], ["Settings", "#/settings"], ["Brief", "#/brief"]]) {
+  // On the desktop, Settings opens its first page.
+  for (const [name, hash] of [["Find", "#/find"], ["Activity", "#/activity"], ["Settings", "#/settings/mode"], ["Brief", "#/brief"]]) {
     await place(page, name).click();
     await list(page, name).waitFor();
     assert.equal(await at(page), hash);
