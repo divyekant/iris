@@ -165,8 +165,8 @@
       <div class="box look"><span>Iris could not read this mail again, so this can be old. {thing.error}</span><div class="two"><Btn label="Try again" tiny act={() => void thing.again()} /></div></div>
     {/if}
 
-    <!-- The day when the mail came. The sender chooses the other date, so a dangerous mail never shows it. -->
-    <Thread mails={[{ id, from: mail.from, you: sent && !alarm.held, date: mail.received ?? (alarm.held ? null : mail.date), text: mail.text ?? "", address: true, square: mail.sender_kind === "service", bad: alarm.held }]} />
+    <!-- The day when the mail came. The sender chooses the other date, so it is never here. -->
+    <Thread mails={[{ id, from: mail.from, you: sent && !alarm.held, date: mail.received, text: mail.text ?? "", address: true, square: mail.sender_kind === "service", bad: alarm.held }]} />
     {#if mail.text === null}
       <div class="box">{mail.gone ? "This mail left your mailbox more than 30 days ago, so Iris removed its text. What Iris found in this mail stays." : "Iris did not read this mail yet. Open it again in a few minutes."}</div>
     {:else if !mail.text.trim()}

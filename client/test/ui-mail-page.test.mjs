@@ -98,6 +98,16 @@ test("a sender that looks like a known one says the letter, and trust has a way 
   await page.close();
 });
 
+test("a mail with no date of its provider shows no date, because the sender chose the other one", async () => {
+  for (const change of [{}, { hostile: ["dmarc"], released: ["dmarc"], holds: [] }]) {
+    const page = await start(DESKTOP, "m-9102", (p) => p.route("**/api/messages/m-9102", async (r) => r.fulfill(json({ ...(await (await r.fetch()).json()), received: null, ...change }))));
+    await page.locator("[data-mail]").getByText("Please use the new bank details").waitFor();
+    assert.equal(await page.locator("[data-mail] time").count(), 0);
+    assert.ok(!(await page.locator("main").innerText()).includes("2031"));
+    await page.close();
+  }
+});
+
 test("the brief reads again after a step, because the things of the mail come or go", async () => {
   const page = await opens(DESKTOP);
   await page.locator(".row").first().waitFor();

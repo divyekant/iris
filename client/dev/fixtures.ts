@@ -241,6 +241,7 @@ export function message(id: string): Message | undefined {
     id,
     thread: source.thread,
     date: item.created,
+    received: (HEADS[id] ? summaryOf(id) as Summary : { date: item.created }).date,
     from: { name: "Example Sender", address: "sender@example.com" },
     subject: item.title,
     labels: ["INBOX"],
@@ -372,7 +373,7 @@ function askMail(id: string): Message | undefined {
   const text = ASK_MAIL[id];
   if (text === undefined) return undefined;
   const s = summaryOf(id) as Summary;
-  return { ...s, to: "you@example.com", cc: null, text, gone: false, hostile: [], holds: [], items: [] };
+  return { ...s, received: s.date, to: "you@example.com", cc: null, text, gone: false, hostile: [], holds: [], items: [] };
 }
 
 /** POST /api/ask: a fixed answer for each kind of question, with no model. */
