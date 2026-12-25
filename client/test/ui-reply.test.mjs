@@ -104,6 +104,35 @@ test("a newer mail keeps the words and says so, and a change makes a new key", a
   page.destroy();
 });
 
+test("a reply and a reminder to one conversation are two mails", async () => {
+  engine.draft = [200, { thread: "t-1", based_on: "m-9", nudge: true, to: "alex@example.com", items: [], body: "Hi Alex, a reminder." }];
+  for (const first of [false, true]) {
+    for (const remind of [first, !first]) {
+      const page = await open({ remind });
+      if (remind) await until(() => page.field().value === "Hi Alex, a reminder.");
+      else if (page.field().value !== "Hi Dana") page.words("Hi Dana");
+      assert.equal(page.field().placeholder, remind ? "Remind alex@example.com" : "Reply to Dana Whitfield");
+      page.destroy();
+    }
+    assert.equal(saved().body, "Hi Dana", "The old look finds the reply, and never the reminder.");
+    count++;
+  }
+});
+
+test("what the person told Iris to say in the old look comes with them", async () => {
+  const old = { account: "a-1", to: ["dana@acme.example"], cc: [], bcc: [], files: [], subject: "Re: Contract", key: "k", sig: "", flags: [] };
+  window.sessionStorage.setItem(`iris.write.t-${count}`, JSON.stringify({ ...old, body: "", intent: "yes, wed" }));
+  let page = await open();
+  assert.equal(page.field().value, "yes, wed");
+  page.destroy();
+  count++;
+  window.sessionStorage.setItem(`iris.write.t-${count}`, JSON.stringify({ ...old, body: "Hi Dana", intent: "yes, wed" }));
+  page = await open();
+  page.words("Hi Dana!");
+  assert.deepEqual([saved().body, saved().intent], ["Hi Dana!", "yes, wed"]);
+  page.destroy();
+});
+
 test("with no storage in the browser, the words stay in the window", async () => {
   const real = window.sessionStorage;
   const none = () => { throw new Error("blocked"); };
@@ -185,6 +214,9 @@ test("Iris says before the first word that sending is off, or that it cannot sen
 
 test("the days of a text: each day that no mail names comes once, in each way to write it", () => {
   assert.deepEqual(newDays("On Wednesday, November 20th or 20 Nov. at 9. Then 2026-11-21, and Wednesday.", ["Signed 2026-11-21"]), ["Wednesday", "November 20th", "2026-11-21"].slice(0, 2));
+  // The same day of another year is another day. A year that no mail names comes from Iris.
+  assert.deepEqual(newDays("November 20, 2026, 20 Nov. 2025 and November 20", ["Nov. 20th, 2025"]), ["November 20, 2026"]);
+  assert.deepEqual(newDays("20 November 2026", ["On November 20"]), ["20 November 2026"]);
   assert.deepEqual(newDays("Mondays and Sundaywear, may 5 men, 3 marches", []), ["may 5"]);
   // Property: with any text around it, a day is found, and it is not new when a mail names it in another form.
   let seed = 5;

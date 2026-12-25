@@ -25,6 +25,8 @@ type Form = {
   key: string; sig: string; flags: string[]; toText?: string; ccText?: string; bccText?: string;
   /** The draft that the next press changes, after a stop. */
   draft?: { draft: string; account: string } | null;
+  /** What the person told Iris to say, in the old look. */
+  intent?: string;
   // The old look does not know the next two.
   from?: From; wrote?: Wrote;
 };
@@ -51,6 +53,9 @@ function keep(place: string, value?: Form): void {
   }
 }
 
+/** The place of the words. A reply has the place of the old look. A reminder is another mail to the same conversation. */
+const placeOf = (thread: string, remind: boolean) => writePlace(remind ? `${thread}.remind` : thread);
+
 export class Reply {
   /** The mail that this reply answers, from the engine. */
   start = $state.raw<ReplyStart>();
@@ -64,8 +69,6 @@ export class Reply {
   miss = $state<Field | "">("");
   /** Iris writes the words now. */
   drafting = $state(false);
-  /** This is a reminder to a person who is late. */
-  remind = $state(false);
   /** The count of the pages that show it. */
   users = 0;
   at = $state.raw<{ start: Live<ReplyStart>; outbox: Live<Outbox>; status: Live<Status> }>();
@@ -81,10 +84,12 @@ export class Reply {
   #key = "";
   #sig = "";
   #draft: Form["draft"] = null;
+  #intent = "";
   readonly #place: string;
 
-  constructor(readonly thread: string) {
-    this.#place = writePlace(thread);
+  /** `remind`: this is a reminder to a person who is late. */
+  constructor(readonly thread: string, readonly remind = false) {
+    this.#place = placeOf(thread, remind);
     const form = read<Form>(this.#place);
     if (form) this.#apply(form);
   }
@@ -173,13 +178,15 @@ export class Reply {
     const { to, cc, bcc } = this.people;
     return {
       account: this.start?.account ?? "", to: [...to.list], cc: [...cc.list], bcc: [...bcc.list], files: this.files, subject: "", body: this.#body,
-      key: this.#key, sig: this.#sig, flags: this.#flags, toText: to.text, ccText: cc.text, bccText: bcc.text, draft: this.#draft, from: this.#from, wrote: this.#wrote,
+      key: this.#key, sig: this.#sig, flags: this.#flags, toText: to.text, ccText: cc.text, bccText: bcc.text, draft: this.#draft, intent: this.#intent, from: this.#from, wrote: this.#wrote,
     };
   }
   #apply(form: Form): void {
     this.people = { to: { list: unique(form.to), text: form.toText ?? "" }, cc: { list: unique(form.cc ?? []), text: form.ccText ?? "" }, bcc: { list: unique(form.bcc ?? []), text: form.bccText ?? "" } };
     [this.files, this.#body, this.#key, this.#sig, this.#flags] = [form.files ?? [], form.body ?? "", form.key ?? "", form.sig ?? "", form.flags ?? []];
-    [this.#draft, this.#from, this.#wrote] = [form.draft ?? null, form.from, form.wrote];
+    [this.#draft, this.#from, this.#wrote, this.#intent] = [form.draft ?? null, form.from, form.wrote, form.intent ?? ""];
+    // The old look has a field for what Iris must say. Here, Iris writes from the words of the person.
+    if (!this.#body.trim()) [this.#body, this.#intent] = [this.#intent, ""];
   }
   #write(value: string): void {
     this.#body = value;
@@ -325,7 +332,7 @@ export class Reply {
   shown(): () => void {
     this.users++;
     // The page before this one could end a moment ago and forget it.
-    replies.set(this.thread, this);
+    replies.set(this.#place, this);
     return () => {
       this.users--;
       this.#rest();
@@ -333,21 +340,22 @@ export class Reply {
   }
   /** Nobody shows it and nothing runs: forget it, if there is nothing to lose. The storage of the browser can be off. */
   #rest(): void {
-    if (!this.users && !this.drafting && !this.adding && !this.touched && replies.get(this.thread) === this) replies.delete(this.thread);
+    if (!this.users && !this.drafting && !this.adding && !this.touched && replies.get(this.#place) === this) replies.delete(this.#place);
   }
 }
 
-// The replies that a page shows, or that hold words. sessionStorage has the words too.
+// The replies that a page shows, or that hold words, by their place. sessionStorage has the words too.
 const replies = new Map<string, Reply>();
 
 /** The reply to the conversation `thread`, for a page. Call it while the component starts. `remind`: a reminder to a person who is late. */
 export function replyTo(thread: string, { remind = false } = {}): Reply {
   const at = { start: live<ReplyStart>(`threads/${thread}/reply`), outbox: live<Outbox>("outbox"), status: live<Status>("status") };
-  let reply = replies.get(thread)!;
+  const place = placeOf(thread, remind);
+  let reply = replies.get(place)!;
   // A reply lives longer than the page that made it. In a root of its own, its values do not stop with that page.
-  if (!reply) $effect.root(() => void (reply = new Reply(thread)));
-  replies.set(thread, reply);
-  untrack(() => Object.assign(reply, { at, remind }));
+  if (!reply) $effect.root(() => void (reply = new Reply(thread, remind)));
+  replies.set(place, reply);
+  untrack(() => (reply.at = at));
   $effect(() => {
     const start = at.start.data;
     if (start) untrack(() => reply.begin(start));
