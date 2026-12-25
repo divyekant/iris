@@ -1,0 +1,156 @@
+// The words of a request to change the mailbox (client/src/ui/change.ts, change-read.ts).
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { load } from "./render.mjs";
+
+const { answer, approve, asked, asks, did, looks, mailLine, replied, ruled, some, thingLine, title, wanted, who } = await load("/src/ui/change.ts");
+const { batches, load: read } = await load("/src/ui/change-read.ts");
+(await load("/src/access.svelte.ts")).access.zone = "UTC";
+
+const NOW = new Date("2026-11-17T12:00:00Z");
+const act = (n, verb, mails, state = "in_review", rest = {}) => ({
+  n, revision: 1, verb, targets: {}, resolved: { messages: Array.from({ length: mails }, (_, i) => `m-${n * 1000 + i}`) }, args: {}, why: null, flags: [], hash: `${n}`,
+  decision: { state, ...(["in_review", "proposed"].includes(state) ? {} : { by: "person" }) }, ...rest,
+});
+const request = (actions, rest = {}) => ({ id: "cs-1", revision: 1, author: { kind: "triage" }, why: null, created: "", submitted: "", state: "open", actions, ...rest });
+const entry = (id, rest = {}) => ({ id, state: "applied", at: "2026-11-17T10:04:00Z", error: null, messages: 1, changed: 1, can_undo: true, undo_open: false, ...rest });
+
+test("the title says what the request changes, and stays the same after the answer", () => {
+  const both = [act(1, "archive", 412), act(2, "label", 35, "in_review", { args: { label: "Receipts" } })];
+  assert.equal(title(request(both)), "Tidy 447 mails in your inbox");
+  assert.equal(title(request(both.map((a) => ({ ...a, decision: { state: "applied", by: "person" } })))), "Tidy 447 mails in your inbox");
+  assert.equal(title(request(both, { author: { kind: "agent", name: "Claude Code" } })), "Change 447 mails");
+  assert.equal(title(request([act(1, "archive", 1), act(2, "archive", 2)])), "Archive 3 mails");
+  assert.equal(title(request([act(1, "read", 3)])), "Mark 3 mails as read");
+  // Two changes of one mail are one mail.
+  assert.equal(title(request([act(1, "archive", 2), { ...act(2, "read", 2), resolved: act(1, "archive", 2).resolved }])), "Tidy 2 mails in your inbox");
+  assert.deepEqual([asks(both[1]), did(both[1])], ["Add the label “Receipts” to 35 mails", "Added “Receipts” to 35 mails"]);
+  const later = act(3, "defer", 0, "in_review", { targets: { items: ["c-1"] }, args: { until: "2026-11-20" } });
+  assert.deepEqual([asks(later), did(later)], ["Set 1 thing aside until Fri, Nov 20", "Set 1 thing aside until Fri, Nov 20"]);
+  assert.deepEqual([asks(act(4, "trash", 1)), did(act(4, "trash", 1))], ["Move 1 mail to the trash", "Moved 1 mail to the trash"]);
+});
+
+test("the page says who asks, and never names a model", () => {
+  const name = (author) => who(request([], { author }));
+  assert.equal(name({ kind: "triage" }), "Iris");
+  assert.equal(name({ kind: "agent", name: "iris" }), "Iris");
+  assert.equal(name({ kind: "agent", name: "Claude Code" }), "Claude Code");
+  assert.equal(name({ kind: "agent" }), "An agent");
+  assert.equal(name({ kind: "local" }), "A program on your computer");
+});
+
+test("the next step counts what you take", () => {
+  assert.deepEqual([[0, 1], [1, 1], [0, 2], [1, 2], [2, 2], [3, 3], [1200, 1300]].map(([y, n]) => approve(y, n)), ["No", "Approve", "No", "Approve 1 of 2", "Approve both", "Approve all 3", "Approve 1,200 of 1,300"]);
+});
+
+test("the answer says what you decided, what Iris does now, and what holds it", () => {
+  const say = (actions, halt = "", entries = {}, rest = {}) => {
+    const a = answer({ c: request(actions, rest), entries }, halt, NOW);
+    return a && [a.title, a.text, a.undo];
+  };
+  const [one, two] = [act(1, "archive", 412, "applied", { ledger: "l-1" }), act(2, "read", 35, "applied", { ledger: "l-2" })];
+  const no = act(3, "trash", 2, "denied");
+  assert.equal(say([act(1, "archive", 1)]), null);
+  assert.deepEqual(say([one, two], "", { "l-1": entry("l-1"), "l-2": entry("l-2") }), ["You approved both", "Iris made the changes at 10:04 AM.", "back"]);
+  assert.deepEqual(say([one, no], "", { "l-1": entry("l-1") }), ["You approved a part", "Iris made the change at 10:04 AM. You said no to “Move 2 mails to the trash”.", "back"]);
+  assert.deepEqual(say([no]), ["You said no", "Nothing changes in your mailbox.", undefined]);
+  assert.deepEqual(say([act(1, "archive", 1, "approved")]), ["You approved this", "Iris makes the change now.", "stop"]);
+  assert.deepEqual(say([act(1, "archive", 1, "approved")], "stopped"), ["You approved this", "Iris is stopped, so this waits until you press Resume.", "stop"]);
+  assert.equal(answer({ c: request([act(1, "archive", 1, "held")]), entries: {} }, "looks").settings, true);
+  // The engine says that a change has no way back: no Undo.
+  assert.deepEqual(say([one], "", { "l-1": entry("l-1", { can_undo: false }) }), ["You approved this", "Iris made the change at 10:04 AM.", undefined]);
+  assert.deepEqual(say([one], "", { "l-1": entry("l-1", { can_undo: false, undo_open: true }) }), ["You approved this", "Iris takes it back now.", undefined]);
+  const undone = (a) => ({ ...a, decision: { ...a.decision, state: "undone" } });
+  assert.deepEqual(say([undone(one), undone(two)]), ["You undid both", "Your mailbox is as it was.", undefined]);
+  assert.deepEqual(say([undone(one), two], "", { "l-2": entry("l-2") }), ["You undid 1 of 2", "Iris made 1 change at 10:04 AM.", "back"]);
+  // A failure says why, and how far Iris came.
+  const failed = { ...one, decision: { state: "failed", by: "person" } };
+  assert.deepEqual(say([failed], "", { "l-1": entry("l-1", { state: "failed", error: "Gmail refused one call.", messages: 412, changed: 12 }) }), ["You approved this", "“Archive 412 mails” did not work: Gmail refused one call. Iris changed 12 of 412 mails.", "back"]);
+  // The end of a request without an answer.
+  const over = (state, rest) => say([act(1, "archive", 1, state, { decision: { state, by: state === "expired" ? "expiry" : "author" } })], "", {}, rest);
+  assert.deepEqual(over("expired", { state: "closed" }), ["This request is over", "It had no answer for 14 days. Nothing changes in your mailbox.", undefined]);
+  assert.deepEqual(over("cancelled", { state: "withdrawn", withdrawn_by: "person" }), ["You took this back", "Nothing changes in your mailbox.", undefined]);
+  assert.deepEqual(over("cancelled", { state: "withdrawn", withdrawn_by: "author", author: { kind: "agent", name: "Claude Code" } }), ["Claude Code took this back", "Nothing changes in your mailbox.", undefined]);
+});
+
+test("while Iris only looks, a change of your mailbox waits, and a change of what Iris says does not", () => {
+  assert.equal(looks("observe", [act(1, "close", 0)]), false);
+  assert.equal(looks("observe", [act(1, "close", 0), act(2, "archive", 1)]), true);
+  assert.equal(looks("apply", [act(2, "archive", 1)]), false);
+  assert.equal(looks(undefined, [act(2, "archive", 1)]), false);
+});
+
+test("for each mix of states: an undo only when the engine has one, and no change is lost", () => {
+  const STATES = ["approved", "held", "applied", "failed", "undone", "denied"];
+  for (let mix = 0; mix < STATES.length ** 3; mix++) {
+    const states = [0, 1, 2].map((i) => STATES[Math.floor(mix / STATES.length ** i) % STATES.length]);
+    for (const can of [true, false]) {
+      const actions = states.map((state, i) => act(i + 1, "archive", 1, state, ["applied", "failed", "undone"].includes(state) ? { ledger: `l-${i + 1}` } : {}));
+      const entries = Object.fromEntries(actions.filter((a) => a.ledger).map((a) => [a.ledger, entry(a.ledger, { can_undo: can && a.decision.state !== "undone" })]));
+      const a = answer({ c: request(actions), entries }, "", NOW);
+      const name = states.join(" ");
+      assert.equal(a.yes.length + a.no.length, 3, name);
+      assert.equal(a.undo === "stop", states.some((s) => s === "approved" || s === "held"), name);
+      assert.equal(a.undo === "back", a.undo !== "stop" && can && states.some((s) => s === "applied" || s === "failed"), name);
+      assert.ok(a.title && a.text, name);
+    }
+  }
+});
+
+test("what a rule decided stands apart, and your words belong to their version", () => {
+  const rule = act(4, "archive", 1, "applied", { decision: { state: "applied", by: "rule", rule: 1 } });
+  const c = request([act(1, "archive", 1), { ...rule }], { revision: 2, comments: [{ revision: 1, text: "Keep the receipts.", at: "" }] });
+  c.actions[0].revision = c.actions[1].revision = 2;
+  assert.deepEqual([asked(c), ruled(c)].map((l) => l.map((a) => a.n)), [[1], [4]]);
+  assert.deepEqual([replied(c), wanted(c)], ["Keep the receipts.", ""]);
+  // A request that your rules decided in full still shows its changes.
+  assert.deepEqual([asked(request([rule])).length, ruled(request([rule])).length], [1, 0]);
+  assert.equal(answer({ c: request([rule]), entries: {} }, "").title, "Your rules answered this");
+});
+
+test("a line of a mail names its sender, and a mail that is gone opens nothing", () => {
+  const mail = { id: "m-1", thread: "t-1", date: null, from: { name: "Dana Whitfield", address: "dana@northwind.example" }, subject: null, labels: [] };
+  assert.deepEqual([mailLine(mail).title, mailLine(mail).sub, mailLine(mail).face.text], ["Dana Whitfield", "No subject", "DW"]);
+  assert.equal(mailLine({ id: "m-1", gone: true }).gone, true);
+  assert.equal(thingLine("c-1", null).gone, true);
+  assert.equal(some([mailLine(mail), mailLine(mail)], 2), "Dana Whitfield and more");
+  assert.equal(some([mailLine(mail)], 1), "Dana Whitfield");
+});
+
+test("the page reads at most 200 mails and 200 entries at a time, and finds each one", async () => {
+  const asks = [];
+  const actions = Array.from({ length: 300 }, (_, i) => act(i + 1, "archive", 5, "applied", { ledger: `l-${(i + 1) * 7}` }));
+  const was = globalThis.fetch;
+  globalThis.fetch = async (path) => {
+    const url = new URL(String(path), "http://local/");
+    asks.push(url);
+    const json = (body) => new Response(JSON.stringify(body), { headers: { "content-type": "application/json" } });
+    if (url.pathname.endsWith("/messages")) {
+      const ids = url.searchParams.get("ids").split(",");
+      assert.ok(ids.length <= 200);
+      return json({ messages: ids.map((id) => ({ id, gone: true })) });
+    }
+    if (url.pathname.endsWith("/ledger")) {
+      const [limit, after] = ["limit", "after"].map((k) => Number(url.searchParams.get(k)));
+      assert.ok(limit >= 1 && limit <= 200);
+      return json({ entries: Array.from({ length: Math.min(limit, after - 1) }, (_, i) => entry(`l-${after - 1 - i}`)), next: null });
+    }
+    return json(request(actions));
+  };
+  try {
+    const got = await read("cs-1");
+    assert.deepEqual(Object.keys(got.entries).length, 300);
+    assert.equal(Object.keys(got.lines).length, 100);
+    const count = asks.length;
+    // The next read of the same version does not read the mails again.
+    await read("cs-1", got);
+    assert.equal(asks.slice(count).filter((u) => u.pathname.endsWith("/messages")).length, 0);
+  } finally {
+    globalThis.fetch = was;
+  }
+});
+
+test("more than 500 decisions go out in batches of the engine", () => {
+  assert.deepEqual(batches(Array.from({ length: 1201 }, (_, i) => i)).map((b) => b.length), [500, 500, 201]);
+  assert.deepEqual(batches([]), []);
+});
