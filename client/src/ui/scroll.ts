@@ -32,10 +32,10 @@ export const keep = (key: string, open: string | false = false) => (box: HTMLEle
   // The child is as high as all of the content, so content of any kind that comes later is seen.
   if (box.firstElementChild) size?.observe(box.firstElementChild);
   box.addEventListener("scroll", save, { passive: true });
-  for (const kind of PRESSES) addEventListener(kind, stop, { passive: true, capture: true });
+  for (const kind of PRESSES) window.addEventListener(kind, stop, { passive: true, capture: true });
   return () => {
     size?.disconnect();
     box.removeEventListener("scroll", save);
-    for (const kind of PRESSES) removeEventListener(kind, stop, { capture: true });
+    for (const kind of PRESSES) window.removeEventListener(kind, stop, { capture: true });
   };
 };
