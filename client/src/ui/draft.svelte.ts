@@ -2,7 +2,10 @@
 // `words.svelte.ts`, it stays when its page closes, and a page load forgets it.
 type Draft = { name?: string; out: string[]; sent?: boolean; why?: string };
 const kept: Record<string, Draft> = $state({});
-/** Takes back the last edit that the engine has. Its card stands on the page of the topic until that page closes. */
+/**
+ * Takes back the last edit that the engine has. Its card stands on the page of the topic until the person leaves it.
+ * An edit that ends after the person left keeps its card for the next visit: else nobody could take it back.
+ */
 export const backs: Record<string, () => void> = $state({});
 
 /** The draft `key`. While the person has no other name for it, it has the name of now (`title`): another tab can change that one. */

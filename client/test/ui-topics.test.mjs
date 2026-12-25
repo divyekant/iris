@@ -421,9 +421,21 @@ test("while a slow Save runs, nothing changes the edit, and a failure gives it b
   await name.fill("The\tyard");
   await save();
   assert.equal(title, "The yard");
+  // The person leaves before the engine has it. The Undo waits for them, one time.
+  const visit = async (id, title) => {
+    await page.evaluate((to) => (location.hash = `#/find/topics/${to}`), id);
+    await page.getByRole("heading", { name: title }).waitFor();
+  };
+  const card = status(page, "You changed this topic");
+  await visit("g-404", "Iris does not have this topic.");
   now.matter = { ...now.matter, title: "The yard" };
-  answer(now);
-  await page.getByRole("heading", { name: "The yard" }).waitFor();
+  const [done] = await Promise.all([page.waitForResponse("**/api/matters/g-78/edit"), answer(now)]);
+  await done.finished();
+  await visit("g-78", "The yard");
+  await card.getByRole("button", { name: "Undo" }).waitFor();
+  await visit("g-404", "Iris does not have this topic.");
+  await visit("g-78", "The yard");
+  assert.equal(await card.count(), 0);
   assert.deepEqual(page.errors, []);
   await page.close();
 });
