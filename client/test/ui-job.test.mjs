@@ -7,6 +7,7 @@ import { job, session } from "./ui-job-engine.mjs";
 const vite = await createServer({ root: new URL("..", import.meta.url).pathname, cacheDir: "node_modules/.vite-ui-job", server: { middlewareMode: true, hmr: false, ws: false }, logLevel: "error" });
 after(() => vite.close());
 const j = await vite.ssrLoadModule("/src/ui/job.ts");
+const e = await vite.ssrLoadModule("/src/ui/job-edit.ts");
 const HOUR = 3_600_000;
 const time = (ms) => new Date(ms).toISOString();
 /** The job after one more event. */
@@ -128,4 +129,78 @@ test("what it costs, and who can start it", () => {
   for (const m of [null, { provider: "anthropic", has_key: false }, { provider: "local", has_key: true }]) assert.equal(j.able(model(m)), false);
   assert.equal(j.command(job()), "iris job run --agent claude-code j-150");
   assert.equal(j.command(job("working", { session: session({ agent: "iris" }) })), "iris job run --agent claude-code j-150");
+});
+
+test("the calls of an edit end when the engine has each of them, and a wrong field sends nothing", () => {
+  const policy = { version: 1, rules: [{ id: 4, effect: "allow", verbs: ["archive"], when: { author: "agent", label: "News" }, job: "j-150" }] };
+  const d = job("working");
+  assert.deepEqual(e.calls(e.nothing(), d, policy), []);
+  // The same value again is no change.
+  assert.deepEqual(e.calls({ goal: ` ${d.job.goal} `, due: e.due(e.nothing(), d), limit: "0.5", may: { trash: false }, cut: { "t-3000": false } }, d, policy), []);
+  assert.deepEqual(e.calls({ goal: "", limit: "x", may: { tidy: false, 4: false }, cut: { "t-3000": true, "t-9": true } }, d, policy), [{ to: "cut", ref: "t-3000" }], "A rule that the person wrote does not go away here.");
+  // A rule with a condition is not a right without one.
+  assert.equal(e.allowed(policy, "j-150"), "What your own rules allow");
+  assert.equal(e.allowed(policy, "j-1"), "Nothing");
+  // Two copies of one rule are one switch. Off takes both away, so off is off.
+  const tidy = e.may(policy, "j-150")[0];
+  const two = { version: 1, rules: [...policy.rules, ...[8, 9].map((id) => ({ id, effect: "allow", verbs: [...tidy.verbs], when: { author: "agent" }, job: "j-150" }))] };
+  assert.deepEqual(e.general(two, "j-150"), [{ label: "Archive", note: "Label News" }]);
+  assert.deepEqual(e.calls({ may: { [tidy.key]: false }, cut: {} }, d, two), [{ to: "revoke", rule: 8 }, { to: "revoke", rule: 9 }]);
+  // A rule for each agent also counts for this job. A rule for the steps of the person does not.
+  const rule = (id, verbs, when, job) => ({ id, effect: "allow", verbs, when, job });
+  const wide = { version: 1, rules: [...policy.rules, rule(5, ["archive"], { author: "agent" }), rule(6, ["trash"], { label: "News" }), rule(7, ["label"], { author: "person" }), rule(8, ["label"], {}, "j-2")] };
+  assert.equal(e.allowed(wide, "j-150"), "What your own rules allow");
+  const tidied = { version: 1, rules: [rule(1, [...tidy.verbs], { author: "agent" }, "j-150")] };
+  const under = (effect, verbs, when = {}, job) => e.allowed({ version: 1, rules: [...tidied.rules, { ...rule(2, verbs, when, job), effect }] }, "j-150");
+  assert.equal(e.allowed(tidied, "j-150"), "Tidy the mail");
+  assert.equal(under("allow", ["trash"], { label: "News" }), "Tidy the mail and what your own rules allow");
+  for (const effect of ["deny", "review"]) assert.match(under(effect, ["archive"], { label: "News" }), /^Tidy the mail\. Some of your rules still ask you/);
+  // While Iris only looks, it asks for each step.
+  assert.equal(e.allowed({ ...tidied, mode: "observe" }, "j-150"), "Nothing now, because Iris only looks");
+  assert.equal(e.allowed({ version: 1, rules: [], mode: "observe" }, "j-150"), "Nothing");
+  // These rules are not about a step that the job may do.
+  assert.deepEqual([under("deny", ["trash"]), under("deny", ["archive"], { author: "person" }), under("review", ["archive"], {}, "j-2"), under("hide", ["archive"])], Array(4).fill("Tidy the mail"));
+  assert.deepEqual(e.general(wide, "j-150"), [{ label: "Archive", note: "Label News" }, { label: "Archive", note: "" }, { label: "Move to the trash", note: "Label News" }]);
+  for (const limit of ["0", "0.001", "101", "-1", "1e1", "", "a"]) assert.ok(e.wrong({ limit, may: {}, cut: {} }).limit, limit);
+  for (const limit of ["0.01", "100", "1,5", "2 USD"]) assert.equal(e.wrong({ limit, may: {}, cut: {} }).limit, undefined, limit);
+  assert.ok(e.wrong({ goal: "a".repeat(2001), may: {}, cut: {} }).goal);
+  // The engine refuses each of these (`goal_and_due` in crates/iris-api/src/jobs.rs), and a refusal comes after other calls.
+  for (const goal of ["", " \n", "\u0085", "Sign\0 it", "Sign it \ud83d"]) assert.ok(e.wrong({ goal, may: {}, cut: {} }).goal, JSON.stringify(goal));
+  assert.equal(e.wrong({ goal: "Sign it 😀", may: {}, cut: {} }).goal, undefined);
+  for (const due of ["0001-01-01", "1969-12-30", "10000-01-01"]) assert.ok(e.wrong({ due, may: {}, cut: {} }).due, due);
+  for (const due of ["1970-01-02", "9999-12-30"]) assert.equal(e.wrong({ due, may: {}, cut: {} }).due, undefined, due);
+});
+
+test("each amount that the form takes is one that the engine takes, and each amount of the engine goes in", () => {
+  let seed = 11;
+  const next = (n) => (seed = (seed * 48271) % 2147483647) % n;
+  const ok = (limit) => !e.wrong({ limit, may: {}, cut: {} }).limit;
+  /** `parse_usd` and `limit` of iris-setting: micro-USD, or undefined for a refusal. */
+  const engine = (text) => {
+    const [, whole, part = ""] = /^([0-9]{1,12})(?:\.([0-9]{1,6}))?$/.exec(text) ?? [];
+    const micro = whole && BigInt(whole + part.padEnd(6, "0"));
+    return micro >= 10_000n && micro <= 100_000_000n ? micro : undefined;
+  };
+  // Each valid amount, in the ways that a person writes it.
+  for (const micro of [10_000, 100_000_000, ...Array.from({ length: 2000 }, () => 10_000 + next(99_990_001))]) {
+    const text = (micro / 1e6).toFixed(6);
+    const typed = [text, text.replace(/\.?0+$/, ""), text.replace(".", ","), `  ${text} USD `, `${text}usd`][next(5)];
+    assert.ok(ok(typed), typed);
+    assert.equal(engine(e.amount(typed)), BigInt(micro), typed);
+  }
+  // Any text: what the form takes, the engine takes too. What it refuses goes nowhere.
+  const bits = [..."0123456789", ..."0159.,", " ", "\n", "\u00a0", "-", "+", "e", "$", "USD", "usd", "\u0663", "\uff11", "\ud83d\ude00", "\0"];
+  const d = job("working");
+  let taken = 0;
+  for (let i = 0; i < 20_000; i++) {
+    const text = Array.from({ length: next(9) }, () => bits[next(bits.length)]).join("");
+    const out = e.calls({ limit: text, may: {}, cut: {} }, d, undefined);
+    if (!ok(text)) assert.deepEqual(out, [], JSON.stringify(text));
+    else {
+      taken++;
+      assert.notEqual(engine(e.amount(text)), undefined, JSON.stringify(text));
+      if (out.length) assert.deepEqual(out, [{ to: "limit", usd: e.amount(text) }]);
+    }
+  }
+  assert.ok(taken > 1000, `${taken}`);
 });
