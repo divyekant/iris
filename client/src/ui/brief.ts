@@ -71,7 +71,7 @@ const face = (p: Party | undefined): FaceLook => ({ text: initials(p) });
 /** A sender that is a thing and not a person: a shop, a bank, a letter. With no name, its site gives the letter, because each "no-reply" looks the same. */
 export const shop = (p: Party | undefined): FaceLook => ({ text: (!p?.name && p?.address?.split("@")[1]?.[0]?.toUpperCase()) || initials(p), square: true });
 const trouble: FaceLook = { text: "!", square: true, tone: "fix" };
-const from = (address: { name?: string | null; address?: string | null }): Party => ({ kind: "sender", name: address.name ?? undefined, address: address.address ?? undefined });
+export const from = (address: { name?: string | null; address?: string | null }): Party => ({ kind: "sender", name: address.name ?? undefined, address: address.address ?? undefined });
 const parts = (...words: (string | undefined | false)[]) => words.filter(Boolean).join(", ");
 const time = (value: string | undefined | null) => (value ? Date.parse(value) || 0 : 0);
 const dueTime = (item: Item | Job) => {

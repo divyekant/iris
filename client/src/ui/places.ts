@@ -20,7 +20,9 @@ import Slow from "./places/Slow.svelte";
 import Write from "./places/Write.svelte";
 import Handled from "./places/Handled.svelte";
 import Hidden from "./places/Hidden.svelte";
+import Ignored from "./places/Ignored.svelte";
 import NoticePage from "./places/NoticePage.svelte";
+import Person from "./places/Person.svelte";
 import Signal from "./places/Signal.svelte";
 import Settings from "./places/Settings.svelte";
 import Mode from "./places/settings/Mode.svelte";
@@ -54,7 +56,9 @@ export const PAGES: [RegExp, Component<{ id: string }> | Component][] = [
   [/^handled$/, Handled],
   [/^hidden$/, Hidden],
   [/^n-/, NoticePage],
+  [/^p-/, Person],
   [/^s-/, Signal],
   [/^mode$/, Mode],
   [/^zone$/, Zone],
+  [/^ignored$/, Ignored],
 ];

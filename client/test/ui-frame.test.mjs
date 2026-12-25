@@ -217,9 +217,9 @@ test("an address that the Mac app or a link sets opens its page, and a sign-in a
 });
 
 test("a part that is not built yet leads to the address of the old look that opened it", async () => {
-  const page = await start(DESKTOP, "#/brief/declined");
+  const page = await start(DESKTOP, "#/item/c-1");
   const door = page.locator("main").getByRole("link", { name: "Open it in the old look" });
-  const sections = ["you_owe", "owed_to_you", "conversations", "signals", "feed", "declined"].map((s) => `#/brief/${s}`);
+  const sections = ["you_owe", "owed_to_you", "conversations", "signals", "feed"].map((s) => `#/brief/${s}`);
   // By a link in an open tab, and after a page load.
   for (const hash of [...sections, "#/item/c-3", "#/jobs/j-1"]) {
     await page.evaluate((hash) => (location.hash = hash), hash);
@@ -227,14 +227,14 @@ test("a part that is not built yet leads to the address of the old look that ope
   }
   await page.reload();
   assert.equal(await door.getAttribute("href"), "?look=old#/jobs/j-1");
-  await page.goto(base + "?look=new#/brief/declined");
+  await page.goto(base + "?look=new#/item/c-1");
   await page.reload();
-  assert.equal(await door.getAttribute("href"), "?look=old#/brief/declined");
+  assert.equal(await door.getAttribute("href"), "?look=old#/item/c-1");
   // The next step in the new look has its own address.
   await place(page, "Find").click();
   assert.equal(await door.getAttribute("href"), "?look=old#/ask");
   await page.goBack();
-  await page.waitForFunction(() => document.querySelector("main a")?.getAttribute("href") === "?look=old#/brief/declined");
+  await page.waitForFunction(() => document.querySelector("main a")?.getAttribute("href") === "?look=old#/item/c-1");
   await page.close();
 });
 

@@ -2,7 +2,7 @@
 import { after, test } from "node:test";
 import assert from "node:assert/strict";
 import { createServer } from "vite";
-import { isDay, laterOf } from "../dev/later.ts";
+import { areMails, bodyOf, isDay, laterOf } from "../dev/later.ts";
 
 const vite = await createServer({
   root: new URL("..", import.meta.url).pathname,
@@ -119,6 +119,29 @@ test("the undo of an item takes only an entry of this item, also when it is undo
   const { entry } = await get("items/s-901/undo");
   const back = async (id) => (await post(`items/${id}/undo`, { entry }))[0];
   assert.deepEqual([await back("f-5001"), await back("s-901"), await back("s-901"), await back("f-5001")], [409, 200, 200, 409]);
+});
+
+test("Done on a conversation needs each mail that the person saw, as in the engine (R6-26)", async () => {
+  const first = await get("brief");
+  const { id, sources } = first.conversations.items[0];
+  const seen = sources.map((s) => s.message);
+  const path = `items/${id}/done`;
+  for (const body of ["null", "[]", "{", "{}", '{"seen":"m-1"}', '{"seen":[1]}', '{"seen":["v-1"]}', `{"seen":${JSON.stringify(seen)},"extra":true}`, undefined]) assert.equal((await send(path, body)).status, 400, body);
+  assert.equal((await post("items/v-999999/done", { seen }))[0], 404);
+  assert.equal((await post("items/c-301/done", { seen }))[0], 400);
+  for (const less of [[], ["m-999999"], seen.slice(1)]) assert.equal((await post(path, { seen: less }))[0], 409);
+  assert.deepEqual(await get("brief"), first);
+  const [, made] = await post(path, { seen });
+  assert.deepEqual([made.done, typeof made.record], [true, "number"]);
+  assert.deepEqual(await post(path, { seen }), [200, { id, done: false, record: null }]);
+  const brief = await get("brief");
+  assert.equal(brief.conversations.items.some((i) => i.id === id), false);
+  // It has no day, so it is not in Later. The page of the conversation knows it.
+  assert.deepEqual(brief.later, first.later);
+  assert.equal((await get(`items/${id}/undo`)).away.until, null);
+  assert.deepEqual([(await newest("later")).decision, (await newest("later")).until], ["done", null]);
+  assert.equal((await undoOf(await newest("later")))[0], 200);
+  assert.deepEqual(await get("brief"), first);
 });
 
 test("Later: a wrong body, day or ID is refused as in the engine (R6-41)", async () => {
@@ -387,4 +410,37 @@ test("Done on a notice again changes nothing, as in the engine", async () => {
   for (const changed of [true, false]) assert.deepEqual(await post("notices/n-1/done", {}), [200, { done: "n-1", changed }]);
   assert.equal((await post("notices/n-1/reopen", {}))[0], 200);
   assert.equal((await post("notices/n-999/done", {}))[0], 404);
+});
+
+test("the body of a request can be any text: only a JSON object goes on, with the values that it has (R6-26)", () => {
+  let seed = 5;
+  const any = (n) => (seed = (seed * 48271) % 2147483647) % n;
+  const text = () => Array.from({ length: any(6) }, () => String.fromCharCode([any(128), any(65536)][any(2)])).join("");
+  const mail = () => ["m-1", "m-103", "m-0", "m-", "M-1", "m-1 ", " m-1", `m-${"9".repeat(18)}`, `m-${2n ** 63n - 1n}`, `m-${2n ** 63n}`, `m-${"9".repeat(20)}`, text(), any(9), null, ["m-1"]][any(15)];
+  const value = (deep) =>
+    [() => null, () => any(2) === 1, () => any(2000) / 8 - 100, text, () => Array.from({ length: any(4) }, mail), () => Array.from({ length: any(4) }, () => value(deep + 1)), () => object(deep)][any(deep > 3 ? 5 : 7)]();
+  const object = (deep) => Object.fromEntries(Array.from({ length: any(4) }, () => [["seen", "entry", "newest", "__proto__", text()][any(5)], value(deep + 1)]));
+  const plain = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
+  const seen = { object: 0, other: 0, broken: 0, mails: 0 };
+  for (let i = 0; i < 20_000; i++) {
+    const given = value(0);
+    const good = JSON.stringify(given);
+    assert.deepEqual(bodyOf(good), plain(given) ? JSON.parse(good) : undefined, good);
+    seen[plain(given) ? "object" : "other"]++;
+    // One character goes away or is another one: the text can be broken now, and then nothing goes on.
+    const at = any(good.length + 1);
+    const cut = good.slice(0, at) + ["", text()][any(2)] + good.slice(at + 1);
+    let whole;
+    try {
+      whole = JSON.parse(cut);
+    } catch {
+      seen.broken++;
+    }
+    assert.deepEqual(bodyOf(cut), plain(whole) ? whole : undefined, cut);
+    // Each ID of a mail is `m-` and a number of the engine: 1 to the highest `i64`.
+    const number = (m) => typeof m === "string" && m.startsWith("m-") && String(BigInt(/^\d+$/.test(m.slice(2)) ? m.slice(2) : 0)) === m.slice(2) && m !== "m-0" && BigInt(m.slice(2)) <= 9223372036854775807n;
+    assert.equal(areMails(given), Array.isArray(given) && given.every(number), good);
+    if (areMails(given) && given.length) seen.mails++;
+  }
+  assert.ok(Object.values(seen).every((n) => n > 200), JSON.stringify(seen));
 });

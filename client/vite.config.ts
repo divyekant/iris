@@ -1,6 +1,6 @@
 import { defineConfig } from "vite";
 import { svelte } from "@sveltejs/vite-plugin-svelte";
-import { act, answer, answerJob, answerSender, jobPost, laterGet, laterPost, askAnswer, replyDraft, decide, noticePost, undoPost, outboxPost, zonePost, policyPost, raw, startJob, stopPost, watchPost, withdraw, writePost, writeStop, file, undoDecision } from "./dev/fixtures.ts";
+import { act, answer, answerJob, answerSender, jobPost, laterGet, laterPost, laterDone, askAnswer, replyDraft, decide, noticePost, undoPost, outboxPost, zonePost, policyPost, raw, startJob, stopPost, watchPost, withdraw, writePost, writeStop, file, undoDecision } from "./dev/fixtures.ts";
 import { releasePost } from "./dev/mails.ts";
 import { topicPost } from "./dev/topics.ts";
 import { engineProxy } from "./dev/proxy.ts";
@@ -163,6 +163,18 @@ export default defineConfig(({ mode }) => {
             req.on("data", (part: Buffer) => (text += part));
             req.on("end", () => {
               const [code, out] = act(decodeURIComponent(verb[1]), verb[2], JSON.parse(text || "{}"));
+              res.statusCode = code;
+              res.setHeader("content-type", "application/json");
+              res.end(JSON.stringify(out));
+            });
+            return;
+          }
+          const over = req.method === "POST" && url.match(/^\/items\/([^/?]+)\/done$/);
+          if (over) {
+            let text = "";
+            req.on("data", (part: Buffer) => (text += part));
+            req.on("end", () => {
+              const [code, out] = laterDone(decodeURIComponent(over[1]), text);
               res.statusCode = code;
               res.setHeader("content-type", "application/json");
               res.end(JSON.stringify(out));

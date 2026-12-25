@@ -2,7 +2,7 @@
 // The dev server (`pnpm dev --mode fixtures`) and the tests use them. They are not in the build.
 import type { DraftContent, Outbox, Action, AskAnswer, DraftView, Brief, GateAnswer, GatePage, Changeset, HandledPage, Item, ItemSummary, LedgerEntry, LedgerMessage, LedgerPage, LaterThing, Decided, Job, JobDetail, Matter, MatterList, MatterView, Message, Policy, ReplyStart, Rule, Status, Summary, Target, WriteState, Mode } from "../src/api";
 import { laterOf, type Seen } from "./later.ts";
-import type { MailFiles } from "../src/api";
+import type { MailFiles, OneSender } from "../src/api";
 import type { Measures } from "../src/measures";
 import { counts, kept, records } from "./records.ts";
 import { held, SPECIAL, trust } from "./mails.ts";
@@ -249,15 +249,21 @@ export function message(id: string): Message | undefined {
   if (SPECIAL[id]) return SPECIAL[id];
   const told = notices.find((n) => n.message?.id === id)?.message;
   if (told) return { ...told, received: told.date, to: "you@example.com", cc: null, text: NOTICE_MAIL[id], gone: false, hostile: [], holds: [], sender_kind: "service", items: [] };
+  const asks = senders.find((s) => s.items.some((i) => i.sources.some((x) => x.message === id)));
+  if (asks) {
+    const from = { name: asks.name, address: asks.address };
+    return { id, thread: `t-${id.slice(2)}`, date: asks.latest ?? null, received: asks.latest ?? null, from, subject: asks.items[0].title, labels: ["INBOX"], to: "you@example.com", cc: null, text: STRANGER_MAIL[id], gone: false, hostile: [], holds: [], sender_kind: "stranger", items: asks.items.map((i) => i.id) };
+  }
   const item = items.find((i) => i.sources.some((s) => s.message === id));
   if (!item) return askMail(id);
   const source = item.sources.find((s) => s.message === id)!;
+  const by = item.issuer ?? item.publisher;
   return {
     id,
     thread: source.thread,
     date: item.created,
     received: (HEADS[id] ? summaryOf(id) as Summary : { date: item.created }).date,
-    from: item.issuer ? { name: item.issuer.name ?? null, address: item.issuer.address ?? null } : { name: "Example Sender", address: "sender@example.com" },
+    from: by ? { name: by.name ?? null, address: by.address ?? null } : { name: "Example Sender", address: "sender@example.com" },
     subject: item.title,
     labels: ["INBOX"],
     // A mail with a fixed head has the head of its summary everywhere.
@@ -624,10 +630,10 @@ function undoVerb(id: string): LedgerEntry | undefined {
 }
 
 /** GET and POST /api/items/{id}/undo (R6-26): the way back from the last decision. */
-export function decision(id: string): { entry: string | null } | undefined {
+export function decision(id: string): { entry: string | null; away: { until: string | null; record: number } | null } | undefined {
   const item = everyItem().find((x) => x.id === id);
   const last = item && newestVerb(item)?.entry;
-  return item && { entry: last?.can_undo ? last.id : null };
+  return item && { entry: last?.can_undo ? last.id : null, away: later.awayOf(id) };
 }
 export function undoDecision(id: string, entry: unknown): [number, unknown] {
   const item = everyItem().find((x) => x.id === id);
@@ -636,6 +642,13 @@ export function undoDecision(id: string, entry: unknown): [number, unknown] {
   return [409, { error: "This changed since then, so Iris cannot take it back." }];
 }
 
+/** The mails of the people that you do not know. */
+const STRANGER_MAIL: Record<string, string> = {
+  "m-60101": "Hello,\n\nSam Ortiz said that you two worked on the same team. Could you look at our pitch deck before Friday?\n\nMaria",
+  "m-60102": "Hi there,\n\nWe run a small meetup for people who build tools. Would you speak at our March meetup?\n\nLeo",
+  "m-60103": "Please confirm the billing address for the invoice.",
+  "m-60001": "Hey,\n\nDo you have 15 minutes this week? I can show you how others find 40 new leads each day.\n\nDana",
+};
 /** The mails of the notices. */
 const NOTICE_MAIL: Record<string, string> = {
   "m-1": "Hello,\n\nYour test results are ready. Sign in to the patient page to read them.\n\n[Open the patient page](https://clinic.example/results)\n\nCall the front desk if you have a question.",
@@ -822,8 +835,9 @@ export function answer(path: string): unknown {
   if (name === "status") return status;
   if (name === "stop" && !id) return { stopped: stoppedAt !== null, since: stoppedAt, live: 0, busy: false };
   if (name === "brief" && id?.startsWith("bundle-")) {
-    const bundle = brief.bundles?.find((b) => `bundle-${b.rule}` === id);
-    return bundle ? { count: bundle.count, items: bundle.items, next: null } : undefined;
+    const bundle = briefNow().bundles?.find((b) => `bundle-${b.rule}` === id);
+    const limit = Number(url.searchParams.get("limit") ?? 50);
+    return bundle ? { count: bundle.count, items: bundle.items.slice(0, limit), next: bundle.count > limit ? "more" : null } : undefined;
   }
   if (name === "records") return counts(items.filter((i) => i.form === "record"));
   if (name === "brief" && id === "hidden") return { count: hidden.length, items: hidden, next: null };
@@ -833,6 +847,7 @@ export function answer(path: string): unknown {
   if (name === "ledger" && url.pathname.endsWith("/messages")) return ledger.entries.some((e) => e.id === id) ? { messages: entryMails(id) ?? [], next: null } : undefined;
   if (name === "ledger") return ledger.entries.find((e) => e.id === id);
   if (name === "outbox") return outbox();
+  if (name === "senders" && id) return oneSender(id);
   if (name === "gate") return id === "declined" ? page("declined") : gateNow();
   if (name === "brief" && id) {
     const section = briefNow()[id as "you_owe"];
@@ -1009,11 +1024,12 @@ function look(id: string): Seen | undefined {
     return w && seen(w.text, w.state === "arrived", w.message?.id);
   }
   const v = everyItem().find((x) => x.id === id && x.form === "conversation");
-  return v && seen(v.title, conversations().some((x) => x.id === id), (v as { latest?: { at?: string } }).latest?.at);
+  return v && { ...seen(v.title, conversations().some((x) => x.id === id), (v as { latest?: { at?: string } }).latest?.at), mails: v.sources.map((x) => x.message) };
 }
 
 const commitment = (id: string) => everyItem().find((x) => x.id === id && x.form === "commitment");
-const today = () => new Intl.DateTimeFormat("en-CA", { timeZone: status.time_zone ?? "UTC" }).format(new Date());
+/** Today for the owner. A test with a fixed clock in its page gives its day in `IRIS_DEV_TODAY`. */
+const today = () => process.env.IRIS_DEV_TODAY ?? new Intl.DateTimeFormat("en-CA", { timeZone: status.time_zone ?? "UTC" }).format(new Date());
 const later = laterOf(
   {
     today,
@@ -1040,6 +1056,7 @@ const later = laterOf(
   decidedBefore,
 );
 export const laterPost = later.post;
+export const laterDone = later.done;
 /** GET /api/later and /api/decisions, with the pages and the 400 of the engine. */
 export function laterGet(path: string): [number, unknown] | undefined {
   const url = new URL(path, "http://local/");
@@ -1054,7 +1071,7 @@ const conversations = () => [...brief.conversations.items, ...accepted().filter(
 /** The brief after the answers: an accepted sender's items go to their sections. */
 function briefNow(): Brief {
   const waiting = senders.filter((s) => state.get(s.id) === "waiting").flatMap((s) => s.items);
-  const here = (section: Brief["you_owe"], list = section.items) => ({ ...section, ...of(list.filter((i) => !isGone(i.id) && !later.isAway(i.id))) });
+  const here = <S extends Brief["you_owe"]>(section: S, list = section.items): S => ({ ...section, ...of(list.filter((i) => !isGone(i.id) && !later.isAway(i.id))) });
   const review = changesets.filter((c) => !later.isAway(c.id)).map((c) => ({ triage: c.author.kind === "triage", actions: waitsForReview(c) })).filter((c) => c.actions.length);
   const triage = review.filter((c) => c.triage).flatMap((c) => c.actions);
   const proposal = { count: 0, verbs: {} as Record<string, number> };
@@ -1067,6 +1084,7 @@ function briefNow(): Brief {
     you_owe: here(brief.you_owe, [...brief.you_owe.items, ...accepted().filter((i) => i.form === "commitment")]),
     owed_to_you: here(brief.owed_to_you),
     feed: here(brief.feed),
+    bundles: brief.bundles?.map((b) => here(b)),
     signals: here(brief.signals),
     conversations: here(brief.conversations, conversations()),
     strangers: of(strangers.filter((i) => waiting.some((x) => x.id === i.id) && !isGone(i.id))),
@@ -1086,6 +1104,18 @@ function gateNow(): GatePage {
 
 /** The answers to each sender, oldest first. */
 const answers = new Map<string, string[]>();
+
+/** GET /api/senders/{id} (R6-26): one sender for its page. */
+function oneSender(id: string): OneSender | undefined {
+  const s = senders.find((x) => x.id === id);
+  if (!s) return undefined;
+  const now = state.get(id) as string;
+  const mails = [...new Set(s.items.flatMap((i) => i.sources.map((x) => x.message)))];
+  return {
+    id, address: s.address, name: s.name, kind: now === "accepted" ? "person" : "stranger", decided_by: now === "accepted" ? "person" : "engine", declined: now === "declined",
+    answer: now as OneSender["answer"], away: later.awayOf(id), known_as: s.known_as ?? null, count: mails.length, first: s.latest ?? null, mails, items: s.items, letters: s.items.filter((i) => i.form === "feed"),
+  };
+}
 
 /** Accept, decline or reopen a sender of the gate, as the engine does. */
 export function answerSender(id: string, answer: string): GateAnswer | undefined {

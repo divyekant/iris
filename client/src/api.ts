@@ -144,6 +144,9 @@ export type GatePage = { count: number; senders: GateSender[]; next: string | nu
 /** The sender row after an answer at the gate. */
 export type GateAnswer = { id: string; address: string; name: string | null; kind: string; decided_by: string | null; declined: boolean };
 
+/** GET /api/senders/{id}: one sender for its page (R6-26). `answer` is null when the person has nothing to answer. `away`: it waits until this day. `mails`: the newest 5, oldest first. `items`: the newest 3 of all forms. `letters`: the newest 4 things to read, also from a bundle. */
+export type OneSender = GateAnswer & { answer: "waiting" | "accepted" | "declined" | "trusted" | null; away?: { until: string | null; record: number } | null; known_as: string | null; count: number; first: string | null; mails: string[]; items: Item[]; letters: Item[] };
+
 export type Account = {
   id: number;
   address: string;
