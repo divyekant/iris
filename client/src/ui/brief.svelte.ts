@@ -34,8 +34,10 @@ export function briefNow() {
   let now = $state.raw(new Date());
   // True while the first answers of a visit come: then nothing is new.
   let first = $state(true);
-  // When the brief itself does not load, or not in time, the others show. Each day in a row needs the zone of the owner.
-  const some = $derived(!first || ((!!brief.data || !!brief.error) && (access.zone !== undefined || status.ready)));
+  // Each day here needs the zone of the owner, so nothing shows before the status answered or failed, or `first` ended.
+  const zoned = $derived(!first || access.zone !== undefined || status.ready);
+  // When the brief itself does not load, or not in time, the others show.
+  const some = $derived(zoned && (!first || !!brief.data || !!brief.error));
   const fresh = $derived.by(() => {
     if (!some) return [];
     const { policy, gate, watches, notices, questions, idle, changes, matters } = rest;
@@ -133,6 +135,8 @@ export function briefNow() {
     /** Read the brief again. */
     retry: () => ((asked = true), brief.again()),
     get now() { return now; },
+    /** False while a time or a day can be wrong. */
+    get zoned() { return zoned; },
     get groups() { return shown.groups; },
     /** How many new things wait for a press. */
     get news() { return shown.news; },

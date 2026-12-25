@@ -21,9 +21,10 @@
   import { screen } from "../screen.svelte.ts";
 
   const list = briefNow();
-  const brief = $derived(list.brief.data);
+  const brief = $derived(list.zoned ? list.brief.data : undefined);
   const status = $derived(list.status.data);
-  const day = $derived(fullDay(list.now.toISOString()));
+  // The line keeps its place while the day is not sure.
+  const day = $derived(list.zoned ? fullDay(list.now.toISOString()) : "\u00a0");
 
   // While the first copy runs, the brief grows.
   const copy = $derived(status && copying(status).length ? status.messages : null);

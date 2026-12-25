@@ -356,12 +356,13 @@ test("no page and no list says a time before the zone of the owner is there, and
       // Without the wait for the zone, the other answers are on the page now.
       await new Promise((done) => setTimeout(done, 500));
       const text = () => page.locator("main, .list").allInnerTexts().then((all) => all.join(" "));
-      assert.doesNotMatch(await text(), /\d (AM|PM)|Today|Yesterday|Tomorrow/, `${hash} says a time that can be wrong.`);
-      assert.equal(await page.locator("main button").count(), 0, `${hash} has a step before the zone is there.`);
+      assert.doesNotMatch(await text(), /\d (AM|PM)|Tomorrow|day\b|Nov/i, `${hash} says a time that can be wrong.`);
+      assert.equal(await page.locator("main button, .list button").count(), 0, `${hash} has a step before the zone is there.`);
       go();
       if (end === "never") await page.clock.runFor(5100);
       await page.locator("main h1").first().waitFor();
       if (end === "zone" && hash.endsWith("l-31")) await page.locator("main", { hasText: "Today, 9:42 AM" }).waitFor();
+      if (end === "zone" && hash.startsWith("#/brief")) await page.locator(".list", { hasText: "Tuesday, November 17" }).waitFor();
       await page.close();
     }
   }
