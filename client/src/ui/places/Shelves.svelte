@@ -16,8 +16,9 @@
   // The frame draws this component new for each list.
   const name = nav.list;
   const list: Live<Answer> = live<Answer>(`list:${name}`, BACK, async () => {
-    const [old, shelf] = [list.data, grows[name]];
-    const fresh = await read(name, rows[name] ?? {});
+    // A press on "Show more" while this read waits is for the next read, so this one keeps its own numbers.
+    const [old, shelf, most] = [list.data, grows[name], { ...rows[name] }];
+    const fresh = await read(name, most);
     return old && shelf ? grown(old, fresh, shelf) : fresh;
   });
 
@@ -41,6 +42,8 @@
     turn = turn.then(() => grow(shelf, from));
   }
   async function grow(shelf: string, from: Element | null) {
+    // A read that runs now can bring other rows. The next rows come after those.
+    await list.quiet();
     const things = () => all.find((g) => g.title === shelf)?.things ?? [];
     const old = new Set(things().map((t) => t.id));
     const mine = (rows[name] ??= {});

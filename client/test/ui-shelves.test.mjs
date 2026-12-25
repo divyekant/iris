@@ -399,6 +399,33 @@ test("a thing that goes to another shelf between two presses is there one time",
   assert.equal(new Set(all).size, all.length);
 });
 
+test("Show more while Iris reads the list again: the next rows come after the rows of that read", async () => {
+  const page = await start(DESKTOP, "#/find/todo");
+  let [first, slow, free] = [1, null, () => {}];
+  const answer = () => Array.from({ length: 60 }, (_, i) => todo(i + first, "open", { title: `Task ${i + first}` }));
+  await page.route("**/api/items?*", async (route) => {
+    await slow;
+    await route.fulfill({ json: { items: route.request().url().includes("status=open") ? answer() : [], next: null } });
+  });
+  await page.reload();
+  const side = list(page, "To do");
+  const shown = () => side.locator(".row").allInnerTexts();
+  await side.getByRole("button", { name: /Task 12/ }).waitFor();
+  // Another tab did the first two things. Iris reads the list again, and the answer is slow.
+  [first, slow] = [3, new Promise((done) => (free = done))];
+  const asked = page.waitForRequest("**/api/items?*");
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await asked;
+  await side.getByRole("button", { name: "Show more" }).focus();
+  await page.keyboard.press("Enter");
+  free();
+  await side.getByRole("button", { name: /Task 50/ }).waitFor();
+  await page.waitForFunction(() => document.activeElement.innerText.includes("Task 15"));
+  assert.match((await shown())[0], /Task 3\b/);
+  assert.equal((await shown()).length, 48);
+  await page.close();
+});
+
 test("a list is read again when the person comes back to the window, and not before", async () => {
   const page = await start(DESKTOP, "#/find/todo");
   const side = list(page, "To do");
