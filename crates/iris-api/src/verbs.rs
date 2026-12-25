@@ -57,9 +57,6 @@ pub fn apply_verb(
         // A reason is new words of the person, so it makes a new entry.
         if let (Verb::Defer, Some(day), None) = (verb, &b.date, &b.reason) {
             if let Some(entry) = crate::later::deferred_by(tx, row, day, now_ms)? {
-                if b.seen.is_some() {
-                    crate::later::rest_with(tx, row, entry, &seen, now_ms)?;
-                }
                 return Ok(Ok(entry));
             }
         }

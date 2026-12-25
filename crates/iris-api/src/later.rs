@@ -630,10 +630,33 @@ pub fn take_back(store: &Store, id: &str, record: i64, now: i64) -> Result<bool>
     })
 }
 
-/// The person brought back what the row `later` hid.
-fn end_by_person(tx: &Connection, later: i64, now: i64) -> iris_store::Result<()> {
-    let sql = "UPDATE later SET ended_at = ?2, back = 1 WHERE id = ?1";
-    tx.execute(sql, [later, now])?;
+/// The person brought back what the row `later` hid. A conversation that ended
+/// with the answer to a task is one decision with it ([`rest_with`]), so the
+/// answer goes back too. When the task changed after the answer, the answer
+/// stands, and only the conversation comes back.
+fn end_by_person(tx: &rusqlite::Transaction, later: i64, now: i64) -> Result<()> {
+    let answer: Option<(i64, i64)> = tx
+        .query_row(
+            "SELECT ai.item_id, l.id FROM later t JOIN ledger l ON l.id = t.entry
+               JOIN action_item ai ON ai.action_id = l.action_id WHERE t.id = ?1",
+            [later],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()
+        .map_err(iris_store::Error::from)?;
+    if let Some((item, entry)) = answer {
+        if iris_apply::last_decision(tx, item)? == Some(entry)
+            && !iris_apply::undo_last_in(tx, item, entry, now)?
+        {
+            return Err(Error::Conflict(
+                "Iris cannot take back the answer to the task of this conversation now.".into(),
+            ));
+        }
+    }
+    // The undo of the answer ended the row already (migration 79).
+    let sql = "UPDATE later SET ended_at = ?2, back = 1 WHERE id = ?1 AND ended_at IS NULL";
+    tx.execute(sql, [later, now])
+        .map_err(iris_store::Error::from)?;
     Ok(())
 }
 
@@ -651,14 +674,14 @@ pub fn remove_later(store: &Store, id: &str, now: i64) -> Result<bool> {
             Ok(true)
         });
     }
-    Ok(store.write(|tx| {
+    one_write(store, |tx| {
         // A thing that came back by itself was not brought back by the
         // person: its record does not change.
         if let Some(l) = away_row(tx, kind, row, now)? {
             end_by_person(tx, l, now)?;
         }
-        exists(tx, kind, row)
-    })?)
+        Ok(exists(tx, kind, row)?)
+    })
 }
 
 /// The row of `later` that hides the thing now, if there is one.

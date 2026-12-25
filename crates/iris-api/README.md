@@ -347,7 +347,9 @@ a commitment that you owe and this conversation as one row, so the
 conversation ends in the same transaction, until a new mail comes
 ([Later](#later)). It stays in the brief if it has a mail of another person
 that is not in `seen`. The change of the commitment does not depend on that.
-The undo of the entry, in each way, brings back both. An ID in `seen` that is
+The undo of the entry, in each way, brings back both. So does
+`POST /api/later/remove` for the conversation, while the commitment did not
+change after the answer. An ID in `seen` that is
 not of a message is a 400.
 
 A `reason` is 1 to 500 characters and not blank. The answer is the item

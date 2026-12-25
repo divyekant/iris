@@ -141,7 +141,9 @@ of the verb has this ledger entry too. The rules are:
 - With no `seen`, the conversation stays: an agent and an old client change the task only.
 - The trigger `later_entry_undone` ends the rows of an entry when the ledger marks the entry
   as undone. So each way to undo the answer brings back both: the undo of the item, the undo
-  in the ledger, and `/api/later/remove` for a deferred task.
+  in the ledger, `/api/later/remove` for a deferred task, and `/api/later/remove` for the
+  conversation. When the task changed after the answer, the answer stands, and
+  `/api/later/remove` for the conversation brings back the conversation only.
 - One press is one decision, so the list of decisions leaves out the rows with an `entry`.
 
 A commitment has no row. Its status `deferred` and its field `deferred_until` are the one

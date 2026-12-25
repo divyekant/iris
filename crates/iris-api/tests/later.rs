@@ -981,7 +981,7 @@ fn answered(l: &Later, id: &str, verb: &str, seen: &[&str]) -> String {
 #[test]
 fn an_answer_to_a_task_ends_its_conversation_and_undo_brings_back_both() {
     for verb in ["close", "decline", "defer"] {
-        for way in ["item", "ledger", "later"] {
+        for way in ["item", "ledger", "talk", "record", "later"] {
             if way == "later" && verb != "defer" {
                 continue;
             }
@@ -1016,6 +1016,12 @@ fn an_answer_to_a_task_ends_its_conversation_and_undo_brings_back_both() {
                 "ledger" => {
                     iris_api::undo_entry(s, &entry, None, NOW).unwrap().unwrap();
                     iris_apply::apply_states(s).unwrap();
+                }
+                // The page of the conversation, also with the record that it shows.
+                "talk" => assert!(remove_later(s, V, NOW).unwrap()),
+                "record" => {
+                    let away = iris_api::last_decision(s, V, NOW).unwrap().unwrap().away;
+                    assert!(take_back(s, V, away.unwrap().record, NOW).unwrap());
                 }
                 _ => assert!(remove_later(s, task, NOW).unwrap()),
             }
@@ -1066,6 +1072,38 @@ fn an_answer_to_a_task_leaves_a_conversation_with_news() {
     let e = iris_api::apply_verb(&l.store, task, "close", &body, NOW);
     assert!(matches!(e, Err(Error::Query(_))));
     assert_eq!(l.one::<i64>("SELECT count(*) FROM changeset"), 1);
+}
+
+/// When the task changed after the answer, the answer stands. The conversation
+/// still comes back alone, because nothing else hides it.
+#[test]
+fn a_conversation_comes_back_alone_when_its_task_changed_after_the_answer() {
+    let l = Later::new("pair-changed");
+    let task = task_of_talk(&l);
+    answered(&l, task, "close", &["m-1"]);
+    l.exec("UPDATE item SET status = 'cancelled' WHERE id = 4");
+    assert!(remove_later(&l.store, V, NOW).unwrap());
+    assert!(shown(&l.brief(NOW)).contains(&V));
+    let item = iris_api::item(&l.store, task).unwrap().unwrap();
+    assert_eq!(item["status"], "cancelled");
+}
+
+/// The same `defer` again writes nothing, also when only the second request
+/// names the mails that the person saw.
+#[test]
+fn the_same_defer_again_leaves_the_conversation() {
+    let l = Later::new("pair-retry");
+    let task = task_of_talk(&l);
+    let body = iris_api::VerbBody {
+        date: Some(TOMORROW.into()),
+        ..Default::default()
+    };
+    let first = iris_api::apply_verb(&l.store, task, "defer", &body, NOW)
+        .unwrap()
+        .unwrap();
+    assert_eq!(answered(&l, task, "defer", &["m-1"]), first["entry"]);
+    assert!(shown(&l.brief(NOW)).contains(&V));
+    assert_eq!(l.one::<i64>("SELECT count(*) FROM later"), 0);
 }
 
 /// A task that others owe you is a row of its own, and its conversation too.
