@@ -1,6 +1,7 @@
 // Answers of the local API, made from the examples of docs/spec/schema/examples.
 // The dev server (`pnpm dev --mode fixtures`) and the tests use them. They are not in the build.
 import type { DraftContent, Outbox, Action, AskAnswer, DraftView, Brief, GateAnswer, GatePage, Changeset, HandledPage, Item, ItemSummary, LedgerEntry, LedgerMessage, LedgerPage, Job, JobDetail, Matter, MatterList, MatterView, Message, Policy, ReplyStart, Rule, Status, Summary, Target, WriteState } from "../src/api";
+import type { MailFiles } from "../src/api";
 import type { Measures } from "../src/measures";
 import { SPECIAL, trust } from "./mails.ts";
 import youOwe from "../../docs/spec/schema/examples/commitment-you-owe.json" with { type: "json" };
@@ -281,6 +282,24 @@ export function raw(id: string): string | undefined {
     "",
   ].join("\r\n");
 }
+
+/** The files of m-55210 (card R6-42). Each other fixture mail has none. */
+const FILES: Record<string, { name: string; type: string; text: string }[]> = {
+  "m-55210": [
+    { name: "Q4 numbers.csv", type: "text/csv", text: "Team,Q4\nNorth,120\nSouth,98\n" },
+    { name: "Notes for the board.txt", type: "text/plain", text: "Add the Q3 numbers.\n" },
+  ],
+};
+
+/** GET /api/messages/{id}/files. */
+export function files(id: string): MailFiles | undefined {
+  if (!message(id)) return undefined;
+  const list = (FILES[id] ?? []).map((f, index) => ({ index, name: f.name, type: f.type, size: f.text.length }));
+  return { version: "f".repeat(64), files: list, cut: false, blocked: null };
+}
+
+/** GET /api/messages/{id}/files/{index}: the name and the text of one file. */
+export const file = (id: string, index: number): { name: string; text: string } | undefined => FILES[id]?.[index];
 
 const rule = (r: Partial<Rule> & Pick<Rule, "id" | "name" | "effect" | "when">): Rule => ({ verbs: [], by: "person", added: "2026-11-10", job: null, line: 0, ...r });
 
@@ -718,6 +737,7 @@ export function answer(path: string): unknown {
   if (name === "items") {
     return { items: items.filter((i) => (!q.get("form") || i.form === q.get("form")) && (!q.get("type") || i.type === q.get("type"))), next: null };
   }
+  if (name === "messages" && id && url.pathname.endsWith("/files")) return files(id);
   if (name === "messages" && id) return message(id);
   if (name === "messages" && q.get("ids")) return { messages: q.get("ids")!.split(",").map(summaryOf) };
   if (name === "changesets" && id && url.pathname.endsWith("/comments")) return changesets.some((c) => c.id === id) ? { comments: comments[id] ?? [] } : undefined;

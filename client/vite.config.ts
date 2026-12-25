@@ -1,8 +1,9 @@
 import { defineConfig } from "vite";
 import { svelte } from "@sveltejs/vite-plugin-svelte";
 import { act, answer, answerJob, answerSender, jobPost, askAnswer, replyDraft, decide, noticePost, undoPost, outboxPost, zonePost, policyPost, raw, startJob, stopPost, watchPost, withdraw, writePost, writeStop } from "./dev/fixtures.ts";
-import { releasePost } from "./dev/mails.ts";
+import { file } from "./dev/fixtures.ts";
 import { engineProxy } from "./dev/proxy.ts";
+import { releasePost } from "./dev/mails.ts";
 
 // `pnpm dev` sends /api to an engine on 127.0.0.1:4800 (`iris serve`).
 // `pnpm dev --mode fixtures` answers /api from the schema examples, with no engine.
@@ -22,6 +23,14 @@ export default defineConfig(({ mode }) => {
             res.setHeader("content-type", "message/rfc822");
             res.setHeader("content-disposition", `attachment; filename="${original[1]}.eml"`);
             res.end(source);
+            return;
+          }
+          const part = url.match(/^\/messages\/([^/?]+)\/files\/(\d+)\?version=/);
+          const found = part && file(decodeURIComponent(part[1]), Number(part[2]));
+          if (found) {
+            res.setHeader("content-type", "application/octet-stream");
+            res.setHeader("content-disposition", `attachment; filename="${found.name}"`);
+            res.end(found.text);
             return;
           }
           if (url === "/ask" && req.method === "POST") {

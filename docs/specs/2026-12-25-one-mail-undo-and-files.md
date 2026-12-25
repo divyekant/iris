@@ -2,7 +2,7 @@
 
 - Date: 2026-12-25
 - Card: R6-42
-- Status: Agreed
+- Status: Built
 
 ## Problem
 
@@ -163,7 +163,9 @@ the raw file as a stream and makes an outline: the same bytes, without the middl
 each long base64 run.
 
 - A run is a sequence of bytes of `A-Z a-z 0-9 + / =`, CR and LF, with no empty line.
-  The outline keeps the first 4 KiB and the last 4 KiB of each run.
+  The outline keeps the first 4 KiB and the last 4 KiB of each run. A run starts at the
+  start of a line. So each byte of a MIME field and of a boundary stays, and the limits of
+  the MIME fields are the same as for the full message.
 - A run holds no structure. A boundary line starts with `--`, a header has a `:`, a
   folded line starts with a space or a tab, and an empty line ends the run. So
   `mail-parser` finds the same parts in the outline as in the full message.
