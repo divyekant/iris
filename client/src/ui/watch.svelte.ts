@@ -14,8 +14,8 @@ type Watches = Pick<Live<Watch[]>, "write" | "data" | "since" | "again" | "error
 export const watching = $state({
   /** The watch that the person stopped, with its page still open. */
   ended: null as Watch | null,
-  /** Iris starts a watch now. */
-  starts: false,
+  /** The words that Iris starts to watch for now. */
+  starts: [] as string[],
 });
 
 /**
@@ -31,9 +31,24 @@ async function send(all: Watches, work: () => Promise<Watch[]>, did: (now: Watch
   }
 }
 
+const words = (text: string) => text.trim().toLowerCase();
+/** Iris starts a watch for these words now. */
+export const starts = (text: string): boolean => watching.starts.includes(words(text));
+
+let turn: Promise<unknown> = Promise.resolve();
+/** Start a watch, one after the other. A second press for the same words does nothing while the first one runs. */
 async function begin(all: Watches, text: string): Promise<string> {
-  if (watching.starts) return "";
-  change(() => (watching.starts = true));
+  if (starts(text)) return "";
+  change(() => watching.starts.push(words(text)));
+  const run = turn.then(() => add(all, text));
+  turn = run;
+  const id = await run;
+  change(() => (watching.starts = watching.starts.filter((w) => w !== words(text))));
+  return id;
+}
+
+/** Add the watch, and give its ID, or nothing when it failed. It never throws. */
+async function add(all: Watches, text: string): Promise<string> {
   let id = "";
   const there = (now: Watch[] = []) => {
     // A stop that did not go out yet is taken back: the same words are the same watch.
@@ -42,7 +57,7 @@ async function begin(all: Watches, text: string): Promise<string> {
     return !!id;
   };
   try {
-    // Two watches for the same words give two notices for one mail. So Iris starts one only when the list of now has none.
+    // The engine keeps one watch for the same words. The list of now says if a stop of it still waits here.
     const { since } = all;
     await all.again();
     if (all.since === since) throw new Error(all.error);
@@ -56,8 +71,6 @@ async function begin(all: Watches, text: string): Promise<string> {
     const about = wrote(e, "started the watch", "Try again.");
     if (about) tell({ text: "Iris could not start the watch", about, bad: true });
     id = "";
-  } finally {
-    change(() => (watching.starts = false));
   }
   return id;
 }

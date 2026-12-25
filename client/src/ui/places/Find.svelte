@@ -20,7 +20,7 @@
   import { askIris, MOST, seek } from "../seek.svelte.ts";
   import { source } from "../sources";
   import { onward, walks } from "../walk.svelte.ts";
-  import { start, stopped, watching } from "../watch.svelte.ts";
+  import { start, starts, stopped, watching } from "../watch.svelte.ts";
   import Seek from "./Seek.svelte";
 
   const DOORS: [list: string, icon: IconName][] = [["topics", "topic"], ["todo", "tick"], ["conversations", "talk"], ["records", "receipt"], ["reading", "reading"], ["alerts", "bell"]];
@@ -107,7 +107,7 @@
         {#if same}
           <Row id="watch" title="Iris watches for these words" sub={watchRow(same).sub} face={{ icon: "bell", square: true }} on={nav.page === same.id} act={() => pick(same.id)} />
         {:else}
-          <Row id="watch" title="Tell me when a new mail matches" sub={watching.starts ? "Iris starts to watch" : watchHint(seek.text)} face={{ icon: "bell", square: true }} act={() => void start(watches, seek.text)} />
+          <Row id="watch" title="Tell me when a new mail matches" sub={starts(seek.text) ? "Iris starts to watch" : watchHint(seek.text)} face={{ icon: "bell", square: true }} act={() => void start(watches, seek.text)} />
         {/if}
       </Group>
     {/if}

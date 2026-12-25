@@ -599,6 +599,8 @@ export function watchPost(path: string, body: { text?: string }): [number, unkno
   }
   const text = (body.text ?? "").trim();
   if (!text) return [400, { error: "watch: the watch has no search text" }];
+  const same = watches.find((w) => w.state === "waits" && w.text.toLowerCase() === text.toLowerCase());
+  if (same) return [201, same];
   const w = { id: `w-${++lastWatch}`, text, created: new Date().toISOString(), state: "waits", arrived: null, message: null };
   watches.unshift(w);
   return [201, w];

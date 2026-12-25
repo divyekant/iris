@@ -525,6 +525,32 @@ test("the same words never start two watches, also when Iris does not know if th
   await page.close();
 });
 
+test("a second watch starts after the first one, also when the first one is slow", async () => {
+  const page = await start(DESKTOP, "#/find");
+  await row(page, /invoice from:dana/).waitFor();
+  const made = [];
+  let free;
+  const wait = new Promise((done) => (free = done));
+  await page.route(/api\/watches$/, async (route) => {
+    if (route.request().method() === "POST") (made.push(route.request().postDataJSON().text), await wait);
+    await route.continue();
+  });
+  for (const text of ["walrus", "flight"]) {
+    await field(page).fill(text);
+    await row(page, /Tell me when a new mail matches/).click();
+    await row(page, /Iris starts to watch/).waitFor();
+  }
+  free();
+  await row(page, /Iris watches for these words/).waitFor();
+  await field(page).fill("walrus");
+  await row(page, /Iris watches for these words/).waitFor();
+  assert.deepEqual(made, ["walrus", "flight"]);
+  await page.evaluate(async () => {
+    for (const w of await (await fetch("api/watches")).json()) if (["walrus", "flight"].includes(w.text)) await fetch(`api/watches/${w.id}/remove`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
+  });
+  await page.close();
+});
+
 test("words that Iris watches for already start no second watch, also before Iris read its list", async () => {
   const page = await start(DESKTOP, "#/settings");
   let [made, free] = [0, null];

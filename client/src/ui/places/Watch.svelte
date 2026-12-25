@@ -9,7 +9,7 @@
   import type { FaceLook } from "../parts/types";
   import { factDay } from "../say";
   import { source } from "../sources";
-  import { again, forgetEnded, keep, stop, stopped, watching } from "../watch.svelte.ts";
+  import { again, forgetEnded, keep, starts, stop, stopped, watching } from "../watch.svelte.ts";
   import Came from "./Came.svelte";
 
   let { id }: { id: string } = $props();
@@ -46,7 +46,7 @@
     <Result
       title={came ? "Done" : "You stopped this watch"} text="Iris does not tell you about new mail with these words."
       undo={how === "done"
-        ? { label: "Watch again", busy: watching.starts ? "Iris starts to watch" : "", act: () => void again(watches, ended) }
+        ? { label: "Watch again", busy: starts(ended.text) ? "Iris starts to watch" : "", act: () => void again(watches, ended) }
         : { label: "Undo", busy: how === "runs" ? "Iris stops the watch" : "", act: () => keep(id) }}
     />
   </Page>
