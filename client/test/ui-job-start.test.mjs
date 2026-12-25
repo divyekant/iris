@@ -213,23 +213,35 @@ test("the person goes to another page while the job starts: the new job does not
   await end(page);
 });
 
-test("a lost answer, also with a reload: the same job gets its limit and its start, and the words of now", async () => {
+test("a lost answer, also with a reload: the same job gets its start with the limit of now, and other words change nothing in it", async () => {
   let lost = true;
   const { page, at, paths } = await start(DESKTOP, { fail: ({ path, sends }) => (sends && path === "jobs" && lost ? ((lost = false), "lost") : 0) });
   await goal(page).fill("Send my comments.");
-  await button(page, /^Edit/).click();
-  await page.getByLabel(/costs you at most/).fill("2");
   await button(page, "Start the job").click();
   await says(page, "The job did not start");
   await page.reload();
   await works(page, "New job");
   assert.equal(await goal(page).inputValue(), "Send my comments.");
+  // Other words: the person sees the job that is there. The form does not change it, starts nobody and stays.
   await goal(page).fill("Send all my comments.");
   await button(page, "Start the job").click();
-  await works(page, "Send all my comments.");
+  await works(page, "Send my comments.");
+  await page.getByText("This job is here already").waitFor();
+  assert.deepEqual(paths(), ["jobs", "jobs"]);
+  await page.evaluate((h) => (location.hash = h), "#/brief/job/new");
+  await works(page, "New job");
+  assert.equal(await goal(page).inputValue(), "Send all my comments.");
+  await goal(page).fill("Send my comments.");
+  await button(page, /^Edit/).click();
+  await page.getByLabel(/costs you at most/).fill("2");
+  await button(page, "Close").click();
+  // The words that made the job find it again.
+  await button(page, "Start the job").click();
+  await works(page, "Send my comments.");
   await says(page, "Iris works on it now.");
-  assert.deepEqual(paths(), ["jobs", "jobs", "jobs/j-150/edit", "run"].map((p) => p.replace("jobs/j-150/", "")));
+  assert.deepEqual(paths().slice(2), ["jobs", "run"]);
   assert.equal(new Set(at.calls.filter(([p]) => p === "jobs").map(([, b]) => b.request)).size, 1);
+  assert.equal(at.calls.at(-1)[1].limit_usd, "2");
   // The next new job starts empty.
   await page.evaluate((h) => (location.hash = h), "#/brief/job/new");
   await works(page, "New job");
@@ -351,6 +363,23 @@ test("another tab starts the same job, and Iris is done before the start of this
   assert.equal(at.calls.filter(([path, body]) => path.endsWith("run") && body.unstarted).length, 1);
   assert.equal(at.doc.session.id, "se-1");
   assert.equal(await page.getByText("it did not start").count(), 0);
+  await end(page);
+});
+
+test("a copy of the tab sends other words with the same request: it gets its own job, and the first one stays as it is", async () => {
+  const { job } = await import("./ui-job-engine.mjs");
+  const { page, at, paths } = await start(DESKTOP);
+  await goal(page).fill("Book a dentist.");
+  // The first tab made its job with the request that the copy has too.
+  at.request = await (await page.waitForFunction(() => JSON.parse(sessionStorage.getItem("iris.job.job/new"))?.request)).jsonValue();
+  at.taken = "j-150";
+  at.doc = job("working", { goal: "Book a vet.", session: null });
+  await button(page, "Start the job").click();
+  await works(page, "Book a dentist.");
+  await says(page, "Iris works on it now.");
+  // Two tries of the start, and one run. Nothing went to the first job.
+  assert.deepEqual(paths(), ["jobs", "jobs", "run"]);
+  assert.equal(new Set(at.calls.slice(0, 2).map(([, body]) => body.request)).size, 2);
   await end(page);
 });
 

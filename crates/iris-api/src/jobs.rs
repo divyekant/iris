@@ -697,14 +697,12 @@ pub fn start_typed_job(
 
 /// The person changes the goal and the due date of an open job (decision
 /// D25). `None` when no job has the ID. A done job, or an edit that
-/// changes nothing, is a 409. With `unstarted`, also a job that an agent had
-/// already. The answer is the job document.
+/// changes nothing, is a 409. The answer is the job document.
 pub fn edit_job(
     store: &Store,
     id: &str,
     goal: &str,
     due: Option<&str>,
-    unstarted: bool,
     now_ms: i64,
 ) -> Result<Option<Value>> {
     let (goal, due_ms) = goal_and_due(goal, due)?;
@@ -712,12 +710,7 @@ pub fn edit_job(
         return Ok(None);
     };
     iris_job::transaction(store, |c| {
-        let free = if unstarted {
-            iris_job::unstarted_in(c, row)
-        } else {
-            Ok(())
-        };
-        match free.and_then(|()| iris_job::edit_in(c, row, &goal, due_ms, now_ms)) {
+        match iris_job::edit_in(c, row, &goal, due_ms, now_ms) {
             Err(iris_job::Error::NotFound) => return Ok(None),
             r => r?,
         }

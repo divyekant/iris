@@ -121,7 +121,8 @@ export async function engine(page, { doc = job(), stopped = false, model = { pro
     }
     if (sends && path === "jobs") {
       at.calls.push([path, body]);
-      if (at.taken) return route.fulfill({ status: 409, json: { error: "A job has this item.", job: at.taken, same: at.request === body.request } });
+      // Typed words with a new request are a new job, which takes the place of the old one here.
+      if (at.taken && (body.item || at.request === body.request)) return route.fulfill({ status: 409, json: { error: "A job has this item.", job: at.taken, same: at.request === body.request } });
       const now = time(Date.now());
       at.taken = "j-150";
       at.request = body.request;

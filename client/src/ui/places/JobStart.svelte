@@ -99,14 +99,22 @@
     // A second try sends the same moment as the first one.
     const until = old !== undefined ? old : it ? dueValue(it, due) : keepDue(undefined, due);
     try {
-      // One request makes one job. After the person saw that job, only other words or another day ask for a new one.
-      if (f.shown !== undefined && f.shown !== markOf(goal, due)) set({ request: crypto.randomUUID(), made: undefined, shown: undefined, sent: undefined });
+      // One request makes one job. After the person saw that job, only other words or another day ask for a new one: not the ones of the job, and not the ones that made it.
+      if (f.shown !== undefined && ![f.shown, f.sent].includes(markOf(goal, due))) set({ request: crypto.randomUUID(), made: undefined, shown: undefined, sent: undefined });
       if (f.made) return await goOn(f.made, goal, until, by, most);
       // From here to the answer, the engine can have the job.
       const messages = lost && f.asked ? f.asked : list.map((m) => m.id);
+      const first = f.sent === undefined;
       // What the page chose for the person can change before a second try: the date of the thing, who can do it, the usual limit. Each try sends what the person saw at the first one.
       set({ due, until, who: by, ...(most ? { limit } : {}), asked: messages, sent: f.sent ?? markOf(goal, due) });
-      const job = await post<Job | null>("jobs", { goal, due: until, request: f.request, ...(thing ? { item: thing, messages } : {}) });
+      const send = () => post<Job | null>("jobs", { goal, due: until, request: f.request, ...(thing ? { item: thing, messages } : {}) });
+      const job = await send().catch(async (e) => {
+        // A copy of a tab has the same request. This form sent nothing before, so a job with other words is the one of the other tab.
+        const theirs = first && e.body?.same ? await get<JobDetail>(`jobs/${e.body.job}`) : undefined;
+        if (!theirs || says(theirs.job, goal, until)) throw e;
+        set({ request: crypto.randomUUID() });
+        return send();
+      });
       if (!job?.id) throw new Error("The answer has no job.");
       set({ made: job.id });
       await begin(job.id, goal, by, most);
@@ -123,39 +131,27 @@
       if (trouble && !here) tell({ text: "The job did not start", about: trouble, step: { label: "Look at it", act: () => open(page) }, bad: true });
     }
   }
-  /**
-   * The person sees the job of this form now, and it is not as they chose. `same`: it has the words and the day of the form.
-   * Then, or if the form still says what it sent, it never makes a second job: another page can change the words of the first
-   * one. Words that the person wrote since then can make one.
-   */
-  const seen = (same: boolean) => {
-    const mark = markOf(f.goal.trim(), due);
-    set({ shown: same || f.sent === mark ? mark : "" });
-  };
+  /** The person sees the job of this form now, and it is not as they chose. `same`: it has the words and the day of the form. */
+  const seen = (same: boolean) => set({ shown: same ? markOf(f.goal.trim(), due) : "" });
+  const says = (job: Job, goal: string, until: string | null) => job.goal === goal && sameDue(job.due, until);
   /** The job has each choice of this form, also who does it. */
   const has = (d: JobDetail, goal: string, until: string | null, by: string, most: string) =>
-    d.job.goal === goal && sameDue(d.job.due, until) && d.session?.agent === by && d.session.end !== "launch_failed" && (by !== "iris" || Number(d.cost?.limit_usd) === Number(most));
-  /** This form made the job before, and its start did not end. It goes on, with the words of now. */
+    says(d.job, goal, until) && d.session?.agent === by && d.session.end !== "launch_failed" && (by !== "iris" || Number(d.cost?.limit_usd) === Number(most));
+  /** This form made the job before, and its start did not end. It goes on, if the job still says the same. This form changes no words of a job that is there. */
   async function goOn(job: string, goal: string, until: string | null, by: string, most: string) {
     const d = await get<JobDetail>(`jobs/${job}`).catch(() => null);
     if (!d) return void (trouble = NONE);
-    if (d.session || d.job.state !== "working") {
+    const same = says(d.job, goal, until);
+    if (d.session || d.job.state !== "working" || !same) {
       if (has(d, goal, until, by, most)) clear();
       else {
-        // Somebody works on the job, or it ended.
-        seen(d.job.goal === goal && sameDue(d.job.due, until));
-        tell({ text: d.session?.end === "launch_failed" ? "The job is here, but it did not start" : "This job started before", about: "What you chose is still in the form", step: here ? undefined : { label: "Open it", act: () => open(job) } });
+        // Somebody works on the job, or it ended, or it has other words.
+        seen(same);
+        const text = d.session?.end === "launch_failed" ? "The job is here, but it did not start" : d.session || d.job.state !== "working" ? "This job started before" : "This job is here already";
+        tell({ text, about: "What you chose is still in the form", step: here ? undefined : { label: "Open it", act: () => open(job) } });
         return arrive(job, "");
       }
       return arrive(job, goal);
-    }
-    try {
-      if (d.job.goal !== goal || !sameDue(d.job.due, until)) {
-        await post(`jobs/${job}/edit`, { goal, due: until, unstarted: true });
-        set({ sent: markOf(goal, due) });
-      }
-    } catch (e) {
-      return void (trouble = own(e) || NONE);
     }
     await begin(job, goal, by, most);
   }

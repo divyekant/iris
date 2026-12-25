@@ -56,7 +56,7 @@ export type Form = {
   asked?: string[];
   /** The job that the engine made for this form. Its start did not end. */
   made?: string;
-  /** The words and the day (`markOf`) that this request gave the job. */
+  /** The words and the day (`markOf`) that this request sent first. */
   sent?: string;
   /** The words and the day (`markOf`) that the person saw in a job of this request, when the job is not as they chose. Other words make another job. */
   shown?: string;

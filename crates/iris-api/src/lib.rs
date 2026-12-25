@@ -1324,9 +1324,6 @@ struct EditBody {
     /// Required: null for no due date.
     #[serde(deserialize_with = "present_text")]
     due: Option<String>,
-    /// Only if no agent had the job yet.
-    #[serde(default)]
-    unstarted: bool,
 }
 
 /// The person changes the goal and the due date of an open job (decision
@@ -1338,7 +1335,7 @@ async fn post_job_edit(
 ) -> Result<Response> {
     let b = body(b)?;
     let due = b.due.as_deref();
-    Ok(edit_job(&s, &id, &b.goal, due, b.unstarted, now_ms())?
+    Ok(edit_job(&s, &id, &b.goal, due, now_ms())?
         .map_or_else(not_found, |d| Json(d).into_response()))
 }
 
