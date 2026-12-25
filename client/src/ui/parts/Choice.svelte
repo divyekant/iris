@@ -3,15 +3,17 @@
   import Icon from "./Icon.svelte";
 
   let {
-    label, options, value, act, slim = false, why = "",
+    label, options, value, act, slim = false, bare = false, why = "",
   }: {
-    /** What the person chooses. A screen reader reads it. */
+    /** What the person chooses. It stands above the tiles. */
     label: string;
     options: { value: string; title: string; text?: string }[];
     value: string;
     act: (value: string) => void;
     /** Short answers of one or two words. */
     slim?: boolean;
+    /** The tiles say the whole question, such as "Write a mail" and "Give Iris a job". Only a screen reader gets the name. */
+    bare?: boolean;
     /** What is missing or wrong. */
     why?: string;
   } = $props();
@@ -19,7 +21,8 @@
 </script>
 
 <!-- The radio buttons of the browser: the arrow keys and the screen reader work as in each form. -->
-<div class="choice" class:slim class:three={options.length === 3} role="radiogroup" aria-label={label} aria-describedby={why ? `${id}-why` : undefined}>
+<p class="name fine muted" class:unseen={bare} id="{id}-name">{label}</p>
+<div class="choice" class:slim class:bare class:three={options.length === 3} role="radiogroup" aria-labelledby="{id}-name" aria-describedby={why ? `${id}-why` : undefined}>
   {#each options as o (o.value)}
     <label class:on={o.value === value}>
       <input class="unseen" type="radio" name={id} value={o.value} checked={o.value === value} onchange={() => act(o.value)} />
@@ -36,6 +39,11 @@
     display: grid;
     grid-template-columns: 1fr 1fr;
     gap: 8px;
+  }
+  .name {
+    margin: 16px 0 4px;
+  }
+  .bare {
     margin-top: 16px;
   }
   .three {

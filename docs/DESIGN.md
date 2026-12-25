@@ -265,7 +265,7 @@ The browser keeps the choice, and `?look=old` goes back.
 | Your words | `ui/parts/Mine.svelte` | A draft of you, or your mail that leaves soon. It stands at the right side, in the color of what is yours. |
 | Beside a page | `ui/parts/Facts.svelte`, `Near.svelte` | What Iris knows, and what is near: the topic, the job, the mail. On the phone they stand below the page. |
 | What happened | `ui/parts/Steps.svelte` | A line of time. The violet dot is now. |
-| Form | `ui/parts/Input.svelte`, `Choice.svelte`, `Switch.svelte` | The name stands above its field. What is missing or wrong stands below it, in words. An example in an empty field never holds what the person must know. A choice has 2 or 3 tiles, and the chosen tile has a check mark. A list of parts that you take or leave has `Switch` with `tick`. |
+| Form | `ui/parts/Input.svelte`, `Choice.svelte`, `Switch.svelte` | The name stands above its field. What is missing or wrong stands below it, in words. An example in an empty field never holds what the person must know. A choice has 2 or 3 tiles, and the chosen tile has a check mark. Its name stands above the tiles. A choice whose tiles say the whole question (`bare`) hides the name. A list of parts that you take or leave has `Switch` with `tick`. |
 | Command | `ui/parts/Command.svelte`, `Track.svelte` | A command or an address with Copy. `Track` is a line that fills, and words beside it say the same. |
 | Data | `ui/load.svelte.ts` | `live(path)` gives the last answer of the engine at once and asks again. One object has one queue for its reads and its writes, so an old answer never replaces a new one. |
 | Words that you write | `ui/words.svelte.ts` | `words(key)` keeps them in the open window for each thing until you send or drop them. |

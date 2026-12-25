@@ -74,10 +74,17 @@ test("a form says what is missing at its field, and a screen reader gets each na
 test("a choice moves with the arrow keys, and a switch and a tick say if they are on", async () => {
   const page = await start(DESKTOP, "#/brief/j-1");
   const who = page.getByRole("radiogroup", { name: "Who does the work" });
+  const seen = (text) => page.getByText(text, { exact: true }).evaluate((e) => e.getBoundingClientRect().height > 8);
+  assert.deepEqual([await seen("Who does the work"), await seen("How often"), await seen("What you start")], [true, true, false], "The name of a choice stands above it, if its tiles do not say it all.");
   await who.getByRole("radio", { name: /^Iris/ }).focus();
   await page.keyboard.press("ArrowRight");
   assert.equal(await who.getByRole("radio", { name: /^Claude Code/ }).isChecked(), true);
   assert.equal(await who.locator("i svg").count(), 1, "Only the chosen one has the check mark.");
+  const often = page.getByRole("radiogroup", { name: "How often" });
+  for (const name of ["Each day", "Each week", "Never"]) {
+    await often.getByText(name).click();
+    assert.equal(await often.getByRole("radio", { checked: true }).getAttribute("value"), { "Each day": "b", "Each week": "c", Never: "a" }[name]);
+  }
   for (const [role, name] of [["switch", /^Tell me the news/], ["checkbox", /^Office lease/]]) {
     const one = page.getByRole(role, { name });
     assert.equal(await one.getAttribute("aria-checked"), "false");
@@ -85,6 +92,7 @@ test("a choice moves with the arrow keys, and a switch and a tick say if they ar
     assert.equal(await one.getAttribute("aria-checked"), "true");
   }
   assert.equal(await page.getByRole("progressbar").getAttribute("aria-valuenow"), "33");
+  assert.ok(await seen("Iris copied 12,480 of 38,204 mails."), "The line never stands without words.");
   await page.close();
 });
 
