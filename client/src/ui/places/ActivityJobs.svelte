@@ -26,12 +26,11 @@
     // Only the jobs that ended come in parts, and an ended job stays as it is.
     (_, group) => group === "Ended",
   );
-  const empty = $derived(lists.every((l) => l.data !== undefined) && board.groups.every((g) => !g.things.length));
   walks(() => board.lane());
 </script>
 
 <ActivityTop title="Jobs" {board} reads={[["your jobs", now], ["the jobs that ended", past], ["the requests of your jobs", changes]]}>
-  {#if empty}A job is a goal with limits. For example: “Get the signed contract from Dana before Friday.”{/if}
+  {#if board.empty && board.current}A job is a goal with limits. For example: “Get the signed contract from Dana before Friday.”{/if}
 </ActivityTop>
 <p class="start"><Btn label="New job" icon="plus" tiny act={() => open("job/new")} /></p>
 {#each board.groups as { name, things } (name)}

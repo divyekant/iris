@@ -211,14 +211,14 @@ export function history(entries: LedgerEntry[], hidden = 0, now = new Date()): G
 
 // The title.
 
-/** "Three jobs wait for you. One mail leaves soon." It counts the rows that the person sees, and a job with two requests is one job. A mail that leaves has a chip. */
-export function headline(asks: Row[], sends: Row[]): string {
+/** "Three jobs wait for you. One mail leaves soon." It counts the rows that the person sees, and a job with two requests is one job. A mail that leaves has a chip. `current`: nothing new waits for a press. */
+export function headline(asks: Row[], sends: Row[], current = true): string {
   const [jobs, mails] = [asks, sends].map((rows) => rows.filter((t) => !t.calm));
   const going = mails.filter((t) => t.chip).length;
   const said = (n: number, one: string, many: string) => (n ? `${capital(number(n))} ${n === 1 ? one : many}` : "");
   const wait = said(new Set(jobs.map((t) => t.job ?? t.id)).size, "job waits for you.", "jobs wait for you.");
   const leave = said(going, "mail leaves soon.", "mails leave soon.") || (mails.length ? "No mail leaves now." : "");
-  return [wait, leave].filter(Boolean).join(" ") || "All is quiet.";
+  return [wait, leave].filter(Boolean).join(" ") || (current ? "All is quiet." : "Something new came in.");
 }
 
 // What stays in its place.

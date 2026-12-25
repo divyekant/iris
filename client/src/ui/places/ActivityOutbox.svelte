@@ -15,7 +15,7 @@
 </script>
 
 <ActivityTop title="Outbox" {board} reads={[["the Outbox", sends]]}>
-  {#if sends.data}{board.groups.length ? "" : "No mail waits to leave. "}Each mail that you approve waits here for one minute, so you can still stop it.{/if}
+  {#if sends.data}{board.empty && board.current ? "No mail waits to leave. " : ""}Each mail that you approve waits here for one minute, so you can still stop it.{/if}
 </ActivityTop>
 {#if sends.data && !sends.data.sending.on}
   <div class="off">
@@ -23,8 +23,8 @@
     <Command text="iris sending on" />
   </div>
 {/if}
-{#each board.groups as { name, things } (name)}
-  <Group title={name}><ActivityRows rows={things} /></Group>
+{#each board.groups as { name, things }, n (name)}
+  <Group title={name}><ActivityRows rows={things} more={sends.data?.next && n === board.groups.length - 1 ? () => board.more(sends) : undefined} /></Group>
 {/each}
 
 <style>

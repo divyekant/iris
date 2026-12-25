@@ -1,4 +1,4 @@
-<!-- The rows of one group of Activity, a line when it has none, and a button when there are more. -->
+<!-- The rows of one group of Activity, 50 before a press, a line when it has none, and a button when there are more. -->
 <script lang="ts">
   import type { Thing } from "../brief";
   import { nav, pick } from "../nav.svelte.ts";
@@ -6,20 +6,24 @@
   import Row from "../parts/Row.svelte";
 
   let { rows, none = "", more, label = "Show more" }: { rows: Thing[]; none?: string; more?: () => unknown; label?: string } = $props();
+  const PART = 50;
+  let most = $state(PART);
+  const long = $derived(rows.length > most);
   let busy = $state(false);
   async function go() {
     busy = true;
-    await more?.();
+    if (!long) await more?.();
+    most += PART;
     busy = false;
   }
 </script>
 
-{#each rows as { id, title, sub, face, chip, calm } (id)}
+{#each rows.slice(0, most) as { id, title, sub, face, chip, calm } (id)}
   <Row {id} {title} {sub} {face} {chip} {calm} on={nav.page === id} act={() => pick(id)} />
 {:else}
   {#if none}<p class="foot fine muted">{none}</p>{/if}
 {/each}
-{#if more}<p class="foot"><Btn {label} tiny busy={busy ? "Loading" : ""} act={go} /></p>{/if}
+{#if more || long}<p class="foot"><Btn label={long ? "Show more" : label} tiny busy={busy ? "Loading" : ""} act={go} /></p>{/if}
 
 <style>
   .foot {

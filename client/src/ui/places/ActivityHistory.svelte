@@ -15,7 +15,7 @@
 </script>
 
 <ActivityTop title={NAMES.history} {board} reads={[["what happened", steps], ["what your rules hide", kept]]}>
-  {#if steps.data && !board.groups.length}Iris did not change anything yet.{/if}
+  {#if board.empty && board.current}Iris did not change anything yet.{/if}
 </ActivityTop>
 {#each board.groups as { name, things }, n (name)}
   <Group title={name}><ActivityRows rows={things} more={steps.data?.next && n === board.groups.length - 1 ? () => board.more(steps) : undefined} label="Show older" /></Group>

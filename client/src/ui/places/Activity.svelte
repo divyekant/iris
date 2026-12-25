@@ -31,8 +31,7 @@
   );
 
   const known = $derived(!!(work.data && changes.data && sends.data));
-  const empty = $derived(lists.every((l) => l.data !== undefined) && board.groups.every((g) => !g.things.length));
-  const title = $derived(empty ? "Nothing runs now." : known ? headline(board.of("asks"), board.of("outbox")) : NAMES.activity);
+  const title = $derived(board.empty && board.current ? "Nothing runs now." : known ? headline(board.of("asks"), board.of("outbox"), board.current) : NAMES.activity);
   // The newest steps, day by day. "What happened" is the title of today.
   const days = $derived.by(() => {
     let left = ROWS;
@@ -47,13 +46,13 @@
 
 {#snippet group(name: string, title: string, list: string)}
   {@const rows = board.of(name)}
-  <ActivityRows rows={rows.slice(0, ROWS)} none={name === "jobs" ? "No job runs now." : ""} more={rows.length > ROWS ? () => show(list) : undefined} label="Show all in {title}" />
+  <ActivityRows rows={rows.slice(0, ROWS)} none={name === "jobs" && board.current ? "No job runs now." : ""} more={rows.length > ROWS ? () => show(list) : undefined} label="Show all in {title}" />
 {/snippet}
 
 <ActivityTop {title} {board} reads={[["your jobs", work], ["the requests of your jobs", changes], ["the Outbox", sends], ["what happened", steps], ["what your rules hide", kept]]}>
-  {#if empty}Jobs, mail that leaves and changes by Iris show here.{/if}
+  {#if board.empty && board.current}Jobs, mail that leaves and changes by Iris show here.{/if}
 </ActivityTop>
-{#if empty}
+{#if board.empty}
   <p class="start"><Btn label="New job" tone="go" act={start} /></p>
 {:else}
   {#if board.of("asks").length}<Group title="Waits for you">{@render group("asks", "Jobs", "jobs")}</Group>{/if}
@@ -67,7 +66,7 @@
   {#if steps.data}
     {#each days.groups as { name, things }, n (name)}
       <Group title={n ? name : "What happened"} way={n ? undefined : () => show("history")}>
-        <ActivityRows rows={things} none="Nothing yet today." more={days.cut && n === days.groups.length - 1 ? () => show("history") : undefined} label="Show older" />
+        <ActivityRows rows={things} none={board.current ? "Nothing yet today." : ""} more={days.cut && n === days.groups.length - 1 ? () => show("history") : undefined} label="Show older" />
       </Group>
     {/each}
   {/if}

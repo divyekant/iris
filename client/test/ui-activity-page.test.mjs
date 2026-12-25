@@ -238,8 +238,96 @@ test("each job that goes on is in the list, and a job that ended says so also wh
   open = open.slice(0, -1);
   await later(page, 11_000);
   await row(page, "j-7").getByText("This job ended").waitFor();
-  assert.equal(await button(page, "Show more").count(), 1);
+  // A group shows 50 rows before a press: 50 of the 260, the one that works, and 50 of those that ended.
+  assert.equal((await rows(page)).length, 101);
+  assert.equal(await button(page, "Show more").count(), 2);
+  await button(page, "Show more").first().click();
+  assert.equal((await rows(page)).length, 151);
   assert.deepEqual(page.errors, []);
+  await page.close();
+});
+
+test("a long Outbox comes in parts, and with sending on the mail that leaves is the first row", async () => {
+  const all = Array.from({ length: 260 }, (_, n) => send(n + 1, n < 259 ? { bcc_check: "gmail", leaves: null } : {}));
+  let on = false;
+  const outbox = (q) => {
+    const from = q.get("after") ? all.findIndex((s) => s.draft === q.get("after")) + 1 : 0;
+    const sends = all.slice(from, from + Number(q.get("limit") ?? 200));
+    return { sending: { on, since: null }, count: all.length, sends, next: from + sends.length < all.length ? sends.at(-1).draft : null };
+  };
+  const page = await start(PHONE, "#/activity/outbox", { outbox });
+  await row(page, "d-1").waitFor();
+  const asked = () => page.asked.filter((path) => path.startsWith("outbox"));
+  await later(page, 6000);
+  assert.deepEqual([...new Set(asked())], ["outbox?limit=50"]);
+  assert.equal((await rows(page)).length, 50);
+  await button(page, "Show more").click();
+  await row(page, "d-100").waitFor();
+  assert.equal((await rows(page)).length, 100);
+  await page.close();
+  on = true;
+  const next = await start(PHONE, "#/activity/outbox", { outbox });
+  await row(next, "d-1").waitFor();
+  assert.equal((await rows(next))[0], "d-260");
+  assert.equal((await rows(next)).length, 51);
+  await next.close();
+});
+
+test("a list with no row says that something new came in, and never that there is nothing", async () => {
+  const one = { id: "j-1", goal: "Goal", created: "2026-11-16T09:00:00Z", updated: "2026-11-16T09:00:00Z", state: "working" };
+  const cases = [
+    ["", { jobs: (q) => ({ jobs: q.get("state") === "open" ? [one] : [], next: null }) }, "j-1"],
+    ["/jobs", { jobs: (q) => ({ jobs: q.get("state") === "open" ? [one] : [], next: null }) }, "j-1"],
+    ["/outbox", { outbox: box(send(14)) }, "d-14"],
+    ["/history", { ledger: { entries: [step(3)], next: null } }, "l-3"],
+  ];
+  for (const [hash, news, id] of cases) {
+    const answers = { jobs: { jobs: [], next: null }, ledger: { entries: [], next: null }, changesets: { changesets: [] }, outbox: box(), "brief/hidden": { count: 0, items: [], next: null } };
+    const page = await start(PHONE, `#/activity${hash}`, answers);
+    const nothing = page.locator(".list").getByText(/Nothing runs now|A job is a goal|No mail waits|did not change anything|No job runs|Nothing yet/);
+    await nothing.first().waitFor();
+    Object.assign(answers, news);
+    await later(page, 11_000);
+    await button(page, "1 new thing came in. Show it").waitFor();
+    if (!hash) await title(page, "Something new came in.");
+    assert.equal(await nothing.count(), 0, hash);
+    await button(page, "1 new thing came in. Show it").click();
+    await row(page, id).waitFor();
+    await page.close();
+  }
+});
+
+test("after 5 minutes away, the rows move one time, when each list answered", async () => {
+  const answers = { ledger: { entries: [step(1)], next: null }, "brief/hidden": { count: 0, items: [], next: null }, changesets: { changesets: [] }, jobs: { jobs: [], next: null } };
+  const page = await start(DESKTOP, "#/activity", answers);
+  await row(page, "l-1").waitFor();
+  const see = (state) => page.evaluate((s) => (Object.defineProperty(document, "visibilityState", { value: s, configurable: true }), document.dispatchEvent(new Event("visibilitychange"))), state);
+  await see("hidden");
+  await page.clock.fastForward(6 * 60_000);
+  const was = await rows(page);
+  // The Outbox and the history have new things. The history answers first, and the Outbox waits.
+  answers.ledger = { entries: [step(2), step(1)], next: null };
+  let free;
+  const wait = new Promise((go) => (free = go));
+  await page.route("**/api/outbox**", async (route) => (await wait, route.fulfill({ json: box(send(16), send(14), send(15)) })));
+  const read = page.waitForResponse("**/api/ledger?**");
+  await see("visible");
+  await read;
+  await later(page, 1000);
+  assert.deepEqual(await rows(page), was);
+  assert.equal(await page.getByRole("button", { name: /came in/ }).count(), 0);
+  free();
+  await row(page, "l-2").waitFor();
+  await row(page, "d-16").waitFor();
+  assert.equal(await page.getByRole("button", { name: /came in/ }).count(), 0);
+  // A list that never answers holds the others back for 5 seconds only.
+  await see("hidden");
+  await page.clock.fastForward(6 * 60_000);
+  answers.ledger = { entries: [step(3), step(2), step(1)], next: null };
+  await page.route("**/api/outbox**", () => {});
+  await see("visible");
+  await later(page, 6000);
+  await row(page, "l-3").waitFor();
   await page.close();
 });
 
