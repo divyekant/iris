@@ -222,6 +222,34 @@ fn search_words_phrases_and_filters() {
     assert_eq!(s("\"invoice pay\""), Vec::<i64>::new());
     assert_eq!(s("cafe"), [b], "diacritics removed");
     assert_eq!(s("inv"), Vec::<i64>::new(), "a word is not a prefix search");
+    // The search while you type: the last word can be the start of a word.
+    let open = |q: &str| store.search_open(q, 10).unwrap();
+    for q in ["i", "inv", "invoice", "INV", "ana inv", "label:INBOX inv"] {
+        assert_eq!(open(q), [b, a], "{q}");
+    }
+    assert_eq!(open("caf"), [b], "diacritics removed");
+    assert_eq!(open("inv 42"), Vec::<i64>::new(), "only the last word");
+    assert_eq!(open("inv "), Vec::<i64>::new(), "a space ends the word");
+    assert_eq!(open("\"inv\""), Vec::<i64>::new(), "quotes end the word");
+    assert_eq!(open("\"inv"), Vec::<i64>::new(), "also with no end quote");
+    assert_eq!(open("inv from:ana"), Vec::<i64>::new(), "a filter ends it");
+    assert_eq!(open("inv\u{a0}"), Vec::<i64>::new(), "any space ends it");
+    assert_eq!(open(""), [c, b, a]);
+    // The text of the person cannot be an operator here either.
+    for q in [
+        "zz OR inv",
+        "zz\" OR \"inv",
+        "NOT inv",
+        "inv*",
+        "in*v",
+        "-",
+        "*",
+        "\"",
+    ] {
+        let _ = open(q);
+    }
+    assert_eq!(open("zz OR inv"), Vec::<i64>::new());
+    assert_eq!(open("lunch\" OR inv"), Vec::<i64>::new());
     assert_eq!(s("label:taxes"), [b]);
     assert_eq!(s("label:INBOX invoice"), [b, a]);
     assert_eq!(s("from:c@example"), [c]);

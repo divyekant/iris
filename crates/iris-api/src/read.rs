@@ -482,6 +482,42 @@ pub fn search(store: &Store, text: &str, limit: u32) -> Result<Vec<MessageSummar
     Ok(store.read(|c| Ok(summaries(c, &ids)?))?)
 }
 
+/// The answer of `GET /api/search`.
+#[derive(Debug, Serialize)]
+pub struct Found {
+    pub messages: Vec<MessageSummary>,
+    /// The IDs of the hits that are hostile mail (`hostile_mail!`). A screen
+    /// must not show the name that such a sender gives itself.
+    pub hostile: Vec<String>,
+}
+
+/// [`search`] for the screen, with the hits that are hostile mail. With
+/// `open`, the person still types: the last word can be the start of a word.
+pub fn find(store: &Store, text: &str, open: bool, limit: u32) -> Result<Found> {
+    check_limit(limit)?;
+    let ids = match open {
+        true => store.search_open(text, limit)?,
+        false => store.search(text, limit)?,
+    };
+    // One snapshot: a hit and its danger are of the same moment.
+    Ok(store.read_snapshot(|c| {
+        let mut st = c.prepare_cached(concat!(
+            "SELECT EXISTS (SELECT 1 FROM message m
+               WHERE m.id = ?1 AND m.gone_at IS NULL AND ",
+            iris_store::hostile_mail!(),
+            ")"
+        ))?;
+        let mut hostile = Vec::new();
+        for id in &ids {
+            if st.query_row([id], |r| r.get(0))? {
+                hostile.push(format!("m-{id}"));
+            }
+        }
+        let messages = summaries(c, &ids)?;
+        Ok(Found { messages, hostile })
+    })?)
+}
+
 /// The summaries of the messages `ids`, in order. A message that the sync
 /// marked gone after the search is left out.
 pub(crate) fn summaries(c: &Connection, ids: &[i64]) -> rusqlite::Result<Vec<MessageSummary>> {

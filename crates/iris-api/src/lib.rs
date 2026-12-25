@@ -860,6 +860,8 @@ async fn post_unrelease(
 struct SearchQuery {
     q: String,
     limit: Option<u32>,
+    #[serde(default)]
+    open: bool,
 }
 
 async fn get_search(
@@ -867,8 +869,8 @@ async fn get_search(
     q: std::result::Result<Query<SearchQuery>, QueryRejection>,
 ) -> Result<Response> {
     let q = query(q)?;
-    let messages = search(&s, &q.q, q.limit.unwrap_or(50))?;
-    Ok(Json(serde_json::json!({ "messages": messages })).into_response())
+    let found = find(&s, &q.q, q.open, q.limit.unwrap_or(50))?;
+    Ok(Json(found).into_response())
 }
 
 async fn get_message(State(s): State<Arc<Store>>, Path(id): Path<String>) -> Result<Response> {

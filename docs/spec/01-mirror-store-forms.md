@@ -548,6 +548,10 @@ The engine adds indexes for the queries of the brief: `item(form, status)`,
   filters into SQL conditions and the words into an FTS5 query. It never
   passes the text of a person or an agent to FTS5 without the escape of
   quotes and operators.
+- A word finds only the same word. While a person types in the client, the
+  last word of the text can be the start of a word: "inv" finds "invoice"
+  (`GET /api/search` with `open=true`). A space or a quote after the word ends
+  it. `iris search`, a watch and a job session find the same word only.
 - The sync stores bytes only (section 4.7). The `header` and `body` rows,
   and so the words and the `from:` and `to:` filters, come from step 8 of
   understanding (section 7.1). Until understanding reads a message, only
