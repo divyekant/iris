@@ -13,7 +13,7 @@ export type Row = Thing & { job?: string };
 /** The rows under one title. `asks`: each row of it waits for the person. */
 export type Group = { name: string; things: Row[]; asks?: boolean };
 
-const things = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString("en-US")} ${n === 1 ? one : many}`;
+export const things = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString("en-US")} ${n === 1 ? one : many}`;
 const iris: FaceLook = { icon: "iris", square: true };
 const agent: FaceLook = { icon: "agent", square: true };
 const you: FaceLook = { text: "Y" };
@@ -140,7 +140,7 @@ function what(e: LedgerEntry): string {
   return e.items > 0 ? things(e.items, "thing") : things(e.undo_of && e.tried > 0 ? e.tried : e.messages, "mail");
 }
 /** An undo that changed nothing: each mail changed again before, or is gone. */
-const nothing = (e: LedgerEntry) => !!e.undo_of && e.state === "applied" && e.skipped > 0 && e.skipped >= e.tried;
+export const nothing = (e: LedgerEntry) => !!e.undo_of && e.state === "applied" && e.skipped > 0 && e.skipped >= e.tried;
 const unsure = (e: LedgerEntry) => (e.unknown ?? 0) > 0;
 
 /** The entry as a sentence: "Archived 12 mails". What did not happen has the words of the request. */

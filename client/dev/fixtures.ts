@@ -190,10 +190,18 @@ export const ledger: LedgerPage = {
 
 /** The mails of l-30 (card R6-42): the two mails of the trash, each with its own undo. */
 let trashed: LedgerMessage[] | undefined;
+/** The mails of l-31 (card R6-39): old newsletters, enough for a long list. */
+let archived: LedgerMessage[] | undefined;
+const letter = (n: number): LedgerMessage => {
+  const [name, subject] = [["Market Morning", "Why oil fell on Tuesday"], ["Mail Weekly", "Issue 209"], ["Example Books", "Autumn list"]][n % 3];
+  return { id: `m-${54000 + n}`, thread: `t-${54000 + n}`, gone: false, date: `2026-11-${String(9 - Math.floor(n / 3)).padStart(2, "0")}T08:00:00Z`, from: { name, address: `news@${name.toLowerCase().replace(" ", "-")}.example` }, subject, labels: [], state: "changed", can_undo: true };
+};
 const entryMails = (id?: string): LedgerMessage[] | undefined =>
   id === "l-30"
     ? (trashed ??= ["m-55210", "m-55211"].map((m) => ({ ...summaryOf(m), state: "changed", can_undo: true }) as LedgerMessage))
-    : undefined;
+    : id === "l-31"
+      ? (archived ??= Array.from({ length: 18 }, (_, n) => letter(n)))
+      : undefined;
 
 /**
  * POST /api/ledger/{id}/undo: the entry with its open undo. With `messages`, the undo of these
@@ -687,6 +695,7 @@ export function answer(path: string): unknown {
   if (name === "handled") return handled;
   if (name === "ledger" && !id) return ledger;
   if (name === "ledger" && url.pathname.endsWith("/messages")) return ledger.entries.some((e) => e.id === id) ? { messages: entryMails(id) ?? [], next: null } : undefined;
+  if (name === "ledger") return ledger.entries.find((e) => e.id === id);
   if (name === "outbox") return outbox();
   if (name === "gate") return page(id === "declined" ? "declined" : "waiting");
   if (name === "brief" && id) {

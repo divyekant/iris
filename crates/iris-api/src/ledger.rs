@@ -344,6 +344,16 @@ fn one(c: &Connection, id: i64) -> rusqlite::Result<Option<LedgerEntry>> {
         .map(|e| with_mail(c, e)))
 }
 
+/// The ledger entry `id` (`l-<n>`), as [`ledger`] gives it, or `None` when
+/// no entry has the ID. The page of one entry reads it, because an old entry
+/// is far behind the first page of the list (card R6-39).
+pub fn ledger_entry(store: &Store, id: &str) -> Result<Option<LedgerEntry>> {
+    let Some(n) = parse_id(id) else {
+        return Ok(None);
+    };
+    Ok(store.read(|c| Ok(one(c, n)?))?)
+}
+
 /// The row ID of `l-<n>`, only in its canonical form.
 fn parse_id(id: &str) -> Option<i64> {
     id.strip_prefix("l-").and_then(crate::review::parse_after)
