@@ -70,7 +70,7 @@
   {/each}
   <div class="said" role="status">
     {#if list.error}
-      <p class="fine">Iris could not read this list. {list.error}</p>
+      <p class="fine">{list.data ? "Iris could not read this list again, so it can be old." : "Iris could not read this list."} {list.error}</p>
       <Btn label="Try again" tiny act={() => (failed ? more(failed) : void list.again())} />
     {:else if list.data?.moving}
       <p class="fine">Much mail comes in now, so a row can be missing here.</p>

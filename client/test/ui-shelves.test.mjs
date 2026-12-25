@@ -259,7 +259,7 @@ test("Show more brings the next rows, and the keyboard goes to the first new one
   // The engine fails, and another tab does the first thing. "Try again" shows more, and moves no row.
   broken = true;
   await page.keyboard.press("Enter");
-  await side.getByText(/^Iris could not read this list\./).waitFor();
+  await side.getByText("Iris could not read this list again, so it can be old. The store is busy").waitFor();
   assert.deepEqual(await side.locator(".row").allInnerTexts(), before);
   broken = false;
   items.shift();
