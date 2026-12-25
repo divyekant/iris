@@ -360,6 +360,11 @@ test("the search finds a word that is not complete, and never quotes a dangerous
   await bad.click();
   await page.waitForFunction(() => document.querySelectorAll("main .mails .line").length === 1);
   assert.doesNotMatch(await page.locator("main").innerText(), /Your Bank|password/);
+  // A space says that the word is complete, and no mail has the word "quo".
+  await page.getByLabel("Search your mail").fill("quo ");
+  await says(page, "No mail has these words.");
+  await page.getByLabel("Search your mail").fill("quote ");
+  await page.getByRole("checkbox", { name: /Quote for the new site/ }).waitFor();
   // One dangerous mail in a conversation: a good mail gives its name.
   await page.getByLabel("Search your mail").fill("bank det");
   await says(page, /Our new bank details/);

@@ -52,10 +52,12 @@
   let here = true;
   onDestroy(() => (here = false));
 
+  /** What the engine searches for. A space after the last word stays: it says that the word is complete. */
+  const query = $derived(mine.text.trim() && mine.text.trimStart());
   // The search runs a moment after the last key. Only the newest one shows.
   let turn = 0;
   $effect(() => {
-    const [q, most] = [mine.text.trim(), limit];
+    const [q, most] = [query, limit];
     const now = ++turn;
     const timer = setTimeout(async () => {
       try {
@@ -72,7 +74,7 @@
     return () => clearTimeout(timer);
   });
   /** The rows are for the words from before the last key. They stay, because a list that blinks at each key is hard to read, but nobody can tick them. */
-  const old = $derived(!!hits && hits.q !== mine.text.trim());
+  const old = $derived(!!hits && hits.q !== query);
   const has = $derived(new Set(doc.data?.scope?.map((r) => r.id)));
   // Without words, these are the newest mails, and those that it reads already are no news.
   const threads = $derived(told(hits?.messages ?? [], hits?.hostile).filter((t) => hits?.q || !has.has(t.thread)));
