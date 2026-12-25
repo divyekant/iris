@@ -415,13 +415,72 @@ fn decide_message(
 /// The changeset flag `new_recipient` uses the same rule.
 pub fn sent_to(conn: &Connection, addr: &str) -> rusqlite::Result<bool> {
     conn.query_row(
-        &format!(
-            "SELECT EXISTS (SELECT 1 FROM sender_evidence e JOIN message s ON s.id = e.message_id
-              WHERE e.address = ?1 AND e.rule = 'sent' AND s.content_sha256 IS e.content_sha256
-                AND {SENT_NOT_DRAFT})"
-        ),
+        &format!("SELECT EXISTS (SELECT 1 FROM {})", sent_evidence()),
         [addr],
         |r| r.get(0),
+    )
+}
+
+/// The people that you know whose name or address has a word that starts with
+/// `text`: `(address, name)`, at most `limit`, the one that you wrote to last
+/// first, by the date of your mail. A person that you never wrote to comes at
+/// the end.
+///
+/// The name is the name of the sender row: a name of received mail never
+/// replaces it (issue 109). Memory holds `limit` rows, not the table.
+pub fn find(
+    conn: &Connection,
+    text: &str,
+    limit: usize,
+) -> rusqlite::Result<Vec<(String, Option<String>)>> {
+    let text = lower(text.trim());
+    let mut found: Vec<(i64, String, Option<String>)> = Vec::new();
+    if text.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut st = conn.prepare_cached("SELECT address, name FROM sender WHERE kind = 'person'")?;
+    let mut last = conn.prepare_cached(&format!(
+        "SELECT coalesce(max(s.internal_date), 0) FROM {}",
+        sent_evidence()
+    ))?;
+    let mut rows = st.query([])?;
+    while let Some(r) = rows.next()? {
+        let (address, name): (String, Option<String>) = (r.get(0)?, r.get(1)?);
+        if !(starts(&address, &text) || name.as_deref().is_some_and(|n| starts(n, &text))) {
+            continue;
+        }
+        found.push((last.query_row([&address], |r| r.get(0))?, address, name));
+        found.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+        found.truncate(limit);
+    }
+    Ok(found.into_iter().map(|(_, a, n)| (a, n)).collect())
+}
+
+/// Lower case, letter by letter. `str::to_lowercase` writes a Greek sigma at
+/// the end of a word in another way, so the start of a word would not be the
+/// start of the whole word.
+fn lower(text: &str) -> String {
+    text.chars().flat_map(char::to_lowercase).collect()
+}
+
+/// True when `text` (of `lower`) starts at a word of `of`.
+fn starts(of: &str, text: &str) -> bool {
+    let of = lower(of);
+    let mut before = None;
+    of.char_indices().any(|(i, c)| {
+        let word = before.is_none_or(|b: char| !b.is_alphanumeric());
+        before = Some(c);
+        word && of[i..].starts_with(text)
+    })
+}
+
+/// The mails that you sent to the address `?1`, as a `FROM` part with `s` for
+/// the message: not gone, not changed and still sent.
+fn sent_evidence() -> String {
+    format!(
+        "sender_evidence e JOIN message s ON s.id = e.message_id
+          WHERE e.address = ?1 AND e.rule = 'sent' AND s.content_sha256 IS e.content_sha256
+            AND {SENT_NOT_DRAFT}"
     )
 }
 
@@ -765,6 +824,48 @@ fn one_edit(a: &str, b: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+    /// The names come from mail, so they can hold any letter. For 20,000 made
+    /// names: `starts` agrees with a plain model on lists of letters, and each
+    /// start of each word of a name finds that name.
+    #[test]
+    fn each_start_of_each_word_finds_the_name_and_nothing_else_does() {
+        const LETTERS: [&str; 26] = [
+            "a", "B", "b", "Z", "ö", "Å", "ß", "İ", "Σ", "ς", "é", "e\u{301}", "李", "ا", "9", " ",
+            " ", ".", "-", "'", "@", "%", "_", "\u{0}", "\u{200d}", "👩",
+        ];
+        let mut seed = 0x9e37_79b9_7f4a_7c15_u64;
+        let mut made = |most: u64| {
+            let mut next = || {
+                seed ^= seed << 13;
+                seed ^= seed >> 7;
+                seed ^= seed << 17;
+                seed >> 8
+            };
+            (0..next() % most)
+                .map(|_| LETTERS[(next() % 26) as usize])
+                .collect::<String>()
+        };
+        for _ in 0..20_000 {
+            let (name, asked) = (made(12), super::lower(&made(4)));
+            let (of, text): (Vec<char>, Vec<char>) = (
+                super::lower(&name).chars().collect(),
+                asked.chars().collect(),
+            );
+            let model = (0..of.len())
+                .any(|i| (i == 0 || !of[i - 1].is_alphanumeric()) && of[i..].starts_with(&text));
+            assert_eq!(super::starts(&name, &asked), model, "{name:?} {asked:?}");
+            for word in name.split_whitespace() {
+                for (end, c) in word.char_indices() {
+                    let start = &word[..end + c.len_utf8()];
+                    assert!(
+                        super::starts(&name, &super::lower(start)),
+                        "{name:?} {start:?}"
+                    );
+                }
+            }
+        }
+    }
+
     use super::*;
 
     #[test]

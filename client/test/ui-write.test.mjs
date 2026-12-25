@@ -18,6 +18,8 @@ const START = {
 };
 const DRAFT = { draft: "d-7", account: "a-2", thread: null, to: ["sam@new.example"], cc: ["lena@new.example"], bcc: [], subject: "The quote", body: "Hi Sam", attachments: [{ sha256: "aa", name: "quote.pdf", type: "application/pdf", size: 2048 }], change: "update" };
 
+const PEOPLE = [dana, { name: "Daniel Ito", address: "daniel@acme.example" }, { name: "Sam Ortiz", address: "sam@acme.example" }];
+
 let engine, sent;
 beforeEach(() => {
   window.sessionStorage.clear();
@@ -26,6 +28,7 @@ beforeEach(() => {
   sent = [];
   engine = {
     accounts: [{ id: 1, address: "you@example.com", provider: "gmail", state: "read_only" }, { id: 2, address: "you@work.example", provider: "gmail", state: null }, { id: 3, address: "you@third.example", provider: "gmail", state: null }],
+    people: (q) => PEOPLE.filter((p) => p.name.toLowerCase().startsWith(q.toLowerCase())),
     drafts: { "d-7": [200, DRAFT], "d-18": [200, { ...DRAFT, draft: "d-18" }] }, write: () => [201, { write: "cs-5" }],
     way: { state: "waiting", draft: "d-3", sending: true, leaves_at: new Date(Date.now() + 60_000).toISOString() },
   };
@@ -34,6 +37,7 @@ beforeEach(() => {
     if (init.method === "POST") sent.push({ path, body: typeof init.body === "string" ? JSON.parse(init.body) : undefined });
     const answer = path === "attachments" ? await engine.file : init.method === "POST" ? (path === "write" ? engine.write(sent.at(-1).body) : ((engine.way = { state: "stopped", reason: "Cancelled in the outbox.", draft: engine.into ?? "d-3", change: engine.stopped ?? "update" }), [200, {}]))
       : path === "status" ? [200, { accounts: engine.accounts, messages: {} }]
+      : path.startsWith("people?q=") ? [200, { people: await engine.people(decodeURIComponent(path.slice(9))) }]
       : path === "outbox" ? [200, { sending: { on: true, since: null }, count: 0, sends: [], next: null }]
       : path === "threads/t-1/reply" ? [200, START]
       : path.startsWith("write/") ? [200, engine.way]
@@ -185,6 +189,87 @@ test("a day that you write in a new mail or change in a draft is not a day of Ir
     await page.press("Discard");
     page.destroy();
   }
+});
+
+const KEY = (page, name, key) => {
+  const e = new window.KeyboardEvent("keydown", { key, bubbles: true, cancelable: true });
+  page.field(name).dispatchEvent(e);
+  page.flushSync();
+  return e.defaultPrevented;
+};
+const listed = (page) => [...page.target.querySelectorAll("[role=option]")].map((o) => `${o.getAttribute("aria-selected") === "true" ? ">" : ""}${o.querySelector("b").textContent}`);
+const picked = (page) => [...page.target.querySelectorAll(".chip")].map((c) => `${c.textContent.trim()} ${c.title}`);
+
+test("a name in the line To shows the people that you know, and a key or a press takes one", async () => {
+  const page = await open();
+  page.type("to", "da");
+  await until(() => (page.flushSync(), listed(page).length === 2));
+  assert.deepEqual(listed(page), [">Dana Whitfield", "Daniel Ito"]);
+  assert.equal(page.field("to").getAttribute("aria-activedescendant"), page.target.querySelector("[aria-selected=true]").id);
+  assert.ok(KEY(page, "to", "ArrowUp"));
+  assert.deepEqual(listed(page), ["Dana Whitfield", ">Daniel Ito"]);
+  assert.ok(KEY(page, "to", "Enter"));
+  assert.deepEqual(picked(page), ["Daniel Ito daniel@acme.example"]);
+  assert.deepEqual([page.field("to").value, listed(page)], ["", []]);
+  // A name with a space stays one name. A person that is in the mail does not come again.
+  page.type("to", "Dana ");
+  page.type("to", "Dana W");
+  await until(() => (page.flushSync(), listed(page).length));
+  await page.press("Dana Whitfielddana@acme.example");
+  assert.deepEqual(picked(page), ["Daniel Ito daniel@acme.example", "Dana Whitfield dana@acme.example"]);
+  page.type("to", "da");
+  await new Promise((r) => setTimeout(r, 30));
+  page.flushSync();
+  assert.deepEqual(listed(page), []);
+  page.type("to", "");
+  page.type("subject", "Offer");
+  page.type("body", "Hello");
+  await page.press("Send");
+  await until(() => sent.length);
+  assert.deepEqual(sent[0].body.to, ["daniel@acme.example", "dana@acme.example"]);
+});
+
+test("Escape closes the list, a late answer shows nothing, and a name that nobody has is not an address", async () => {
+  const page = await open();
+  page.type("to", "sam");
+  await until(() => (page.flushSync(), listed(page).length));
+  assert.ok(KEY(page, "to", "Escape"));
+  assert.deepEqual(listed(page), []);
+  // While the next answer is on its way, Enter takes nobody that the new letters do not find.
+  let late;
+  page.type("to", "sa");
+  await until(() => (page.flushSync(), listed(page).length));
+  engine.people = () => new Promise(() => {});
+  page.type("to", "sam");
+  assert.equal(listed(page).length, 1);
+  // "am" and "sa.": a letter in the middle of a word finds nobody, and a point is only a point.
+  for (const none of ["am", "sa.", "sara"]) {
+    engine.people = (q) => PEOPLE.filter((p) => p.name.toLowerCase().startsWith(q));
+    page.type("to", "sa");
+    await until(() => (page.flushSync(), listed(page).length));
+    engine.people = () => new Promise(() => {});
+    page.type("to", none);
+    page.flushSync();
+    assert.deepEqual(listed(page), [], none);
+  }
+  assert.ok(!KEY(page, "to", "Tab"));
+  engine.people = (q) => (q === "d" ? new Promise((r) => (late = () => r(PEOPLE))) : []);
+  page.type("to", "d");
+  await until(() => late);
+  page.type("to", "dora smith");
+  late();
+  await new Promise((r) => setTimeout(r, 30));
+  page.flushSync();
+  assert.deepEqual(listed(page), []);
+  assert.ok(!KEY(page, "to", "Tab"), "With no list, Tab goes to the next field.");
+  KEY(page, "to", "Enter");
+  await page.says("“dora smith” is not a complete address.");
+  assert.equal(page.target.querySelectorAll(".chip").length, 1);
+  // The engine does not answer: the field still takes an address.
+  engine.people = () => { throw new Error("offline"); };
+  page.type("to", "x");
+  page.type("to", "x@acme.example ");
+  assert.equal(page.target.querySelectorAll(".chip").length, 2);
 });
 
 test("with no account there is no field, only the way to add one", async () => {

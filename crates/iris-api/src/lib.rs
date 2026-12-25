@@ -197,6 +197,7 @@ fn routes(
         )
         .route("/api/items/{id}/{verb}", post(post_verb))
         .route("/api/search", get(get_search))
+        .route("/api/people", get(get_people))
         .route("/api/changesets", get(get_changesets))
         .route("/api/changesets/{id}", get(get_changeset))
         .route("/api/changesets/{id}/drafts", get(get_drafts))
@@ -904,6 +905,28 @@ async fn get_search(
     let q = query(q)?;
     let found = find(&s, &q.q, q.open, q.limit.unwrap_or(50))?;
     Ok(Json(found).into_response())
+}
+
+#[derive(Deserialize)]
+struct PeopleQuery {
+    q: String,
+}
+
+/// The most people that `GET /api/people` gives.
+const MAX_PEOPLE: usize = 6;
+
+/// The known people for a line of recipients, by the start of a word.
+async fn get_people(
+    State(s): State<Arc<Store>>,
+    q: std::result::Result<Query<PeopleQuery>, QueryRejection>,
+) -> Result<Response> {
+    let q = query(q)?;
+    let people: Vec<_> = s
+        .read(|c| Ok(iris_senders::find(c, &q.q, MAX_PEOPLE)?))?
+        .into_iter()
+        .map(|(address, name)| serde_json::json!({ "address": address, "name": name }))
+        .collect();
+    Ok(Json(serde_json::json!({ "people": people })).into_response())
 }
 
 async fn get_message(State(s): State<Arc<Store>>, Path(id): Path<String>) -> Result<Response> {

@@ -5,6 +5,7 @@
 -->
 <script lang="ts">
   import { tick } from "svelte";
+  import { get, type Known } from "../../api";
   import { change } from "../motion";
   import { FIELDS, valid, type Field, type Reply } from "../reply.svelte.ts";
   import Btn from "./Btn.svelte";
@@ -34,9 +35,51 @@
     if (bad) return `“${bad}” is not a complete address. Press it to correct it.`;
     return reply.miss === field ? "Write an address." : "";
   }
+  // ---- The people that you know, while you write a name ----
+  const id = $props.id();
+  let found = $state.raw<Known[]>([]);
+  let at = $state(0);
+  /** The line that asks, and the number of its last question: a late answer to an older one shows nothing. */
+  let line = $state<Field>("to");
+  let asked = 0;
+  const shut = () => (asked++, (found = []));
+  async function asks(field: Field, text: string) {
+    reply.typed(field, text);
+    const q = people[field].text.trim();
+    // A whole address needs no help.
+    if (!q || valid(q)) return shut();
+    const now = ++asked;
+    // Until the answer comes, the list has only people that these letters find, by the rule of the engine: a press never
+    // takes another one.
+    const word = new RegExp(`(^|[^\\p{L}\\p{N}])${q.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&")}`, "iu");
+    [found, at] = [line === field ? found.filter((p) => word.test(p.name ?? "") || word.test(p.address)) : [], 0];
+    line = field;
+    const have = new Set(FIELDS.flatMap((f) => people[f].list).map((a) => a.toLowerCase()));
+    const known = await get<{ people: Known[] }>(`people?q=${encodeURIComponent(q)}`).then((r) => r.people, () => []);
+    if (now === asked) [found, at] = [known.filter((p) => !have.has(p.address.toLowerCase())), 0];
+  }
+  function pick(field: Field, person: Known) {
+    shut();
+    reply.add(field, person);
+    void tick().then(() => focus(field));
+  }
+  function leave(field: Field, text: string) {
+    shut();
+    reply.typed(field, text, true);
+  }
+
   function key(field: Field, e: KeyboardEvent & { currentTarget: HTMLInputElement }) {
     const { value } = e.currentTarget;
     const last = people[field].list.at(-1);
+    if (found.length && line === field && !e.isComposing) {
+      const step = e.key === "ArrowDown" ? 1 : e.key === "ArrowUp" ? -1 : 0;
+      if (step) at = (at + step + found.length) % found.length;
+      else if (e.key === "Enter" || (e.key === "Tab" && !e.shiftKey)) pick(field, found[at]);
+      else if (e.key === "Escape") shut();
+      else return;
+      e.preventDefault();
+      return e.stopPropagation();
+    }
     if (e.key === "Enter" && !e.isComposing) {
       e.preventDefault();
       reply.typed(field, value, true);
@@ -64,9 +107,18 @@
         {/each}
         <input
           class:idle={people[field].list.length && !people[field].text} name={field} type="text" inputmode="email" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="next"
-          aria-label={NAMES[field]} aria-invalid={!!wrong || undefined} placeholder={people[field].list.length ? "" : "Address"}
-          bind:value={() => people[field].text, (text) => reply.typed(field, text)} onkeydown={(e) => key(field, e)} onblur={(e) => reply.typed(field, e.currentTarget.value, true)}
+          aria-label={NAMES[field]} aria-invalid={!!wrong || undefined} placeholder={people[field].list.length ? "" : "Name or address"}
+          role="combobox" aria-autocomplete="list" aria-expanded={line === field && !!found.length} aria-controls="{id}-{field}" aria-activedescendant={line === field && found.length ? `${id}-${at}` : undefined}
+          bind:value={() => people[field].text, (text) => void asks(field, text)} onkeydown={(e) => key(field, e)} onblur={(e) => leave(field, e.currentTarget.value)}
         />
+        {#if line === field && found.length}
+          <!-- A press keeps the focus in the field, or the field makes an address of the first letters. -->
+          <div class="found" class:over={!reply.thread} id="{id}-{field}" role="listbox" aria-label="People you know" tabindex="-1" onmousedown={(e) => e.preventDefault()}>
+            {#each found as person, i (person.address)}
+              <button type="button" role="option" id="{id}-{i}" tabindex="-1" aria-selected={i === at} onpointermove={() => (at = i)} onclick={() => pick(field, person)}><b>{person.name || person.address}</b>{#if person.name}<small class="fine muted">{person.address}</small>{/if}</button>
+            {/each}
+          </div>
+        {/if}
       </Entry>
     {/each}
   {:else}
@@ -170,5 +222,53 @@
   }
   .fix {
     overflow: visible;
+  }
+  .found {
+    flex: 1 0 100%;
+    display: grid;
+    padding-bottom: 8px;
+  }
+  /* A new mail has room below the line. The field of a reply has none, so there the list is a part of the line. */
+  .over {
+    position: absolute;
+    top: 100%;
+    right: 0;
+    left: calc(var(--label) - 12px);
+    z-index: 5;
+    max-width: 480px;
+    padding: 8px;
+    border-radius: var(--radius-xl);
+    background: color-mix(in srgb, var(--color-text) 8%, var(--color-page));
+    box-shadow: 0 0 0 1px var(--tint-line), var(--shadow);
+  }
+  .found button {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0 16px;
+    min-height: 44px;
+    padding: 4px 12px;
+    border-radius: var(--radius-md);
+    line-height: 1.25rem;
+    text-align: left;
+  }
+  .found [aria-selected="true"] {
+    background: var(--tint-text);
+  }
+  @media (max-width: 480px) {
+    .over {
+      left: 0;
+    }
+  }
+  .found :is(b, small) {
+    overflow: hidden;
+    max-width: 100%;
+    font-weight: 500;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .found small {
+    font-weight: 400;
   }
 </style>

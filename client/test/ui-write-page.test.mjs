@@ -22,6 +22,20 @@ for (const [name, options] of [["desktop", DESKTOP], ["phone", PHONE], ["small p
     assert.deepEqual(await misfits(page), []);
     await button(page, "Cc or Bcc").click();
     await page.waitForFunction(() => document.activeElement?.name === "cc");
+    // A press on a person of the list, and a key. The focus stays in the field.
+    const person = (name) => page.getByRole("listbox").getByRole("option", { name });
+    await line(page, "to").pressSequentially("da");
+    await person("Daniel Acheampong-Worthington").waitFor();
+    assert.deepEqual(await misfits(page), []);
+    await person("Daniel Acheampong-Worthington").click();
+    await button(page, "Remove daniel.acheampong-worthington@harbor-property-group.example").waitFor();
+    await page.keyboard.type("dana w");
+    await person("Dana Whitfield").waitFor();
+    await page.keyboard.press("Tab");
+    await button(page, "Remove dana@northwind.example").waitFor();
+    assert.equal(await focus(page), "to");
+    assert.equal(await page.locator("[role=group] .chip").count(), 2);
+    for (const address of ["dana@northwind.example", "daniel.acheampong-worthington@harbor-property-group.example"]) await button(page, `Remove ${address}`).click();
     await line(page, "to").fill("sam@new.example, a-very-long-name-of-a-person.and-more@a-long-name.of-a-company.example, dana@ ");
     await line(page, "subject").fill("Offer for the spring order");
     await line(page, "body").fill("Hello,\n\n" + "The offer for the spring order is in the file. ".repeat(20));
