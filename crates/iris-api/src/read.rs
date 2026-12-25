@@ -171,6 +171,8 @@ pub struct MessageSummary {
 pub struct Message {
     #[serde(flatten)]
     pub summary: MessageSummary,
+    /// The account that has the message (`a-1`).
+    pub account: String,
     /// The date of the mail provider. The sender chooses `date`, so a screen
     /// shows this one for hostile mail. `None` when the provider gave none.
     pub received: Option<String>,
@@ -1716,7 +1718,7 @@ pub(crate) fn message_row(
             "SELECT m.thread_id, coalesce(h.date, m.internal_date), h.from_name, h.from_addr,
                     h.subject, h.to_addrs, h.cc_addrs, b.text, m.gone_at IS NOT NULL, m.hostile,
                     m.released, m.gone_at IS NULL AND m.understood_at IS NULL,
-                    m.internal_date
+                    m.internal_date, m.account_id
              FROM message m LEFT JOIN header h ON h.message_id = m.id
              LEFT JOIN body b ON b.message_id = m.id WHERE m.id = ?1",
             [row],
@@ -1737,6 +1739,7 @@ pub(crate) fn message_row(
                     },
                     Message {
                         summary: empty_summary(),
+                        account: format_id(Kind::Account, r.get(13)?),
                         received: r.get::<_, Option<i64>>(12)?.map(rfc3339),
                         to: r.get(5)?,
                         cc: r.get(6)?,
