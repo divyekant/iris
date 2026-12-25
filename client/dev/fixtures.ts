@@ -1154,6 +1154,11 @@ export function outbox(): Outbox {
 
 /** GET /api/drafts/{d-N}: the text of a mail of the outbox. It can change after a cancel. The first one is a reply. */
 function draftOf(id: string): DraftContent | undefined {
+  const write = writes[Number(id.slice(2)) - FIRST_WRITE];
+  if (write) {
+    const { account = "a-1", thread = null, to = [], cc = [], bcc = [], subject = "", body = "", attachments = [] } = write.mail;
+    return { draft: id, account, thread, to, cc, bcc, subject, body, attachments, change: write.stopped ? "update" : null, send: writeState(id.replace("d-", "cs-")), version: "1" };
+  }
   const mail = outboxAll().find((x) => x.draft === id);
   const send: WriteState = outboxCancelled.has(id)
     ? { state: "stopped", reason: "Cancelled in the outbox.", draft: id, change: "update" }
@@ -1175,7 +1180,8 @@ export function outboxPost(path: string): [number, unknown] | undefined {
 }
 
 /** The mails that the write view sent (POST /api/write). Each one is saved after 1 second and leaves after 60. */
-const writes: { at: number; stopped: boolean }[] = [];
+type Written = { account?: string; thread?: string; to?: string[]; cc?: string[]; bcc?: string[]; subject?: string; body?: string; attachments?: DraftContent["attachments"]; flags?: string[] };
+const writes: { at: number; stopped: boolean; mail: Written }[] = [];
 const FIRST_WRITE = 90;
 
 /** GET /api/write/{cs-N}: the way of a mail after Send. */
@@ -1199,12 +1205,12 @@ const KNOWN = [
 ];
 
 /** POST /api/write. An address that no fixture names gives a warning first. */
-export function writePost(body: { to?: string[]; cc?: string[]; bcc?: string[]; flags?: string[] }): [number, unknown] {
+export function writePost(body: Written): [number, unknown] {
   const all = [...(body.to ?? []), ...(body.cc ?? []), ...(body.bcc ?? [])];
   const fresh = all.filter((a) => !a.endsWith("@northwind.example") && a !== "alex@example.com");
   const flags = fresh.length ? ["new_recipient"] : [];
   if (flags.length && !body.flags?.length) return [409, { error: "Look at the warnings, then send again.", flags, new_recipients: fresh }];
-  writes.push({ at: Date.now(), stopped: false });
+  writes.push({ at: Date.now(), stopped: false, mail: body });
   return [201, { write: `cs-${FIRST_WRITE + writes.length - 1}` }];
 }
 
