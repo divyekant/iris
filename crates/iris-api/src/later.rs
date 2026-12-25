@@ -460,44 +460,41 @@ fn put(tx: &Connection, kind: &str, row: i64, until: &str, now: i64) -> iris_sto
 }
 
 /// The person is done with the conversation `id` (`v-88`): it is away until
-/// a new mail comes. `last` is the newest mail that the person saw (`m-103`).
-/// A newer mail of another person is [`Error::Conflict`]. The same request
-/// again, or a conversation that does not wait now, changes nothing. Gives false
-/// when no such conversation exists. [`remove_later`] takes it back.
-pub fn rest(store: &Store, id: &str, last: &str, now: i64) -> Result<bool> {
+/// a new mail comes. `seen` has each mail of it that the person saw (`m-103`).
+/// Another mail of another person is [`Error::Conflict`]. Gives true when this
+/// request set it aside, and false when nothing changed: it is done already, or
+/// it does not wait now. `None`: no such conversation exists. [`remove_later`]
+/// takes it back.
+pub fn rest(store: &Store, id: &str, seen: &[String], now: i64) -> Result<Option<bool>> {
     let Some((Kind::Conversation, row)) = parse_id(id) else {
         return Err(Error::Query(format!("{id:?} is not a conversation")));
     };
-    let Some((Kind::Message, last)) = parse_id(last) else {
-        return Err(Error::Query("last must be a message (m-103)".into()));
-    };
+    let seen: Vec<i64> = seen
+        .iter()
+        .map(|m| match parse_id(m) {
+            Some((Kind::Message, row)) => Ok(row),
+            _ => Err(Error::Query("seen must hold messages (m-103)".into())),
+        })
+        .collect::<Result<_>>()?;
     one_write(store, |tx| {
         if !exists(tx, "v", row)? {
-            return Ok(false);
+            return Ok(None);
         }
         match away_day(tx, "v", row, now)? {
-            Some(day) if day == NO_DAY => return Ok(true),
+            Some(day) if day == NO_DAY => return Ok(Some(false)),
             Some(_) => {}
             // It is not in the brief, so there is nothing to end.
-            None if !waits_now(tx, "v", row, now)? => return Ok(true),
+            None if !waits_now(tx, "v", row, now)? => return Ok(Some(false)),
             None => {}
         }
         // A mail that the person did not see never goes away with the conversation.
-        match crate::write::mail_after(tx, row, last)? {
-            Some(false) => {}
-            Some(true) => {
-                return Err(Error::Conflict(
-                    "A new mail came into this conversation. Look at it first.".into(),
-                ))
-            }
-            None => {
-                return Err(Error::Query(
-                    "last is not a mail of the conversation".into(),
-                ))
-            }
+        if crate::write::unseen_mail(tx, row, &seen)? {
+            return Err(Error::Conflict(
+                "This conversation has a mail that you did not see. Look at it first.".into(),
+            ));
         }
         put(tx, "v", row, NO_DAY, now)?;
-        Ok(true)
+        Ok(Some(true))
     })
 }
 

@@ -365,7 +365,7 @@ The person sets a thing of the brief aside until a day (card R6-41,
 | Endpoint | Does |
 |---|---|
 | `POST /api/later` | Body `{"id", "until"}`. `until` is a day (`YYYY-MM-DD`) after today in the time zone of the owner. The answer is the thing. A second request with the same day changes nothing. A request with another day changes the day. |
-| `POST /api/items/v-{n}/done` | Body `{"last": "m-103"}`: the newest mail of the conversation that the person saw. The person is done with the conversation until a new mail comes. It leaves the brief, and it is not in the lists of Later. The answer is `{"id"}`. The same request again changes nothing. A conversation that is not in the brief needs nothing: that is a 200 with no change. A mail of another person after `last` is a 409, and nothing is written. An ID that is no conversation, or a `last` that is no mail of it, is a 400. A conversation that does not exist is a 404. `POST /api/later/remove` takes it back. |
+| `POST /api/items/v-{n}/done` | Body `{"seen": ["m-101", "m-103"]}`: each mail of the conversation that the person saw. The person is done with the conversation until a new mail comes. It leaves the brief, and it is not in the lists of Later. The answer is `{"id", "done"}`. `done` is true when this request set it aside, and false when nothing changed: the same request again, or a conversation that is not in the brief. If the conversation has another mail of another person, also a mail with an old date or a mail that Iris did not read yet, the answer is a 409, and nothing is written. An ID that is no conversation, or a `seen` with an ID that is no message, is a 400. A conversation that does not exist is a 404. `POST /api/later/remove` takes it back. |
 | `POST /api/later/remove` | Body `{"id"}`. Brings the thing back now, and gives `{"id"}`. A thing that is not away gives 200 with no change. For a commitment, the engine undoes its `defer` entries in one transaction. If a later change of the commitment stands, or an entry holds other items too, the answer is a 409 with the reason, and nothing changes. |
 | `GET /api/later?limit=&after=` | `{"count", "things", "next"}`, the first day first. `limit` is 1 to 200, default 50. |
 
@@ -410,7 +410,7 @@ R6-41): `{"decisions", "next"}`. `limit` is 1 to 200, default 50. A decision is 
 | `topic` | `accept` or `decline`: the answer to a matter that Iris or an agent proposed. `undone` when the person deleted the accepted one | `null` |
 | `rule` | `accept` or `dismiss`: the answer to a rule that Iris proposed | The remove of the rule, while the active policy has it and `policy.toml` is the active policy |
 | `watch` | `close`: a removal in the web client. The tool `watch_remove` and `iris watch remove` leave no record | The restore, or `null` while 100 watches wait and this one would wait too |
-| `later` | `later` | The remove from Later, while the thing is away |
+| `later` | `later`, or `done` for a conversation that is done until a new mail comes. Then `until` is `null` | The remove from Later, while the thing is away |
 
 - `undo` is `{"path", "body"}`: the POST that takes the decision back now. A `body` of
   `null` is a request with no body. `null` for the full field: there is no way back.

@@ -456,40 +456,33 @@ const ANSWERABLE: &str = concat!(
     iris_store::draft_or_copy!("m")
 );
 
-/// The date of the mail `m`, as the conversation has it (`iris-talk`): a mail
-/// with no internal date has the date of its header.
-const DATED: &str = "coalesce(m.internal_date,
-    (SELECT h.date FROM header h WHERE h.message_id = m.id), 0)";
-
 /// If the thread of the conversation `item` has a mail of another person that
-/// is newer than the mail `last`, in the order of the conversation. The person
-/// knows their own mail. `None`: `last` is not a mail of that thread.
-pub(crate) fn mail_after(c: &Connection, item: i64, last: i64) -> iris_store::Result<Option<bool>> {
-    let seen: Option<(i64, i64)> = c
-        .query_row(
-            &format!(
-                "SELECT m.thread_id, {DATED}
-                   FROM item_source os JOIN message om ON om.id = os.message_id
-                   JOIN message m ON m.thread_id = om.thread_id
-                  WHERE os.item_id = ?1 AND os.role = 'origin' AND m.id = ?2"
-            ),
-            [item, last],
-            |r| Ok((r.get(0)?, r.get(1)?)),
-        )
-        .optional()?;
-    let Some((thread, at)) = seen else {
-        return Ok(None);
-    };
-    Ok(Some(c.query_row(
+/// is not in `seen`, the mails that the person saw. It counts the mails of the
+/// conversation, and the mails that Iris did not read yet. It looks at no date
+/// and no order: the sender chooses the date of a mail, and an old mail can
+/// come late. The person knows their own mail. The conversation shows no
+/// dangerous mail, and the brief itself counts the mail that Iris cannot read
+/// after its 3 tries.
+pub(crate) fn unseen_mail(c: &Connection, item: i64, seen: &[i64]) -> iris_store::Result<bool> {
+    let thread: i64 = c.query_row(
+        "SELECT m.thread_id FROM item_source s JOIN message m ON m.id = s.message_id
+          WHERE s.item_id = ?1 AND s.role = 'origin'",
+        [item],
+        |r| r.get(0),
+    )?;
+    Ok(c.query_row(
         &format!(
             "SELECT EXISTS (SELECT 1 {ANSWERABLE}
+               AND m.id NOT IN (SELECT value FROM json_each(?3))
                AND NOT EXISTS (SELECT 1 FROM message_label ml JOIN label l ON l.id = ml.label_id
                                 WHERE ml.message_id = m.id AND l.provider_id = 'SENT')
-               AND ({DATED}, m.id) > (?2, ?3))"
+               AND ((m.understood_at IS NULL AND m.tries < 3)
+                 OR EXISTS (SELECT 1 FROM item_source s
+                             WHERE s.item_id = ?2 AND s.message_id = m.id)))"
         ),
-        rusqlite::params![thread, at, last],
+        rusqlite::params![thread, item, json!(seen).to_string()],
         |r| r.get(0),
-    )?))
+    )?)
 }
 
 /// The conversation above the reply form: the newest [`CONVERSATION`]

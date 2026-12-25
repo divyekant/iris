@@ -29,6 +29,12 @@ fn shown(b: &Brief) -> Vec<&'static str> {
         .collect()
 }
 
+/// "Done" on the conversation `id`, for a person who saw the mails `seen`.
+fn done(l: &Later, id: &str, seen: &[&str]) -> iris_api::Result<Option<bool>> {
+    let seen: Vec<String> = seen.iter().map(|m| m.to_string()).collect();
+    rest(&l.store, id, &seen, NOW)
+}
+
 fn things(b: &Brief) -> Vec<&str> {
     assert_eq!(b.later.page.count, b.later.page.things.len() as i64);
     b.later.page.things.iter().map(|t| t.id.as_str()).collect()
@@ -683,14 +689,14 @@ fn a_done_conversation_waits_for_a_new_mail() {
             .clone()
     };
     assert_eq!(away(), Value::Null);
-    assert!(rest(&l.store, V, "m-1", NOW).unwrap());
+    assert_eq!(done(&l, V, &["m-1"]).unwrap(), Some(true));
     assert!(!v());
     assert_eq!(away(), json!({ "until": null }));
     let b = l.brief(NOW);
     assert!(things(&b).is_empty() && b.later.away.is_empty());
     assert_eq!(later(&l.store, NOW, 50, None).unwrap().count, 0);
-    // The same request again adds no row.
-    assert!(rest(&l.store, V, "m-1", NOW + 1).unwrap());
+    // The same request again adds no row, and says that it changed nothing.
+    assert_eq!(done(&l, V, &["m-1"]).unwrap(), Some(false));
     assert_eq!(l.one::<i64>("SELECT count(*) FROM later"), 1);
     // No day brings it back.
     assert!(!shown(&l.brief(NOW + 400 * DAY)).contains(&V));
@@ -699,7 +705,7 @@ fn a_done_conversation_waits_for_a_new_mail() {
     assert!(v());
     assert_eq!(away(), Value::Null);
     // A mail of another thread does not, a mail of this one does.
-    assert!(rest(&l.store, V, "m-1", NOW).unwrap());
+    assert_eq!(done(&l, V, &["m-1"]).unwrap(), Some(true));
     l.mail(9, "zoe@fabrikam.example");
     assert!(!v());
     l.mail(1, "dee@contoso.example");
@@ -712,7 +718,7 @@ fn a_done_conversation_waits_for_a_new_mail() {
 fn done_and_a_day_replace_each_other() {
     let l = Later::new("done-day");
     l.set(V, TOMORROW).unwrap().unwrap();
-    assert!(rest(&l.store, V, "m-1", NOW).unwrap());
+    assert_eq!(done(&l, V, &["m-1"]).unwrap(), Some(true));
     assert!(things(&l.brief(NOW)).is_empty());
     l.set(V, TOMORROW).unwrap().unwrap();
     assert_eq!(things(&l.brief(NOW)), [V]);
@@ -722,49 +728,79 @@ fn done_and_a_day_replace_each_other() {
     );
 }
 
-/// A mail that the person did not see never goes away with the conversation.
+/// The invariant: a mail that the person did not see never goes away with the
+/// conversation. It holds for each date of the mail, and for each state of its
+/// understanding in which the conversation shows it or can show it.
 #[test]
 fn done_refuses_what_the_person_did_not_see() {
-    let l = Later::new("done-refuse");
+    for (n, date) in ["NULL", "0", "1", "4098513600000", "9e15"]
+        .iter()
+        .enumerate()
+    {
+        for read in [false, true] {
+            let l = Later::new(&format!("done-refuse-{n}-{read}"));
+            l.mail(1, "dee@contoso.example");
+            l.exec(&format!(
+                "UPDATE message SET internal_date = CAST({date} AS INTEGER) WHERE id = 4"
+            ));
+            l.exec("UPDATE message SET understood_at = NULL, tries = 2 WHERE id = 4");
+            if read {
+                l.exec("UPDATE message SET understood_at = 1 WHERE id = 4");
+                l.exec(
+                    "INSERT INTO item_source(item_id, message_id, role) VALUES (1, 4, 'update')",
+                );
+            }
+            for seen in [&["m-1"][..], &[], &["m-1", "m-2", "m-99"]] {
+                let e = done(&l, V, seen);
+                assert!(
+                    matches!(e, Err(Error::Conflict(_))),
+                    "{date} {read} {seen:?}"
+                );
+            }
+            assert_eq!(l.one::<i64>("SELECT count(*) FROM later"), 0);
+            assert_eq!(done(&l, V, &["m-4", "m-1"]).unwrap(), Some(true));
+        }
+    }
+}
+
+/// What the conversation never shows does not stop "Done".
+#[test]
+fn done_needs_no_look_at_what_the_conversation_does_not_show() {
+    // Understood, and no source of the conversation: dangerous mail.
+    let l = Later::new("done-hostile");
     l.mail(1, "dee@contoso.example");
-    let e = |id: &str, last: &str| rest(&l.store, id, last, NOW);
-    assert!(matches!(e(V, "m-1"), Err(Error::Conflict(_))));
-    assert_eq!(l.one::<i64>("SELECT count(*) FROM later"), 0);
-    for (id, last) in [(C, "m-3"), (P, "m-2"), ("v", "m-1"), (V, "4"), (V, "m-2")] {
-        assert!(matches!(e(id, last), Err(Error::Query(_))), "{id} {last}");
-    }
-    assert!(!e("v-99", "m-1").unwrap());
-    // A mail with no internal date has the date of its header, on each side.
-    let dated = |id: i64, date: i64| {
-        l.exec(&format!(
-            "UPDATE message SET internal_date = NULL WHERE id = {id}"
-        ));
-        l.exec(&format!(
-            "UPDATE header SET date = {date} WHERE message_id = {id}"
-        ));
-    };
-    dated(4, NOW);
-    assert!(matches!(e(V, "m-1"), Err(Error::Conflict(_))));
-    dated(1, NOW - 1);
-    assert!(matches!(e(V, "m-1"), Err(Error::Conflict(_))));
-    assert!(e(V, "m-4").unwrap());
-    // The day that says "no day" is not a day of the person.
-    for day in ["9999-12-31", "9999-12-30"] {
-        let r = l.set(W, day);
-        assert_eq!(r.is_ok(), day == "9999-12-30", "{day}");
-    }
-    // A muted conversation does not wait, so there is nothing to end.
-    let m = Later::new("done-muted");
-    m.exec("UPDATE item SET status = 'muted' WHERE id = 1");
-    assert!(rest(&m.store, V, "m-1", NOW).unwrap());
-    assert_eq!(m.one::<i64>("SELECT count(*) FROM later"), 0);
+    l.exec("UPDATE message SET understood_at = 1, hostile = '[\"phishing\"]' WHERE id = 4");
+    assert_eq!(done(&l, V, &["m-1"]).unwrap(), Some(true));
+    // Iris could not read it: the brief says that in its own line.
+    let l = Later::new("done-tries");
+    l.mail(1, "dee@contoso.example");
+    l.exec("UPDATE message SET understood_at = NULL, tries = 3 WHERE id = 4");
+    assert_eq!(done(&l, V, &["m-1"]).unwrap(), Some(true));
     // The person knows their own mail.
     let o = Later::new("done-own");
     o.mail(1, "owner@example.com");
     o.exec("INSERT INTO label(id, account_id, provider_id, name, kind) VALUES (99, 1, 'SENT', 'SENT', 'system')");
     o.exec("INSERT INTO message_label(message_id, label_id) VALUES (4, 99)");
-    assert!(rest(&o.store, V, "m-1", NOW).unwrap());
+    assert_eq!(done(&o, V, &["m-1"]).unwrap(), Some(true));
     assert!(!shown(&o.brief(NOW)).contains(&V));
+    // A muted conversation does not wait, so there is nothing to end.
+    let m = Later::new("done-muted");
+    m.exec("UPDATE item SET status = 'muted' WHERE id = 1");
+    assert_eq!(done(&m, V, &["m-1"]).unwrap(), Some(false));
+    assert_eq!(m.one::<i64>("SELECT count(*) FROM later"), 0);
+}
+
+#[test]
+fn done_is_for_a_conversation_and_its_day_is_no_day_of_the_person() {
+    let l = Later::new("done-ids");
+    for (id, seen) in [(C, "m-3"), (P, "m-2"), ("v", "m-1"), (V, "4"), (V, "v-1")] {
+        let e = done(&l, id, &[seen]);
+        assert!(matches!(e, Err(Error::Query(_))), "{id} {seen}");
+    }
+    assert_eq!(done(&l, "v-99", &["m-1"]).unwrap(), None);
+    for day in ["9999-12-31", "9999-12-30"] {
+        assert_eq!(l.set(W, day).is_ok(), day == "9999-12-30", "{day}");
+    }
 }
 
 /// The page of a sender says that it waits until a day, and still takes an
@@ -792,18 +828,25 @@ fn the_page_of_a_sender_says_that_it_is_away() {
 async fn done_over_http() {
     let l = Later::new("done-http");
     let s = &l.store;
-    let (code, b) = call(s, "POST", "/api/items/v-1/done", r#"{"last":"m-1"}"#).await;
-    assert_eq!((code, b), (200, json!({ "id": "v-1" })));
+    for done in [true, false] {
+        let (code, b) = call(s, "POST", "/api/items/v-1/done", r#"{"seen":["m-1"]}"#).await;
+        assert_eq!((code, b), (200, json!({ "id": "v-1", "done": done })));
+    }
     let (code, b) = call(s, "GET", "/api/items/v-1/undo", "").await;
     assert_eq!(
         (code, b),
         (200, json!({ "entry": null, "away": { "until": null } }))
     );
     for (uri, body, want) in [
-        ("/api/items/v-9/done", r#"{"last":"m-1"}"#, 404),
+        ("/api/items/v-9/done", r#"{"seen":["m-1"]}"#, 404),
         ("/api/items/v-1/done", r#"{}"#, 400),
-        ("/api/items/v-1/done", r#"{"last":"m-1","until":"x"}"#, 400),
-        ("/api/items/c-2/done", r#"{"last":"m-3"}"#, 400),
+        ("/api/items/v-1/done", r#"{"seen":"m-1"}"#, 400),
+        (
+            "/api/items/v-1/done",
+            r#"{"seen":["m-1"],"until":"x"}"#,
+            400,
+        ),
+        ("/api/items/c-2/done", r#"{"seen":["m-3"]}"#, 400),
     ] {
         assert_eq!(call(s, "POST", uri, body).await.0, want, "{uri} {body}");
     }

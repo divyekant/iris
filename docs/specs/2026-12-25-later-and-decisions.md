@@ -117,10 +117,15 @@ the next mail. So "Done" is a row of `later` with the day `9999-12-31`, which me
 a new mail comes". The mark, the triggers and `settle_later` do the rest, so a mail that
 comes after it brings the conversation back. The lists of Later, their counts and the brief
 leave these rows out. `POST /api/later` refuses that day, so no person can set it.
-`POST /api/items/{id}/done {"last"}` adds the row. `last` is the newest mail that the person
-saw. If a newer mail of another person came, the answer is a 409 and nothing is written: a mail that the
-person did not see never goes away. A retry changes nothing. `POST /api/later/remove` takes
-it back, and `GET /api/items/{id}/undo` says how the conversation is away.
+`POST /api/items/{id}/done {"seen"}` adds the row. `seen` has each mail of the conversation
+that the person saw. If the conversation has a mail of another person that is not in `seen`,
+the answer is a 409 and nothing is written: a mail that the person did not see never goes
+away. The check reads no date and no order of the mails, because a mail with an old date can
+come late. A mail that Iris did not read yet counts too. After 3 tries that fail it does not
+count: the brief itself says how many mails Iris could not read. Dangerous mail does not
+count, because the conversation does not show it. A retry changes nothing.
+`POST /api/later/remove` takes it back, and `GET /api/items/{id}/undo` says how the
+conversation is away.
 
 A commitment has no row. Its status `deferred` and its field `deferred_until` are the one
 source, as now.
@@ -201,7 +206,7 @@ that takes the decision back now.
 | `topic` | `accept`, `decline` | the new table `matter_decision`: the answer to a matter that Iris or an agent proposed | `null` |
 | `rule` | `accept`, `dismiss` | `rule_proposal.updated_at` | `/api/policy/remove` for an accepted rule that the active policy has, while `policy.toml` is the active policy |
 | `watch` | `close` | the new column `watch.removed_at` | `/api/watches/{id}/restore` |
-| `later` | `later` | `later.since` | `/api/later/remove`, while the thing is away |
+| `later` | `later`, or `done` for a conversation that is done until a new mail comes (`until` is `null`) | `later.since` | `/api/later/remove`, while the thing is away |
 
 - `sender_decision(id, sender_id, decision, at)` gets one row in the transaction of each
   answer that changes a sender. An answer that changes nothing adds no row. Its foreign key

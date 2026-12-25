@@ -1480,7 +1480,7 @@ async fn post_later(
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct DoneBody {
-    last: String,
+    seen: Vec<String>,
 }
 
 /// The person is done with a conversation until a new mail comes.
@@ -1490,10 +1490,10 @@ async fn post_done(
     b: std::result::Result<Json<DoneBody>, JsonRejection>,
 ) -> Result<Response> {
     let b = body(b)?;
-    if !rest(&s, &id, &b.last, now_ms())? {
+    let Some(done) = rest(&s, &id, &b.seen, now_ms())? else {
         return Ok(not_found());
-    }
-    Ok(Json(serde_json::json!({ "id": id })).into_response())
+    };
+    Ok(Json(serde_json::json!({ "id": id, "done": done })).into_response())
 }
 
 #[derive(Deserialize)]
