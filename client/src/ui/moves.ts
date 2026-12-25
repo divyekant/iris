@@ -28,8 +28,11 @@ export const leaves = (id: string, to: "done" | "later"): void => void outs.set(
 export function look() {
   const roll = one(".roll");
   const scroll = one(".pane .scroll");
-  const buttons = new Map<string, Part & { said: string; color: string; copy: HTMLElement }>();
-  for (const { e, r } of parts(BUTTONS)) buttons.set(name(e), { e, r, said: e.textContent ?? "", color: getComputedStyle(e).backgroundColor, copy: e.cloneNode(true) as HTMLElement });
+  const buttons = new Map<string, Part & { said: string; color: string; ink: string; copy: HTMLElement }>();
+  for (const { e, r } of parts(BUTTONS)) {
+    const { backgroundColor: color, color: ink } = getComputedStyle(e);
+    buttons.set(name(e), { e, r, said: e.textContent ?? "", color, ink, copy: e.cloneNode(true) as HTMLElement });
+  }
   const say = part(".pane .say");
   return {
     roll,
@@ -51,6 +54,18 @@ const name = (e: Element) => (e.closest(".main") ? "main" : key(e));
 
 /** Show the way from `was` to what the screen shows now. */
 export function play(was: Seen, way: Way): void {
+  try {
+    show(was, way);
+  } finally {
+    // The side of a row ends with the row, also when nobody saw it leave.
+    if (outs.size) {
+      const rows = new Set(all(".roll [data-k^='r:']").map(key));
+      for (const k of outs.keys()) if (!rows.has(k)) outs.delete(k);
+    }
+  }
+}
+
+function show(was: Seen, way: Way): void {
   const page = one(".pane .scroll");
   const same = !!page && page === was.scroll?.e;
   if (same) read(was, page);
@@ -103,9 +118,7 @@ function list(was: Seen): void {
   }
   for (const [k, { e, r }] of was.rows) {
     if (now.has(k) || e.isConnected || !near(r, view)) continue;
-    const x = outs.get(k) ?? 0;
-    outs.delete(k);
-    leave(e, r, roll.parentElement, { opacity: 0, transform: `translateX(${x * 40}%)` });
+    leave(e, r, roll.parentElement, { opacity: 0, transform: `translateX(${(outs.get(k) ?? 0) * 40}%)` });
   }
   // The light behind the open row goes to the next one. After a long way, or when the rows move, it goes out and comes in.
   const here = one(".roll .here");
@@ -225,7 +238,7 @@ function answers(was: Seen, same: boolean): void {
     if (Math.abs(wider) > 1) glide(e, { width: `${old.r.width}px`, minWidth: 0, marginLeft: `${wider}px` }, { width: `${r.width}px`, minWidth: 0, marginLeft: 0 });
     const color = getComputedStyle(e).backgroundColor;
     if (e !== old.e && color !== old.color) glide(e, { backgroundColor: old.color }, { backgroundColor: color }, TIME.fast);
-    if (old.said !== e.textContent) relabel(e, old.copy);
+    if (old.said !== e.textContent) relabel(e, old.copy, old.ink);
   }
   for (const [k, { copy, r }] of was.buttons) if (!now.has(k)) leave(copy, r, bar, { opacity: 0 });
   const asks = one(".pane .asks");
@@ -242,10 +255,12 @@ function answers(was: Seen, same: boolean): void {
 }
 
 /** The words on the main button change in their place: the old ones go out while the new ones come in. */
-function relabel(e: HTMLElement, copy: HTMLElement): void {
+function relabel(e: HTMLElement, copy: HTMLElement, ink: string): void {
   const old = document.createElement("i");
   old.className = "ghost was";
   old.setAttribute("aria-hidden", "true");
+  // The button takes the color out of its new words, so the old ones keep a color of their own.
+  old.style.color = ink;
   old.append(...copy.childNodes);
   e.append(old);
   const run = glide(old, { opacity: 1 }, { opacity: 0 }, TIME.fast, { fill: "forwards" });

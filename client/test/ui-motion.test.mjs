@@ -144,6 +144,72 @@ test("Next goes through all things of the sample list, and each row leaves when 
   await page.close();
 });
 
+test("a day of the calendar and an older mail open in one move too, and words that you type show at once", async () => {
+  const page = await start(DESKTOP, "#/brief/c-3");
+  const words = ["Legal changed", "Check this first", "Line 3"];
+  const old = await tops(page, words);
+  for (const name of ["Later", "Pick a date"]) {
+    await press(page, name);
+    await page.evaluate(() => window.end());
+  }
+  await page.locator("[data-day]:enabled").nth(8).dispatchEvent("click");
+  assert.deepEqual(await tops(page, words), old, "Nothing jumps when the answer opens.");
+  assert.match(await page.evaluate(() => getComputedStyle(document.querySelector("[data-k=res]")).clipPath), /100%/);
+  await page.evaluate(() => window.end());
+  assert.ok((await tops(page, words)).every((y, i) => y > old[i] + 40));
+
+  await page.evaluate(async () => (await import("/src/ui/nav.svelte.ts")).open("m-1"));
+  await page.evaluate(() => window.end());
+  const mails = () => page.locator("main [data-mail]:not(.ghost *)").evaluateAll((all) => all.slice(0, 3).map((e) => Math.round(e.getBoundingClientRect().top)));
+  const before = await mails();
+  const many = await count(page, "main [data-mail]:not(.ghost *)");
+  await page.locator("main button.old").first().dispatchEvent("click");
+  assert.equal(await count(page, "main [data-mail]:not(.ghost *)"), many, "It shows no other mail.");
+  assert.deepEqual(await mails(), before, "The mails below stand still in the first frame.");
+  await page.evaluate(() => window.end());
+  assert.ok((await mails())[2] > before[2] + 20);
+
+  await page.evaluate(async () => (await import("/src/ui/nav.svelte.ts")).open("c-2"));
+  await page.locator("main textarea").focus();
+  await page.evaluate(() => window.end());
+  const high = () => page.locator("main .say").evaluate((e) => e.offsetHeight);
+  const small = await high();
+  await page.keyboard.type("Hi Dana,\n\nyes.\n\nThank you");
+  assert.ok((await high()) > small + 40);
+  assert.equal(await runs(page), 0);
+  assert.deepEqual(page.errors, []);
+  await page.close();
+});
+
+test("the main button always says something: its old words stay until the new ones come", async () => {
+  const page = await start(DESKTOP, "#/brief/c-3");
+  const color = await button(page, "Approve").evaluate((e) => getComputedStyle(e).color);
+  await press(page, "Approve");
+  const words = await page.locator("main .answers .main .btn").evaluate((e) => [e.lastElementChild.textContent.trim(), getComputedStyle(e.lastElementChild).color, getComputedStyle(e.lastElementChild).opacity, getComputedStyle(e).color]);
+  assert.deepEqual(words, ["Approve", color, "1", "rgba(0, 0, 0, 0)"]);
+  await page.evaluate(() => window.end());
+  assert.deepEqual(await page.locator("main .answers .main .btn").evaluate((e) => [e.innerText.trim(), getComputedStyle(e).color]), ["Next", color]);
+  await page.close();
+});
+
+test("the side of a row that leaves ends with the row, also when nothing moves", async () => {
+  const page = await start(DESKTOP, "#/brief");
+  const away = (side) => page.evaluate(async (side) => {
+    const { change, leaves } = await import("/src/ui/motion.ts");
+    const { gone } = await import("/dev/parts-state.svelte.ts");
+    change(() => (side && leaves("c-3", side), gone.push("c-3")));
+    const way = document.querySelector(".list .ghost")?.getAnimations()[0].effect.getKeyframes().at(-1).transform;
+    change(() => gone.pop());
+    await window.end();
+    return way;
+  }, side);
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  assert.equal(await away("done"), undefined);
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  assert.deepEqual([await away(), await away("later"), await away()], ["translateX(0%)", "translateX(-40%)", "translateX(0%)"]);
+  await page.close();
+});
+
 test("the second press of a double press does not reach the new words of the main button", async () => {
   const page = await start(DESKTOP, "#/brief/c-3");
   await button(page, "Approve").dblclick();

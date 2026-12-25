@@ -20,7 +20,7 @@ function tryTo<T>(work: () => T): T | undefined {
   }
 }
 
-/** Change the state of the screen, and show the way there. A press on a shared part (Btn, Row, Way, Menu, Group) runs in here already. */
+/** Change the state of the screen, and show the way there. A press on a shared part (`parts/`) runs in here already. */
 export function change(step: () => void, way: Way = {}): void {
   // Without a window there is nothing to move.
   if (typeof document === "undefined") return step();

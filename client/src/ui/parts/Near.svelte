@@ -4,6 +4,7 @@
 </script>
 
 <script lang="ts">
+  import { change } from "../motion";
   import Icon from "./Icon.svelte";
   let {
     title, rows,
@@ -17,7 +18,7 @@
 <section>
   <h2 class="voice">{title}</h2>
   {#each rows as { id, title: name, sub, act } (id)}
-    <button type="button" onclick={act}>
+    <button type="button" onclick={() => change(act)}>
       <strong>{name}<Icon name="ahead" size={12} line={2.4} /></strong>
       {#if sub}<small class="fine muted">{sub}</small>{/if}
     </button>

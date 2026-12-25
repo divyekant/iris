@@ -1,12 +1,13 @@
 <!-- A way to another page of Iris: words with a small arrow. An action is a button (Btn). -->
 <script lang="ts">
+  import { change } from "../motion";
   import Icon from "./Icon.svelte";
   let { label, act }: { label: string; act: () => void } = $props();
   // The arrow stays on the line of the last word.
   const cut = $derived(label.lastIndexOf(" ") + 1);
 </script>
 
-<button type="button" class="way" onclick={act}>{label.slice(0, cut)}<span>{label.slice(cut)}<Icon name="ahead" size={12} line={2.4} /></span></button>
+<button type="button" class="way" onclick={() => change(act)}>{label.slice(0, cut)}<span>{label.slice(cut)}<Icon name="ahead" size={12} line={2.4} /></span></button>
 
 <style>
   .way {
