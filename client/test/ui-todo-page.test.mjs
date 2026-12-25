@@ -1,7 +1,7 @@
 // The pages of a thing to do, of a promise and of a conversation (Todo.svelte, Talk.svelte), in a browser.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { DESKTOP, misfits, NEVER, PHONE, serve } from "./ui-page.mjs";
+import { DESKTOP, misfits, NEVER, NOW, PHONE, serve } from "./ui-page.mjs";
 import { engine, things } from "./ui-todo-engine.mjs";
 
 const { at } = await serve("todo");
@@ -110,6 +110,14 @@ for (const [name, size] of [["desktop", DESKTOP], ["phone", PHONE]]) {
       assert.equal(await page.evaluate(() => location.hash), `#/brief/give/${id}`);
       await page.close();
     }
+    // The start of a job needs only the thing, so it does not wait for the reply.
+    const early = await at(size, { ...engine(), "threads/t-11/reply": NEVER }, "#/brief/v-88");
+    await early.locator("article.page h1").waitFor();
+    // The time stands still, so the page still waits for the reply.
+    await early.clock.pauseAt(new Date(NOW).getTime() + 3000);
+    await menu(early, /^Give this to Iris/);
+    assert.equal(await early.evaluate(() => location.hash), "#/brief/give/v-88");
+    await early.close();
     const page = await start(size, "c-311");
     await button(page, "Done").click();
     await page.getByText("You marked this as done").waitFor();
