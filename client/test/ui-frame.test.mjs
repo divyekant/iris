@@ -131,7 +131,7 @@ test("the way back opens what its name says, after each walk", async () => {
         else if (nav.page) {
           const to = nav.trail.at(-1) ?? address({ ...nav, page: "" });
           const trail = nav.trail.slice(0, -1);
-          const gone = nav.below && new Promise((done) => addEventListener("popstate", done, { once: true }));
+          const gone = (nav.trail.length ? nav.below : nav.deep) && new Promise((done) => addEventListener("popstate", done, { once: true }));
           back();
           await gone;
           if (address(nav) !== to || location.hash !== to || String(nav.trail) !== String(trail)) wrong.push([from, to, location.hash, String(nav.trail), steps.slice(-6).join(" ")]);
@@ -243,7 +243,7 @@ test("phone: one part at a time, and the bar with the places", async () => {
   assert.equal(await page.locator("main").count(), 0);
   await nav(page, "pick", "c-1");
   await page.locator("main").waitFor();
-  assert.equal(await page.getByRole("region").count(), 0, "The open page covers the list.");
+  assert.equal(await page.locator(".list").evaluate((e) => e.inert), true, "The list is under the open page: nobody can press it, and a screen reader does not read it.");
   // The next page takes the place of this one. One step back then shows the list.
   await nav(page, "pick", "c-2");
   assert.equal(await at(page), "#/find/todo/c-2");

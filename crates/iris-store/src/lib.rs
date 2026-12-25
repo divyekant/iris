@@ -271,6 +271,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("schema_72.sql"),
     include_str!("schema_73.sql"),
     include_str!("schema_74.sql"),
+    include_str!("schema_75.sql"),
     include_str!("schema_76.sql"),
     include_str!("schema_77.sql"),
 ];

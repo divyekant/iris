@@ -1,6 +1,7 @@
 <!-- An older mail of a thread, as one line. A press opens it. -->
 <script lang="ts">
   import { plain, sender, type From } from "../mail";
+  import { change } from "../motion";
   import { ago } from "../say";
   import Face from "./Face.svelte";
 
@@ -10,7 +11,7 @@
   const who = $derived(sender(from, you, bad));
 </script>
 
-<button type="button" class="old muted" onclick={act}>
+<button type="button" class="old muted" onclick={() => change(act)}>
   <Face text={who.face} {square} />
   <span class="words fine"><b>{who.name}</b>{plain(text)}</span>
   {#if date}<time class="fine" datetime={date}>{ago(date)}</time>{/if}

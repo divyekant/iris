@@ -30,6 +30,14 @@ export type Step = {
   busy?: string;
 };
 
+/** What a push of a row does on the phone. A step can give a promise: the row stays away until it ends, and comes back when it is still in the list. */
+export type Push = {
+  /** To the right. Without it, the row says that it needs an answer. */
+  done?: () => unknown;
+  /** To the left: back tomorrow. */
+  later?: () => unknown;
+};
+
 /** One line of a menu, with a few quiet words at its end. */
 export type Item = { label: string; act: () => void; note?: string; chip?: ChipLook };
 
@@ -43,8 +51,14 @@ export type Words = {
   send: Step;
   /** What the field says after a press on Send with no words: "Write your reply first." */
   empty: string;
+  /** What the words are: "Your reply to Dana". */
+  title: string;
+  /** Who wrote them, when it was not the person: "Iris wrote this for you". */
+  by?: string;
   /** The line above the words: who gets them, or the fields for people. */
   top?: string | Snippet;
+  /** The button of the phone that opens the field, such as "Reply". With no button, a line that looks like the field opens it. */
+  open?: { label: string; icon: IconName };
   /** What to check before Send, such as a day that Iris chose. */
   check?: string;
   /** Small buttons under the words, such as Attach, and the files. */
@@ -62,6 +76,8 @@ export type Bar = {
   no?: Step;
   /** The main step, at the right end. */
   main?: Step;
+  /** The words that the main step acts on are long, such as a mail to approve: the phone brings the person to the end of them first, with a button that says this ("Read the mail"). They have the attribute `data-read="text"`. */
+  read?: string;
   /** One line that says what the next press does. */
   tell?: string;
   /** A question of Iris before a step with no way back. It takes the place of the steps. */

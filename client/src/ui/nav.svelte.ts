@@ -9,8 +9,12 @@ import { fresh } from "./scroll";
 type Entry = {
   /** The addresses of the pages under the open page. */
   trail: string[];
-  /** True when the history entry before this one is what `back` opens. */
+  /** True when the history entry before this one is the last page of the trail. */
   below: boolean;
+  /** How many history entries go away when the person closes the page: the pages under it, and the way to its list. */
+  deep: number;
+  /** The number of the history entry. It tells Forward from Back. */
+  at: number;
   /** Where the person opened this list from, when that was another place. */
   up: string;
   /** The address of the old look that opened this. A part that is not built yet leads to exactly this address there. Card R6-44 removes it. */
@@ -19,8 +23,8 @@ type Entry = {
 
 const here = () => (typeof location === "undefined" ? "" : location.hash);
 function entry(): Entry {
-  const { trail, below, up, old } = (typeof history === "undefined" ? null : (history.state as Partial<Entry> | null)) ?? {};
-  return { trail: Array.isArray(trail) ? trail.filter((x) => typeof x === "string") : [], below: below === true, up: typeof up === "string" ? up : "", old: typeof old === "string" ? old : "" };
+  const { trail, below, deep, at, up, old } = (typeof history === "undefined" ? null : (history.state as Partial<Entry> | null)) ?? {};
+  return { trail: Array.isArray(trail) ? trail.filter((x) => typeof x === "string") : [], below: below === true, deep: Number.isInteger(deep) ? Number(deep) : 0, at: Number.isInteger(at) ? Number(at) : 0, up: typeof up === "string" ? up : "", old: typeof old === "string" ? old : "" };
 }
 /** The page of the address, and its way back. An address that is not one of the new look stays in `old`. */
 function read(): Spot & Entry {
@@ -42,7 +46,7 @@ function enter(spot: Spot, how: "pushState" | "replaceState", next: Partial<Entr
   if (address(spot) === address(nav)) return;
   if (spot.place !== nav.place) kept[nav.place] = { spot: now(), trail: [...nav.trail], up: nav.up };
   const same = spot.place === nav.place && spot.list === nav.list;
-  const state: Entry = { trail: [], below: false, up: same ? nav.up : "", old: "", ...next };
+  const state: Entry = { trail: [], below: false, deep: 0, at: nav.at + (how === "pushState" ? 1 : 0), up: same ? nav.up : "", old: "", ...next };
   history[how](state, "", address(spot));
   change(() => Object.assign(nav, spot, state), way);
 }
@@ -74,21 +78,38 @@ export const upName = (): string => NAMES[nav.up ? parse(nav.up).place : nav.pla
 export function pick(page: string, way?: Way): void {
   const sheet = screen.small && !nav.page;
   fresh(address({ ...now(), page }));
-  enter({ ...now(), page }, sheet ? "pushState" : "replaceState", { below: sheet || (screen.small && nav.below && !nav.trail.length) }, way);
+  enter({ ...now(), page }, sheet ? "pushState" : "replaceState", { deep: sheet ? 1 : nav.deep }, way);
 }
 
 /** Open a page from a page. The way back goes to the page that is open now. */
 export function open(page: string, spot: Partial<Spot> = {}): void {
   const trail = nav.page ? [...nav.trail, address(now())] : [];
   fresh(address({ ...now(), ...spot, page }));
-  enter({ ...now(), ...spot, page }, "pushState", { trail, below: true }, { from: "right" });
+  enter({ ...now(), ...spot, page }, "pushState", { trail, below: !!nav.page, deep: nav.deep + 1 }, { from: "right" });
 }
 
 /** Go back from a page: to the page under it, or to the list. */
 export function back(): void {
   const last = nav.trail.at(-1);
-  if (nav.below) history.back();
-  else enter(last ? parse(last) : { ...now(), page: "" }, "replaceState", { trail: nav.trail.slice(0, -1) }, { from: "left" });
+  if (!last) leave({ ...now(), page: "" });
+  else if (nav.below) history.back();
+  else enter(parse(last), "replaceState", { trail: nav.trail.slice(0, -1), deep: nav.deep }, { from: "left" });
+}
+
+/** Close the page, and each page under it, so that the list is free. */
+export const shut = (): void => leave({ ...(nav.trail[0] ? parse(nav.trail[0]) : now()), page: "" });
+
+// The list that opens at the end of a jump over closed pages.
+let goal: Spot | null = null;
+/**
+ * Open `list`, with no closed page behind it: the browser goes back to the entry before them, and `arrive` puts the list there.
+ * The closed pages are now ahead. Forward opens them again, one at a time, as in each browser.
+ * With no entry before them (a notice, or a row on the desktop) the list takes the entry of the page.
+ */
+function leave(list: Spot): void {
+  if (!nav.deep) return enter(list, "replaceState", {}, { from: "left" });
+  goal = list;
+  history.go(-nav.deep);
 }
 
 /** Tell the title of the open page. */
@@ -104,12 +125,20 @@ export function backName(): string {
 export function follow(): void {
   // An address of the old look changes to the address of now.
   history.replaceState({ ...entry(), old: nav.old }, "", address(nav));
-  const arrive = () => {
+  const arrive = ({ type }: Event) => {
     // A sign-in address that the person opens in this tab. api.ts loads the page again with the token.
     if (/^#code=/.test(here())) return void followSignIn();
-    const next = read();
-    const { trail, below, up, old } = next;
-    history.replaceState({ trail, below, up, old }, "", address(next));
+    let next = read();
+    // The end of a jump is a `popstate`. A late `hashchange` belongs to the step before it.
+    if (goal && type === "popstate") {
+      if (address(goal) !== address(next)) next = { ...goal, trail: [], below: false, deep: 0, at: next.at, up: "", old: "" };
+      goal = null;
+    }
+    if (history.state === null) next.at = nav.at + 1;
+    // Forward from another page than the one under this page: the person closed that one, and its entry shows the list now.
+    if (next.at > nav.at && address(nav) !== next.trail.at(-1)) next.below = false;
+    const { trail, below, deep, at, up, old } = next;
+    history.replaceState({ trail, below, deep, at, up, old }, "", address(next));
     // A new address gives two events. The second one finds the page open already.
     if (address(next) === address(nav)) return void Object.assign(nav, next);
     change(() => Object.assign(nav, next), { from: trail.length < nav.trail.length ? "left" : "right" });
