@@ -688,6 +688,25 @@ export function undoDecision(id: string, entry: unknown): [number, unknown] {
   return [409, { error: "This changed since then, so Iris cannot take it back." }];
 }
 
+/** POST /api/brief/bundle-{rule}/skip and /api/changesets/{id}/unskip (R6-26): Done for a whole bundle, and the way back. */
+const skips = new Map<string, Item[]>();
+export function skipBundle(rule: number, body: { newest?: string }): { changeset: string | null } | undefined {
+  const bundle = brief.bundles?.find((b) => b.rule === rule);
+  if (!bundle) return undefined;
+  const top = bundle.items.findIndex((i) => i.id === body.newest);
+  const seen = top < 0 ? [] : bundle.items.slice(top).filter((i) => i.form === "feed" && i.status === "new");
+  if (!seen.length) return { changeset: null };
+  const changeset = `cs-${9001 + skips.size}`;
+  skips.set(changeset, seen);
+  for (const item of seen) item.status = "skipped";
+  return { changeset };
+}
+export function unskipBundle(changeset: string): boolean {
+  const seen = skips.get(changeset);
+  for (const item of seen ?? []) item.status = "new";
+  return !!seen;
+}
+
 /** The mails of the people that you do not know. */
 const STRANGER_MAIL: Record<string, string> = {
   "m-60101": "Hello,\n\nSam Ortiz said that you two worked on the same team. Could you look at our pitch deck before Friday?\n\nMaria",
@@ -889,7 +908,8 @@ export function answer(path: string): unknown {
   if (name === "brief" && id?.startsWith("bundle-")) {
     const bundle = briefNow().bundles?.find((b) => `bundle-${b.rule}` === id);
     const limit = Number(url.searchParams.get("limit") ?? 50);
-    return bundle ? { count: bundle.count, items: bundle.items.slice(0, limit), next: bundle.count > limit ? "more" : null } : undefined;
+    const undo = [...skips].reverse().find(([, seen]) => seen.some((i) => i.status === "skipped"))?.[0] ?? null;
+    return bundle ? { count: bundle.count, items: bundle.items.slice(0, limit), next: bundle.count > limit ? "more" : null, bundle: { name: bundle.name, undo } } : undefined;
   }
   if (name === "records") return counts(items.filter((i) => i.form === "record"));
   if (name === "brief" && id === "hidden") return { count: hidden.length, items: hidden, next: null };

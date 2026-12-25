@@ -141,6 +141,8 @@ export type Bundle = Section & { rule: number; name: string };
 /** A sender at the gate. `known_as`: the address of a person you know with the same name (issue #370). `latest`: the date of its newest mail (R6-41). `newest`: the mail that came last, for `seen` of Later. */
 export type GateSender = { id: string; address: string; name: string | null; known_as?: string | null; count: number; latest?: string | null; newest?: string | null; items: Item[] };
 export type GatePage = { count: number; senders: GateSender[]; next: string | null };
+/** GET /api/brief/bundle-{rule}: a part of a bundle. `undo`: the changeset of its last Done, while the engine can take it back. */
+export type BundlePage = Page & { count: number; bundle: { name: string; undo: string | null } };
 /** The sender row after an answer at the gate. `changed` is false when the sender had this answer already, for example from another window. */
 export type GateAnswer = { id: string; address: string; name: string | null; kind: string; decided_by: string | null; declined: boolean; changed?: boolean };
 

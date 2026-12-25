@@ -84,7 +84,7 @@ export function step(page: string, doc: Doc): Pick<Step, "now" | "shows" | "wron
 }
 
 /** What the engine says about an answer. With `changed` false or no `record`, the thing had it already, for example from another window. */
-type Made = { changed?: boolean; entry?: string; record?: number | null } | null | undefined;
+type Made = { changed?: boolean; entry?: string; record?: number | null; changeset?: string } | null | undefined;
 
 /** Why a step did not work, for the person. `read`: the page has a newer answer of the engine, so it shows what is true. */
 export function why(error: unknown, otherwise: string, read = false): string {
