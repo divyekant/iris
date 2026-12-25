@@ -22,7 +22,7 @@
   import { own, post, UNREACHABLE, type Action, type Changeset, type Status } from "../../api";
   import { key, mail, shown, waits } from "../../review";
   import { stopState } from "../../stop.svelte.ts";
-  import { answer, approve, asked, asks, became, did, detail, ended, fate, listens, looks, nothing, replied, ruled, some, title, waited, wanted, who, type Answer, type Halt } from "../change";
+  import { answer, approve, asked, asks, became, did, detail, earlier, ended, fate, listens, looks, nothing, replied, ruled, some, title, waited, wanted, who, type Answer, type Halt } from "../change";
   import { batches, load, type Read } from "../change-read";
   import { outbox } from "../leaving.svelte.ts";
   import { plain, whom } from "../letter";
@@ -173,7 +173,9 @@
     if (!sent.has(name)) sent.set(name, crypto.randomUUID());
     mine.text = "";
     anyway = false;
-    const gone = await run({ words: text }, () => doc.write(async () => void (await post(`${path}/comments`, { revision, text, key: sent.get(name) }))), HOLD);
+    // Without an answer, the read after it says if the engine has the words. Then they do not come back to the field.
+    const has = ({ c }: Read) => !!c.comments?.some((k) => k.revision === revision && k.text === text);
+    const gone = await run({ words: text }, () => doc.write(async () => void (await post(`${path}/comments`, { revision, text, key: sent.get(name) })), has), HOLD);
     // Undo, or it did not work: the words are in the field again.
     if (!gone && !mine.text) mine.text = text;
   }
@@ -266,6 +268,7 @@
   /** A change that waits no more: what became of it. */
   const decided = (a: Action) => ({ quiet: true, sign: ["denied", "cancelled", "expired"].includes(a.decision?.state ?? "") ? "no" as const : "yes" as const, note: result && same(result.no, a) ? "" : fate(a) });
   const lead = $derived(c && replied(c) && !result ? replied(c) : "");
+  const older = $derived(c ? earlier(c, lead, asking ? says : "") : []);
   const accounts = $derived([...new Set(all.flatMap((a) => a.targets.accounts ?? []))].map((a) => access.accounts[a]).filter(Boolean));
   const facts = $derived([
     ...(c?.submitted ? [{ name: "Asked at", value: agoAt(c.submitted) }] : []),
@@ -343,6 +346,10 @@
       <h2 class="voice">Decided without you</h2>
       <ul>{#each rules as a (key(a))}{@render part(a, decided(a))}{/each}</ul>
     {/if}
+    {#if older.length}
+      <h2 class="voice">You asked before</h2>
+      <ul class="words">{#each older as k, i (i)}<li><p>{k.text}</p><p class="fine muted">{agoAt(k.at)}</p></li>{/each}</ul>
+    {/if}
   </Page>
 {:else}
   <Lost from={doc} name="request" />
@@ -351,6 +358,17 @@
 <style>
   ul {
     margin-top: 16px;
+  }
+  .words {
+    margin-top: 8px;
+  }
+  .words li {
+    padding: 8px 0;
+    overflow-wrap: anywhere;
+    white-space: pre-line;
+  }
+  .words li + li {
+    border-top: 1px solid var(--tint-line);
   }
   .steps:not(:empty) {
     border-top: 1px solid var(--tint-line);

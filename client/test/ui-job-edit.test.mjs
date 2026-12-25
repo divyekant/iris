@@ -155,6 +155,8 @@ test("the date: a day is its end, and an empty field is no date", async () => {
 test("choose the mail: the job gets exactly the mails that the person saw", async () => {
   const { page, at } = await start(DESKTOP, {}, true);
   await says(page, "These are your newest mails.");
+  // The page belongs to the job, so its row in the list stays marked.
+  assert.equal(await page.locator('.list [data-k="r:j-150"] [aria-current="true"]').count(), 1);
   await page.getByLabel("Search your mail").fill("bank");
   await page.getByRole("checkbox", { name: /Our new bank details/ }).click();
   // The job cannot read one of them, so its sender has no name here.
@@ -173,6 +175,13 @@ test("choose the mail: the job gets exactly the mails that the person saw", asyn
   // Back in the edit, the job has them.
   await page.getByRole("heading", { level: 1, name: "Edit this job" }).waitFor();
   await says(page, "Our new bank details");
+  await end(page);
+});
+
+test("an inbox with no other mail says so, and names no mail that is not there", async () => {
+  const { page } = await start(DESKTOP, { mail: [] }, true);
+  await says(page, "Your inbox has no other mail now. Search for an older one.");
+  assert.equal(await page.getByText("These are your newest mails.").count(), 0);
   await end(page);
 });
 

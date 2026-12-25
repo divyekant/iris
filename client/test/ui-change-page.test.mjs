@@ -274,6 +274,21 @@ test("phone: words to the author keep No and Approve, go out once, and the new v
   at.revise([action(1, "archive", 1000, 412)], "Only the newsletters.");
   await comes(page, "This is the new version. You asked: “Keep the receipts.”");
   await button(page, "Approve").waitFor();
+  const before = page.locator("main .words li");
+  assert.equal(await before.count(), 0);
+  // A second question to the author: the older words stand at the end of the page, and each one is there one time.
+  // The engine has your words, so the field is empty again, and it opens with a press.
+  await button(page, "Ask to change").click();
+  assert.equal(await page.getByRole("textbox").inputValue(), "");
+  await page.getByRole("textbox").fill("Also the tickets.");
+  await button(page, "Ask").click();
+  await page.clock.runFor(6000);
+  await until(() => at.doc.comments?.length === 2);
+  at.revise([action(1, "archive", 1000, 400)], "Without the tickets.");
+  await comes(page, "This is the new version. You asked: “Also the tickets.”");
+  await page.getByRole("heading", { name: "You asked before" }).waitFor();
+  assert.deepEqual(await before.locator("p:first-child").allInnerTexts(), ["Keep the receipts."]);
+  assert.match(await before.locator("p").last().innerText(), /\d:\d\d [AP]M/);
   await end(page);
 });
 

@@ -3,7 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { load } from "./render.mjs";
 
-const { answer, approve, asked, asks, did, detail, fate, looks, mailLine, replied, ruled, some, thingLine, title, wanted, who } = await load("/src/ui/change.ts");
+const { answer, approve, asked, asks, did, detail, earlier, fate, looks, mailLine, replied, ruled, some, thingLine, title, wanted, who } = await load("/src/ui/change.ts");
 const { batches, load: read } = await load("/src/ui/change-read.ts");
 (await load("/src/access.svelte.ts")).access.zone = "UTC";
 
@@ -105,6 +105,14 @@ test("what a rule decided stands apart, and your words belong to their version",
   c.actions[0].revision = c.actions[1].revision = 2;
   assert.deepEqual([asked(c), ruled(c)].map((l) => l.map((a) => a.n)), [[1], [4]]);
   assert.deepEqual([replied(c), wanted(c)], ["Keep the receipts.", ""]);
+  // The page shows each of your words one time: the newest ones above, and all others in their own list.
+  const said = (revision, text) => ({ revision, text, at: "2026-11-16T09:00:00Z" });
+  const many = { ...c, comments: [said(1, "One"), said(1, "Two"), said(2, "Three"), said(2, "Four")] };
+  const rest = (lead, says) => earlier(many, lead, says).map((k) => k.text);
+  assert.deepEqual([replied(many), wanted(many)], ["Two", "Four"]);
+  assert.deepEqual([rest("Two", "Four"), rest("Two", ""), rest("", "Four"), rest("", "")], [["One", "Three"], ["One", "Three", "Four"], ["One", "Two", "Three"], ["One", "Two", "Three", "Four"]]);
+  // While your new words go out, the page shows them, and the engine does not have them yet.
+  assert.deepEqual([rest("Two", "Five"), earlier(request([act(1, "archive", 1)]), "", "")], [["One", "Three", "Four"], []]);
   // A request that your rules decided in full still shows its changes.
   assert.deepEqual([asked(request([rule])).length, ruled(request([rule])).length], [1, 0]);
   assert.equal(answer({ c: request([rule]), entries: {} }, "").title, "Your rules answered this");

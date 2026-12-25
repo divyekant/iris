@@ -76,6 +76,9 @@ test("the search of any question is its words in their order, with no small word
 const mail = { id: "m-1", thread: "t-1", date: "2026-11-16T08:12:00Z", from: { name: "Dana Whitfield", address: "dana@northwind.example" }, subject: "Contract", labels: ["INBOX"] };
 test("the row of a mail: the sender and the day, and the address of a dangerous sender", () => {
   assert.deepEqual(mailRow(mail, false, NOW), { id: "m-1", title: "Contract", sub: "Dana Whitfield, Yesterday", face: { text: "DW" }, chip: undefined });
+  // The sender chooses the date of a mail. The row has the day when it came to the mailbox, as the page of the mail has.
+  assert.equal(mailRow({ ...mail, received: "2026-11-14T08:12:00Z" }, false, NOW).sub, "Dana Whitfield, Nov 14");
+  assert.equal(mailRow({ ...mail, received: null }, false, NOW).sub, "Dana Whitfield");
   const bad = mailRow({ ...mail, subject: "" }, true, NOW);
   assert.equal(bad.title, "(no subject)");
   assert.equal(bad.sub, "dana@northwind.example, Yesterday");

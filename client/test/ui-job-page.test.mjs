@@ -207,6 +207,14 @@ test("a finished job shows what happened and asks nothing. A job that is gone sa
   const gone = await start(DESKTOP, { doc: null });
   await says(gone.page, "Iris does not have this job.");
   await says(gone.page, "It is not here any more, or its address is wrong.");
+  // Its edit and the choice of its mail say the same.
+  for (const page of ["edit", "reads"]) {
+    await gone.page.evaluate((to) => (location.hash = `#/activity/jobs/${to}/j-150`), page);
+    await gone.page.waitForFunction((to) => location.hash.includes(to), page);
+    await says(gone.page, "Iris does not have this job.");
+    await says(gone.page, "It is not here any more, or its address is wrong.");
+    assert.equal(await gone.page.getByText(/not found/i).count(), 0);
+  }
   await end(gone.page);
 });
 

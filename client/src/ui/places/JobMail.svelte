@@ -28,6 +28,7 @@
   import Btn from "../parts/Btn.svelte";
   import Input from "../parts/Input.svelte";
   import Line from "../parts/Line.svelte";
+  import Lost from "../parts/Lost.svelte";
   import Page from "../parts/Page.svelte";
   import Switch from "../parts/Switch.svelte";
   import Way from "../parts/Way.svelte";
@@ -145,7 +146,7 @@
     {#if !over}
       <Input label="Search your mail" hint="A name or a word" still={busy} bind:value={() => mine.text, (v) => ((mine.text = v), (limit = STEP))} />
       {#if trouble}<div class="box bad" role="alert"><b>That did not work</b><span>{trouble}</span></div>{/if}
-      {#if hits && !hits.q && !old}<p class="note">These are your newest mails.</p>
+      {#if hits && !hits.q && !old}<p class="note">{threads.length ? "These are your newest mails." : "Your inbox has no other mail now. Search for an older one."}</p>
       {:else if hits && !old && !threads.length}<p class="note">No mail has these words.</p>{/if}
       <ul class:old aria-busy={old}>
         {#each rows as r (r.thread)}
@@ -166,8 +167,8 @@
       {/if}
     {/if}
   </Page>
-{:else if doc.ready}
-  <Page title={doc.status === 404 ? "Iris does not have this job any more." : "Iris could not get this job."} voice line={doc.error} bar={doc.status === 404 ? undefined : { main: { label: "Try again", act: () => void doc.again() } }} />
+{:else}
+  <Lost from={doc} name="job" />
 {/if}
 
 <style>

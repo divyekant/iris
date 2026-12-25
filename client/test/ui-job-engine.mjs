@@ -42,8 +42,8 @@ export function job(state = "needs_you", { goal = GOAL, due = time(Date.now() + 
 }
 
 /** Answer the calls of the page. `at` is the state that the test reads and changes. `fail(call)` can give a status, "down", "lost" for no answer after the write, "late" for a 500 after it, or "cut" for an answer that nobody can read. */
-export async function engine(page, { doc = job(), stopped = false, model = { provider: "anthropic", has_key: true }, fail = () => 0, slow = 0 } = {}) {
-  const at = { doc, stopped, model, calls: [], mail: structuredClone(MAIL), policy: { mode: "apply", version: 7, next_id: 30, rules: [], error: null, file: { state: "same" } } };
+export async function engine(page, { doc = job(), stopped = false, model = { provider: "anthropic", has_key: true }, fail = () => 0, slow = 0, mail = MAIL } = {}) {
+  const at = { doc, stopped, model, calls: [], mail: structuredClone(mail), policy: { mode: "apply", version: 7, next_id: 30, rules: [], error: null, file: { state: "same" } } };
   const move = (event) => {
     const j = at.doc.job;
     const { wait: _w, question: _q, end: _e, ...rest } = j;
