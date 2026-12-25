@@ -232,7 +232,7 @@
       <Command text={command(d)} />
       <p class="note">Run this in the Terminal of the computer that runs Iris. You can also write <code>codex</code>, or a name from your own list of programs.</p>
     {/if}
-    <h2 class="voice">{at === "done" || end ? "What happened" : "What happened so far"}</h2>
+    {#if at === "done" || end}<h2 class="voice">What happened</h2>{:else}<h2 class="voice">What happened so far</h2>{/if}
     <Steps steps={list} />
   </Page>
 {:else if doc.ready}

@@ -62,8 +62,9 @@ $effect.root(() => {
       const old = known(at);
       // Only a list from after the answer can have a new question. An old list can have an older one than the page had.
       const fresh = Object.fromEntries(Object.entries(known()).filter(([name]) => !old[name as keyof typeof old]));
-      const next = version && find(fresh, [page])?.version;
-      if ((next && next !== version) || (nav.page !== page && !find(old, [page, ...told]))) delete answers[page];
+      // A notice of a job has no version. The engine closes it with the answer, so one that is still there is about a new question.
+      const next = version ? find(fresh, [page]) : undefined;
+      if ((next && next.version !== version) || (nav.page !== page && !find(old, [page, ...told]))) delete answers[page];
     }
   });
 });

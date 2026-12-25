@@ -398,6 +398,27 @@ test("the notice of the old question stays in a list that does not load: a new q
   await end(page);
 });
 
+test("the list of the questions does not load after the answer: the notice of a new question wakes the row", async () => {
+  let down = false;
+  const { page, at } = await start(DESKTOP, { doc: job(), fail: ({ path, sends }) => (down && !sends && path === "jobs" ? 503 : 0) });
+  let notices = [];
+  await page.route("**/api/notices?**", (route) => route.fulfill({ json: { count: notices.length, notices, next: null } }));
+  await page.reload();
+  await row(page).waitFor();
+  down = true;
+  await button(page, "One year").click();
+  await page.clock.runFor(5500);
+  await until(() => at.calls.length);
+  await row(page).getByText("You answered").waitFor();
+  notices = [{ id: "n-9", rule: null, rule_name: null, title: "Iris", text: "Which start date?", created: "2026-11-16T14:12:00Z", message: null, job: "j-150" }];
+  at.move({ state: "needs_you", by: "agent", question: "Which start date?" });
+  await comes(page, "Which start date?");
+  await page.clock.runFor(61_000);
+  await row(page).getByText("You answered").waitFor({ state: "detached" });
+  await row(page).waitFor();
+  await end(page);
+});
+
 test("the agent does not start after the answer: the page says so when the time is over, with no change of the job", async () => {
   const answered = job("needs_you");
   answered.job = { ...answered.job, state: "working", question: null, events: [...answered.job.events, { at: new Date().toISOString(), state: "working", by: "person", answer: "One year" }] };
