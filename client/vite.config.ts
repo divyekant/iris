@@ -223,8 +223,10 @@ export default defineConfig(({ mode }) => {
             res.end(JSON.stringify({ error: "The fixtures do not save this change." }));
             return;
           }
-          const body = answer(url);
-          res.statusCode = body === undefined ? 404 : 200;
+          const found = answer(url);
+          // An answer with a status of its own is a pair, such as [400, { error }].
+          const [status, body] = Array.isArray(found) && typeof found[0] === "number" ? (found as [number, unknown]) : [found === undefined ? 404 : 200, found];
+          res.statusCode = status;
           res.setHeader("content-type", "application/json");
           res.end(JSON.stringify(body ?? { error: "Not found." }));
         });

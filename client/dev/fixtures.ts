@@ -334,6 +334,7 @@ export const policy: Policy = {
 };
 
 const HEADS: Record<string, [string, string, string, string]> = {
+  "m-90": ["t-90", "Consulate Visa Office", "visa@consulate.example", "Your visa application: decision"],
   "m-50101": ["t-7712", "Morning Brew", "crew@morningbrew.example", "The week in markets, in five minutes"],
   "m-50102": ["t-7712", "Morning Brew", "crew@morningbrew.example", "Why oil fell on Tuesday"],
   "m-50140": ["t-7713", "Product Hunt Daily", "hello@producthunt.example", "Top launches of the week"],
@@ -361,6 +362,7 @@ const PUBLISHERS = [
 const ASK_MAIL: Record<string, string> = {
   "m-55210": "Hi,\n\nCould you review section 4 by Tuesday? The board meets on Wednesday.\n\nPriya",
   "m-55211": "Thanks, Priya. I will send it on Monday.",
+  "m-90": "Dear applicant,\n\nWe completed the review of your application. Your visa is approved.\n\nCollect your passport from Monday, November 23, between 9 AM and noon. Bring the receipt and a photo ID.",
   "m-53500": "Booking reference QX7K2P\n\nYour flight to Tokyo leaves on 10 December at 11:05 and lands on 11 December at 07:40, Tokyo time. The gate shows 24 hours before departure.",
 };
 
@@ -400,6 +402,20 @@ function summaryOf(id: string): Target {
   const [thread, name, address, subject] = head ?? [`t-${num}`, ...PUBLISHERS[num % PUBLISHERS.length]];
   const date = new Date(Date.UTC(2026, 10, 15, 8) - (num % 61) * 3_600_000).toISOString();
   return { id, thread, date, from: { name, address }, subject, labels: ["INBOX"] };
+}
+
+/** The mails with a head, by the words of their head and text. With `open`, the last word can be the start of a word. */
+function search(text: string, open: boolean, limit: number): { messages: Summary[]; hostile: string[] } | [number, unknown] {
+  const empty = /(^|\s)(from|to|after|before|label|form):(\s|$)/.exec(text);
+  if (empty) return [400, { error: `search: the filter ${empty[2]}: has no value` }];
+  const split = (words: string) => words.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+  const words = split(text.replace(/(^|\s)(from|to|label|form):/g, " "));
+  const messages = Object.keys(HEADS).filter((id) => {
+    const [, name, address, subject] = HEADS[id];
+    const has = split(`${name} ${address} ${subject} ${ASK_MAIL[id] ?? ""}`);
+    return words.every((word, i) => has.some((h) => h === word || (open && i === words.length - 1 && !/\s$/.test(text) && h.startsWith(word))));
+  }).map((id) => summaryOf(id)).filter((m): m is Summary => !("gone" in m)).sort((a, b) => (b.date ?? "").localeCompare(a.date ?? ""));
+  return { messages: messages.slice(0, limit), hostile: messages.map((m) => m.id).filter((id) => id === "m-9003") };
 }
 
 const action = (a: Partial<Action> & Pick<Action, "n" | "verb" | "resolved">): Action => ({
@@ -711,7 +727,7 @@ export function answer(path: string): unknown {
   if (name === "changesets" && id && url.pathname.endsWith("/drafts")) return drafts[id] ? { drafts: drafts[id] } : undefined;
   if (name === "changesets" && id) return changesets.find((c) => c.id === id);
   if (name === "changesets") return { changesets };
-  if (name === "search") return { messages: q.get("q") ? ["m-55210", "m-55211", "m-55380"].map(summaryOf) : [] };
+  if (name === "search") return search(q.get("q") ?? "", q.get("open") === "true", Number(q.get("limit") ?? 50));
   if (name === "jobs" && id && url.pathname.includes("/scope/")) return jobDetails[id] && scopePreview(decodeURIComponent(url.pathname.split("/").pop()!));
   if (name === "policy") return policy;
   if (name === "watches") return watches;
