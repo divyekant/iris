@@ -237,7 +237,7 @@ test("a mail came after the person saw the row: Later does not hide it, and the 
   await end(page);
 });
 
-test("another thing came into the bundle after the person saw its row, and one went away: Done takes only what was there", async () => {
+test("another thing came into the bundle after the person saw its row, and one went away: Done names only what was there", async () => {
   let more = 0;
   const brief = (b) => ({ ...b, bundles: b.bundles.map((x) => ({ ...x, count: 2 + more, takes: more ? "90,12,7" : "12,11" })) });
   const page = await start({ brief, "POST brief/bundle-3/skip": { changeset: "cs-9001" } }, "s-901");
@@ -248,7 +248,7 @@ test("another thing came into the bundle after the person saw its row, and one w
   await row(page, "bundle/3").getByText("3", { exact: true }).waitFor();
   await page.push(row(page, "bundle/3"), 140, 0);
   await says(page, "Done");
-  assert.deepEqual(page.sent, [["brief/bundle-3/skip", { takes: "12" }]]);
+  assert.deepEqual(page.sent, [["brief/bundle-3/skip", { takes: "12,11" }]]);
   await end(page);
 });
 

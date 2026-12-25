@@ -416,7 +416,7 @@ test("a late mail of a conversation and a new letter of a bundle are not in the 
   const next = arrange(at(late, "Hi", 3, 4, 5), { board: first.board, page: "", answers: {} });
   assert.deepEqual(holds(next), ["v-1: m-1", "bundle/3: 4,5"]);
   // The row says the words of the new mail, so the person sees it.
-  assert.deepEqual(holds(arrange(at(late, "Are you there?", 3, 5), { board: next.board, page: "", answers: {} })), ["v-1: m-1,m-10", "bundle/3: 5"]);
+  assert.deepEqual(holds(arrange(at(late, "Are you there?", 3, 5), { board: next.board, page: "", answers: {} })), ["v-1: m-1,m-10", "bundle/3: 4,5"]);
   // Another window did each letter that the person saw. Done takes nothing then, also when a new letter came.
   for (const now of [[], [3]]) {
     const none = arrange(at(late, "Hi", ...(now.length ? now : [9]), ...now).map((g) => ({ ...g, things: g.things.map((t) => (t.takes === undefined ? t : { ...t, takes: now.join() })) })), { board: next.board, page: "", answers: {} });

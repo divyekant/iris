@@ -140,10 +140,10 @@ function conversation(item: Item): Thing {
   return { id: item.id, title: item.title, holds: mailsOf(item), sub: latest ? `${party(latest.from)}: ${latest.snippet}` : party(other(item)), said: !!latest, face: face(other(item)), of: "conversations" };
 }
 
-/** The letters of a bundle that are in both. */
-const both = (takes: string, now: string): string => {
-  const left = new Set(now.split(","));
-  return takes.split(",").filter((row) => left.has(row)).join();
+/** If a letter of the row is still in the bundle. The engine knows which ones: `takes` of now can leave out an older one. */
+const some = (takes: string, now: string): boolean => {
+  const left = new Set(now && now.split(","));
+  return takes.split(",").some((row) => left.has(row));
 };
 const signal = (item: Item): Thing => ({ id: item.id, title: item.title, sub: party(item.issuer), face: shop(item.issuer) });
 const code = (item: Item): Thing => ({
@@ -464,7 +464,7 @@ export function arrange(fresh: Group[], { board: old = { places: [], rest: [], o
         const { id, sub, holds, takes } = place.thing;
         const same = id === thing.id && !(thing.said && thing.sub !== sub);
         const { holds: _, takes: now, ...words } = thing;
-        Object.assign(place, { thing: same ? { ...words, ...(holds && { holds }), ...(takes && { takes: both(takes, now ?? "") }) } : thing, here: true });
+        Object.assign(place, { thing: same ? { ...words, ...(holds && { holds }), ...(takes && { takes: some(takes, now ?? "") ? takes : "" }) } : thing, here: true });
         if (needs(group) && order(group.name) < order(place.name)) up++;
       } else if (moves || (thing.id === page && !known.length)) put(group.name, thing, group.things.slice(0, group.things.indexOf(thing)));
       else waits.push({ group, thing, known: !!known.length });
