@@ -27,7 +27,7 @@ test("the app has the Stop button in the header, and the band above each view af
     assert.equal(app.target.querySelector("header button.stop-all"), null);
   } finally {
     app.destroy();
-    const { stopState } = await load("/src/views/Stop.svelte");
+    const { stopState } = await load("/src/stop.svelte.ts");
     Object.assign(stopState, { stopped: false, since: null, known: true });
   }
 });
@@ -67,7 +67,7 @@ test("an open app shows a stop at the terminal within 30 seconds, with no naviga
   } finally {
     app.destroy();
     mock.timers.reset();
-    const { stopState } = await load("/src/views/Stop.svelte");
+    const { stopState } = await load("/src/stop.svelte.ts");
     Object.assign(stopState, { stopped: false, since: null, known: true });
   }
 });
