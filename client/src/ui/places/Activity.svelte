@@ -65,7 +65,8 @@
       {#if work.data}{@render group("jobs", "Jobs", "jobs")}{/if}
     </Group>
   {/if}
-  {#if steps.data}
+  <!-- The row of what the rules hide comes from another read, so it shows also when the steps do not. -->
+  {#if steps.data || (steps.ready && kept.data?.count)}
     {#each days.groups as { name, things }, n (name)}
       <Group title={n ? name : "What happened"} way={n ? undefined : () => show("history")}>
         <ActivityRows rows={things} none={board.current ? "Nothing yet today." : ""} more={days.cut && n === days.groups.length - 1 ? () => show("history") : undefined} label="Show older" />

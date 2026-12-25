@@ -53,8 +53,8 @@ pub use later::{
     later, remove_later, set_later, settle_later, Later, LaterPage, Thing, LATER_IN_BRIEF,
 };
 pub use ledger::{
-    dismiss_unconfirmed, entry_messages, ledger, undo_entry, unknown_messages, LedgerEntry,
-    LedgerPage, Unconfirmed,
+    dismiss_unconfirmed, entry_messages, ledger, ledger_entry, undo_entry, unknown_messages,
+    LedgerEntry, LedgerPage, Unconfirmed,
 };
 pub use matters::{
     confirm_matter, create_matter, decline_matter, delete_matter, edit_matter, matter, matters,
@@ -175,6 +175,7 @@ fn routes(
         .route("/api/brief/{section}", get(get_brief_section))
         .route("/api/handled", get(get_handled))
         .route("/api/ledger", get(get_ledger))
+        .route("/api/ledger/{id}", get(get_ledger_entry))
         .route("/api/ledger/{id}/undo", post(post_undo))
         .route("/api/ledger/{id}/unknown", get(get_unknown))
         .route("/api/ledger/{id}/messages", get(get_entry_messages))
@@ -412,6 +413,11 @@ async fn get_unknown(
         unknown_messages(&s, &id, q.limit.unwrap_or(50), q.after.as_deref())?
             .map_or_else(not_found, |v| Json(v).into_response()),
     )
+}
+
+/// One ledger entry (card R6-39).
+async fn get_ledger_entry(State(s): State<Arc<Store>>, Path(id): Path<String>) -> Result<Response> {
+    Ok(ledger_entry(&s, &id)?.map_or_else(not_found, |e| Json(e).into_response()))
 }
 
 /// The messages of a ledger entry, with the ones that are back (card R6-42).
