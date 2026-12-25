@@ -297,3 +297,17 @@ test("another page of Iris does not stop the hold of a final step, and a reload 
   assert.deepEqual(sent, ["/api/one"]);
   await page.close();
 });
+
+test("with no open page, the iris stands in the middle, above its words", async () => {
+  for (const width of [900, 1280, 1920]) {
+    const page = await browser.newPage({ viewport: { width, height: 800 }, reducedMotion: "reduce" });
+    await page.goto(`${base}?look=new#/activity/jobs`);
+    await page.getByRole("heading", { level: 1, name: "Pick one on the left." }).waitFor();
+    const [room, eye, words] = await page.locator(".rest").evaluate((rest) => [rest, rest.querySelector(".eye"), rest.querySelector("h1")].map((e) => {
+      const at = e.getBoundingClientRect();
+      return Math.round(at.left + at.width / 2);
+    }));
+    assert.ok(Math.abs(room - eye) <= 1 && Math.abs(room - words) <= 1, `${width}: ${room} ${eye} ${words}`);
+    await page.close();
+  }
+});
