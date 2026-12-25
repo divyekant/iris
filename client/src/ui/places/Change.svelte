@@ -11,7 +11,7 @@
   const steps: Record<string, Step> = $state({});
   const off: Record<string, boolean> = $state({});
   // One key for one text on one version: the engine keeps a text that goes out twice only once.
-  const sent = new Map<string, { key: string; had: number }>();
+  const sent = new Map<string, string>();
   let count = 0;
 </script>
 
@@ -19,7 +19,7 @@
   import { onDestroy, untrack } from "svelte";
   import { access } from "../../access.svelte.ts";
   import { HOLD } from "../../act";
-  import { own, post, UNREACHABLE, type Action, type Changeset, type Status } from "../../api";
+  import { own, post, silence, type Action, type Changeset, type Status } from "../../api";
   import { key, mail, shown, waits } from "../../review";
   import { stopState } from "../../stop.svelte.ts";
   import { answer, approve, asked, asks, became, did, detail, earlier, ended, fate, listens, looks, nothing, replied, ruled, some, title, waited, wanted, who, type Answer, type Halt } from "../change";
@@ -128,9 +128,11 @@
     if (said) settle(id, said, "done", sure(end), `${it?.c.revision}`);
     return end;
   }
+  /** Nobody knows if the engine did it. */
+  const unsure = (e: unknown) => silence(e) || ((e as { status?: number }).status ?? 500) >= 500;
   function why(e: unknown): string {
     const code = (e as { status?: number }).status;
-    steps[id].unsure = code === undefined || code >= 500 || (e as Error).message === UNREACHABLE;
+    steps[id].unsure = unsure(e);
     if (steps[id].part) return "Iris took a part of your answer. The changes with a tick still wait for you.";
     if (code === 409) return "The request changed, so Iris did not do it. Here is the request as it is now.";
     if (steps[id].unsure) return "Iris got no answer from its engine. Here is the request as it is now.";
@@ -170,14 +172,14 @@
     const text = mine.text.trim();
     const revision = c?.revision ?? 0;
     const name = `${id}:${revision}:${text}`;
-    // Without an answer, the read after it says if the engine has the words: one more time than before the first try.
-    const times = (r?: Read) => (r?.c.comments ?? []).filter((k) => k.revision === revision && k.text === text).length;
-    if (!sent.has(name)) sent.set(name, { key: crypto.randomUUID(), had: times(doc.data) });
-    const { key, had } = sent.get(name)!;
+    if (!sent.has(name)) sent.set(name, crypto.randomUUID());
+    // No read says which words came with this key. So after no answer, the same call goes out one more time: its answer says it.
+    const send = () => post(`${path}/comments`, { revision, text, key: sent.get(name) });
+    const twice = () => send().catch((e) => (unsure(e) ? send() : Promise.reject(e)));
     mine.text = "";
     const was = anyway;
     anyway = false;
-    const gone = await run({ words: text }, () => doc.write(async () => void (await post(`${path}/comments`, { revision, text, key })), (now) => times(now) > had), HOLD);
+    const gone = await run({ words: text }, () => doc.write(async () => void (await twice())), HOLD);
     // The same words later are new words, so they get their own key.
     if (gone) sent.delete(name);
     // Undo, or it did not work: the page is as before, with the words in the field.
@@ -185,7 +187,7 @@
     if (!gone && !mine.text) mine.text = text;
   }
   // With no answer, the read after it says if the engine did it.
-  const failed = $derived(goes?.state === "failed" && !(now.unsure && !lost && (result || asking)));
+  const failed = $derived(goes?.state === "failed" && !(now.unsure && !lost && (result || (asking && says === now.words))));
   // A page that starts new does not say what went wrong before.
   onDestroy(() => {
     if (steps[id] && held(steps[id].key)?.state === "failed") delete steps[id];

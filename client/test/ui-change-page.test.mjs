@@ -260,12 +260,15 @@ test("phone: words to the author keep No and Approve, go out once, and the new v
   await button(page, /Edit/).click();
   await button(page, "Ask").click();
   await page.clock.runFor(6000);
-  // The engine has the words, also when its answer is lost.
+  // The answer is lost, so the same call goes out again. The key is the same, and the engine keeps the words one time.
   await button(page, "Undo").waitFor({ state: "detached" });
   await says(page, /The new version comes back to your brief/);
-  await until(() => at.doc.comments?.length === 1);
-  assert.deepEqual(sent("/comments").map(([, b]) => [b.revision, b.text]), [[1, "Keep the receipts."]]);
-  assert.match(sent("/comments")[0][1].key, /^[\w-]{16,64}$/);
+  await until(() => sent("/comments").length === 2);
+  const [first, second] = sent("/comments").map(([, b]) => b);
+  assert.deepEqual([first.revision, first.text], [1, "Keep the receipts."]);
+  assert.match(first.key, /^[\w-]{16,64}$/);
+  assert.deepEqual(second, first);
+  assert.equal(at.doc.comments.length, 1);
   // The author takes long: the person can still decide this version.
   await button(page, "More").click();
   await page.getByText("Decide now").click();
@@ -292,32 +295,54 @@ test("phone: words to the author keep No and Approve, go out once, and the new v
   await end(page);
 });
 
-test("the same words a second time are new words, and they stay in the field until Iris has them", async () => {
+test("words that did not arrive stay in the field, also when another window asked for the same", async () => {
   const keys = [];
-  // The second call gets no answer, and the words did not arrive.
-  const fail = ({ path, body }) => (path.endsWith("/comments") && keys.push(body.key) === 2 ? "down" : 0);
+  // Two sends do not arrive: a fault of the engine, then no answer. In that time, the words of another window arrive.
+  let lose = 0;
+  let theirs = "";
+  const fail = ({ path, body, at }) => {
+    if (!path.endsWith("/comments")) return 0;
+    keys.push(body.key);
+    if (lose === 0) return 0;
+    if (--lose) return 500;
+    (at.doc.comments ??= []).push({ revision: body.revision, text: theirs, key: "the-other-window", at: at.doc.submitted });
+    return "down";
+  };
   const { page, at } = await start(PHONE, { ...AGENT, fail });
-  const ask = async () => {
+  const words = () => page.getByRole("textbox").inputValue();
+  const again = async () => {
+    await button(page, "More").click();
+    await page.getByText("Decide now").click();
+    // The words that did not arrive stand on the page, with a way to edit them.
+    await button(page, /^(Edit|Ask to change)/).click();
+  };
+  const ask = async (text) => {
+    if (text) await page.getByRole("textbox").fill(text);
     await button(page, "Ask").click();
     await page.clock.runFor(6000);
   };
+  const [mine, other] = ["Keep the receipts.", "Only the news."];
+  // The first words do not arrive, and the page shows the words of the other window. It says that yours did not work.
   await button(page, "Ask to change").click();
-  await page.getByRole("textbox").fill("Keep the receipts.");
-  await ask();
-  await says(page, "You asked for a change");
-  await until(() => at.doc.comments?.length === 1);
-  await button(page, "More").click();
-  await page.getByText("Decide now").click();
-  await button(page, "Ask to change").click();
-  await page.getByRole("textbox").fill("Keep the receipts.");
-  await ask();
-  // The engine has these words from before, but not a second time.
+  [lose, theirs] = [2, other];
+  await ask(mine);
   await says(page, "That did not work");
-  await button(page, /Edit/).click();
-  assert.equal(await page.getByRole("textbox").inputValue(), "Keep the receipts.");
+  await says(page, `“${other}”`);
+  await again();
+  assert.equal(await words(), mine);
   await ask();
   await until(() => at.doc.comments.length === 2);
-  assert.ok(keys.length === 3 && keys[0] !== keys[1] && keys[1] === keys[2]);
+  assert.ok(keys.length === 3 && new Set(keys).size === 1, "the first try, its second send and the new try have one key");
+  // The same words a second time are new words, and words that are the same do not confirm them.
+  await again();
+  [lose, theirs] = [2, mine];
+  await ask(mine);
+  await says(page, "That did not work");
+  await button(page, /^Edit/).click();
+  assert.equal(await words(), mine);
+  await ask();
+  await until(() => at.doc.comments.length === 4);
+  assert.ok(keys.length === 6 && new Set(keys.slice(3)).size === 1 && keys[3] !== keys[0]);
   await end(page);
 });
 
