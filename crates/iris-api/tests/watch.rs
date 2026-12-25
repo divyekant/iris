@@ -79,3 +79,35 @@ async fn add_list_and_remove_a_watch() {
     assert_eq!(call(&s, Method::GET, "/api/watches", "").await.1, json!([]));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// The search says which watch an add of the same text gives, for each way
+/// to write the search. After the removal, no watch is there.
+#[tokio::test]
+async fn a_search_names_the_watch_that_waits_for_it() {
+    let dir = std::env::temp_dir().join(format!("iris-api-watch-same-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let s = Arc::new(Store::open(&dir).unwrap());
+    let post = |path: String, body: &'static str| {
+        let s = s.clone();
+        async move { call(&s, Method::POST, &path, body).await.1 }
+    };
+    post("/api/watches".into(), r#"{"text":"lease"}"#).await;
+    let w = post("/api/watches".into(), r#"{"text":"invoice from:dana"}"#).await;
+    let watch = |q: &'static str| {
+        let s = s.clone();
+        async move {
+            let uri = format!("/api/search?open=true&q={q}");
+            call(&s, Method::GET, &uri, "").await.1["watch"].clone()
+        }
+    };
+    for same in ["invoice%20from:dana", "from:Dana%20INVOICE,"] {
+        assert_eq!(watch(same).await, w["id"], "{same}");
+    }
+    for other in ["invoi%20from:dana", "invoice", "", "invoice%20FROM:dana"] {
+        assert_eq!(watch(other).await, Value::Null, "{other}");
+    }
+    let id = w["id"].as_str().unwrap();
+    post(format!("/api/watches/{id}/remove"), "{}").await;
+    assert_eq!(watch("invoice%20from:dana").await, Value::Null);
+    std::fs::remove_dir_all(&dir).unwrap();
+}

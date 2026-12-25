@@ -540,10 +540,14 @@ pub struct Found {
     /// The IDs of the hits that are hostile mail (`hostile_mail!`). A screen
     /// must not show the name that such a sender gives itself.
     pub hostile: Vec<String>,
+    /// The watch that waits for the same search. An add of a watch for this
+    /// text gives this one.
+    pub watch: Option<String>,
 }
 
-/// [`search`] for the screen, with the hits that are hostile mail. With
-/// `open`, the person still types: the last word can be the start of a word.
+/// [`search`] for the screen, with the hits that are hostile mail and the
+/// watch for this search. With `open`, the person still types: the last word
+/// can be the start of a word. A watch takes the full words.
 pub fn find(store: &Store, text: &str, open: bool, limit: u32) -> Result<Found> {
     check_limit(limit)?;
     let ids = match open {
@@ -565,7 +569,12 @@ pub fn find(store: &Store, text: &str, open: bool, limit: u32) -> Result<Found> 
             }
         }
         let messages = summaries(c, &ids)?;
-        Ok(Found { messages, hostile })
+        let watch = iris_store::waiting_watch(c, text)?.map(|id| format!("w-{id}"));
+        Ok(Found {
+            messages,
+            hostile,
+            watch,
+        })
     })?)
 }
 

@@ -55,23 +55,42 @@ const WAITS: &str = concat!("(watch.removed_at IS NULL AND NOT ", safe_match!(),
 const FULL: Error = Error::Watch("100 watches wait already: remove one first");
 
 /// The number of a search (column `watch.search`): the same for each watch
-/// whose text has the same [`Query::key`]. `None` when no watch has it yet.
-fn number_of(tx: &rusqlite::Connection, search: &Query) -> Result<Option<i64>> {
-    let key = search.key(tx)?;
+/// whose text has the same [`Query::key`]. It looks at the watches with the SQL
+/// condition `among`, and gives `None` when none of them has this search.
+fn number_of(c: &rusqlite::Connection, search: &Query, among: &str) -> Result<Option<i64>> {
+    let key = search.key(c)?;
     // One text of each search is enough, because all of them have one key.
-    let all: Vec<(i64, String)> = tx
-        .prepare("SELECT search, text FROM watch WHERE search IS NOT NULL GROUP BY search")?
+    let all: Vec<(i64, String)> = c
+        .prepare(&format!(
+            "SELECT search, text FROM watch WHERE {among} GROUP BY search"
+        ))?
         .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
         .collect::<rusqlite::Result<_>>()?;
     for (number, text) in all {
         // A text that a later version refuses is no search.
         if let Ok(other) = Query::parse(&text) {
-            if other.key(tx)? == key {
+            if other.key(c)? == key {
                 return Ok(Some(number));
             }
         }
     }
     Ok(None)
+}
+
+/// The first watch that waits and has the search number `number`.
+fn waits_with(c: &rusqlite::Connection, number: Option<i64>) -> Result<Option<i64>> {
+    Ok(c.query_row(
+        &format!("SELECT id FROM watch WHERE search = ?1 AND {WAITS} ORDER BY id LIMIT 1"),
+        [number],
+        |r| r.get(0),
+    )
+    .optional()?)
+}
+
+/// The watch that waits for the same search as `text`: [`Store::add_watch`]
+/// gives this one, and makes no new watch.
+pub fn waiting_watch(c: &rusqlite::Connection, text: &str) -> Result<Option<i64>> {
+    waits_with(c, number_of(c, &Query::parse(text)?, WAITS)?)
 }
 
 /// Migration 80: give each watch the number of its search, and write the
@@ -157,17 +176,8 @@ impl Store {
         }
         let search = Query::parse(text)?;
         self.write(|tx| {
-            let number = number_of(tx, &search)?;
-            let waits = tx
-                .query_row(
-                    &format!(
-                        "SELECT id FROM watch WHERE search = ?1 AND {WAITS} ORDER BY id LIMIT 1"
-                    ),
-                    [number],
-                    |r| r.get(0),
-                )
-                .optional()?;
-            if let Some(id) = waits {
+            let number = number_of(tx, &search, "search IS NOT NULL")?;
+            if let Some(id) = waits_with(tx, number)? {
                 return Ok(id);
             }
             check_room(tx)?;
