@@ -164,7 +164,8 @@ test("after two undos of a part, Do it again names its mails, and the card count
   engine.mails = [mail(1, back), mail(2, { can_undo: false })];
   await button(page, "Do it again for 1 mail").click();
   await says(page, "You did a part of this again");
-  assert.match(await card(page), /1 of 2 mails went back to your inbox\.$/);
+  // The title comes with the answer, and the count with the read after it.
+  await says(page, "1 of 2 mails went back to your inbox.");
   assert.deepEqual(page.posts, [["l-41/undo", {}]]);
   assert.equal(await page.locator(".result button").count(), 0);
   await end(page);

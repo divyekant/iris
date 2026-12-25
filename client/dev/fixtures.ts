@@ -4,6 +4,7 @@ import type { DraftContent, Outbox, Action, AskAnswer, DraftView, Brief, GateAns
 import { laterOf, type Seen } from "./later.ts";
 import type { MailFiles } from "../src/api";
 import type { Measures } from "../src/measures";
+import { SPECIAL, trust } from "./mails.ts";
 import youOwe from "../../docs/spec/schema/examples/commitment-you-owe.json" with { type: "json" };
 import owedToYou from "../../docs/spec/schema/examples/commitment-owed-to-you.json" with { type: "json" };
 import payment from "../../docs/spec/schema/examples/commitment-payment.json" with { type: "json" };
@@ -243,6 +244,7 @@ export function undoPost(id: string, text: string): [number, unknown] {
 }
 
 export function message(id: string): Message | undefined {
+  if (SPECIAL[id]) return SPECIAL[id];
   const item = items.find((i) => i.sources.some((s) => s.message === id));
   if (!item) return askMail(id);
   const source = item.sources.find((s) => s.message === id)!;
@@ -250,6 +252,7 @@ export function message(id: string): Message | undefined {
     id,
     thread: source.thread,
     date: item.created,
+    received: (HEADS[id] ? summaryOf(id) as Summary : { date: item.created }).date,
     from: { name: "Example Sender", address: "sender@example.com" },
     subject: item.title,
     labels: ["INBOX"],
@@ -260,6 +263,7 @@ export function message(id: string): Message | undefined {
     text: ASK_MAIL[id] ?? `${source.quote ?? item.title}\n\nThis is a fixture message, made from the open model examples.`,
     gone: false,
     hostile: [],
+    holds: [],
     items: items.filter((i) => i.sources.some((s) => s.message === id)).map((i) => i.id),
   };
 }
@@ -398,7 +402,7 @@ function askMail(id: string): Message | undefined {
   const text = ASK_MAIL[id];
   if (text === undefined) return undefined;
   const s = summaryOf(id) as Summary;
-  return { ...s, to: "you@example.com", cc: null, text, gone: false, hostile: [], items: [] };
+  return { ...s, received: s.date, to: "you@example.com", cc: null, text, gone: false, hostile: [], holds: [], items: [] };
 }
 
 /** POST /api/ask: a fixed answer for each kind of question, with no model. */
@@ -1016,6 +1020,7 @@ const answers = new Map<string, string[]>();
 
 /** Accept, decline or reopen a sender of the gate, as the engine does. */
 export function answerSender(id: string, answer: string): GateAnswer | undefined {
+  if (["p-9102", "p-9110"].includes(id) && ["trust", "reopen"].includes(answer)) return trust(id, answer);
   const sender = senders.find((s) => s.id === id);
   if (!sender || !["accept", "decline", "reopen"].includes(answer)) return undefined;
   const next = answer === "accept" ? "accepted" : answer === "decline" ? "declined" : "waiting";

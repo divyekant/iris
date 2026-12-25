@@ -203,6 +203,7 @@ fn routes(
         )
         .route("/api/items/{id}/{verb}", post(post_verb))
         .route("/api/search", get(get_search))
+        .route("/api/held", get(get_held))
         .route("/api/changesets", get(get_changesets))
         .route("/api/changesets/{id}", get(get_changeset))
         .route("/api/changesets/{id}/drafts", get(get_drafts))
@@ -918,6 +919,14 @@ async fn get_search(
     let q = query(q)?;
     let found = find(&s, &q.q, q.open, q.limit.unwrap_or(50))?;
     Ok(Json(found).into_response())
+}
+
+async fn get_held(
+    State(s): State<Arc<Store>>,
+    q: std::result::Result<Query<PageQuery>, QueryRejection>,
+) -> Result<Response> {
+    let q = query(q)?;
+    Ok(Json(held(&s, q.limit.unwrap_or(50), q.after.as_deref())?).into_response())
 }
 
 async fn get_message(State(s): State<Arc<Store>>, Path(id): Path<String>) -> Result<Response> {
