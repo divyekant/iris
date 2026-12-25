@@ -21,6 +21,7 @@ import Check from "./places/Check.svelte";
 import Did from "./places/Did.svelte";
 import Outgoing from "./places/Outgoing.svelte";
 import Slow from "./places/Slow.svelte";
+import Watch from "./places/Watch.svelte";
 import Write from "./places/Write.svelte";
 import Handled from "./places/Handled.svelte";
 import Hidden from "./places/Hidden.svelte";
@@ -63,6 +64,7 @@ export const PAGES: [RegExp, Component<{ id: string }> | Component][] = [
   [/^j-/, Job],
   [/^l-/, Did],
   [/^slow$/, Slow],
+  [/^w-/, Watch],
   [/^write/, Write as Component<{ id: string }>],
   [/^d-/, Outgoing as Component<{ id: string }>],
   [/^check$/, Check],
