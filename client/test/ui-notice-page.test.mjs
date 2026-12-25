@@ -420,6 +420,28 @@ test("Undo brings back only the notices that ended with this answer, and not one
   await page.close();
 });
 
+test("an answer that another window gave first ends no other notice, because it has no Undo", async () => {
+  // Two notices of one mail are one row.
+  const one = (all) => ({ ...all, notices: all.notices.filter((n) => n.id === "n-4" || n.id === "n-3").map((n) => ({ ...n, message: { ...n.message, id: "m-1", thread: "t-1" } })) });
+  const page = await at(DESKTOP, { notices: one }, NOTICE);
+  await button(page, "Done").waitFor();
+  assert.equal(await row(page, "n-3").count(), 0);
+  const other = (path) => page.evaluate((path) => fetch(`/api/notices/${path}`, { method: "POST", body: "{}" }).then((r) => r.status), path);
+  assert.equal(await other("n-4/done"), 200);
+  page.sent.length = 0;
+  await button(page, "Done").click();
+  await page.getByText("This is done").waitFor();
+  await button(page, "Next").waitFor();
+  assert.deepEqual(writes(page), ["notices/n-4/done"]);
+  // The other notice is a row of its own when the person goes on.
+  await page.clock.runFor(61_000);
+  await page.evaluate(() => (location.hash = "#/brief/s-901"));
+  await row(page, "n-3").waitFor();
+  assert.equal(await other("n-4/reopen"), 200);
+  assert.deepEqual(page.errors, []);
+  await page.close();
+});
+
 test("the engine refuses Undo: it goes away until the engine says it again", async () => {
   const page = await at(DESKTOP, { "POST items/s-901/undo": 409 }, CODE);
   await button(page, "Done").click();

@@ -23,7 +23,7 @@ export const answers: Record<string, Answer> = $state({});
 
 /**
  * The person answered the thing of `page`. `version`: the question or the request that the page shows, because the lists can come later. `work` ends when the engine has the answer. If it fails,
- * the thing comes back, and the page says why.
+ * the thing comes back, and the page says why. When it gives a list of IDs, only these ended with the answer.
  */
 export function settle(page: string, said: string, side: "done" | "later", work: Promise<unknown>, version?: string): void {
   const { told = [] } = find(known(), [page]) ?? {};
@@ -32,8 +32,10 @@ export function settle(page: string, said: string, side: "done" | "later", work:
   const mine = answers[page];
   const still = () => answers[page] === mine;
   work.then(
-    async () => {
+    async (ended) => {
       const at = moment();
+      // What did not end is a row of its own at once, also when the next read of the lists fails.
+      if (Array.isArray(ended) && still()) change(() => (mine.told = ended));
       await patient(refresh());
       if (still()) mine.at = at;
     },
