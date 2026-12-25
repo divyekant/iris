@@ -23,6 +23,8 @@ export class Live<T> {
   since = $state(0);
   /** The count of the components that show it now. */
   users = 0;
+  /** How many of them read it now. A component with no time reads nothing. */
+  readers = 0;
 
   #chain: Promise<unknown> = Promise.resolve();
   #waits = 0;
@@ -110,6 +112,7 @@ export function live<T>(path: string, every: number | (() => number | undefined)
   $effect(() => {
     thing.users++;
     if (ms === undefined) return () => void thing.users--;
+    thing.readers++;
     void thing.again();
     // A page that nobody sees reads nothing. It reads again when the person comes back.
     const seen = () => document.visibilityState === "visible" && thing.tick();
@@ -117,6 +120,7 @@ export function live<T>(path: string, every: number | (() => number | undefined)
     if (ms) document.addEventListener("visibilitychange", seen);
     return () => {
       thing.users--;
+      thing.readers--;
       clearInterval(timer);
       document.removeEventListener("visibilitychange", seen);
     };
@@ -129,7 +133,7 @@ export const again = (...paths: string[]): Promise<unknown> => Promise.all(paths
 
 /** Read each thing again that the person sees now, for example when the engine is there again. */
 export function wake(): void {
-  for (const thing of kept.values()) if (thing.users) thing.tick();
+  for (const thing of kept.values()) if (thing.readers) thing.tick();
 }
 
 /** The last answer for `path`, if somebody saw it. With `before`: only when its read started before this `moment`. */

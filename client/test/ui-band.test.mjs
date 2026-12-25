@@ -204,6 +204,7 @@ test("while Iris does not answer, the page and the words of the person stay, and
   await band(page).waitFor({ state: "detached" });
   await page.waitForTimeout(100);
   assert.equal(page.at.asked.brief, before + 1, "The list reads again at once, and one time.");
+  assert.equal(page.at.asked.outbox, undefined, "Iris was never stopped, so the band does not read the Outbox.");
   await end(page);
 });
 
