@@ -66,9 +66,12 @@ test("a stop shows over each page with what it means, and Resume starts Iris aga
 test("a stop at the terminal shows in 30 seconds, and a resume there takes the band away", async () => {
   const page = await start(PHONE);
   assert.equal(await band(page).count(), 0);
+  // The band reads each page of the Outbox, so it reads it only for the words of a stop.
+  await page.clock.runFor(60_000);
+  assert.equal(page.at.asked.outbox, undefined);
   page.at.stopped = true;
   await page.clock.runFor(30_000);
-  await says(page, "Iris is stopped");
+  await says(page, "After Resume");
   assert.equal(await words(page), "Iris is stopped since 9:02 AM. After Resume, 1 mail leaves in one minute.");
   page.at.stopped = false;
   await page.clock.runFor(30_000);

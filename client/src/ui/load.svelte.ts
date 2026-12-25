@@ -95,10 +95,10 @@ const kept = new Map<string, Live<unknown>>();
 
 /**
  * Read `path` for a component, now and each `every` ms while the component is there (0: only now).
- * `every` can be a function, for a time that changes.
+ * `every` can be a function, for a time that changes. While it gives nothing, the component reads nothing.
  * `read` is for an answer that needs more than one request.
  */
-export function live<T>(path: string, every: number | (() => number) = 0, read?: () => Promise<T>): Live<T> {
+export function live<T>(path: string, every: number | (() => number | undefined) = 0, read?: () => Promise<T>): Live<T> {
   const thing = (kept.get(path) as Live<T> | undefined) ?? new Live<T>(path, read);
   // The newest is at the end. What nobody shows goes away first, and what a component shows stays, so
   // that one thing never has two queues.
@@ -109,6 +109,7 @@ export function live<T>(path: string, every: number | (() => number) = 0, read?:
   const ms = $derived(typeof every === "function" ? every() : every);
   $effect(() => {
     thing.users++;
+    if (ms === undefined) return () => void thing.users--;
     void thing.again();
     // A page that nobody sees reads nothing. It reads again when the person comes back.
     const seen = () => document.visibilityState === "visible" && thing.tick();
