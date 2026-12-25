@@ -113,6 +113,9 @@
     width: 100%;
     max-width: 680px;
   }
+  .text {
+    position: relative;
+  }
   .text:last-child {
     padding-bottom: 48px;
   }
