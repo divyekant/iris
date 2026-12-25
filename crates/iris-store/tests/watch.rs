@@ -437,6 +437,57 @@ fn an_older_store_knows_which_mails_gave_a_notice() {
     assert_eq!(store.check_watches(NOW).unwrap(), []);
 }
 
+/// Migration 81: an older store does not know the first mail of a watch that
+/// has its next one. That mail gives no second notice to any watch of the
+/// search. A watch that never had a mail still finds the mail of before.
+#[test]
+fn an_older_watch_gives_no_second_notice_for_a_mail_it_does_not_know() {
+    let dir = TempDir::new("older-next");
+    let (store, acc) = setup(&dir);
+    let removed = store.add_watch("visa", NOW).unwrap();
+    store.remove_watch(removed, Some(NOW)).unwrap();
+    let w = store.add_watch("visa", NOW).unwrap();
+    let quiet = store.add_watch("lunch", NOW).unwrap();
+    let put =
+        |store: &Store, id: &str, text: &str| put(store, acc, msg(id, NOW, &["INBOX"], text, true));
+    let hostile = |store: &Store, id: i64, marks: &str| {
+        store
+            .write(|tx| {
+                tx.execute("UPDATE message SET hostile = ?2 WHERE id = ?1", (id, marks))?;
+                Ok(())
+            })
+            .unwrap()
+    };
+    let a = put(&store, "a", "visa");
+    assert_eq!(store.check_watches(NOW).unwrap(), [(w, a)]);
+    hostile(&store, a, "[\"phishing\"]");
+    let b = put(&store, "b", "visa");
+    assert_eq!(store.check_watches(NOW + 1).unwrap(), [(w, b)]);
+    let later = store.add_watch("Visa", NOW + 2).unwrap();
+    let c = put(&store, "c", "visa");
+    let lunch = put(&store, "d", "lunch");
+    store
+        .write(|tx| {
+            Ok(tx.execute_batch(
+                "DROP TABLE watch_mail; ALTER TABLE watch DROP COLUMN search;
+                 PRAGMA user_version = 80",
+            )?)
+        })
+        .unwrap();
+    drop(store);
+    let store = Store::open(&dir.0).unwrap();
+    hostile(&store, a, "[]");
+    hostile(&store, b, "[\"phishing\"]");
+    store.restore_watch(removed).unwrap();
+    // A watch that started after the notices, and one with no notice, miss nothing.
+    assert_eq!(
+        store.check_watches(NOW + 3).unwrap(),
+        [(quiet, lunch), (later, c)]
+    );
+    let e = put(&store, "e", "visa");
+    assert_eq!(store.check_watches(NOW + 4).unwrap(), [(removed, e)]);
+}
+
 /// The mails of a search go with its last watch.
 #[test]
 fn a_search_with_no_watch_leaves_no_row() {

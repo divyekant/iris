@@ -96,6 +96,11 @@ pub fn waiting_watch(c: &rusqlite::Connection, text: &str) -> Result<Option<i64>
 /// Migration 81: give each watch the number of its search, and write the
 /// mails that the watches have now to `watch_mail`. SQL cannot say which
 /// texts are the same search.
+///
+/// An older store does not know the mails that a watch had before the one that
+/// it has now. Each of them was in the store when the watch got a mail last. So
+/// a watch that was there at that time takes no mail that is in the store now. A
+/// watch that came after that time takes only later mail from its start.
 pub(crate) fn number_all(tx: &rusqlite::Connection) -> Result<()> {
     let all: Vec<(i64, String)> = tx
         .prepare("SELECT id, text FROM watch ORDER BY id")?
@@ -113,6 +118,14 @@ pub(crate) fn number_all(tx: &rusqlite::Connection) -> Result<()> {
     tx.execute(
         "INSERT OR IGNORE INTO watch_mail(search, message_id)
          SELECT search, message_id FROM watch WHERE message_id IS NOT NULL",
+        [],
+    )?;
+    tx.execute(
+        "UPDATE watch SET after_message =
+             max(after_message, (SELECT coalesce(max(id), 0) FROM message))
+           FROM (SELECT search AS number, max(arrived_at) AS last FROM watch
+                  WHERE message_id IS NOT NULL GROUP BY search)
+          WHERE search = number AND created_at <= last",
         [],
     )?;
     Ok(())
