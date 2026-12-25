@@ -68,6 +68,11 @@
   :global(h2 + .thread) {
     margin-top: 16px;
   }
+  /* An open mail ends with a line, as a closed one does. */
+  [data-mail]:not(:last-child) > :global(.mail) {
+    padding-bottom: 16px;
+    border-bottom: 1px solid var(--tint-line);
+  }
   .more {
     padding: 8px 0;
     border-bottom: 1px solid var(--tint-line);

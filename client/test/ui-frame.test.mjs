@@ -366,6 +366,25 @@ test("with the keyboard, no control stops under the answers of its page", async 
       assert.ok(!under, `${hash}: ${where}`);
     }
     assert.ok(stops > 4, `${hash} has ${stops} stops`);
+    // The answers are always in view, so the page stands still when they get the keyboard.
+    const moved = await page.locator(".scroll").evaluate((box) => {
+      box.scrollTo(0, 0);
+      for (const step of box.querySelectorAll(".answers button")) step.focus();
+      return [box.scrollTop, box.scrollHeight > box.clientHeight];
+    });
+    assert.deepEqual(moved, [0, true], hash);
+    await page.close();
+  }
+});
+
+test("in a conversation, an open mail stands apart from the next one", async () => {
+  for (const device of [DESKTOP, PHONE]) {
+    const page = await start(device, "#/brief/c-311");
+    const mail = page.locator("[data-mail]").filter({ hasText: "Could you review section 4" });
+    await mail.waitFor();
+    // Its last words, its line, and then the next mail.
+    const [space, line] = await mail.evaluate((e) => [e.nextElementSibling.getBoundingClientRect().top - e.querySelector(".body").getBoundingClientRect().bottom, getComputedStyle(e.firstElementChild).borderBottomWidth]);
+    assert.deepEqual([space, line], [17, "1px"]);
     await page.close();
   }
 });

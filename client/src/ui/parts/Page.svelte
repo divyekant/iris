@@ -133,7 +133,7 @@
     {#if more.length}{@render seldom()}{/if}
   </div>
 {/if}
-<div class="scroll" style:scroll-padding-bottom={bar && !screen.small ? `${high}px` : undefined} onscroll={check} {@attach keep(address(nav))}>
+<div class="scroll" style:--high={bar && !screen.small ? `${high}px` : undefined} onscroll={check} {@attach keep(address(nav))}>
   <article class="page" class:wide={!aside} tabindex="-1" bind:this={article}>
     <div class="col">
       <div class="text" inert={asks}>
@@ -167,6 +167,11 @@
     height: 100%;
     overflow: hidden auto;
     scrollbar-width: none;
+  }
+  /* Each thing of the page, and not the page itself: a page that keeps this room free also moves when the answers get the keyboard. */
+  .text :global(*),
+  .col aside :global(*) {
+    scroll-margin-bottom: var(--high);
   }
   .page {
     display: grid;
