@@ -65,10 +65,12 @@ fn content(store: &Store, id: &str) -> Result<Option<(String, Option<&'static st
         return Ok(None);
     };
     let sha = sha.ok_or_else(no_source)?;
-    let blocked = match (hostile, waits) {
-        (true, _) => Some(HOSTILE),
-        (_, true) => Some(NOT_CHECKED),
-        _ => None,
+    let blocked = if hostile {
+        Some(HOSTILE)
+    } else if waits {
+        Some(NOT_CHECKED)
+    } else {
+        None
     };
     Ok(Some((sha, blocked)))
 }
