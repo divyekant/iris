@@ -43,8 +43,43 @@ const COLUMNS: &str = concat!(
     " THEN arrived_at END"
 );
 
-/// The SQL condition "the watch `watch` arrived": its match is safe now.
-pub const ARRIVED: &str = safe_match!();
+/// The SQL condition "the watch `watch` arrived": its match is safe now, and
+/// the person did not remove it.
+pub const ARRIVED: &str = concat!("(watch.removed_at IS NULL AND ", safe_match!(), ")");
+
+/// The SQL condition "the watch `watch` waits for its mail".
+const WAITS: &str = concat!("(watch.removed_at IS NULL AND NOT ", safe_match!(), ")");
+
+const FULL: Error = Error::Watch("100 watches wait already: remove one first");
+
+/// Refuse one more watch that waits when [`WAIT_MAX`] watches wait.
+fn check_room(tx: &rusqlite::Connection) -> Result<()> {
+    let waiting: i64 = tx.query_row(
+        &format!("SELECT count(*) FROM watch WHERE {WAITS}"),
+        [],
+        |r| r.get(0),
+    )?;
+    if waiting >= WAIT_MAX {
+        return Err(FULL);
+    }
+    Ok(())
+}
+
+/// True if [`Store::restore_watch`] can bring the watch back now: it did not
+/// wait, or fewer than [`WAIT_MAX`] watches wait. `None` if there is no such
+/// watch.
+pub fn can_restore_watch(c: &rusqlite::Connection, id: i64) -> Result<Option<bool>> {
+    Ok(c.query_row(
+        &format!(
+            "SELECT removed_at IS NULL OR {} OR (SELECT count(*) FROM watch WHERE {WAITS}) < ?2
+               FROM watch WHERE id = ?1",
+            safe_match!()
+        ),
+        [id, WAIT_MAX],
+        |r| r.get(0),
+    )
+    .optional()?)
+}
 
 /// One watch, as `iris watch list` and the API show it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -72,14 +107,7 @@ impl Store {
         }
         Query::parse(text)?;
         self.write(|tx| {
-            let waiting: i64 = tx.query_row(
-                concat!("SELECT count(*) FROM watch WHERE NOT ", safe_match!()),
-                [],
-                |r| r.get(0),
-            )?;
-            if waiting >= WAIT_MAX {
-                return Err(Error::Watch("100 watches wait already: remove one first"));
-            }
+            check_room(tx)?;
             tx.execute(
                 "INSERT INTO watch(text, created_at, after_message)
                  VALUES (?1, ?2, (SELECT coalesce(max(id), 0) FROM message))",
@@ -92,7 +120,9 @@ impl Store {
     /// Each watch, newest first.
     pub fn watches(&self) -> Result<Vec<Watch>> {
         self.read(|c| {
-            let mut st = c.prepare(&format!("SELECT {COLUMNS} FROM watch ORDER BY id DESC"))?;
+            let mut st = c.prepare(&format!(
+                "SELECT {COLUMNS} FROM watch WHERE removed_at IS NULL ORDER BY id DESC"
+            ))?;
             let rows = st.query_map([], |r| {
                 Ok(Watch {
                     id: r.get(0)?,
@@ -107,9 +137,38 @@ impl Store {
     }
 
     /// Remove a watch: one that waits, or one whose notice the person saw.
+    /// With `person_at`, the time of a removal by the person, its row stays,
+    /// so [`Store::restore_watch`] can bring it back. Without, an agent can
+    /// be the caller, and the row goes: it is no decision of the person.
     /// Gives false if there is no such watch.
-    pub fn remove_watch(&self, id: i64) -> Result<bool> {
-        self.write(|tx| Ok(tx.execute("DELETE FROM watch WHERE id = ?1", [id])? > 0))
+    pub fn remove_watch(&self, id: i64, person_at: Option<i64>) -> Result<bool> {
+        self.write(|tx| {
+            Ok(match person_at {
+                Some(at) => tx.execute(
+                    "UPDATE watch SET removed_at = ?2 WHERE id = ?1 AND removed_at IS NULL",
+                    params![id, at],
+                )?,
+                None => tx.execute(
+                    "DELETE FROM watch WHERE id = ?1 AND removed_at IS NULL",
+                    [id],
+                )?,
+            } > 0)
+        })
+    }
+
+    /// Bring back a watch that the person removed. A watch that waited waits
+    /// again, and also finds the mail that came after its start. A watch that is not
+    /// removed stays as it is. Gives false if there is no such watch.
+    pub fn restore_watch(&self, id: i64) -> Result<bool> {
+        self.write(|tx| {
+            match can_restore_watch(tx, id)? {
+                None => return Ok(false),
+                Some(false) => return Err(FULL),
+                Some(true) => {}
+            }
+            tx.execute("UPDATE watch SET removed_at = NULL WHERE id = ?1", [id])?;
+            Ok(true)
+        })
     }
 
     /// Find the first new match of each watch that waits, and keep it. Each
@@ -118,11 +177,9 @@ impl Store {
     /// call.
     pub fn check_watches(&self, now_ms: i64) -> Result<Vec<(i64, i64)>> {
         let waiting: Vec<(i64, String, i64, i64)> = self.read(|c| {
-            let mut st = c.prepare(concat!(
+            let mut st = c.prepare(&format!(
                 "SELECT id, text, created_at, after_message FROM watch
-                 WHERE NOT ",
-                safe_match!(),
-                " ORDER BY id"
+                 WHERE {WAITS} ORDER BY id"
             ))?;
             let rows = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?;
             Ok(rows.collect::<rusqlite::Result<_>>()?)
@@ -139,10 +196,9 @@ impl Store {
                     return Ok(None);
                 };
                 let set = tx.execute(
-                    concat!(
+                    &format!(
                         "UPDATE watch SET message_id = ?2, arrived_at = ?3
-                         WHERE id = ?1 AND NOT ",
-                        safe_match!()
+                         WHERE id = ?1 AND {WAITS}"
                     ),
                     params![id, m, now_ms],
                 )?;
@@ -159,7 +215,7 @@ impl Store {
     pub fn watch(&self, id: i64) -> Result<Option<Watch>> {
         self.read(|c| {
             Ok(c.query_row(
-                &format!("SELECT {COLUMNS} FROM watch WHERE id = ?1"),
+                &format!("SELECT {COLUMNS} FROM watch WHERE id = ?1 AND removed_at IS NULL"),
                 [id],
                 |r| {
                     Ok(Watch {

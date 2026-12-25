@@ -1,6 +1,6 @@
 // Answers of the local API, made from the examples of docs/spec/schema/examples.
 // The dev server (`pnpm dev --mode fixtures`) and the tests use them. They are not in the build.
-import type { Outbox, Action, AskAnswer, DraftView, Brief, GateAnswer, GatePage, Changeset, HandledPage, Item, ItemSummary, LedgerEntry, LedgerMessage, LedgerPage, LaterPage, LaterThing, Decided, DecisionPage, Job, JobDetail, Matter, MatterList, MatterView, Message, Policy, ReplyStart, Rule, Status, Summary, Target, WriteState } from "../src/api";
+import type { DraftContent, Outbox, Action, AskAnswer, DraftView, Brief, GateAnswer, GatePage, Changeset, HandledPage, Item, ItemSummary, LedgerEntry, LedgerMessage, LedgerPage, LaterPage, LaterThing, Decided, DecisionPage, Job, JobDetail, Matter, MatterList, MatterView, Message, Policy, ReplyStart, Rule, Status, Summary, Target, WriteState } from "../src/api";
 import type { Measures } from "../src/measures";
 import youOwe from "../../docs/spec/schema/examples/commitment-you-owe.json" with { type: "json" };
 import owedToYou from "../../docs/spec/schema/examples/commitment-owed-to-you.json" with { type: "json" };
@@ -742,6 +742,7 @@ export function answer(path: string): unknown {
   if (name === "threads" && id === "t-8841" && url.pathname.endsWith("/reply")) return replyStart;
   if (name === "threads" && id === "t-8700" && url.pathname.endsWith("/reply")) return lateStart;
   if (name === "write" && id) return writeState(id);
+  if (name === "drafts" && id) return draftOf(id);
   if (name === "threads" && id === "t-8700" && url.pathname.endsWith("/draft")) return nudgeDraft;
   return undefined;
 }
@@ -980,15 +981,28 @@ export function policyPost(path: string, body: { job?: string; verbs?: string[];
 const outboxStart = Date.now();
 const outboxCancelled = new Set<string>();
 
+const soon = (s: number) => new Date(outboxStart + s * 1000).toISOString();
+function outboxAll(): Outbox["sends"] {
+  return [
+    { draft: "d-14", state: "held", approved: soon(-18), leaves: soon(42), flags: [], readable: true, to: ["dana@acme.example"], cc: [], subject: "Re: Signing on Friday" },
+    { draft: "d-15", state: "held", approved: soon(-5), leaves: soon(55), flags: ["new_recipient", "money"], readable: true, to: ["dana@acme.example"], cc: ["legal@new.example"], subject: "Renewal: $48,000 for 12 months" },
+    { draft: "d-16", state: "approved", approved: soon(0), leaves: soon(60), flags: ["attachment"], readable: true, to: ["priya@example.com"], cc: [], subject: "The quote" },
+  ] as Outbox["sends"];
+}
+
 /** GET /api/outbox: sending is on, and three sends wait. A cancel removes a send. */
 export function outbox(): Outbox {
-  const at = (s: number) => new Date(outboxStart + s * 1000).toISOString();
-  const sends: Outbox["sends"] = [
-    { draft: "d-14", state: "held", approved: at(-18), leaves: at(42), flags: [], readable: true, to: ["dana@acme.example"], cc: [], subject: "Re: Signing on Friday" },
-    { draft: "d-15", state: "held", approved: at(-5), leaves: at(55), flags: ["new_recipient", "money"], readable: true, to: ["dana@acme.example"], cc: ["legal@new.example"], subject: "Renewal: $48,000 for 12 months" },
-    { draft: "d-16", state: "approved", approved: at(0), leaves: at(60), flags: ["attachment"], readable: true, to: ["priya@example.com"], cc: [], subject: "The quote" },
-  ].filter((x) => !outboxCancelled.has(x.draft)) as Outbox["sends"];
-  return { sending: { on: true, since: at(-3600) }, count: sends.length, next: null, sends };
+  const sends = outboxAll().filter((x) => !outboxCancelled.has(x.draft));
+  return { sending: { on: true, since: soon(-3600) }, count: sends.length, next: null, sends };
+}
+
+/** GET /api/drafts/{d-N}: the text of a mail of the outbox. It can change after a cancel. The first one is a reply. */
+function draftOf(id: string): DraftContent | undefined {
+  const mail = outboxAll().find((x) => x.draft === id);
+  return mail && {
+    draft: id, account: "a-1", thread: id === "d-14" ? "t-8841" : null, to: mail.to ?? [], cc: mail.cc ?? [], bcc: [], subject: mail.subject ?? "",
+    body: "Hi,\n\nthe quote is in the file. It is good until December 1.\n\nThanks", attachments: [], change: outboxCancelled.has(id) ? "update" : null,
+  };
 }
 
 /** POST /api/outbox/<d-N>/cancel, as the API answers: 200, or 404 for a draft with no send that waits. */

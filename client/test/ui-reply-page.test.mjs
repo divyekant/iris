@@ -98,7 +98,8 @@ test("a new load of the page keeps the words, the people, the files and the key 
 
 test("the old look and the new look keep one mail at one place", async () => {
   const page = await open(DESKTOP, "#/write/t-8841", "?look=old");
-  await page.locator("textarea").fill("Words of the old look");
+  // The first load of the old look builds it, and another build can run at the same time.
+  await page.locator("textarea").fill("Words of the old look", { timeout: 30_000 });
   await page.goto(new URL("/dev/parts.html#/brief/c-841", page.url()).href);
   const words = page.getByRole("textbox", { name: "Reply to Priya Raman" });
   await words.waitFor();
