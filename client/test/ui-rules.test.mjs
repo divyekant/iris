@@ -225,8 +225,10 @@ test("a yes with a lost answer: the page finds the new rule, or says that it doe
       "POST policy/accept": () => ((now = { ...now, proposals: [], rules: added ? [...now.rules, { ...mine, id: 12 }] : now.rules }), "lost"),
     });
     await pane(page, "Add the rule").click();
-    if (added) await page.getByText("You added this rule").waitFor();
+    // The rule is there, but another window can have said yes too.
+    if (added) await page.getByText("Iris has this rule now").waitFor();
     else await page.getByRole("alert").waitFor();
+    assert.equal(await page.getByText("You added this rule").count(), 0);
     assert.equal(await page.locator(".pane").getByRole("alert").count(), added ? 0 : 1);
     await page.close();
   }
@@ -235,8 +237,8 @@ test("a yes with a lost answer: the page finds the new rule, or says that it doe
 test("a removal, a no and a yes to the file with a lost answer: the page says only what the next read shows", async () => {
   const drop = (list, id) => list.filter((x) => x.id !== id);
   const ways = {
-    // The next version has no such rule, so it is removed.
-    "policy/remove": { hash: "rule/1", now: policy(), work: (now, { id }) => ({ ...now, version: now.version + 1, rules: drop(now.rules, id) }), end: "You removed this rule", act: async (page) => (await pane(page, "More").click(), await page.getByText("Remove this rule", { exact: true }).click(), await pane(page, "Remove it").click()) },
+    // The rule is gone, but another window or the end of its job can have done it.
+    "policy/remove": { hash: "rule/1", now: policy(), work: (now, { id }) => ({ ...now, version: now.version + 1, rules: drop(now.rules, id) }), end: "This rule is gone", act: async (page) => (await pane(page, "More").click(), await page.getByText("Remove this rule", { exact: true }).click(), await pane(page, "Remove it").click()) },
     // Iris can drop a suggestion for another reason than your no.
     "policy/dismiss": { hash: "suggested/1", now: policy(), work: (now, { id }) => ({ ...now, proposals: drop(now.proposals, id) }), end: "Iris does not suggest this any more", act: (page) => pane(page, "No").click() },
     "policy/confirm": { hash: "rules", now: policy({ file: fixtures.policy.file }), work: ({ file, ...now }) => ({ ...now, version: now.version + 1, mode: file.mode, rules: [...drop(now.rules, file.removed[0]?.id).map((r) => file.changed.find((c) => c.after.id === r.id)?.after ?? r), ...file.added], file: { state: "same" } }), end: "Iris uses the new rules now", act: (page) => pane(page, "Use the new rules").click() },
@@ -256,7 +258,7 @@ test("a removal, a no and a yes to the file with a lost answer: the page says on
       await page.waitForTimeout(100);
       assert.equal(await page.locator(".pane").getByText(way.end, { exact: true }).count(), worked ? 1 : 0, `${post} ${worked}`);
       assert.equal(await page.locator(".pane").getByRole("alert").count(), worked ? 0 : 1, `${post} ${worked}`);
-      assert.equal(await page.getByText("You said no to this rule").count(), 0);
+      assert.equal(await page.getByText(/You said no to this rule|You removed this rule/).count(), 0);
       assert.equal(page.sent.length, 1);
       await page.close();
     }

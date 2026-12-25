@@ -3,7 +3,8 @@
   import type { Proposal } from "../../../api";
 
   // What you decided in this window. The engine does not give the suggestion any more, and the page must still say what happened.
-  const decided: Record<string, { proposal: Proposal; rule?: number }> = $state({});
+  // `lost`: the answer did not come. The rule is there, but nobody knows if your press did it.
+  const decided: Record<string, { proposal: Proposal; rule?: number; lost?: boolean }> = $state({});
 </script>
 
 <script lang="ts">
@@ -52,19 +53,20 @@
       return !!rule && gone(now);
     };
     let failed = "";
+    let lost = false;
     try {
       await policy.write(async () => {
         const next = await post<Policy>("policy/accept", { version: policy.data?.version ?? null, id: number });
         added(next);
         return next;
-      }, added);
+      }, (now) => (lost = added(now)));
     } catch (e) {
       failed = wrote(e, "added the rule", "Iris could not add the rule. Try again.");
     }
     change(() => {
       [busy, problem] = [false, failed];
       // With no such rule, another window removed it again. Then the page says that the suggestion is gone.
-      if (!failed && rule) decided[number] = { proposal: p, rule };
+      if (!failed && rule) decided[number] = { proposal: p, rule, lost };
     });
   }
   function refuse(p: Proposal) {
@@ -89,7 +91,7 @@
     <Lost of={policy} what="this suggestion" />
     {#if problem || step?.state === "failed"}<div class="box bad" role="alert"><b>{problem || step?.why}</b></div>{/if}
     {#if mine}
-      <Result title="You added this rule" text={starts(proposal.rule, runs)}>
+      <Result title={said?.lost ? "Iris has this rule now" : "You added this rule"} text={starts(proposal.rule, runs)}>
         <Way label="Look at the rule" act={() => open(`rule/${mine}`)} />
       </Result>
     {:else if no}
