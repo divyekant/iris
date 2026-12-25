@@ -184,6 +184,17 @@ test("with nothing to show, Activity says what stands here", async () => {
   await page.close();
 });
 
+test("New job is there on the phone and the desktop, with nothing to show and with jobs that Iris cannot read", async () => {
+  const none = { jobs: { jobs: [], next: null }, ledger: { entries: [], next: null }, changesets: { changesets: [] }, outbox: box(), "brief/hidden": { count: 0, items: [], next: null } };
+  for (const size of [PHONE, DESKTOP])
+    for (const answers of [none, { ...none, jobs: { error: "The store is locked." } }]) {
+      const page = await start(size, "#/activity", answers);
+      await button(page, "New job").click();
+      await page.waitForFunction(() => location.hash === "#/activity/job/new");
+      await page.close();
+    }
+});
+
 test("with sending off, the Outbox gives the command, and no mail counts down", async () => {
   const page = await start(PHONE, "#/activity/outbox", { outbox: { ...box(send(14)), sending: { on: false, since: null } } });
   await page.getByText("iris sending on").waitFor();

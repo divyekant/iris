@@ -6,7 +6,6 @@
   import Btn from "../parts/Btn.svelte";
   import Group from "../parts/Group.svelte";
   import { NAMES } from "../route";
-  import { screen } from "../screen.svelte.ts";
   import { walks } from "../walk.svelte.ts";
   import ActivityRows from "./ActivityRows.svelte";
   import ActivityTop from "./ActivityTop.svelte";
@@ -55,14 +54,14 @@
   {#if empty}Jobs, mail that leaves and changes by Iris show here.{/if}
 </ActivityTop>
 {#if empty}
-  {#if screen.small}<p class="start"><Btn label="New job" tone="go" act={start} /></p>{/if}
+  <p class="start"><Btn label="New job" tone="go" act={start} /></p>
 {:else}
   {#if board.of("asks").length}<Group title="Waits for you">{@render group("asks", "Jobs", "jobs")}</Group>{/if}
   {#if board.of("outbox").length}<Group title="Outbox" way={() => show("outbox")}>{@render group("outbox", "Outbox", "outbox")}</Group>{/if}
-  {#if work.data}
+  {#if work.ready}
     <Group title="Jobs" way={() => show("jobs")}>
       {#snippet end()}<Btn label="New job" icon="plus" tiny act={start} />{/snippet}
-      {@render group("jobs", "Jobs", "jobs")}
+      {#if work.data}{@render group("jobs", "Jobs", "jobs")}{/if}
     </Group>
   {/if}
   {#if steps.data}
@@ -76,6 +75,11 @@
 
 <style>
   .start {
-    padding: 16px 20px;
+    padding: 16px 24px;
+  }
+  @media (max-width: 880px) {
+    .start {
+      padding: 16px 20px;
+    }
   }
 </style>
