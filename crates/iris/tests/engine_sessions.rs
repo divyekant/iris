@@ -1357,6 +1357,8 @@ fn an_answer_starts_a_session_with_the_answer() {
         serde_json::json!({ "question": format!(" {} ", "x".repeat(1999)) }),
         // The options of card R6-27: the session stays open, so the agent asks again.
         serde_json::json!({ "question": "Which?", "options": "Pay" }),
+        serde_json::json!({ "question": "Which?", "options": null }),
+        serde_json::json!({ "question": "Which?", "options": [] }),
         serde_json::json!({ "question": "Which?", "options": [7] }),
         serde_json::json!({ "question": "Which?", "options": ["Pay", "Ask", "Wait"] }),
         serde_json::json!({ "question": "Which?", "options": ["Pay", " "] }),

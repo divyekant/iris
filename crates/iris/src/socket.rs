@@ -867,9 +867,13 @@ fn ask(
     let question = text(args, "question")?.ok_or_else(|| usage("give the question"))?;
     iris_job::check_text(question, 2000).map_err(usage)?;
     let options: Vec<String> = match args.get("options") {
-        None | Some(Value::Null) => Vec::new(),
+        None => Vec::new(),
+        // An empty list or a null is a mistake of the agent: it wants buttons,
+        // and a question with none would end the session.
         Some(o) => serde_json::from_value(o.clone())
-            .map_err(|_| usage("options must be a list of texts"))?,
+            .ok()
+            .filter(|o: &Vec<String>| !o.is_empty())
+            .ok_or_else(|| usage("options must be a list of 1 or 2 texts"))?,
     };
     iris_job::check_options(&options).map_err(usage)?;
     let session = me
