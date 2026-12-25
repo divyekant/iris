@@ -1,0 +1,177 @@
+<!-- All things of one type, newest first: a table on the desktop, and two short lines for each thing on the phone. -->
+<script lang="ts">
+  import { tick } from "svelte";
+  import { get, own, type Item, type Page as Items } from "../../api";
+  import { addPage, capital, count } from "../../format";
+  import { live, type Live } from "../load.svelte.ts";
+  import { missing, reach, STEP } from "../more";
+  import { change } from "../motion";
+  import { open } from "../nav.svelte.ts";
+  import Btn from "../parts/Btn.svelte";
+  import Icon from "../parts/Icon.svelte";
+  import Lost from "../parts/Lost.svelte";
+  import Page from "../parts/Page.svelte";
+  import { cell, kindOf, label, main, short } from "../records";
+  import { screen } from "../screen.svelte.ts";
+
+  let { id }: { id: string } = $props();
+  // svelte-ignore state_referenced_locally (each page starts new)
+  const type = id.slice("type/".length);
+  const kind = kindOf(type);
+  const FIRST = 12;
+  /** The first things of now: as many as the page had, or `STEP` below the `old` ones. Each read starts at the newest one, also for more of them, because things come and go. */
+  async function read(old?: ReadonlySet<string>): Promise<Items> {
+    // The person comes back to as many things as this page had.
+    const first = Math.max(FIRST, thing.data?.items.length ?? 0);
+    let list: Items = { items: [], next: null };
+    do {
+      const page = await get<Items>(`items?form=record&type=${type}&limit=${Math.min(200, missing(list.items, first, old))}${list.next ? `&before=${encodeURIComponent(list.next)}` : ""}`);
+      list = { items: addPage(list.items, page.items), next: page.next };
+    } while (list.next && missing(list.items, first, old));
+    return list;
+  }
+  // svelte-ignore state_referenced_locally
+  const thing: Live<Items> = live(`items/${id}`, 60_000, () => read());
+  const items = $derived(thing.data?.items ?? []);
+  /** How many there are. The list knows it only at its end. A count from another read can be of another moment, so the page does not use it. */
+  const total = $derived(thing.data?.next ? undefined : items.length);
+  let body = $state<HTMLElement>();
+  let busy = $state(false);
+  let problem = $state("");
+  async function more() {
+    if (busy) return;
+    const from = document.activeElement;
+    const old = new Set(items.map((item) => item.id));
+    busy = true;
+    problem = "";
+    try {
+      await thing.write(() => read(old));
+    } catch (e) {
+      problem = own(e) || "Iris could not read more. Try again.";
+    }
+    busy = false;
+    await tick();
+    reach(body, items.map((item) => old.has(item.id)).lastIndexOf(true) + 1, from);
+  }
+</script>
+
+{#if thing.data}
+  <Page title={kind.name} voice line={items.length ? total ? capital(count(total, "from your mail", "from your mail, newest first")) : "From your mail, newest first" : "Iris has none now"}>
+    {#if thing.error}
+      <div class="box look"><span>Iris could not read this list again, so it can be old. {thing.error}</span><div class="two"><Btn label="Try again" tiny act={() => void thing.again()} /></div></div>
+    {/if}
+    {#if items.length}
+      <table class="c{kind.table.length}">
+        <thead class:unseen={screen.small}>
+          <tr><th scope="col">{kind.main ? label(kind.main) : "Name"}</th>{#each kind.table as key (key)}<th scope="col" class:n={key === "amount" || key === "balance"}>{label(key)}</th>{/each}</tr>
+        </thead>
+        <tbody bind:this={body}>
+          {#each items as item (item.id)}
+            <tr data-k="r:{item.id}">
+              <!-- The button covers the line. -->
+              <th scope="row"><button type="button" onclick={() => change(() => open(item.id))}>{main(item)}<Icon name="ahead" size={12} line={2.4} /></button></th>
+              {#each kind.table as key (key)}<td class:n={key === "amount" || key === "balance"}>{screen.small ? short(item, key) : cell(item, key)}</td>{/each}
+            </tr>
+          {/each}
+        </tbody>
+      </table>
+    {/if}
+    {#if thing.data.next}<p class="note"><Btn label="Show more" busy={busy ? "One moment" : ""} act={more} /></p>{/if}
+    {#if problem}<p class="box look" role="alert">{problem}</p>{/if}
+  </Page>
+{:else}
+  <Lost from={thing} name="list" />
+{/if}
+
+<style>
+  table {
+    width: 100%;
+    margin-top: 16px;
+    border-collapse: collapse;
+  }
+  th,
+  td {
+    padding: 12px 16px 12px 0;
+    border-bottom: 1px solid var(--tint-line);
+    font-weight: 400;
+    line-height: 1.25rem;
+    text-align: left;
+    vertical-align: top;
+    overflow-wrap: anywhere;
+  }
+  thead th {
+    padding-block: 8px;
+    color: var(--color-text-muted);
+    font-size: var(--font-size--1);
+  }
+  .n {
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+  }
+  tbody tr {
+    position: relative;
+  }
+  tbody tr:last-child > * {
+    border-bottom: 0;
+  }
+  tbody tr:hover button {
+    color: var(--color-primary);
+  }
+  button {
+    font-weight: 500;
+    text-align: left;
+    transition: color var(--time-fast) var(--ease);
+  }
+  button::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+  }
+  button :global(svg) {
+    display: inline-block;
+    margin-left: 4px;
+    vertical-align: -1px;
+    opacity: 0.7;
+  }
+
+  @media (max-width: 880px) {
+    table,
+    tbody {
+      display: block;
+    }
+    tbody tr {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto;
+      gap: 4px 16px;
+      min-height: 44px;
+      padding: 12px 0;
+      border-bottom: 1px solid var(--tint-line);
+    }
+    tbody tr:last-child {
+      border-bottom: 0;
+    }
+    tbody th,
+    td {
+      padding: 0;
+      border: 0;
+      text-align: left;
+    }
+    td {
+      font-size: var(--font-size--1);
+    }
+    tbody .n {
+      text-align: left;
+    }
+    td:nth-child(even) {
+      max-width: 45vw;
+      color: var(--color-text-muted);
+      text-align: right;
+    }
+    /* One field alone is a text, so it has the full line. */
+    .c1 td {
+      grid-column: 1 / -1;
+      max-width: none;
+      text-align: left;
+    }
+  }
+</style>

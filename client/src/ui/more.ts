@@ -1,13 +1,16 @@
 /** How many more rows one press on "Show more" gives. */
 export const STEP = 50;
+const FAR = 200;
 /**
  * How many rows a list still needs: `first` of them, or after a press on "Show more" (`old`: the IDs that it had),
  * `STEP` rows below the last old one. Things that came in the meantime stand above the old ones, so they do not count.
+ * When no old one shows up in `FAR` more rows, they are gone, and the list has enough.
  */
 export function missing(rows: readonly { id: string }[], first: number, old: ReadonlySet<string> = new Set()): number {
   if (!old.size) return Math.max(0, first - rows.length);
   const last = rows.map((row) => old.has(row.id)).lastIndexOf(true);
-  return last < 0 ? old.size + STEP : Math.max(0, last + 1 + STEP - rows.length);
+  if (last < 0) return Math.max(0, Math.min(old.size + STEP, old.size + STEP + FAR - rows.length));
+  return Math.max(0, last + 1 + STEP - rows.length);
 }
 
 /**
