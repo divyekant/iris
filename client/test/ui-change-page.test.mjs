@@ -249,6 +249,8 @@ test("phone: words to the author keep No and Approve, go out once, and the new v
   // The engine has the words, also when its answer is lost.
   await button(page, "Undo").waitFor({ state: "detached" });
   await says(page, /The new version comes back to your brief/);
+  // The card says so while the request is still on its way.
+  for (let i = 0; i < 200 && !at.doc.comments; i++) await new Promise((r) => setTimeout(r, 25));
   assert.equal(at.doc.comments?.length, 1);
   assert.deepEqual(sent("/comments").map(([, b]) => [b.revision, b.text]), [[1, "Keep the receipts."]]);
   assert.match(sent("/comments")[0][1].key, /^[\w-]{16,64}$/);
