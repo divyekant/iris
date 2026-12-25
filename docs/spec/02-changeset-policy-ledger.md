@@ -2,7 +2,7 @@
 
 - Status: draft, for the approval of the maintainer
 - Applies to: release 2 ("Apply"). Parts for releases 3 to 5 are marked.
-- Open model version: 1.4
+- Open model version: 1.5
 - Related: [Specification 1](01-mirror-store-forms.md), the manifesto and the
   experience document "Iris: the ideal experience"
 
@@ -139,11 +139,42 @@ with no provider call. These rules apply:
 
 When the person closes, declines or defers a commitment in the web client,
 the engine makes a changeset with the author `person` and one action, as for
-an undo (section 7.4). The choice of the person is the approval. The engine
-submits and approves the action in one transaction, and then applies it in
-the same request. If the submit denies the action (for example, a date that
-is not valid), nothing stays. If the engine stops before the apply, the next
-tick applies the approved action.
+an undo (section 7.4). The choice of the person is the approval. The submit,
+the approval, the apply and the end of the conversation of the same mail are
+one transaction.
+
+- If the engine stops before the commit, nothing stays. The tick has nothing
+  to apply, and the person sends the request again.
+- If the engine stops after the commit, the change is complete. A second
+  `defer` to the same day without a reason gives the entry of the first one,
+  with `changed` false. A second `close` or `decline` gets 409, because the
+  commitment is not `open` or `deferred`.
+- If the submit denies the action (for example, a date that is not valid),
+  nothing stays.
+- If the apply refuses the change, the request gets 409, and the `failed`
+  entry stays in the ledger.
+
+Two more requests are one transaction. The first one is Later (card R6-41,
+`docs/specs/2026-12-25-later-and-decisions.md`). When the person sets a
+commitment aside with `POST /api/later`, the submit, the approval and the
+apply of `defer` are one transaction. `POST /api/later/remove` starts and
+applies the undo of each applied `defer` entry in one transaction too. The
+second one is the undo on the page of an item (card R6-26): `POST
+/api/items/{id}/undo` starts and applies the undo of the last decision on the
+item in one transaction. The request names the ledger entry, which must have
+changed this item alone. A state verb makes no call to a provider, so this holds no lock on a network.
+The changeset, the approval, the checks and the ledger entry are the same as
+above.
+
+- If the engine stops before the commit, nothing stays: no changeset, no
+  approval and no entry. The tick has nothing to apply, and the person sends
+  the request again.
+- If the engine stops after the commit, the change is complete. A retry of
+  the same day adds nothing. A retry of the remove finds a commitment that
+  is not deferred, and changes nothing. A retry of the undo of an item finds
+  an entry that is undone, and changes nothing.
+- If the apply refuses or fails, the transaction rolls back and the request
+  gets 409. The ledger has no `failed` row for it.
 
 The undo of the action is one action with the verb `restore` (section 7.4).
 Its apply sets the old values, sets the sender ID of each party from its
@@ -180,7 +211,7 @@ documents in `schema/examples/` (files `changeset*.json`).
 
 ```json
 {
-  "model": "iris/1.4",
+  "model": "iris/1.5",
   "id": "cs-77",
   "revision": 1,
   "author": { "kind": "agent", "name": "Claude Code", "session": "se-12", "job": "j-142" },
@@ -333,6 +364,9 @@ that a rule approved at the same time cannot together go past the limit of
 
 - The person reviews in the web client. The review shows each action fully
   resolved: the real messages, the real recipients and the final text.
+  The new look (`docs/specs/2026-12-25-new-look.md`) says how many messages
+  an action has and shows the first two. The others come when the person
+  asks for them, 40 at a time.
 - The person can approve all, approve one, edit the text of a draft, comment
   or deny. To edit the text of a send, the person denies the send and
   changes its draft in the write view (`docs/specs/2026-11-25-draft-change.md`).
@@ -567,6 +601,9 @@ An `allow` rule never matches an action with no message.
   of the active policy, changes only the lines of that change, and keeps all
   other text and comments. If the file on disk is not the same as the active
   policy, the person first confirms or discards that difference.
+  A discard names the file that the person saw, and another file stays. So
+  does a file that Iris cannot read or that is too large, because nobody can
+  name it.
   A discard writes the text of the active policy to `policy.toml`. At the
   first start there is no active text, so no new file is written. A change
   and a discard keep the old file as a copy (`policy.toml.saved-<seconds>`)
@@ -922,6 +959,11 @@ it. The line lists the newest 200 entries with such messages that the
 person did not dismiss, and counts the messages of these entries. A
 dismissal covers the entries that the line listed; an older entry then
 shows in the next line, and an entry that fails later shows in a new line.
+The API also gives the count of the older entries (`more`) and of their
+messages (`older`). In the new look, the row "Check 12 mails in your mailbox"
+and its page count these messages too, so the page never says that all is
+checked while an older entry waits. An answer there still covers only the
+entries that stood on the page.
 The line leaves out an account in `removing` or `removed`. While an
 entry is `writing` (for example, a later read of the recovery failed, and
 the recovery waits to try again), the line counts the messages that the
@@ -935,8 +977,10 @@ history view lists the messages of each such entry, a page at a time
 (`GET /api/ledger/{id}/unknown`), so that the person can check each one
 in the mailbox. A message that Iris still has links to its mail. A message
 whose row is gone (for example, sync saw an IMAP move before the recovery
-listed it) shows as "not in Iris any more", with no link: Iris has no copy
-to show, and the person checks the mailbox. A state verb never stays in the state `writing`, because one transaction
+listed it) shows as "not in Iris any more", with no link in Iris: Iris has no
+copy to show, and the person checks the mailbox. In the new look, each message
+of a Gmail account whose row is there, also a gone one, has a link to its thread
+at Gmail (`gmail` in the answer). A state verb never stays in the state `writing`, because one transaction
 applies it.
 
 ### 7.4 Undo
@@ -1016,6 +1060,23 @@ applies it.
    messages as unchanged. The same rule applies to `restore`: a `restore`
    that changed no item keeps the state entry open.
 
+6. The person can undo some messages of an entry
+   (`docs/specs/2026-12-25-one-mail-undo-and-files.md`). The table
+   `ledger_undo_part` names the messages of such a part undo, and its
+   actions change only these messages. Each rule of steps 1 to 5 applies,
+   with these differences:
+   - A message is *back* when the newest confirmed change of it in the chain
+     of undos of the entry is an undo of the entry (the view
+     `ledger_message_back`). No undo of the entry, also not a whole undo,
+     changes a message that is back.
+   - Two part undos of one entry can be open at the same time, if they have
+     no message in common. An undo of the entry while part undos are open is
+     a part undo of each message that is not back and that no open undo has.
+   - After the first part undo of an entry, the entry becomes `undone` only
+     when one or more of its messages are back, each message that it changed,
+     and that is not gone, is back, and no undo of it is open. A message that
+     an undo skipped keeps its undo.
+
 An undo of an undo is a new action, not a delete of the record.
 
 #### Failure list of the undo
@@ -1028,7 +1089,7 @@ An undo of an undo is a new action, not a delete of the record.
 | The undo of a `correct` that changes more than its field (an address of the owner makes the whole party `self`) | The undo sets only the field back, and the party stays `self` | The entry holds the top-level value of the field, and the undo sets the whole value back. |
 | The undo of a `correct` of a party address | The party keeps the sender ID of the corrected address | The apply of `restore` sets the sender ID of each party from its address, with the rule of a correction. Migration 26 links `restore` with no arguments only to a state entry, as step 1. |
 | An undo of an entry in `writing`, `undone`, or with the undo `none` | The undo changes messages of an apply that did not end, or reverses a change two times | `undo` refuses it (`Error::Undo`). The trigger `ledger_undo_insert` refuses the link. |
-| A second undo while an undo of the entry is open | Two undos change the same messages, or a one-action undo ends the entry while action 2 of another undo waits | `undo` refuses it until each action of the open undo ended. The trigger refuses a link while an action of another undo changeset of the entry is open, and a second link of the same step in one changeset. Action 2 of a `trash` undo applies also after a failed action 1, so the undo ends. |
+| A second undo while an undo of the entry is open | Two undos change the same messages, or a one-action undo ends the entry while action 2 of another undo waits | `undo` refuses it until each action of the open undo ended. Only two part undos with no message in common can be open together (step 6). The trigger refuses each other link while an action of another undo changeset of the entry is open, and a second link of the same step in one changeset. Action 2 of a `trash` undo applies also after a failed action 1, so the undo ends. |
 | A link of an action whose target is not the whole entry (`{"ledger": ["l-N"]}`), whose verb is not the inverse of the entry, with other arguments, a step 2 of an entry that is not `trash`, or a step 2 with no step 1 of the same entry in the same changeset | A link lets an action skip the mode, or makes `untrash` for an entry that is not a trash | The trigger `ledger_undo_insert` refuses the link. The end of a ledger entry records an undo only when the entry of step 1 exists, so it never fails on the link. The trigger `ledger_undo_action` refuses a change of the verb, the targets or the arguments of a linked action, also in a draft. Submit denies a linked action with another target, and also denies `untrash` unless the action is step 1 of the undo of a `trash` entry. The apply changes only the messages that the entry changed, whatever the targets. |
 | An entry with no message with `done`, or each such message gone | An undo that changes nothing | `undo` refuses it. Nothing is written. |
 | An undo that skips each message (a later entry of Iris changed it, or it changed at Gmail) | The undo uses up the undo of the entry, and a later undo of the blocker cannot reach the entry again | The undo action is `applied` with 0 changed messages, and the entry keeps its state (decision D18, issue #463). The person can undo the entry again later. |
@@ -1145,7 +1206,7 @@ write to the local store, but none of them changes the mailbox:
 | `mirror sync` | Messages, content files and the sync log. Then one run of understanding: headers, bodies, items, senders, the run row, and the cost of model calls from the approved budget | Specification 1, sections 4.2 to 4.7; `docs/specs/2026-11-16-cost-control.md` |
 | `mirror verify` | Repairs of the mirror, and the sync log | Specification 1, section 4.8 |
 | `backup` | A copy of the data folder at the given path | Specification 1, section 5.1 |
-| `model set` | The model setting and its sealed key | `docs/specs/2026-11-16-cost-control.md` |
+| `model set`, `model key` | The model setting and its sealed key | `docs/specs/2026-11-16-cost-control.md` |
 | `understand` | Items, run rows, estimate receipts and the budget | `docs/specs/2026-11-16-cost-control.md`. The budget approval needs an estimate receipt and a terminal (a TTY). It is not a mailbox action. See the exception below. |
 
 The policy governs mailbox actions (sections 4 to 6). The writes in
@@ -1190,8 +1251,9 @@ Release 1 exception: `iris understand --approve` approves a model budget in
 the terminal. Release 1 has no web write path, and the budget limits money,
 not the mailbox. Host mode is the OS user that owns the data folder, which
 is the person. In release 1, the person gives no agent host access to that
-folder (an agent with host access could approve a budget). Release 2 moves
-the approval to the web client (section 8.6).
+folder (an agent with host access could approve a budget). The web client
+can approve a budget too (`POST /api/model/budget`, card R6-30), behind the
+web secret of section 8.6.
 
 Release 3 exception: `iris write` (card R3-05) opens the data folder
 directly, as `understand` does, and needs no running engine. It writes one
@@ -1221,7 +1283,9 @@ and goes through the policy as an agent changeset does. A rule with
 | `iris mirror sync` | Runs an incremental sync now, then one run of understanding inside the approved budget. If another run holds the run lock, it waits for that run to end. | host | 1 |
 | `iris mirror verify` | Compares the mirror with Gmail (specification 1, section 4.8). | host | 1 |
 | `iris rebuild [--since-prompt <v>]` | Runs understanding again. | host | 1 |
-| `iris model set`, `iris model show` | Sets the model of understanding and its key (read from standard input), or shows the settings without the key (`docs/specs/2026-11-16-cost-control.md`). | host | 1 |
+| `iris model set`, `iris model key`, `iris model list`, `iris model show` | Sets the model of understanding and its key (read from standard input), changes only the key, lists the models of the provider, or shows the settings without the key (`docs/specs/2026-11-16-cost-control.md`). | host | 1 |
+| `iris model jobs [--model <id>] [--limit-usd <n>]` | Shows or changes the model of the agent `iris` and the spending limit of each new job (`docs/specs/2026-12-22-jobs-through-the-api.md`). | host | 6 |
+| `iris job limit <job> --usd <n>` | Sets the spending limit of one job, 0.01 to 100 USD. | host | 6 |
 | `iris zone [<name>]`, `iris zone --computer` | Shows or sets the time zone of defer dates and due dates: an IANA name, for example `Europe/Berlin`. `--computer` uses the time zone of the computer again (the default). Decision D1. | host | 1 |
 | `iris understand --estimate`, `iris understand --approve <code> --budget <usd>`, `iris understand [--max-cost <usd>] [--max-messages <n>]` | Shows the estimate and its approval code, approves a budget for paid runs after the estimate, and runs understanding on the pending messages. | host | 1 |
 | `iris backup <path>` | Copies the data folder while the engine runs. | host | 1 |
@@ -1240,7 +1304,7 @@ and goes through the policy as an agent changeset does. A rule with
 | `iris ledger [filters]` | Lists ledger entries. | host | 2 |
 | `iris draft <thread> <file>`, `iris send <draft>` | Adds write actions. `iris nudge <c-id>` is not built (decision D8, section 7.5). | both | 3 |
 | `iris write <t-id or m-id> [--intent <text>]` | Writes a draft of a reply in the voice of the owner with one model call, and one more call if the answer is not a valid draft and not a refusal (decision D7). It saves the draft in the store and prints it. It sends nothing and adds no action. It opens the store directly (section 8.1). | host | 3 |
-| `iris wait`, `iris ask` | Ends the session and waits, or asks the person. | session | 5 |
+| `iris wait`, `iris ask` | Ends the session and waits, or asks the person. `iris ask --option <answer>` offers one or two short answers. | session | 5 |
 
 Each form of `iris mirror` and `iris understand` (also `iris mirror verify`
 and `iris understand --estimate`) writes two more local changes before its

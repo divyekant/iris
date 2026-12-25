@@ -1,0 +1,94 @@
+// What the person answered. The row of the thing gets quiet, says the answer, and keeps its place as
+// long as the page is open. Then it goes away, to the side of the answer.
+import { silence } from "../api";
+import { find } from "./brief";
+import { moment } from "./load.svelte.ts";
+import { change, leaves } from "./motion";
+import { nav } from "./nav.svelte.ts";
+import { known, patient, refresh } from "./sources";
+
+type Answer = {
+  /** What the row says now: "Done", "Back on Friday". */
+  said: string;
+  /** The notices and the watches that end with it. */
+  told: string[];
+  /** The question or the request that it answers. */
+  version?: string;
+  /** The `moment` when the engine had the answer, after all lists had the time to read again. A list from before it is old. */
+  at?: number;
+  /** The person set it aside. Only the brief says that, so a brief from before the answer is old too. */
+  aside: boolean;
+};
+export const answers: Record<string, Answer> = $state({});
+
+/** What brought the thing of `page` to the brief, in the answers of now. */
+export const toldNow = (page: string): string[] => find(known(), [page])?.told ?? [];
+
+/**
+ * The person answered the thing of `page`. `version`: the question or the request that the page shows, because the lists can come later. `told`: what ends with it.
+ * `work` ends when the engine has the answer. If it fails, the thing comes back, and the page says why.
+ * When it gives a list of IDs, only these ended with the answer.
+ */
+export function settle(page: string, said: string, side: "done" | "later", work: Promise<unknown>, version?: string, told = toldNow(page)): void {
+  leaves(page, side);
+  change(() => (answers[page] = { said, told, version, aside: side === "later" }));
+  const mine = answers[page];
+  const still = () => answers[page] === mine;
+  work.then(
+    async (ended) => {
+      const at = moment();
+      // What did not end is a row of its own at once, also when the next read of the lists fails.
+      if (Array.isArray(ended) && still()) change(() => (mine.told = ended));
+      await patient(refresh());
+      if (still()) mine.at = at;
+    },
+    async (e: unknown) => {
+      // If the engine has the answer, the lists know it before the row says the thing again.
+      if (silence(e)) await patient(refresh());
+      if (still()) change(() => delete answers[page]);
+    },
+  );
+}
+
+/**
+ * The person takes the answer back. `work` ends when the engine did that. The thing is at its place then. If it fails, the answer stays.
+ * An answer of an earlier visit is not here any more. So the thing gets one for this moment: then the list knows that the
+ * person brought it back, and it is not new.
+ */
+export function unsettle(page: string, work: Promise<unknown>): void {
+  const had = Object.hasOwn(answers, page);
+  if (!had) change(() => (answers[page] = { said: "Comes back", told: [], aside: false }));
+  const mine = answers[page];
+  const end = () => answers[page] === mine && change(() => delete answers[page]);
+  work.then(
+    async () => {
+      await patient(refresh());
+      end();
+    },
+    async (e: unknown) => {
+      if (silence(e)) await patient(refresh());
+      // A list that has the thing again says that the engine took the answer back.
+      if (!had || (silence(e) && find(known(), [page]))) end();
+    },
+  );
+}
+
+/** The page has something new that the answer does not cover, so its row asks again. */
+export const reopen = (page: string): void => void (answers[page] && change(() => delete answers[page]));
+
+// Forget an answer when no old list has the thing any more. As long as one has it, only this answer knows better:
+// a list that did not load tries again by its own clock. The open page keeps its row, until the thing asks something new.
+$effect.root(() => {
+  $effect(() => {
+    for (const [page, { told, at, version, aside }] of Object.entries(answers)) {
+      if (!at) continue;
+      const old = known(at);
+      // Only a list from after the answer can have a new question. An old list can have an older one than the page had.
+      const fresh = Object.fromEntries(Object.entries(known()).filter(([name]) => !old[name as keyof typeof old]));
+      // A notice of a job has no version. The engine closes it with the answer, so one that is still there is about a new question.
+      const next = version ? find(fresh, [page]) : undefined;
+      const over = nav.page !== page && !(aside && old.brief) && !find(old, [page, ...told]);
+      if ((next && next.version !== version) || over) delete answers[page];
+    }
+  });
+});

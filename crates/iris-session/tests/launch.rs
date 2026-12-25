@@ -547,10 +547,7 @@ fn the_reap_waits_for_a_late_zombie_in_the_group() {
     use std::os::unix::process::CommandExt;
     let f = fixture("late-zombie", "data", "sleep 30");
     let mut r = running(launch(&f, &real_helper, &|_, _| {}));
-    let mut zombie = Process::new("/bin/true")
-        .process_group(r.pgid)
-        .spawn()
-        .unwrap();
+    let mut zombie = Process::new("true").process_group(r.pgid).spawn().unwrap();
     drop(r.pipe);
     r.status.read_to_string(&mut String::new()).unwrap();
     r.helper.wait().unwrap();

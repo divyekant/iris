@@ -132,7 +132,8 @@ fn a_clock_that_goes_back_does_not_fail_the_move() {
     };
     wait(s, job, w, None, NOW + 2 * DAY).unwrap();
     assert!(move_due_one(s, job, NOW + DAY).unwrap().is_some());
-    assert_eq!(get(s, job).unwrap().updated_ms, NOW + 2 * DAY);
+    // Later than the move before it (`add_event`).
+    assert_eq!(get(s, job).unwrap().updated_ms, NOW + 2 * DAY + 1);
 }
 
 #[test]

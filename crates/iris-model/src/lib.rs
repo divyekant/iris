@@ -19,6 +19,9 @@ use std::time::Duration;
 
 use serde_json::{json, Value};
 
+mod turn;
+pub use turn::{ToolCall, Transcript, Turn, TurnPrice, TurnStop, TurnUsage, TURN_POLL};
+
 /// The base URL of the Anthropic API.
 pub const ANTHROPIC_URL: &str = "https://api.anthropic.com";
 /// The first line of the data block.
@@ -65,6 +68,47 @@ impl fmt::Debug for ApiKey {
 pub struct Price {
     pub input_micro_usd_per_mtok: u64,
     pub output_micro_usd_per_mtok: u64,
+}
+
+/// The date of the prices of [`known_price`].
+pub const PRICES_DATE: &str = "2026-12-22";
+/// The page that the prices of [`known_price`] come from.
+pub const PRICES_URL: &str = "https://platform.claude.com/docs/en/about-claude/pricing";
+
+/// USD for one million tokens (input, output) of the Anthropic API, on
+/// [`PRICES_DATE`], for the exact model ID.
+const PRICES: [(&str, Price); 7] = [
+    ("claude-opus-5-6", usd(4_000_000, 20_000_000)),
+    ("claude-opus-5-5", usd(4_000_000, 20_000_000)),
+    ("claude-sonnet-5-6", usd(2_000_000, 10_000_000)),
+    ("claude-sonnet-5-5", usd(2_000_000, 10_000_000)),
+    ("claude-fable-5-2", usd(8_000_000, 40_000_000)),
+    // shortcut: the price of a prompt up to 100,000 tokens. A larger prompt
+    // costs 5 times as much. Change this when a prompt of Iris can be larger.
+    ("claude-haiku-5-5", usd(100_000, 500_000)),
+    ("claude-haiku-4-5", usd(1_000_000, 5_000_000)),
+];
+
+const fn usd(input: u64, output: u64) -> Price {
+    Price {
+        input_micro_usd_per_mtok: input,
+        output_micro_usd_per_mtok: output,
+    }
+}
+
+/// The price of an Anthropic model that Iris knows. `None` for each other ID:
+/// the person gives its price.
+pub fn known_price(model: &str) -> Option<Price> {
+    PRICES.iter().find(|(id, _)| *id == model).map(|(_, p)| *p)
+}
+
+/// One model of [`Client::models`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ModelInfo {
+    /// The ID for the config.
+    pub id: String,
+    /// The name for a person. The ID when the server gives no name.
+    pub name: String,
 }
 
 /// The settings of one model. The engine makes it from the config and the store secrets.
@@ -168,6 +212,9 @@ pub enum Error {
     NoKey,
     /// No answer: no connection, a time-out, or a lost connection.
     Transport(String),
+    /// No connection was made, so no request went out. Only [`Client::turn`]
+    /// gives it; [`Client::ask`] gives [`Error::Transport`] for this case.
+    NoConnection(String),
     /// HTTP 429. `retry_after` comes from the `retry-after` header (seconds or an HTTP date).
     RateLimited { retry_after: Option<Duration> },
     /// HTTP 5xx (Anthropic also uses 529 for "overloaded").
@@ -192,7 +239,10 @@ impl Error {
     pub fn is_retryable(&self) -> bool {
         matches!(
             self,
-            Error::Transport(_) | Error::RateLimited { .. } | Error::Server(_)
+            Error::Transport(_)
+                | Error::NoConnection(_)
+                | Error::RateLimited { .. }
+                | Error::Server(_)
         )
     }
 }
@@ -202,6 +252,7 @@ impl fmt::Display for Error {
         match self {
             Error::NoKey => write!(f, "the model needs an API key and there is none"),
             Error::Transport(e) => write!(f, "no answer from the model server: {e}"),
+            Error::NoConnection(e) => write!(f, "no connection to the model server: {e}"),
             Error::RateLimited {
                 retry_after: Some(d),
             } => {
@@ -286,27 +337,46 @@ impl Client {
         data: &str,
         cancel: &dyn Fn() -> bool,
     ) -> Result<Reply, Error> {
+        let (instruction, data) = (instruction.to_string(), data.to_string());
+        self.cancelable(CANCEL_POLL, cancel, false, move |c| {
+            c.ask(&instruction, &data)
+        })
+    }
+
+    /// Runs `call` on its own thread with a client of its own, and stops the
+    /// wait when `cancel` gives true ([`Client::ask_cancel`]). With `join`, it
+    /// gives [`Error::Cancelled`] only after `call` ended.
+    fn cancelable<T: Send + 'static>(
+        &self,
+        poll: Duration,
+        cancel: &dyn Fn() -> bool,
+        join: bool,
+        call: impl FnOnce(&Client) -> Result<T, Error> + Send + 'static,
+    ) -> Result<T, Error> {
         let (tx, rx) = std::sync::mpsc::sync_channel(1);
         // A shutdown closes each connection of the agent and its clones, so
         // this call gets an agent of its own, with no pooled connection.
         let client = Client::new(self.config.clone());
         let agent = client.agent.clone();
-        let (instruction, data) = (instruction.to_string(), data.to_string());
         std::thread::Builder::new()
             .name("iris-model-call".into())
             .spawn(move || {
                 // The receiver is gone after a cancel: the answer is dropped.
-                let _ = tx.send(client.ask(&instruction, &data));
+                let _ = tx.send(call(&client));
             })
             .map_err(|e| Error::Transport(format!("no thread for the call: {e}")))?;
         loop {
-            match rx.recv_timeout(CANCEL_POLL) {
+            match rx.recv_timeout(poll) {
                 Ok(r) => return r,
                 Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
                     return Err(Error::Transport("the call thread stopped".into()))
                 }
                 Err(std::sync::mpsc::RecvTimeoutError::Timeout) if cancel() => {
                     agent.shutdown();
+                    if join {
+                        // The answer, or the end of the thread.
+                        let _ = rx.recv();
+                    }
                     return Err(Error::Cancelled);
                 }
                 Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
@@ -351,28 +421,77 @@ impl Client {
         (url, body)
     }
 
-    fn send(&self, url: &str, body: Value) -> Result<Reply, Error> {
-        let c = &self.config;
-        let mut req = self
-            .agent
-            .post(url)
-            .header("content-type", "application/json");
-        match (c.provider, &c.api_key) {
-            (Provider::Anthropic, Some(k)) => {
-                req = req
-                    .header("x-api-key", &k.0)
-                    .header("anthropic-version", "2023-06-01");
-            }
+    /// The models that the server offers, in its order. It sends no mail
+    /// text, and Anthropic does not charge for it.
+    pub fn models(&self) -> Result<Vec<ModelInfo>, Error> {
+        let base = self.config.base_url.trim_end_matches('/');
+        let url = match self.config.provider {
+            // The largest page of the API. One page holds each model.
+            Provider::Anthropic => format!("{base}/v1/models?limit=1000"),
+            Provider::OpenAiCompatible => format!("{base}/models"),
+        };
+        parse_models(&self.get(&url)?)
+    }
+
+    /// Asks Anthropic for the model of the config. It tests the key and the
+    /// model ID, sends no mail text and has no charge. A wrong key is a
+    /// [`Error::Rejected`] with status 401, an unknown model one with 404.
+    pub fn check_model(&self) -> Result<(), Error> {
+        let model = &self.config.model;
+        // These forms would ask for another path, such as the list.
+        if model.is_empty() || model == "." || model == ".." {
+            return Err(Error::Rejected {
+                status: 404,
+                message: "the model ID is empty".into(),
+            });
+        }
+        let id: String = model
+            .bytes()
+            .map(|b| match b {
+                b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'-' | b'.' | b'_' => {
+                    char::from(b).to_string()
+                }
+                b => format!("%{b:02X}"),
+            })
+            .collect();
+        let base = self.config.base_url.trim_end_matches('/');
+        self.get(&format!("{base}/v1/models/{id}")).map(|_| ())
+    }
+
+    fn get(&self, url: &str) -> Result<String, Error> {
+        let resp = self
+            .sign(self.agent.get(url))?
+            .call()
+            .map_err(|e| Error::Transport(self.scrub(e.to_string())))?;
+        self.read(resp)
+    }
+
+    /// Adds the key and the API version of the provider.
+    fn sign<B>(&self, req: ureq::RequestBuilder<B>) -> Result<ureq::RequestBuilder<B>, Error> {
+        Ok(match (self.config.provider, &self.config.api_key) {
+            (Provider::Anthropic, Some(k)) => req
+                .header("x-api-key", &k.0)
+                .header("anthropic-version", "2023-06-01"),
             (Provider::Anthropic, None) => return Err(Error::NoKey),
             (Provider::OpenAiCompatible, Some(k)) => {
-                req = req.header("authorization", format!("Bearer {}", k.0))
+                req.header("authorization", format!("Bearer {}", k.0))
             }
-            (Provider::OpenAiCompatible, None) => {}
-        }
+            (Provider::OpenAiCompatible, None) => req,
+        })
+    }
 
-        let mut resp = req
+    fn send(&self, url: &str, body: Value) -> Result<Reply, Error> {
+        let resp = self
+            .sign(self.agent.post(url))?
+            .header("content-type", "application/json")
             .send(body.to_string().as_bytes())
             .map_err(|e| Error::Transport(self.scrub(e.to_string())))?;
+        let text = self.read(resp)?;
+        parse_answer(self.config.provider, self.config.price, &text)
+    }
+
+    /// The body of a 2xx answer, or the error of the status.
+    fn read(&self, mut resp: ureq::http::Response<ureq::Body>) -> Result<String, Error> {
         let status = resp.status().as_u16();
         let retry_after = resp
             .headers()
@@ -407,22 +526,17 @@ impl Client {
             }
         }
 
-        let text = match resp
-            .body_mut()
+        resp.body_mut()
             .with_config()
             .limit(MAX_ANSWER_BYTES)
             .read_to_string()
-        {
-            Ok(t) => t,
-            // The same call gives the same large answer again, so a retry does not help.
-            Err(ureq::Error::BodyExceedsLimit(_)) => {
-                return Err(Error::BadAnswer(format!(
+            .map_err(|e| match e {
+                // The same call gives the same large answer again, so a retry does not help.
+                ureq::Error::BodyExceedsLimit(_) => Error::BadAnswer(format!(
                     "the answer is larger than {MAX_ANSWER_BYTES} bytes"
-                )))
-            }
-            Err(e) => return Err(Error::Transport(self.scrub(e.to_string()))),
-        };
-        parse_answer(c.provider, c.price, &text)
+                )),
+                e => Error::Transport(self.scrub(e.to_string())),
+            })
     }
 
     /// Removes the key from a text that came from the server or the network.
@@ -445,6 +559,36 @@ fn parse_retry_after(v: &str) -> Option<Duration> {
         at.duration_since(std::time::SystemTime::now())
             .unwrap_or_default(),
     )
+}
+
+/// Reads the list of models of a server. The IDs and the names go to a
+/// terminal, so each one has a visible text and no control character: an ID
+/// without this form is an error, and a name loses the characters.
+fn parse_models(text: &str) -> Result<Vec<ModelInfo>, Error> {
+    let bad = || Error::BadAnswer("no list of models".into());
+    let v: Value = serde_json::from_str(text).map_err(|e| Error::BadAnswer(e.to_string()))?;
+    let list = v["data"].as_array().ok_or_else(bad)?;
+    list.iter()
+        .map(|m| {
+            let id = m["id"]
+                .as_str()
+                .filter(|id| !id.trim().is_empty() && !id.chars().any(char::is_control))
+                .ok_or_else(bad)?;
+            let name: String = m["display_name"]
+                .as_str()
+                .unwrap_or("")
+                .chars()
+                .filter(|c| !c.is_control())
+                .collect();
+            Ok(ModelInfo {
+                id: id.into(),
+                name: match name.trim() {
+                    "" => id.into(),
+                    n => n.into(),
+                },
+            })
+        })
+        .collect()
 }
 
 /// The cost in micro-USD, rounded up so that many small calls do not count as 0.
@@ -544,6 +688,76 @@ mod tests {
             let t = Client::new(config).agent.config().timeouts();
             assert_eq!((t.resolve, t.connect), (Some(want), Some(want)));
         }
+    }
+
+    /// Each body of a server gives an error, or models with a visible ID and
+    /// name that hold no control character, one for each entry of the list.
+    #[test]
+    fn property_model_lists() {
+        // A small xorshift generator with a fixed seed, so a failure repeats.
+        let mut state = 0x9E37_79B9_7F4A_7C15_u64;
+        let mut below = |n: usize| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            (state % n as u64) as usize
+        };
+        const PARTS: &[&str] = &[
+            "claude",
+            "-",
+            "é",
+            " ",
+            "\u{1b}[2J",
+            "\n",
+            "\0",
+            "\"",
+            "\u{9b}",
+            "/",
+            "模",
+        ];
+        const ODD: &[&str] = &["null", "7", "true", "[]", "{}", "[{}]", "-1e400"];
+        let (mut good, mut refused) = (0, 0);
+        for _ in 0..20_000 {
+            let value = |below: &mut dyn FnMut(usize) -> usize| {
+                if below(12) == 0 {
+                    return ODD[below(ODD.len())].to_string();
+                }
+                let n = below(4);
+                let text: String = (0..n).map(|_| PARTS[below(PARTS.len())]).collect();
+                Value::from(text).to_string()
+            };
+            let count = below(4);
+            let entries: Vec<String> = (0..count)
+                .map(|_| match below(10) {
+                    0 => ODD[below(ODD.len())].to_string(),
+                    1 => format!(r#"{{"id":{}}}"#, value(&mut below)),
+                    _ => format!(
+                        r#"{{"id":{},"display_name":{}}}"#,
+                        value(&mut below),
+                        value(&mut below)
+                    ),
+                })
+                .collect();
+            let mut body = format!(r#"{{"data":[{}]}}"#, entries.join(","));
+            if below(8) == 0 {
+                // A body that is cut, at a character boundary.
+                let at = below(body.len());
+                body.truncate((0..=at).rev().find(|i| body.is_char_boundary(*i)).unwrap());
+            }
+            match parse_models(&body) {
+                Ok(models) => {
+                    good += 1;
+                    assert_eq!(models.len(), count, "{body}");
+                    for text in models.iter().flat_map(|m| [&m.id, &m.name]) {
+                        assert!(!text.trim().is_empty(), "{body}");
+                        assert!(!text.chars().any(char::is_control), "{body}");
+                    }
+                }
+                Err(Error::BadAnswer(_)) => refused += 1,
+                Err(e) => panic!("{e:?} for {body}"),
+            }
+        }
+        assert!(good > 1_000 && refused > 1_000, "{good} {refused}");
     }
 
     #[test]

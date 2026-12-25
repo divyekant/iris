@@ -1,0 +1,26 @@
+{
+  "model": "iris/1.5",
+  "id": "j-14",
+  "goal": "Pay the Q4 invoice from Brightline.",
+  "created": "2026-11-16T09:00:00Z",
+  "updated": "2026-11-16T09:10:00Z",
+  "state": "needs_you",
+  "question": "Pay 2,400 EUR, or ask Brightline?",
+  "events": [
+    {
+      "at": "2026-11-16T09:00:00Z",
+      "state": "working",
+      "by": "person"
+    },
+    {
+      "at": "2026-11-16T09:10:00Z",
+      "state": "needs_you",
+      "by": "agent",
+      "question": "Pay 2,400 EUR, or ask Brightline?",
+      "options": [
+        "Pay 2,400 EUR",
+        "Ask Brightline"
+      ]
+    }
+  ]
+}

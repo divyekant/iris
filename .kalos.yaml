@@ -13,7 +13,8 @@ tokens:
   typography:
     font_family: "Inter, system-ui, sans-serif"
     mono_font_family: "'SF Mono', 'Cascadia Mono', 'Menlo', monospace"
-    scale: "1.25"
+    voice_font_family: "'Hedvig Letters Serif', ui-serif, Georgia, serif"
+    scale: "1.2"
     base_size: 16
   spacing:
     base: 4
@@ -23,6 +24,7 @@ tokens:
     sm: 4
     md: 8
     lg: 12
+    xl: 16
     full: 9999
 
 rules:
@@ -77,5 +79,42 @@ brands:
         info: "#5b47d6"
         unread: "#5b47d6"
         on_primary: "#ffffff"
+      typography:
+        font_family: "Inter, system-ui, sans-serif"
+    # The new look (docs/specs/2026-12-25-new-look.md). Card R6-44 gives these palettes the names dark and light.
+    look_dark:
+      colors:
+        primary: "#a998ff"
+        on_primary: "#130e2a"
+        rail: "#0d0b18"
+        rail_text: "#f1eefc"
+        list: "#241b54"
+        page: "#14121f"
+        dock: "#0c0a17"
+        text: "#f1eefc"
+        text_muted: "#b9b3d4"
+        warning: "#f9cc4b"
+        on_warning: "#251a00"
+        error: "#ff9d94"
+        success: "#a998ff"
+        info: "#a998ff"
+      typography:
+        font_family: "Inter, system-ui, sans-serif"
+    look_light:
+      colors:
+        primary: "#5340cf"
+        on_primary: "#ffffff"
+        rail: "#2b2068"
+        rail_text: "#ffffff"
+        list: "#e2dcff"
+        page: "#ffffff"
+        dock: "#ffffff"
+        text: "#1a1533"
+        text_muted: "#524b74"
+        warning: "#f9cc4b"
+        on_warning: "#251a00"
+        error: "#9c1a12"
+        success: "#5340cf"
+        info: "#5340cf"
       typography:
         font_family: "Inter, system-ui, sans-serif"

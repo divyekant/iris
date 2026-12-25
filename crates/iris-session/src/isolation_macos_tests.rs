@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex};
 struct P {
     coalition: u64,
     stopped: bool,
-    unique: u64,
+    version: i32,
     /// A running process with `fork` makes one child at each scan.
     fork: bool,
 }
@@ -23,23 +23,21 @@ struct World {
     /// gone.
     counts: BTreeMap<u64, (u64, u64)>,
     counts_fail: bool,
+    /// This macOS has no signal to one exact process.
+    no_signal: bool,
     signals: Vec<(i32, i32)>,
     bootouts: Vec<String>,
-    /// A `SIGSTOP` to one of these process IDs finds a new process of the
-    /// given coalition there (the ID went to another process).
-    reuse_on_stop: BTreeMap<i32, u64>,
-    /// `SIGCONT` to these process IDs fails.
-    cont_fails: BTreeSet<i32>,
+    /// Just before a signal of the given number, this process ID goes to a new
+    /// process of the given coalition.
+    reuse_on: BTreeMap<(i32, i32), u64>,
     /// A `SIGCONT` leaves these process IDs stopped.
     stay_stopped: BTreeSet<i32>,
     /// A read of these process IDs fails.
     read_fails: BTreeSet<i32>,
-    /// After a `SIGSTOP` to one of these, a read of it fails.
-    fail_after_stop: BTreeSet<i32>,
     /// The exit code of each program for `run`, or an error if absent.
     exits: BTreeMap<String, i32>,
     next_pid: i32,
-    next_unique: u64,
+    next_version: i32,
 }
 
 #[derive(Clone, Default)]
@@ -53,14 +51,14 @@ impl Fake {
     fn add(&self, coalition: u64, fork: bool) -> i32 {
         let mut w = self.w();
         w.next_pid += 1;
-        w.next_unique += 1;
-        let (pid, unique) = (w.next_pid + 100, w.next_unique);
+        w.next_version += 1;
+        let (pid, version) = (w.next_pid + 100, w.next_version);
         w.procs.insert(
             pid,
             P {
                 coalition,
                 stopped: false,
-                unique,
+                version,
                 fork,
             },
         );
@@ -102,7 +100,7 @@ impl Sys for Fake {
             return Ok(Some(Proc {
                 coalition: 1,
                 stopped: false,
-                unique: 1,
+                version: 1,
             }));
         }
         let w = self.w();
@@ -112,7 +110,7 @@ impl Sys for Fake {
         Ok(w.procs.get(&pid).map(|p| Proc {
             coalition: p.coalition,
             stopped: p.stopped,
-            unique: p.unique,
+            version: p.version,
         }))
     }
 
@@ -124,39 +122,37 @@ impl Sys for Fake {
         Ok(w.counts.get(&cid).copied())
     }
 
-    fn signal(&self, pid: i32, sig: i32) -> io::Result<()> {
+    fn signal(&self, pid: i32, version: i32, sig: i32) -> io::Result<()> {
         assert!(pid > 0, "a signal to a group: {pid}");
+        if pid == std::process::id() as i32 {
+            assert_eq!((version, sig), (1, 0), "a signal to this process");
+            return match self.w().no_signal {
+                true => Err(io::ErrorKind::Unsupported.into()),
+                false => Ok(()),
+            };
+        }
         let mut w = self.w();
-        w.signals.push((pid, sig));
-        if sig == libc::SIGCONT && w.cont_fails.contains(&pid) {
-            return Err(io::Error::other("fake"));
-        }
-        if sig == libc::SIGSTOP && w.fail_after_stop.contains(&pid) {
-            w.read_fails.insert(pid);
-        }
-        if sig == libc::SIGSTOP {
-            if let Some(c) = w.reuse_on_stop.remove(&pid) {
-                w.next_unique += 1;
-                let unique = w.next_unique;
-                w.procs.insert(
-                    pid,
-                    P {
-                        coalition: c,
-                        stopped: true,
-                        unique,
-                        fork: false,
-                    },
-                );
-                return Ok(());
-            }
-        }
         let stay = w.stay_stopped.contains(&pid);
-        let Some(p) = w.procs.get_mut(&pid) else {
+        if let Some(coalition) = w.reuse_on.remove(&(pid, sig)) {
+            let old = w.procs[&pid].coalition;
+            w.counts.get_mut(&old).unwrap().1 += 1;
+            w.counts.entry(coalition).or_default().0 += 1;
+            w.next_version += 1;
+            let version = w.next_version;
+            let new = P {
+                coalition,
+                stopped: false,
+                version,
+                fork: false,
+            };
+            w.procs.insert(pid, new);
+        }
+        let Some(p) = w.procs.get_mut(&pid).filter(|p| p.version == version) else {
             return Err(io::Error::from_raw_os_error(libc::ESRCH));
         };
         match sig {
             libc::SIGSTOP => p.stopped = true,
-            libc::SIGCONT if !stay => p.stopped = false,
+            libc::SIGCONT => p.stopped = stay,
             libc::SIGKILL => {
                 let c = p.coalition;
                 w.procs.remove(&pid);
@@ -164,8 +160,9 @@ impl Sys for Fake {
                     n.1 += 1;
                 }
             }
-            _ => {}
+            _ => panic!("signal {sig}"),
         }
+        w.signals.push((pid, sig));
         Ok(())
     }
 
@@ -260,7 +257,8 @@ fn ended_is_true_only_with_no_live_process() {
     f.w().counts_fail = true;
     assert!(!s.ended(1).unwrap());
     f.w().counts_fail = false;
-    f.signal(pid, libc::SIGKILL).unwrap();
+    let version = f.w().procs[&pid].version;
+    f.signal(pid, version, libc::SIGKILL).unwrap();
     assert!(s.ended(1).unwrap());
     // Another boot: the system started again.
     f.add(50, false);
@@ -276,6 +274,9 @@ fn stop_freezes_a_fork_loop_then_kills_only_the_session() {
     for _ in 0..3 {
         f.add(50, true);
     }
+    // A stop that a crash of the engine cut left this member stopped.
+    let cut = f.add(50, false);
+    f.w().procs.get_mut(&cut).unwrap().stopped = true;
     let other = f.add(60, true);
     s.stop(1).unwrap();
     assert!(s.ended(1).unwrap());
@@ -289,70 +290,100 @@ fn stop_freezes_a_fork_loop_then_kills_only_the_session() {
         w.signals
     );
     assert!(!w.procs[&other].stopped);
-    drop(w);
-    // The journal is empty after an Ok.
-    assert!(s.read_journal(1).unwrap().is_empty());
 }
 
+/// Issue #600: a process ID that goes to a process of the person, before a
+/// `SIGSTOP` or before a `SIGKILL`, gives that process no signal.
 #[test]
-fn a_reused_process_id_during_the_freeze_gets_sigcont_and_lives() {
-    let (_d, s, f) = setup("reuse");
-    s.write_record(1, &rec(50)).unwrap();
-    let pid = f.add(50, false);
-    let q = f.add(50, false);
-    // The process `pid` of the session ends, and its ID goes to a process
-    // of coalition 60 just before the SIGSTOP.
-    f.w().counts.get_mut(&50).unwrap().1 += 1;
-    f.w().reuse_on_stop.insert(pid, 60);
-    s.stop(1).unwrap();
-    let w = f.w();
-    let p = w.procs[&pid];
-    assert_eq!(p.coalition, 60);
-    assert!(!p.stopped, "the other process stays stopped");
-    assert!(
-        !w.signals.contains(&(pid, libc::SIGKILL)),
-        "{:?}",
-        w.signals
-    );
-    assert!(w.signals.contains(&(pid, libc::SIGCONT)), "{:?}", w.signals);
-    assert!(!w.procs.contains_key(&q));
+fn a_reused_process_id_gets_no_signal() {
+    for sig in [libc::SIGSTOP, libc::SIGKILL] {
+        let (_d, s, f) = setup("reuse");
+        s.write_record(1, &rec(50)).unwrap();
+        let pid = f.add(50, false);
+        let q = f.add(50, false);
+        f.w().reuse_on.insert((pid, sig), 60);
+        s.stop(1).unwrap();
+        let w = f.w();
+        assert!(w.reuse_on.is_empty(), "the ID did not change hands");
+        assert_eq!(w.procs[&pid].coalition, 60);
+        assert!(!w.procs[&pid].stopped, "the other process is stopped");
+        let to_pid: Vec<_> = w.signals.iter().filter(|(p, _)| *p == pid).collect();
+        // Only the process of the session got the SIGSTOP before.
+        assert_eq!(to_pid.len(), usize::from(sig == libc::SIGKILL));
+        assert!(!w.procs.contains_key(&q));
+    }
 }
 
+/// An upgrade after a crash of an earlier version: its journal names a
+/// process of the person that it stopped.
 #[test]
-fn a_journal_entry_of_another_stopped_process_gets_sigcont() {
-    let (_d, s, f) = setup("journal");
-    s.write_record(1, &rec(50)).unwrap();
-    // A crash left an entry: the ID is now a stopped process of coalition 60.
-    let pid = f.add(60, false);
-    f.w().procs.get_mut(&pid).unwrap().stopped = true;
-    s.journal(1, pid).unwrap();
-    s.stop(1).unwrap();
-    assert!(!f.w().procs[&pid].stopped);
-    assert!(s.read_journal(1).unwrap().is_empty());
-}
-
-#[test]
-fn an_entry_that_cannot_resume_stays_and_stop_fails() {
-    let (_d, s, f) = setup("stays");
+fn a_stop_resumes_the_processes_of_an_old_journal() {
+    let (_d, s, f) = setup("old-journal");
     s.write_record(1, &rec(50)).unwrap();
     let a = f.add(60, false);
-    let b = f.add(61, false);
-    for p in [a, b] {
+    let cut = f.add(60, false);
+    for p in [a, cut] {
         f.w().procs.get_mut(&p).unwrap().stopped = true;
-        s.journal(1, p).unwrap();
     }
-    f.w().cont_fails.insert(a);
-    f.w().stay_stopped.insert(b);
-    let e = s.stop(1).unwrap_err();
-    assert!(e.to_string().contains("2 processes"), "{e}");
-    let mut left = s.read_journal(1).unwrap();
-    left.sort();
-    assert_eq!(left, [a, b]);
-    // A later stop resolves them when they can resume.
-    f.w().cont_fails.clear();
+    // One entry of a process that is gone, and a cut last line.
+    fs::write(s.file(1, "stops"), format!("{a}\n99999\n{cut}")).unwrap();
+    // While the entry cannot be read, the stop fails and keeps the journal.
+    f.w().read_fails.insert(a);
+    s.stop(1).unwrap_err();
+    assert!(s.file(1, "stops").exists());
+    f.w().read_fails.clear();
+    // The same while the process stays stopped after the signal.
+    f.w().stay_stopped.insert(a);
+    s.stop(1).unwrap_err();
+    assert!(s.file(1, "stops").exists());
     f.w().stay_stopped.clear();
     s.stop(1).unwrap();
-    assert!(s.read_journal(1).unwrap().is_empty());
+    assert!(!f.w().procs[&a].stopped);
+    assert!(f.w().procs[&cut].stopped);
+    assert!(!s.file(1, "stops").exists());
+}
+
+/// Random text: the journal parses only as one positive process ID on each
+/// whole line.
+#[test]
+fn no_random_text_is_a_journal_but_the_valid_form() {
+    let mut seed = 5u64;
+    let mut next = |n: u64| {
+        seed = seed
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        (seed >> 33) % n
+    };
+    let alphabet = b"0123456789\n -x";
+    for _ in 0..50_000 {
+        let t: String = if next(2) == 0 {
+            let len = next(20);
+            (0..len)
+                .map(|_| alphabet[next(alphabet.len() as u64) as usize] as char)
+                .collect()
+        } else {
+            (0..next(4))
+                .map(|_| format!("{}\n", next(1 << 31)))
+                .collect()
+        };
+        let lines: Option<Vec<i32>> = match t.rfind('\n') {
+            None => Some(Vec::new()),
+            Some(i) => Some(&t[..i]).and_then(|b| {
+                b.split('\n')
+                    .map(|l| {
+                        (!l.is_empty() && l.bytes().all(|c| c.is_ascii_digit()))
+                            .then(|| l.parse::<i32>().ok().filter(|p| *p > 0))
+                            .flatten()
+                    })
+                    .collect()
+            }),
+        };
+        assert_eq!(parse_journal(&t), lines, "{t:?}");
+        if let Some(p) = &lines {
+            let back: String = p.iter().map(|x| format!("{x}\n")).collect();
+            assert_eq!(parse_journal(&back).as_ref(), Some(p));
+        }
+    }
 }
 
 #[test]
@@ -507,28 +538,6 @@ fn no_path_reaches_the_profile_text() {
 }
 
 #[test]
-fn a_failed_read_after_a_sigstop_keeps_the_entry_and_fails_the_stop() {
-    let (_d, s, f) = setup("unknown");
-    s.write_record(1, &rec(50)).unwrap();
-    let pid = f.add(50, false);
-    // The process of the session ends, its ID goes to a process of
-    // coalition 60 at the SIGSTOP, and each later read of it fails.
-    f.w().counts.get_mut(&50).unwrap().1 += 1;
-    let q = f.add(50, false);
-    f.w().reuse_on_stop.insert(pid, 60);
-    f.w().fail_after_stop.insert(pid);
-    let e = s.stop(1).unwrap_err();
-    assert!(e.to_string().contains("1 processes"), "{e}");
-    assert_eq!(s.read_journal(1).unwrap(), [pid]);
-    assert!(!f.w().procs.contains_key(&q));
-    // When the read works again, the next stop sends SIGCONT and resolves it.
-    f.w().read_fails.clear();
-    s.stop(1).unwrap();
-    assert!(!f.w().procs[&pid].stopped);
-    assert!(s.read_journal(1).unwrap().is_empty());
-}
-
-#[test]
 fn check_needs_the_sandbox_the_gui_domain_and_the_counters() {
     let (_d, s, f) = setup("check");
     let ok = |f: &Fake| {
@@ -540,6 +549,9 @@ fn check_needs_the_sandbox_the_gui_domain_and_the_counters() {
     };
     ok(&f);
     s.check().unwrap();
+    f.w().no_signal = true;
+    assert!(s.check().unwrap_err().contains("one exact process"));
+    f.w().no_signal = false;
     f.w().exits.insert(SANDBOX_EXEC.into(), 65);
     assert!(s.check().unwrap_err().contains("sandbox-exec"));
     f.w().exits.remove(SANDBOX_EXEC);
@@ -615,81 +627,17 @@ fn no_random_text_is_a_record_but_the_valid_form() {
     assert!(valid > 5000, "{valid}");
 }
 
-/// Random text: the journal parses only as one positive process ID on each
-/// whole line.
 #[test]
-fn no_random_text_is_a_journal_but_the_valid_form() {
-    let mut seed = 5u64;
-    let mut next = |n: u64| {
-        seed = seed
-            .wrapping_mul(6364136223846793005)
-            .wrapping_add(1442695040888963407);
-        (seed >> 33) % n
-    };
-    let alphabet = b"0123456789\n -x";
-    for _ in 0..50_000 {
-        let t: String = if next(2) == 0 {
-            let len = next(20);
-            (0..len)
-                .map(|_| alphabet[next(alphabet.len() as u64) as usize] as char)
-                .collect()
-        } else {
-            (0..next(4))
-                .map(|_| format!("{}\n", next(1 << 31)))
-                .collect()
-        };
-        let lines: Option<Vec<i32>> = match t.rfind('\n') {
-            None => Some(Vec::new()),
-            Some(i) => Some(&t[..i]).and_then(|b| {
-                b.split('\n')
-                    .map(|l| {
-                        (!l.is_empty() && l.bytes().all(|c| c.is_ascii_digit()))
-                            .then(|| l.parse::<i32>().ok().filter(|p| *p > 0))
-                            .flatten()
-                    })
-                    .collect()
-            }),
-        };
-        assert_eq!(parse_journal(&t), lines, "{t:?}");
-        if let Some(p) = &lines {
-            let back: String = p.iter().map(|x| format!("{x}\n")).collect();
-            assert_eq!(parse_journal(&back).as_ref(), Some(p));
-        }
-    }
-}
-
-#[test]
-fn a_journal_of_an_earlier_boot_is_removed_and_resumes_nothing() {
+fn a_stop_after_a_restart_of_the_system_sends_no_signal() {
     let (_d, s, f) = setup("reboot");
     s.write_record(1, &rec(50)).unwrap();
-    // After a restart the ID of the entry belongs to a stopped process
-    // of the person.
-    let pid = f.add(60, false);
-    f.w().procs.get_mut(&pid).unwrap().stopped = true;
-    s.journal(1, pid).unwrap();
+    // The coalition ID belongs to other processes now.
+    f.add(50, false);
     f.w().boot = "200.000000".into();
     s.stop(1).unwrap();
     let w = f.w();
     assert!(w.signals.is_empty(), "{:?}", w.signals);
     assert_eq!(w.bootouts, [format!("gui/501/{}", s.name(1))]);
-    assert!(w.procs[&pid].stopped);
-    drop(w);
-    assert!(!s.file(1, "stops").exists());
-}
-
-#[test]
-fn a_cut_last_journal_line_is_left_out_and_the_rest_resolves() {
-    let (_d, s, f) = setup("cut");
-    s.write_record(1, &rec(50)).unwrap();
-    // A crash left one whole entry of a stopped process of coalition 60,
-    // then a cut write with no end of line.
-    let pid = f.add(60, false);
-    f.w().procs.get_mut(&pid).unwrap().stopped = true;
-    fs::write(s.file(1, "stops"), format!("{pid}\n12")).unwrap();
-    assert_eq!(s.read_journal(1).unwrap(), [pid]);
-    s.stop(1).unwrap();
-    assert!(!f.w().procs[&pid].stopped);
-    assert!(s.read_journal(1).unwrap().is_empty());
 }
 
 #[test]
@@ -768,8 +716,7 @@ fn remove_files_takes_each_file_of_the_session_and_only_those() {
         fs::create_dir_all(dir.join("sub")).unwrap();
         fs::write(dir.join("sub/f"), "x").unwrap();
     }
-    s.journal(1, 5).unwrap();
-    for ext in ["stop.lock", "plist", "hold"] {
+    for ext in ["stops", "stop.lock", "plist", "hold"] {
         fs::write(s.file(1, ext), "").unwrap();
     }
     s.remove_files(1).unwrap();
@@ -838,6 +785,17 @@ fn the_real_profile_starts_programs_and_hides_launchd() {
     assert!(out.status.success(), "{out:?}");
     assert!(!run("cat /etc/master.passwd").status.success());
     assert!(!run("ls ~/.ssh /Users").status.success());
+    // The `sysctl` command gives the listed names, and no other value.
+    let out = run("sysctl -n hw.ncpu kern.osrelease");
+    assert_eq!(
+        out.stdout.iter().filter(|b| **b == b'\n').count(),
+        2,
+        "{out:?}"
+    );
+    for hidden in ["kern.bootargs", "kern.procargs2", "kern.proc.all"] {
+        let out = run(&format!("sysctl -n {hidden}"));
+        assert!(out.stdout.is_empty(), "{hidden}: {out:?}");
+    }
     let out = run("launchctl print gui/$(id -u)");
     assert!(!out.status.success(), "{out:?}");
     let out = run("launchctl list");
@@ -888,4 +846,88 @@ fn a_read_path_is_readable_and_the_data_folder_stays_denied() {
         .find(|l| l.starts_with("(allow file-read-metadata"))
         .unwrap();
     assert!(meta.contains("(literal (param"), "{meta}");
+}
+
+/// The kernel side of issue #600, with a real child process.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_real_signal_reaches_only_the_exact_version() {
+    use crate::isolation::macos_sys::MacSys;
+    let mut child = std::process::Command::new("/bin/sleep")
+        .arg("30")
+        .spawn()
+        .unwrap();
+    let pid = child.id() as i32;
+    let p = MacSys.proc(pid).unwrap().unwrap();
+    let e = MacSys
+        .signal(pid, p.version + 1, libc::SIGKILL)
+        .unwrap_err();
+    assert_eq!(e.raw_os_error(), Some(libc::ESRCH));
+    assert!(child.try_wait().unwrap().is_none());
+    MacSys.signal(pid, p.version, libc::SIGSTOP).unwrap();
+    let end = Instant::now() + Duration::from_secs(5);
+    while !MacSys.proc(pid).unwrap().unwrap().stopped {
+        assert!(Instant::now() < end, "not stopped");
+        std::thread::sleep(SCAN_PAUSE);
+    }
+    MacSys.signal(pid, p.version, libc::SIGKILL).unwrap();
+    use std::os::unix::process::ExitStatusExt;
+    assert_eq!(child.wait().unwrap().signal(), Some(libc::SIGKILL));
+}
+
+/// A real launchd job with processes in other process groups: `stop` ends
+/// each one. It needs a person signed in to the Mac.
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "loads a launchd job: run it on a Mac"]
+fn a_real_job_ends_at_the_stop() {
+    use crate::isolation::macos_sys::{MacLaunchd, MacSys};
+    use crate::macos_job::Launchd;
+    let d = Dir(std::env::temp_dir().join(format!("iris-real-stop-{}", std::process::id())));
+    fs::create_dir_all(&d.0).unwrap();
+    let s = Seatbelt::with(&d.0, Box::new(MacSys)).unwrap();
+    s.sessions_dir().unwrap();
+    let ready = d.0.join("ready");
+    let script = format!(
+        "set -m; for i in 1 2 3; do sleep 60 & done; echo $$ > '{0}.tmp'; mv '{0}.tmp' '{0}'; wait",
+        ready.display()
+    );
+    let plist = d.0.join("job.plist");
+    fs::write(
+        &plist,
+        format!(
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?><plist version=\"1.0\"><dict>\
+             <key>Label</key><string>{}</string><key>RunAtLoad</key><true/>\
+             <key>ProgramArguments</key><array><string>/bin/sh</string><string>-c</string>\
+             <string>{}</string></array></dict></plist>",
+            s.name(1),
+            script.replace('&', "&amp;").replace('>', "&gt;")
+        ),
+    )
+    .unwrap();
+    MacLaunchd.bootstrap(&plist).unwrap();
+    let end = Instant::now() + Duration::from_secs(10);
+    while !ready.exists() && Instant::now() < end {
+        std::thread::sleep(SCAN_PAUSE);
+    }
+    let pid = fs::read_to_string(&ready).unwrap().trim().parse().unwrap();
+    let rec = Record {
+        boot: MacSys.boot_time().unwrap(),
+        coalition: s.coalition_of(pid).unwrap().unwrap(),
+        port: None,
+    };
+    s.write_record(1, &rec).unwrap();
+    assert!(!s.ended(1).unwrap());
+    // The freeze and the kill alone, with no help of `launchctl bootout`.
+    let end = Instant::now() + Duration::from_secs(5);
+    while !s.ended(1).unwrap() && Instant::now() < end {
+        if let Some(frozen) = s.freeze(rec.coalition).unwrap() {
+            assert_eq!(frozen.len(), 4, "{frozen:?}");
+            s.kill(&frozen);
+        }
+        std::thread::sleep(SCAN_PAUSE);
+    }
+    let ended = s.ended(1).unwrap();
+    s.stop(1).unwrap();
+    assert!(ended);
 }

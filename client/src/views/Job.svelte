@@ -135,7 +135,7 @@
 {#if editing}
   <JobForm goal={job.goal} due={job.due} action="Save" {save} oncancel={() => (editing = false)} />
 {:else}
-  <h1>{job.goal}</h1>
+  <h1 class="theirs">{job.goal}</h1>
   <p class="limits">
     {#if limit}<span class={limit.tone}>{limit.text}{#if limit.tone}<span class="dot" aria-hidden="true"></span>{/if}</span>{/if}
     <span>Started {day(job.created)}</span>

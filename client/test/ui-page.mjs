@@ -1,0 +1,138 @@
+// The new look in headless Chromium, on the fixtures dev server: what the `ui-*` browser tests share.
+import { after } from "node:test";
+import { chromium } from "playwright-core";
+import { createServer } from "vite";
+
+export const DESKTOP = { viewport: { width: 1280, height: 800 }, reducedMotion: "reduce" };
+export const PHONE = { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, reducedMotion: "reduce" };
+
+/** The time of `at`, in the world of the fixtures. */
+export const NOW = "2026-11-16T09:05:00Z";
+export const NEVER = "no answer comes";
+
+/**
+ * Start a browser and a dev server for the test file `name`. `start` opens `path` in a new page (`mode` "apply": Iris
+ * follows the rules, where the fixtures only look). `at` opens it with a fixed clock and an engine that the test can change.
+ */
+export async function serve(name) {
+  const browser = await chromium.launch();
+  after(() => browser.close());
+  // A test can end while its page still asks the engine. The answer to that has no page any more, and that is no failure.
+  const newPage = browser.newPage.bind(browser);
+  browser.newPage = async (options) => {
+    const page = await newPage(options);
+    const close = page.close.bind(page);
+    page.never = [];
+    page.close = async () => {
+      // A request with no answer must not go to the server when the routes go away: it can be a write.
+      await Promise.all(page.never.map((route) => route.abort().catch(() => {})));
+      await page.unrouteAll({ behavior: "ignoreErrors" });
+      await close();
+    };
+    return page;
+  };
+  process.env.IRIS_DEV_TODAY = NOW.slice(0, 10);
+  const vite = await createServer({
+    root: new URL("..", import.meta.url).pathname,
+    mode: "fixtures",
+    // Its own cache: the other test files start Vite at the same time, and a shared dependency cache reloads the page.
+    cacheDir: `node_modules/.vite-${name}`,
+    server: { port: 0, hmr: false },
+    logLevel: "error",
+  });
+  after(() => vite.close());
+  await vite.listen();
+  const base = vite.resolvedUrls.local[0];
+  // Vite builds each module at its first request. On a busy machine that takes longer than a test waits, so load the client one time first.
+  const first = await browser.newPage();
+  await first.goto(`${base}?look=new`, { timeout: 60_000 });
+  await first.locator("main").first().waitFor({ timeout: 60_000 });
+  await first.close();
+  async function start(options, hash = "", path = "?look=new", mode = "") {
+    const page = await browser.newPage(options);
+    page.setDefaultTimeout(5000);
+    page.errors = [];
+    page.on("pageerror", (e) => page.errors.push(String(e)));
+    if (mode) await page.route("**/api/status", async (route) => route.fulfill({ json: { ...(await (await fetch(route.request().url())).json()), mode } }));
+    // A handler of `route` can still read an answer when the test ends. That is no failure of a test.
+    const close = page.close.bind(page);
+    page.close = async () => (await page.unrouteAll({ behavior: "ignoreErrors" }), await close());
+    await page.goto(base + path + hash);
+    return page;
+  }
+  /**
+   * Open `hash` at `NOW`. `answers` gives other answers of the engine: a value, a function of the true answer and the
+   * query, an HTTP status, or NEVER. A function of a write gets its body in place of the query. `page.asked` counts the
+   * requests of each path, and `page.sent` has each write.
+   */
+  async function at(options, answers = {}, hash = "") {
+    const page = await browser.newPage({ ...options, timezoneId: "Europe/London" });
+    page.setDefaultTimeout(5000);
+    page.errors = [];
+    page.on("pageerror", (e) => page.errors.push(String(e)));
+    await page.clock.install({ time: new Date(NOW) });
+    page.answers = answers;
+    page.asked = {};
+    page.sent = [];
+    page.came = new Set();
+    page.on("requestfinished", (r) => page.came.add(new URL(r.url()).pathname.replace(/^\/api\//, "")));
+    await page.route("**/api/**", async (route) => {
+      const request = route.request();
+      const url = new URL(request.url());
+      const name = url.pathname.replace(/^\/api\//, "");
+      const write = request.method() === "POST" ? `POST ${name}` : "";
+      page.asked[name] = (page.asked[name] ?? 0) + 1;
+      if (write) page.sent.push([name, request.postDataJSON()]);
+      const answer = Object.hasOwn(page.answers, write || name) ? page.answers[write || name] : undefined;
+      if (answer === undefined) return route.continue();
+      if (answer === NEVER) return void page.never.push(route);
+      const json = typeof answer === "function" ? await answer(await (await route.fetch()).json(), write ? request.postDataJSON() : url.searchParams) : answer;
+      return route.fulfill(typeof json === "number" ? { status: json, json: { error: "The store is busy." } } : { json });
+    });
+    await page.goto(`${base}?look=new${hash}`);
+    return page;
+  }
+  return { browser, base, start, at };
+}
+
+/** Give the page of a phone a finger: `page.push` and `page.lift`. */
+export async function finger(page) {
+  const wire = await page.context().newCDPSession(page);
+  const send = (type, ...points) => wire.send("Input.dispatchTouchEvent", { type, touchPoints: points.map(([x, y], id) => ({ x, y, id })) });
+  /** Put a finger on `at` (a locator or a point), and move it by `x`, `y` px. */
+  page.push = async (at, x, y, { hold = false, second = false } = {}) => {
+    const box = Array.isArray(at) ? null : await at.boundingBox();
+    const [left, top] = box ? [box.x + box.width / 2, box.y + Math.min(box.height / 2, 200)] : at;
+    await send("touchStart", [left, top]);
+    for (let i = 1; i <= 6; i++) await send("touchMove", [left + (x * i) / 6, top + (y * i) / 6]);
+    if (second) for (const type of ["touchStart", "touchMove"]) await send(type, [left + x, top + y], [left, top + 60]);
+    if (!hold) await send("touchEnd");
+  };
+  page.lift = () => send("touchEnd");
+}
+
+/** What does not fit on the page: a box that scrolls sideways, and a control that is cut or less than 44px. */
+export const misfits = (page) =>
+  page.evaluate(() => {
+    const bad = [];
+    const name = (el) => `"${el.textContent.trim().slice(0, 40) || el.ariaLabel || el.tagName}"`;
+    for (const box of [document.documentElement, ...document.querySelectorAll(".roll, .scroll")])
+      if (box.scrollWidth > box.clientWidth) bad.push(`${box.className || "the page"} is ${box.scrollWidth - box.clientWidth} px too wide`);
+    // The target of a radio button that nobody sees is its tile.
+    for (const control of document.querySelectorAll("button, a, input, select, textarea")) {
+      const el = control.type === "radio" ? control.closest("label") : control;
+      const box = el.getBoundingClientRect();
+      if (!box.width || el.type === "file") continue;
+      // The target of a small button is a box around it (`::after`). The round corners of the open row are such boxes too, but only of 12 px.
+      const more = getComputedStyle(el, "::after");
+      const px = (side) => (more.content !== "none" && more.position === "absolute" ? Number.parseFloat(more[side]) || 0 : 0);
+      const width = box.width + Math.max(0, -px("left") - px("right"));
+      // A field of one line has its whole box as the target.
+      const height = el.tagName === "TEXTAREA" ? (el.closest(".say") ?? el).getBoundingClientRect().height : box.height + Math.max(0, -px("top") - px("bottom"));
+      // With a mouse, a link in a sentence is as high as its line.
+      const line = getComputedStyle(el).display === "inline" && !matchMedia("(any-pointer: coarse)").matches;
+      if (!line && (height < 43.5 || width < 43.5)) bad.push(`${name(el)} is ${width} x ${height} px`);
+      if (box.left < -0.5 || box.right > innerWidth + 0.5) bad.push(`${name(el)} leaves the window`);
+    }
+    return bad;
+  });

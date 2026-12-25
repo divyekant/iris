@@ -63,6 +63,21 @@ pub fn reap_check(
     isolation
         .remove_files(session.id)
         .map_err(|e| format!("the isolation files were not removed: {e}"))?;
+    save(store, session, now_ms)
+}
+
+/// The reap check of an API session (the agent `iris`), which has no
+/// process: only the end of the session counts. The caller makes sure that
+/// the thread of the loop ended.
+pub fn reap_api(store: &Store, session: &Session, now_ms: i64) -> Result<Notes, String> {
+    if session.ended_ms.is_none() {
+        return Err("the session did not end".into());
+    }
+    save(store, session, now_ms)
+}
+
+/// The end of each reap check: reads the notes, then sets `reaped_at`.
+fn save(store: &Store, session: &Session, now_ms: i64) -> Result<Notes, String> {
     let read = read_notes(&default_dir(store.dir(), session.job_id));
     let saved = iris_job::reap_with_notes(store, session.id, read.as_deref().ok(), now_ms)
         .map_err(|e| format!("the reap write failed: {e}"))?;
@@ -74,8 +89,9 @@ pub fn reap_check(
 }
 
 /// `kill(target, 0)`: a process ID, or a group ID as a negative number.
-/// Only `ESRCH` means that it is gone. Each other error keeps the session
-/// live (a false "still runs", never a false "ended").
+/// Only `ESRCH` means that it is gone. `EPERM` means that a process is there:
+/// macOS gives it for a group that has only zombies. Each other error keeps
+/// the session live (a false "still runs", never a false "ended").
 fn alive(target: i32) -> Result<bool, String> {
     // A value of 0, 1 or -1 is never a session process: kill() would reach
     // the group of the engine or each process of the user.
@@ -89,6 +105,7 @@ fn alive(target: i32) -> Result<bool, String> {
     let e = io::Error::last_os_error();
     match e.raw_os_error() {
         Some(libc::ESRCH) => Ok(false),
+        Some(libc::EPERM) => Ok(true),
         _ => Err(format!("kill({target}, 0) failed: {e}")),
     }
 }

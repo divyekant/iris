@@ -11,9 +11,13 @@
 //! starts the held helper and runs the start gate. [`reap`] is the check
 //! that each process of an ended session stopped.
 //!
+//! [`api`] is the launch of an API session: the agent `iris`, a loop on a
+//! thread of the engine, with no process, no socket and no isolation.
+//!
 //! [`egress`] is the proxy that gives a session its one path out: a CONNECT
 //! tunnel to the allowed hosts of its adapter, at public addresses only.
 
+pub mod api;
 pub mod config;
 pub mod egress;
 pub mod hold;

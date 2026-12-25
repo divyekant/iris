@@ -37,12 +37,13 @@ pub use comment::{
 };
 pub use flags::{
     action_content, attachment_spans, date_spans, draft_flags, draft_marks, has_attachment,
-    has_date, has_money, money_spans, names, new_flags, words, Field, Mark, DRAFT_FLAGS,
+    has_date, has_money, money_spans, names, new_flags, new_recipients, words, Field, Mark,
+    DRAFT_FLAGS,
 };
 pub use outbox::{cancel, cancel_draft, hold, send_of_draft, Cancel, CANCELLED};
 pub use written::{
-    last_mark, send_written, write_mail, written_since, Mail, Press, Refusal, Written,
-    DRAFT_CHANGED, MARK_MS, NEW_WARNINGS, WRITTEN,
+    draft_version, last_mark, send_written, write_mail, written_since, Mail, Press, Refusal,
+    Written, DRAFT_CHANGED, MARK_MS, NEW_WARNINGS, WRITTEN,
 };
 
 /// The flag `bulk`: more than this count of messages in one action, or in
@@ -1468,7 +1469,8 @@ fn change_parent(c: &Connection, action: i64, draft: i64) -> Result<()> {
 
 /// The messages of an undo: the messages with `done` of the ledger entry
 /// that the action undoes, that are not gone (migration 23). Step 2 of the
-/// undo of a `trash` takes only those with no `INBOX` in `pre`.
+/// undo of a `trash` takes only those with no `INBOX` in `pre`. A part undo
+/// takes only the messages of its part (migration 75).
 fn resolve_undo(c: &Connection, action: i64, ids: &[Value]) -> Result<Option<String>> {
     let ledger = match ids {
         [Value::String(id)] => id
@@ -1543,7 +1545,10 @@ fn resolve_undo(c: &Connection, action: i64, ids: &[Value]) -> Result<Option<Str
          JOIN message m ON m.id = lm.message_id AND m.gone_at IS NULL
          WHERE u.action_id = ?1 AND lm.done = 1
            AND (u.step = 1
-                OR NOT EXISTS (SELECT 1 FROM json_each(lm.pre) WHERE value = 'INBOX'))",
+                OR NOT EXISTS (SELECT 1 FROM json_each(lm.pre) WHERE value = 'INBOX'))
+           AND (NOT EXISTS (SELECT 1 FROM ledger_undo_part WHERE action_id = ?1)
+                OR EXISTS (SELECT 1 FROM ledger_undo_part p
+                           WHERE p.action_id = ?1 AND p.message_id = lm.message_id))",
         [action],
     )?;
     Ok((n == 0).then(|| "the targets have no message to change".into()))
@@ -1979,7 +1984,7 @@ fn check_correct(c: &Connection, action: i64, args: &str, now_ms: i64) -> Result
 }
 
 /// `YYYY-MM-DD`, a date of the Gregorian calendar.
-fn is_date(text: &str) -> bool {
+pub fn is_date(text: &str) -> bool {
     let b = text.as_bytes();
     let digits = |r: std::ops::Range<usize>| b[r].iter().all(u8::is_ascii_digit);
     if b.len() != 10

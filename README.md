@@ -290,12 +290,34 @@ address of the job page ends with the job ID, for example `#/jobs/j-1`. Then sta
 agent with this command:
 
 ```bash
+iris job run --agent iris <job ID>
+```
+
+The agent `iris` is a part of Iris. It needs no other program and no sandbox. It
+uses your Anthropic API key (`iris model set anthropic <model>` stores it) and
+can do only the actions of Iris on the mail of the job. The mail that it reads
+goes to Anthropic. Each job has a spending limit, 1 USD by default. Iris starts
+no call that can cost more than the rest of the limit. The job then asks you.
+
+| Command | Does |
+|---|---|
+| `iris model jobs` | Shows the model of the agent `iris` and the limit of each new job. |
+| `iris model jobs --model <id> --limit-usd <n>` | Changes one or both. The limit is from 0.01 to 100 USD. |
+| `iris job limit <job ID> --usd <n>` | Changes the limit of one job. |
+| `iris job session <job ID>` | Shows the last session, its model and the cost of the job. |
+
+The first model is `claude-opus-5-6`. Anthropic keeps the data of this model for
+30 days. If your organization has zero data retention, use `claude-opus-5-5`.
+
+To use another agent tool in place of `iris`, give its name:
+
+```bash
 iris job run --agent claude-code <job ID>
 ```
 
 `iris job session <job ID>` shows the state of the last session. Its log is
-`sessions/<session>.log` in the data folder. The session runs in a sandbox
-with only the workspace of the job and no login file of yours. It gets only
+`sessions/<session>.log` in the data folder. The session of another agent tool
+runs in a sandbox with only the workspace of the job and no login file of yours. It gets only
 the variables and the hosts of its adapter:
 
 | Agent | Program | Variables | Hosts |
@@ -321,7 +343,8 @@ allow_hosts = ["api.example.com"]
 max_minutes = 60
 ```
 
-Iris adds the fixed prompt as the last argument of `command`.
+Iris adds the fixed prompt as the last argument of `command`. The name `iris`
+is not free. The time limit is also the limit of the agent `iris`.
 
 CAUTION: The agent can read each file in a read path and send it to its
 hosts. List only folders of programs. Do not list a folder with keys,
@@ -347,7 +370,8 @@ read_paths = ["/home/me/.nvm/versions/node/v22.11.0", "/home/me/tools"]
 - On Linux, a folder in a read path needs a kernel that permits an
   overlay in a user namespace (Linux 5.11 or later). If the system limits
   user namespaces to programs with an AppArmor profile (Ubuntu 24.04 and
-  later), give the `iris` program a profile with `userns`, as for `bwrap`.
+  later), give the `iris` program a profile with `userns`, as for `bwrap`
+  (`docs/DEPLOYMENT.md`, "AppArmor on Ubuntu 24.04 and later").
   Else a session with a read path folder does not start. A socket that a
   program makes in the folder during a session is not reachable from the
   session.
@@ -422,11 +446,21 @@ understood is not read again, so a second run makes no model call.
 | Command | Does |
 |---|---|
 | `iris model set local <base-url> <model>` | Uses a model server on this machine, for example `http://localhost:11434/v1`. No key, no cost. |
-| `iris model set anthropic <model> --price-in <usd> --price-out <usd>` | Uses Anthropic. Reads the API key from standard input. The prices are USD for each million tokens. |
+| `iris model set anthropic <model>` | Uses Anthropic, for example with `claude-opus-5-6`. The first time, it reads the API key from standard input. Later, it uses the stored key. `--new-key` reads a new key. |
+| `iris model key` | Changes only the API key. The model and the budget stay. |
+| `iris model list` | The models of the provider that is set, with the prices that Iris knows. |
 | `iris model show` | The model, the prices and the budget that is left. It never shows the key. |
 | `iris understand --estimate` | The count of messages, the tokens and the cost. It makes no call. It prints an approval code. |
 | `iris understand --approve <code> --budget <usd>` | Sets the budget. It needs a terminal and asks you to type the budget again. |
 | `iris understand` | Reads the messages that are not understood yet, inside the budget. |
+
+Iris asks Anthropic if the key and the model are valid before it saves them.
+This request has no mail text and no cost. `--no-check` skips it. If Anthropic
+gives no answer, Iris saves the settings and tells you.
+
+Iris fills in the price of the current Anthropic models. For another model or
+another price, give `--price-in <usd>` and `--price-out <usd>`, in USD for each
+million tokens. A change to a local model deletes the stored API key.
 
 A hosted model makes no call before you approve a budget. Each
 `iris model set` clears the budget, so a new estimate and a new approval are

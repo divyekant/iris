@@ -25,13 +25,17 @@ use serde::Deserialize;
 
 mod ask;
 mod auth;
+mod decisions;
 mod drafts;
 mod export;
+mod files;
 pub mod gate;
 mod jobs;
+mod later;
 mod ledger;
 mod matters;
 pub mod measures;
+mod model;
 mod notice;
 mod outbox;
 pub mod policy;
@@ -42,11 +46,18 @@ mod watch;
 mod write;
 pub use ask::{answer, AskAnswer, AskSource, Connect};
 pub use auth::{Auth, CODE_LIFE, SIGN_IN};
+pub use decisions::{decisions, Decided, DecisionPage, WayBack};
 pub use drafts::write_drafts;
 pub use export::{export, Exported};
+pub use files::{mail_file, mail_files, MailFile, MailFiles};
 pub use jobs::*;
+pub use later::{
+    later, remove_later, rest, set_later, set_later_if, settle_later, take_back, Later, LaterPage,
+    SetAside, Thing, LATER_IN_BRIEF,
+};
 pub use ledger::{
-    dismiss_unconfirmed, ledger, undo_entry, unknown_messages, LedgerEntry, LedgerPage, Unconfirmed,
+    dismiss_unconfirmed, entry_messages, ledger, ledger_entry, undo_entry, unknown_messages,
+    LedgerEntry, LedgerPage, Unconfirmed,
 };
 pub use matters::{
     confirm_matter, create_matter, decline_matter, delete_matter, edit_matter, matter, matters,
@@ -123,7 +134,7 @@ fn not_found() -> Response {
 /// The routes of the API, under `/api`, with no model: `POST /api/ask`
 /// answers 503. See [`router_with_model`].
 pub fn router(store: Arc<Store>, auth: Arc<Auth>) -> Router {
-    routes(store, auth, None)
+    routes(store, auth, None, None)
 }
 
 /// The routes of the API, under `/api`. Merge them before the fallback of
@@ -131,10 +142,34 @@ pub fn router(store: Arc<Store>, auth: Arc<Auth>) -> Router {
 /// of `auth` (see [`Auth`]). `connect` makes the model client of
 /// `POST /api/ask`.
 pub fn router_with_model(store: Arc<Store>, auth: Arc<Auth>, connect: Connect) -> Router {
-    routes(store, auth, Some(connect))
+    routes(store, auth, Some(connect), None)
 }
 
-fn routes(store: Arc<Store>, auth: Arc<Auth>, connect: Option<Connect>) -> Router {
+/// Starts a session of the agent `iris` on a job, and gives the session. The
+/// second value is the new limit of the job in millionths of a USD, if there is
+/// one. A start that fails does not change the limit.
+pub type RunJob = Arc<dyn Fn(i64, Option<i64>) -> std::result::Result<i64, String> + Send + Sync>;
+
+/// [`router_with_model`] of the engine: `run` starts the sessions of
+/// `POST /api/jobs/{id}/run`. With the other routers, it answers 503.
+pub fn router_with_engine(
+    store: Arc<Store>,
+    auth: Arc<Auth>,
+    connect: Connect,
+    run: RunJob,
+) -> Router {
+    routes(store, auth, Some(connect), Some(run))
+}
+
+fn routes(
+    store: Arc<Store>,
+    auth: Arc<Auth>,
+    connect: Option<Connect>,
+    run: Option<RunJob>,
+) -> Router {
+    let engine = Router::new()
+        .route("/api/jobs/{id}/run", post(post_job_run))
+        .with_state((store.clone(), run));
     let ask = Router::new()
         .route("/api/ask", post(post_ask))
         .route("/api/threads/{id}/draft", post(post_draft))
@@ -143,16 +178,23 @@ fn routes(store: Arc<Store>, auth: Arc<Auth>, connect: Option<Connect>) -> Route
         .route("/api/status", get(get_status))
         .route("/api/brief", get(get_brief))
         .route("/api/brief/{section}", get(get_brief_section))
+        .route("/api/brief/{section}/skip", post(post_skip))
         .route("/api/handled", get(get_handled))
         .route("/api/ledger", get(get_ledger))
+        .route("/api/ledger/{id}", get(get_ledger_entry))
         .route("/api/ledger/{id}/undo", post(post_undo))
         .route("/api/ledger/{id}/unknown", get(get_unknown))
+        .route("/api/ledger/{id}/messages", get(get_entry_messages))
         .route(
             "/api/ledger/unconfirmed/dismiss",
             post(post_dismiss_unconfirmed),
         )
+        .route("/api/decisions", get(get_decisions))
+        .route("/api/later", get(get_later).post(post_later))
+        .route("/api/later/remove", post(post_later_remove))
         .route("/api/gate", get(get_gate))
         .route("/api/gate/declined", get(get_declined))
+        .route("/api/senders/{id}", get(get_sender))
         .route("/api/senders/{id}/{answer}", post(post_answer))
         .route("/api/records", get(get_records))
         .route("/api/items", get(get_items))
@@ -160,8 +202,15 @@ fn routes(store: Arc<Store>, auth: Arc<Auth>, connect: Option<Connect>) -> Route
         .route("/api/items/{id}/job", get(get_start))
         .route("/api/items/{id}/summary", get(get_summary))
         .route("/api/items/{id}/joinable", get(get_joinable))
+        .route(
+            "/api/items/{id}/undo",
+            get(get_item_undo).post(post_item_undo),
+        )
+        .route("/api/items/{id}/done", post(post_done))
         .route("/api/items/{id}/{verb}", post(post_verb))
         .route("/api/search", get(get_search))
+        .route("/api/people", get(get_people))
+        .route("/api/held", get(get_held))
         .route("/api/changesets", get(get_changesets))
         .route("/api/changesets/{id}", get(get_changeset))
         .route("/api/changesets/{id}/drafts", get(get_drafts))
@@ -169,6 +218,7 @@ fn routes(store: Arc<Store>, auth: Arc<Auth>, connect: Option<Connect>) -> Route
         .route("/api/changesets/{id}/would", get(get_would))
         .route("/api/changesets/{id}/decide", post(post_decide))
         .route("/api/changesets/{id}/withdraw", post(post_withdraw))
+        .route("/api/changesets/{id}/unskip", post(post_unskip))
         .route(
             "/api/changesets/{id}/comments",
             get(get_comments).post(post_comment),
@@ -176,6 +226,8 @@ fn routes(store: Arc<Store>, auth: Arc<Auth>, connect: Option<Connect>) -> Route
         .route("/api/messages", get(get_messages))
         .route("/api/messages/{id}", get(get_message))
         .route("/api/messages/{id}/raw", get(get_raw))
+        .route("/api/messages/{id}/files", get(get_files))
+        .route("/api/messages/{id}/files/{index}", get(get_file))
         .route("/api/messages/{id}/release", post(post_release))
         .route("/api/messages/{id}/unrelease", post(post_unrelease))
         .route("/api/measures", get(get_measures))
@@ -190,6 +242,7 @@ fn routes(store: Arc<Store>, auth: Arc<Auth>, connect: Option<Connect>) -> Route
         .route("/api/jobs/{id}/answer", post(post_job_answer))
         .route("/api/jobs/{id}/finish", post(post_job_finish))
         .route("/api/jobs/{id}/wake", post(post_job_wake))
+        .route("/api/jobs/{id}/limit", post(model::job_limit))
         .route("/api/jobs/{id}/edit", post(post_job_edit))
         .route("/api/jobs/{id}/scope", post(post_scope_add))
         .route("/api/jobs/{id}/scope/remove", post(post_scope_remove))
@@ -197,12 +250,21 @@ fn routes(store: Arc<Store>, auth: Arc<Auth>, connect: Option<Connect>) -> Route
         .route("/api/policy/accept", post(post_accept))
         .route("/api/policy/dismiss", post(post_dismiss))
         .route("/api/notices", get(get_notices))
+        .route("/api/notices/{id}", get(get_notice))
         .route("/api/notices/{id}/done", post(post_notice_done))
+        .route("/api/notices/{id}/reopen", post(post_notice_reopen))
         .route("/api/watches", get(get_watches).post(post_watch))
         .route("/api/watches/{id}/remove", post(post_watch_remove))
+        .route("/api/watches/{id}/restore", post(post_watch_restore))
         .route("/api/accounts/{id}/remove", post(post_account_remove))
         .route("/api/stop", get(get_stop).post(post_stop))
         .route("/api/resume", post(post_resume))
+        .route("/api/model", get(model::get).post(model::save))
+        .route("/api/model/key", post(model::key))
+        .route("/api/model/jobs", post(model::jobs))
+        .route("/api/model/list", post(model::list))
+        .route("/api/model/estimate", post(model::estimate))
+        .route("/api/model/budget", post(model::budget))
         .route("/api/model/try", post(post_model_try))
         .route("/api/zone", post(post_zone))
         .route("/api/outbox", get(get_outbox))
@@ -227,6 +289,7 @@ fn routes(store: Arc<Store>, auth: Arc<Auth>, connect: Option<Connect>) -> Route
         .route("/api/{*rest}", any(|| async { not_found() }))
         .with_state(store.clone())
         .merge(ask)
+        .merge(engine)
         // The code exchange has no handler: the guard answers it.
         .route(SIGN_IN, any(|| async { not_found() }))
         // Inside the guard: only a request with the sign-in counts.
@@ -345,10 +408,11 @@ async fn get_handled(
 
 async fn get_ledger(
     State(s): State<Arc<Store>>,
-    q: std::result::Result<Query<PageQuery>, QueryRejection>,
+    q: std::result::Result<Query<LedgerQuery>, QueryRejection>,
 ) -> Result<Response> {
     let q = query(q)?;
-    Ok(Json(ledger(&s, q.limit.unwrap_or(50), q.after.as_deref())?).into_response())
+    let page = ledger(&s, q.limit.unwrap_or(50), q.after.as_deref(), q.rule)?;
+    Ok(Json(page).into_response())
 }
 
 /// The messages of a ledger entry that the recovery cannot confirm
@@ -365,13 +429,62 @@ async fn get_unknown(
     )
 }
 
-/// The person undoes a ledger entry (specification 2, section 7.4).
+/// One ledger entry (card R6-39).
+async fn get_ledger_entry(State(s): State<Arc<Store>>, Path(id): Path<String>) -> Result<Response> {
+    Ok(ledger_entry(&s, &id)?.map_or_else(not_found, |e| Json(e).into_response()))
+}
+
+/// The messages of a ledger entry, with the ones that are back (card R6-42).
+async fn get_entry_messages(
+    State(s): State<Arc<Store>>,
+    Path(id): Path<String>,
+    q: std::result::Result<Query<PageQuery>, QueryRejection>,
+) -> Result<Response> {
+    let q = query(q)?;
+    Ok(
+        entry_messages(&s, &id, q.limit.unwrap_or(50), q.after.as_deref())?
+            .map_or_else(not_found, |v| Json(v).into_response()),
+    )
+}
+
+/// The body of an undo: none or `{}` for the whole entry, or
+/// `{"messages": ["m-4"]}` for a part of it. Each other body, `null` as
+/// `messages` too, is a 400, so a wrong body never undoes the whole entry.
+struct UndoBody(Option<Vec<String>>);
+
+/// The longest body of an undo: 200 IDs of 22 characters, with their quotes.
+const UNDO_BODY_MAX: usize = 8 * 1024;
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct UndoPart {
+    messages: Vec<String>,
+}
+
+impl<S: Send + Sync> axum::extract::FromRequest<S> for UndoBody {
+    type Rejection = Error;
+
+    async fn from_request(req: axum::extract::Request, _: &S) -> Result<Self> {
+        let b = axum::body::to_bytes(req.into_body(), UNDO_BODY_MAX)
+            .await
+            .map_err(|_| Error::Query("the body is too long".into()))?;
+        if is_no_body(&b) {
+            return Ok(UndoBody(None));
+        }
+        let part: UndoPart = serde_json::from_slice(&b).map_err(|e| Error::Query(e.to_string()))?;
+        Ok(UndoBody(Some(part.messages)))
+    }
+}
+
+/// The person undoes a ledger entry, or some of its messages (specification
+/// 2, section 7.4).
 async fn post_undo(
     State(s): State<Arc<Store>>,
     Path(id): Path<String>,
-    _: NoBody,
+    UndoBody(messages): UndoBody,
 ) -> Result<Response> {
-    Ok(undo_entry(&s, &id, now_ms())?.map_or_else(not_found, |e| Json(e).into_response()))
+    Ok(undo_entry(&s, &id, messages.as_deref(), now_ms())?
+        .map_or_else(not_found, |e| Json(e).into_response()))
 }
 
 #[derive(Deserialize)]
@@ -646,6 +759,13 @@ struct PageQuery {
     after: Option<String>,
 }
 
+#[derive(Deserialize)]
+struct LedgerQuery {
+    limit: Option<u32>,
+    after: Option<String>,
+    rule: Option<u32>,
+}
+
 async fn get_brief_section(
     State(s): State<Arc<Store>>,
     Path(section): Path<String>,
@@ -669,6 +789,7 @@ struct ItemsQuery {
     #[serde(rename = "type")]
     kind: Option<String>,
     before: Option<String>,
+    sort: Option<String>,
     limit: Option<u32>,
 }
 
@@ -682,11 +803,15 @@ async fn get_items(
     q: std::result::Result<Query<ItemsQuery>, QueryRejection>,
 ) -> Result<Response> {
     let q = query(q)?;
+    if let Some(sort) = q.sort.as_deref().filter(|s| *s != "latest") {
+        return Err(Error::Query(format!("unknown sort {sort}")));
+    }
     let filter = Filter {
         form: q.form.as_deref(),
         status: q.status.as_deref(),
         kind: q.kind.as_deref(),
         before: q.before.as_deref(),
+        latest: q.sort.is_some(),
     };
     Ok(Json(items(&s, &filter, q.limit.unwrap_or(50))?).into_response())
 }
@@ -718,6 +843,48 @@ async fn post_verb(
     let b = body(b)?;
     Ok(apply_verb(&s, &id, &verb, &b, now_ms())?
         .map_or_else(not_found, |d| Json(d).into_response()))
+}
+
+/// The ledger entry of the last decision on the item, if the person can take
+/// it back now.
+async fn get_item_undo(State(s): State<Arc<Store>>, Path(id): Path<String>) -> Result<Response> {
+    Ok(last_decision(&s, &id, now_ms())?.map_or_else(not_found, |u| Json(u).into_response()))
+}
+
+/// The person takes back a decision on the item. The answer is the item after it.
+async fn post_item_undo(
+    State(s): State<Arc<Store>>,
+    Path(id): Path<String>,
+    b: std::result::Result<Json<Undo>, JsonRejection>,
+) -> Result<Response> {
+    let b = body(b)?;
+    Ok(undo_decision(&s, &id, &b, now_ms())?.map_or_else(not_found, |d| Json(d).into_response()))
+}
+
+/// The person read a bundle: skip the letters that it had when the person saw it.
+async fn post_skip(
+    State(s): State<Arc<Store>>,
+    Path(section): Path<String>,
+    b: std::result::Result<Json<SkipBody>, JsonRejection>,
+) -> Result<Response> {
+    let b = body(b)?;
+    Ok(
+        skip_bundle(&s, &section, &b, now_ms())?
+            .map_or_else(not_found, |u| Json(u).into_response()),
+    )
+}
+
+/// The person takes back each skip of their changeset. The answer is `{}`.
+async fn post_unskip(
+    State(s): State<Arc<Store>>,
+    Path(id): Path<String>,
+    _: NoBody,
+) -> Result<Response> {
+    let Some(row) = changeset_row(&s, &id)? else {
+        return Ok(not_found());
+    };
+    undo_skips(&s, row, now_ms())?;
+    Ok(Json(serde_json::json!({})).into_response())
 }
 
 /// The senders that wait at the stranger gate.
@@ -752,15 +919,28 @@ async fn get_declined(
     Ok(Json(page).into_response())
 }
 
+async fn get_sender(State(s): State<Arc<Store>>, Path(id): Path<String>) -> Result<Response> {
+    Ok(gate::one(&s, &id, now_ms())?.map_or_else(not_found, |d| Json(d).into_response()))
+}
+
 /// The answer of the person at the stranger gate: `accept`, `decline` or
 /// `reopen` (specification 1, section 6.7). The answer is the sender row.
+/// `was`: the answer that the person saw ([`gate::answer_if`]).
 async fn post_answer(
     State(s): State<Arc<Store>>,
     Path((id, answer)): Path<(String, String)>,
+    q: std::result::Result<Query<AnswerQuery>, QueryRejection>,
     _: NoBody,
 ) -> Result<Response> {
-    Ok(gate::answer(&s, &id, &answer, now_ms())?
+    let was = query(q)?.was;
+    Ok(gate::answer_if(&s, &id, &answer, was.as_deref(), now_ms())?
         .map_or_else(not_found, |d| Json(d).into_response()))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AnswerQuery {
+    was: Option<String>,
 }
 
 async fn post_release(
@@ -783,6 +963,8 @@ async fn post_unrelease(
 struct SearchQuery {
     q: String,
     limit: Option<u32>,
+    #[serde(default)]
+    open: bool,
 }
 
 async fn get_search(
@@ -790,8 +972,42 @@ async fn get_search(
     q: std::result::Result<Query<SearchQuery>, QueryRejection>,
 ) -> Result<Response> {
     let q = query(q)?;
-    let messages = search(&s, &q.q, q.limit.unwrap_or(50))?;
-    Ok(Json(serde_json::json!({ "messages": messages })).into_response())
+    let found = find(&s, &q.q, q.open, q.limit.unwrap_or(50))?;
+    Ok(Json(found).into_response())
+}
+
+#[derive(Deserialize)]
+struct PeopleQuery {
+    q: String,
+    /// The addresses that are in the mail now, with a comma between them.
+    #[serde(default)]
+    without: String,
+}
+
+/// The most people that `GET /api/people` gives.
+const MAX_PEOPLE: usize = 6;
+
+/// The known people for a line of recipients, by the start of a word.
+async fn get_people(
+    State(s): State<Arc<Store>>,
+    q: std::result::Result<Query<PeopleQuery>, QueryRejection>,
+) -> Result<Response> {
+    let q = query(q)?;
+    let without: Vec<&str> = q.without.split(',').map(str::trim).collect();
+    let people: Vec<_> = s
+        .read(|c| Ok(iris_senders::find(c, &q.q, &without, MAX_PEOPLE)?))?
+        .into_iter()
+        .map(|(address, name)| serde_json::json!({ "address": address, "name": name }))
+        .collect();
+    Ok(Json(serde_json::json!({ "people": people })).into_response())
+}
+
+async fn get_held(
+    State(s): State<Arc<Store>>,
+    q: std::result::Result<Query<PageQuery>, QueryRejection>,
+) -> Result<Response> {
+    let q = query(q)?;
+    Ok(Json(held(&s, q.limit.unwrap_or(50), q.after.as_deref())?).into_response())
 }
 
 async fn get_message(State(s): State<Arc<Store>>, Path(id): Path<String>) -> Result<Response> {
@@ -826,6 +1042,41 @@ async fn get_raw(State(s): State<Arc<Store>>, Path(id): Path<String>) -> Result<
     Ok((headers, Body::from_stream(parts)).into_response())
 }
 
+/// The files of a mail (card R6-42).
+async fn get_files(State(s): State<Arc<Store>>, Path(id): Path<String>) -> Result<Response> {
+    Ok(mail_files(&s, &id)?.map_or_else(not_found, |v| Json(v).into_response()))
+}
+
+#[derive(Deserialize)]
+struct FileQuery {
+    version: String,
+}
+
+/// One file of a mail. Always a download with no type of the mail: a file
+/// must not run in the origin of Iris.
+async fn get_file(
+    State(s): State<Arc<Store>>,
+    Path((id, index)): Path<(String, String)>,
+    q: std::result::Result<Query<FileQuery>, QueryRejection>,
+) -> Result<Response> {
+    let Some((file, bytes)) = mail_file(&s, &id, &index, &query(q)?.version)? else {
+        return Ok(not_found());
+    };
+    let parts = futures_util::stream::unfold(bytes, |mut b| async move {
+        match b.next_chunk() {
+            Ok(None) => None,
+            Ok(Some(part)) => Some((Ok(Bytes::from(part)), b)),
+            Err(e) => Some((Err(e), b)),
+        }
+    });
+    let headers = [
+        (header::CONTENT_TYPE, "application/octet-stream".to_string()),
+        (header::CONTENT_DISPOSITION, files::disposition(&file.name)),
+        (header::CONTENT_LENGTH, file.size.to_string()),
+    ];
+    Ok((headers, Body::from_stream(parts)).into_response())
+}
+
 async fn get_measures(State(s): State<Arc<Store>>) -> Result<Response> {
     Ok(Json(measures::measures(&s, measures::rss_kib())?).into_response())
 }
@@ -852,15 +1103,25 @@ impl<S: Send + Sync> axum::extract::FromRequest<S> for NoBody {
         let b = axum::body::to_bytes(req.into_body(), NO_BODY_MAX)
             .await
             .map_err(|_| Error::Query("this route takes no body".into()))?;
-        let none = b.is_empty()
-            || serde_json::from_slice::<serde_json::Map<String, serde_json::Value>>(&b)
-                .is_ok_and(|m| m.is_empty());
-        if none {
+        if is_no_body(&b) {
             Ok(NoBody)
         } else {
             Err(Error::Query("this route takes no body".into()))
         }
     }
+}
+
+/// `seen` names the file that the person saw.
+#[derive(Deserialize)]
+struct DiscardBody {
+    seen: String,
+}
+
+/// True for zero bytes, and for the empty JSON object.
+fn is_no_body(b: &[u8]) -> bool {
+    b.is_empty()
+        || serde_json::from_slice::<serde_json::Map<String, serde_json::Value>>(b)
+            .is_ok_and(|m| m.is_empty())
 }
 
 /// A JSON body that does not parse gives the JSON error of the API.
@@ -900,8 +1161,13 @@ async fn post_confirm(
     Ok(Json(v).into_response())
 }
 
-async fn post_discard(State(s): State<Arc<Store>>, _: NoBody) -> Result<Response> {
-    Ok(Json(blocking(move || policy::discard(&s)).await?).into_response())
+async fn post_discard(
+    State(s): State<Arc<Store>>,
+    b: std::result::Result<Json<DiscardBody>, JsonRejection>,
+) -> Result<Response> {
+    let b = body(b)?;
+    let v = blocking(move || policy::discard(&s, &b.seen)).await?;
+    Ok(Json(v).into_response())
 }
 
 /// A field that must be in the body, also when its value is `null`: with
@@ -1214,6 +1480,36 @@ struct JobWakeBody {
     events: u64,
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RunBody {
+    agent: String,
+    limit_usd: Option<String>,
+}
+
+/// Start a session of the agent `iris` on a job, with the key and the limit of
+/// the person. The web client starts no other agent. 409 with the reason if no
+/// session can start now, and then the limit of the job stays as it was. The
+/// answer is the job page.
+async fn post_job_run(
+    State((s, run)): State<(Arc<Store>, Option<RunJob>)>,
+    Path(id): Path<String>,
+    b: std::result::Result<Json<RunBody>, JsonRejection>,
+) -> Result<Response> {
+    let b = body(b)?;
+    if b.agent != "iris" {
+        return Err(Error::Query("`agent` must be `iris`".into()));
+    }
+    let limit = b.limit_usd.as_deref().map(iris_setting::jobs::limit);
+    let limit = limit.transpose().map_err(|e| Error::Query(e.to_string()))?;
+    let Some(row) = job_row(&s, &id)? else {
+        return Ok(not_found());
+    };
+    let run = run.ok_or_else(|| Error::Unavailable("The engine starts no session here.".into()))?;
+    run(row, limit).map_err(Error::Conflict)?;
+    get_job(State(s), Path(id)).await
+}
+
 /// The person ends the wait of a job early (issue #959). The answer is the
 /// job document.
 async fn post_job_wake(
@@ -1259,8 +1555,110 @@ async fn post_dismiss(
     Ok(Json(blocking(move || policy::dismiss(&s, b.id, now_s())).await?).into_response())
 }
 
-async fn get_notices(State(s): State<Arc<Store>>) -> Result<Response> {
-    Ok(Json(notices(&s)?).into_response())
+/// What the person decided (card R6-41).
+async fn get_decisions(
+    State(s): State<Arc<Store>>,
+    q: std::result::Result<Query<PageQuery>, QueryRejection>,
+) -> Result<Response> {
+    let q = query(q)?;
+    // The state of the policy file can wait for the backup lock (issue #141).
+    let page = blocking(move || decisions(&s, now_ms(), q.limit.unwrap_or(50), q.after.as_deref()));
+    Ok(Json(page.await?).into_response())
+}
+
+/// The things that the person set aside (card R6-41).
+async fn get_later(
+    State(s): State<Arc<Store>>,
+    q: std::result::Result<Query<PageQuery>, QueryRejection>,
+) -> Result<Response> {
+    let q = query(q)?;
+    let page = later(&s, now_ms(), q.limit.unwrap_or(50), q.after.as_deref())?;
+    Ok(Json(page).into_response())
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LaterBody {
+    id: String,
+    until: String,
+    seen: Option<Vec<String>>,
+}
+
+/// Set a thing aside until a day. The answer is the thing.
+async fn post_later(
+    State(s): State<Arc<Store>>,
+    b: std::result::Result<Json<LaterBody>, JsonRejection>,
+) -> Result<Response> {
+    let b = body(b)?;
+    let done = set_later_if(&s, &b.id, &b.until, b.seen.as_deref(), now_ms())?;
+    Ok(done.map_or_else(not_found, |t| Json(t).into_response()))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DoneBody {
+    seen: Vec<String>,
+}
+
+/// The person is done with a conversation until a new mail comes.
+async fn post_done(
+    State(s): State<Arc<Store>>,
+    Path(id): Path<String>,
+    b: std::result::Result<Json<DoneBody>, JsonRejection>,
+) -> Result<Response> {
+    let b = body(b)?;
+    let Some(done) = rest(&s, &id, &b.seen, now_ms())? else {
+        return Ok(not_found());
+    };
+    Ok(
+        Json(serde_json::json!({ "id": id, "done": done.is_some(), "record": done }))
+            .into_response(),
+    )
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LaterRemoveBody {
+    id: String,
+    /// Take back only this step.
+    record: Option<i64>,
+}
+
+/// Bring a thing back now.
+async fn post_later_remove(
+    State(s): State<Arc<Store>>,
+    b: std::result::Result<Json<LaterRemoveBody>, JsonRejection>,
+) -> Result<Response> {
+    let b = body(b)?;
+    let back = match b.record {
+        Some(record) => take_back(&s, &b.id, record, now_ms())?,
+        None => remove_later(&s, &b.id, now_ms())?,
+    };
+    if !back {
+        return Ok(not_found());
+    }
+    Ok(Json(serde_json::json!({ "id": b.id })).into_response())
+}
+
+async fn get_notices(
+    State(s): State<Arc<Store>>,
+    q: std::result::Result<Query<PageQuery>, QueryRejection>,
+) -> Result<Response> {
+    let q = query(q)?;
+    Ok(Json(notices(&s, q.limit.unwrap_or(50), q.after.as_deref())?).into_response())
+}
+
+async fn get_notice(State(s): State<Arc<Store>>, Path(id): Path<String>) -> Result<Response> {
+    Ok(notice(&s, &id)?.map_or_else(not_found, |n| Json(n).into_response()))
+}
+
+/// The person takes back "done". The answer is the notice after it.
+async fn post_notice_reopen(
+    State(s): State<Arc<Store>>,
+    Path(id): Path<String>,
+    _: NoBody,
+) -> Result<Response> {
+    Ok(notice_reopen(&s, &id)?.map_or_else(not_found, |n| Json(n).into_response()))
 }
 
 async fn post_notice_done(
@@ -1268,10 +1666,10 @@ async fn post_notice_done(
     Path(id): Path<String>,
     _: NoBody,
 ) -> Result<Response> {
-    if !notice_done(&s, &id, now_ms())? {
+    let Some(changed) = notice_done(&s, &id, now_ms())? else {
         return Ok(not_found());
-    }
-    Ok(Json(serde_json::json!({ "done": id })).into_response())
+    };
+    Ok(Json(serde_json::json!({ "done": id, "changed": changed })).into_response())
 }
 
 async fn get_outbox(
@@ -1484,7 +1882,8 @@ async fn post_attachment(State(s): State<Arc<Store>>, body: Bytes) -> Result<Res
 
 /// The press of Send in the write view (docs/specs/2026-11-17-write.md,
 /// section 2): 201 for a new write, 200 for an earlier try of the same
-/// press, 409 with `flags` for warnings that the person did not see.
+/// press, 409 with `flags` for warnings that the person did not see, and with
+/// `new_recipients`, the addresses that the person never wrote to.
 async fn post_write(
     State(s): State<Arc<Store>>,
     b: std::result::Result<Json<write::WriteBody>, JsonRejection>,
@@ -1497,9 +1896,14 @@ async fn post_write(
         )
             .into_response(),
         write::Pressed::Again(cs) => Json(serde_json::json!({ "write": cs })).into_response(),
-        write::Pressed::Conflict(text, flags) => (
+        write::Pressed::Stale => (
             StatusCode::CONFLICT,
-            Json(serde_json::json!({ "error": text, "flags": flags })),
+            Json(serde_json::json!({ "error": write::STALE, "stale": true })),
+        )
+            .into_response(),
+        write::Pressed::Conflict(text, flags, new) => (
+            StatusCode::CONFLICT,
+            Json(serde_json::json!({ "error": text, "flags": flags, "new_recipients": new })),
         )
             .into_response(),
     })
@@ -1589,10 +1993,22 @@ async fn post_watch_remove(
     Path(id): Path<String>,
     _: NoBody,
 ) -> Result<Response> {
-    if !remove_watch(&s, &id)? {
+    if !remove_watch(&s, &id, Some(now_ms()))? {
         return Ok(not_found());
     }
     Ok(Json(serde_json::json!({ "removed": id })).into_response())
+}
+
+/// Bring back a watch that the person removed (card R6-41).
+async fn post_watch_restore(
+    State(s): State<Arc<Store>>,
+    Path(id): Path<String>,
+    _: NoBody,
+) -> Result<Response> {
+    if !restore_watch(&s, &id)? {
+        return Ok(not_found());
+    }
+    Ok(Json(serde_json::json!({ "restored": id })).into_response())
 }
 
 /// `{"joinable": bool}`: the item can join a matter now.

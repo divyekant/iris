@@ -177,10 +177,12 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
 
-use rusqlite::{params, Connection, OpenFlags, OptionalExtension, Transaction};
+use rusqlite::{
+    params, Connection, OpenFlags, OptionalExtension, Transaction, TransactionBehavior,
+};
 
 pub use backup::{
-    Backup, BackupLock, Cleaned, PolicyExpect, PolicyWrite, ATTACH_BATCH, GONE_KEEP_MS,
+    file_sha256, Backup, BackupLock, Cleaned, PolicyExpect, PolicyWrite, ATTACH_BATCH, GONE_KEEP_MS,
 };
 pub use content::ContentWriter;
 pub use file_lock::{FileLock, Probe};
@@ -192,7 +194,9 @@ pub const SYNC_STOPPED: &str = "stopped: the process ended before the sync ended
 pub use id::{format_id, parse_id, Kind};
 pub use search::{day_ms, Query};
 pub use tokens::{index_tokens, Token};
-pub use watch::{Watch, SINCE_MARGIN_MS, TEXT_MAX, WAIT_MAX};
+pub use watch::{
+    can_restore_watch, waiting_watch, Watch, ARRIVED, SINCE_MARGIN_MS, TEXT_MAX, WAIT_MAX,
+};
 
 /// The schema migrations, in order. Item `n` makes `PRAGMA user_version` `n + 1`.
 /// Migrations go forward only. Never change a migration after it merged: add one.
@@ -270,6 +274,14 @@ const MIGRATIONS: &[&str] = &[
     include_str!("schema_71.sql"),
     include_str!("schema_72.sql"),
     include_str!("schema_73.sql"),
+    include_str!("schema_74.sql"),
+    include_str!("schema_75.sql"),
+    include_str!("schema_76.sql"),
+    include_str!("schema_77.sql"),
+    include_str!("schema_78.sql"),
+    include_str!("schema_79.sql"),
+    include_str!("schema_80.sql"),
+    include_str!("schema_81.sql"),
 ];
 
 /// The SQLite settings of specification 1, section 5.2, for each connection,
@@ -356,7 +368,7 @@ pub type Result<T> = std::result::Result<T, Error>;
 /// document. Same value as `iris_clean::TEXT_LIMIT`.
 /// The `model` value of each open model document that Iris writes
 /// (spec 4, rule 2.1).
-pub const MODEL: &str = "iris/1.4";
+pub const MODEL: &str = "iris/1.5";
 
 /// The `$id` of the common definitions of the open model.
 pub const COMMON_SCHEMA_ID: &str = "urn:iris:model:1:common";
@@ -523,9 +535,15 @@ impl Store {
     /// Run `f` in one write transaction. If `f` returns an error, nothing of
     /// `f` is written. Put a batch of writes in one call: each commit waits
     /// for the disk (`synchronous = FULL`).
+    ///
+    /// The transaction takes the write lock of the database at its start
+    /// (`IMMEDIATE`), and waits for it (`busy_timeout`). So no other program,
+    /// such as `iris watch add` beside the engine, writes between what `f`
+    /// reads and what `f` writes. A `DEFERRED` one fails with "database is
+    /// locked" there, and does not wait.
     pub fn write<T>(&self, f: impl FnOnce(&Transaction) -> Result<T>) -> Result<T> {
         let mut conn = lock(&self.writer);
-        let tx = conn.transaction()?;
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let out = f(&tx)?;
         tx.commit()?;
         Ok(out)
@@ -536,13 +554,13 @@ impl Store {
     /// estimate.
     pub fn dry_write<T>(&self, f: impl FnOnce(&Transaction) -> Result<T>) -> Result<T> {
         let mut conn = lock(&self.writer);
-        let tx = conn.transaction()?;
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         f(&tx)
         // The drop of `tx` rolls it back.
     }
 
     /// Run `f` on a read connection. The connection sees one snapshot for
-    /// the duration of each statement.
+    /// the duration of each statement. See [`Store::read_snapshot`].
     pub fn read<T>(&self, f: impl FnOnce(&Connection) -> Result<T>) -> Result<T> {
         // The first free reader; wait only when both are busy.
         let conn = self.readers[1]
@@ -550,6 +568,13 @@ impl Store {
             .or_else(|_| self.readers[0].try_lock())
             .unwrap_or_else(|_| lock(&self.readers[0]));
         f(&conn)
+    }
+
+    /// Run `f` in one read transaction: all its statements see the same
+    /// snapshot. Use it for each answer that puts together two reads, for
+    /// example a page of a list and the count of the list.
+    pub fn read_snapshot<T>(&self, f: impl FnOnce(&Connection) -> Result<T>) -> Result<T> {
+        self.read(|conn| f(&*conn.unchecked_transaction()?))
     }
 
     /// Run `f` in one read transaction with a spool file as its output, then
@@ -934,6 +959,13 @@ impl Store {
         self.read(|c| q.run(c, limit))
     }
 
+    /// [`Store::search`] for a text that the person still types: the last
+    /// word can be the start of a word. See [`Query::parse_open`].
+    pub fn search_open(&self, text: &str, limit: u32) -> Result<Vec<i64>> {
+        let q = Query::parse_open(text)?;
+        self.read(|c| q.run(c, limit))
+    }
+
     /// A writer for one raw message in the content folder. See [`ContentWriter`].
     pub fn content_writer(&self) -> Result<ContentWriter> {
         ContentWriter::new(&self.dir.join("content"))
@@ -967,7 +999,7 @@ impl Store {
         // holds both locks in the same order, so the rename does not
         // overlap a cleanup run: the file is new, or made again.
         let mut conn = lock(&self.writer);
-        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let sha = w.finish()?;
         tx.commit()?;
         Ok(sha)
@@ -1151,11 +1183,14 @@ fn migrate(conn: &mut Connection, db: &Path) -> Result<()> {
     for (i, sql) in MIGRATIONS.iter().enumerate().skip(have as usize) {
         // IMMEDIATE takes the write lock first. Then the version check and
         // the migration are one step, also when two starts run at the same time.
-        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         if schema_version(&tx)? != i as i64 {
             continue;
         }
         tx.execute_batch(sql)?;
+        if i + 1 == 81 {
+            watch::number_all(&tx)?;
+        }
         tx.pragma_update(None, "user_version", i as i64 + 1)?;
         tx.commit()?;
     }
@@ -1199,6 +1234,23 @@ pub fn today(c: &Connection, now_ms: i64) -> rusqlite::Result<String> {
 pub fn day_in(zone: &jiff::tz::TimeZone, now_ms: i64) -> String {
     let at = jiff::Timestamp::from_millisecond(now_ms).unwrap_or(jiff::Timestamp::UNIX_EPOCH);
     zone.to_datetime(at).date().to_string()
+}
+
+/// The day of the instant `now_ms` in the time zone of the owner
+/// ([`time_zone`]), in milliseconds: from its start to the start of the next
+/// day. A day can have 23 or 25 hours. An instant out of range gives an empty
+/// day.
+pub fn day_of(c: &Connection, now_ms: i64) -> rusqlite::Result<std::ops::Range<i64>> {
+    let zone = time_zone(c)?;
+    let day = |at: jiff::Timestamp| {
+        let start = at.to_zoned_datetime(zone).start_of_day().ok()?;
+        let end = start.tomorrow().ok()?.start_of_day().ok()?;
+        Some(start.timestamp().as_millisecond()..end.timestamp().as_millisecond())
+    };
+    Ok(jiff::Timestamp::from_millisecond(now_ms)
+        .ok()
+        .and_then(day)
+        .unwrap_or(now_ms..now_ms))
 }
 
 /// Mark each active signal whose `expires` time is at or before `now_ms` as

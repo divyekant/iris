@@ -21,13 +21,13 @@ impl Sys for FakeSys {
         Ok(self.0.lock().unwrap().get(&pid).map(|c| Proc {
             coalition: *c,
             stopped: false,
-            unique: 1,
+            version: 1,
         }))
     }
     fn counts(&self, _cid: u64) -> io::Result<Option<(u64, u64)>> {
         Ok(None)
     }
-    fn signal(&self, _pid: i32, _sig: i32) -> io::Result<()> {
+    fn signal(&self, _pid: i32, _version: i32, _sig: i32) -> io::Result<()> {
         Ok(())
     }
     fn run(&self, _argv: &[OsString], _wait: Duration) -> io::Result<i32> {

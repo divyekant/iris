@@ -5,8 +5,8 @@ use std::path::PathBuf;
 
 use iris_job::{
     add_scope, create, end, finish, format_session_id, get, live_sessions, open_session,
-    parse_session_id, reap, register, revoke_scope, session, session_done, set_agent, set_helper,
-    start, wait, By, End, EndReason, Error, Ref, State, Wait,
+    parse_session_id, reap, register, revoke_scope, session, session_ask, session_done, set_agent,
+    set_helper, start, wait, By, End, EndReason, Error, Ref, State, Wait,
 };
 use iris_store::Store;
 
@@ -251,7 +251,7 @@ fn a_finish_after_an_answer_ahead_of_the_clock_ends_the_job() {
         finish(&store, job, by, end, None, NOW).unwrap();
         let j = get(&store, job).unwrap();
         assert_eq!((j.state, j.end), (State::Done, Some(end)));
-        assert_eq!(j.updated_ms, NOW + 1);
+        assert_eq!(j.updated_ms, NOW + 2);
     }
     // A clock that went back 5 s: the agent still ends its job.
     let (_d, store, job) = setup("fin-agent");
@@ -437,4 +437,119 @@ fn a_raw_update_succeeds_only_for_one_of_the_five_moves() {
             "{set}"
         );
     }
+}
+
+/// The person sees each character of a short answer: none has the Unicode
+/// property for characters that nobody sees.
+#[test]
+fn a_short_answer_has_no_hidden_character() {
+    let unseen =
+        regex::Regex::new(r"^[\p{Default_Ignorable_Code_Point}\p{Bidi_Control}]$").unwrap();
+    let mut count = 0;
+    for c in '\0'..=char::MAX {
+        if unseen.is_match(c.encode_utf8(&mut [0; 4])) {
+            assert!(
+                iris_job::check_options(&[format!("Pa{c}y")]).is_err(),
+                "{c:?}"
+            );
+            count += 1;
+        }
+    }
+    assert!(count > 4000, "{count}");
+    for good in [
+        "Zahlen f\u{fc}r M\u{fc}ller",
+        "\u{306f}\u{3044}",
+        "\u{646}\u{639}\u{645}",
+        "\u{939}\u{93e}\u{901}",
+        "\u{1f44d} Yes",
+    ] {
+        assert!(iris_job::check_options(&[good.into()]).is_ok(), "{good}");
+    }
+}
+
+/// Card R6-27: the short answers of a question stay as the agent gave them,
+/// only on the event of that question, and the document passes the schema.
+/// Each other list is refused, and the session stays open for a new `ask`.
+#[test]
+fn a_question_keeps_its_short_answers() {
+    let (_dir, store, job) = setup("options");
+    let s = register(&store, job, "claude-code", NOW + 1).unwrap();
+    start(&store, s, NOW + 2).unwrap();
+    let texts = |o: &[&str]| o.iter().map(|t| t.to_string()).collect::<Vec<_>>();
+    let long = "x".repeat(25);
+    for bad in [
+        vec![""],
+        vec!["Pay", "  "],
+        vec!["Pay", "Ask", "Wait"],
+        vec![long.as_str()],
+        vec!["Pay\nnow"],
+        vec!["Pay\u{202e}"],
+        vec!["Pay\u{200b}"],
+        vec!["Pay", " Pay "],
+        vec!["Pay now", "Pay \u{a0} now"],
+        vec!["Pay", "Pa\u{34f}y"],
+        vec!["\u{2800}"],
+    ] {
+        refused(session_ask(&store, s, job, "Pay?", &texts(&bad), NOW + 3));
+        assert_eq!(get(&store, job).unwrap().state, State::Working, "{bad:?}");
+    }
+    assert_eq!(live_sessions(&store).unwrap().len(), 1);
+
+    let good = texts(&["Pay 2,400 \u{20ac}", "Zahl \u{fc}ber \"PayPal\" f\u{fc}r"]);
+    session_ask(&store, s, job, "Pay?", &good, NOW + 3).unwrap();
+    iris_job::answer(&store, job, &good[0], None, NOW + 4).unwrap();
+    iris_job::ask(&store, job, "And now?", None, NOW + 5).unwrap();
+    let options: Vec<_> = iris_job::events(&store, job)
+        .unwrap()
+        .into_iter()
+        .map(|e| e.options)
+        .collect();
+    assert_eq!(options, [vec![], good.clone(), vec![], vec![]]);
+
+    let mut out = Vec::new();
+    iris_job::write_document(&store, job, &mut out).unwrap();
+    let doc: serde_json::Value = serde_json::from_slice(&out).unwrap();
+    assert_eq!(doc["events"][1]["options"], serde_json::json!(good));
+    assert!(doc["events"][3].get("options").is_none());
+    let errors: Vec<String> = iris_spec::validator("job")
+        .iter_errors(&doc)
+        .map(|e| e.to_string())
+        .collect();
+    assert!(errors.is_empty(), "{errors:?}");
+
+    // Raw SQL: no options without a question of an agent, and only a list of 1 or 2.
+    let add = |state: &str, by: &str, rest: &str, options: &str| {
+        sql(
+            &store,
+            &format!(
+                "INSERT INTO job_event (job_id, at, state, by, {}, options)
+                 VALUES ({job}, {}, '{state}', '{by}', {}, {options})",
+                rest.split('=').next().unwrap(),
+                NOW + 9,
+                rest.split('=').nth(1).unwrap(),
+            ),
+        )
+    };
+    assert!(!add("working", "person", "answer='Yes'", "'[\"a\"]'"));
+    assert!(add("working", "person", "answer='Yes'", "NULL"));
+    for bad in [
+        "'[]'",
+        "'[1,2,3]'",
+        "'{}'",
+        "'x'",
+        "x'5b2261225d'",
+        "7",
+        "'[1]'",
+        "'[null]'",
+        "'[\"a\",[]]'",
+        "'[\"\"]'",
+        "'[\"a\",\"\"]'",
+        "'[\"abcdefghijklmnopqrstuvwxy\"]'",
+        "'[\"a\",\"abcdefghijklmnopqrstuvwxy\"]'",
+        "'[\"a\\u0000abcdefghijklmnopqrstuvwxy\"]'",
+    ] {
+        assert!(!add("needs_you", "agent", "question='Q?'", bad), "{bad}");
+    }
+    assert!(!add("needs_you", "engine", "question='Q?'", "'[\"a\"]'"));
+    assert!(add("needs_you", "agent", "question='Q?'", "'[\"a\"]'"));
 }

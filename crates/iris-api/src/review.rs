@@ -29,12 +29,16 @@ pub struct Review {
 /// brief counts only what the review shows.
 pub(crate) const OPEN: &str = "c.state = 'open'";
 
-pub(crate) fn review_counts(c: &Connection) -> rusqlite::Result<Review> {
+/// The counts leave out a changeset that the person set aside until a later
+/// day (card R6-41). The list of the review shows it.
+pub(crate) fn review_counts(c: &Connection, now: i64) -> rusqlite::Result<Review> {
+    let today = iris_store::today(c, now)?;
     c.query_row(
         &format!(
             "SELECT count(DISTINCT a.changeset_id), count(*) FROM changeset_action a
              JOIN changeset c ON c.id = a.changeset_id
-             WHERE {OPEN} AND a.state IN ('proposed', 'in_review')"
+             WHERE {OPEN} AND a.state IN ('proposed', 'in_review') AND {}",
+            crate::later::not_away("cs", "c.id", &today)
         ),
         [],
         |r| {
@@ -253,25 +257,47 @@ pub fn messages_by_id(store: &Store, ids: &str) -> Result<Vec<Value>> {
     Ok(store.read(|c| {
         let mut out = Vec::with_capacity(rows.len());
         for &row in &rows {
-            out.push(match message_row(c, row)? {
-                Some((summary, more)) if !more.gone => {
-                    let mut v = serde_json::to_value(summary).unwrap_or(Value::Null);
-                    v["gone"] = false.into();
-                    v
-                }
-                _ => json!({ "id": format_id(Kind::Message, row), "gone": true }),
-            });
+            out.push(message_or_gone(c, row)?);
         }
         Ok(out)
     })?)
+}
+
+/// The summary of the message `row` with `gone` false, or only its ID with
+/// `gone` true. `hostile` is true for hostile mail ([`iris_store::hostile_mail!`]):
+/// the name and the subject of such mail can mislead the person. `held` is
+/// true for that mail and for mail that waits for its link check
+/// ([`iris_store::may_be_hostile!`]): a page opens no link of it.
+pub(crate) fn message_or_gone(c: &Connection, row: i64) -> rusqlite::Result<Value> {
+    Ok(match message_row(c, row)? {
+        Some((summary, more)) if !more.gone => {
+            let mut v = serde_json::to_value(summary).unwrap_or(Value::Null);
+            v["gone"] = false.into();
+            let (marked, held): (bool, bool) = c
+                .prepare_cached(concat!(
+                    "SELECT ",
+                    iris_store::hostile_mail!(),
+                    ", ",
+                    iris_store::hostile_mail!(),
+                    " OR ",
+                    iris_store::may_be_hostile!(),
+                    " FROM message m WHERE m.id = ?1"
+                ))?
+                .query_row([row], |r| Ok((r.get(0)?, r.get(1)?)))?;
+            v["hostile"] = marked.into();
+            v["held"] = held.into();
+            v
+        }
+        _ => json!({ "id": format_id(Kind::Message, row), "gone": true }),
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// Generated input: `parse_after` takes back each `next` value that
-    /// `handled` can give, and refuses each other text (signs, zeros in
+    /// Generated input: `parse_after` and `parse_decided` take back each
+    /// `next` value that a page can give, and refuse each other text (signs, zeros in
     /// front, spaces, other characters, 0, a value out of range).
     #[test]
     fn the_cursor_parser_accepts_only_canonical_row_ids() {
@@ -316,6 +342,17 @@ mod tests {
                 .collect();
             let want = canonical(&t).then(|| t.parse::<i64>().unwrap());
             assert_eq!(parse_after(&t), want, "{t:?}");
+            // The value of `handled` has a time in front of the ID.
+            let time = (next() >> 1) as i64;
+            if id > 0 {
+                let t = format!("{time}-{id}");
+                assert_eq!(parse_decided(&t), Some((time, id)));
+            }
+            let want = t.split_once('-').and_then(|(at, id)| {
+                let time = at == "0" || canonical(at);
+                (time && canonical(id)).then(|| (at.parse().unwrap(), id.parse().unwrap()))
+            });
+            assert_eq!(parse_decided(&t), want, "{t:?}");
         }
         assert_eq!(parse_after(""), None);
         assert_eq!(parse_after("0"), None);
@@ -381,8 +418,12 @@ pub struct HandledAction {
     pub verb: String,
     /// The arguments of the verb, for example the label of `label`.
     pub args: Value,
-    /// The count of messages of the action.
+    /// The count of messages of the action. For an action on items, the
+    /// messages that the items come from: the action does not change them.
     pub messages: i64,
+    /// The items of a state verb, and the title of the first item.
+    pub items: i64,
+    pub title: Option<String>,
     /// The state after the rule decision: `approved`, `held`, `applied`,
     /// `failed`, `undone` or `denied`.
     pub state: String,
@@ -394,6 +435,8 @@ pub struct HandledAction {
     pub reason: Option<String>,
     /// The time of the decision.
     pub at: Option<String>,
+    /// The entry of the ledger (`l-<n>`), after the apply started.
+    pub ledger: Option<String>,
 }
 
 /// One page of [`handled`].
@@ -414,9 +457,21 @@ pub(crate) fn parse_after(t: &str) -> Option<i64> {
         .filter(|n| *n > 0 && n.to_string() == t)
 }
 
-/// The actions that a rule decided without the person, newest first. `after` is the
-/// `next` value of the page before. Keyset on the row ID: a row ID never
-/// changes, so a page does not repeat or skip an action.
+/// The `after` value of [`handled`]: the time of the decision and the row ID
+/// (`1766650000000-12`), only in the text that `next` gives.
+fn parse_decided(t: &str) -> Option<(i64, i64)> {
+    let (at, id) = t.split_once('-')?;
+    let ms = at
+        .parse::<i64>()
+        .ok()
+        .filter(|n| *n >= 0 && n.to_string() == at)?;
+    Some((ms, parse_after(id)?))
+}
+
+/// The actions that a rule decided without the person, the newest decision
+/// first, because an old action can get its decision today. `after` is the
+/// `next` value of the page before. Keyset on the time of the decision and
+/// the row ID, so a page does not repeat or skip an action.
 pub fn handled(store: &Store, limit: u32, after: Option<&str>) -> Result<HandledPage> {
     if !(1..=crate::MAX_LIMIT).contains(&limit) {
         return Err(Error::Query(format!(
@@ -425,11 +480,11 @@ pub fn handled(store: &Store, limit: u32, after: Option<&str>) -> Result<Handled
         )));
     }
     let before = match after {
-        None => i64::MAX,
-        Some(t) => parse_after(t)
+        None => (i64::MAX, i64::MAX),
+        Some(t) => parse_decided(t)
             .ok_or_else(|| Error::Query(format!("after {t} is not the next value of a page")))?,
     };
-    let (count, mut rows): (i64, Vec<(i64, HandledAction)>) = store.read(|c| {
+    let (count, mut rows): (i64, Vec<(String, HandledAction)>) = store.read_snapshot(|c| {
         let count = c.query_row(
             &format!(
                 "SELECT count(*) FROM changeset_action a WHERE {}",
@@ -441,15 +496,22 @@ pub fn handled(store: &Store, limit: u32, after: Option<&str>) -> Result<Handled
         let mut st = c.prepare_cached(&format!(
             "SELECT a.id, a.changeset_id, a.revision, a.n, a.verb,
                     (SELECT count(*) FROM action_message m WHERE m.action_id = a.id),
-                    a.state, a.rule, a.policy, a.why, a.reason, a.decided_at, a.args
+                    a.state, a.rule, a.policy, a.why, a.reason, a.decided_at, a.args,
+                    (SELECT l.id FROM ledger l WHERE l.action_id = a.id),
+                    (SELECT count(*) FROM action_item ai WHERE ai.action_id = a.id), {}
              FROM changeset_action a
-             WHERE {} AND a.id < ?1 ORDER BY a.id DESC LIMIT ?2",
+             WHERE a.id IN (SELECT a.id FROM changeset_action a
+                            WHERE {} AND (coalesce(a.decided_at, 0), a.id) < (?1, ?2)
+                            ORDER BY coalesce(a.decided_at, 0) DESC, a.id DESC LIMIT ?3)
+             ORDER BY coalesce(a.decided_at, 0) DESC, a.id DESC",
+            crate::ledger::title_sql(),
             crate::read::BY_RULE
         ))?;
         let rows = st
-            .query_map(params![before, limit + 1], |r| {
+            .query_map(params![before.0, before.1, limit + 1], |r| {
+                let at = r.get::<_, Option<i64>>(11)?;
                 Ok((
-                    r.get(0)?,
+                    format!("{}-{}", at.unwrap_or(0), r.get::<_, i64>(0)?),
                     HandledAction {
                         changeset: iris_changeset::format_changeset_id(r.get(1)?),
                         revision: r.get(2)?,
@@ -461,9 +523,12 @@ pub fn handled(store: &Store, limit: u32, after: Option<&str>) -> Result<Handled
                         policy: r.get(8)?,
                         why: r.get(9)?,
                         reason: r.get(10)?,
-                        at: r.get::<_, Option<i64>>(11)?.map(crate::rfc3339),
+                        at: at.map(crate::rfc3339),
                         // A CHECK of the store keeps `args` valid JSON.
                         args: serde_json::from_str(&r.get::<_, String>(12)?).unwrap_or(Value::Null),
+                        ledger: r.get::<_, Option<i64>>(13)?.map(|l| format!("l-{l}")),
+                        items: r.get(14)?,
+                        title: r.get(15)?,
                     },
                 ))
             })?
@@ -473,7 +538,7 @@ pub fn handled(store: &Store, limit: u32, after: Option<&str>) -> Result<Handled
     let more = rows.len() > limit as usize;
     rows.truncate(limit as usize);
     let next = more
-        .then(|| rows.last().map(|(id, _)| id.to_string()))
+        .then(|| rows.last().map(|(place, _)| place.clone()))
         .flatten();
     Ok(HandledPage {
         count,

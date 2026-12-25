@@ -2,7 +2,7 @@
 
 - Status: draft, for the approval of the maintainer
 - Applies to: release 1 ("See")
-- Open model version: 1.4
+- Open model version: 1.5
 - Related: [Specification 2](02-changeset-policy-ledger.md), the
   [schemas](schema/), the manifesto and the experience document "Iris: the
   ideal experience"
@@ -463,10 +463,12 @@ is always present and each system has the same SQLite version.
 | `cache_size` | `-2048` (2 MiB) for each connection | Keeps the memory budget. |
 | `mmap_size` | `0` | Memory-mapped pages count in resident memory on some systems. |
 | `temp_store` | `FILE` | Large sorts use disk, not memory. |
-| `busy_timeout` | `5000` | A reader waits for a checkpoint. |
+| `busy_timeout` | `5000` | A reader waits for a checkpoint. A writer waits for the writer of another process. |
 
 The engine has one write connection and at most 2 read connections. All writes
-go through the write connection.
+go through the write connection. A write transaction is `IMMEDIATE`: it takes the
+write lock before its first read. So the engine and a command of `iris` can write at
+the same time, and what a transaction reads is still true when it writes.
 
 ### 5.3 Content folder
 
@@ -507,7 +509,7 @@ Times are integers: milliseconds since the Unix epoch, UTC.
 | Table | Columns | Purpose |
 |---|---|---|
 | `account` | `id` INTEGER PK, `provider` TEXT, `address` TEXT UNIQUE, `history_id` TEXT, `state` TEXT, `token` BLOB (encrypted), `mirror_ready_at` INTEGER, `sync_kind` TEXT, `sync_start` TEXT, `sync_step` INTEGER | One row for each mailbox. The `sync_` columns hold the state of an unfinished first sync or full resync (section 4.2). |
-| `sync_seen` | `account_id`, `message_id`, `labels` TEXT (JSON), PK(`account_id`, `message_id`) | The messages that the lists of a full resync or a verify name, with their label sets. The engine clears it when a new run starts, not when an unfinished run continues after a crash. |
+| `sync_seen` | `account_id`, `message_id`, `labels` TEXT (JSON), PK(`account_id`, `message_id`) | The messages that the lists of a full resync or a verify name, with their label sets. A sync of a folder provider also keeps here the IDs of the pages of a full list and of the messages that left a folder (`left:<id>`), until its last write. The engine clears it when a new run starts, not when an unfinished run continues after a crash. |
 | `label` | `id` INTEGER PK, `account_id`, `provider_id` TEXT, `name` TEXT, `kind` TEXT (`system` or `user`), UNIQUE(`account_id`, `provider_id`) | Labels of the provider. |
 | `thread` | `id` INTEGER PK, `account_id`, `provider_id` TEXT, `viewed_at` INTEGER, UNIQUE(`account_id`, `provider_id`) | Threads of the provider. Gives the `t-` IDs. `viewed_at` is the last view of the thread in Iris. |
 | `message` | `id` INTEGER PK, `account_id`, `thread_id`, `provider_id` TEXT, `content_sha256` TEXT, `size` INTEGER, `internal_date` INTEGER, `fetched_at` INTEGER, `gone_at` INTEGER, `understood_at` INTEGER, `hostile` TEXT (JSON), `tries` INTEGER, `retry_at` INTEGER, UNIQUE(`account_id`, `provider_id`) | One row for each message. Gives the `m-` IDs. `hostile` is the list of the hostile marks of the message (section 6.7). `tries` and `retry_at` hold the failed tries of the model (section 7.4). `fixed_rules` TEXT (migration 58) records how the last understanding completed the message, for the fixed check: NULL when the model made an item, a JSON array of the rule of each rule item when the fixed rules completed it (a rule item that a pinned item holds counts too), or `unknown` after the backfill of a store that could not show it; the fixed check runs such a message again. `released` TEXT (migration 64): the hostile marks that the person released for the current content (a JSON array of `dmarc`, `spoof` and `link`), or NULL (section 6.7). A trigger sets it to NULL when the content hash changes, and a trigger queues the fixed check at each change of it. The store clears `understood_at` when the content hash changes, when a gone message comes back, and when the message gets or loses the label `SENT`, `DRAFT`, `UNSENT`, `SENT_COPY` or `SPAM` (store migration 65). Each such change also sets `tries` to 0 and `retry_at` to NULL, also for a message that failed the model 3 times, so the message gets a new try budget (issue #110). A message with `DRAFT`, `UNSENT` or `SENT_COPY` that is not gone keeps no item that a new understanding replaces: the triggers of store migration 42 delete such items when the label comes and when the message comes back. |
@@ -528,6 +530,10 @@ Times are integers: milliseconds since the Unix epoch, UTC.
 | `matter`, `matter_item`, `matter_run` | See `docs/specs/2026-11-16-matters.md` (migration 16). | Matters: the proposals of Iris, the decisions of the person, and the last proposal call. |
 | `link_check` | `id` INTEGER PK AUTOINCREMENT, `message_id` INTEGER UNIQUE, FK to `message` | Migration 20: the live messages whose content has not had the link check of the hostile mark `link` (section 6.7). At the migration: each live message. Triggers add a row for new content, for a message that comes back, and for a message that loses the label `SENT` or `DRAFT`. Each batch run first reads all rows (`recheck_links`), before it makes the model, so a model error or failed tries cannot hold the check back. A message with a deceptive link is understood at once, with no model, so it goes to quarantine and its items go. A message that it understands counts toward the message limit of the run. A check that finds no deceptive link removes a `link` mark of earlier content. Each trigger gives the message a new row (a new `id`), and a check removes only the row that it read, so a change during a check queues the message again. A row goes only when the store has the result for the content that the check read. A row whose file Iris cannot read stays. While a message has a row, it counts as hostile mail for each gate that lets the model, a rule, an agent, a notice or a watch use mail (the SQL condition `iris_store::may_be_hostile!()`): rules and agents cannot act on it as on clean mail, Ask, the thread context of the model and job workspaces leave it out, the triage rules of observe mode leave it out, and notices and watches wait. Each start and each end of a check marks the message in `attention_due`. |
 | `link_recheck` | `message_id` INTEGER PK, FK to `message` ON DELETE CASCADE | Migration 72 (issue 1121): the live messages with content that had their link check before the links of attached messages counted (issue 372). At the migration: each live message with content and no `link_check` row. Each batch run reads these rows at the start of `recheck_links`, before the rows of `link_check`, with no model. A message with a deceptive link moves to `link_check`, so the same scan gives it the mark. Each row goes after its read. A row whose file Iris cannot read stays for a later run. A row here is not a gate: the message had its first link check, so it stays available to each gate as before, and its thread context and its attention do not change while it waits. |
+| `sender_decision` | `id` INTEGER PK AUTOINCREMENT, `sender_id` INTEGER, `decision` TEXT, `at` INTEGER | Migration 77 (card R6-41, `docs/specs/2026-12-25-later-and-decisions.md`): each answer of the person to a sender (`accept`, `decline`, `trust` or `reopen`) that changed the sender. The rows go with the sender. |
+| `matter_decision` | `id` INTEGER PK AUTOINCREMENT, `matter_id` INTEGER UNIQUE, `decision` TEXT, `at` INTEGER | Migration 77 (card R6-41, `docs/specs/2026-12-25-later-and-decisions.md`): the answer of the person (`accept` or `decline`) to each topic that Iris or an agent proposed. The trigger `matter_decision_add` writes it. It stays when the topic goes. |
+| `later` | `id` INTEGER PK AUTOINCREMENT, `kind` TEXT, `row_id` INTEGER, `until` TEXT, `mark` INTEGER, `since` INTEGER, `ended_at` INTEGER, `back` INTEGER, `entry` INTEGER | Migration 76 (card R6-41, `docs/specs/2026-12-25-later-and-decisions.md`): the things that the person set aside until the day `until`. `kind` is the ID prefix, and `mark` is the newest event of the thing at `since`. A larger value brings the thing back. At most one row of each thing has no `ended_at`. The other rows are the record. The triggers `later_item`, `later_sender`, `later_action`, `later_watch_gone` and `later_watch` (migration 77) end the row when a conversation leaves `active`, the kind or the decline of a sender changes, an action of a change starts or stops to wait for the person, or the person removes the watch. A step of the engine ends it when an event is newer than `mark`, so the thing stays back (issue 1243). `back` is 1 when the person brought the thing back. `entry` (migration 80) is the ledger entry of the answer to a commitment that also ended this conversation. The trigger `later_entry_undone` ends the row when the ledger marks this entry as undone. A commitment has no row: its status is `deferred`. |
+| `watch_mail` | `search` INTEGER, `message_id` INTEGER, PK of both | Migration 81 (card R6-38, `docs/specs/2026-11-16-watch.md`): the mails that gave a notice for a search. `search` is the number in the column `watch.search`, the same for each watch for the same search. The rows go with the last watch of the search. |
 | `model_setting` | `id` INTEGER PK (one row), `version` INTEGER, `provider` TEXT, `base_url` TEXT, `model` TEXT, `price_in`, `price_out`, `api_key` BLOB (encrypted), `max_tokens`, `timeout_s`, `budget_micro_usd` | The model of understanding, and the budget that the person approved for paid runs (`docs/specs/2026-11-16-cost-control.md`). |
 
 The `message`, `thread`, `sender` and `item` tables use `INTEGER PRIMARY KEY
@@ -548,11 +554,32 @@ The engine adds indexes for the queries of the brief: `item(form, status)`,
   filters into SQL conditions and the words into an FTS5 query. It never
   passes the text of a person or an agent to FTS5 without the escape of
   quotes and operators.
+- A word finds only the same word. While a person types in the client, the
+  last word of the text can be the start of a word: "inv" finds "invoice"
+  (`GET /api/search` with `open=true`). A space, a quote or another mark after
+  the word ends it. `iris search`, a watch and a job session find the same word only.
 - The sync stores bytes only (section 4.7). The `header` and `body` rows,
   and so the words and the `from:` and `to:` filters, come from step 8 of
   understanding (section 7.1). Until understanding reads a message, only
   `label:`, `after:` and `before:` find it. The engine runs understanding
   after each sync (tracker item R1-28, after R1-10).
+
+#### Failure list of a search text
+
+Supported input: each text. The person types it, or an agent gives it, so a
+text can stop at each letter. The search only reads.
+
+| Input | Result | Test |
+|---|---|---|
+| No text, or only spaces | No words and no filters: the newest messages | `search_words_phrases_and_filters` |
+| A filter with no value (`from:`), an unknown form (`form:zz`) or a date that is not `YYYY-MM-DD` | Refused, with the reason (400 or a command error). The client says that the words are not complete, and keeps them | `search_words_phrases_and_filters`, `any_search_text_finds_what_its_words_say` |
+| A name before a `:` that is no filter (`subject:x`) | Words | `any_search_text_finds_what_its_words_say` |
+| An operator of FTS5 (`OR`, `NEAR(`, `*`, `^`, `-`) | A word, or a mark between words | the same |
+| A quote with no end | A phrase to the end of the text | the same |
+| Only marks (`-`, `"`) | No hits | the same |
+| A NUL character | A space, because SQLite ends the query there | the same |
+| With `open=true`, a text that ends with a letter or a digit outside quotes and filters | The last word finds longer words too | the same |
+| With `open=true`, all other text | The same result as without `open` | the same |
 
 ### 5.7 IDs
 
@@ -571,6 +598,7 @@ Iris gives short IDs that a person and an agent can type:
 | `g-` | Matter (`docs/specs/2026-11-16-matters.md`) |
 | `w-` | Watch (card R5-07) |
 | `n-` | Notice by rule (card R5-08) |
+| `rp-` | Rule that Iris proposes (`rule_proposal`, card R6-41) |
 
 The number after the prefix is the row ID of the table. An ID is unique in one
 Iris install and the engine never uses it again, also after a rebuild deletes
@@ -592,7 +620,7 @@ Each item of each form has these fields:
 
 | Field | Type | Required | Meaning |
 |---|---|---|---|
-| `model` | string, `"iris/1.4"` (`"iris/1.0"`, `"iris/1.1"`, `"iris/1.2"` or `"iris/1.3"` in older documents) | yes | The version of the open model: `iris/<major>.<minor>` ([specification 4](04-open-model-versions.md)). |
+| `model` | string, `"iris/1.5"` (`"iris/1.0"` to `"iris/1.4"` in older documents) | yes | The version of the open model: `iris/<major>.<minor>` ([specification 4](04-open-model-versions.md)). |
 | `id` | string, for example `"c-311"` | yes | The ID of the item (section 5.7). |
 | `form` | `commitment`, `conversation`, `record`, `feed` or `signal` | yes | The form. |
 | `status` | string, values for each form | yes | The state of the item. |
@@ -654,7 +682,7 @@ The talk with one person or one group.
 | `role` | `direct`, `group` or `cc` | yes | `cc` when you are only in CC. |
 | `latest` | object | yes | `at` (date-time), `from` (party) and `snippet` (up to 200 characters). |
 | `messages` | integer | yes | The number of messages that the conversation counts (section 7.3). |
-| `new` | integer | yes | Messages after your last view in Iris. This is not an unread count of the mailbox. |
+| `new` | integer | yes | Messages after your last view in Iris and after your own last message. This is not an unread count of the mailbox. |
 | `your_turn` | boolean | yes | True when the last message is from another party and has your address in `To`. |
 | `summary` | string, up to 1,000 characters | no | A short summary of the thread. |
 | `status` | `active`, `quiet`, `muted` or `gone` | yes | `quiet`: no message for 14 days. |
@@ -1078,8 +1106,8 @@ The conversation rule runs for each message that is not hostile mail:
   it and is its origin. The origin does not change after that, also when the
   origin message is gone (section 4.5). Each other message of the thread is
   an `update` source.
-- `latest`, `messages`, `new` (messages after `thread.viewed_at`) and
-  `your_turn` come from these messages.
+- `latest`, `messages`, `new` (messages after `thread.viewed_at` and after
+  your own last message) and `your_turn` come from these messages.
 - When each message of the conversation is gone, the conversation gets the
   status `gone`. It is not deleted.
 - A thread with only `service` messages has no conversation. If the
@@ -1325,7 +1353,10 @@ can have changed some messages. An action in `in_review` waits for the person,
 so the review lists it. An approved action that expires or whose changeset the
 author withdraws gets a new decision (`expiry` or `author`) and changed
 nothing, so it leaves the count and the list. One step shows the list of each, with the reason of each item and
-action.
+action. A second count, `today`, has only the mails that these actions changed
+in a change that started on the day of the person: the same changes as the
+group of today in the list of all changes. Each mail counts one time, and only
+while no undo brought it back. The brief of the new look shows this count.
 
 The triage proposal of release 1 (crate `iris-observe`) has these rules:
 

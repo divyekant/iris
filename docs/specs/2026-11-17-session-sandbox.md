@@ -235,11 +235,21 @@ descriptor:
    namespace of the session, sends its file descriptor to the helper
    (`SCM_RIGHTS`), and exits. The child runs only system calls between the
    fork and its exit.
-4. The helper starts one handoff thread. It accepts each connection on the
-   listener, sends its file descriptor on the helper end of the pair
-   (`SCM_RIGHTS`), and closes its own copy. The helper makes no connection
-   on the host and copies no byte. The proxy reads the connection as from
-   a TCP client, and applies the limit of 8 open connections (`too_many`).
+4. The helper starts one handoff thread. It accepts one connection on the
+   listener and sends its file descriptor on the helper end of the pair
+   (`SCM_RIGHTS`). Then it waits for one receipt byte on the pair, for at
+   most 5 seconds (`RECEIPT_WAIT`), and closes its own copy. The proxy
+   writes the byte when it takes the descriptor. The wait is for macOS
+   (see `2026-11-17-session-sandbox-macos.md`, "Egress on macOS"); both
+   systems use the same handoff.
+   - The thread accepts the next connection only after the receipt byte or
+     the end of the 5 seconds. Until then, the next connections wait in the
+     queue of the listener.
+   - If no byte comes in 5 seconds, the thread closes its copy and
+     continues. The descriptor in the pair stays valid on Linux.
+   - The helper makes no connection on the host and copies no byte of the
+     agent. The proxy reads the connection as from a TCP client, and
+     applies the limit of 8 open connections (`too_many`).
 5. If the engine ends, the kernel closes the engine end of the pair. The
    next send of the handoff thread fails (`EPIPE`), the thread ends, and
    the listener closes. The agent gets a refused connection. No process
@@ -357,7 +367,8 @@ that permits `bwrap` but not the `iris` program to make a user namespace
 (the AppArmor rule of Ubuntu 24.04, with a profile for `bwrap` only)
 passes the probe. Then a session with a read path folder does not start,
 and the spawn error names the overlay (fail closed). A session with no
-read path folder is not changed. Known limit, issue #518.
+read path folder is not changed. `docs/DEPLOYMENT.md` gives the two
+profiles (issue #518).
 
 ## Options not chosen
 
@@ -391,6 +402,20 @@ read path folder is not changed. Known limit, issue #518.
   process that forks and exits again and again can stay out of it (see
   [macOS](#macos)). The process group and the parent process ID do not
   help either: `setsid` and an exit of the parent remove both.
+
+- A library for the descriptor handoff (`send_fd`, `recv_fd` and
+  `hold_egress`), checked on 2026-12-22 (issue 1192). Iris keeps the direct
+  `libc` calls: about 70 lines, with `libc` and `socket2` already in the
+  crate.
+
+  | Library | Result |
+  |---|---|
+  | `nix` 0.31.4 | `sendmsg` allocates its control buffer (`vec!`). The child of step 3 calls `send_fd` between a fork and its exit, where only system calls are safe. |
+  | `rustix` 1.1.7 | Its `sendmsg` takes a buffer of the caller, so it can replace both functions. It is a new crate for two functions, and macOS still needs the `fcntl` call for close-on-exec. |
+  | `socket2` 0.6.7 | It takes a raw control buffer, but has no type for `SCM_RIGHTS`. The unsafe code stays. |
+
+  Use `rustix` if the crate needs a third message type or a second
+  descriptor in one message.
 
 ## Failure list
 
@@ -491,9 +516,17 @@ the files of the agent in it count as memory until the session ends.
 - The init of a PID namespace becomes a zombie only after each process of
   the namespace ended. Evidence: `pid_namespaces(7)`. The Linux lifetime
   test proves it.
-- `bwrap` of Ubuntu 24.04 can make a user namespace under the AppArmor rule
-  of that release. Evidence: pending. If not, `check` fails with the reason
-  and no agent runs (fail closed).
+- `bwrap` of Ubuntu 24.04 cannot make a user namespace with capabilities
+  under the AppArmor rule of that release until a profile permits it: then
+  `check` fails with the reason and no agent runs (fail closed). Evidence
+  (issue #518, GitHub runners of 2026-12-22, the rule on, the tests of
+  `iris-session`):
+
+  | Profiles | Ubuntu 24.04.5, `bwrap` 0.9.0 | Ubuntu 26.04.1, `bwrap` 0.11.1 |
+  |---|---|---|
+  | None | `bwrap` fails, no session runs | `bwrap` fails, no session runs |
+  | The Ubuntu profile `bwrap-userns-restrict` | Only the tests of read path folders fail | The same. This is the default state |
+  | That profile and one for `iris` | All pass | All pass |
 - `claude -p` runs with an empty home and `ANTHROPIC_API_KEY` or
   `CLAUDE_CODE_OAUTH_TOKEN`. Evidence: pending, the check of the
   launcher spec (issue #404). If not, the session ends with the error of

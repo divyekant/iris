@@ -707,7 +707,9 @@ fn each_table_with_mail_of_an_account_is_in_the_delete_or_the_record() {
         "job_scope_message",
         "ledger",
         "ledger_message",
+        "ledger_undo_part",
         "watch",
+        "watch_mail",
     ];
     let dir = TempDir::new("tables");
     drop(Store::open(&dir.0).unwrap());

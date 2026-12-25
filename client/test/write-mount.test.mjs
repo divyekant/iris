@@ -92,7 +92,7 @@ test("the routes of the write view", () => {
   assert.deepEqual(route.parse(route.href.change("d-9")), { view: "write", thread: null, draft: "d-9" });
   assert.deepEqual(route.parse("#/write/d-0"), { view: "home" });
   assert.deepEqual(route.parse("#/write/d-9/x"), { view: "home" });
-  assert.ok(route.NAV.some(([link]) => link === "#/write"));
+  assert.ok(route.MORE.some((g) => g.views.some(([link]) => link === "#/write")));
 });
 
 test("a typed address becomes a chip, and Send waits for a valid one and for text", async () => {
@@ -1075,6 +1075,28 @@ test("Change and send opens the form with the draft and a new key; update sends 
   }
 });
 
+test("A stopped write that can have left says so, and offers no second send of it", async () => {
+  for (const [left, title, why] of [["yes", "This mail went out", "The mail went out from Gmail."], ["maybe", "Iris does not know if this mail left", "Look for it in your sent mail before you write it again."]]) {
+    window.sessionStorage.clear();
+    const net = serve((path, method) => {
+      if (method === "POST" && path === "write") return [201, { write: "cs-1" }];
+      if (path === "write/cs-1") return [200, { state: "stopped", reason: "The mail went out from Gmail.", draft: "d-1", change: "update", left }];
+      return [404, { error: "Not found." }];
+    });
+    const app = await mount("/src/views/Write.svelte", { start: { accounts: ACCOUNTS }, every: 20 });
+    try {
+      await fill(app);
+      press(app);
+      await until(() => text(app.target).includes(title));
+      assert.ok(text(app.target).includes(why));
+      assert.ok(!text(app.target).includes("did not leave") && !text(app.target).includes("Change and send"));
+    } finally {
+      app.destroy();
+      net.restore();
+    }
+  }
+});
+
 test("A stopped reply with a newer mail says why it cannot change (draft change spec, section 5, #1077)", async () => {
   for (const newer of [true, undefined]) {
     window.sessionStorage.clear();
@@ -1142,6 +1164,187 @@ test("Write another waits while the draft loads, and a draft holds only for its 
   } finally {
     app.destroy();
     globalThis.fetch = fast;
+    net.restore();
+  }
+});
+
+test("#/write/d-N: a draft that changed in another window is replaced only after the page says so (R6-28)", async () => {
+  const DRAFT = { draft: "d-7", account: "a-1", thread: null, to: ["sam@okafor.example"], cc: [], bcc: [], subject: "Dinner", body: "Hi Sam,\n", attachments: [], change: "update" };
+  window.sessionStorage.clear();
+  const net = serve((path, method, body) => {
+    if (method === "POST" && path === "write") return body.version === "2" ? [201, { write: "cs-1" }] : [409, { error: "This draft changed in another place.", stale: true }];
+    if (path === "write/cs-1") return [200, { state: "saving" }];
+    if (path === "drafts/d-7") return [200, { ...DRAFT, body: "Newer words.\n", version: "2" }];
+    return [404, { error: "Not found." }];
+  });
+  let app = await mount("/src/views/Write.svelte", { start: { accounts: ACCOUNTS, change: { ...DRAFT, version: "1" } }, every: 20 });
+  try {
+    app.flushSync();
+    // A reload reads the draft of now. The form that it keeps still has the words of version 1.
+    const words = app.target.querySelector("textarea");
+    words.value = "My words.\n";
+    words.dispatchEvent(new window.Event("input", { bubbles: true }));
+    app.flushSync();
+    app.destroy();
+    app = await mount("/src/views/Write.svelte", { start: { accounts: ACCOUNTS, change: { ...DRAFT, version: "2" } }, every: 20 });
+    app.flushSync();
+    press(app);
+    await until(() => (app.flushSync(), text(app.target).includes("This draft has other words in another place.")));
+    assert.equal(app.target.querySelector("textarea").value, "My words.\n");
+    press(app);
+    await until(() => net.posts().length === 2);
+    assert.deepEqual(net.posts().map((p) => p.body.version), ["1", "2"]);
+  } finally {
+    app.destroy();
+    net.restore();
+  }
+});
+
+test("#/write/d-N: a form that nobody changed takes the words of the other window, also after a reload (R6-28)", async () => {
+  const DRAFT = { draft: "d-7", account: "a-1", thread: null, to: ["sam@okafor.example"], cc: [], bcc: [], subject: "Dinner", body: "Hi Sam,\n", attachments: [], change: "update", version: "1" };
+  for (const reload of [false, true, "a form of an older Iris"]) {
+    window.sessionStorage.clear();
+    const now = { ...DRAFT, to: ["sam@okafor.example", "kim@example.com"], body: "Newer words.\n", version: "2" };
+    const net = serve((path, method, body) => {
+      if (method === "POST" && path === "write") return body.version === "2" ? [201, { write: "cs-1" }] : [409, { error: "This draft changed in another place.", stale: true }];
+      if (path === "write/cs-1") return [200, { state: "saving" }];
+      return path === "drafts/d-7" ? [200, now] : [404, { error: "Not found." }];
+    });
+    let app = await mount("/src/views/Write.svelte", { start: { accounts: ACCOUNTS, change: DRAFT }, every: 20 });
+    try {
+      app.flushSync();
+      if (reload) {
+        app.destroy();
+        const { base, ...older } = JSON.parse(window.sessionStorage.getItem("iris.write.d-7"));
+        assert.ok(base);
+        if (reload !== true) window.sessionStorage.setItem("iris.write.d-7", JSON.stringify(older));
+        app = await mount("/src/views/Write.svelte", { start: { accounts: ACCOUNTS, change: reload === true ? now : DRAFT }, every: 20 });
+        app.flushSync();
+      }
+      press(app);
+      await until(() => (app.flushSync(), text(app.target).includes("Here are its words of now. Read them, then press Send again.")));
+      assert.equal(app.target.querySelector("textarea").value, "Newer words.\n");
+      press(app);
+      await until(() => net.posts().length === 2);
+      const { body } = net.posts()[1];
+      assert.deepEqual([body.version, body.body, body.to], ["2", "Newer words.\n", now.to]);
+    } finally {
+      app.destroy();
+      net.restore();
+    }
+  }
+});
+
+test("#/write/d-N: a form of an older Iris that does not say what the draft says never goes over the draft (R6-28)", async () => {
+  const DRAFT = { draft: "d-7", account: "a-1", thread: null, to: ["sam@okafor.example"], cc: [], bcc: [], subject: "Dinner", body: "Newer words.\n", attachments: [], change: "update", version: "2" };
+  for (const version of ["1", undefined]) {
+    window.sessionStorage.clear();
+    window.sessionStorage.setItem("iris.write.d-7", JSON.stringify({ account: "a-1", to: DRAFT.to, cc: [], subject: "Dinner", body: "Older words.\n", key: "k-1", sig: "", flags: [], draft: { draft: "d-7", account: "a-1", version } }));
+    const net = serve((path, method, body) => {
+      if (method === "POST" && path === "write") return body.draft ? [409, { error: "This draft changed in another place.", stale: true }] : [201, { write: "cs-1" }];
+      if (path === "write/cs-1") return [200, { state: "saving" }];
+      return path === "drafts/d-7" ? [200, DRAFT] : [404, { error: "Not found." }];
+    });
+    const app = await mount("/src/views/Write.svelte", { start: { accounts: ACCOUNTS, change: DRAFT }, every: 20 });
+    try {
+      app.flushSync();
+      press(app);
+      await until(() => (app.flushSync(), text(app.target).includes("The draft stays as it is. If you press Send again, your words here go as a new mail.")));
+      assert.equal(app.target.querySelector("textarea").value, "Older words.\n");
+      press(app);
+      await until(() => net.posts().length === 2);
+      const [before, now] = net.posts().map((p) => p.body);
+      assert.deepEqual([now.draft, now.version, now.account, now.body], [undefined, undefined, "a-1", "Older words.\n"]);
+      assert.ok(now.key !== before.key);
+    } finally {
+      app.destroy();
+      net.restore();
+    }
+  }
+});
+
+test("#/write/d-N: when another window sends the draft, the words stay and Send goes away (R6-28)", async () => {
+  const DRAFT = { draft: "d-7", account: "a-1", thread: null, to: ["sam@okafor.example"], cc: [], bcc: [], subject: "Dinner", body: "Hi Sam,\n", attachments: [], change: "update", version: "1" };
+  for (const [refuse, now, says, next] of [
+    [[409, { error: "Changed.", stale: true }], [200, { ...DRAFT, change: null, send: { state: "waiting", draft: "d-7", sending: true, leaves_at: null } }], "This draft is on its way, from another place.", "Open the Outbox"],
+    [[409, { error: "Changed.", stale: true }], [200, { ...DRAFT, change: null, send: { state: "review", draft: "d-7", reason: null } }], "This draft waits for your yes.", "Open Review"],
+    [[409, { error: "Changed.", stale: true }], [200, { ...DRAFT, change: null, send: { state: "saving" } }], "Iris saves this draft now, from another place. In a moment it waits in the Outbox.", undefined],
+    [[400, { error: "The draft cannot change." }], [200, { ...DRAFT, change: null, send: { state: "sent", draft: "d-7" } }], "This draft left already, from another place.", "Open History"],
+    [[400, { error: "The draft cannot change." }], [200, { ...DRAFT, change: null, send: { state: "stopped", reason: "No answer.", draft: "d-7", left: "maybe" } }], "Iris does not know if this draft left.", undefined],
+    [[400, { error: "The draft does not exist." }], [404, { error: "Not found." }], "Iris does not have this draft any more.", "Make a new mail"],
+  ]) {
+    window.sessionStorage.clear();
+    const net = serve((path, method, body) => {
+      if (method === "POST" && path === "write") return body.draft ? refuse : [201, { write: "cs-1" }];
+      if (path === "write/cs-1") return [200, { state: "saving" }];
+      return path === "drafts/d-7" ? now : [404, { error: "Not found." }];
+    });
+    const app = await mount("/src/views/Write.svelte", { start: { accounts: ACCOUNTS, change: DRAFT }, every: 20 });
+    try {
+      app.flushSync();
+      press(app);
+      await until(() => (app.flushSync(), text(app.target).includes(`${says}`)));
+      assert.match(text(app.target), /Your words here did not leave\./);
+      assert.equal(app.target.querySelector("textarea").value, "Hi Sam,\n");
+      assert.equal(app.target.querySelector("button[type=submit]"), null);
+      app.target.querySelector("form").dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true }));
+      assert.equal(net.posts().length, 1, "no second try");
+      const step = app.target.querySelector(".foot .pill");
+      assert.equal(step?.textContent, next);
+      if (now[1].send?.state === "saving") {
+        // No view has the mail yet, so this one follows it, also after a read that failed.
+        const { send } = now[1];
+        now[0] = 503;
+        await new Promise((done) => setTimeout(done, 50));
+        [now[0], now[1].send] = [200, { ...send, state: "waiting", draft: "d-7", sending: true, leaves_at: null }];
+        await until(() => (app.flushSync(), app.target.querySelector(".foot .pill")?.textContent === "Open the Outbox"));
+        assert.match(text(app.target), /This draft is on its way, from another place\. Your words here did not leave\./);
+      }
+      if (next !== "Make a new mail") continue;
+      step.click();
+      app.flushSync();
+      press(app);
+      await until(() => net.posts().length === 2);
+      assert.equal(net.posts()[1].body.draft, undefined);
+    } finally {
+      app.destroy();
+      net.restore();
+    }
+  }
+});
+
+test("#/write/d-N: a new reply in place of a draft that a newer mail stops answers the newer mail (R6-28)", async () => {
+  window.sessionStorage.clear();
+  const change = { draft: "d-7", account: "a-1", thread: "t-2", to: REPLY.to, cc: REPLY.cc ?? [], bcc: [], subject: "Re: Q4 numbers", body: "On Wednesday.\n", attachments: [], change: "update", version: "1" };
+  const newer = { ...REPLY, to: ["alex@example.com"], parent: { ...REPLY.parent, id: "m-77" }, conversation: [...REPLY.conversation, { ...REPLY.conversation.at(-1), id: "m-77", text: "Thursday is too late now." }] };
+  let reads = 0;
+  const net = serve((path, method, body) => {
+    if (method === "POST" && path === "write") return body.draft ? [400, { error: "The draft does not answer this message." }] : [201, { write: "cs-1" }];
+    if (path === "threads/t-2/reply") return reads++ ? [200, newer] : [503, { error: "Iris is busy." }];
+    if (path === "write/cs-1") return [200, { state: "saving" }];
+    return path === "drafts/d-7" ? [200, { ...change, change: null, newer_mail: true }] : [404, { error: "Not found." }];
+  });
+  const app = await mount("/src/views/Write.svelte", { start: { thread: "t-2", reply: REPLY, change }, every: 20 });
+  const step = () => [...app.target.querySelectorAll(".foot .pill")].find((x) => x.textContent === "Make a new reply" && !x.closest("fieldset").disabled);
+  const says = (words) => until(() => (app.flushSync(), text(app.target).includes(words)));
+  try {
+    app.flushSync();
+    press(app);
+    await says("A new mail came into this conversation, so Iris cannot send this draft.");
+    // A read that fails leaves the step and the words there.
+    step().click();
+    await says("Iris is busy.");
+    await until(() => (app.flushSync(), step()));
+    step().click();
+    await says("Thursday is too late now.");
+    await says("Read the newest mail above and look who gets yours, then press Send.");
+    assert.equal(app.target.querySelector("textarea").value, "On Wednesday.\n");
+    press(app);
+    await until(() => net.posts().length === 2);
+    const { body } = net.posts()[1];
+    assert.deepEqual([body.parent, body.draft, body.body, body.to], ["m-77", undefined, "On Wednesday.\n", ["alex@example.com"]]);
+  } finally {
+    app.destroy();
     net.restore();
   }
 });

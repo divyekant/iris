@@ -82,7 +82,8 @@ export type MatterView = {
 
 // `duplicates` maps an item ID to newer items that can be the same thing (spec 1
 // section 7.5). The newer items are not in `items`: the client shows a pair as one line.
-export type Section = { count: number; items: Item[]; duplicates?: Record<string, string[]> };
+// `mailed` maps the ID of a signal to the date of the mail that made it.
+export type Section = { count: number; items: Item[]; duplicates?: Record<string, string[]>; mailed?: Record<string, string> };
 
 export type Brief = {
   you_owe: Section;
@@ -94,14 +95,14 @@ export type Brief = {
   strangers: Section;
   hostile: number;
   not_understood: number;
-  /** The changes that Iris could not confirm (spec 2 section 7.3): the count of their messages, and their entries, until you dismiss the line. */
-  unconfirmed?: { messages: number; entries: string[]; more?: number; waiting?: number };
+  /** The changes that Iris could not confirm (spec 2 section 7.3): the count of their messages, and their entries, until you dismiss the line. `older` counts the messages of the `more` entries that `entries` does not name. */
+  unconfirmed?: { messages: number; entries: string[]; more?: number; older?: number; waiting?: number };
   /** While the first sync runs: the brief covers the mail from this date (spec 1 section 4.2). */
   oldest_fetched?: string | null;
   /** The stored triage proposal: the messages of the triage actions that wait for your review, for each verb. */
   proposal?: { count: number; verbs: Record<string, number> } | null;
-  /** What Iris did without you: `count` is `hidden` and the messages of the actions that a rule approved (`verbs`). */
-  handled?: { count: number; verbs: Record<string, number> };
+  /** What Iris did without you: `count` is `hidden` and the messages of the actions that a rule decided (`verbs`), also of the ones that wait. `today` is the mails that a rule changed today. */
+  handled?: { count: number; verbs: Record<string, number>; today?: number };
   /** One entry for each `bundle` rule that bundles items (spec 2 section 6.4): the newest items, at most 20. */
   bundles?: Bundle[];
   /** The count of items that a `hide` rule leaves out of the brief. */
@@ -112,16 +113,42 @@ export type Brief = {
   gate?: GatePage;
   /** The count of senders that you ignored at the gate. */
   declined?: number;
+  /** What you set aside until a day (R6-41): the first 20 things, and the day of each change, job, new person, topic proposal, rule proposal and watch that is away, by ID. */
+  later?: LaterPage & { away: Record<string, string> };
 };
 
-export type Bundle = Section & { rule: number; name: string };
+/** One decision of the person (R6-41, GET /api/decisions). `undo` is the POST that takes it back now. */
+export type Decided = {
+  kind: "item" | "sender" | "change" | "topic" | "rule" | "watch" | "later";
+  decision: string;
+  id: string | null;
+  title: string | null;
+  at: string;
+  count: number;
+  until: string | null;
+  undone: boolean;
+  undo: { path: string; body: unknown } | null;
+};
+export type DecisionPage = { decisions: Decided[]; next: string | null };
+
+/** One thing that you set aside: a `v-`, `c-`, `p-`, `g-`, `cs-`, `j-`, `rp-` or `w-` ID, and the day it comes back. A `c-` has its `direction`. */
+export type LaterThing = { id: string; title: string | null; until: string; since: string | null; direction?: string };
+export type LaterPage = { count: number; things: LaterThing[]; next: string | null };
+
+/** `takes`: what Done with the bundle takes. Give this text back as it is. */
+export type Bundle = Section & { rule: number; name: string; takes: string };
 
 /** One sender at the stranger gate (spec 1 section 6.7): its count of items, and the newest 3. */
-/** A sender at the gate. `known_as`: the address of a person you know with the same name (issue #370). */
-export type GateSender = { id: string; address: string; name: string | null; known_as?: string | null; count: number; items: Item[] };
+/** A sender at the gate. `known_as`: the address of a person you know with the same name (issue #370). `latest`: the date of its newest mail (R6-41). `newest`: the mail that came last, for `seen` of Later. */
+export type GateSender = { id: string; address: string; name: string | null; known_as?: string | null; count: number; latest?: string | null; newest?: string | null; items: Item[] };
 export type GatePage = { count: number; senders: GateSender[]; next: string | null };
-/** The sender row after an answer at the gate. */
-export type GateAnswer = { id: string; address: string; name: string | null; kind: string; decided_by: string | null; declined: boolean };
+/** GET /api/brief/bundle-{rule}: a part of a bundle. `takes`: as in `Bundle`, also for the letters after this part. `undo`: the changeset of its last Done, while the engine can take it back. */
+export type BundlePage = Page & { count: number; bundle: { name: string; takes: string; undo: string | null } };
+/** The sender row after an answer at the gate. `changed` is false when the sender had this answer already, for example from another window. */
+export type GateAnswer = { id: string; address: string; name: string | null; kind: string; decided_by: string | null; declined: boolean; changed?: boolean };
+
+/** GET /api/senders/{id}: one sender for its page (R6-26). `answer` is null when the person has nothing to answer. `away`: it waits until this day. `mails`: the newest 5, oldest first. `newest`: the one that came last. `items`: the newest 3 of all forms. `letters`: the newest 4 things to read, also from a bundle. */
+export type OneSender = GateAnswer & { answer: "waiting" | "accepted" | "declined" | "trusted" | null; away?: { until: string | null; record: number } | null; known_as: string | null; count: number; first: string | null; mails: string[]; newest: string | null; items: Item[]; letters: Item[] };
 
 export type Account = {
   id: number;
@@ -149,6 +176,8 @@ export type Status = {
   time_zone_set?: boolean;
   /** After model errors: the time of the next model call (RFC 3339), while it is later than now. An older engine leaves it out. */
   model_retry_at?: string;
+  /** True from a failed call of the model until a call works, or until a new key or a new model, also after the wait. */
+  model_fails?: boolean;
 };
 
 /** A rule of policy.toml (spec 2 section 6.2). `when` holds only the conditions that the rule sets. */
@@ -174,6 +203,8 @@ export type Proposal = { id: number; kind?: "approvals" | "choices"; approvals: 
 export type Policy = {
   mode: Mode;
   version: number | null;
+  /** The hash of the active text: the `sha256` of the file that the person confirmed. */
+  sha256?: string | null;
   /** One more than the highest rule ID that a rule had: the ID of a removed rule is never used again. */
   next_id: number;
   rules: Rule[];
@@ -182,12 +213,13 @@ export type Policy = {
   error: { line: number; message: string } | null;
   file:
     | { state: "same" | "missing" }
-    | { state: "invalid"; error: { line: number; message: string } }
+    // `sha256` names the file for a discard. Null: Iris cannot read it, it is too large, or it changed during the read.
+    | { state: "invalid"; error: { line: number; message: string }; sha256: string | null }
     | { state: "changed"; sha256: string; text: string; mode: Mode; added: Rule[]; removed: Rule[]; changed: { before: Rule; after: Rule }[] };
 };
 
 // `next` goes back unchanged as `before=` (a form list) or `after=` (a brief section, an opaque cursor). Null on the last page.
-export type Page = { items: Item[]; next: string | null; duplicates?: Record<string, string[]> };
+export type Page = { items: Item[]; next: string | null; duplicates?: Record<string, string[]>; mailed?: Record<string, string> };
 
 export type Address = { name?: string | null; address?: string | null };
 
@@ -200,19 +232,36 @@ export type Summary = {
   labels: string[];
 };
 
+/**
+ * A mail in the list of a change. `hostile`: its name and its subject can mislead the person. `held`: the same, or Iris did
+ * not check its links yet, so no link of it opens.
+ */
+export type ListedMail = (Summary & { gone: false; hostile?: boolean; held?: boolean }) | { id: string; gone: true };
+
 /** POST /api/ask (card R5-09). `answer` has a mark `[n]` after each fact: the source with that `n`. */
 /** `stranger`: the sender is a stranger, so the text can try to mislead the answer (issue 255). */
 export type AskSource = { n: number; quote: string | null; message: Summary; stranger: boolean };
 export type AskAnswer = { answer: string | null; sources: AskSource[]; read: number; cost_micro_usd: number | null };
 
+/** A mail of `held`, of `search` and of a preview of a job. `received` is the date of the mail provider, because the sender chooses `date`. */
+export type DatedMail = Summary & { received: string | null };
+
 export type Message = Summary & {
+  /** The account that has the mail (`a-1`). An older engine leaves it out. */
+  account?: string;
+  /** The date of the mail provider. The sender chooses `date`. */
+  received: string | null;
   /** The To and Cc headers as text, or null. */
   to: string | null;
   cc: string | null;
   /** Clean text. Null when the engine removed the content of a gone mail (spec 1 section 4.5). */
   text: string | null;
   gone: boolean;
+  /** Iris reads the mail now, for the first time or again. The engine takes no release until that ends. */
+  reading?: boolean;
   hostile: string[];
+  /** Why Iris keeps the mail out now: marks that the person did not release, "spam", "sender", "check" (its link check waits) or "other". Empty: Iris does not hold it. */
+  holds: string[];
   /** The kind of the From sender (spec 1 section 6.7). */
   sender_kind?: "person" | "service" | "stranger" | "hostile";
   /** The sender when only its look-alike domain makes it hostile: you can trust it (issue #49). */
@@ -246,6 +295,8 @@ export type Action = {
   flags: string[];
   hash: string | null;
   decision: Decision | null;
+  /** The entry of the history that this action made (`l-N`). Absent before Iris starts it. */
+  ledger?: string;
 };
 
 /** A part of a draft text, with the draft flags that its words gave (card R4-07). `source` is the mail of copied text. */
@@ -291,6 +342,8 @@ export type Changeset = {
   submitted: string | null;
   state: "draft" | "open" | "closed" | "withdrawn";
   actions: Action[];
+  /** Since open model 1.2: what the person asked the author to change, oldest first. Absent when there is none. */
+  comments?: { revision: number; text: string; at: string }[];
 };
 
 /**
@@ -306,8 +359,11 @@ export type HandledAction = {
   n: number;
   verb: string;
   args: Record<string, unknown>;
-  /** The count of messages of the action. */
+  /** The count of messages of the action. For an action on items: the mails that the items come from. */
   messages: number;
+  /** The items of a state verb, and the title of the first one. */
+  items?: number;
+  title?: string | null;
   /** The state after the rule decision. A failed action can have changed some of its messages. */
   state: "approved" | "held" | "applied" | "failed" | "undone" | "denied";
   rule: number;
@@ -315,6 +371,8 @@ export type HandledAction = {
   why: string | null;
   reason: string | null;
   at: string | null;
+  /** The entry of the ledger (`l-12`), after the apply started. */
+  ledger?: string | null;
 };
 
 /** GET /api/ledger: one change that Iris made, with who decided it and if an undo can start (card R2-07). */
@@ -325,12 +383,18 @@ export type LedgerEntry = {
   args: Record<string, unknown>;
   state: "writing" | "applied" | "failed" | "undone";
   at: string;
+  /** The mailbox that the entry changed (`a-1`). Null for a state verb. An older engine leaves it out. */
+  account?: string | null;
+  /** The address of that account, if the person removed it from Iris. */
+  account_removed?: string | null;
   error: string | null;
   /** The messages of the entry, and the messages that Gmail confirmed. */
   messages: number;
   changed: number;
   /** The messages whose change Iris could not confirm after an unknown answer of the mail provider. */
   unknown?: number;
+  /** The mails of `changed` that an undo of this entry brought back (card R6-42). An older engine leaves it out. */
+  returned?: number;
   /** The items of a state verb, and the title of the first item. */
   items: number;
   title: string | null;
@@ -359,6 +423,20 @@ export type LedgerEntry = {
 
 export type LedgerPage = { entries: LedgerEntry[]; next: string | null };
 
+/**
+ * GET /api/ledger/{id}/messages: the mails of one entry (card R6-42). `can_undo` is true when
+ * `POST /api/ledger/{id}/undo` with `{"messages": [id]}` can take this mail back now.
+ */
+export type LedgerMessage = ListedMail & {
+  state: "changed" | "returning" | "back" | "unchanged" | "unknown";
+  can_undo: boolean;
+};
+
+/** GET /api/ledger/{id}/unknown: a message that Iris could not confirm. `gmail` is the way to it at Gmail, or null for another provider. */
+export type LedgerUnknown = { messages: (ListedMail & { gmail: { account: string; thread: string } | null })[]; next: string | null };
+
+export type LedgerMessages = { messages: LedgerMessage[]; next: string | null };
+
 /** `count` is the count of all such actions, not only of this page. */
 export type HandledPage = { count: number; actions: HandledAction[]; next: string | null };
 
@@ -386,6 +464,12 @@ export type Outbox = { sending: { on: boolean; since: string | null }; count: nu
 /** The words of a reply draft whose thread has a newer mail (draft change spec, section 5). */
 export const NEWER_MAIL = "A new mail came into this thread. Write a new reply.";
 
+/** GET /api/people: a person that you know. The name can be missing. */
+export type Known = { address: string; name: string | null };
+
+/** The words of a stopped write that can have left (`left: "maybe"`): the send has no definite end. */
+export const NO_ANSWER = "Iris began to send it and got no answer. Look for it in your sent mail before you write it again.";
+
 /**
  * The start of #/write/d-N (issue 941): the form of a draft that can change,
  * under its thread for a reply. A draft that cannot change opens no form
@@ -394,6 +478,25 @@ export const NEWER_MAIL = "A new mail came into this thread. Write a new reply."
 export type ChangeStart =
   | ({ change: DraftContent } & ({ thread: string; reply: ReplyStart } | { accounts: Status["accounts"] }))
   | { closed: DraftContent };
+
+/**
+ * Why no press can change this draft now, or undefined while one can. No argument: the engine does not have the draft
+ * (404). `see`: its mail is on its way or can have left, so no new mail starts from its words.
+ */
+export function shutBy(draft?: Pick<DraftContent, "change" | "send" | "newer_mail">): { why: string; see: "" | WriteState["state"] } | undefined {
+  if (!draft) return { why: "Iris does not have this draft any more. It changed in your mail program, or its account is not in Iris any more.", see: "" };
+  if (draft.change) return undefined;
+  if (draft.newer_mail) return { why: "A new mail came into this conversation, so Iris cannot send this draft.", see: "" };
+  const { send } = draft;
+  if (send?.state === "sent") return { why: "This draft left already, from another place.", see: "sent" };
+  // The person sent it from Gmail, so Iris has no record of a send.
+  if (send?.state === "stopped" && send.left === "yes") return { why: "This draft left already. Look for it in your sent mail.", see: "stopped" };
+  if (send?.state === "stopped" && send.left) return { why: "Iris does not know if this draft left. Look for it in your sent mail.", see: "stopped" };
+  if (send?.state === "saving") return { why: "Iris saves this draft now, from another place. In a moment it waits in the Outbox.", see: "saving" };
+  if (send?.state === "review") return { why: "This draft waits for your yes.", see: "review" };
+  if (send?.state === "waiting") return { why: "This draft is on its way, from another place.", see: "waiting" };
+  return { why: "Iris cannot change this draft now.", see: "" };
+}
 
 /** The session storage place of a form of the write view: a draft link (`d-N`), a reply (`t-N`) or `new`. */
 export const writePlace = (of: string) => `iris.write.${of}`;
@@ -492,11 +595,11 @@ export type ReplyStart = {
 
 /** GET /api/write/{cs}: the state of one press of Send (write spec, section 4). */
 export type WriteState =
-  | { state: "saving" }
+  | { state: "saving"; /** The changeset to withdraw, in the answer of `drafts/d-N`. */ write?: string }
   | { state: "waiting"; draft: string; sending: boolean; bcc_check?: string | null; leaves_at: string | null }
   | { state: "review"; draft: string; reason: string | null }
   | { state: "sent"; draft: string }
-  | { state: "stopped"; reason: string; draft: string | null; change?: "update" | "new" | null; newer_mail?: boolean };
+  | { state: "stopped"; reason: string; draft: string | null; change?: "update" | "new" | null; newer_mail?: boolean; left?: "yes" | "maybe" };
 
 /**
  * GET /api/drafts/{id}: the content of a draft, for the form of "Change and
@@ -516,10 +619,17 @@ export type DraftContent = {
   change: "update" | "new" | null;
   /** Present (true) only when a newer mail in the thread of a reply stops the change. */
   newer_mail?: boolean;
+  /** The state of the newest send of this draft, or null. */
+  send?: WriteState | null;
+  /** The version of these words. A press on Send names it, and the engine takes the press only while the draft has this version. */
+  version?: string;
 };
 
 /** A message summary, or only the ID of a message that is not in the mirror any more. */
 export type Target = (Summary & { gone?: false }) | { id: string; gone: true };
+
+/** The mail of a wait: the newest one that the agent of the job can read. `subject` is null when it can read none of the conversation: then `id` is the thread, and there is nothing to open. */
+export type WaitMail = Target | { id: string; gone: false; subject: null };
 
 /** A job of an agent (card R4-01, docs/spec/schema/job.schema.json). */
 export type JobState = "working" | "waiting" | "needs_you" | "done";
@@ -530,6 +640,8 @@ export type JobEvent = {
   by: "person" | "agent" | "engine";
   wait?: JobWait;
   question?: string;
+  /** The short answers that the agent offers with its question. */
+  options?: string[];
   answer?: string;
   end?: "complete" | "cancel";
   why?: string;
@@ -551,7 +663,7 @@ export type Job = {
  */
 export type JobPage = { jobs: Job[]; next: string | null; sessions?: Record<string, JobSession | null> };
 /** A submitted changeset of a job: `actions` counts the actions of its newest revision in each state. */
-export type JobChangeset = { id: string; at: string; state: string; why: string | null; actions: Record<string, number> };
+export type JobChangeset = { id: string; at: string; /** The agent that wrote it. */ agent?: string | null; state: string; why: string | null; actions: Record<string, number> };
 /** One job (GET /api/jobs/{id}): the job with its events, its changesets, and the newest mail of each wait thread. */
 /** The newest session of a job (issue #742). */
 export type JobSession = {
@@ -563,8 +675,28 @@ export type JobSession = {
   ended: string | null;
 };
 /** One thread or item in the scope of a job (decision D25): the mail that the agent reads. `id` is null for a row that the page cannot name. */
-export type ScopeRef = { id: string | null; kind: "thread" | "item"; label: string | null; messages: number };
-export type JobDetail = { job: Job & { events: JobEvent[] }; changesets: JobChangeset[]; threads: Record<string, Target>; scope?: ScopeRef[]; session?: JobSession | null };
+export type ScopeRef = {
+  id: string | null;
+  kind: "thread" | "item";
+  label: string | null;
+  messages: number;
+  /** The newest mail of it that the job can read now. `messages` counts these. */
+  newest?: string | null;
+};
+/** What the sessions of the agent `iris` on a job cost, in USD as text. */
+export type JobCost = { limit_usd: string; cost_usd: string; unknown_usd: string; left_usd: string; calls: number; sessions: number };
+export type JobDetail = {
+  job: Job & { events: JobEvent[] };
+  changesets: JobChangeset[];
+  threads: Record<string, WaitMail>;
+  scope?: ScopeRef[];
+  session?: JobSession | null;
+  /** Which agent took each step of an agent: `at` is the time of the step in `job.events`, and no two of them have one time. */
+  agents?: { at: string; agent: string }[];
+  cost?: JobCost;
+};
+/** What reads the mail (GET /api/model), and what the jobs of Iris use. */
+export type ModelSetting = { model: { provider: "anthropic" | "local"; has_key: boolean } | null; jobs: { model: string; limit_usd: string } };
 
 export const SIGN_IN = "Sign in: run iris open in Terminal.";
 export const SIGN_IN_FAILED = "This sign-in address was used, ended or is not valid. Run iris open in Terminal for a new address.";
@@ -574,9 +706,14 @@ export const UNREACHABLE = "Iris cannot reach its engine. Start it with iris ser
 
 /** The text that a view shows for an error: "" when App.svelte shows it already as the access state. */
 export function own(error: unknown): string {
+  // A fault of the page itself, such as an answer with a part missing. Its words are for a programmer.
+  if (error instanceof TypeError || error instanceof SyntaxError || error instanceof RangeError || error instanceof ReferenceError) return "Iris got an answer that this page cannot read.";
   const text = error instanceof Error ? error.message : String(error);
   return text === access.problem ? "" : text;
 }
+
+/** The engine gave no answer, so it can have done what the request asked for. */
+export const silence = (error: unknown): boolean => error instanceof Error && error.message === UNREACHABLE;
 
 /**
  * The text that a view shows for a failed write. When the engine gave no answer,
@@ -584,7 +721,7 @@ export function own(error: unknown): string {
  * `what` completes "Iris does not know if it ...". `otherwise` is for an error with no words.
  */
 export function wrote(error: unknown, what: string, otherwise: string): string {
-  if (error instanceof Error && error.message === UNREACHABLE) return `Iris does not know if it ${what}. Reload the page to see.`;
+  if (silence(error)) return `Iris does not know if it ${what}. Reload the page to see.`;
   return own(error) || otherwise;
 }
 
@@ -761,6 +898,7 @@ function takeStatus(n: number, s: Status): boolean {
   access.none = accounts.length === 0;
   access.accounts = accountNames(accounts);
   access.zone = s.time_zone ?? null;
+  access.looks = s.mode === "observe";
   return true;
 }
 
@@ -824,6 +962,21 @@ function save(blob: Blob, name: string) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
+/**
+ * GET /api/messages/{id}/files: the files of a mail (card R6-42). The bytes of one file are at
+ * `messages/{id}/files/{index}?version={version}`: fetch them with the token, as `download` does.
+ */
+export type MailFiles = {
+  /** The content that the list comes from. The download needs it, and answers 409 after a change. */
+  version: string;
+  /** `name` is safe to show and to save. `type` is only what the mail says. `size` is in bytes. */
+  files: { index: number; name: string; type: string; size: number }[];
+  /** True when a limit stopped the list: the mail can have more files. */
+  cut: boolean;
+  /** Why Iris does not give the files (hostile mail, or a link check that waits), or null. */
+  blocked: string | null;
+};
+
 /** Download the original (RFC 5322) of a message. A link cannot send the token, so fetch it and save the blob. */
 export async function download(id: string, keep: (blob: Blob, name: string) => void = save): Promise<void> {
   const response = await call(`messages/${encodeURIComponent(id)}/raw`, "message/rfc822");
@@ -836,6 +989,16 @@ export async function download(id: string, keep: (blob: Blob, name: string) => v
   keep(await response.blob(), `${id}.eml`);
 }
 
+/** Download one file of a mail. `version` is that of the list which has it. An error has the status of the engine. */
+export async function downloadFile(id: string, version: string, file: { index: number; name: string }): Promise<void> {
+  const response = await call(`messages/${encodeURIComponent(id)}/files/${file.index}?version=${encodeURIComponent(version)}`, "application/octet-stream");
+  if (!response.ok) {
+    const body = await response.json().catch(() => null);
+    throw Object.assign(new Error(body?.error ?? `The engine answered ${response.status}.`), { status: response.status });
+  }
+  save(await response.blob(), file.name);
+}
+
 /**
  * The brief, with all of Signals. The API gives at most 200 items of a section and sorts
  * signals by expiry, so a live login code can be after the cut. Signals are few: load the
@@ -846,13 +1009,15 @@ export async function loadBrief(): Promise<Brief> {
   if (brief.signals.items.length >= brief.signals.count) return brief;
   let items: Item[] = [];
   let next: string | null = null;
+  const mailed = { ...brief.signals.mailed };
   do {
     const page: Page = await get<Page>(`brief/signals?limit=200${next ? `&after=${encodeURIComponent(next)}` : ""}`);
     items = addPage(items, page.items);
+    Object.assign(mailed, page.mailed);
     next = page.next;
   } while (next);
   // A signal that came in between the calls makes the pages longer than the first count.
-  return { ...brief, signals: { ...brief.signals, count: Math.max(brief.signals.count, items.length), items } };
+  return { ...brief, signals: { ...brief.signals, count: Math.max(brief.signals.count, items.length), items, mailed } };
 }
 
 /**
@@ -867,6 +1032,7 @@ export function releaseMessage(id: string, verb: "release" | "unrelease"): Promi
   return post<Message>(`messages/${encodeURIComponent(id)}/${verb}`, {});
 }
 
-export function answerSender(id: string, answer: "accept" | "decline" | "reopen" | "trust"): Promise<GateAnswer> {
-  return post<GateAnswer>(`senders/${encodeURIComponent(id)}/${answer}`, {});
+/** `was`: the answer that the person saw. The engine refuses this one when the sender has another answer since then, for example from another window. */
+export function answerSender(id: string, answer: "accept" | "decline" | "reopen" | "trust", was?: "waiting" | "accepted" | "declined" | "trusted"): Promise<GateAnswer> {
+  return post<GateAnswer>(`senders/${encodeURIComponent(id)}/${answer}${was ? `?was=${was}` : ""}`, {});
 }

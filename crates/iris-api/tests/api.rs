@@ -358,7 +358,96 @@ async fn search_message_and_raw_source() {
     assert_eq!(hits[0]["id"], format!("m-{COUNT}"));
     assert_eq!(hits[0]["subject"], subject.as_str());
 
+    // While the person types, the last word can be the start of a word.
+    // The longest word without its last letter: that is no word of the mail.
+    let start = subject
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .max_by_key(|w| w.len())
+        .unwrap();
+    let start = &start[..start.len() - 1];
+    let (code, v) = get(
+        &store,
+        &format!("/api/search?q={start}&open=true&limit=200"),
+    )
+    .await;
+    assert_eq!(code, StatusCode::OK);
+    let has = |v: &Value| {
+        let id = json!(format!("m-{COUNT}"));
+        v["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|m| m["id"] == id)
+    };
+    assert!(has(&v), "{start} finds {subject}");
+    assert!(!v["hostile"]
+        .as_array()
+        .unwrap()
+        .contains(&json!(format!("m-{COUNT}"))));
+    for q in [format!("q={start}"), format!("q={start}&open=false")] {
+        let (_, v) = get(&store, &format!("/api/search?{q}&limit=200")).await;
+        assert!(!has(&v), "{q}: a word is not the start of a word");
+    }
+
+    // The people for the line To: only the ones that the owner knows.
+    for (address, name, kind) in [
+        ("ana@acme.example", "Ana Alves", "person"),
+        ("news@alpha.example", "Alpha News", "service"),
+    ] {
+        exec(
+            &store,
+            "INSERT INTO sender(address, name, kind) VALUES (?1, ?2, ?3)",
+            [address, name, kind],
+        );
+    }
+    let (code, v) = get(&store, "/api/people?q=al").await;
+    assert_eq!(code, StatusCode::OK);
+    let ana = json!({"address": "ana@acme.example", "name": "Ana Alves"});
+    assert_eq!(v, json!({ "people": [ana] }));
+    let (_, v) = get(
+        &store,
+        "/api/people?q=al&without=x@y.example,Ana@acme.example",
+    )
+    .await;
+    assert_eq!(v, json!({ "people": [] }));
+    // Any text of `without`: Ana is left out exactly when one part between
+    // two commas is the address, with spaces around it or in another case.
+    const PARTS: &[(&str, &str)] = &[
+        ("ana@acme.example", "ana@acme.example"),
+        ("ANA@Acme.example", "ANA@Acme.example"),
+        ("ana@", "ana@"),
+        ("x", "x"),
+        (" ", "%20"),
+        ("\t", "%09"),
+        ("%", "%25"),
+        ("é", "%C3%A9"),
+        (",", ","),
+        (",", "%2C"),
+    ];
+    let mut x: u64 = 0x9e37_79b9_7f4a_7c15;
+    let mut next = |n: usize| {
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        (x % n as u64) as usize
+    };
+    let mut left_out = 0;
+    for _ in 0..500 {
+        let (text, sent): (String, String) = (0..next(8)).map(|_| PARTS[next(PARTS.len())]).unzip();
+        let has = text
+            .split(',')
+            .any(|a| a.trim().to_lowercase() == "ana@acme.example");
+        let (code, v) = get(&store, &format!("/api/people?q=al&without={sent}")).await;
+        assert_eq!(code, StatusCode::OK, "{text:?}");
+        let people = v["people"].as_array().unwrap().len();
+        assert_eq!(people, usize::from(!has), "{text:?}");
+        left_out += usize::from(has);
+    }
+    assert!((50..450).contains(&left_out), "{left_out}");
+
     // A search text that is not valid is a 400, with the reason.
+    let (code, _) = get(&store, "/api/search?q=from:&open=true").await;
+    assert_eq!(code, StatusCode::BAD_REQUEST);
     let (code, v) = get(&store, "/api/search?q=from:").await;
     assert_eq!(code, StatusCode::BAD_REQUEST);
     assert!(v["error"].as_str().unwrap().contains("from:"));
@@ -397,6 +486,31 @@ async fn search_message_and_raw_source() {
     assert!(!m["text"].as_str().unwrap().is_empty());
     assert_eq!(m["gone"], false);
     assert_eq!(m["hostile"], json!(["spam"]));
+    // The search says which hits are hostile mail: a mark, the label SPAM or
+    // a hostile sender.
+    let (_, v) = get(&store, "/api/search?q=&limit=200").await;
+    let hostile = v["hostile"].as_array().unwrap();
+    assert!(hostile.contains(&json!("m-3")));
+    assert!(!hostile.contains(&json!(format!("m-{COUNT}"))));
+    exec(
+        &store,
+        "INSERT INTO sender (address, kind)
+         SELECT from_addr, 'hostile' FROM header WHERE message_id = ?1
+         ON CONFLICT DO UPDATE SET kind = 'hostile'",
+        [COUNT as i64],
+    );
+    let (_, v) = get(&store, "/api/search?q=&limit=1").await;
+    assert_eq!(v["hostile"], json!([format!("m-{COUNT}")]));
+    // The sender of such a mail chooses `date`, so a hit says when it came.
+    let came = &v["messages"][0]["received"];
+    exec(
+        &store,
+        "UPDATE header SET date = 4000000000000 WHERE message_id = ?1",
+        [COUNT as i64],
+    );
+    let (_, v) = get(&store, "/api/search?q=&limit=1").await;
+    assert_eq!(v["messages"][0]["date"], "2096-10-02T07:06:40Z");
+    assert!(came.is_string() && v["messages"][0]["received"] == *came);
     // No item of hostile mail is in a read (issue 112).
     assert_eq!(m["items"], json!([]));
 
@@ -448,6 +562,97 @@ async fn search_message_and_raw_source() {
         StatusCode::BAD_REQUEST
     );
     assert_eq!(get(&store, "/api/nothing").await.0, StatusCode::NOT_FOUND);
+}
+
+/// A conversation that began long ago and has new mail is one of the first.
+#[tokio::test]
+async fn conversations_by_their_latest_message() {
+    let dir = temp("latest");
+    let (store, _) = filled(&dir);
+    // The origin messages are 1, 2, 3 and 4. The latest messages have another order.
+    let days = ["2025-02-01", "2025-05-01", "2025-05-01", "2025-03-01"];
+    let v: Vec<String> = (1..)
+        .zip(days)
+        .map(|(n, day)| {
+            let latest =
+                json!({"at": format!("{day}T08:00:00Z"), "from": party("p-1"), "snippet": "Hello"});
+            let doc = json!({"your_turn": false, "latest": latest});
+            format!("v-{}", add_item(&store, "conversation", "quiet", n, n, doc))
+        })
+        .collect();
+    let all = "/api/items?form=conversation&status=quiet";
+    let order = [&v[2], &v[1], &v[3], &v[0]];
+    let (_, p) = get(&store, &format!("{all}&sort=latest")).await;
+    assert_eq!(ids(&p["items"]), order);
+    assert_eq!(p["next"], Value::Null);
+    // Each page goes on after the one before, also between two equal dates.
+    let mut got = Vec::new();
+    let mut next = String::new();
+    loop {
+        let (code, p) = get(&store, &format!("{all}&sort=latest&limit=1{next}")).await;
+        assert_eq!(code, StatusCode::OK);
+        got.extend(ids(&p["items"]).iter().map(|id| id.to_string()));
+        let Some(id) = p["next"].as_str() else { break };
+        next = format!("&before={id}");
+    }
+    assert_eq!(got.iter().collect::<Vec<_>>(), order);
+    // Without it, the order is that of the origin messages.
+    let (_, p) = get(&store, all).await;
+    assert_ne!(ids(&p["items"]), order);
+}
+
+/// The page says when the mail of each item arrived. The sender chooses the
+/// date of the header, and Iris can make an item long after its mail.
+#[tokio::test]
+async fn items_say_when_their_mail_arrived() {
+    let dir = temp("mailed");
+    let (store, _) = filled(&dir);
+    let made: Vec<String> = [3, 1, 2]
+        .into_iter()
+        .zip(1..)
+        .map(|(mail, n)| {
+            let doc = json!({"published": "2031-01-01T00:00:00Z"});
+            format!("f-{}", add_item(&store, "feed", "new", mail, n, doc))
+        })
+        .collect();
+    store
+        .write(|tx| {
+            for (mail, day) in [(1, 3), (2, 1), (3, 2)] {
+                let at = 1_790_000_000_000_i64 + day * 86_400_000;
+                tx.execute(
+                    "UPDATE message SET internal_date = ?2 WHERE id = ?1",
+                    [mail, at],
+                )?;
+                // The header says the opposite order.
+                tx.execute(
+                    "UPDATE header SET date = ?2 WHERE message_id = ?1",
+                    [mail, 2 * at - day * 172_800_000],
+                )?;
+            }
+            Ok(())
+        })
+        .unwrap();
+    let (_, p) = get(&store, "/api/items?form=feed").await;
+    assert_eq!(ids(&p["items"]), [&made[1], &made[0], &made[2]]);
+    let date = |day: i64| iris_api::rfc3339(1_790_000_000_000 + day * 86_400_000);
+    assert_eq!(
+        p["mailed"],
+        json!({ &made[1]: date(3), &made[0]: date(2), &made[2]: date(1) })
+    );
+    // Only for the items of the page.
+    let (_, p) = get(&store, "/api/items?form=feed&limit=1").await;
+    assert_eq!(p["mailed"], json!({ &made[1]: date(3) }));
+    // A mail that left the mailbox keeps its date.
+    store
+        .write(|tx| {
+            tx.execute_batch(
+                "UPDATE message SET gone_at = 1 WHERE id = 1; UPDATE item SET status = 'gone'",
+            )?;
+            Ok(())
+        })
+        .unwrap();
+    let (_, p) = get(&store, "/api/items?form=feed&status=gone&limit=1").await;
+    assert_eq!(p["mailed"], json!({ &made[1]: date(3) }));
 }
 
 #[tokio::test]
@@ -542,6 +747,9 @@ async fn items_by_id_and_by_page() {
         "/api/items?status=opn",
         "/api/items?form=record&status=open",
         "/api/items?form=record&type=reciept",
+        "/api/items?form=conversation&sort=oldest",
+        "/api/items?form=record&sort=latest",
+        "/api/items?sort=latest",
         "/api/items?limit=0",
         "/api/items?before=m-2",
         "/api/items?form=record&before=c-2",
@@ -549,6 +757,7 @@ async fn items_by_id_and_by_page() {
         "/api/search?q=a&limit=0",
         // The query string does not parse: still the JSON error.
         "/api/search",
+        "/api/people",
         "/api/items?limit=abc",
     ] {
         let (code, v) = get(&store, bad).await;
@@ -887,6 +1096,21 @@ async fn brief_follows_the_queries_of_section_8() {
         [f(f_first), f(f_newer), f(f_new), f(f_other)]
     );
     assert_eq!(ids(&b["signals"]["items"]), [format!("s-{s_live}")]);
+    // The date of its mail, not the time when Iris made the signal. Only signals have it.
+    let date: i64 = store
+        .read(|c| {
+            Ok(
+                c.query_row("SELECT internal_date FROM message WHERE id = 14", [], |r| {
+                    r.get(0)
+                })?,
+            )
+        })
+        .unwrap();
+    assert_eq!(
+        b["signals"]["mailed"],
+        json!({ format!("s-{s_live}"): iris_api::rfc3339(date) })
+    );
+    assert_eq!(b["you_owe"].get("mailed"), None);
     assert_eq!(
         ids(&b["strangers"]["items"]),
         [
@@ -919,7 +1143,10 @@ async fn brief_follows_the_queries_of_section_8() {
         json!({"count": want, "verbs": {"archive": want}})
     );
     // Observe mode: no rule decided an action, so Iris handled nothing.
-    assert_eq!(after_run["handled"], json!({"count": 0, "verbs": {}}));
+    assert_eq!(
+        after_run["handled"],
+        json!({"count": 0, "verbs": {}, "today": 0})
+    );
     // The old in-memory proposal is gone: the review lists the stored one.
     let (code, _) = get(&store, "/api/proposal").await;
     assert_eq!(code, StatusCode::NOT_FOUND);
@@ -1194,6 +1421,48 @@ async fn pages_a_section_larger_than_the_brief() {
     assert_eq!(ids(&brief["feed"]["items"]), big[..200]);
 }
 
+/// `mailed` has the date of the mail of each signal on the page, and of no
+/// other signal (issue #1266). A mail that left the mailbox keeps its date
+/// (issue #1267).
+#[tokio::test]
+async fn a_page_of_signals_has_the_dates_of_its_mails_only() {
+    let dir = temp("mailed-pages");
+    let (store, _) = filled(&dir);
+    for (n, mail) in [11, 12, 13].into_iter().enumerate() {
+        let doc = json!({"expires": format!("2099-11-17T0{n}:00:00Z")});
+        add_item(&store, "signal", "active", mail, n as i64, doc);
+    }
+    exec(&store, "UPDATE message SET gone_at = 5 WHERE id = ?1", [12]);
+    let date = |signal: &str| -> String {
+        let at = store.read(|c| {
+            Ok(c.query_row(
+                "SELECT m.internal_date FROM item_source s JOIN message m ON m.id = s.message_id
+                 WHERE s.item_id = ?1",
+                [signal[2..].parse::<i64>().unwrap()],
+                |r| r.get(0),
+            )?)
+        });
+        iris_api::rfc3339(at.unwrap())
+    };
+    for limit in [1, 2, 3, 200] {
+        let mut after = String::new();
+        loop {
+            let (code, p) = get(&store, &format!("/api/brief/signals?limit={limit}{after}")).await;
+            assert_eq!(code, StatusCode::OK);
+            let want: serde_json::Map<String, Value> = ids(&p["items"])
+                .into_iter()
+                .map(|id| (id.to_string(), date(id).into()))
+                .collect();
+            assert!(!want.is_empty());
+            assert_eq!(p["mailed"], Value::Object(want), "limit {limit}");
+            match p["next"].as_str() {
+                Some(n) => after = format!("&after={n}"),
+                None => break,
+            }
+        }
+    }
+}
+
 /// The six list sections of the brief.
 const LISTS: [&str; 6] = [
     "you_owe",
@@ -1407,7 +1676,10 @@ async fn each_item_of_the_brief_is_shown_bundled_or_hidden_once() {
             b["hidden"].as_i64().unwrap(),
             "seed {seed}"
         );
-        assert_eq!(b["handled"], json!({"count": b["hidden"], "verbs": {}}));
+        assert_eq!(
+            b["handled"],
+            json!({"count": b["hidden"], "verbs": {}, "today": 0})
+        );
         // No policy: a bundle page is there only while the brief lists it.
         for rule in 1..=9u64 {
             let (code, _) = get(&store, &format!("/api/brief/bundle-{rule}")).await;
@@ -1415,6 +1687,32 @@ async fn each_item_of_the_brief_is_shown_bundled_or_hidden_once() {
             assert_eq!(code == StatusCode::OK, listed, "seed {seed} rule {rule}");
         }
     }
+}
+
+/// The Records view shows this count above the table of `/api/items`.
+#[tokio::test]
+async fn the_count_of_a_record_type_is_the_length_of_its_list() {
+    let dir = temp("record-counts");
+    let (store, _) = filled(&dir);
+    let service = sender(&store, "shop@two.example", Some("service"));
+    let receipt = |created| {
+        let doc = json!({"type": "receipt", "issuer": party(&service)});
+        add_item(&store, "record", "new", 14, created, doc)
+    };
+    let (first, second) = (receipt(1), receipt(2));
+    receipt(3);
+    exec(
+        &store,
+        "UPDATE item SET duplicate_of = ?1 WHERE id = ?2",
+        [first, second],
+    );
+    let (_, list) = get(&store, "/api/items?form=record&type=receipt").await;
+    let shown = list["items"].as_array().unwrap().len();
+    let (_, counts) = get(&store, "/api/records").await;
+    assert_eq!((shown, counts), (3, json!({"receipt": 3})));
+    // The brief shows a possible duplicate with its original.
+    let (_, brief) = get(&store, "/api/brief").await;
+    assert_eq!(brief["records"], json!({"receipt": 2}));
 }
 
 #[tokio::test]
@@ -1954,6 +2252,264 @@ async fn status_counts_only_live_mail_that_waits_for_a_model() {
     );
     let (_, v) = get(&store, "/api/status").await;
     assert_eq!(v["waits_model"], 2, "messages 5 and 6 only");
+}
+
+/// Card R6-38: `holds` of a message is empty exactly when no gate of hostile
+/// mail holds it, for each mix of a mark, the label of spam, a hostile sender
+/// and a link check that waits, also on a message whose text is there. A
+/// released mark is no reason.
+#[tokio::test]
+async fn the_holds_of_a_message_agree_with_the_gates_of_hostile_mail() {
+    let dir = temp("holds");
+    let (store, _) = filled(&dir);
+    exec(
+        &store,
+        "INSERT INTO label(account_id, provider_id, name, kind)
+         SELECT account_id, 'SPAM', 'Junk', 'system' FROM message WHERE id = 3
+         ON CONFLICT DO NOTHING",
+        [],
+    );
+    exec(
+        &store,
+        "UPDATE header SET from_addr = 'x@holds.example' WHERE message_id = 3",
+        [],
+    );
+    sender(&store, "X@holds.example", None);
+    exec(&store, "DELETE FROM message_label WHERE message_id = 3", []);
+    let gates = concat!(
+        "UPDATE message SET tries = (SELECT ",
+        iris_store::hostile_mail!(),
+        " OR ",
+        iris_store::may_be_hostile!(),
+        " FROM message m WHERE m.id = 3) WHERE id = 3"
+    );
+    for marks in [None, Some("[]"), Some("[\"dmarc\"]"), Some("not JSON")] {
+        for mix in 0..8 {
+            let (spam, hostile, check) = (mix & 1 > 0, mix & 2 > 0, mix & 4 > 0);
+            exec(
+                &store,
+                "UPDATE message SET hostile = ?1, released = NULL WHERE id = 3",
+                [marks],
+            );
+            exec(&store, "DELETE FROM message_label WHERE message_id = 3", []);
+            if spam {
+                exec(
+                    &store,
+                    "INSERT INTO message_label(message_id, label_id)
+                     SELECT 3, id FROM label WHERE provider_id = 'SPAM'",
+                    [],
+                );
+            }
+            exec(
+                &store,
+                "UPDATE sender SET kind = ?1 WHERE address = 'X@holds.example'",
+                [if hostile { "hostile" } else { "service" }],
+            );
+            exec(&store, "DELETE FROM link_check WHERE message_id = 3", []);
+            if check {
+                exec(&store, "INSERT INTO link_check(message_id) VALUES (3)", []);
+            }
+            let mut want: Vec<&str> = Vec::new();
+            want.extend((marks == Some("[\"dmarc\"]")).then_some("dmarc"));
+            want.extend(spam.then_some("spam"));
+            want.extend(hostile.then_some("sender"));
+            want.extend(check.then_some("check"));
+            if marks == Some("not JSON") && want.is_empty() {
+                want.push("other");
+            }
+            let (_, m) = get(&store, "/api/messages/m-3").await;
+            let case = format!("{marks:?} spam {spam} sender {hostile} check {check}");
+            assert_eq!(m["holds"], json!(want), "{case}");
+            assert_eq!(m["reading"], true, "Iris did not read this mail yet");
+            assert!(m["text"].is_string(), "{case}");
+            exec(&store, gates, []);
+            let held: i64 = store
+                .read(|c| {
+                    Ok(c.query_row("SELECT tries FROM message WHERE id = 3", [], |r| r.get(0))?)
+                })
+                .unwrap();
+            assert_eq!(held == 1, !want.is_empty(), "{case}");
+
+            exec(
+                &store,
+                "UPDATE message SET released = '[\"dmarc\"]' WHERE id = 3",
+                [],
+            );
+            want.retain(|reason| *reason != "dmarc");
+            let (_, m) = get(&store, "/api/messages/m-3").await;
+            assert_eq!(m["holds"], json!(want), "{case}, released");
+        }
+    }
+}
+
+/// Card R6-38: the list has each kind of hostile mail of any age, newest
+/// first by the date of the provider, on pages that repeat and skip nothing.
+#[tokio::test]
+async fn the_held_list_has_each_hostile_mail_once_newest_first() {
+    let dir = temp("held");
+    let (store, _) = filled(&dir);
+    exec(&store, "UPDATE message SET hostile = NULL", []);
+    let (code, none) = get(&store, "/api/held").await;
+    assert_eq!(code, StatusCode::OK);
+    assert_eq!(none, json!({"count": 0, "messages": [], "next": null}));
+
+    // Three marked mails with one date, an old one, one with no date, one
+    // with the label of spam, one of a hostile sender, one that is gone, and
+    // one with an empty list of marks.
+    for (row, marks, date) in [
+        (3, "[\"dmarc\"]", Some(NOW)),
+        (4, "[\"link\"]", Some(NOW)),
+        (5, "[\"spoof\"]", Some(NOW)),
+        (6, "[\"phishing\"]", Some(1)),
+        (7, "[\"spam\"]", None),
+        (8, "[]", Some(NOW - 1)),
+        (9, "[]", Some(NOW + 1)),
+        (10, "[\"dmarc\"]", Some(NOW)),
+        (11, "[]", Some(NOW)),
+    ] {
+        exec(
+            &store,
+            "UPDATE message SET hostile = ?2, internal_date = ?3 WHERE id = ?1",
+            rusqlite::params![row, marks, date],
+        );
+    }
+    exec(&store, "UPDATE message SET gone_at = 1 WHERE id = 10", []);
+    // The header date of the sender does not move a mail.
+    exec(
+        &store,
+        "UPDATE header SET date = ?1 WHERE message_id = 6",
+        [NOW * 2],
+    );
+    exec(
+        &store,
+        "INSERT INTO label(account_id, provider_id, name, kind)
+         SELECT account_id, 'SPAM', 'SPAM', 'system' FROM message WHERE id = 8
+         ON CONFLICT DO NOTHING",
+        [],
+    );
+    exec(
+        &store,
+        "INSERT INTO message_label(message_id, label_id)
+         SELECT 8, id FROM label WHERE provider_id = 'SPAM'",
+        [],
+    );
+    exec(
+        &store,
+        "UPDATE header SET from_addr = 'bad@hostile.example' WHERE message_id = 9",
+        [],
+    );
+    sender(&store, "Bad@hostile.example", Some("hostile"));
+
+    let want = ["m-9", "m-5", "m-4", "m-3", "m-8", "m-6", "m-7"];
+    let (_, all) = get(&store, "/api/held").await;
+    assert_eq!(ids(&all["messages"]), want);
+    assert_eq!(all["count"], 7);
+    assert_eq!(all["next"], Value::Null);
+    // Each mail says the date that gives it its place, here and on its own.
+    let received = |m: &Value| m["received"].as_str().unwrap_or_default().to_owned();
+    let dates: Vec<_> = all["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(received)
+        .collect();
+    assert!(dates.windows(2).all(|d| d[0] >= d[1]), "{dates:?}");
+    assert_eq!(dates[5], "1970-01-01T00:00:00Z");
+    assert_ne!(all["messages"][5]["date"], all["messages"][5]["received"]);
+    assert_eq!(all["messages"][6]["received"], Value::Null);
+    let (_, one) = get(&store, "/api/messages/m-6").await;
+    assert_eq!(received(&one), dates[5]);
+    // The page of a mail says which mailbox has it, with two accounts.
+    assert_eq!(one["account"], "a-1");
+    for limit in 1..=7 {
+        let mut seen = Vec::new();
+        let mut uri = format!("/api/held?limit={limit}");
+        loop {
+            let (code, page) = get(&store, &uri).await;
+            assert_eq!(code, StatusCode::OK);
+            assert_eq!(page["count"], 7);
+            seen.extend(ids(&page["messages"]).into_iter().map(str::to_owned));
+            let Some(next) = page["next"].as_str() else {
+                break;
+            };
+            uri = format!("/api/held?limit={limit}&after={next}");
+        }
+        assert_eq!(seen, want, "limit {limit}");
+    }
+
+    // A release takes a mail out of the list at once, but not when another
+    // mark, the label of spam or a hostile sender still holds it.
+    for (row, marks, there) in [
+        (3, "[\"dmarc\",\"link\"]", false),
+        (3, "[\"dmarc\",\"phishing\"]", true),
+        (8, "[\"dmarc\"]", true),
+        (9, "[\"dmarc\"]", true),
+    ] {
+        exec(
+            &store,
+            "UPDATE message SET hostile = ?2, released = '[\"dmarc\",\"link\"]' WHERE id = ?1",
+            rusqlite::params![row, marks],
+        );
+        let (_, page) = get(&store, "/api/held").await;
+        let id = format!("m-{row}");
+        assert_eq!(
+            ids(&page["messages"]).contains(&id.as_str()),
+            there,
+            "{id} {marks}"
+        );
+        assert_eq!(page["count"], if there { 7 } else { 6 });
+        let (_, m) = get(&store, &format!("/api/messages/{id}")).await;
+        let holds = m["holds"].as_array().unwrap();
+        assert_eq!(holds.iter().any(|h| h != "check"), there, "{id} {marks}");
+    }
+
+    // The mail of the cursor leaves the list: the next page keeps its place.
+    exec(&store, "UPDATE message SET hostile = '[]' WHERE id = 5", []);
+    let (_, page) = get(&store, "/api/held?after=m-5").await;
+    assert_eq!(ids(&page["messages"]), want[2..]);
+    for bad in [
+        "after=c-5",
+        "after=x",
+        "after=m-999999",
+        "limit=0",
+        "limit=201",
+    ] {
+        let (code, _) = get(&store, &format!("/api/held?{bad}")).await;
+        assert_eq!(code, StatusCode::BAD_REQUEST, "{bad}");
+    }
+}
+
+/// The brief leads to the held list, so both have the same new mails: at once
+/// after a release, and with no mail that only waits for its link check.
+#[tokio::test]
+async fn the_brief_counts_the_mails_of_the_held_list() {
+    let dir = temp("held-brief");
+    let (store, _) = filled_n(&dir, 4);
+    exec(
+        &store,
+        "UPDATE message SET hostile = NULL, internal_date = unixepoch() * 1000",
+        [],
+    );
+    // The store marks each new mail for its link check, and no worker runs here.
+    for (marks, released, count) in [
+        ("[]", "[]", 0),
+        ("[\"dmarc\"]", "[]", 1),
+        ("[\"dmarc\"]", "[\"dmarc\"]", 0),
+        ("[\"dmarc\",\"spam\"]", "[\"dmarc\"]", 1),
+    ] {
+        exec(
+            &store,
+            "UPDATE message SET hostile = ?1, released = ?2 WHERE id = 1",
+            [marks, released],
+        );
+        let (_, brief) = get(&store, "/api/brief").await;
+        let (_, held) = get(&store, "/api/held").await;
+        assert_eq!(
+            (&brief["hostile"], &held["count"]),
+            (&json!(count), &json!(count)),
+            "{marks} {released}"
+        );
+    }
 }
 
 /// Issue 112: an item whose origin message is hostile mail (a hostile

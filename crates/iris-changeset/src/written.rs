@@ -11,8 +11,8 @@ use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
 
 use crate::{
-    add_action_in, approve_in, create_in, decide_in, hash, submit_in, transaction, ActionId,
-    Author, AuthorKind, By, Error, Result, State, Verb,
+    action_content, add_action_in, approve_in, create_in, decide_in, hash, new_recipients,
+    submit_in, transaction, ActionId, Author, AuthorKind, By, Error, Result, State, Verb,
 };
 
 /// The reason of each changeset of the write view.
@@ -59,6 +59,10 @@ pub struct Press<'a> {
     /// of an account that is not Gmail is ignored: the press makes a new
     /// draft.
     pub draft: Option<&'a str>,
+    /// The [`draft_version`] of `draft` that the person saw. With `None`,
+    /// the press changes the draft of now. The request hash leaves it out,
+    /// so a second try of the press finds the first one.
+    pub version: Option<&'a str>,
 }
 
 /// What [`write_mail`] did.
@@ -79,10 +83,30 @@ pub enum Refusal {
     /// person saw.
     NewParent,
     /// The warnings of the mail are not the warnings that the person saw.
-    /// The person looks at these, then presses again.
-    Flags(Vec<String>),
+    /// The person looks at these, then presses again. `new` is each address
+    /// that gives the flag `new_recipient`.
+    Flags {
+        flags: Vec<String>,
+        new: Vec<String>,
+    },
     /// An earlier press with this key was another mail.
     KeyTaken,
+    /// The draft is not at the version that the person saw.
+    Stale,
+}
+
+/// The version of the words of the draft `draft` (a row ID): another one
+/// after each change of the draft and after each new action on it, because a
+/// press has newer words before its apply. `None` with no draft.
+pub fn draft_version(c: &Connection, draft: i64) -> rusqlite::Result<Option<String>> {
+    c.query_row(
+        "SELECT updated_at || '.' || hash || '.' ||
+                (SELECT coalesce(max(action_id), 0) FROM action_draft WHERE draft_id = d.id)
+         FROM draft d WHERE id = ?1",
+        [draft],
+        |r| r.get(0),
+    )
+    .optional()
 }
 
 /// The hash of a press: the target and the args, as canonical JSON
@@ -141,6 +165,10 @@ pub fn write_mail(
         };
         if let Some(d) = press.draft {
             if change_target(c, d, &press.mail).map_err(|why| refuse(Refusal::Denied(why)))? {
+                let row = parse_id(d).map_or(0, |(_, row)| row);
+                if press.version.is_some() && draft_version(c, row)?.as_deref() != press.version {
+                    return Err(refuse(Refusal::Stale));
+                }
                 target = d;
             }
         }
@@ -179,7 +207,11 @@ pub fn write_mail(
         let flags: Vec<String> = serde_json::from_str(&flags).unwrap_or_default();
         let seen: BTreeSet<&str> = press.flags.iter().map(String::as_str).collect();
         if flags.iter().map(String::as_str).collect::<BTreeSet<_>>() != seen {
-            return Err(refuse(Refusal::Flags(flags)));
+            let new = match action_content(c, id)? {
+                Some((account, content)) => new_recipients(c, &account, &content)?,
+                None => Vec::new(),
+            };
+            return Err(refuse(Refusal::Flags { flags, new }));
         }
         let (_, h) = hash(c, id)?;
         approve_in(

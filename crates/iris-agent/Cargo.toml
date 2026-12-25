@@ -1,0 +1,18 @@
+[package]
+name = "iris-agent"
+description = "The agent of Iris for a job: a loop of calls to the model API, with the verbs of a session as its tools."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+iris-job = { version = "0.0.0", path = "../iris-job" }
+iris-mcp = { version = "0.0.0", path = "../iris-mcp" }
+iris-model = { version = "0.0.0", path = "../iris-model" }
+iris-setting = { version = "0.0.0", path = "../iris-setting" }
+iris-store = { version = "0.0.0", path = "../iris-store" }
+iris-workspace = { version = "0.0.0", path = "../iris-workspace" }
+libc = "0.2"
+serde_json = "1"

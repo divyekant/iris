@@ -15,6 +15,52 @@ edit an old entry. If a decision changes, add a new entry that names the old one
 - Links: <card, spec, PR, before/after page>
 ```
 
+## D39 (2026-12-25): Four places, one list of what needs you, and a phone design
+
+- Decided by: dk ("Build it.", after 20 rated versions of a prototype)
+- Why: Each release added a view, so a person had to know which of 13 views
+  holds a thing. Now the brief holds each thing that needs the person, and the
+  answer is always at the bottom of the page. The desktop shows the list and the
+  page side by side. The phone has one bar for one hand.
+- Effect: This decision replaces the palette, the top bar, the tabs and the menu of
+  D13. The voice font and the type scale stay. The new client grows next to the old
+  one (`?look=new`) until each function has its place. Then the old one goes.
+- Options not chosen: a change of the old views in place, one large PR, the View
+  Transitions API and a component library. The spec gives the reasons.
+- Number: the table of D12 has the choices D1 to D38, so the next free number is D39.
+- Links: cards R6-20 to R6-28 and R6-38 to R6-44, `docs/specs/2026-12-25-new-look.md`
+
+## D14 (2026-12-22): Iris runs a job itself, through the model API
+
+- Decided by: dk
+- Why: A job needed a second program (Claude Code or Codex), its sign-in and a
+  sandbox. Iris did not know the cost, so it could not limit it. With its own
+  loop, Iris gives the model only the verbs of a job, and no call starts above
+  the spending limit of the job (1 USD by default).
+- Effect: The agent `iris` becomes the default after a measurement (card R6-36).
+  Claude Code, Codex and the agents of `agents.toml` stay as an option.
+- Options not chosen: `claude -p` with an API key, the SDK of Anthropic, and
+  Managed Agents. The spec gives the reasons.
+- Links: cards R6-31 to R6-36, `docs/specs/2026-12-22-jobs-through-the-api.md`
+
+## D13 (2026-12-22): One new look for the web client
+
+- Decided by: dk (standing approval of each recommended option, 2026-11-25)
+- Why: The client had 26 views and each one had its own buttons, boxes and
+  headings, so nothing told you where to look first. Now Iris has a voice: a
+  serif typeface for the words that Iris says, and the main font for the mail
+  and the controls. Shared classes give each part one look. Soft tints take the
+  place of colored lines at the left edge.
+- Effect: The type scale goes from 1.25 to 1.2, because the detail lines were
+  too small (12.8px, now 13.3px) and the titles too large. The voice font adds
+  31 KB to the program. The palette (D4) does not change.
+- Options not chosen: One sans-serif font for all (nothing separates the words
+  of Iris from the words of the mail). A font from a font server (the page must
+  load nothing from another server). A larger family with more weights (each
+  weight adds about 20 KB).
+- Links: cards R6-18 to R6-28, before/after page
+  https://claude.ai/artifact/Tv5wgWesbCwhSmBVRQBS7c
+
 ## D12 (2026-11-24): The answers to 38 open product questions
 
 - Decided by: dk (accepted each recommended option)

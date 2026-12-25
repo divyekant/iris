@@ -614,7 +614,7 @@ fn work(store: &Store, me: &Author, line: &[u8]) -> Result<Done, Failure> {
         }
         Some("wait") => Err(usage("wait is a verb of a session")),
         Some("ask") if session => {
-            only(&["question"])?;
+            only(&["question", "options"])?;
             ask(store, me, args).map(Done::Value)
         }
         Some("ask") => Err(usage("ask is a verb of a session")),
@@ -866,13 +866,23 @@ fn ask(
         .ok_or_else(|| Failure::new(code::ERROR, "the session has no job"))?;
     let question = text(args, "question")?.ok_or_else(|| usage("give the question"))?;
     iris_job::check_text(question, 2000).map_err(usage)?;
+    let options: Vec<String> = match args.get("options") {
+        None => Vec::new(),
+        // An empty list or a null is a mistake of the agent: it wants buttons,
+        // and a question with none would end the session.
+        Some(o) => serde_json::from_value(o.clone())
+            .ok()
+            .filter(|o: &Vec<String>| !o.is_empty())
+            .ok_or_else(|| usage("options must be a list of 1 or 2 texts"))?,
+    };
+    iris_job::check_options(&options).map_err(usage)?;
     let session = me
         .session
         .as_deref()
         .and_then(iris_job::parse_session_id)
         .ok_or_else(|| Failure::new(code::ERROR, "the session has no ID"))?;
     let now = crate::engine::now_ms();
-    iris_job::session_ask(store, session, job, question, now).map_err(|e| match e {
+    iris_job::session_ask(store, session, job, question, &options, now).map_err(|e| match e {
         iris_job::Error::Refused(why) => Failure::new(code::DENIED, why),
         e => Failure::new(code::ERROR, e.to_string()),
     })?;
@@ -1060,23 +1070,32 @@ pub fn request_at(
         .and_then(|()| stream.set_write_timeout(Some(wait)))
         .and_then(|()| stream.write_all(&line))
         .map_err(|_| unknown())?;
+    let answer = read_answer(&mut stream, wait).ok_or_else(unknown)?;
+    parse_answer(verb, &answer).ok_or_else(unknown)?
+}
+
+/// Read one line of at most [`MAX_ANSWER`] bytes. `None` when the line does
+/// not end in `wait`.
+fn read_answer(stream: &mut std::os::unix::net::UnixStream, wait: Duration) -> Option<Vec<u8>> {
     // One deadline for the whole answer: a peer that sends one byte at a
-    // time cannot hold the command past `wait`. At most MAX_ANSWER.
+    // time cannot hold the command past `wait`.
     let deadline = Instant::now() + wait;
     let mut answer = Vec::new();
     let mut chunk = [0u8; 8192];
     while answer.last() != Some(&b'\n') {
         let left = deadline.saturating_duration_since(Instant::now());
         if left.is_zero() || answer.len() as u64 > MAX_ANSWER {
-            return Err(unknown());
+            return None;
         }
-        stream.set_read_timeout(Some(left)).map_err(|_| unknown())?;
-        match std::io::Read::read(&mut stream, &mut chunk) {
-            Ok(0) | Err(_) => return Err(unknown()),
+        // macOS gives EINVAL when the peer closed the socket after its
+        // answer. A read then does not wait, and gives the answer.
+        let _ = stream.set_read_timeout(Some(left));
+        match std::io::Read::read(stream, &mut chunk) {
+            Ok(0) | Err(_) => return None,
             Ok(n) => answer.extend_from_slice(&chunk[..n]),
         }
     }
-    parse_answer(verb, &answer).ok_or_else(unknown)?
+    Some(answer)
 }
 
 /// True if the result has a valid session ID (`se-<id>`).
@@ -1169,5 +1188,25 @@ pub fn parse_answer(verb: &str, line: &[u8]) -> Option<Result<Value, Failure>> {
                 answer["error"].as_str()?.to_string(),
             )))
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+
+    #[test]
+    fn an_answer_counts_when_the_engine_closed_the_socket_after_it() {
+        let (mut mine, mut engine) = std::os::unix::net::UnixStream::pair().unwrap();
+        engine.write_all(b"{\"ok\":true}\n").unwrap();
+        drop(engine);
+        let answer = read_answer(&mut mine, Duration::from_secs(5));
+        assert_eq!(answer.as_deref(), Some(b"{\"ok\":true}\n".as_slice()));
+        // A cut answer is not an answer.
+        let (mut mine, mut engine) = std::os::unix::net::UnixStream::pair().unwrap();
+        engine.write_all(b"{\"ok\":").unwrap();
+        drop(engine);
+        assert_eq!(read_answer(&mut mine, Duration::from_secs(5)), None);
     }
 }

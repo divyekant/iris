@@ -324,6 +324,42 @@ fn a_label_keeps_the_other_categories() {
     }
 }
 
+/// Issue #656: `label` and `unlabel` can use a category that is not on the
+/// master list while a message has it, and each undo returns the messages.
+#[test]
+fn a_category_outside_the_master_list_can_be_used_and_undone() {
+    let b = setup("unlisted");
+    let ms = b.in_folder("F-inbox", 2);
+    b.fake.unlist_category("Other app");
+    assert!(b.fake.set_categories(&b.provider_id(ms[0]), &["Other app"]));
+    b.sync();
+    let has = |m: i64| {
+        let l = b.outlook_labels(m);
+        assert_eq!(b.mirror_labels(m), l);
+        l.contains(&"category:Other app".to_string())
+    };
+    let args = r#"{"label":"Other app"}"#;
+    let add = b.approved("label", args, &ms[1..]);
+    assert_eq!(changed(b.apply(add)), 1);
+    assert!(has(ms[0]) && has(ms[1]));
+    for o in b.undo(add) {
+        assert_eq!(changed(o), 1);
+    }
+    assert!(has(ms[0]) && !has(ms[1]));
+    // The last message that has it.
+    let remove = b.approved("unlabel", args, &ms[..1]);
+    assert_eq!(changed(b.apply(remove)), 1);
+    assert!(!has(ms[0]));
+    b.sync();
+    for o in b.undo(remove) {
+        assert_eq!(changed(o), 1);
+    }
+    assert!(has(ms[0]));
+    // A category that no message has is not made.
+    let e = failed(b.apply(b.approved("label", r#"{"label":"Never made"}"#, &ms)));
+    assert!(e.contains("Outlook"), "{e}");
+}
+
 /// A failed read after a successful move leaves the complete labels of
 /// before the move in the mirror, never a message with no folder label.
 #[test]

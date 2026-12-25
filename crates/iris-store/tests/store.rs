@@ -82,7 +82,7 @@ fn open_makes_the_data_folder() {
     }
     store
         .read(|c| {
-            assert_eq!(iris_store::schema_version(c)?, 73);
+            assert_eq!(iris_store::schema_version(c)?, 81);
             let journal: String = c.query_row("PRAGMA journal_mode", [], |r| r.get(0))?;
             assert_eq!(journal, "wal");
             let cache: i64 = c.query_row("PRAGMA cache_size", [], |r| r.get(0))?;
@@ -176,6 +176,183 @@ fn a_label_filter_folds_unicode_case() {
     assert_eq!(s("label:Entwurfe"), Vec::<i64>::new(), "a letter differs");
 }
 
+/// A small xorshift generator with a fixed seed, so a failure repeats.
+struct Rng(u64);
+
+impl Rng {
+    fn below(&mut self, n: usize) -> usize {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        (self.0 % n as u64) as usize
+    }
+}
+
+/// The words of a text as the index has them: letters and digits, small,
+/// with no accent.
+fn plain_words(text: &str) -> Vec<String> {
+    let small: String = text
+        .to_lowercase()
+        .replace('\u{e9}', "e")
+        .replace('\u{301}', "");
+    small
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
+/// What a search text with no filter must find, from the rules of spec 1
+/// section 5.6 and without FTS5: each phrase is in one column of the message,
+/// and only a last word with nothing after it can be the start of a word.
+fn must_find(query: &str, columns: [&str; 2], open: bool) -> bool {
+    const SPACES: [char; 4] = [' ', '\n', '\u{a0}', '\0'];
+    let mut phrases: Vec<(Vec<String>, bool)> = Vec::new();
+    let mut rest = query.trim_start_matches(SPACES);
+    while !rest.is_empty() {
+        let quoted = rest.strip_prefix('"');
+        let cut = match quoted {
+            Some(inner) => inner.split_once('"'),
+            None => rest.split_once(SPACES),
+        };
+        let (phrase, tail) = cut.unwrap_or((quoted.unwrap_or(rest), ""));
+        let typing = open
+            && quoted.is_none()
+            && cut.is_none()
+            && phrase.ends_with(|c: char| c.is_alphanumeric() || c == '\u{301}');
+        phrases.push((plain_words(phrase), typing));
+        rest = tail.trim_start_matches(SPACES);
+    }
+    let columns = columns.map(plain_words);
+    // A text of marks only finds nothing. No text finds all.
+    if !phrases.is_empty() && phrases.iter().all(|(words, _)| words.is_empty()) {
+        return false;
+    }
+    phrases.iter().all(|(words, typing)| {
+        let Some((last, first)) = words.split_last() else {
+            return true;
+        };
+        columns
+            .iter()
+            .flat_map(|c| c.windows(words.len()))
+            .any(|at| {
+                let end = &at[first.len()];
+                at.starts_with(first) && (end == last || *typing && end.starts_with(last.as_str()))
+            })
+    })
+}
+
+/// The invariant of the search text: no text of a person is an operator of
+/// FTS5 or an error of SQLite, and only a word that is still at its last
+/// letter finds longer words.
+#[test]
+fn any_search_text_finds_what_its_words_say() {
+    let dir = TempDir::new("search-any");
+    let (store, acc) = setup(&dir);
+    let texts = [
+        "The invoice or the receipt near noon",
+        "Not in stock and no invoice",
+        "in v 42 caf\u{e9} inv",
+        "Near and far: invoicing for 4 2",
+        "stra\u{df}e body text sender",
+    ];
+    let mut all = Vec::new();
+    for (n, text) in texts.iter().enumerate() {
+        let id = format!("k{n}");
+        let one = msg(&id, "t1", n as i64, &[], "", text);
+        all.push((
+            store.put_messages(acc, &[one]).unwrap()[0],
+            format!("Ana Lee {id}@example.com"),
+            *text,
+        ));
+    }
+    all.reverse();
+    let pieces = [
+        "in",
+        "inv",
+        "invoice",
+        "or",
+        "OR",
+        "AND",
+        "NOT",
+        "NEAR(",
+        "near",
+        "42",
+        "4",
+        "caf",
+        "cafe",
+        "caf\u{e9}",
+        "e\u{301}",
+        "stra\u{df}",
+        "text:",
+        "body : ",
+        "zz",
+        "\"",
+        "\"",
+        "\"\"",
+        " ",
+        " ",
+        " ",
+        "\n",
+        "\u{a0}",
+        "*",
+        "^",
+        "+",
+        "-",
+        ".",
+        ",",
+        "(",
+        ")",
+        "{",
+        "}",
+        "'",
+        "\u{201d}",
+        "\u{1f600}",
+        "\0",
+        "\\",
+        ";",
+    ];
+    let filters = [
+        "from:ana ",
+        "form:zz ",
+        "label:\"",
+        "after:2025-01-01 ",
+        "before:",
+        "to:",
+    ];
+    let mut r = Rng(0x9E37_79B9_7F4A_7C15);
+    let mut found = 0;
+    for round in 0..6000 {
+        let mut q: String = (0..r.below(7))
+            .map(|_| pieces[r.below(pieces.len())])
+            .collect();
+        for open in [true, false] {
+            let got = if open {
+                store.search_open(&q, 10)
+            } else {
+                store.search(&q, 10)
+            };
+            let want: Vec<i64> = all
+                .iter()
+                .filter(|(_, from, t)| must_find(&q, [from, t], open))
+                .map(|(id, ..)| *id)
+                .collect();
+            assert_eq!(got.unwrap(), want, "round {round}, open {open}: {q:?}");
+            found += usize::from(!want.is_empty() && want.len() < all.len());
+        }
+        // With filters: an answer, or an error that tells the person what is wrong.
+        let at = r.below(q.chars().count() + 1);
+        let at = q.char_indices().nth(at).map_or(q.len(), |(at, _)| at);
+        q.insert_str(at, filters[r.below(filters.len())]);
+        let got = store.search_open(&q, 10);
+        assert!(
+            matches!(got, Ok(_) | Err(Error::Query(_))),
+            "round {round}: {q:?}: {got:?}"
+        );
+    }
+    assert!(found > 500, "The texts find something: {found}");
+}
+
 #[test]
 fn search_words_phrases_and_filters() {
     let dir = TempDir::new("search");
@@ -222,6 +399,37 @@ fn search_words_phrases_and_filters() {
     assert_eq!(s("\"invoice pay\""), Vec::<i64>::new());
     assert_eq!(s("cafe"), [b], "diacritics removed");
     assert_eq!(s("inv"), Vec::<i64>::new(), "a word is not a prefix search");
+    // The search while you type: the last word can be the start of a word.
+    let open = |q: &str| store.search_open(q, 10).unwrap();
+    for q in ["i", "inv", "invoice", "INV", "ana inv", "label:INBOX inv"] {
+        assert_eq!(open(q), [b, a], "{q}");
+    }
+    assert_eq!(open("caf"), [b], "diacritics removed");
+    assert_eq!(open("inv 42"), Vec::<i64>::new(), "only the last word");
+    assert_eq!(open("inv "), Vec::<i64>::new(), "a space ends the word");
+    assert_eq!(open("\"inv\""), Vec::<i64>::new(), "quotes end the word");
+    assert_eq!(open("\"inv"), Vec::<i64>::new(), "also with no end quote");
+    for q in ["inv\"", "inv\u{201d}", "inv'", "inv.", "inv)", "inv*"] {
+        assert_eq!(open(q), Vec::<i64>::new(), "{q}: a mark ends the word");
+    }
+    assert_eq!(open("inv from:ana"), Vec::<i64>::new(), "a filter ends it");
+    assert_eq!(open("inv\u{a0}"), Vec::<i64>::new(), "any space ends it");
+    assert_eq!(open(""), [c, b, a]);
+    // The text of the person cannot be an operator here either.
+    for q in [
+        "zz OR inv",
+        "zz\" OR \"inv",
+        "NOT inv",
+        "inv*",
+        "in*v",
+        "-",
+        "*",
+        "\"",
+    ] {
+        let _ = open(q);
+    }
+    assert_eq!(open("zz OR inv"), Vec::<i64>::new());
+    assert_eq!(open("lunch\" OR inv"), Vec::<i64>::new());
     assert_eq!(s("label:taxes"), [b]);
     assert_eq!(s("label:INBOX invoice"), [b, a]);
     assert_eq!(s("from:c@example"), [c]);
@@ -234,6 +442,17 @@ fn search_words_phrases_and_filters() {
     assert_eq!(s("after:2025-01-02"), [c, b]);
     assert_eq!(s("before:2025-01-02"), [a]);
     assert_eq!(s(""), [c, b, a]);
+    for q in [
+        "from:",
+        "inv to: ",
+        "form:zz",
+        "after:2025-13-01",
+        "before:2025",
+    ] {
+        for got in [store.search(q, 10), store.search_open(q, 10)] {
+            assert!(matches!(got, Err(Error::Query(_))), "{q}: {got:?}");
+        }
+    }
     assert_eq!(store.search("invoice", 1).unwrap(), [b]);
     // FTS5 operators are plain words.
     assert_eq!(s("invoice OR lunch"), Vec::<i64>::new());
@@ -904,6 +1123,43 @@ fn a_day_is_the_day_of_the_zone() {
     );
     // Out of range: the day of the epoch, no panic.
     assert_eq!(iris_store::day_in(&tz("UTC"), i64::MAX), "1970-01-01");
+}
+
+/// Each instant is in its own day, and the days have no gap: also on a day of
+/// 23 or 25 hours, and in a zone whose clock changes at midnight.
+#[test]
+fn a_day_goes_from_midnight_to_midnight() {
+    let dir = TempDir::new("day-of");
+    let (store, _) = setup(&dir);
+    let day = |at: i64| store.read(|c| Ok(iris_store::day_of(c, at)?)).unwrap();
+    let hour = 3_600_000;
+    let mut hours = std::collections::BTreeSet::new();
+    for name in [
+        "UTC",
+        "Europe/Kyiv",
+        "America/Havana",
+        "Australia/Lord_Howe",
+    ] {
+        store.set_time_zone(Some(name)).unwrap();
+        let zone = jiff::tz::TimeZone::get(name).unwrap();
+        // 400 days from 2026-01-01T00:00:00Z.
+        let mut at = 1_767_225_600_000;
+        for _ in 0..400 {
+            let d = day(at);
+            assert!(d.contains(&at), "{name} {at}");
+            assert_eq!(day(d.start), d);
+            assert_eq!(day(d.end - 1), d);
+            assert_eq!(day(d.end).start, d.end);
+            let name_of = |at| iris_store::day_in(&zone, at);
+            assert_eq!(name_of(d.start), name_of(d.end - 1));
+            assert_ne!(name_of(d.start), name_of(d.start - 1));
+            hours.insert((d.end - d.start) / (hour / 2));
+            at = d.end + 7 * hour;
+        }
+    }
+    assert_eq!(Vec::from_iter(hours), [46, 47, 48, 49, 50]);
+    // Out of range: an empty day, no panic.
+    assert!(day(i64::MAX).is_empty());
 }
 
 #[test]
@@ -1594,7 +1850,7 @@ fn no_spam_message_keeps_a_droppable_item() {
     store
         .write(|tx| {
             tx.execute_batch(
-                "DROP TRIGGER IF EXISTS context_gone; DROP TRIGGER IF EXISTS context_link_check_add; DROP TRIGGER IF EXISTS context_link_check_end; DROP TRIGGER IF EXISTS context_body_add; DROP TRIGGER IF EXISTS context_body; DROP TRIGGER IF EXISTS context_body_remove; DROP TRIGGER IF EXISTS context_move; DROP TRIGGER IF EXISTS context_header_add; DROP TRIGGER IF EXISTS context_header; DROP TRIGGER IF EXISTS context_header_remove; DROP TRIGGER IF EXISTS context_sender_name; DROP TRIGGER IF EXISTS context_hostile; DROP INDEX IF EXISTS message_context_unknown; ALTER TABLE message DROP COLUMN context; ALTER TABLE reply_draft DROP COLUMN seen; ALTER TABLE header DROP COLUMN reply_to; ALTER TABLE header DROP COLUMN content_sha256; DROP TRIGGER spam_drops_items; DROP TRIGGER spam_back_drops_items;
+                "DROP TRIGGER IF EXISTS context_gone; DROP TRIGGER IF EXISTS context_link_check_add; DROP TRIGGER IF EXISTS context_link_check_end; DROP TRIGGER IF EXISTS context_body_add; DROP TRIGGER IF EXISTS context_body; DROP TRIGGER IF EXISTS context_body_remove; DROP TRIGGER IF EXISTS context_move; DROP TRIGGER IF EXISTS context_header_add; DROP TRIGGER IF EXISTS context_header; DROP TRIGGER IF EXISTS context_header_remove; DROP TRIGGER IF EXISTS context_sender_name; DROP TRIGGER IF EXISTS context_hostile; DROP INDEX IF EXISTS message_context_unknown; DROP TABLE IF EXISTS job_api_session; DROP TABLE IF EXISTS job_limit; DROP TABLE IF EXISTS job_setting; DROP TRIGGER IF EXISTS later_entry_undone; DROP TRIGGER IF EXISTS later_watch_gone; DROP TRIGGER IF EXISTS later_action; DROP TRIGGER IF EXISTS later_item; DROP TRIGGER IF EXISTS later_sender; DROP TRIGGER IF EXISTS later_watch; DROP TABLE IF EXISTS later; ALTER TABLE job_event DROP COLUMN options; DROP TRIGGER IF EXISTS matter_decision_add; DROP TABLE IF EXISTS matter_decision; DROP TABLE IF EXISTS sender_decision; DROP INDEX IF EXISTS watch_waits; ALTER TABLE watch DROP COLUMN removed_at; ALTER TABLE watch DROP COLUMN search; CREATE INDEX watch_waits ON watch(id) WHERE message_id IS NULL; ALTER TABLE message DROP COLUMN context; ALTER TABLE reply_draft DROP COLUMN seen; ALTER TABLE header DROP COLUMN reply_to; ALTER TABLE header DROP COLUMN content_sha256; DROP TRIGGER spam_drops_items; DROP TRIGGER spam_back_drops_items;
                  DELETE FROM talk_due; PRAGMA user_version = 64;",
             )?;
             Ok(())
@@ -1639,7 +1895,7 @@ fn the_upgrade_resets_each_live_spam_message() {
             tx.execute_batch(&format!(
                 "UPDATE message SET understood_at = 5, tries = 1, retry_at = 9;
                  UPDATE message SET gone_at = 1 WHERE id = {};
-                 DROP TRIGGER IF EXISTS context_gone; DROP TRIGGER IF EXISTS context_link_check_add; DROP TRIGGER IF EXISTS context_link_check_end; DROP TRIGGER IF EXISTS context_body_add; DROP TRIGGER IF EXISTS context_body; DROP TRIGGER IF EXISTS context_body_remove; DROP TRIGGER IF EXISTS context_move; DROP TRIGGER IF EXISTS context_header_add; DROP TRIGGER IF EXISTS context_header; DROP TRIGGER IF EXISTS context_header_remove; DROP TRIGGER IF EXISTS context_sender_name; DROP TRIGGER IF EXISTS context_hostile; DROP INDEX IF EXISTS message_context_unknown; ALTER TABLE message DROP COLUMN context; ALTER TABLE reply_draft DROP COLUMN seen; ALTER TABLE header DROP COLUMN reply_to; ALTER TABLE header DROP COLUMN content_sha256;
+                 DROP TRIGGER IF EXISTS context_gone; DROP TRIGGER IF EXISTS context_link_check_add; DROP TRIGGER IF EXISTS context_link_check_end; DROP TRIGGER IF EXISTS context_body_add; DROP TRIGGER IF EXISTS context_body; DROP TRIGGER IF EXISTS context_body_remove; DROP TRIGGER IF EXISTS context_move; DROP TRIGGER IF EXISTS context_header_add; DROP TRIGGER IF EXISTS context_header; DROP TRIGGER IF EXISTS context_header_remove; DROP TRIGGER IF EXISTS context_sender_name; DROP TRIGGER IF EXISTS context_hostile; DROP INDEX IF EXISTS message_context_unknown; DROP TABLE IF EXISTS job_api_session; DROP TABLE IF EXISTS job_limit; DROP TABLE IF EXISTS job_setting; DROP TRIGGER IF EXISTS later_entry_undone; DROP TRIGGER IF EXISTS later_watch_gone; DROP TRIGGER IF EXISTS later_action; DROP TRIGGER IF EXISTS later_item; DROP TRIGGER IF EXISTS later_sender; DROP TRIGGER IF EXISTS later_watch; DROP TABLE IF EXISTS later; ALTER TABLE job_event DROP COLUMN options; DROP TRIGGER IF EXISTS matter_decision_add; DROP TABLE IF EXISTS matter_decision; DROP TABLE IF EXISTS sender_decision; DROP INDEX IF EXISTS watch_waits; ALTER TABLE watch DROP COLUMN removed_at; ALTER TABLE watch DROP COLUMN search; CREATE INDEX watch_waits ON watch(id) WHERE message_id IS NULL; ALTER TABLE message DROP COLUMN context; ALTER TABLE reply_draft DROP COLUMN seen; ALTER TABLE header DROP COLUMN reply_to; ALTER TABLE header DROP COLUMN content_sha256;
                  DELETE FROM talk_due; PRAGMA user_version = 64;",
                 ids[1]
             ))?;
@@ -1664,4 +1920,27 @@ fn the_upgrade_resets_each_live_spam_message() {
     assert_eq!(state(ids[0]), (None, 0, None, 1), "live SPAM");
     assert_eq!(state(ids[1]), (Some(5), 1, Some(9), 0), "gone SPAM");
     assert_eq!(state(ids[2]), (Some(5), 1, Some(9), 0), "no SPAM");
+}
+
+/// Two reads of one `read_snapshot` agree, also when a write commits between
+/// them. A new read sees the write.
+#[test]
+fn a_snapshot_does_not_see_a_later_write() {
+    let dir = std::env::temp_dir().join(format!("iris-store-snapshot-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let store = Store::open(&dir).unwrap();
+    let count = |c: &rusqlite::Connection| -> i64 {
+        c.query_row("SELECT count(*) FROM account", [], |r| r.get(0))
+            .unwrap()
+    };
+    let both = store
+        .read_snapshot(|c| {
+            let first = count(c);
+            store.add_account("gmail", "owner@example.com")?;
+            Ok((first, count(c)))
+        })
+        .unwrap();
+    assert_eq!(both, (0, 0));
+    assert_eq!(store.read(|c| Ok(count(c))).unwrap(), 1);
+    let _ = std::fs::remove_dir_all(&dir);
 }

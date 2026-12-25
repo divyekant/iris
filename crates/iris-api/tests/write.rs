@@ -195,6 +195,7 @@ async fn a_press_writes_the_mail_after_its_warnings() {
     assert_eq!(code, StatusCode::CONFLICT, "{v}");
     assert_eq!(v["flags"], json!(["new_recipient"]));
     assert_eq!(v["error"], "Look at the warnings, then press Send again.");
+    assert_eq!(v["new_recipients"], new_mail(KEY, json!([]))["to"]);
     assert_eq!(count(&s, "SELECT count(*) FROM changeset"), 0);
     let (code, v) = call(
         &s,
@@ -214,6 +215,10 @@ async fn a_press_writes_the_mail_after_its_warnings() {
         json!({"state": "saving"}),
         "the draft exists, step 2a did not run"
     );
+    // The page of the draft knows the press too, and what to withdraw.
+    let (_, d) = call(&s, "GET", "/api/drafts/d-1", None).await;
+    assert_eq!(d["send"], json!({"state": "saving", "write": cs}), "{d}");
+    assert_eq!(d["change"], Value::Null, "{d}");
     iris_changeset::send_written(&s, 1, &now).unwrap();
     let (_, st) = call(&s, "GET", &format!("/api/write/{cs}"), None).await;
     assert_eq!(st["state"], "waiting", "{st}");
@@ -854,6 +859,55 @@ async fn a_forged_from_does_not_choose_the_recipients() {
     assert_eq!(v["to"], json!([OWNER]));
 }
 
+/// Submit can refuse the send of a press. The page of the draft then says so,
+/// as the page of the press does, and it is no plain draft. While another
+/// send of the draft can still leave, the page shows that one.
+#[tokio::test]
+async fn a_draft_shows_the_send_that_can_leave_then_the_one_that_was_refused() {
+    use iris_changeset::{ActionId, Author, AuthorKind, Verb};
+    let dir = temp("refused");
+    let s = store(&dir);
+    let mail = new_mail(KEY, json!(["new_recipient"]));
+    let (_, v) = call(&s, "POST", "/api/write", Some(mail)).await;
+    let press = format!("/api/write/{}", v["write"].as_str().unwrap());
+    made(&s);
+    // Another send of the same draft comes before step 2a.
+    let who = Author {
+        kind: AuthorKind::Person,
+        name: None,
+        session: None,
+        job: None,
+    };
+    let cs = iris_changeset::create(&s, &who, now()).unwrap();
+    let none = serde_json::Map::new();
+    let n = iris_changeset::add_action(&s, cs, &who, Verb::Send, &["d-1"], &none, None).unwrap();
+    iris_changeset::submit(&s, cs, &who, "Send it.", now()).unwrap();
+    let action = ActionId {
+        changeset: cs,
+        revision: 1,
+        n,
+    };
+    let hash = s
+        .read(|c| {
+            let sql = "SELECT max(id) FROM changeset_action";
+            let id = c.query_row(sql, [], |r| r.get(0))?;
+            Ok(iris_changeset::hash(c, id).unwrap().1)
+        })
+        .unwrap();
+    iris_changeset::approve(&s, action, &hash, now()).unwrap();
+    iris_changeset::send_written(&s, 1, &now).unwrap();
+    let (_, st) = call(&s, "GET", &press, None).await;
+    assert_eq!(st["state"], "stopped", "{st}");
+    let (_, d) = call(&s, "GET", "/api/drafts/d-1", None).await;
+    assert_eq!(d["send"]["state"], "waiting", "{d}");
+    let (code, _) = call(&s, "POST", "/api/outbox/d-1/cancel", None).await;
+    assert_eq!(code, StatusCode::OK);
+    let (_, st) = call(&s, "GET", &press, None).await;
+    let (_, d) = call(&s, "GET", "/api/drafts/d-1", None).await;
+    assert_eq!(d["send"], st, "{d}");
+    assert!(!st["reason"].as_str().unwrap().is_empty(), "{st}");
+}
+
 /// A changeset that is not a write has no write state.
 #[tokio::test]
 async fn only_a_write_has_a_state() {
@@ -1134,6 +1188,54 @@ async fn stopped_write(s: &Arc<Store>) -> String {
     cs
 }
 
+/// A stopped write says if its mail left all the same, so that no form
+/// offers it a second time: the person sent the draft from Gmail, or a
+/// claimed send has no definite end.
+#[tokio::test]
+async fn a_stopped_write_says_if_its_mail_left() {
+    let dir = temp("left");
+    let s = store(&dir);
+    let (_, v) = call(
+        &s,
+        "POST",
+        "/api/write",
+        Some(new_mail(KEY, json!(["new_recipient"]))),
+    )
+    .await;
+    let path = format!("/api/write/{}", v["write"].as_str().unwrap());
+    made(&s);
+    let (_, st) = call(&s, "GET", &path, None).await;
+    assert_eq!(st, json!({"state": "saving"}));
+    s.write(|tx| Ok(tx.execute("UPDATE draft SET sent_at = 1, sent_message = 'g-9'", [])?))
+        .unwrap();
+    let (_, st) = call(&s, "GET", &path, None).await;
+    assert_eq!(
+        st,
+        json!({"state": "stopped", "reason": "The mail went out from Gmail.", "draft": "d-1",
+               "change": null, "left": "yes"})
+    );
+    // The claim of a send stays after 24 hours with no sent copy.
+    s.write(|tx| {
+        tx.execute("UPDATE draft SET sent_at = NULL, sent_message = NULL", [])?;
+        tx.execute(
+            "INSERT INTO ledger_send (draft_id, ledger_id) SELECT 1, min(id) FROM ledger",
+            [],
+        )?;
+        tx.execute_batch(
+            "DROP TRIGGER write_send_update;
+             UPDATE write_send SET created_at = created_at - 86400000;",
+        )?;
+        Ok(())
+    })
+    .unwrap();
+    let (_, st) = call(&s, "GET", &path, None).await;
+    assert_eq!(
+        (&st["state"], &st["left"]),
+        (&json!("stopped"), &json!("maybe")),
+        "{st}"
+    );
+}
+
 /// A stopped write with a Gmail draft offers a change in place, and the
 /// form reads the content of the draft (draft change spec, section 5).
 /// A press with the draft targets the draft, not the account.
@@ -1150,8 +1252,10 @@ async fn a_stopped_write_changes_its_draft() {
         d,
         json!({"draft": "d-1", "account": "a-1", "thread": null, "to": ["priya@example.com"],
                "cc": [], "bcc": [], "subject": "Q4", "body": "Hi.\n", "attachments": [],
-               "change": "update"})
+               "change": "update", "send": st, "version": d["version"]})
     );
+    let seen = d["version"].clone();
+    assert!(seen.is_string(), "{d}");
     let mut body = new_mail("0123456789abcdef-2", json!(["new_recipient"]));
     body["body"] = json!("Changed.\n");
     body["draft"] = json!("d-1");
@@ -1176,6 +1280,56 @@ async fn a_stopped_write_changes_its_draft() {
         d["change"], st["change"],
         "the draft and the write agree: {d}"
     );
+    // It shows the mail of the press, not the words that this one replaces.
+    assert_eq!(d["send"], json!({"state": "saving", "write": v["write"]}));
+    assert_eq!(d["body"], "Changed.\n", "{d}");
+    let path = format!("/api/changesets/{}/withdraw", v["write"].as_str().unwrap());
+    assert_eq!(call(&s, "POST", &path, None).await.0, StatusCode::OK);
+    let (_, d) = call(&s, "GET", "/api/drafts/d-1", None).await;
+    // The stopped mail is the one of the press, for each window.
+    assert_eq!(d["body"], "Changed.\n", "{d}");
+    assert_eq!(
+        d["send"],
+        json!({"state": "stopped", "reason": "You stopped this mail.", "draft": "d-1",
+               "change": "update"})
+    );
+    // Another window still has the words from before that press. Its press
+    // writes nothing, until it names the version of now.
+    let mut old = new_mail("0123456789abcdef-3", json!(["new_recipient"]));
+    old["draft"] = json!("d-1");
+    old["version"] = seen;
+    let marks = "SELECT count(*) FROM write_send";
+    let before = count(&s, marks);
+    let (code, v) = call(&s, "POST", "/api/write", Some(old.clone())).await;
+    assert_eq!(
+        (code, v),
+        (
+            StatusCode::CONFLICT,
+            json!({"error": "This draft changed in another place. Look at it, then send again.",
+                   "stale": true})
+        )
+    );
+    assert_eq!(count(&s, marks), before);
+    old["version"] = d["version"].clone();
+    let (code, first) = call(&s, "POST", "/api/write", Some(old.clone())).await;
+    assert_eq!(code, StatusCode::CREATED, "{first}");
+    // The answer was lost: the same press finds its write, also when it
+    // names a version of before.
+    let (code, again) = call(&s, "POST", "/api/write", Some(old)).await;
+    assert_eq!((code, &again), (StatusCode::OK, &first));
+    let path = format!(
+        "/api/changesets/{}/withdraw",
+        first["write"].as_str().unwrap()
+    );
+    assert_eq!(call(&s, "POST", &path, None).await.0, StatusCode::OK);
+    // A later change in Gmail has the newest words of the mail.
+    s.write(|tx| {
+        let sql = "UPDATE draft SET updated_at = ?1 WHERE id = 1";
+        Ok(tx.execute(sql, [now() + 1000])?)
+    })
+    .unwrap();
+    let (_, d) = call(&s, "GET", "/api/drafts/d-1", None).await;
+    assert_eq!(d["body"], "Hi.\n", "{d}");
     // A draft that the person changed into a form that Iris does not write
     // has no content to show.
     s.write(|tx| Ok(tx.execute("UPDATE draft SET foreign_at = 1 WHERE id = 1", [])?))
