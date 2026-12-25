@@ -45,7 +45,7 @@ beforeEach(() => {
       : path.endsWith("/reply") ? [200, engine.start]
       : path.endsWith("/draft") ? engine.draft
       : path.startsWith("write/") ? [200, engine.way]
-      : path.startsWith("drafts/") ? engine.content
+      : path.startsWith("drafts/") ? (engine.content ?? [404, { error: "Not found." }])
       : path === "outbox" ? [200, { sending: { on: engine.on, since: null }, count: 0, sends: [], next: null }]
       : path === "status" ? [200, { accounts: [{ id: 1, address: "you@example.com", provider: "gmail", state: engine.account }], messages: {} }]
       : [404, { error: "Not found." }]);
