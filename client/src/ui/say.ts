@@ -23,6 +23,8 @@ function words(value: string, options: Intl.DateTimeFormatOptions, zone: Zone = 
 
 /** "November". */
 export const month = (value: string): string => words(value, { month: "long" });
+/** The months of these days, for the title of the calendar: "January, February and March". */
+export const months = (days: string[]): string => [...new Set(days.map(month))].join(", ").replace(/, (?=[^,]*$)/, " and ");
 /** "Fri, Nov 20". */
 export const shortDay = (value: string): string => words(value, { weekday: "short", month: "short", day: "numeric" });
 /** "Friday, November 20". */

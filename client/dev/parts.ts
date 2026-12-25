@@ -1,6 +1,8 @@
-// Puts a sample list in the frame, so that a person and the tests see each shared part.
-import { LISTS } from "../src/ui/places";
+// Puts sample lists and pages in the frame, so that a person and the tests see each shared part.
+import { LISTS, PAGES } from "../src/ui/places";
 import List from "./PartsList.svelte";
+import Page from "./PartsPage.svelte";
 
 LISTS.brief = List;
+PAGES.push([/^[cmgvs]-\d+$/, Page]);
 import("../src/ui/start");

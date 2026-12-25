@@ -1,5 +1,8 @@
-// Which component draws which list. A view adds its line here.
+// Which component draws which list and which page. A view adds its lines here.
 import type { Component } from "svelte";
 
 /** The lists: "find" is the main list of Find, and "find/todo" is its list "To do". */
 export const LISTS: Record<string, Component> = {};
+
+/** The pages: the first pattern that fits the page word of the address wins. A component gets that word as `id`. */
+export const PAGES: [RegExp, Component<{ id: string }>][] = [];
