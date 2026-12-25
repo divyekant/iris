@@ -28,7 +28,7 @@
     const yours = item.form === "commitment" && item.direction === "you_owe";
     // What another person owes to you is a row of its own.
     if (!yours) return undefined;
-    // The page shows this thread, so it can name its mails. The conversation of another one stays.
+    // The page shows this thread, so it can name its mails. The conversation of another one stays: the person does not see it here.
     const thread = item.sources.find((s) => s.role === "origin")?.thread;
     const row = (brief?: Brief) => brief?.conversations.items.find((i) => thread && i.thread === thread)?.id;
     let id = row(known().brief) ?? from.mail?.items.find((i) => i.startsWith("v-"));
