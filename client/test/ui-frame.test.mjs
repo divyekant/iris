@@ -311,3 +311,31 @@ test("with no open page, the iris stands in the middle, above its words", async 
     await page.close();
   }
 });
+
+test("a title of a row and of the empty page does not end with one lone word", async () => {
+  const page = await browser.newPage({ viewport: { width: 900, height: 800 }, reducedMotion: "reduce" });
+  await page.goto(`${base}?look=new#/activity/jobs`);
+  const words = page.getByRole("heading", { level: 1, name: "Pick one on the left." });
+  await words.waitFor();
+  /** The lines of this text, as the browser draws them. */
+  const lines = (at) => at.evaluate((e) => {
+    const text = e.firstChild, line = document.createRange(), all = [];
+    let top = NaN;
+    for (const { 0: word, index } of text.data.matchAll(/\S+/g)) {
+      line.setStart(text, index);
+      line.setEnd(text, index + word.length);
+      const next = Math.round(line.getBoundingClientRect().top);
+      if (next === top) all.push(`${all.pop()} ${word}`);
+      else all.push(word);
+      top = next;
+    }
+    return all;
+  });
+  assert.deepEqual(await lines(words), ["Pick one", "on the left."]);
+  const title = page.locator(".list .row strong").first();
+  await title.waitFor();
+  // The room of the title when the chip says "Tomorrow".
+  await title.evaluate((e) => ((e.textContent = "Review contract section 4"), (e.style.width = "188px")));
+  assert.deepEqual(await lines(title), ["Review contract", "section 4"]);
+  await page.close();
+});
