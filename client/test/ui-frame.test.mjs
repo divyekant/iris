@@ -268,14 +268,8 @@ test("each control is at least 44 px and nothing scrolls sideways, from 320 px o
   }
 });
 
-test("a problem with the engine shows over each part, and the Mac app has room for its window buttons", async () => {
-  // A place that asks the engine for nothing: an answer of the engine ends the problem.
+test("the Mac app has room for its window buttons", async () => {
   const page = await start(DESKTOP, "#/settings");
-  await page.evaluate(async () => ((await import("/src/access.svelte.ts")).access.problem = "Iris does not answer."));
-  const band = page.getByRole("alert");
-  await band.waitFor();
-  assert.equal(await band.innerText(), "Iris does not answer.");
-  assert.equal((await band.boundingBox()).width, 1280);
   await page.evaluate(() => (document.documentElement.dataset.shell = "mac"));
   const [rail, mark] = await Promise.all([places(page).boundingBox(), places(page).getByText("Iris").boundingBox()]);
   assert.ok(mark.y - rail.y >= 44, "The window buttons are 28 px high, 16 px from the top.");

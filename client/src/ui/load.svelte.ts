@@ -123,6 +123,11 @@ export function live<T>(path: string, every: number | (() => number) = 0, read?:
 /** Read these things again, if somebody saw them before. */
 export const again = (...paths: string[]): Promise<unknown> => Promise.all(paths.map((path) => kept.get(path)?.again()));
 
+/** Read each thing again that the person sees now, for example when the engine is there again. */
+export function wake(): void {
+  for (const thing of kept.values()) if (thing.users) thing.tick();
+}
+
 /** The last answer for `path`, if somebody saw it. With `before`: only when its read started before this `moment`. */
 export function last(path: string, before = Infinity): unknown {
   const thing = kept.get(path);
