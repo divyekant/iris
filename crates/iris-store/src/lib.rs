@@ -1219,14 +1219,21 @@ pub fn day_in(zone: &jiff::tz::TimeZone, now_ms: i64) -> String {
     zone.to_datetime(at).date().to_string()
 }
 
-/// The start of the day of the instant `now_ms` in the time zone of the owner
-/// ([`time_zone`]), in milliseconds. An instant out of range gives `now_ms`.
-pub fn day_start(c: &Connection, now_ms: i64) -> rusqlite::Result<i64> {
+/// The day of the instant `now_ms` in the time zone of the owner
+/// ([`time_zone`]), in milliseconds: from its start to the start of the next
+/// day. A day can have 23 or 25 hours. An instant out of range gives an empty
+/// day.
+pub fn day_of(c: &Connection, now_ms: i64) -> rusqlite::Result<std::ops::Range<i64>> {
     let zone = time_zone(c)?;
+    let day = |at: jiff::Timestamp| {
+        let start = at.to_zoned_datetime(zone).start_of_day().ok()?;
+        let end = start.tomorrow().ok()?.start_of_day().ok()?;
+        Some(start.timestamp().as_millisecond()..end.timestamp().as_millisecond())
+    };
     Ok(jiff::Timestamp::from_millisecond(now_ms)
         .ok()
-        .and_then(|t| t.to_zoned_datetime(zone).start_of_day().ok())
-        .map_or(now_ms, |z| z.timestamp().as_millisecond()))
+        .and_then(day)
+        .unwrap_or(now_ms..now_ms))
 }
 
 /// Mark each active signal whose `expires` time is at or before `now_ms` as

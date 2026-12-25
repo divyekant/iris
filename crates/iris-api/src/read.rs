@@ -259,22 +259,22 @@ pub struct Handled {
 }
 
 /// The count of the mails that an action of a rule changed, for each change that
-/// started since the start of the day of `now` in the time zone of the owner. A
-/// change belongs to the day of its entry (`ledger.at`), as in the ledger list,
-/// so the count agrees with the group "Today" of Activity. A change that starts
-/// before midnight and ends after it belongs to the day before. `verbs` also counts the
-/// actions that wait, that a rule refused and that failed (issue #1315). Here
-/// a mail counts one time, only when the provider confirmed its change, and
-/// only while no undo brought it back.
+/// started on the day of `now` in the time zone of the owner. A change belongs
+/// to the day of its entry (`ledger.at`), as in the ledger list, so the count
+/// agrees with the group "Today" of Activity. A change that starts before
+/// midnight and ends after it belongs to the day before. `verbs` also counts
+/// the actions that wait, that a rule refused and that failed (issue #1315).
+/// Here a mail counts one time, only when the provider confirmed its change,
+/// and only while no undo brought it back. The order of the entry IDs is not
+/// the order of time, because the clock of the computer can go back.
 fn changed_today(c: &Connection, now: i64) -> rusqlite::Result<i64> {
-    // The entries are in the order of time, so the first older one from the
-    // end is the limit. The read does not go through the full ledger.
+    let day = iris_store::day_of(c, now)?;
     c.query_row(
         "SELECT count(DISTINCT lm.message_id) FROM ledger l
          JOIN changeset_action a ON a.id = l.action_id AND a.decided_by = 'rule'
          JOIN ledger_message_back lm ON lm.ledger_id = l.id AND lm.done = 1 AND lm.back = 0
-         WHERE l.id > coalesce((SELECT id FROM ledger WHERE at < ?1 ORDER BY id DESC LIMIT 1), 0)",
-        [iris_store::day_start(c, now)?],
+         WHERE l.at >= ?1 AND l.at < ?2",
+        [day.start, day.end],
         |r| r.get(0),
     )
 }

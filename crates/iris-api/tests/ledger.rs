@@ -1551,4 +1551,15 @@ async fn the_brief_counts_the_mails_that_the_rules_changed_today() {
     .unwrap();
     assert_eq!(iris_api::brief(&s, NOW).unwrap().handled.count, before + 1);
     assert_eq!(today(NOW), 2);
+    // The clock of the computer was wrong for the newest entry (message 3): the
+    // IDs are not in the order of time.
+    for wrong in [-72 * hour, 72 * hour] {
+        sql(&format!(
+            "DROP TRIGGER IF EXISTS ledger_change;
+             UPDATE ledger SET at = {} WHERE id = {l}",
+            NOW + wrong
+        ));
+        assert_eq!(today(NOW), 1);
+        assert_eq!(today(NOW + wrong), 1);
+    }
 }

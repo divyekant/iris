@@ -1125,6 +1125,43 @@ fn a_day_is_the_day_of_the_zone() {
     assert_eq!(iris_store::day_in(&tz("UTC"), i64::MAX), "1970-01-01");
 }
 
+/// Each instant is in its own day, and the days have no gap: also on a day of
+/// 23 or 25 hours, and in a zone whose clock changes at midnight.
+#[test]
+fn a_day_goes_from_midnight_to_midnight() {
+    let dir = TempDir::new("day-of");
+    let (store, _) = setup(&dir);
+    let day = |at: i64| store.read(|c| Ok(iris_store::day_of(c, at)?)).unwrap();
+    let hour = 3_600_000;
+    let mut hours = std::collections::BTreeSet::new();
+    for name in [
+        "UTC",
+        "Europe/Kyiv",
+        "America/Havana",
+        "Australia/Lord_Howe",
+    ] {
+        store.set_time_zone(Some(name)).unwrap();
+        let zone = jiff::tz::TimeZone::get(name).unwrap();
+        // 400 days from 2026-01-01T00:00:00Z.
+        let mut at = 1_767_225_600_000;
+        for _ in 0..400 {
+            let d = day(at);
+            assert!(d.contains(&at), "{name} {at}");
+            assert_eq!(day(d.start), d);
+            assert_eq!(day(d.end - 1), d);
+            assert_eq!(day(d.end).start, d.end);
+            let name_of = |at| iris_store::day_in(&zone, at);
+            assert_eq!(name_of(d.start), name_of(d.end - 1));
+            assert_ne!(name_of(d.start), name_of(d.start - 1));
+            hours.insert((d.end - d.start) / (hour / 2));
+            at = d.end + 7 * hour;
+        }
+    }
+    assert_eq!(Vec::from_iter(hours), [46, 47, 48, 49, 50]);
+    // Out of range: an empty day, no panic.
+    assert!(day(i64::MAX).is_empty());
+}
+
 #[test]
 fn a_deferred_commitment_opens_on_its_date() {
     let dir = TempDir::new("deferred");
