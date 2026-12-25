@@ -302,3 +302,22 @@ test("a mixed request while Iris only looks: the page says which part waits. A n
   assert.equal(await second.page.getByText("Iris refused this").count(), 0);
   await end(second.page);
 });
+
+test("the new version of a request waits in the brief, also while its page is open", async () => {
+  const { page, at } = await start(DESKTOP, AGENT);
+  const row = page.locator(".list [data-k='r:cs-90']");
+  await row.waitFor();
+  await page.locator(".pane").getByRole("textbox").fill("Keep the receipts.");
+  await button(page, "Ask").click();
+  await row.getByText("You asked for a change").waitFor();
+  await page.clock.runFor(6000);
+  await until(() => at.doc.comments?.length === 1);
+  // The same version in the list is no news.
+  await page.clock.runFor(61_000);
+  await row.getByText("You asked for a change").waitFor();
+  at.revise([action(1, "archive", 1000, 412)], "Only the newsletters.");
+  await comes(page, "This is the new version.");
+  await page.clock.runFor(61_000);
+  await row.getByText("You asked for a change").waitFor({ state: "detached" });
+  await end(page);
+});

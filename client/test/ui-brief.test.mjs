@@ -116,6 +116,9 @@ test("a job asks now, and a job that no agent works on waits for its date", () =
   // The questions are read a moment after the jobs that no agent works on, and j-4 asks now.
   assert.deepEqual(seen({ ...sources, questions: [...sources.questions, job(4, { question: "Which bank?" })] }), { Now: "j-2 j-4 c-1 j-3 j-1" });
   assert.deepEqual([row("j-2", sources).title, row("j-2", sources).sub, row("j-3", sources).sub, row("j-1", sources).title], ["Which tax year?", "Goal 2", "No agent works on it", "Pay it, or ask Brightline?"]);
+  // The question of Iris is the same for each job, so the row says which job it is.
+  const due = { questions: [job(5, { question: "The due date passed. Answer to go on, or end the job." })] };
+  assert.deepEqual([row("j-5", due).title, row("j-5", due).sub], ["Goal 5", "The due date passed"]);
   // The notice of the job is the row when the question is not there: the questions did not load, or they came a moment before the job asked.
   const notices = { count: 1, notices: [{ id: "n-1", rule: null, job: "j-7", rule_name: "Job question", title: "j-7", text: "Goal 7", created: "2026-11-16T08:00:00Z", message: null }] };
   assert.deepEqual(all({ notices }).map((t) => [t.id, t.title, t.sub]), [["j-7", "Goal 7", "This job needs your answer"]]);

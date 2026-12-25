@@ -101,6 +101,25 @@ test("a change that waits starts from what the change before it left, also when 
   assert.deepEqual(thing.data, { version: 10 });
 });
 
+test("no sure answer to a change: the read after it says if the engine has it. A 4xx is a sure no", async () => {
+  const status = (n) => () => { throw Object.assign(new Error("No."), { status: n }); };
+  const ends = { "no answer": () => { throw new TypeError("Failed to fetch"); }, 500: status(500), 503: status(503), cut: () => null };
+  for (const [name, end] of Object.entries({ ...ends, 409: status(409) }))
+    for (const [has, reads] of [[true, true], [false, true], [true, false]]) {
+      let state = "old";
+      let fails = false;
+      const thing = new Live(name, async () => (fails ? status(500)() : state));
+      await thing.again();
+      const change = thing.write(async () => {
+        if (has) state = "new";
+        fails = !reads;
+        return end();
+      }, (now) => now === "new");
+      if (has && reads && name !== "409") await change;
+      else await assert.rejects(change, undefined, `${name} ${has} ${reads}`);
+    }
+});
+
 test("each answer with the state of now ends an old failure, also the answer to a change", async () => {
   let fails = true;
   const thing = new Live("z", async () => {
@@ -111,6 +130,16 @@ test("each answer with the state of now ends an old failure, also the answer to 
   assert.deepEqual([thing.data, thing.error, thing.status], [undefined, "The engine answered 500.", 500]);
   await thing.write(async () => "changed");
   assert.deepEqual([thing.data, thing.error, thing.status, thing.ready], ["changed", "", 0, true]);
+  // An answer that nobody can read (null) is a failure, for a change and for a read. The thing stays as it was.
+  await assert.rejects(thing.write(async () => null), /cannot read/);
+  assert.equal(thing.data, "changed");
+  fails = false;
+  await assert.rejects(thing.write(async () => null), /cannot read/);
+  assert.equal(thing.data, "read");
+  const cut = new Live("cut", async () => null);
+  await cut.again();
+  assert.deepEqual([cut.data, cut.ready], [undefined, true]);
+  assert.match(cut.error, /cannot read/);
 });
 
 test("the words of the person stay with their thing", async () => {
