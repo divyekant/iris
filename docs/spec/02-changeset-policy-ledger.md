@@ -1028,8 +1028,9 @@ applies it.
    - Two part undos of one entry can be open at the same time, if they have
      no message in common.
    - After the first part undo of an entry, the entry becomes `undone` only
-     when each message that it changed, and that is not gone, is back, and no
-     undo of it is open. A message that an undo skipped keeps its undo.
+     when one or more of its messages are back, each message that it changed,
+     and that is not gone, is back, and no undo of it is open. A message that
+     an undo skipped keeps its undo.
 
 An undo of an undo is a new action, not a delete of the record.
 

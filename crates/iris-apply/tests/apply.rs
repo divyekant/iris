@@ -1452,6 +1452,12 @@ impl Box {
         iris_apply::undo_messages(&self.store, ledger, ms, now())
     }
 
+    fn gone(&self, m: i64) {
+        self.store
+            .write(|tx| Ok(tx.execute("UPDATE message SET gone_at = 1 WHERE id = ?1", [m])?))
+            .unwrap();
+    }
+
     fn changesets(&self) -> i64 {
         self.store
             .read(|c| Ok(c.query_row("SELECT count(*) FROM changeset", [], |r| r.get(0))?))
@@ -3002,14 +3008,41 @@ fn a_part_undo_refuses_other_messages() {
     refused(entry, &[]);
     refused(entry, &ms);
     refused(entry + 999, &ms[..1]);
-    b.store
-        .write(|tx| Ok(tx.execute("UPDATE message SET gone_at = 1 WHERE id = ?1", [ms[1]])?))
-        .unwrap();
+    b.gone(ms[1]);
     refused(entry, &ms[..2]);
     // The gone message does not hold the entry open.
     let one = b.undo_part(entry, &ms[..1]).unwrap();
     applied(b.apply(one[0]));
     assert_eq!(b.entry_state(entry).0, "undone");
+    // Gone comes before back: the message has no undo and no answer.
+    b.gone(ms[0]);
+    let n = b.changesets();
+    assert!(matches!(b.undo_part(entry, &ms[..1]), Err(Error::Undo(_))));
+    assert_eq!(b.changesets(), n);
+}
+
+/// The last message goes while its part undo is open: that undo changes
+/// nothing, and the entry is undone, because the other message is back. If
+/// no message came back, the entry keeps its state (decision D18).
+#[test]
+fn a_gone_message_ends_a_part_undone_entry() {
+    let b = setup("part-gone", 60, Some(APPLY_POLICY));
+    let all = b.messages(IN_INBOX, 4);
+    for (back, ms) in [(true, &all[..2]), (false, &all[2..])] {
+        let a = b.approved("archive", ms, PERSON);
+        applied(b.apply(a));
+        let entry = b.entry(a);
+        let one = b.undo_part(entry, &ms[..1]).unwrap()[0];
+        let two = b.undo_part(entry, &ms[1..]).unwrap()[0];
+        if !back {
+            b.gone(ms[0]);
+        }
+        assert_eq!(applied(b.apply(one)).changed, u64::from(back));
+        b.gone(ms[1]);
+        assert_eq!(applied(b.apply(two)).changed, 0);
+        let want = if back { "undone" } else { "applied" };
+        assert_eq!(b.entry_state(entry).0, want, "back: {back}");
+    }
 }
 
 /// The person archives a message again at Gmail after it came back. The

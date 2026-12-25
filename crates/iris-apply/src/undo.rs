@@ -119,10 +119,10 @@ fn part(c: &Connection, ledger: i64, messages: &[i64]) -> iris_changeset::Result
             .optional()?;
         match row {
             None => return Err(refused(format!("l-{ledger} did not change m-{m}"))),
-            Some((back, _, open)) if back || open => {}
             Some((_, true, _)) => {
                 return Err(refused(format!("m-{m} is not in the mailbox now")));
             }
+            Some((back, _, open)) if back || open => {}
             Some(_) if part.contains(&m) => {}
             Some(_) => part.push(m),
         }
