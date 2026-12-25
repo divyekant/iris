@@ -195,8 +195,21 @@ test("an answer that failed after its page closed gives a notice with the way ba
   await page.evaluate(() => (location.hash = "#/settings"));
   await page.clock.runFor(1000);
   await notice.getByText("Look at “Task 2” again.").waitFor();
+  assert.match(await notice.innerText(), /^Undo did not work\. Your answer stays/);
   await notice.getByRole("button", { name: "Open" }).click();
   await page.waitForFunction(() => location.hash === "#/brief/c-2");
+  // No answer of the engine: it can have the step, so the notice does not say that it failed.
+  for (const [args, text] of [[["settle", "Done", "done"], "Iris does not know if it saved your answer"], [["unsettle"], "Iris does not know if Undo worked"]]) {
+    await page.evaluate(async ([name, ...more]) => {
+      const { UNREACHABLE } = await import("/src/api.ts");
+      (await import("/src/ui/settled.svelte.ts"))[name]("c-2", ...more, new Promise((_, bad) => setTimeout(() => bad(new Error(UNREACHABLE)), 1000)));
+    }, args);
+    await page.evaluate(() => (location.hash = "#/settings"));
+    await page.clock.runFor(1000);
+    await notice.getByText(text).waitFor();
+    await notice.getByRole("button", { name: "Open" }).click();
+    await page.waitForFunction(() => location.hash === "#/brief/c-2");
+  }
   // A newer answer took the place of the one that failed: that one says nothing.
   await fail("settle", "Done", "done");
   await page.evaluate(async () => (await import("/src/ui/settled.svelte.ts")).settle("c-2", "Back on Friday", "later", new Promise(() => {})));

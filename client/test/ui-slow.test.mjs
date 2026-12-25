@@ -19,6 +19,7 @@ async function start(options, at, hash = "#/brief/slow") {
   await page.route("**/api/status", async (route) => (at.status ? route.fulfill({ status: at.status, json: { error: "The store is busy." } }) : route.fulfill({ json: { ...(await (await route.fetch()).json()), ...at.say } })));
   await page.route("**/api/model/try", async (route) => {
     page.tries++;
+    if (at.lost) return route.abort();
     if (at.fail) return route.fulfill({ status: 500, json: { error: "The store is busy." } });
     at.say = { model_fails: true };
     return route.fulfill({ json: { ...(await (await route.fetch({ url: `${base}api/status`, method: "GET", postData: undefined })).json()), ...at.say } });
@@ -85,11 +86,16 @@ test("the next try needs money: the page says so, and does not say that Iris tri
   await page.close();
 });
 
-test("a try that did not reach the engine says so and keeps the button", async () => {
+test("a try that failed says so and keeps the button, and a try with no answer says that Iris does not know", async () => {
   const page = await start(DESKTOP, { say: { model_retry_at: LATER, model_fails: true }, fail: true });
   await page.getByRole("button", { name: "Try now" }).click();
   await page.getByText("Iris could not try now. The store is busy.").waitFor();
   assert.equal(await page.getByRole("button", { name: "Try now" }).count(), 1);
+  // No answer: the engine can have ended the wait, so the page does not say that it did not work.
+  page.at.lost = true;
+  await page.getByRole("button", { name: "Try now" }).click();
+  await page.getByText("Iris does not know if it ended the wait. Reload the page to see.").waitFor();
+  assert.equal(await page.getByText("Iris could not try now").count(), 0);
   await page.close();
 });
 

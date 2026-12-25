@@ -1,6 +1,6 @@
 <!-- The AI that reads the mail does not answer. Iris tries again by itself, so the page says when, and what works until then. -->
 <script lang="ts">
-  import { own, postStatus } from "../../api";
+  import { own, postStatus, silence, wrote } from "../../api";
   import { silent } from "../brief";
   import { change } from "../motion";
   import { open } from "../nav.svelte.ts";
@@ -32,8 +32,9 @@
     try {
       await status.write(async () => void (await postStatus("model/try", {})));
     } catch (e) {
-      const why = own(e);
-      change(() => (wrong = why ? `Iris could not try now. ${why}` : "Iris could not try now."));
+      // With no answer, the engine can have ended the wait.
+      const why = `Iris could not try now. ${own(e)}`.trim();
+      change(() => (wrong = silence(e) ? wrote(e, "ended the wait", why) : why));
     }
     change(() => (busy = false));
   }

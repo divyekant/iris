@@ -601,13 +601,16 @@ export function own(error: unknown): string {
   return text === access.problem ? "" : text;
 }
 
+/** The engine gave no answer, so it can have done what the request asked for. */
+export const silence = (error: unknown): boolean => error instanceof Error && error.message === UNREACHABLE;
+
 /**
  * The text that a view shows for a failed write. When the engine gave no answer,
  * the engine can have stored the write, so the text says that Iris does not know (issue 706).
  * `what` completes "Iris does not know if it ...". `otherwise` is for an error with no words.
  */
 export function wrote(error: unknown, what: string, otherwise: string): string {
-  if (error instanceof Error && error.message === UNREACHABLE) return `Iris does not know if it ${what}. Reload the page to see.`;
+  if (silence(error)) return `Iris does not know if it ${what}. Reload the page to see.`;
   return own(error) || otherwise;
 }
 
