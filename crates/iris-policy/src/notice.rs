@@ -256,21 +256,37 @@ pub fn one_line(s: &str) -> String {
         .join(" ")
 }
 
-/// The SQL condition "the notice is open": not done, its mail is not
+/// The SQL condition "a read can show the notice, done or not": its mail is not
 /// hostile mail now, and a job notice is for the newest event of its job (an
 /// answer, a wait or an end closes it with no write). A mark that came after the notice (a model `phishing`
 /// mark, a `hostile` sender, the label `SPAM`, a pending link check) hides
 /// the notice, so a notice never points to phishing (decision D33). The
 /// content cleanup of gone mail marks such a notice done before it deletes
-/// the evidence (`Store::clean_gone`). Each read of notices and the system
-/// notice ([`is_open`]) use it.
-const OPEN: &str = concat!(
-    "done_at IS NULL AND NOT EXISTS (SELECT 1 FROM message m WHERE m.id = notice.message_id AND (",
-    iris_store::hostile_mail!(),
-    " OR ",
-    iris_store::may_be_hostile!(),
-    ")) AND (notice.job_event_id IS NULL OR notice.job_event_id = \
+/// the evidence (`Store::clean_gone`).
+macro_rules! shown {
+    () => {
+        concat!(
+            "NOT EXISTS (SELECT 1 FROM message m WHERE m.id = notice.message_id AND (",
+            iris_store::hostile_mail!(),
+            " OR ",
+            iris_store::may_be_hostile!(),
+            ")) AND (notice.job_event_id IS NULL OR notice.job_event_id = \
      (SELECT max(e.id) FROM job_event e WHERE e.job_id = notice.job_id))"
+        )
+    };
+}
+
+/// The SQL condition "the notice is open": not done, and `shown!`. Each
+/// list of notices and the system notice ([`is_open`]) use it.
+const OPEN: &str = concat!("done_at IS NULL AND ", shown!());
+
+/// The SQL condition of [`get`] and [`reopen`]: `shown!`, and a notice that is
+/// done still has the row of its mail. Without the row, Iris cannot say if the
+/// model read the mail ([`checked_sql`]), so the words stay hidden.
+const KNOWN: &str = concat!(
+    shown!(),
+    " AND (done_at IS NULL OR notice.message_id IS NULL
+           OR EXISTS (SELECT 1 FROM message k WHERE k.id = notice.message_id))"
 );
 
 /// The SQL condition "the notice interrupts": a rule notice, or a job
@@ -298,6 +314,20 @@ pub fn is_open(conn: &Connection, id: i64) -> Result<bool> {
         [id],
         |r| r.get(0),
     )?)
+}
+
+/// The notice `id` as a read shows it now, and true when it is done. `None` if
+/// no notice has the ID, or if Iris does not show it ([`KNOWN`]).
+pub fn get(conn: &Connection, id: i64) -> Result<Option<(Notice, bool)>> {
+    let Some(n) = select(conn, &format!("WHERE id = ?1 AND {KNOWN}"), [id])?.pop() else {
+        return Ok(None);
+    };
+    let done = conn.query_row(
+        "SELECT done_at IS NOT NULL FROM notice WHERE id = ?1",
+        [id],
+        |r| r.get(0),
+    )?;
+    Ok(Some((n, done)))
 }
 
 /// The notices that are open, newest first, at most [`LIST_MAX`].
@@ -416,5 +446,16 @@ pub fn done(store: &Store, id: i64, now_ms: i64) -> Result<bool> {
             .query_row("SELECT 1 FROM notice WHERE id = ?1", [id], |_| Ok(()))
             .optional()?
             .is_some())
+    })
+}
+
+/// Takes back [`done`]: the notice `id` is open again. False if [`get`] does
+/// not show it. A notice that is open stays as it is.
+pub fn reopen(store: &Store, id: i64) -> Result<bool> {
+    store.write(|tx| {
+        Ok(tx.execute(
+            &format!("UPDATE notice SET done_at = NULL WHERE id = ?1 AND {KNOWN}"),
+            [id],
+        )? > 0)
     })
 }

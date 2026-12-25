@@ -355,7 +355,7 @@ pub fn ledger_entry(store: &Store, id: &str) -> Result<Option<LedgerEntry>> {
 }
 
 /// The row ID of `l-<n>`, only in its canonical form.
-fn parse_id(id: &str) -> Option<i64> {
+pub(crate) fn parse_id(id: &str) -> Option<i64> {
     id.strip_prefix("l-").and_then(crate::review::parse_after)
 }
 

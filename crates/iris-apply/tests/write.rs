@@ -323,7 +323,7 @@ fn a_reply_to_an_old_parent_is_refused() {
     // A reply to an earlier writer can be a first contact: the person
     // confirms the warnings that the engine names.
     let flags: Vec<String> = match r {
-        Err(Refusal::Flags(f)) => f,
+        Err(Refusal::Flags { flags, .. }) => flags,
         Ok(_) => vec![],
         other => panic!("{other:?}"),
     };
@@ -603,7 +603,7 @@ fn the_person_sees_each_warning_before_the_send() {
         KEY,
         &[],
     );
-    let Err(Refusal::Flags(flags)) = r else {
+    let Err(Refusal::Flags { flags, .. }) = r else {
         panic!("{r:?}")
     };
     assert!(flags.iter().any(|f| f == "money"), "{flags:?}");
