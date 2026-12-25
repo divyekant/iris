@@ -737,12 +737,15 @@ export const jobDetails: Record<string, JobDetail> = {
       { id: "cs-34", at: at(16, 18, 38), state: "open", why: "Reply to Dana: accept clause 7 and ask for the signature.", actions: { in_review: 1 } },
     ],
     threads: { "t-8841": { id: "m-90211", thread: "t-8841", date: at(16, 16, 2), from: dana, subject: "Re: Northwind contract, final version", labels: ["INBOX"], gone: false } },
-    scope: [{ id: "t-8841", kind: "thread", label: "Northwind contract, final version", messages: 4 }],
+    scope: [{ id: "t-8841", kind: "thread", label: "Northwind contract, final version", messages: 4, newest: "m-90211" }],
+    session: { id: "se-2", agent: "claude-code", state: "ended", end: "job_state", exit: null, ended: at(16, 18, 41) },
   },
   "j-14": {
-    job: { ...jobs["j-14"], events: [{ at: at(16, 8), state: "working", by: "person" }, { at: at(16, 10, 2), state: "needs_you", by: "agent", question: jobs["j-14"].question, why: "The amounts do not agree." }] },
+    job: { ...jobs["j-14"], events: [{ at: at(16, 8), state: "working", by: "person" }, { at: at(16, 10, 2), state: "needs_you", by: "agent", question: jobs["j-14"].question, options: ["Pay 2,400 EUR", "Ask Brightline"] }] },
     changesets: [],
     threads: {},
+    session: { id: "se-4", agent: "claude-code", state: "ended", end: "job_state", exit: null, ended: at(16, 10, 2) },
+    scope: [{ id: "t-5001", kind: "thread", label: "Invoice Q4-118", messages: 3, newest: "m-5001" }, { id: "t-5002", kind: "thread", label: "Quote for Q4", messages: 1, newest: null }],
   },
   // The engine moved the job on its due date (decision D24).
   "j-16": {
@@ -825,6 +828,7 @@ export function answer(path: string): unknown {
   if (name === "messages" && id && url.pathname.endsWith("/files")) return files(id);
   if (name === "messages" && id) return message(id);
   if (name === "messages" && q.get("ids")) return { messages: q.get("ids")!.split(",").map(summaryOf) };
+  if (name === "changesets" && id && url.pathname.endsWith("/would")) return changesets.some((c) => c.id === id) ? { would: [] } : undefined;
   if (name === "changesets" && id && url.pathname.endsWith("/comments")) return changesets.some((c) => c.id === id) ? { comments: comments[id] ?? [] } : undefined;
   if (name === "changesets" && id && url.pathname.endsWith("/drafts")) return drafts[id] ? { drafts: drafts[id] } : undefined;
   if (name === "changesets" && id) return changesets.find((c) => c.id === id);

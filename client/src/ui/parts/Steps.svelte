@@ -1,16 +1,18 @@
 <!-- What happened, as one line of time. The violet dot is now. -->
 <script lang="ts" module>
-  /** `at`: the time in words. `quote`: words of an agent, a mail or a person. */
-  export type Passed = { at: string; text: string; quote?: string };
+  import type { Step } from "./types";
+  /** `at`: the time in words. `quote`: words of an agent, a mail or a person. `act`: the way to the page of this step. */
+  export type Passed = { at: string; text: string; quote?: string; act?: Pick<Step, "label" | "act"> };
 </script>
 
 <script lang="ts">
+  import Way from "./Way.svelte";
   let { steps }: { steps: Passed[] } = $props();
 </script>
 
 <ol>
-  {#each steps as { at, text, quote }, i (i)}
-    <li><time class="fine muted">{at}</time><i></i><div>{text}{#if quote}<p>{quote}</p>{/if}</div></li>
+  {#each steps as { at, text, quote, act }, i (i)}
+    <li><time class="fine muted">{at}</time><i></i><div>{text}{#if quote}<p>{quote}</p>{/if}{#if act}<div class="to"><Way {...act} /></div>{/if}</div></li>
   {/each}
 </ol>
 
@@ -54,6 +56,9 @@
     width: 2px;
     margin-left: 1px;
     background: var(--tint-line);
+  }
+  .to {
+    margin-top: 4px;
   }
   p {
     margin-top: 8px;

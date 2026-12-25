@@ -40,7 +40,10 @@ export class Live<T> {
   }
 
   /** `next` is the answer of a step that started at `from`. */
-  #good(next: T, from: number): void {
+  #good(next: T | null, from: number): void {
+    // `post` and `get` give null for an answer that nobody can read, such as one that was cut. It says nothing about the
+    // thing, so it is a failure and never the state.
+    if (next === null) throw new Error("Iris got an answer that it cannot read. Try again.");
     const put = () => ((this.data = next), (this.since = from));
     // The same answer moves nothing and draws nothing.
     if (JSON.stringify(next) === JSON.stringify(this.data)) this.since = from;
@@ -76,10 +79,10 @@ export class Live<T> {
 
   /**
    * Change this thing. `work` sends the change, and gives the new state if the engine answers with it.
-   * With no new state, a read follows. A failed change reads too, because the engine can have it, and
-   * then throws: use `wrote` of `api.ts` for the words.
+   * With no new state, a read follows. A failed change, or an answer that nobody can read (null), reads too, because the
+   * engine can have it, and then throws: use `wrote` of `api.ts` for the words.
    */
-  async write(work: () => Promise<T | void>): Promise<void> {
+  async write(work: () => Promise<T | void | null>): Promise<void> {
     const sent = this.#step(async (from) => {
       const next = await work();
       // The new state is an answer of now, so an old failure is over.

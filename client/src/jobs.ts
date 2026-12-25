@@ -109,7 +109,8 @@ export function idle(page: Pick<JobPage, "sessions">, job: Job): { said: string;
 }
 
 /** A working job that no agent works on now, with the words of `idle`. */
-export type Idle = { job: Job; said: string; ended?: string };
+/** `session`: the last one of the job. */
+export type Idle = { job: Job; said: string; ended?: string; session?: string };
 
 /** The working jobs that no agent works on now (issue 791), for the brief: each page of working jobs. */
 export async function loadIdle(): Promise<Idle[]> {
@@ -119,7 +120,7 @@ export async function loadIdle(): Promise<Idle[]> {
     const page: JobPage = await get<JobPage>(`jobs?state=working&limit=200${next ? `&after=${encodeURIComponent(next)}` : ""}`);
     for (const job of page.jobs) {
       const i = job.state === "working" ? idle(page, job) : null;
-      if (i) out.push({ job, ...i });
+      if (i) out.push({ job, ...i, session: page.sessions?.[job.id]?.id });
     }
     next = page.next;
   } while (next);
@@ -247,6 +248,9 @@ async function detailOf(answer: Promise<JobDetail | null>): Promise<JobDetail> {
 export function endJob(id: string, end: "complete" | "cancel"): Promise<JobDetail> {
   return detailOf(post<JobDetail>(`jobs/${encodeURIComponent(id)}/finish`, { end }));
 }
+
+/** Iris works on the job from now on. `usd` is the most that the page said, so it is the limit also when the usual limit changed since then. */
+export const startIris = (id: string, usd: string): Promise<JobDetail | null> => post(`jobs/${id}/run`, { agent: "iris", limit_usd: usd });
 
 /** End the wait of job `id` early (issue 959), for the job that the person saw: `events` is the number of its events then. The answer is the job, as `loadJob` gives it. */
 export function wakeJob(id: string, events: number): Promise<JobDetail> {

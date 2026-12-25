@@ -95,6 +95,16 @@ test("each answer with the state of now ends an old failure, also the answer to 
   assert.deepEqual([thing.data, thing.error, thing.status], [undefined, "The engine answered 500.", 500]);
   await thing.write(async () => "changed");
   assert.deepEqual([thing.data, thing.error, thing.status, thing.ready], ["changed", "", 0, true]);
+  // An answer that nobody can read (null) is a failure, for a change and for a read. The thing stays as it was.
+  await assert.rejects(thing.write(async () => null), /cannot read/);
+  assert.equal(thing.data, "changed");
+  fails = false;
+  await assert.rejects(thing.write(async () => null), /cannot read/);
+  assert.equal(thing.data, "read");
+  const cut = new Live("cut", async () => null);
+  await cut.again();
+  assert.deepEqual([cut.data, cut.ready], [undefined, true]);
+  assert.match(cut.error, /cannot read/);
 });
 
 test("the words of the person stay with their thing", async () => {
