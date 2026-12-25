@@ -318,3 +318,22 @@ test("observe mode holds a mail also when only a step waits that Iris does in ea
   assert.equal(await said(page, /^Leaves/).count(), 0);
   await end(page);
 });
+
+test("a mail that leaves while the person reads an older version of the request says that it left, and when", async () => {
+  const label = (n) => action(n, "label", 5002, 35, { args: { label: "Receipts" } });
+  const { page, at } = await start(DESKTOP, one());
+  await button(page, "Approve").click();
+  await comes(page, /^Leaves in 0:/);
+  at.revise([label(2)], "And a label.");
+  await comes(page, "And a label.");
+  at.revise([label(3)], "And another label.");
+  await comes(page, "There is a new version");
+  await said(page, /^Leaves in 0:/).waitFor();
+  at.skip = 90_000;
+  await comes(page, /^Sent at/);
+  await said(page, "There is a new version").waitFor();
+  await button(page, "Read the new version").click();
+  await said(page, "And another label.").waitFor();
+  await said(page, /^Sent at/).waitFor();
+  await end(page);
+});

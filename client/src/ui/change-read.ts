@@ -99,7 +99,8 @@ async function letters(c: Changeset, shows: Record<string, Lined[]>, had: Letter
 /** Read the request. `had` is the answer before: the first mails of a version do not change. */
 export async function load(id: string, had?: Read): Promise<Read> {
   const c = await get<Changeset>(`changesets/${encodeURIComponent(id)}`);
-  const mine = asked(c).filter((a) => a.decision?.by === "person" && a.ledger).map((a) => a.ledger as string);
+  // A mail of an older version leaves the request when it left. Its card on the page still says when.
+  const mine = [...asked(c), ...c.actions.filter((a) => a.verb === "send")].filter((a) => a.decision?.by === "person" && a.ledger).map((a) => a.ledger as string);
   // A hint only. Without it, the page works as before.
   const hints = asked(c).some((a) => a.decision?.state === "proposed") ? get<{ would: Would[] }>(`changesets/${encodeURIComponent(id)}/would`).then((w) => w.would, () => []) : [];
   // A change of an older version can wait again (spec 2, section 5.5). The reason of the newest version is not about it.

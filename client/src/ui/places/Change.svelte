@@ -240,15 +240,17 @@
   const others = $derived(result ? result.yes.filter((a) => a.verb !== "send") : []);
   // A mail that waits to leave has its card with "Stop it" in each state of the request: a rule can approve it, and the
   // author can send a new version in its minute. The card stays until the page closes, to say what became of the mail.
+  // It comes from the newest answer of the engine, also while the person reads an older version.
+  const newest = $derived(doc.data ?? it);
   let went = $state.raw<string[]>([]);
   $effect(() => {
-    const now = (c ? shown(c) : []).filter((a) => a.verb === "send" && waited(a)).map(key);
+    const now = (newest ? shown(newest.c) : []).filter((a) => a.verb === "send" && waited(a)).map(key);
     untrack(() => now.some((k) => !went.includes(k)) && (went = [...new Set([...went, ...now])]));
   });
   const mails = $derived.by((): Action[] => {
     const mine = result ? result.yes.filter((a) => a.verb === "send") : [];
     // The minute runs on while your answer waits for its 5 seconds, so this is the mail as the engine has it.
-    return [...(c?.actions ?? []).filter((a) => a.verb === "send" && !same(mine, a) && !waits(a) && (went.includes(key(a)) || waited(a))), ...mine];
+    return [...(newest?.c.actions ?? []).filter((a) => a.verb === "send" && !same(mine, a) && !waits(a) && (went.includes(key(a)) || waited(a))), ...mine];
   });
   const hint = (a: Action) => ({ approved: "Your rules allow this. Iris does it without a question when it follows them.", denied: "Your rules say no to this.", in_review: "" })[it?.would[key(a)]?.outcome ?? "in_review"];
   const rules = $derived(seen ? ruled(seen).filter((a) => !same(mails, a)) : []);
@@ -304,7 +306,7 @@
       {@const letter = letters[key(a)]}
       <Leaving
         draft={a.targets.drafts?.[0] ?? ""} title={`The mail to ${(letter && whom(letter)) || "its receiver"}`} text={letter ? plain(letter.body) : "Iris does not have the words of this mail any more."}
-        end={goes?.state === "waits" && c.actions.some((b) => key(b) === key(a) && waits(b)) ? "Leaves one minute after these 5 seconds" : became(a, a.ledger ? it.entries[a.ledger] : undefined)} halt={halts([a])} ended={() => doc.again()}
+        end={goes?.state === "waits" && c.actions.some((b) => key(b) === key(a) && waits(b)) ? "Leaves one minute after these 5 seconds" : became(a, a.ledger ? newest?.entries[a.ledger] : undefined)} halt={halts([a])} ended={() => doc.again()}
       />
     {/each}
 
