@@ -21,6 +21,7 @@
   import { HOLD } from "../../act";
   import { own, post, UNREACHABLE, type Action, type Changeset, type Status } from "../../api";
   import { key, mail, shown, waits } from "../../review";
+  import { stopState } from "../../stop.svelte.ts";
   import { along, answer, approve, asked, asks, did, detail, ended, fate, listens, looks, nothing, replied, ruled, some, title, wanted, who, type Answer, type Halt } from "../change";
   import { batches, load, type Read } from "../change-read";
   import { live, type Live } from "../load.svelte.ts";
@@ -44,7 +45,6 @@
   // svelte-ignore state_referenced_locally
   const doc: Live<Read> = live<Read>(`request:${id}`, 5000, () => load(id, doc.data));
   const status = live<Status>("status", 30_000);
-  const stop = live<{ stopped: boolean }>("stop", 30_000);
   // svelte-ignore state_referenced_locally
   const mine = words(id);
 
@@ -71,7 +71,7 @@
   const seen = $derived(c && busy && now.end ? ended(c) : c);
   const all = $derived(seen ? asked(seen) : []);
   const waiting = $derived(all.filter(waits));
-  const halt: Halt = $derived(stop.data?.stopped ? "stopped" : looks(status.data?.mode, waiting.length ? waiting : all) ? "looks" : "");
+  const halt: Halt = $derived(stopState.stopped ? "stopped" : looks(status.data?.mode, waiting.length ? waiting : all) ? "looks" : "");
   const by = $derived(c ? who(c) : "");
   const face: FaceLook = $derived({ icon: by === "Iris" ? "iris" : "agent", square: true });
   const tick = (a: Action) => `${id}:${key(a)}`;
@@ -175,7 +175,7 @@
   const bar: Bar | undefined = $derived.by(() => {
     if (!c || result || asking) return go;
     if (lost) return { tell: "Iris does not answer, so you cannot decide now.", main: { label: "Try again", act: () => void doc.again() } };
-    if (fresh) return { tell: "Your answer is for the newest version only.", main: { label: "Read the new version", tone: "go", act: () => (kept = doc.data) } };
+    if (fresh) return { tell: "Your answer is for the newest version only.", main: { label: "Read the new version", tone: "go", local: true, act: () => (kept = doc.data) } };
     // The author writes a new version, so the engine takes no approval of this one.
     if (c.state === "draft") return { tell: `${by} writes a new version. It comes back to your brief.`, no: { label: "No", act: withdraw }, main: go?.main };
     const no: Press = { label: "No", act: () => decide([]) };

@@ -47,6 +47,7 @@ export function look() {
     say: say && { ...say, copy: say.e.cloneNode(true) as HTMLElement },
     menu: part(".menu"),
     notice: part(".notice"),
+    band: part(".band"),
     dock: dock(),
   };
 }
@@ -81,6 +82,7 @@ export function play(was: Seen, way: Way): void {
 }
 
 function show(was: Seen, way: Way): void {
+  if (way.band) return band(was);
   const page = one(".pane .scroll");
   const same = !!page && page === was.scroll?.e;
   if (same) read(was, page);
@@ -339,6 +341,23 @@ function notice(was: Seen): void {
   const edge = (r: Spot): Keyframe => ({ transform: r.top < innerHeight / 2 ? "translateY(calc(-100% - 16px))" : "translateY(calc(100% + 24px))", opacity: 0 });
   if (now && now.e !== was.notice?.e) glide(now.e, edge(now.r), SHOWN);
   if (!now && was.notice) leave(was.notice.e, was.notice.r, one(".notices"), edge(was.notice.r));
+}
+
+/** The band opens and closes at the top, and pushes all below it. */
+function band(was: Seen): void {
+  const now = part(".band");
+  const app = one(".app");
+  if (!app || !moves()) return;
+  const high = (h: number): Keyframe => ({ height: `${h}px`, minHeight: 0, overflow: "clip", ...(!h && { paddingTop: 0, paddingBottom: 0 }) });
+  const from = was.band?.r.height ?? 0;
+  if (now) {
+    const { paddingTop, paddingBottom } = getComputedStyle(now.e);
+    if (Math.abs(now.r.height - from) > 1) glide(now.e, high(from), { ...high(now.r.height), paddingTop, paddingBottom });
+  } else if (was.band) {
+    const { paddingTop } = getComputedStyle(app);
+    leave(was.band.e, was.band.r, app, high(0), TIME.move, high(from));
+    glide(app, { paddingTop: `calc(${paddingTop} + ${from}px)` }, { paddingTop });
+  }
 }
 
 // The main button took other words under the finger.
