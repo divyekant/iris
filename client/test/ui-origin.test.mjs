@@ -29,3 +29,26 @@ test("a slow answer of an earlier request never takes the place of a later mail"
   assert.equal((await read("m-1")).mail.text, "The new text.");
   assert.equal(open.length, 2, "The page has the mail, so it does not ask for it again.");
 });
+
+test("a mail that the page has stays when a new read of it fails, with the danger that the engine names", async (t) => {
+  const was = globalThis.fetch;
+  t.after(() => (globalThis.fetch = was));
+  const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+  const mail = { id: "m-1", from: { name: "Dana", address: "dana@northwind.example" }, text: "Hi.", gone: false, hostile: [], released: [], items: [] };
+  for (const [holds, now, want] of [
+    [[], { gone: false, held: true }, { gone: false, holds: ["other"] }],
+    // Iris let the mail in since then. Only a full read says so.
+    [["link"], { gone: false, held: false }, { gone: false, holds: ["link"] }],
+    [["link"], { gone: true }, { gone: true, holds: ["link"] }],
+    [["check"], { gone: false, held: true }, { gone: false, holds: ["check"] }],
+  ]) {
+    let fails = false;
+    globalThis.fetch = async (url) => (String(url).includes("messages?ids=") ? json({ messages: [{ id: "m-1", ...now }] }) : fails ? json({ error: "The store is busy." }, 503) : json({ ...mail, holds }));
+    const read = reader();
+    await read("m-1");
+    fails = true;
+    for (let i = 0; i < 2; i++) assert.deepEqual(await read("m-1"), { mail: { ...mail, holds, ...want } });
+    fails = false;
+    assert.deepEqual(await read("m-1"), { mail: { ...mail, holds } }, "The next read that works counts.");
+  }
+});

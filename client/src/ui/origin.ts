@@ -26,7 +26,8 @@ export function opened(doc: Pick<Live<unknown>, "since" | "failed">): () => bool
  * Gives a read for one page. A mail that came is read again only when Iris holds it since then, or holds it no more, when
  * the mail left the mailbox, and while Iris still looks at its links. When the engine does not say it, the read
  * fails: then the page says that it can be old. A mail that does not come in 5 seconds stops nothing: the page shows the
- * thing without it, and the next read has the mail when it came since then.
+ * thing without it, and the next read has the mail when it came since then. A page that has the mail keeps it, with what the
+ * engine said about it a moment ago: so a danger that Iris knows stays on the page.
  */
 export function reader(): (id: string | undefined) => Promise<Origin> {
   const mails = new Map<string, { mail: Message; is: "gone" | boolean; at: number }>();
@@ -39,6 +40,8 @@ export function reader(): (id: string | undefined) => Promise<Origin> {
     const is = now?.gone ? "gone" : !!now?.held;
     if (had && !danger(had.mail).waits && is === had.is) return { mail: had.mail };
     const at = moment();
+    // The full read says why Iris holds the mail. Without it, the page still knows that Iris does.
+    const kept = (): Origin => (had ? { mail: { ...had.mail, gone: is === "gone", holds: is === true && !had.mail.holds.length ? ["other"] : had.mail.holds } } : { lost: "fails" });
     try {
       const mail = await patient(
         get<Message>(`messages/${id}`).then((mail) => {
@@ -47,9 +50,9 @@ export function reader(): (id: string | undefined) => Promise<Origin> {
           return mail;
         }),
       );
-      return mail ? { mail } : { lost: "fails" };
+      return mail ? { mail } : kept();
     } catch (e) {
-      return { lost: (e as { status?: number }).status === 404 ? "gone" : "fails" };
+      return (e as { status?: number }).status === 404 ? { lost: "gone" } : kept();
     }
   };
 }

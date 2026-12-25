@@ -456,6 +456,25 @@ test("Iris finds a danger while the page is open: the field for a reply and the 
   await end(page);
 });
 
+test("Iris finds a danger, and the full mail does not come: the links and the field for a reply go away all the same", async () => {
+  const world = things();
+  const mail = world.mails["t-10"].at(-1);
+  mail.text += " [Read it](https://files.northwind.example/c)";
+  const safe = engine(world);
+  const reply = safe["threads/t-10/reply"]();
+  const page = await at(DESKTOP, { ...safe, "threads/t-10/reply": () => reply }, "#/brief/c-311");
+  await page.locator("textarea").waitFor();
+  await page.locator(".mail a[href]").first().waitFor();
+  mail.holds = ["link"];
+  // The read of the conversation still has the answer from before.
+  page.answers = { ...page.answers, "messages/m-103": 503 };
+  await page.clock.runFor(61_000);
+  await page.getByText("Do not trust this mail").waitFor();
+  await page.locator("textarea").waitFor({ state: "detached" });
+  assert.equal(await page.locator("article.page a[href]").count(), 0);
+  await end(page);
+});
+
 test("the conversation knows first that the mail is dangerous: no link opens, and the page of the mail is no step", async () => {
   const world = things();
   const answers = engine(world);

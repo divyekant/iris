@@ -12,7 +12,7 @@
   import { live, type Live } from "../load.svelte.ts";
   import { change } from "../motion";
   import { open } from "../nav.svelte.ts";
-  import { by, distrusted, entry, leave, opened, quotes, way } from "../origin";
+  import { by, distrusted, entry, leave, opened, quotes, unsure, way } from "../origin";
   import AddTopic from "../parts/AddTopic.svelte";
   import Facts from "../parts/Facts.svelte";
   import Leaves from "../parts/Leaves.svelte";
@@ -180,12 +180,14 @@
 
   // svelte-ignore state_referenced_locally
   const join = joining(id);
-  const who = $derived(by(other(item), fake));
+  /** The page cannot say who wrote it: Iris does not trust the mail that made the thing, or nobody could read that mail. */
+  const dim = $derived(fake || (unsure(it.from) && !list.some((m) => m.id === origin(item))));
+  const who = $derived(by(other(item), dim));
   const name = $derived(party(who));
   const call = $derived(service ? name : calls(who?.name ?? null) || name);
   const line = $derived(talk ? (item.your_turn && !said ? `${name} waits for you` : `A conversation with ${name}`) : said || !name ? name || "To do" : owed ? `${name} promised this` : `${name} waits for this`);
   // The sender of a mail that Iris does not trust can put a false name in the title.
-  const title = $derived(!fake ? item.title : talk ? "A conversation" : owed ? "A promise" : "Something to do");
+  const title = $derived(!dim ? item.title : talk ? "A conversation" : owed ? "A promise" : "Something to do");
   const chip = $derived(said ? undefined : dueChip(item.due));
   const day = $derived(item.due?.date ?? (item.due?.at && dayOf(item.due.at)));
   const facts = $derived([
@@ -258,7 +260,7 @@
   {#if did.wrong}<p class="box look" role="alert">{did.wrong}</p>{/if}
   {#each twins as twin (twin)}<p class="note">Maybe the same thing came again. <Way label="Look at the new one" act={() => open(twin)} /></p>{/each}
   {#if stays}<p class="note">The conversation of this mail still waits in your brief. <Way label="Open the conversation" act={() => open(it.talk?.item.id ?? "")} /></p>{/if}
-  {#if it.summary && !fake}
+  {#if it.summary && !dim}
     <p class="lead">{it.summary.text}</p>
     <p class="note">Iris wrote this summary from the {it.summary.upTo ? `mails up to ${fullDay(it.summary.upTo)}, ${clockTime(it.summary.upTo)}` : "newest mail"}. Read the mail for the exact words.</p>
   {/if}
