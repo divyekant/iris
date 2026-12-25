@@ -1,0 +1,608 @@
+//! Tests of Later (card R6-41, docs/specs/2026-12-25-later-and-decisions.md):
+//! the person sets a thing of the brief aside until a day.
+
+use iris_api::gate::{answer, gate_page};
+use iris_api::{brief_section, later, remove_later, set_later, Brief, Error};
+use serde_json::{json, Value};
+
+mod things;
+use things::*;
+
+/// The things of [`ALL`] that the new brief shows: the lists of the brief,
+/// and the lists of the other endpoints with no ID of `away`.
+fn shown(b: &Brief) -> Vec<&'static str> {
+    let has = |s: &iris_api::Section, id: &str| {
+        assert_eq!(s.count, s.items.len() as i64);
+        s.items.iter().any(|d| d["id"] == id)
+    };
+    ALL.into_iter()
+        .filter(|id| match *id {
+            V => has(&b.conversations, id),
+            C => has(&b.you_owe, id),
+            P => {
+                assert_eq!(b.gate.count, b.gate.senders.len() as i64);
+                b.gate.senders.iter().any(|s| s.id == *id)
+            }
+            _ => !b.later.away.contains_key(*id),
+        })
+        .collect()
+}
+
+fn things(b: &Brief) -> Vec<&str> {
+    assert_eq!(b.later.page.count, b.later.page.things.len() as i64);
+    b.later.page.things.iter().map(|t| t.id.as_str()).collect()
+}
+
+/// Each kind: away until its day, and back at the start of the day.
+#[test]
+fn each_thing_goes_away_until_its_day() {
+    let l = Later::new("each");
+    assert_eq!(shown(&l.brief(NOW)), ALL);
+    assert_eq!(l.brief(NOW).review.changesets, 1);
+    for (n, id) in ALL.iter().enumerate() {
+        let t = l.set(id, TOMORROW).unwrap().unwrap();
+        assert_eq!((t.id.as_str(), t.until.as_str()), (*id, TOMORROW));
+        assert!(t.title.is_some_and(|t| !t.is_empty()), "{id}");
+        // The ledger entry of `defer` has the time of the computer.
+        if *id != C {
+            assert_eq!(t.since.as_deref(), Some("2099-11-16T12:00:00Z"), "{id}");
+        }
+        assert!(t.since.is_some(), "{id}");
+        let b = l.brief(NOW);
+        assert_eq!(shown(&b), ALL[n + 1..], "{id}");
+        assert_eq!(things(&b).len(), n + 1);
+    }
+    let b = l.brief(NOW);
+    assert_eq!((b.review.changesets, b.review.actions), (0, 0));
+    let page = brief_section(&l.store, NOW, "conversations", 50, None)
+        .unwrap()
+        .unwrap();
+    assert_eq!(page.section.count, 0);
+    assert_eq!(gate_page(&l.store, NOW, false, 50, None).unwrap().count, 0);
+    // The last moment of the day, and the start of the next one.
+    let midnight = NOW + 12 * HOUR;
+    assert_eq!(things(&l.brief(midnight - 1)).len(), ALL.len());
+    // The commitment waits for the next step of the engine, in one place.
+    let b = l.brief(midnight);
+    assert_eq!(things(&b), [C]);
+    assert_eq!(shown(&b).len(), ALL.len() - 1);
+    l.store.reopen_deferred(midnight).unwrap();
+    let b = l.brief(midnight);
+    assert_eq!(shown(&b), ALL);
+    assert!(things(&b).is_empty() && b.later.away.is_empty());
+}
+
+/// The day starts in the time zone of the owner, not in UTC.
+#[test]
+fn the_day_is_of_the_owner() {
+    let l = Later::new("zone");
+    l.store.set_time_zone(Some("America/Los_Angeles")).unwrap();
+    l.set(J, TOMORROW).unwrap().unwrap();
+    // 2026-11-17 00:00 in Los Angeles is 08:00 UTC.
+    assert_eq!(things(&l.brief(NOW + 20 * HOUR - 1)), [J]);
+    assert!(things(&l.brief(NOW + 20 * HOUR)).is_empty());
+    // 2026-11-17 01:00 UTC is still the 16th there, so the 17th is later.
+    assert!(set_later(&l.store, W, TOMORROW, NOW + 13 * HOUR)
+        .unwrap()
+        .is_some());
+    l.store.set_time_zone(Some("UTC")).unwrap();
+    assert!(things(&l.brief(NOW + 13 * HOUR)).is_empty());
+}
+
+#[test]
+fn a_new_event_brings_a_thing_back() {
+    let l = Later::new("event");
+    for id in [V, P, CS, J, W] {
+        l.set(id, "2099-12-24").unwrap().unwrap();
+    }
+    let left = |l: &Later| {
+        things(&l.brief(NOW))
+            .into_iter()
+            .map(String::from)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(left(&l), [V, P, CS, J, W]);
+    // A mail in another thread, of another sender, changes nothing.
+    l.mail(9, "zoe@fabrikam.example");
+    assert_eq!(left(&l), [V, P, CS, J, W]);
+    l.mail(1, "dee@contoso.example");
+    assert_eq!(left(&l), [P, CS, J, W]);
+    l.mail(2, "ana@paypal.com");
+    assert_eq!(left(&l), [CS, J, W]);
+    l.change(NOW);
+    assert_eq!(left(&l), [J, W]);
+    iris_job::answer(&l.store, 1, "The first.", None, NOW).unwrap();
+    assert_eq!(left(&l), [W], "the job works, so it does not wait");
+    iris_job::ask(&l.store, 1, "And the flight?", None, NOW).unwrap();
+    assert_eq!(left(&l), [W]);
+    // The watch matches again, on a mail with a smaller row ID.
+    l.exec("UPDATE watch SET message_id = 1");
+    assert_eq!(left(&l), [""; 0]);
+    assert_eq!(shown(&l.brief(NOW)), ALL);
+}
+
+/// The mark is the newest event at the write, so a mail that came before
+/// the request does not bring the thing back.
+#[test]
+fn later_mark_is_of_the_write() {
+    let l = Later::new("mark");
+    l.mail(1, "dee@contoso.example");
+    l.set(V, TOMORROW).unwrap().unwrap();
+    assert_eq!(things(&l.brief(NOW)), [V]);
+}
+
+/// A draft of the person is no new mail.
+#[test]
+fn a_draft_is_no_new_mail() {
+    let l = Later::new("draft");
+    l.set(V, TOMORROW).unwrap().unwrap();
+    l.store
+        .put_labels(1, &[("DRAFT", "DRAFT", "system")])
+        .unwrap();
+    l.mail(1, "owner@example.com");
+    l.exec(
+        "INSERT INTO message_label(message_id, label_id)
+            SELECT (SELECT max(id) FROM message), id FROM label WHERE provider_id = 'DRAFT'",
+    );
+    assert_eq!(things(&l.brief(NOW)), [V]);
+}
+
+#[test]
+fn a_job_with_no_agent_can_go_away() {
+    let l = Later::new("stopped");
+    iris_job::answer(&l.store, 1, "The first.", None, NOW).unwrap();
+    assert!(
+        matches!(l.set(J, TOMORROW), Err(Error::Conflict(_))),
+        "no session yet"
+    );
+    let run = |at: i64| {
+        let se = iris_job::register(&l.store, 1, "claude", at).unwrap();
+        assert!(iris_job::end(&l.store, se, iris_job::EndReason::LaunchFailed, None, at).unwrap());
+    };
+    run(NOW);
+    l.set(J, TOMORROW).unwrap().unwrap();
+    assert_eq!(things(&l.brief(NOW)), [J]);
+}
+
+#[test]
+fn later_twice_keeps_one_row() {
+    let l = Later::new("twice");
+    for id in ALL {
+        let first = l.set(id, TOMORROW).unwrap();
+        let again = set_later(&l.store, id, TOMORROW, NOW + HOUR).unwrap();
+        assert_eq!(first, again, "{id}");
+        let other = set_later(&l.store, id, "2099-11-20", NOW + HOUR)
+            .unwrap()
+            .unwrap();
+        assert_eq!(other.until, "2099-11-20", "{id}");
+    }
+    assert_eq!(things(&l.brief(NOW + HOUR)).len(), ALL.len());
+    assert_eq!(l.one::<i64>("SELECT count(*) FROM later"), 14);
+    assert_eq!(
+        l.one::<i64>("SELECT count(*) FROM later WHERE ended_at IS NULL"),
+        7
+    );
+}
+
+#[test]
+fn the_person_brings_a_thing_back() {
+    let l = Later::new("back");
+    for id in ALL {
+        l.set(id, TOMORROW).unwrap().unwrap();
+        // A second day, so a commitment has two `defer` entries.
+        l.set(id, "2099-11-20").unwrap().unwrap();
+    }
+    for (n, id) in ALL.iter().enumerate() {
+        assert!(remove_later(&l.store, id, NOW).unwrap(), "{id}");
+        assert_eq!(shown(&l.brief(NOW)), ALL[..=n], "{id}");
+        assert!(remove_later(&l.store, id, NOW).unwrap(), "{id} again");
+    }
+    assert!(things(&l.brief(NOW)).is_empty());
+}
+
+#[test]
+fn a_wrong_request_changes_nothing() {
+    let l = Later::new("wrong");
+    for id in [
+        "", "s-1", "f-1", "n-1", "m-1", "p-0", "rp-01", "cs-x", "zz-1",
+    ] {
+        assert!(
+            matches!(l.set(id, TOMORROW), Err(Error::Query(_))),
+            "{id:?}"
+        );
+        assert!(
+            matches!(remove_later(&l.store, id, NOW), Err(Error::Query(_))),
+            "{id:?}"
+        );
+    }
+    for until in [
+        "",
+        "2099-11-16",
+        "2020-01-01",
+        "2099-02-30",
+        "17.11.2026",
+        "2099-11-17T00:00:00Z",
+    ] {
+        for id in ALL {
+            assert!(
+                matches!(l.set(id, until), Err(Error::Query(_))),
+                "{id} {until:?}"
+            );
+        }
+    }
+    for id in [
+        "v-99", "v-2", "c-99", "p-99", "g-99", "cs-99", "j-99", "rp-99", "w-99",
+    ] {
+        assert!(l.set(id, TOMORROW).unwrap().is_none(), "{id}");
+        assert!(!remove_later(&l.store, id, NOW).unwrap(), "{id}");
+    }
+    // Dee is known, so she does not wait at the gate.
+    assert!(matches!(l.set("p-1", TOMORROW), Err(Error::Conflict(_))));
+    assert_eq!(l.one::<i64>("SELECT count(*) FROM later"), 0);
+    assert_eq!(shown(&l.brief(NOW)), ALL);
+}
+
+/// A thing that the person decides, or that ends, leaves Later. The person
+/// can decide it while it is away.
+#[test]
+fn a_decided_thing_leaves_later() {
+    let l = Later::new("decided");
+    for id in ALL {
+        l.set(id, "2099-12-24").unwrap().unwrap();
+    }
+    let s = &l.store;
+    answer(s, P, "accept", NOW).unwrap().unwrap();
+    iris_api::decline_matter(s, G, NOW).unwrap().unwrap();
+    iris_api::withdraw(s, 1).unwrap();
+    iris_api::finish_job(s, 1, iris_job::End::Cancel, NOW).unwrap();
+    assert!(iris_policy::propose::dismiss(s, 1, NOW / 1000).unwrap());
+    assert!(iris_api::remove_watch(s, W).unwrap());
+    l.exec("UPDATE item SET status = 'quiet' WHERE id = 1");
+    let b = l.brief(NOW);
+    assert_eq!(things(&b), [C]);
+    assert!(b.later.away.is_empty());
+    for id in [V, P, G, CS, J, RP] {
+        assert!(
+            matches!(l.set(id, TOMORROW), Err(Error::Conflict(_))),
+            "{id}"
+        );
+    }
+}
+
+/// The invariant: a thing that a new event brought back stays back, also
+/// when that mail goes or moves (issue 1243). The step of the engine ends no
+/// other row.
+#[test]
+fn a_thing_that_came_back_stays_back() {
+    let l = Later::new("stays-back");
+    let settle = || iris_api::settle_later(&l.store, NOW).unwrap();
+    let last = "(SELECT max(id) FROM message)";
+    for gone in [
+        format!("DELETE FROM message WHERE id = {last}"),
+        format!("DELETE FROM header WHERE message_id = {last}"),
+        format!("UPDATE header SET from_addr = 'x@y.example' WHERE message_id = {last}"),
+        format!("UPDATE message SET thread_id = (SELECT max(id) FROM thread) WHERE id = {last}"),
+    ] {
+        for id in ALL {
+            l.set(id, TOMORROW).unwrap().unwrap();
+        }
+        assert_eq!(settle(), 0);
+        assert_eq!(shown(&l.brief(NOW)), [""; 0]);
+        l.mail(9, "zoe@fabrikam.example");
+        assert_eq!(settle(), 0);
+        l.mail(1, "ana@paypal.com");
+        assert_eq!(shown(&l.brief(NOW)), [V, P]);
+        assert_eq!(settle(), 2);
+        l.exec(&gone);
+        assert_eq!(shown(&l.brief(NOW)), [V, P], "{gone}");
+    }
+    assert_eq!(l.one::<i64>("SELECT sum(back) FROM later"), 0);
+}
+
+/// One `defer` of an agent can hold two commitments. A remove of one must
+/// not put back the other: it is refused, and nothing changes.
+#[test]
+fn an_undo_of_a_shared_defer_is_refused() {
+    let l = Later::new("shared");
+    l.set(C, TOMORROW).unwrap().unwrap();
+    l.exec("DROP TRIGGER action_item_insert");
+    l.exec("INSERT INTO action_item(action_id, item_id) SELECT max(action_id), 3 FROM action_item");
+    let state = || l.one::<String>("SELECT group_concat(status || state) FROM item, ledger");
+    let before = state();
+    assert!(matches!(
+        remove_later(&l.store, C, NOW),
+        Err(Error::Conflict(_))
+    ));
+    assert_eq!(state(), before);
+    assert_eq!(things(&l.brief(NOW)), [C]);
+}
+
+/// The person decides a thing that is away, and takes the decision back: no
+/// new event came, and the thing shows again.
+#[test]
+fn a_decision_that_is_taken_back_shows_the_thing() {
+    let l = Later::new("taken-back");
+    let s = &l.store;
+    for (id, there, back) in [(P, "decline", "reopen"), (P, "accept", "reopen")] {
+        l.set(id, TOMORROW).unwrap().unwrap();
+        answer(s, id, there, NOW).unwrap().unwrap();
+        answer(s, id, back, NOW).unwrap().unwrap();
+        assert_eq!(shown(&l.brief(NOW)), ALL, "{there}");
+    }
+    l.set(V, TOMORROW).unwrap().unwrap();
+    let mute = iris_api::VerbBody::default();
+    iris_api::apply_verb(s, V, "mute", &mute, NOW).unwrap();
+    assert!(!shown(&l.brief(NOW)).contains(&V));
+    let entry: i64 = l.one("SELECT max(id) FROM ledger");
+    iris_api::undo_entry(s, &format!("l-{entry}"), NOW)
+        .unwrap()
+        .unwrap();
+    iris_apply::apply_states(s).unwrap();
+    assert_eq!(shown(&l.brief(NOW)), ALL);
+    // The person did not bring back the days: the decisions ended them.
+    assert_eq!(l.one::<i64>("SELECT sum(back) FROM later"), 0);
+    assert_eq!(l.one::<i64>("SELECT count(ended_at) FROM later"), 3);
+}
+
+/// A row whose thing is gone shows nowhere.
+#[test]
+fn a_gone_thing_is_not_in_later() {
+    let l = Later::new("gone");
+    l.set(V, TOMORROW).unwrap().unwrap();
+    l.exec("DELETE FROM matter");
+    l.exec("DELETE FROM item WHERE id = 1");
+    assert!(things(&l.brief(NOW)).is_empty());
+}
+
+/// The mail of a conversation that is hostile now is not in Later.
+#[test]
+fn hostile_mail_is_not_in_later() {
+    let l = Later::new("hostile");
+    l.set(V, TOMORROW).unwrap().unwrap();
+    l.set(C, TOMORROW).unwrap().unwrap();
+    l.exec("UPDATE message SET hostile = '[\"phishing\"]'");
+    assert!(things(&l.brief(NOW)).is_empty());
+}
+
+/// A change that is away still expires after 14 days.
+#[test]
+fn a_change_that_is_away_expires() {
+    let l = Later::new("expiry");
+    // The store refuses an expiry after the time of the computer.
+    let clock = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as i64;
+    l.change(clock - 14 * DAY);
+    let there = |now| things(&l.brief(now)).contains(&CS);
+    set_later(&l.store, CS, "2100-01-20", clock - DAY)
+        .unwrap()
+        .unwrap();
+    assert!(there(clock - DAY));
+    iris_changeset::expire(&l.store, clock).unwrap();
+    assert_eq!(
+        l.one::<String>("SELECT state FROM changeset_action WHERE revision = 2"),
+        "expired"
+    );
+    assert!(!there(clock));
+}
+
+/// The pages give each thing one time, the first day first.
+#[test]
+fn the_pages_give_each_thing_once() {
+    let l = Later::new("pages");
+    for (n, id) in ALL.iter().enumerate() {
+        l.set(id, &format!("2099-11-{}", 25 - n / 3))
+            .unwrap()
+            .unwrap();
+    }
+    let all = later(&l.store, NOW, 200, None).unwrap();
+    let days: Vec<&str> = all.things.iter().map(|t| t.until.as_str()).collect();
+    assert!(days.is_sorted() && all.next.is_none());
+    assert_eq!(all.things.len(), ALL.len());
+    for limit in 1..=8 {
+        let (mut seen, mut after) = (Vec::new(), None);
+        loop {
+            let p = later(&l.store, NOW, limit, after.as_deref()).unwrap();
+            assert_eq!(p.count, ALL.len() as i64);
+            seen.extend(p.things);
+            after = p.next;
+            if after.is_none() {
+                break;
+            }
+        }
+        assert_eq!(seen, all.things, "limit {limit}");
+    }
+    for bad in ["", "x", "zz"] {
+        assert!(matches!(
+            later(&l.store, NOW, 5, Some(bad)),
+            Err(Error::Query(_))
+        ));
+    }
+    assert!(matches!(
+        later(&l.store, NOW, 0, None),
+        Err(Error::Query(_))
+    ));
+}
+
+/// Random steps against a simple model: each thing that waits is in exactly
+/// one of the brief and Later.
+#[test]
+fn a_waiting_thing_is_in_one_place() {
+    let l = Later::new("model");
+    let mut away: std::collections::BTreeMap<&str, i64> = Default::default();
+    let (mut now, mut x) = (NOW, 0x9E37_79B9_7F4A_7C15_u64);
+    let mut next = move |n: u64| {
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        x % n
+    };
+    for step in 0..250 {
+        let id = ALL[next(8) as usize];
+        match next(6) {
+            0..=2 => {
+                let day = (now / DAY) + 1 + next(4) as i64;
+                let until = l.one::<String>(&format!("SELECT date({day} * 86400, 'unixepoch')"));
+                set_later(&l.store, id, &until, now).unwrap().unwrap();
+                away.insert(id, day);
+            }
+            3 => {
+                assert!(remove_later(&l.store, id, now).unwrap());
+                away.remove(id);
+            }
+            4 => {
+                l.mail(1, "dee@contoso.example");
+                away.remove(V);
+            }
+            _ => {
+                now += next(20) as i64 * HOUR;
+                l.store.reopen_deferred(now).unwrap();
+                away.retain(|_, day| *day > now / DAY);
+            }
+        }
+        let b = l.brief(now);
+        let want: Vec<&str> = ALL
+            .into_iter()
+            .filter(|id| !away.contains_key(id))
+            .collect();
+        assert_eq!(shown(&b), want, "step {step}");
+        let mut got = things(&b);
+        got.sort();
+        assert_eq!(got, away.keys().copied().collect::<Vec<_>>(), "step {step}");
+    }
+}
+
+/// The invariant: only a remove that brings a thing back writes `back`.
+/// A thing that came back by itself, or that the person decided, keeps its
+/// record.
+#[test]
+fn a_remove_of_a_thing_that_is_not_away_changes_nothing() {
+    let l = Later::new("noop");
+    for id in ALL {
+        l.set(id, TOMORROW).unwrap().unwrap();
+    }
+    l.mail(1, "dee@contoso.example");
+    assert!(remove_later(&l.store, V, NOW).unwrap());
+    answer(&l.store, P, "accept", NOW).unwrap().unwrap();
+    assert!(remove_later(&l.store, P, NOW).unwrap());
+    for id in [G, CS, J, RP, W] {
+        assert!(remove_later(&l.store, id, NOW + DAY).unwrap(), "{id}");
+    }
+    assert_eq!(l.one::<i64>("SELECT count(*) FROM later WHERE back = 1"), 0);
+    for status in ["done", "declined"] {
+        l.exec(&format!(
+            "UPDATE item SET status = '{status}', doc = json_set(json_remove(doc, '$.deferred_until'), '$.status', '{status}') WHERE id = 2"
+        ));
+        let before: String = l.one("SELECT doc FROM item WHERE id = 2");
+        assert!(remove_later(&l.store, C, NOW).unwrap(), "{status}");
+        assert_eq!(l.one::<String>("SELECT doc FROM item WHERE id = 2"), before);
+        assert!(
+            matches!(l.set(C, TOMORROW), Err(Error::Conflict(_))),
+            "{status}"
+        );
+    }
+}
+
+/// Two `defer` entries with a change between them: the undo of the first one
+/// is refused, so the undo of the second one does not stay either.
+#[test]
+fn an_undo_of_defer_is_full_or_nothing() {
+    let l = Later::new("atomic");
+    l.set(C, TOMORROW).unwrap().unwrap();
+    l.exec("UPDATE item SET doc = json_set(doc, '$.deferred_until', '2099-12-01') WHERE id = 2");
+    l.set(C, "2099-12-24").unwrap().unwrap();
+    let state = || {
+        (
+            l.one::<String>("SELECT doc FROM item WHERE id = 2"),
+            l.one::<i64>("SELECT count(*) FROM changeset"),
+            l.one::<i64>("SELECT count(*) FROM ledger WHERE state = 'applied'"),
+        )
+    };
+    let before = state();
+    assert!(matches!(
+        remove_later(&l.store, C, NOW),
+        Err(Error::Conflict(_))
+    ));
+    assert_eq!(state(), before);
+}
+
+/// Requests with the same day at the same time: one ledger entry, and one row
+/// for each other thing.
+#[test]
+fn the_same_request_at_the_same_time_is_one_decision() {
+    let l = Later::new("race");
+    std::thread::scope(|scope| {
+        for _ in 0..8 {
+            scope.spawn(|| {
+                for id in ALL {
+                    l.set(id, TOMORROW).unwrap().unwrap();
+                }
+            });
+        }
+    });
+    assert_eq!(l.one::<i64>("SELECT count(*) FROM ledger"), 1);
+    assert_eq!(l.one::<i64>("SELECT count(*) FROM later"), 7);
+}
+
+/// A deferred commitment whose mail became hostile gives no title, also for
+/// the same request again.
+#[test]
+fn a_hostile_commitment_is_not_there() {
+    let l = Later::new("hostile-c");
+    l.set(C, TOMORROW).unwrap().unwrap();
+    l.exec("UPDATE message SET hostile = '[\"phishing\"]'");
+    for until in [TOMORROW, "2099-11-20"] {
+        assert!(l.set(C, until).unwrap().is_none(), "{until}");
+    }
+    assert!(!remove_later(&l.store, C, NOW).unwrap());
+}
+
+/// The three endpoints: the codes, the answers and the page values.
+#[tokio::test]
+async fn the_endpoints_set_list_and_remove() {
+    let l = Later::new("http");
+    let (code, _) = call(&l.store, "POST", "/api/later", r#"{"id":"v-1"}"#).await;
+    assert_eq!(code, 400);
+    for (body, want) in [
+        (r#"{"id":"v-1","until":"2020-01-01"}"#, 400),
+        (r#"{"id":"s-1","until":"2100-01-20"}"#, 400),
+        (r#"{"id":"v-1","until":"2100-01-20","why":"x"}"#, 400),
+        (r#"{"id":"v-99","until":"2100-01-20"}"#, 404),
+        (r#"{"id":"p-1","until":"2100-01-20"}"#, 409),
+        (r#"{"id":"v-1","until":"2100-01-20"}"#, 200),
+        (r#"{"id":"cs-1","until":"2100-01-21"}"#, 200),
+    ] {
+        let (code, doc) = call(&l.store, "POST", "/api/later", body).await;
+        assert_eq!(code, want, "{body} {doc}");
+    }
+    let (_, page) = call(&l.store, "GET", "/api/later?limit=1", "").await;
+    assert_eq!(
+        (&page["count"], &page["things"][0]["id"]),
+        (&json!(2), &json!("v-1"))
+    );
+    let next = page["next"].as_str().unwrap();
+    let (_, page) = call(&l.store, "GET", &format!("/api/later?after={next}"), "").await;
+    assert_eq!(
+        (&page["things"][0]["id"], &page["next"]),
+        (&json!("cs-1"), &Value::Null)
+    );
+    for bad in ["limit=0", "limit=201", "after=x"] {
+        let (code, _) = call(&l.store, "GET", &format!("/api/later?{bad}"), "").await;
+        assert_eq!(code, 400, "{bad}");
+    }
+    let (_, brief) = call(&l.store, "GET", "/api/brief", "").await;
+    assert_eq!(brief["later"]["away"], json!({"cs-1": "2100-01-21"}));
+    assert_eq!(brief["later"]["count"], json!(2));
+    for (body, want) in [
+        (r#"{"id":"v-1"}"#, 200),
+        (r#"{"id":"v-1"}"#, 200),
+        (r#"{"id":"v-99"}"#, 404),
+        (r#"{"id":"x"}"#, 400),
+    ] {
+        let (code, _) = call(&l.store, "POST", "/api/later/remove", body).await;
+        assert_eq!(code, want, "{body}");
+    }
+    let (_, page) = call(&l.store, "GET", "/api/later", "").await;
+    assert_eq!(page["count"], json!(1));
+}
