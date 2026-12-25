@@ -2,6 +2,7 @@
 // The dev server (`pnpm dev --mode fixtures`) and the tests use them. They are not in the build.
 import type { DraftContent, Outbox, Action, AskAnswer, DraftView, Brief, GateAnswer, GatePage, Changeset, HandledPage, Item, ItemSummary, LedgerEntry, LedgerMessage, LedgerPage, LaterThing, Decided, Job, JobDetail, Matter, MatterList, MatterView, Message, Policy, ReplyStart, Rule, Status, Summary, Target, WriteState } from "../src/api";
 import { laterOf, type Seen } from "./later.ts";
+import type { MailFiles } from "../src/api";
 import type { Measures } from "../src/measures";
 import youOwe from "../../docs/spec/schema/examples/commitment-you-owe.json" with { type: "json" };
 import owedToYou from "../../docs/spec/schema/examples/commitment-owed-to-you.json" with { type: "json" };
@@ -191,10 +192,18 @@ export const ledger: LedgerPage = {
 
 /** The mails of l-30 (card R6-42): the two mails of the trash, each with its own undo. */
 let trashed: LedgerMessage[] | undefined;
+/** The mails of l-31 (card R6-39): old newsletters, enough for a long list. */
+let archived: LedgerMessage[] | undefined;
+const letter = (n: number): LedgerMessage => {
+  const [name, subject] = [["Market Morning", "Why oil fell on Tuesday"], ["Mail Weekly", "Issue 209"], ["Example Books", "Autumn list"]][n % 3];
+  return { id: `m-${54000 + n}`, thread: `t-${54000 + n}`, gone: false, date: `2026-11-${String(9 - Math.floor(n / 3)).padStart(2, "0")}T08:00:00Z`, from: { name, address: `news@${name.toLowerCase().replace(" ", "-")}.example` }, subject, labels: [], state: "changed", can_undo: true };
+};
 const entryMails = (id?: string): LedgerMessage[] | undefined =>
   id === "l-30"
     ? (trashed ??= ["m-55210", "m-55211"].map((m) => ({ ...summaryOf(m), state: "changed", can_undo: true }) as LedgerMessage))
-    : undefined;
+    : id === "l-31"
+      ? (archived ??= Array.from({ length: 18 }, (_, n) => letter(n)))
+      : undefined;
 
 /**
  * POST /api/ledger/{id}/undo: the entry with its open undo. With `messages`, the undo of these
@@ -271,6 +280,24 @@ export function raw(id: string): string | undefined {
     "",
   ].join("\r\n");
 }
+
+/** The files of m-55210 (card R6-42). Each other fixture mail has none. */
+const FILES: Record<string, { name: string; type: string; text: string }[]> = {
+  "m-55210": [
+    { name: "Q4 numbers.csv", type: "text/csv", text: "Team,Q4\nNorth,120\nSouth,98\n" },
+    { name: "Notes for the board.txt", type: "text/plain", text: "Add the Q3 numbers.\n" },
+  ],
+};
+
+/** GET /api/messages/{id}/files. */
+export function files(id: string): MailFiles | undefined {
+  if (!message(id)) return undefined;
+  const list = (FILES[id] ?? []).map((f, index) => ({ index, name: f.name, type: f.type, size: f.text.length }));
+  return { version: "f".repeat(64), files: list, cut: false, blocked: null };
+}
+
+/** GET /api/messages/{id}/files/{index}: the name and the text of one file. */
+export const file = (id: string, index: number): { name: string; text: string } | undefined => FILES[id]?.[index];
 
 const rule = (r: Partial<Rule> & Pick<Rule, "id" | "name" | "effect" | "when">): Rule => ({ verbs: [], by: "person", added: "2026-11-10", job: null, line: 0, ...r });
 
@@ -753,6 +780,7 @@ export function answer(path: string): unknown {
   if (name === "handled") return handled;
   if (name === "ledger" && !id) return ledger;
   if (name === "ledger" && url.pathname.endsWith("/messages")) return ledger.entries.some((e) => e.id === id) ? { messages: entryMails(id) ?? [], next: null } : undefined;
+  if (name === "ledger") return ledger.entries.find((e) => e.id === id);
   if (name === "outbox") return outbox();
   if (name === "gate") return id === "declined" ? page("declined") : gateNow();
   if (name === "brief" && id) {
@@ -771,6 +799,7 @@ export function answer(path: string): unknown {
   if (name === "items") {
     return { items: items.filter((i) => (!q.get("form") || i.form === q.get("form")) && (!q.get("type") || i.type === q.get("type"))), next: null };
   }
+  if (name === "messages" && id && url.pathname.endsWith("/files")) return files(id);
   if (name === "messages" && id) return message(id);
   if (name === "messages" && q.get("ids")) return { messages: q.get("ids")!.split(",").map(summaryOf) };
   if (name === "changesets" && id && url.pathname.endsWith("/comments")) return changesets.some((c) => c.id === id) ? { comments: comments[id] ?? [] } : undefined;
@@ -882,7 +911,7 @@ const waitsForReview = (c: Changeset) => c.state === "open" ? c.actions.filter((
 
 /** A thing of Later as it is now (`waits`, `title` and `newest` of the engine). */
 function look(id: string): Seen | undefined {
-  const seen = (title: string | null | undefined, waits: boolean, mark = ""): Seen => ({ title: title ?? null, waits, mark });
+  const seen = (title: string | null | undefined, waits: boolean, mark: string | number = ""): Seen => ({ title: title ?? null, waits, mark });
   const kind = id.split("-")[0];
   if (kind === "p") {
     const s = senders.find((x) => x.id === id);
@@ -890,11 +919,11 @@ function look(id: string): Seen | undefined {
   }
   if (kind === "cs") {
     const c = changesets.find((x) => x.id === id);
-    return c && seen(c.why, waitsForReview(c).length > 0, String(c.revision));
+    return c && seen(c.why, waitsForReview(c).length > 0, c.revision);
   }
   if (kind === "j") {
     const [j, session] = [jobs[id], jobDetails[id]?.session];
-    return j && seen(j.goal, j.state === "needs_you" || (j.state === "working" && !!session?.ended), `${jobDetails[id]?.job.events?.length} ${session?.id}`);
+    return j && seen(j.goal, j.state === "needs_you" || (j.state === "working" && !!session?.ended), (jobDetails[id]?.job.events?.length ?? 0) + Number(session?.id.slice(3) ?? 0));
   }
   if (kind === "g") {
     const m = matterViews[id]?.matter;

@@ -133,7 +133,7 @@ test("Later: a wrong body, day or ID is refused as in the engine (R6-41)", async
 });
 
 test("Later: a thing comes back on its day, and when something new comes (R6-41)", () => {
-  let [today, mark, waits] = ["2030-01-01", "1", true];
+  let [today, mark, waits] = ["2030-01-01", 1, true];
   const later = laterOf({ today: () => today, look: () => ({ title: "Pay", waits, mark }), deferred: () => [], defer: () => false, undefer: () => false }, []);
   const set = () => later.post("/later", '{"id":"j-1","until":"2030-01-03"}')[0];
   const shown = () => [later.isAway("j-1"), later.later()[1].count, later.decisions(new URLSearchParams())[1].decisions[0].undo !== null];
@@ -143,15 +143,18 @@ test("Later: a thing comes back on its day, and when something new comes (R6-41)
   assert.deepEqual(shown(), away);
   today = "2030-01-03";
   assert.deepEqual(shown(), back);
+  // The newest mail was deleted: that is no new event.
   today = "2030-01-02";
-  mark = "2";
+  mark = 0;
+  assert.deepEqual(shown(), away);
+  mark = 2;
   assert.deepEqual(shown(), back);
   assert.equal(set(), 200);
   assert.deepEqual(shown(), away);
   // The new mail was deleted: the thing does not go away again.
-  mark = "3";
+  mark = 3;
   assert.deepEqual(shown(), back);
-  mark = "2";
+  mark = 2;
   assert.deepEqual(shown(), back);
   assert.equal(set(), 200);
   waits = false;

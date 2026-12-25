@@ -3,9 +3,9 @@
 // is away only while its day is after today, nothing new came, and it still waits.
 import type { Decided, DecisionPage, LaterPage, LaterThing } from "../src/api";
 
-/** A thing now: its title, if it waits for the person, and a mark that changes with each new event. */
-export type Seen = { title: string | null; waits: boolean; mark: string };
-type Row = { n: number; id: string; until: string; since: string; mark: string; ended: boolean; back: boolean };
+/** A thing now: its title, if it waits for the person, and the newest event. The mark grows with each event. */
+export type Seen = { title: string | null; waits: boolean; mark: string | number };
+type Row = { n: number; id: string; until: string; since: string; mark: string | number; ended: boolean; back: boolean };
 type Key = (string | number)[];
 
 export type World = {
@@ -62,10 +62,13 @@ export function laterOf(world: World, seed: Decided[]) {
   const log: { n: number; at: string; view: View }[] = [...seed].reverse().map(({ at, ...rest }, n) => ({ n, at, view: () => rest }));
   const record = (view: View, at = new Date().toISOString()) => void log.push({ n: log.length, at, view });
 
-  /** The row hides the thing now. A new event ends the row for good (`settle_later`), also when the mark falls back. */
+  /**
+   * The row hides the thing now. A new event ends the row for good (`settle_later`), also when the mark falls
+   * back. A mark that only falls is no event: a mail was deleted. A watch can match again on an older mail.
+   */
   const hides = (r: Row) => {
     const seen = r.ended ? undefined : world.look(r.id);
-    if (seen && seen.mark !== r.mark) r.ended = true;
+    if (seen && (r.id.startsWith("w-") ? seen.mark !== r.mark : seen.mark > r.mark)) r.ended = true;
     return !!seen && !r.ended && seen.waits && r.until > world.today();
   };
   const rowOf = (id: string) => rows.find((r) => r.id === id && hides(r));
