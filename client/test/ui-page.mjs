@@ -31,6 +31,9 @@ export async function serve(name) {
     page.setDefaultTimeout(5000);
     page.errors = [];
     page.on("pageerror", (e) => page.errors.push(String(e)));
+    // A handler of `route` can still read an answer when the test ends. That is no failure of a test.
+    const close = page.close.bind(page);
+    page.close = async () => (await page.unrouteAll({ behavior: "ignoreErrors" }), await close());
     await page.goto(base + path + hash);
     return page;
   }
