@@ -5,7 +5,7 @@
 <script lang="ts">
   import { onMount, tick, untrack } from "svelte";
   import { access } from "../../access.svelte.ts";
-  import { UNREACHABLE, type Outbox } from "../../api";
+  import { loadOutbox, UNREACHABLE, type Outbox } from "../../api";
   import { copyText } from "../../format";
   import { act, pending, refresh, stopState } from "../../stop.svelte.ts";
   import { live, wake } from "../load.svelte.ts";
@@ -16,26 +16,24 @@
   import { leave, trouble, type Fix, type Trouble } from "../trouble";
   import Btn from "./Btn.svelte";
 
-  // The mails that leave after Resume. A view that changes the Outbox reads the same thing.
-  const outbox = live<Outbox>("outbox", () => (stopState.stopped || stopState.busyAction === "stop" ? 5000 : 0));
-  const mails = $derived.by(() => {
-    const at = outbox.data;
-    return at && at.sends.filter((s) => s.leaves && s.readable && !s.bcc_check).length + (at.next ? at.count - at.sends.length : 0);
-  });
+  // The mails that leave after Resume. A view that changes the Outbox reads the same thing. This reads all its pages,
+  // because only the send itself says if it can leave.
+  const outbox = live<Outbox>("outbox", () => (stopState.stopped || stopState.busyAction === "stop" ? 5000 : 0), loadOutbox);
+  const mails = $derived(outbox.data && !outbox.data.next ? outbox.data.sends.filter((s) => s.leaves && s.readable && !s.bcc_check).length : undefined);
   // How many reads in a row got an answer that does not say if Iris is stopped.
   let misses = $state(0);
+  // Iris is there again, and the first read did not end yet: the band stays until it knows the next one.
+  let held = $state("");
   const away = $derived(access.problem === UNREACHABLE);
-  const next = $derived(trouble({ problem: access.problem, stop: stopState, wanted: stopState.known ? "" : pending(), lost: misses > 1, mails }));
+  const next = $derived(trouble({ problem: access.problem || held, stop: stopState, wanted: stopState.known ? "" : pending(), lost: misses > 1, mails }));
 
-  let asks = false;
-  /** Ask the engine if Iris is stopped. */
-  async function check() {
-    if (asks) return;
-    asks = true;
-    await refresh();
+  let asks: Promise<void> | undefined;
+  /** Ask the engine if Iris is stopped. One question at a time. */
+  const check = (): Promise<void> => (asks ??= refresh().then(() => {
     misses = stopState.known || access.problem ? 0 : misses + 1;
-    asks = false;
-  }
+    held = "";
+    asks = undefined;
+  }));
   const every = $derived(away || (!stopState.known && !access.problem) ? 5000 : stopState.stopped && (stopState.live || stopState.busy) ? 2000 : 30_000);
   const seen = () => document.visibilityState !== "hidden" && void check();
   $effect(() => {
@@ -44,10 +42,10 @@
   });
   onMount(() => void check());
   // Iris is there again, or it runs again: each page shows the state of now.
-  let old = "";
+  let old = { problem: "", stopped: false };
   $effect(() => {
-    const now = `${!!access.problem} ${stopState.stopped}`;
-    if (old && old !== now && !access.problem) untrack(() => (wake(), void check()));
+    const now = { problem: access.problem, stopped: stopState.stopped };
+    if (!now.problem && (old.problem || old.stopped !== now.stopped)) untrack(() => ((held = old.problem), wake(), void check()));
     old = now;
   });
 
@@ -97,9 +95,9 @@
     const n = mails;
     tell({ text: "Iris runs again", about: `${n ? `${leave(n)[0].toUpperCase()}${leave(n).slice(1)} in one minute. ` : ""}Start a job again if the stop ended it.` });
   }
-  const FIX: Record<Fix, () => { label: string; act: () => void; busy?: string }> = {
+  const FIX: Record<Fix, () => { label: string; act: () => void }> = {
     stop: () => ({ label: "Stop again", act: () => void act("stop") }),
-    resume: () => ({ label: pending() === "resume" && !stopState.busyAction ? "Resume again" : "Resume", busy: shown?.busy === "resume" ? "Resuming" : "", act: () => void resume() }),
+    resume: () => ({ label: shown?.fixes.length === 1 && !stopState.known ? "Resume again" : "Resume", act: () => void resume() }),
     check: () => ({ label: "Check again", act: () => void check() }),
     copy: () => ({ label: copied ? "Copied" : "Copy the command", act: () => void copy() }),
     reload: () => ({ label: "Load again", act: () => location.reload() }),
@@ -160,10 +158,6 @@
   }
   .band :global(.btn:hover) {
     background: color-mix(in srgb, var(--color-on-warning) 84%, var(--color-warning));
-  }
-  .band :global(.spin) {
-    border-color: color-mix(in srgb, var(--color-warning) 32%, transparent);
-    border-top-color: var(--color-warning);
   }
   .band :global(:focus-visible) {
     outline-color: var(--color-on-warning);

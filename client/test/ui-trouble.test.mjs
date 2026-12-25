@@ -22,8 +22,11 @@ test("each state has its words and its way out", () => {
     [{ known: false, wanted: "stop" }, /^Iris did not confirm the stop\.$/, ["stop"]],
     [{ known: false, wanted: "stop", problem: UNREACHABLE }, /^Iris did not confirm the stop\.$/, ["stop"]],
     [{ known: false, wanted: "resume" }, /^Iris did not confirm that it runs again\.$/, ["resume"]],
-    [{ ...stopped, known: false, busyAction: "resume", wanted: "resume" }, /^Iris is stopped since/, ["resume"]],
+    [{ ...stopped, known: false, wanted: "resume" }, /^Iris did not confirm that it runs again\.$/, ["resume"]],
+    [{ ...stopped, known: false, wanted: "resume", problem: UNREACHABLE }, /^Iris did not confirm that it runs again\.$/, ["resume"]],
+    [{ ...stopped, known: false, busyAction: "resume", wanted: "resume" }, /^Iris starts again now\.$/, []],
     [{ known: false }, undefined, undefined],
+    [{ ...stopped, known: false }, /^Iris does not know if it is stopped\.$/, ["check"]],
     [{ known: false, lost: true }, /^Iris does not know if it is stopped\.$/, ["check"]],
     [{ known: false, lost: true, problem: UNREACHABLE }, /^Iris does not answer\.$/, ["copy"]],
     [{ ...stopped, problem: UNREACHABLE }, /^Iris does not answer\.$/, ["copy"]],
@@ -37,12 +40,13 @@ test("each state has its words and its way out", () => {
 test("the band says that nothing runs only for a complete stop that a read showed", () => {
   // Property: each state of the engine and of the request, together.
   const each = (options) => Object.entries(options).reduce((all, [name, values]) => all.flatMap((a) => values.map((v) => ({ ...a, [name]: v }))), [{}]);
-  for (const s of each({ stopped: [true, false], live: [0, 1], busy: [false, true], known: [true, false], busyAction: ["", "stop"], wanted: ["", "stop"], lost: [false, true], problem: ["", UNREACHABLE, SIGN_IN], mails: [undefined, 0, 1, 3] })) {
+  for (const s of each({ stopped: [true, false], live: [0, 1], busy: [false, true], known: [true, false], busyAction: ["", "stop", "resume"], wanted: ["", "stop", "resume"], lost: [false, true], problem: ["", UNREACHABLE, SIGN_IN], mails: [undefined, 0, 1, 3] })) {
     if (s.known && (s.busyAction || s.wanted)) continue;
     const t = say(s);
-    if (/No job runs|After Resume/.test(all(t) + (t?.short ?? ""))) assert.ok(s.stopped && !s.live && !s.busy && !s.wanted && !s.problem, JSON.stringify(s));
-    // A stop with no answer is never silent, whatever else is wrong.
-    if (!s.known && s.wanted === "stop") assert.match(t.title, /confirm the stop|stops now/);
+    if (/No job runs|After Resume/.test(all(t) + (t?.short ?? ""))) assert.ok(s.known && s.stopped && !s.live && !s.busy && !s.problem, JSON.stringify(s));
+    // A step with no answer is never silent, whatever else is wrong.
+    if (!s.known && s.wanted === "stop") assert.match(t.title, /confirm the stop|stops now|starts again now/);
+    if (!s.known && s.wanted === "resume") assert.match(t.title, /confirm that it runs|stops now|starts again now/);
     if (s.problem) assert.ok(t);
   }
 });

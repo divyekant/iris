@@ -96,6 +96,46 @@ test("a stop with no answer is not a stop: the band says so until a read shows i
   await end(page);
 });
 
+test("a Resume with no answer: the band says neither that Iris is stopped, nor that it runs", async () => {
+  const page = await start(DESKTOP, "#/brief", { stopped: true });
+  await says(page, "No job runs");
+  let answer;
+  page.at.slow = new Promise((done) => (answer = done));
+  page.at.fails = { resume: 500 };
+  await press(page, "Resume");
+  await says(page, "Iris starts again now.");
+  // The page asks the engine while the answer is open. It does not bring back the calm words.
+  await page.clock.runFor(30_000);
+  assert.equal(await words(page), "Iris starts again now.");
+  answer();
+  await says(page, "Iris did not confirm that it runs again.");
+  page.at.away = true;
+  await page.clock.runFor(5000);
+  await says(page, "You can also type iris resume in Terminal");
+  Object.assign(page.at, { away: false, fails: {}, slow: null });
+  await press(page, "Resume again");
+  await page.getByText("Iris runs again").waitFor();
+  assert.equal(await band(page).count(), 0);
+  await end(page);
+});
+
+test("Iris is there again and still stopped: no other band comes in between", async () => {
+  const page = await start(DESKTOP, "#/brief", { stopped: true });
+  await says(page, "Iris is stopped");
+  page.at.away = true;
+  await page.clock.runFor(5000);
+  await says(page, "Iris does not answer.");
+  await page.evaluate(() => {
+    window.seen = [];
+    new MutationObserver(() => window.seen.push(document.querySelector(".band b")?.textContent)).observe(document.querySelector(".says"), { childList: true, characterData: true, subtree: true });
+  });
+  page.at.away = false;
+  await page.clock.runFor(5000);
+  await says(page, "Iris is stopped");
+  assert.deepEqual([...new Set(await page.evaluate(() => window.seen))], ["Iris is stopped since 9:02 AM."]);
+  await end(page);
+});
+
 test("a stop that is not complete says what still runs, and asks again by itself", async () => {
   const page = await start(PHONE, "#/brief", { stopped: true, live: 1, busy: true });
   await says(page, "The stop is not complete.");
