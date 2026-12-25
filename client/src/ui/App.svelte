@@ -55,7 +55,7 @@
   {/if}
   {#if !(screen.small && nav.page)}
     <section class="list" aria-label={NAMES[nav.list || nav.place]}>
-      {#key list}<div class="roll" {@attach keep(address({ ...nav, page: "" }))}>{#if List}<List />{:else}<NotYet list />{/if}</div>{/key}
+      {#key list}<div class="roll" {@attach keep(address({ ...nav, page: "" }))}><div>{#if List}<List />{:else}<NotYet list />{/if}</div></div>{/key}
     </section>
   {/if}
   {#if nav.page || !screen.small}

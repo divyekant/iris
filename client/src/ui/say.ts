@@ -58,7 +58,7 @@ export function dueChip(due: { date?: string; at?: string } | undefined, now = n
 }
 
 /** The days that Later offers first. The first two are never the same day. */
-export function quickDays(now: Date, zone?: Zone): [name: string, day: string][] {
+export function quickDays(now: Date, zone: Zone = access.zone): [name: string, day: string][] {
   const tomorrow = first(now, zone);
   const { weekday } = plus(tomorrow, 0);
   // From Sunday to Wednesday there is a Friday in between. Later in the week, Monday is the next good day.
@@ -68,7 +68,7 @@ export function quickDays(now: Date, zone?: Zone): [name: string, day: string][]
 }
 
 /** Five full weeks for the calendar, from the Monday of this week. A day is open from tomorrow on. */
-export function weeks(now: Date, zone?: Zone, turn = 0): { day: string; open: boolean }[] {
+export function weeks(now: Date, zone: Zone = access.zone, turn = 0): { day: string; open: boolean }[] {
   const from = first(now, zone);
   const day = today(now, zone);
   const monday = plus(day, -((plus(day, 0).weekday + 6) % 7)).date;

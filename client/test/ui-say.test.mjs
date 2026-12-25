@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { load } from "./render.mjs";
 
 const { ago, agoAt, dueChip, quickDays, weeks, shortDay, fullDay, month, clockTime } = await load("/src/ui/say.ts");
+const { access } = await load("/src/access.svelte.ts");
 const NY = "America/New_York";
 // Tuesday, November 17, 2026, 11:30 PM in New York. In UTC it is Wednesday already.
 const NOW = new Date("2026-11-18T04:30:00Z");
@@ -56,6 +57,21 @@ test("Later offers different days, and each is after today", () => {
   assert.deepEqual(quickDays(NOW, NY), [["Tomorrow", "2026-11-18"], ["Friday", "2026-11-20"], ["Next week", "2026-11-23"]]);
   // On a Sunday, tomorrow and next week are the same day.
   assert.deepEqual(quickDays(new Date("2026-11-22T16:00:00Z"), NY), [["Tomorrow", "2026-11-23"], ["Friday", "2026-11-27"]]);
+});
+
+test("the days of Later are the days of the owner, not of the browser", () => {
+  // The same module that say.ts reads.
+  try {
+    // 10:30 in UTC on November 18 is November 19 in Kiritimati, and November 17 or 18 in the west.
+    const now = new Date("2026-11-18T10:30:00Z");
+    for (const [zone, tomorrow] of [["Pacific/Kiritimati", "2026-11-20"], ["Pacific/Pago_Pago", "2026-11-18"], ["America/New_York", "2026-11-19"]]) {
+      access.zone = zone;
+      assert.equal(quickDays(now)[0][1], tomorrow, zone);
+      assert.equal(weeks(now).find((d) => d.open).day, tomorrow, zone);
+    }
+  } finally {
+    access.zone = undefined;
+  }
 });
 
 test("the calendar has full weeks from Monday, and no day before tomorrow is open", () => {

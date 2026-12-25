@@ -3,7 +3,7 @@
   With `fold`, the group is quiet: it is one line until the person opens it.
 -->
 <script lang="ts">
-  import type { Snippet } from "svelte";
+  import { tick, type Snippet } from "svelte";
   import Icon from "./Icon.svelte";
 
   let {
@@ -19,17 +19,25 @@
     /** A small button at the end of the title. */
     end?: Snippet;
   } = $props();
+
+  let group: HTMLElement;
+  /** The button that opens the group and the one that closes it take the place of each other, so the keyboard goes along. */
+  async function turn() {
+    fold?.act();
+    await tick();
+    group.querySelector<HTMLElement>("[aria-expanded]")?.focus({ preventScroll: true });
+  }
 </script>
 
-<section class="group" class:quiet={!!fold} data-k="g:{title}">
+<section class="group" class:quiet={!!fold} data-k="g:{title}" bind:this={group}>
   {#if fold && !fold.open}
-    <button type="button" class="fold" aria-expanded="false" data-k="h:{title}" onclick={fold.act}>
+    <button type="button" class="fold" aria-expanded="false" data-k="h:{title}" onclick={turn}>
       <span class="voice">{title}</span><small class="fine">{sum}</small><Icon name="down" size={16} line={2} />
     </button>
   {:else}
     <div class="head" data-k="h:{title}">
       <h2 class="voice">{#if way}<button type="button" class="whole" onclick={way}>{title}<Icon name="ahead" size={12} line={2.4} /></button>{:else}{title}{/if}</h2>
-      {#if fold}<button type="button" class="shut" aria-expanded="true" onclick={fold.act}><Icon name="up" size={16} line={2} /><span class="unseen">Close this group</span></button>{/if}
+      {#if fold}<button type="button" class="shut" aria-expanded="true" onclick={turn}><Icon name="up" size={16} line={2} /><span class="unseen">Close this group</span></button>{/if}
       {#if end}<div class="end">{@render end()}</div>{/if}
     </div>
     {@render children()}
