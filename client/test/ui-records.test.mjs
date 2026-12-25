@@ -449,11 +449,12 @@ test("no second change goes out while nobody knows the end of the first, also fr
     assert.deepEqual([await button(page, "More").count(), await unknown.count(), sent.length], [0, topic ? 0 : 1, 1]);
     // The page looks by itself, also with no notice.
     down = false;
-    await page.clock.runFor(10_000);
+    // In small steps: the new notice stays for 4 seconds, and one long step can go past its end.
+    for (let i = 0; i < 12 && !(await notice(page, "Added to").count()); i++) await page.clock.runFor(1000);
+    await notice(page, "Added to").waitFor();
     await page.locator("aside").getByRole("button", { name: topic ?? "Mine" }).waitFor();
     assert.equal(sent.length, 1);
     // The old notice does not come back behind the new one.
-    await notice(page, "Added to").waitFor();
     assert.equal(await notice(page, "Added to").getByRole("button", { name: "Undo" }).count(), 0);
     await notice(page, "Added to").getByRole("button", { name: "Close" }).click();
     await notice(page, "Added to").waitFor({ state: "detached" });
