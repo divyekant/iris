@@ -1,31 +1,21 @@
 // A mail that leaves: Iris holds it for one minute, and you can stop it in that time
 // (docs/specs/2026-11-17-held-outbox.md). The clock of the engine decides, not this one.
-import { loadOutbox, own, post, type Outbox, type Status } from "../api";
+import { loadOutbox, own, post, type Outbox } from "../api";
 import { PROVIDER } from "../format";
-import { stopState } from "../stop.svelte.ts";
 import { change } from "./motion";
 import { live } from "./load.svelte.ts";
 
 const MINUTE = 60_000;
-/** The words of the time that is left, how much of it is left (1 to 0, so the line gets shorter), and the command that lets the mail go. */
+/** The words of the time that is left, how much of it is left (1 to 0), and the command that lets the mail go. */
 export type Left = { note: string; part?: number; command?: string };
-
-/** Why Iris makes no change at all, also no send: you stopped it, or it only looks. Call it while a component starts. `every`: the ms between two reads, because another window or the command can change it. */
-export function halted(every = 5000): { readonly why: "" | "stopped" | "looks" } {
-  const status = live<Status>("status", every);
-  return { get why() { return stopState.stopped ? "stopped" : status.data?.mode === "observe" ? "looks" : ""; } };
-}
 
 /** What a mail of the Outbox does now. `halt`: why Iris makes no change at all. */
 export function left(box: Outbox, draft: string, now: number, halt = ""): Left | null {
   const send = box.sends.find((s) => s.draft === draft);
-  return send ? wait({ sending: box.sending.on, bcc_check: send.bcc_check, leaves: send.leaves }, now, halt) : null;
-}
-/** The same for one mail. Each page that shows a mail that leaves has these words. */
-export function wait(send: { sending: boolean; bcc_check?: string | null; leaves: string | null }, now: number, halt = ""): Left {
+  if (!send) return null;
   if (halt === "stopped") return { note: "Waits until you press Resume" };
   if (halt === "looks") return { note: "Waits until you choose “Follow my rules”" };
-  if (!send.sending) return { note: "Waits, because sending is off", command: "iris sending on" };
+  if (!box.sending.on) return { note: "Waits, because sending is off", command: "iris sending on" };
   if (send.bcc_check) return { note: `Waits, because Iris did not check yet that ${PROVIDER[send.bcc_check] ?? send.bcc_check} hides Bcc`, command: "iris sending bcc-test" };
   const ms = send.leaves ? Date.parse(send.leaves) - now : 0;
   if (!(ms > 0)) return { note: "Leaves now", part: 0 };

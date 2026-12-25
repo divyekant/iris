@@ -1203,8 +1203,11 @@ test("#/write/d-N: a draft that changed in another window is replaced only after
 test("#/write/d-N: when another window sends the draft, the words stay and Send goes away (R6-28)", async () => {
   const DRAFT = { draft: "d-7", account: "a-1", thread: null, to: ["sam@okafor.example"], cc: [], bcc: [], subject: "Dinner", body: "Hi Sam,\n", attachments: [], change: "update", version: "1" };
   for (const [refuse, now, says, next] of [
-    [[409, { error: "Changed.", stale: true }], [200, { ...DRAFT, change: null, send: { state: "saving" } }], "This draft is on its way, from another place.", "Open the Outbox"],
-    [[400, { error: "The draft cannot change." }], [200, { ...DRAFT, change: null, send: { state: "sent", draft: "d-7" } }], "This draft left already, from another place.", "Open the Outbox"],
+    [[409, { error: "Changed.", stale: true }], [200, { ...DRAFT, change: null, send: { state: "waiting", draft: "d-7", sending: true, leaves_at: null } }], "This draft is on its way, from another place.", "Open the Outbox"],
+    [[409, { error: "Changed.", stale: true }], [200, { ...DRAFT, change: null, send: { state: "review", draft: "d-7", reason: null } }], "This draft waits for your yes.", "Open Review"],
+    [[409, { error: "Changed.", stale: true }], [200, { ...DRAFT, change: null, send: { state: "saving" } }], "Iris saves this draft now, from another place. In a moment it waits in the Outbox.", "Open the Outbox"],
+    [[400, { error: "The draft cannot change." }], [200, { ...DRAFT, change: null, send: { state: "sent", draft: "d-7" } }], "This draft left already, from another place.", "Open History"],
+    [[400, { error: "The draft cannot change." }], [200, { ...DRAFT, change: null, send: { state: "stopped", reason: "No answer.", draft: "d-7", left: "maybe" } }], "Iris does not know if this draft left.", "Open History"],
     [[400, { error: "The draft does not exist." }], [404, { error: "Not found." }], "Iris does not have this draft any more.", "Make a new mail"],
   ]) {
     window.sessionStorage.clear();
@@ -1223,8 +1226,8 @@ test("#/write/d-N: when another window sends the draft, the words stay and Send 
       assert.equal(app.target.querySelector("button[type=submit]"), null);
       app.target.querySelector("form").dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true }));
       assert.equal(net.posts().length, 1, "no second try");
-      const step = [...app.target.querySelectorAll(".foot .pill")].find((x) => x.textContent === next);
-      assert.ok(step);
+      const step = app.target.querySelector(".foot .pill");
+      assert.equal(step?.textContent, next);
       if (next !== "Make a new mail") continue;
       step.click();
       app.flushSync();
@@ -1235,6 +1238,42 @@ test("#/write/d-N: when another window sends the draft, the words stay and Send 
       app.destroy();
       net.restore();
     }
+  }
+});
+
+test("#/write/d-N: a new reply in place of a draft that a newer mail stops answers the newer mail (R6-28)", async () => {
+  window.sessionStorage.clear();
+  const change = { draft: "d-7", account: "a-1", thread: "t-2", to: REPLY.to, cc: REPLY.cc ?? [], bcc: [], subject: "Re: Q4 numbers", body: "On Wednesday.\n", attachments: [], change: "update", version: "1" };
+  const newer = { ...REPLY, to: ["alex@example.com"], parent: { ...REPLY.parent, id: "m-77" }, conversation: [...REPLY.conversation, { ...REPLY.conversation.at(-1), id: "m-77", text: "Thursday is too late now." }] };
+  let reads = 0;
+  const net = serve((path, method, body) => {
+    if (method === "POST" && path === "write") return body.draft ? [400, { error: "The draft does not answer this message." }] : [201, { write: "cs-1" }];
+    if (path === "threads/t-2/reply") return reads++ ? [200, newer] : [503, { error: "Iris is busy." }];
+    if (path === "write/cs-1") return [200, { state: "saving" }];
+    return path === "drafts/d-7" ? [200, { ...change, change: null, newer_mail: true }] : [404, { error: "Not found." }];
+  });
+  const app = await mount("/src/views/Write.svelte", { start: { thread: "t-2", reply: REPLY, change }, every: 20 });
+  const step = () => [...app.target.querySelectorAll(".foot .pill")].find((x) => x.textContent === "Make a new reply" && !x.closest("fieldset").disabled);
+  const says = (words) => until(() => (app.flushSync(), text(app.target).includes(words)));
+  try {
+    app.flushSync();
+    press(app);
+    await says("A new mail came into this conversation, so Iris cannot send this draft.");
+    // A read that fails leaves the step and the words there.
+    step().click();
+    await says("Iris is busy.");
+    await until(() => (app.flushSync(), step()));
+    step().click();
+    await says("Thursday is too late now.");
+    await says("Read the newest mail above and look who gets yours, then press Send.");
+    assert.equal(app.target.querySelector("textarea").value, "On Wednesday.\n");
+    press(app);
+    await until(() => net.posts().length === 2);
+    const { body } = net.posts()[1];
+    assert.deepEqual([body.parent, body.draft, body.body, body.to], ["m-77", undefined, "On Wednesday.\n", ["alex@example.com"]]);
+  } finally {
+    app.destroy();
+    net.restore();
   }
 });
 

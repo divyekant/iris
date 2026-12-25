@@ -1,4 +1,4 @@
-<!-- How much is done, or how much time is left: a line that fills with the work, or gets shorter with the time. The view writes the words beside it, and `label` is for a screen reader. -->
+<!-- How much is done, or how much time is left: a line that fills. The view writes the words beside it, and `label` is for a screen reader. -->
 <script lang="ts">
   let { part, label }: { /** From 0 to 1. */ part: number; label: string } = $props();
   const full = $derived(Math.min(1, Math.max(0, Number.isFinite(part) ? part : 0)));

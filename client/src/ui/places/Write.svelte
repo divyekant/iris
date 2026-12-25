@@ -16,14 +16,14 @@
   let wrong = $state("");
   async function read(): Promise<void> {
     wrong = "";
-    const taken = takenOf(thing);
+    const mine = takenOf(thing) ?? keptOf(thing);
     try {
       const next = await get<DraftContent>(`drafts/${thing}`);
       change(() => (draft = next));
     } catch (e) {
-      // This mail is on its way, and that shows without its draft.
-      const gone = taken && (e as { status?: number }).status === 404;
-      if (gone) change(() => (draft = { draft: thing, account: "", thread: taken.thread || null, to: [], cc: [], bcc: [], subject: "", body: "", attachments: [], change: null }));
+      // A mail that is on its way, and words of the person in this window, show without the draft.
+      const gone = mine && (e as { status?: number }).status === 404;
+      if (gone) change(() => (draft = { draft: thing, account: "", thread: mine.thread || null, to: [], cc: [], bcc: [], subject: "", body: "", attachments: [], change: null }));
       else wrong = own(e);
     }
   }

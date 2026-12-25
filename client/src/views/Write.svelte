@@ -30,7 +30,9 @@
   let { start, every = 2000 }: { start: Start; every?: number } = $props();
 
   // svelte-ignore state_referenced_locally
-  const reply = "reply" in start ? start.reply : null;
+  const first = "reply" in start ? start.reply : null;
+  // "Make a new reply" reads it again, because a newer mail can be there.
+  let reply = $state.raw(first);
   // svelte-ignore state_referenced_locally
   const thread = "thread" in start ? start.thread : null;
   // svelte-ignore state_referenced_locally
@@ -121,9 +123,9 @@
   const form = restore();
   const draftNow = opened && fromDraft(opened).draft;
   const saved = !opened ? form : form ? { ...form, draft: draftNow && { ...draftNow, version: form.draft?.version } } : fromDraft(opened);
-  let account = $state(saved?.account ?? reply?.account ?? (accounts[0] ? `a-${accounts[0].id}` : ""));
-  let to = $state<string[]>(unique(saved?.to ?? reply?.to ?? []));
-  const startCc = unique(saved?.cc ?? reply?.cc ?? []);
+  let account = $state(saved?.account ?? first?.account ?? (accounts[0] ? `a-${accounts[0].id}` : ""));
+  let to = $state<string[]>(unique(saved?.to ?? first?.to ?? []));
+  const startCc = unique(saved?.cc ?? first?.cc ?? []);
   let cc = $state<string[]>(startCc);
   let subject = $state(saved?.subject ?? "");
   let body = $state(saved?.body ?? "");
@@ -269,15 +271,15 @@
       !f.bccText?.trim() &&
       !f.bcc?.length &&
       !f.files?.length &&
-      same(f.to, reply?.to ?? []) &&
-      same(f.cc, reply?.cc ?? []));
+      same(f.to, first?.to ?? []) &&
+      same(f.cc, first?.cc ?? []));
   let filled = $state(false);
   let asked = false;
   // A draft link fills the form only from its own draft (draft change spec, section 5).
-  if (!opened && thread && reply && untouched(saved) && !taken()) {
+  if (!opened && thread && first && untouched(saved) && !taken()) {
     get<ThreadDraft>(`threads/${encodeURIComponent(thread)}/draft`).then(
       (d) => {
-        if (alive && !write && !asked && !d.nudge && d.based_on === reply.parent.id && untouched({ to, cc, bcc, files, body, intent, toText, ccText, bccText })) {
+        if (alive && !write && !asked && !d.nudge && d.based_on === reply?.parent.id && untouched({ to, cc, bcc, files, body, intent, toText, ccText, bccText })) {
           body = d.body;
           filled = true;
         }
@@ -291,6 +293,25 @@
   let ws = $state<WriteState>({ state: "saving" });
   let now = $state(Date.now());
   let note = $state("");
+
+  /** The words go into a new mail. A new reply answers the newest mail, so the form shows that one first. */
+  async function anew() {
+    busy = true;
+    const parent = reply?.parent.id;
+    try {
+      if (thread) {
+        const [was, next] = [reply, await get<ReplyStart>(`threads/${encodeURIComponent(thread)}/reply`)];
+        // The people of the mail before get this one only if the person chose them.
+        if (was && same(to, was.to) && same(cc, was.cc)) [to, cc] = [unique(next.to), unique(next.cc)];
+        reply = next;
+      }
+      [changing, shut, problem] = [null, undefined, ""];
+      if (reply?.parent.id !== parent) problem = "Read the newest mail above and look who gets yours, then press Send.";
+    } catch (e) {
+      problem = own(e);
+    }
+    busy = false;
+  }
 
   async function send() {
     typed("to", true);
@@ -665,9 +686,12 @@
     {/if}
     <div class="foot">
       {#if shut?.see}
-        <a class="pill" href="#/outbox">Open the Outbox</a>
+        <!-- The view that has the mail now. A mail that Iris saves is in the Outbox a moment later. -->
+        {#if shut.see === "review"}<a class="pill" href="#/review">Open Review</a>
+        {:else if shut.see === "waiting" || shut.see === "saving"}<a class="pill" href="#/outbox">Open the Outbox</a>
+        {:else}<a class="pill" href="#/history">Open History</a>{/if}
       {:else if shut}
-        <button type="button" class="pill" onclick={() => ([changing, shut, problem] = [null, undefined, ""])}>Make a new {reply ? "reply" : "mail"}</button>
+        <button type="button" class="pill" onclick={anew}>Make a new {reply ? "reply" : "mail"}</button>
       {:else}
         <button type="submit" class="primary" disabled={!ready}>{busy ? "Sending" : "Send"}</button>
         <p class="hint">It waits 60 seconds in the Outbox, so you can still cancel it.</p>

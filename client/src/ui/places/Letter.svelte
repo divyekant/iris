@@ -12,15 +12,12 @@
   import People from "../parts/People.svelte";
   import type { Bar } from "../parts/types";
   import { mailOf } from "../reply.svelte.ts";
-  import { halted } from "../leaving.svelte";
-  import { whereabouts } from "../sending.svelte.ts";
   import { screen } from "../screen.svelte.ts";
 
   let { draft, every }: { draft?: DraftContent; every?: number } = $props();
   // svelte-ignore state_referenced_locally
   const reply = mailOf(draft, { every });
-  const halt = halted();
-  const { words, out } = $derived(reply);
+  const { words, out, state: way } = $derived(reply);
   const busy = $derived(!!words?.send.busy);
   const ready = $derived(!!words?.text.trim() && !words.send.off);
   const none = $derived(!out && reply.at?.status.data && !reply.accounts.length);
@@ -68,6 +65,8 @@
     else if (!screen.small) focus("to");
   }
 
+  const LINES = { waiting: "This mail leaves soon", saving: "This mail leaves soon", review: "This mail waits for your yes", sent: "You sent this mail", stopped: "This mail did not leave" };
+  const line = $derived(reply.left === "maybe" ? "Iris does not know if this mail left" : reply.left ? LINES.sent : way.state === "waiting" && (!way.sending || way.bcc_check) ? "This mail waits" : LINES[way.state]);
   const bar = $derived.by<Bar | undefined>(() => {
     if (none) return { main: { label: "Add an account", tone: "go", act: () => open("accounts", { place: "settings", list: "" }) } };
     if (out) return { main: { label: "Write another mail", act: () => (draft ? open("write") : reply.next()) } };
@@ -88,7 +87,7 @@
 {#if none}
   <Page title="Add an account first." voice line="Then you can write a mail here." {bar} />
 {:else}
-  <Page title={out ? out.subject || "No subject" : draft ? "Your draft" : "New mail"} voice={!out} face={out && { text: "Y" }} line={out ? whereabouts(reply, halt.why) : reply.start ? "" : reply.tell} {bar}>
+  <Page title={out ? out.subject || "No subject" : draft ? "Your draft" : "New mail"} voice={!out} face={out && { text: "Y" }} line={out ? line : reply.start ? "" : reply.tell} {bar}>
     {#if out}
       <Leaves {reply} />
     {:else if reply.start && reply.shut}
