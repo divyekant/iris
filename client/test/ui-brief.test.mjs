@@ -194,7 +194,7 @@ test("no source hides a thing: the count has the others too, and a line says whe
     s.notices.count = s.notices.notices.length;
     const rows = all(s);
     const ids = rows.flatMap((t) => [t.id, ...(t.told ?? [])]);
-    const threads = new Set([...s.brief.you_owe.items, ...s.gate.senders.flatMap((g) => g.items)].flatMap((x) => x.sources.map((y) => y.thread)));
+    const threads = new Set([...s.brief.you_owe.items.map((x) => x.sources[0].thread), ...s.gate.senders.flatMap((g) => g.items).flatMap((x) => x.sources.map((y) => y.thread))]);
     for (const x of [...s.brief.you_owe.items, ...s.brief.signals.items, ...s.gate.senders, ...s.notices.notices, ...s.watches]) assert.ok(ids.includes(x.id), `${x.id} is lost`);
     for (const x of s.brief.conversations.items) assert.equal(ids.includes(x.id), !threads.has(x.thread), x.id);
     const pages = rows.map((t) => t.id);
@@ -393,17 +393,19 @@ test("a row keeps its place when it gets a notice, a date or another order, and 
   assert.deepEqual(list.see(owe(3, 1, 2)), ["Now 1: c-1, Can wait 2: c-3 c-2", 0]);
 });
 
-test("a row stands for the mails that it had when the person saw it, and for those of each conversation in it", () => {
-  const task = todo(1, { sources: [...src(1), ...src(2)] });
+test("a row stands for the mails that it had when the person saw it, and for those of its conversation", () => {
+  // The task has a mail of a second conversation too. That one is a row of its own.
+  const task = todo(1, { sources: [...src(1), { ...src(2)[0], role: "update" }] });
   const mails = (list) => list.groups.flatMap((g) => g.things).find((t) => t.id === "c-1").holds;
   const before = groups({ brief: { ...empty, you_owe: section(task), conversations: section(talk(1, { sources: [...src(1), { message: "m-10", thread: "t-1", role: "update" }] }), talk(2)) } }, NOW);
   const first = arrange(before, { page: "", answers: {}, all: true });
-  assert.deepEqual(mails(first), ["m-1", "m-2", "m-10"]);
+  assert.deepEqual(mails(first), ["m-1", "m-10"]);
+  assert.deepEqual(first.groups.flatMap((g) => g.things.map((t) => `${t.id}: ${t.holds}`)), ["c-1: m-1,m-10", "v-2: m-2"]);
   // A mail comes. The words of the row are the same, so the person cannot know it.
   const after = groups({ brief: { ...empty, you_owe: section(task), conversations: section(talk(1, { sources: [...src(1), { message: "m-10", thread: "t-1", role: "update" }, { message: "m-11", thread: "t-1", role: "update" }] }), talk(2)) } }, NOW);
   const next = arrange(after, { board: first.board, page: "", answers: {} });
-  assert.deepEqual(mails(next), ["m-1", "m-2", "m-10"]);
-  assert.deepEqual(mails(arrange(after, { board: next.board, page: "", answers: {}, all: true })), ["m-1", "m-2", "m-10", "m-11"]);
+  assert.deepEqual(mails(next), ["m-1", "m-10"]);
+  assert.deepEqual(mails(arrange(after, { board: next.board, page: "", answers: {}, all: true })), ["m-1", "m-10", "m-11"]);
 });
 
 test("a late mail of a conversation and a new letter of a bundle are not in the row that the person saw", () => {

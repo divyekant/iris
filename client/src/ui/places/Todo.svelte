@@ -3,6 +3,7 @@
   import { get, type Brief, type Item, type ItemSummary, type Target } from "../../api";
   import { origin } from "../../format";
   import { decided, type Decided } from "../answer.svelte.ts";
+  import { root } from "../brief";
   import type { Origin } from "../origin";
   import { known, patient } from "../sources";
 
@@ -28,8 +29,7 @@
     const yours = item.form === "commitment" && item.direction === "you_owe";
     // What another person owes to you is a row of its own.
     if (!yours) return undefined;
-    // The page shows this thread, so it can name its mails. The conversation of another one stays: the person does not see it here.
-    const thread = item.sources.find((s) => s.role === "origin")?.thread;
+    const thread = root(item);
     const row = (brief?: Brief) => brief?.conversations.items.find((i) => thread && i.thread === thread)?.id;
     let id = row(known().brief) ?? from.mail?.items.find((i) => i.startsWith("v-"));
     if (!from.mail || from.mail.gone) id ??= row(await get<Brief>("brief"));
@@ -61,7 +61,7 @@
   }
   const fresh = opened(doc);
   const it = $derived(doc.status === 404 ? undefined : doc.data);
-  const thread = $derived(it && (it.item.thread ?? it.item.sources.find((s) => s.role === "origin")?.thread ?? it.item.sources[0]?.thread));
+  const thread = $derived(it && (it.item.thread ?? root(it.item) ?? it.item.sources[0]?.thread));
 </script>
 
 {#if it && thread}

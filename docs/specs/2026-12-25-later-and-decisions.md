@@ -148,7 +148,7 @@ of the verb has this ledger entry too. The rules are:
 - With no `seen`, the conversation stays: an agent and an old client change the task only.
 - The page of a task shows the conversation of the mail that made the task, and names its
   mails. A task can have a mail of a second conversation too. The page does not show that
-  conversation, so it stays, and it has a row of its own then.
+  conversation, so it has a row of its own in the brief, and no answer to the task ends it.
 - The trigger `later_entry_undone` ends the rows of an entry when the ledger marks the entry
   as undone. So each way to undo the answer brings back both: the undo of the item, the undo
   in the ledger, `/api/later/remove` for a deferred task, and `/api/later/remove` for the

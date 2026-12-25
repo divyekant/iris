@@ -92,14 +92,15 @@ test("the conversation has a mail that the brief does not know: the task ends, a
   await end(page);
 });
 
-test("a thing to do from two conversations names the mails of both", async () => {
+test("a thing to do with a mail of a second conversation: that one is a row of its own, and it stays", async () => {
   const world = things();
   world.items.find((i) => i.id === "c-311").sources.push({ message: "m-111", thread: "t-11", role: "update" });
   const page = await start(engine(world), "c-311");
-  assert.equal(await row(page, "v-88").count(), 0, "The second conversation is in the same row.");
+  await row(page, "v-88").waitFor();
   await page.push(row(page, "c-311"), 140, 0);
   await says(page, "Done", "Review contract section 4");
-  assert.deepEqual(await wrote(page, 1), ["items/c-311/close m-103,m-111,m-101,m-102"]);
+  assert.deepEqual(await wrote(page, 1), ["items/c-311/close m-103,m-101,m-102"]);
+  await row(page, "v-88").waitFor();
   await end(page);
 });
 

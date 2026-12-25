@@ -134,6 +134,11 @@ function commitment(item: Item, now: Date): Thing {
   return { id: item.id, title: item.title, sub: ready(item) ? [sub, mine ? "Draft ready" : "Reminder ready"].filter(Boolean).join(". ") : sub, face: face(who), chip: mine ? chip : calm(chip), of: mine ? "todo" : "promised" };
 }
 
+/**
+ * The conversation of a task: the thread of the mail that made it. A task can have a mail of another thread too. The page of
+ * the task does not show that one, so it has a row of its own, and an answer to the task never ends it.
+ */
+export const root = (item: Item): string | undefined => item.sources.find((x) => x.role === "origin")?.thread;
 const mailsOf = (...items: Item[]) => [...new Set(items.flatMap((i) => i.sources.map((x) => x.message)))];
 function conversation(item: Item): Thing {
   const { latest } = item;
@@ -269,7 +274,7 @@ export function groups(sources: Sources, now = new Date()): Group[] {
   // What others owe the person is not in it: that group is quiet, and a new mail must not go in there.
   const byThread = new Map<string, { thing: Thing; at: number }>();
   const own = (threads: (string | undefined)[], row: { thing: Thing; at: number }) => threads.forEach((t) => t && !byThread.has(t) && byThread.set(t, row));
-  for (const row of owed) own(row.item.sources.map((x) => x.thread), row);
+  for (const row of owed) own([root(row.item)], row);
   const { gate } = s;
   const people = (gate?.senders ?? []).map((g) => {
     const p = from(g);
@@ -283,7 +288,7 @@ export function groups(sources: Sources, now = new Date()): Group[] {
     return row;
   });
   const talks: { thing: Thing; at: number }[] = [];
-  for (const { item, thing } of owed) thing.holds = mailsOf(item, ...brief.conversations.items.filter((v) => item.sources.some((x) => x.thread === v.thread)));
+  for (const { item, thing } of owed) thing.holds = mailsOf({ ...item, sources: item.sources.filter((x) => x.thread === root(item)) }, ...brief.conversations.items.filter((v) => v.thread && v.thread === root(item)));
   for (const item of brief.conversations.items) {
     if (item.thread && byThread.has(item.thread)) continue;
     const row = { thing: conversation(item), at: Infinity };
