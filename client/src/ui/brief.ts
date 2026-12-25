@@ -94,9 +94,9 @@ function troubles({ brief, status, policy }: Sources): Thing[] {
   }
   const waiting = status?.waits_model ?? 0;
   if (waiting && status?.model === false) out.push({ id: "model", title: "Choose what reads your mail", sub: `Without it, Iris cannot read ${things(waiting, "mail")}`, face: trouble });
-  // With a model, a mail waits for the money that the person approves. While the model does not answer,
-  // the mail waits for that, and a quiet line says so.
-  else if (waiting && status && !silent(status)) out.push({ id: "model", title: "Say how much Iris may spend", sub: `${things(waiting, "new mail waits", "new mails wait")} for your answer`, face: trouble });
+  // With a model, this mail waits for the money that the person approves, also while the model does not answer:
+  // the engine does not count a mail here that waits only for the next try.
+  else if (waiting) out.push({ id: "model", title: "Say how much Iris may spend", sub: `${things(waiting, "new mail waits", "new mails wait")} for your answer`, face: trouble });
   const file = policy?.file;
   const old = "Iris uses the old rules";
   const wrong = policy?.error ?? (file?.state === "invalid" ? file.error : null);
