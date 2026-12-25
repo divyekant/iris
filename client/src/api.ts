@@ -309,8 +309,6 @@ export type Would = { revision: number; n: number; outcome: "approved" | "in_rev
 
 /** GET /api/handled: one action that an `allow` rule approved, with the reason. */
 export type HandledAction = {
-  /** The list goes from the highest one down. */
-  id: number;
   changeset: string;
   revision: number;
   n: number;

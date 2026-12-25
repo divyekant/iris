@@ -512,7 +512,7 @@ async fn lists_each_action_that_a_rule_decided() {
     }
     let (_, b) = get(&s, "/api/brief").await;
     assert_eq!(b["handled"], json!({"count": 10, "verbs": {"archive": 10}}));
-    let (mut got, mut ids) = (Vec::new(), Vec::new());
+    let mut got = Vec::new();
     let mut after = String::new();
     loop {
         let (code, p) = get(&s, &format!("/api/handled?limit=2{after}")).await;
@@ -531,7 +531,6 @@ async fn lists_each_action_that_a_rule_decided() {
             // No apply started, so there is no entry of the ledger.
             assert_eq!(a["ledger"], Value::Null);
             got.push(a["changeset"].as_str().unwrap().to_string());
-            ids.push(a["id"].as_i64().unwrap());
         }
         match p["next"].as_str() {
             Some(n) => after = format!("&after={n}"),
@@ -539,7 +538,6 @@ async fn lists_each_action_that_a_rule_decided() {
         }
     }
     assert_eq!(got, want);
-    assert!(ids.windows(2).all(|w| w[0] > w[1]), "{ids:?}");
     // A rule decision in each later state stays: a failed apply can have
     // changed some messages (spec 2 section 7.2). The moves after approved
     // need the ledger (R2-03), so the test writes the state with no trigger.

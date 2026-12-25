@@ -6,7 +6,7 @@ import * as fixtures from "../dev/fixtures.ts";
 
 const { browser, base } = await serve("ui-handled-page");
 const NOW = new Date("2026-11-17T10:00:00Z");
-const action = (n, more = {}) => ({ id: n, changeset: `cs-${n}`, revision: 1, n: 1, verb: "archive", args: {}, messages: 12, state: "applied", rule: 5, policy: 3, why: null, reason: "Rule 5 (Old newsletters) allows archive.", at: "2026-11-17T07:00:00Z", ledger: `l-${n}`, ...more });
+const action = (n, more = {}) => ({ changeset: `cs-${n}`, revision: 1, n: 1, verb: "archive", args: {}, messages: 12, state: "applied", rule: 5, policy: 3, why: null, reason: "Rule 5 (Old newsletters) allows archive.", at: "2026-11-17T07:00:00Z", ledger: `l-${n}`, ...more });
 const entry = (id, more = {}) => ({
   id, verb: "trash", args: {}, state: "failed", at: "2026-11-16T14:10:00Z", error: null, messages: 1, changed: 0, unknown: 1, returned: 0, items: 0, title: null, changeset: "cs-1",
   author: { kind: "person", name: null, job: null, goal: null }, decided_by: "person", rule: null, policy: null, reason: null, why: null, can_undo: false, undo_open: false, undone_by: null, undo_of: null, skipped: 0, tried: 0, retry: false, ...more,
@@ -69,7 +69,7 @@ test("an action that waits gets its page when Iris starts it, and a new one wait
   await page.clock.runFor(11_000);
   await row("l-1").waitFor();
   assert.equal((await rows(page)).length, 2);
-  await page.getByRole("button", { name: "1 new thing came in. Show it" }).click();
+  await button(page, "The list changed. Show the new one").click();
   await page.locator("[data-k='m:l-3']").waitFor();
   assert.deepEqual((await rows(page)).map((r) => r.split(" | ")[2]), [undefined, "Not done", "Started"]);
   await row("l-1").click();
@@ -77,29 +77,22 @@ test("an action that waits gets its page when Iris starts it, and a new one wait
   await end(page);
 });
 
-/** GET /api/handled over the actions of `all`, in parts. */
-const paged = (all) => (q) => {
-  const rest = all().filter((a) => a.id < Number(q.get("after") ?? 1e9));
-  const actions = rest.slice(0, Number(q.get("limit")));
-  return { count: all().length, actions, next: rest.length > actions.length ? String(actions.at(-1).id) : null };
-};
-
-test("new actions push a row off the end of the answer, and the row still gets its new state", async () => {
-  const waits = (n) => action(n, { state: "approved", ledger: null });
-  let all = Array.from({ length: 60 }, (_, n) => (n === 48 || n === 49 ? waits(60 - n) : action(60 - n)));
-  const page = await start(DESKTOP, "#/activity/handled", { handled: paged(() => all) });
-  await button(page, "Show more").click();
-  await page.locator("[data-k='m:cs-11/1/1']").waitFor();
-  // Two come in, two older ones leave, so the count stays. Of the last two rows of the page, one starts and one waits for the person.
-  all = [action(62), action(61), ...all.filter((a) => a.id > 2 && a.id !== 12).map((a) => (a.id === 11 ? action(11) : a))];
-  await page.clock.runFor(11_000);
-  await page.locator("[data-k='m:l-11']").waitFor();
-  const left = page.locator("[data-k='m:cs-12/1/1']");
-  assert.match(await left.innerText(), /Your rules do not decide this any more/);
-  assert.equal(await left.getByText("Waits").count(), 0);
-  assert.equal((await rows(page)).filter((r) => r.startsWith("Archived")).length, 49);
-  // The older ones that moved up are not new.
-  await page.getByRole("button", { name: "2 new things came in. Show them" }).waitFor();
+test("a row that the list of now does not have says no old words, and each read stays short", async () => {
+  const waits = action(9, { state: "approved", ledger: null, verb: "close", title: "Pay the invoice", items: 1 });
+  let all = [waits];
+  const asked = [];
+  const page = await start(DESKTOP, "#/activity/handled", { handled: (q) => (asked.push([q.get("limit"), q.get("after")]), { count: all.length, actions: all.slice(0, Number(q.get("limit"))), next: all.length > Number(q.get("limit")) ? "9" : null }) });
+  await page.getByText("Pay the invoice").waitFor();
+  // The action goes to the review, and a first sync brings a lot of new ones.
+  all = Array.from({ length: 900 }, (_, n) => action(1000 - n));
+  await page.clock.runFor(31_000);
+  await page.getByText("This moved or changed").waitFor();
+  assert.equal(await page.getByText("Pay the invoice").count() + await page.getByText("Waits", { exact: true }).count(), 0);
+  assert.equal((await rows(page)).filter((r) => r.startsWith("Arch")).length, 0);
+  assert.ok(asked.length > 2 && asked.every(([limit, after]) => limit === "50" && !after), JSON.stringify(asked));
+  await button(page, "The list changed. Show the new one").click();
+  await page.locator("[data-k='m:l-1000']").waitFor();
+  assert.equal(await page.getByText("This moved or changed").count(), 0);
   await end(page);
 });
 
@@ -136,47 +129,33 @@ test("what the rules hide: with one rule it stands beside the page, and with mor
   await end(other);
 });
 
-test("a thing that a rule does not hide any more says so, and a new one waits for a press", async () => {
-  const [a, b, c] = fixtures.hidden;
-  const answers = { "brief/hidden": { count: 2, items: [b, c], next: null } };
+test("what the rules hide: a change of the list waits for a press, and a thing that left says no old words", async () => {
+  const [a, b, c] = fixtures.hidden.map((item, n) => ({ ...item, title: `Thing ${n}` }));
+  const answers = { "brief/hidden": { count: 2, items: [b, c], next: null, duplicates: { [b.id]: ["c-900"] } } };
+  const show = (page) => button(page, "The list changed. Show the new one").click();
   const page = await start(DESKTOP, "#/activity/hidden", answers);
   await title(page, "2 things hidden from your brief");
+  // The mail of the first one is dangerous now, or no rule hides it any more. The engine does not say which.
   answers["brief/hidden"] = { count: 2, items: [a, c], next: null };
   await page.clock.runFor(11_000);
-  await title(page, "1 thing hidden from your brief");
-  assert.match((await rows(page))[0], /Your rules do not hide this any more$/);
+  await title(page, "What your rules hide");
+  assert.equal(await page.getByText("Thing 1").count(), 0);
+  assert.match((await rows(page))[0], /^This moved or changed/);
   assert.equal((await rows(page)).length, 2);
-  await page.getByRole("button", { name: "1 new thing came in. Show it" }).click();
+  await show(page);
   await title(page, "2 things hidden from your brief");
   await page.locator(`[data-k='m:${a.id}']`).waitFor();
-  assert.equal(await page.getByText("do not hide this").count(), 0);
   answers["brief/hidden"] = { count: 0, items: [], next: null };
   await page.clock.runFor(11_000);
+  await title(page, "What your rules hide");
+  await show(page);
   await title(page, "Your rules hide nothing now.");
   // The page says "nothing" only while it is true.
   answers["brief/hidden"] = { count: 1, items: [b], next: null };
   await page.clock.runFor(11_000);
   await title(page, "What your rules hide");
-  await end(page);
-});
-
-test("the hidden things of one second, with IDs of one and more digits, stay hidden when new ones push them down", async () => {
-  const item = (n) => ({ ...fixtures.hidden[0], id: `c-${n}`, title: `Thing ${n}` });
-  let most = 58;
-  const page = await start(DESKTOP, "#/activity/hidden", {
-    "brief/hidden": (q) => {
-      const from = q.get("after") ? Number(q.get("after")) : most;
-      const items = Array.from({ length: Math.min(from, Number(q.get("limit"))) }, (_, n) => item(from - n));
-      return { count: most, items, next: from > items.length ? String(from - items.length) : null };
-    },
-  });
-  await button(page, "Show more").click();
-  await page.locator("[data-k='m:c-9']").waitFor();
-  most = 60;
-  await page.clock.runFor(11_000);
-  await page.getByRole("button", { name: "2 new things came in. Show them" }).waitFor();
-  assert.equal(await page.getByText("do not hide this").count(), 0);
-  await title(page, "58 things hidden from your brief");
+  await show(page);
+  await title(page, "1 thing hidden from your brief");
   await end(page);
 });
 

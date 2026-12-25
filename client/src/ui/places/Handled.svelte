@@ -1,14 +1,13 @@
 <!-- What Iris did without the person, by their rules, and what the rules keep out of the brief. -->
 <script lang="ts">
   import { clock, handled, hidden, Steady } from "../activity.svelte.ts";
-  import { decided, handledRow, KEPT } from "../did";
+  import { decided, handledRow, KEPT, oldRow } from "../did";
   import { open } from "../nav.svelte.ts";
   import Btn from "../parts/Btn.svelte";
   import Hint from "../parts/Hint.svelte";
   import Mails from "../parts/Mails.svelte";
   import Page from "../parts/Page.svelte";
   import Way from "../parts/Way.svelte";
-  import { things } from "../activity";
 
   /** This many rows stand on the page before a press. */
   const ROWS = 12;
@@ -24,17 +23,16 @@
     return days.map(({ name, things }) => {
       const rows = things.slice(0, left);
       left -= rows.length;
-      return { name, rows: rows.map((t) => handledRow(t.did!, t.calm)) };
+      return { name, rows: rows.map((t) => (t.calm ? oldRow(t.id) : handledRow(t.did!))) };
     }).filter((g) => g.rows.length);
   });
-  const none = $derived(board.empty && board.current);
+  const none = $derived(board.empty && !board.changed);
   const problem = $derived(list.error || kept.error);
-  const news = $derived(board.news + board.moved);
 </script>
 
 <!-- A rule can decide an action that waits or that the person refused later, so the title does not say that each one is done. -->
 <Page title={none ? "Iris did nothing without you yet." : "What your rules decided"} voice line={none ? "Your rules say what it can do." : "Iris did not ask you about these."}>
-  {#if news}<Hint icon="down" fresh k="news" act={board.show}>{things(news, "new thing")} came in. Show {news === 1 ? "it" : "them"}</Hint>{/if}
+  {#if board.changed}<Hint icon="down" fresh k="news" act={board.show}>The list changed. Show the new one</Hint>{/if}
   {#each shown as { name, rows } (name)}
     <h2 class="voice">{name}</h2>
     <Mails {rows} act={(id) => open(id)} />

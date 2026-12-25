@@ -394,9 +394,6 @@ mod tests {
 /// section 5.4), in its state now.
 #[derive(Debug, Serialize, PartialEq)]
 pub struct HandledAction {
-    /// The number of the action. The list goes from the highest one down, and
-    /// `next` is the number of the last one of a page.
-    pub id: i64,
     pub changeset: String,
     pub revision: i64,
     pub n: i64,
@@ -482,7 +479,6 @@ pub fn handled(store: &Store, limit: u32, after: Option<&str>) -> Result<Handled
                 Ok((
                     r.get(0)?,
                     HandledAction {
-                        id: r.get(0)?,
                         changeset: iris_changeset::format_changeset_id(r.get(1)?),
                         revision: r.get(2)?,
                         n: r.get(3)?,

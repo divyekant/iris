@@ -16,12 +16,10 @@ const PART = 50;
 const want: Record<string, number> = {};
 
 type Part<T> = { things: T[]; next: string | null; sessions?: Record<string, JobSession | null> };
-/** The first things of `path`: as many as the person asked for, and more while `all` says so. */
-async function first<T>(path: string, all: (last?: T) => boolean, read: (url: string) => Promise<Part<T>>): Promise<Part<T>> {
+/** The first things of `path`: as many as the person asked for, or each one when `all` says so. */
+async function first<T>(path: string, all: () => boolean, read: (url: string) => Promise<Part<T>>): Promise<Part<T>> {
   let out: Part<T> = { things: [], next: "" };
-  const size = () => (all(out.things.at(-1)) ? 200 : want[path] - out.things.length);
-  want[path] ??= PART;
-  for (let left = size(); out.next !== null && left > 0; left = size()) {
+  for (let left = all() ? 200 : (want[path] ??= PART); out.next !== null && left > 0; left = all() ? 200 : want[path] - out.things.length) {
     const part = await read(`${path}limit=${Math.min(200, left)}${out.next && `&after=${encodeURIComponent(out.next)}`}`);
     out = { things: [...out.things, ...part.things], next: part.next, sessions: { ...out.sessions, ...part.sessions } };
   }
@@ -54,48 +52,23 @@ export const mailsOf = (id: string): Live<LedgerMessages> =>
     const { things, next } = await first<LedgerMessage>(`ledger/${id}/messages?`, () => false, (url) => get<LedgerMessages>(url).then((p) => ({ things: p.messages, next: p.next })));
     return { messages: things, next };
   });
-/**
- * The place of the last row that a page got: "" is the end of the list. New rows push the old ones down, and older ones move up when
- * a row leaves. Each read gives the rows down to this place and no others, so a row of the page that the answer does not have has
- * left the list, and a row that the page does not have is new. A press on "Show more" and a new page set another place.
- */
-const end: Record<string, string | undefined> = {};
-/** `place`: a text that is smaller for each row further down. */
-async function down<T>(path: string, place: (row: T) => string, read: (url: string) => Promise<Part<T>>): Promise<Part<T>> {
-  const to = end[path];
-  const out = await first<T>(path, (last) => to !== undefined && (!last || place(last) > to), read);
-  const things = to === undefined ? out.things : out.things.filter((row) => place(row) >= to);
-  // A page that opened during the read, or a press, set the place again.
-  if (end[path] === to) end[path] = to ?? (out.next === null ? "" : place(out.things.at(-1)!));
-  want[path] = Math.max(want[path], things.length);
-  return { ...out, things, next: things.length < out.things.length ? "more" : out.next };
-}
-/** A number as a text that sorts in the same way. */
-const digits = (id: number | string) => String(id).replace(/\D/g, "").padStart(19, "0");
-const HANDLED = "handled?";
 /** What a rule decided without the person, the newest first. An action that waits can start while the page is open. */
-export function handled(): Live<HandledPage> {
-  end[HANDLED] = undefined;
-  return live(HANDLED, 10 * SECOND, async () => {
-    const { things, next } = await down<HandledAction>(HANDLED, (a) => digits(a.id), (url) => get<HandledPage>(url).then((p) => ({ things: p.actions, next: p.next })));
+export const handled = (): Live<HandledPage> =>
+  live("handled?", 10 * SECOND, async () => {
+    const { things, next } = await first<HandledAction>("handled?", () => false, (url) => get<HandledPage>(url).then((p) => ({ things: p.actions, next: p.next })));
     return { count: things.length, actions: things, next };
   });
-}
-const KEPT = "brief/hidden?";
 /** The things that the rules keep out of the brief, the newest first. `count` is the count of all of them. */
-export function kept(): Live<Items & { count: number }> {
-  end[KEPT] = undefined;
-  return live(KEPT, 10 * SECOND, async () => {
+export const kept = (): Live<Items & { count: number }> =>
+  live("brief/hidden?", 10 * SECOND, async () => {
     const duplicates: Items["duplicates"] = {};
     let count = 0;
-    const { things, next } = await down<Item>(KEPT, (last) => `${last.created} ${digits(last.id)}`, (url) => get<Items & { count: number }>(url).then((p) => ((count = p.count), Object.assign(duplicates, p.duplicates), { things: p.items, next: p.next })));
+    const { things, next } = await first<Item>("brief/hidden?", () => false, (url) => get<Items & { count: number }>(url).then((p) => ((count = p.count), Object.assign(duplicates, p.duplicates), { things: p.items, next: p.next })));
     return { items: things, next, duplicates, count };
   });
-}
 /** Read one part more of a list that has more. */
 export function more(list: Live<unknown>): Promise<void> {
   want[list.path] = (want[list.path] ?? PART) + PART;
-  end[list.path] = undefined;
   return list.again();
 }
 const BOX = "outbox?";
@@ -203,6 +176,10 @@ export class Steady {
   /** Each thing of now stands at its place. Only then can the list say that it has nothing. */
   get current(): boolean {
     return !this.news && !this.moved;
+  }
+  /** The list of now has other rows than the ones that stand here. A row can be gone, or new ones can push it further down. */
+  get changed(): boolean {
+    return !this.current || this.groups.some((g) => g.things.some((t) => t.calm));
   }
   /** The list has no row, and each of `lists` answered. */
   get empty(): boolean {
