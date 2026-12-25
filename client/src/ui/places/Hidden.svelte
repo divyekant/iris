@@ -41,7 +41,7 @@
 {/snippet}
 
 {#if list.data && !n}
-  <Page title="Your rules hide nothing now." voice line="Each thing that waits for you is in your brief.">{@render body()}</Page>
+  <Page title={board.current ? "Your rules hide nothing now." : "What your rules hide"} voice line={board.current ? "Each thing that waits for you is in your brief." : "Something new came in."}>{@render body()}</Page>
 {:else if list.data}
   <Page title="{things(n, 'thing')} hidden from your brief" face={{ icon: "mail", square: true }} line="Iris did this, by your {one ? 'rule' : 'rules'}" {aside}>{@render body()}</Page>
 {:else if list.ready}

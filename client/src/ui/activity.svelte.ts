@@ -114,7 +114,7 @@ export const box = (): Live<Outbox> =>
 export const requests = (): Live<Change[]> => source("changes", 10 * SECOND);
 /** The brief counts the mails to check. */
 export const brief = (): Live<Brief> => source("brief");
-export const hidden = (): Live<{ count: number }> => live("brief/hidden?limit=1", 60 * SECOND);
+export const hidden = (): Live<{ count: number }> => live("brief/hidden?limit=1", 10 * SECOND);
 
 /** The time of now, each `every` ms. */
 export function clock(every: () => number): { readonly now: Date } {

@@ -103,6 +103,16 @@ test("new actions push a row off the end of the answer, and the row still gets i
   await end(page);
 });
 
+test("the page of what the rules decided follows the count of the hidden things", async () => {
+  const answers = { handled: { count: 1, next: null, actions: [action(1)] }, "brief/hidden": { count: 4, items: [], next: null } };
+  const page = await start(PHONE, "#/activity/handled", answers);
+  await page.locator("[data-k='m:hidden']").getByText("4 things hidden from your brief").waitFor();
+  answers["brief/hidden"] = { count: 3, items: [], next: null };
+  await page.clock.runFor(11_000);
+  await page.locator("[data-k='m:hidden']").getByText("3 things hidden from your brief").waitFor();
+  await end(page);
+});
+
 test("with nothing done, the page says so and leads to the rules", async () => {
   const page = await start(DESKTOP, "#/activity/handled", { handled: { count: 0, next: null, actions: [] }, "brief/hidden": { count: 0, items: [], next: null } });
   await title(page, "Iris did nothing without you yet.");
@@ -143,6 +153,10 @@ test("a thing that a rule does not hide any more says so, and a new one waits fo
   answers["brief/hidden"] = { count: 0, items: [], next: null };
   await page.clock.runFor(11_000);
   await title(page, "Your rules hide nothing now.");
+  // The page says "nothing" only while it is true.
+  answers["brief/hidden"] = { count: 1, items: [b], next: null };
+  await page.clock.runFor(11_000);
+  await title(page, "What your rules hide");
   await end(page);
 });
 
@@ -289,10 +303,12 @@ test("an answer that got lost: the page shows what the engine has", async () => 
 
 test("a mail to check that is not in Iris any more can still be in the mailbox, and a dangerous one keeps its words", async () => {
   const bad = mail(2);
-  const page = await start(PHONE, "#/brief/check", { brief: unsure(["l-50"], 2), "ledger/l-50": entry("l-50", { messages: 2, unknown: 2 }), "ledger/l-50/unknown": { messages: [{ id: "m-1", gone: true, gmail: null }, { ...bad, hostile: true }], next: null } });
+  const page = await start(PHONE, "#/brief/check", { brief: unsure(["l-50"], 2), "ledger/l-50": entry("l-50", { messages: 2, unknown: 2 }), "ledger/l-50/unknown": { messages: [{ id: "m-1", gone: true, gmail: { account: "me@example.com", id: "g1" } }, { ...bad, hostile: true }], next: null } });
   await page.locator("[data-k='m:m-2']").waitFor();
   const [gone, danger] = await rows(page);
-  assert.equal(gone, "This mail is not in Iris any more | Look for it in your mailbox");
+  assert.equal(gone, "This mail is not in Iris any more | Look for it in your mailbox | Gmail");
+  assert.match(await page.locator("[data-k='m:m-1'] a").getAttribute("href"), /#all\/g1$/);
+  assert.equal(await page.locator("[data-k='m:m-1'] button").isDisabled(), true);
   assert.match(danger, /s2@example\.com \| This mail looks dangerous/);
   await end(page);
 });

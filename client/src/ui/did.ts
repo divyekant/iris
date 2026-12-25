@@ -105,7 +105,7 @@ function line(m: ListedMail, now: Date): MailRow {
 /** The mail at Gmail, in the mailbox that has it. */
 const atGmail = ({ account, id }: { account: string; id: string }) => `https://mail.google.com/mail/?authuser=${encodeURIComponent(account)}#all/${encodeURIComponent(id)}`;
 /** A mail to check, with the way to it at Gmail. */
-export const unsureRow = (m: LedgerUnknown["messages"][number], now = new Date()): MailRow => ({ ...line(m, now), ...(m.gone ? { sub: "Look for it in your mailbox" } : m.gmail && { href: atGmail(m.gmail) }) });
+export const unsureRow = (m: LedgerUnknown["messages"][number], now = new Date()): MailRow => ({ ...line(m, now), ...(m.gone && { sub: "Look for it in your mailbox" }), ...(m.gmail && { href: atGmail(m.gmail) }) });
 /** What the person has to know before they look. */
 export function doubt(e: LedgerEntry, gmail: boolean): string {
   const n = e.unknown ?? 0;
