@@ -50,8 +50,23 @@ fn serve_keeps_running_when_stderr_is_closed() {
     // The test picks a free port and frees it, and another test can take it
     // before `iris serve` binds it (issue #81). A program that ends at once
     // gets a new port, at most three times.
+    // The program answers when a request has an answer. A connection alone
+    // is no proof: with no listener, a connection from this computer to its
+    // own free port can connect to itself.
+    let page = |addr: &str| {
+        let mut response = String::new();
+        if let Ok(mut stream) = TcpStream::connect(addr) {
+            let wait = Some(std::time::Duration::from_secs(5));
+            let _ = stream.set_read_timeout(wait);
+            let request = format!("GET / HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n\r\n");
+            if stream.write_all(request.as_bytes()).is_ok() {
+                let _ = stream.read_to_string(&mut response);
+            }
+        }
+        response
+    };
     let mut tries = 0;
-    let (mut child, addr) = loop {
+    let (mut child, response) = loop {
         tries += 1;
         let port = std::net::TcpListener::bind("127.0.0.1:0")
             .unwrap()
@@ -68,30 +83,24 @@ fn serve_keeps_running_when_stderr_is_closed() {
         // Close the read end before the program writes its first line.
         drop(child.stderr.take());
         let begin = std::time::Instant::now();
-        let mut up = false;
+        let mut response = String::new();
         while begin.elapsed() < std::time::Duration::from_secs(10) {
             if child.try_wait().unwrap().is_some() {
                 break;
             }
-            if TcpStream::connect(&addr).is_ok() {
-                up = true;
+            response = page(&addr);
+            if response.starts_with("HTTP/1.1 200") {
                 break;
             }
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
-        if up || tries == 3 {
-            break (child, addr);
+        if response.starts_with("HTTP/1.1 200") || tries == 3 {
+            break (child, response);
         }
+        let _ = child.kill();
         let _ = child.wait();
     };
 
-    let mut response = String::new();
-    if let Ok(mut stream) = TcpStream::connect(&addr) {
-        let request = format!("GET / HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n\r\n");
-        if stream.write_all(request.as_bytes()).is_ok() {
-            let _ = stream.read_to_string(&mut response);
-        }
-    }
     let exited = child.try_wait().unwrap();
     let _ = child.kill();
     let _ = child.wait();

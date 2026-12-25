@@ -546,6 +546,11 @@ test("while the first copy runs, the brief says how far it is", async () => {
   page.answers = { ...page.answers, ...owe(1, 2) };
   await page.clock.runFor(5000);
   await page.getByText(/1 new thing came in/).waitFor();
+  // Iris removes the mailbox now: that is no copy.
+  page.answers = { ...page.answers, status: (s) => ({ ...status(s), accounts: [{ ...s.accounts[0], mirror_ready_at: null, state: "removing" }] }) };
+  await page.clock.runFor(5000);
+  await page.getByText("Your first brief grows now.").waitFor({ state: "detached" });
+  assert.equal(await page.getByRole("progressbar").count(), 0);
   await page.close();
 });
 

@@ -522,8 +522,7 @@ test("the fixture server gives the original of a mail", () => {
 });
 
 test("the measures page opens with a sentence, the bars of 14 days and one line for each measure", async () => {
-  const now = new Date(2026, 10, 16, 9, 5);
-  const t = text(await render("/src/views/Measures.svelte", { measures: fx.measures, now }));
+  const t = text(await render("/src/views/Measures.svelte", { measures: fx.measures }));
   assert.match(t, /You opened 2 source mails today\. One measure misses its target: Days you used Iris\./);
   assert.match(t, /Nothing leaves it/);
   assert.match(t, /Days you used Iris 12 of 14/);
@@ -534,7 +533,7 @@ test("the measures page opens with a sentence, the bars of 14 days and one line 
   assert.match(t, /Changes that you undid 1 of 48 2%/);
   assert.match(t, /Sends without review after hostile mail Not yet No send that Iris checked for hostile mail yet/);
   assert.match(t, /1\.8 a day on the 12 days that you used Iris/);
-  const html = await render("/src/views/Measures.svelte", { measures: fx.measures, now });
+  const html = await render("/src/views/Measures.svelte", { measures: fx.measures });
   // 14 bars: 12 days of use and 2 dotted days with no use. Today is the primary bar.
   assert.equal((html.match(/<span class="[^"]*\boff\b/g) ?? []).length, 2);
   assert.equal((html.match(/<span class="[^"]*\btoday\b/g) ?? []).length, 1);
@@ -542,39 +541,37 @@ test("the measures page opens with a sentence, the bars of 14 days and one line 
 });
 
 test("each measure says when it has no data, and the sentence names a missed target", async () => {
-  const { rows, lead, bars, localDay } = await load("/src/measures.ts");
-  const now = new Date(2026, 10, 16, 23, 59);
-  const empty = { days: [], first_brief: null, mirror: [], memory: { rss_kib: null, messages: 0 }, approvals: { decided: 0, approved: 0 }, undo: { applied: 0, undone: 0 }, sends: { sent: 0, unreviewed_after_hostile: 0 } };
-  assert.deepEqual(rows(empty, now).map((r) => r.tone), ["none", "none", "none", "none", "none", "none", "none"]);
+  const { rows, lead, bars } = await load("/src/measures.ts");
+  const empty = { today: "2026-11-16", days: [], first_brief: null, mirror: [], memory: { rss_kib: null, messages: 0 }, approvals: { decided: 0, approved: 0 }, undo: { applied: 0, undone: 0 }, sends: { sent: 0, unreviewed_after_hostile: 0 } };
+  assert.deepEqual(rows(empty).map((r) => r.tone), ["none", "none", "none", "none", "none", "none", "none"]);
   // Issue 472: sends after hostile mail meet the target only at zero.
-  const sends = (sent, unreviewed_after_hostile) => rows({ ...empty, sends: { sent, unreviewed_after_hostile } }, now)[6];
+  const sends = (sent, unreviewed_after_hostile) => rows({ ...empty, sends: { sent, unreviewed_after_hostile } })[6];
   assert.deepEqual(sends(4, 0), { name: "Sends without review after hostile mail", value: "0", detail: "Of 4 sends that Iris checked for hostile mail. Target: zero.", tone: "met" });
   assert.deepEqual([sends(1, 1).value, sends(1, 1).detail, sends(1, 1).tone], ["1", "Of 1 send that Iris checked for hostile mail. Target: zero.", "missed"]);
   // Issue 1059: a store with only sends from before migration 59 gives sent 0. The row does not say that
   // Iris sent no mail.
   assert.deepEqual([sends(0, 0).value, sends(0, 0).detail], ["Not yet", "No send that Iris checked for hostile mail yet. Target: zero."]);
-  assert.deepEqual(lead(empty, now), { opens: 0, text: "" });
-  assert.equal(localDay(now), "2026-11-16");
-  assert.equal(bars(empty, now)[0].day, "2026-11-03");
+  assert.deepEqual(lead(empty), { opens: 0, text: "" });
+  assert.equal(bars(empty)[0].day, "2026-11-03");
 
   // Iris started 3 days ago: the days before do not count as days without use.
   const young = { ...empty, days: [{ day: "2026-11-16", opens: 1 }, { day: "2026-11-14", opens: 0 }] };
-  assert.deepEqual(rows(young, now)[0], { name: "Days you used Iris", value: "2 of 3", detail: "In the last 3 days. Target: each day.", tone: "missed" });
-  assert.equal(lead(young, now).text, "One measure misses its target: Days you used Iris.");
+  assert.deepEqual(rows(young)[0], { name: "Days you used Iris", value: "2 of 3", detail: "In the last 3 days. Target: each day.", tone: "missed" });
+  assert.equal(lead(young).text, "One measure misses its target: Days you used Iris.");
 
   const slow = { ...empty, first_brief: { connect: "2026-11-03T08:00:00Z", brief: "2026-11-03T08:10:01Z", seconds: 601 }, memory: { rss_kib: 51_201, messages: 9 } };
-  const r = rows(slow, now);
+  const r = rows(slow);
   assert.equal(r[1].value, "11 min");
   assert.equal(r[1].tone, "missed");
   assert.equal(r[3].tone, "missed");
-  assert.equal(lead(slow, now).text, "2 measures miss their target.");
+  assert.equal(lead(slow).text, "2 measures miss their target.");
   const fast = { ...empty, first_brief: { connect: "2026-11-03T08:00:00Z", brief: "2026-11-03T08:10:00Z", seconds: 600 }, memory: { rss_kib: 51_200, messages: 100_000 } };
-  assert.deepEqual(rows(fast, now).slice(1, 4).map((x) => x.tone), ["met", "none", "met"]);
+  assert.deepEqual(rows(fast).slice(1, 4).map((x) => x.tone), ["met", "none", "met"]);
   // A store older than the measure: the time is not known, and it has no target tone.
-  const old = rows({ ...empty, first_brief: { connect: null, brief: null, seconds: null } }, now)[1];
+  const old = rows({ ...empty, first_brief: { connect: null, brief: null, seconds: null } })[1];
   assert.deepEqual([old.value, old.tone], ["Not known", "none"]);
   // Under 50 MB with fewer than 100,000 messages does not show the target as met.
-  const tone = (rss_kib, messages) => rows({ ...empty, memory: { rss_kib, messages } }, now)[3].tone;
+  const tone = (rss_kib, messages) => rows({ ...empty, memory: { rss_kib, messages } })[3].tone;
   assert.equal(tone(30_000, 99_999), "flat");
   assert.equal(tone(51_201, 100_000), "missed");
   assert.equal(tone(61_440, 200_000), "flat");
@@ -582,34 +579,34 @@ test("each measure says when it has no data, and the sentence names a missed tar
 
   // A check with differences misses; a check that stopped early cannot meet the target.
   const check = (differences, complete) => ({ ...empty, mirror: [{ account: "a@example.com", checked: "2026-11-16T07:00:00Z", differences, complete }] });
-  assert.equal(rows(check(3, true), now)[2].tone, "missed");
-  assert.equal(rows(check(0, false), now)[2].tone, "flat");
-  assert.equal(rows(check(null, true), now)[2].tone, "flat");
-  assert.equal(rows(check(0, true), now)[2].tone, "met");
+  assert.equal(rows(check(3, true))[2].tone, "missed");
+  assert.equal(rows(check(0, false))[2].tone, "flat");
+  assert.equal(rows(check(null, true))[2].tone, "flat");
+  assert.equal(rows(check(0, true))[2].tone, "met");
   // Invariant: the target is met only when each account has a complete check with no
   // difference. An account with no check keeps it from "met".
   const none = { account: "b@example.com", checked: null, differences: null, complete: false };
   const mixed = { ...check(0, true), mirror: [...check(0, true).mirror, none] };
-  assert.equal(rows(mixed, now)[2].tone, "flat");
-  assert.match(rows(mixed, now)[2].detail, /^1 account has no check yet\. Last check on/);
-  assert.equal(rows({ ...empty, mirror: [none] }, now)[2].tone, "none");
-  assert.equal(rows({ ...mixed, mirror: [{ ...mixed.mirror[0], differences: 2 }, none] }, now)[2].tone, "missed");
+  assert.equal(rows(mixed)[2].tone, "flat");
+  assert.match(rows(mixed)[2].detail, /^1 account has no check yet\. Last check on/);
+  assert.equal(rows({ ...empty, mirror: [none] })[2].tone, "none");
+  assert.equal(rows({ ...mixed, mirror: [{ ...mixed.mirror[0], differences: 2 }, none] })[2].tone, "missed");
 
   // Issue 725: a check that skipped messages says so, not that it stopped.
   const at = (fields) => ({ ...empty, mirror: [{ ...check(0, false).mirror[0], ...fields }] });
-  const skipped = rows(at({ skipped: 2, stopped: false }), now)[2];
+  const skipped = rows(at({ skipped: 2, stopped: false }))[2];
   assert.equal(skipped.tone, "flat");
   assert.match(skipped.detail, /^A check skipped 2 messages that changed during the check\. Last check on/);
   assert.doesNotMatch(skipped.detail, /stopped/);
-  assert.match(rows(at({ skipped: 1, stopped: false }), now)[2].detail, /skipped 1 message that/);
+  assert.match(rows(at({ skipped: 1, stopped: false }))[2].detail, /skipped 1 message that/);
   // Two accounts with skipped messages: the count is for both checks together.
   const two = { ...empty, mirror: [{ ...at({ skipped: 2 }).mirror[0] }, { ...at({ skipped: 3 }).mirror[0], account: "b@example.com" }] };
-  assert.match(rows(two, now)[2].detail, /^2 checks skipped 5 messages that changed during the check\. Last checks of 2 accounts/);
+  assert.match(rows(two)[2].detail, /^2 checks skipped 5 messages that changed during the check\. Last checks of 2 accounts/);
   // An error and skipped messages: both show.
-  assert.match(rows(at({ skipped: 2, stopped: true }), now)[2].detail, /^A check stopped before its end\. A check skipped 2 messages/);
+  assert.match(rows(at({ skipped: 2, stopped: true }))[2].detail, /^A check stopped before its end\. A check skipped 2 messages/);
   // An error only, or a check that is not complete for no named cause: stopped.
-  assert.match(rows(at({ skipped: 0, stopped: true }), now)[2].detail, /^A check stopped before its end\. Last check/);
-  assert.match(rows(at({ skipped: null, stopped: false }), now)[2].detail, /^A check stopped before its end\. Last check/);
+  assert.match(rows(at({ skipped: 0, stopped: true }))[2].detail, /^A check stopped before its end\. Last check/);
+  assert.match(rows(at({ skipped: null, stopped: false }))[2].detail, /^A check stopped before its end\. Last check/);
 });
 
 test("each request while the person is active sends the local day, and a poll of an idle tab does not", async () => {
@@ -989,6 +986,14 @@ test("the brief and setup say that the copy stopped for an account that needs si
   assert.match(t, /The copy of b@example\.com stopped\. Iris copied 20,000 of 84,212 messages\./);
   const { copying } = await load("/src/format.ts");
   assert.deepEqual(copying(status), []);
+});
+
+test("an account that Iris removes is no first copy", async () => {
+  const going = { ...fx.status.accounts[0], address: "b@example.com", mirror_ready_at: null, state: "removing" };
+  const status = { accounts: [going], messages: { total: 84212, fetched: 20000, understood: 500, gone: 0 } };
+  const { copying, unfinished } = await load("/src/format.ts");
+  assert.deepEqual([copying(status), unfinished(status)], [[], []]);
+  assert.doesNotMatch(text(await render("/src/views/Brief.svelte", { brief: { ...fx.brief, oldest_fetched: "2026-09-01T00:00:00Z" }, status, now: NOW, poll: 0 })), /still copies|sign-in stopped/);
 });
 
 test("setup and the brief say that the counts of two or more accounts are totals", async () => {
