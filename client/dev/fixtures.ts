@@ -1140,7 +1140,7 @@ function draftOf(id: string): DraftContent | undefined {
     : Date.parse(mail?.leaves ?? "") < Date.now() ? { state: "sent", draft: id } : { state: "waiting", draft: id, sending: true, leaves_at: mail?.leaves ?? null };
   return mail && {
     draft: id, account: "a-1", thread: id === "d-14" ? "t-8841" : null, to: mail.to ?? [], cc: mail.cc ?? [], bcc: [], subject: mail.subject ?? "",
-    body: "Hi,\n\nthe quote is in the file. It is good until December 1.\n\nThanks", attachments: [], change: outboxCancelled.has(id) ? "update" : null, send,
+    body: "Hi,\n\nthe quote is in the file. It is good until December 1.\n\nThanks", attachments: [], change: outboxCancelled.has(id) ? "update" : null, send, version: "1",
   };
 }
 

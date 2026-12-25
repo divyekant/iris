@@ -18,6 +18,9 @@ const START = {
 };
 const DRAFT = { draft: "d-7", account: "a-2", thread: null, to: ["sam@new.example"], cc: ["lena@new.example"], bcc: [], subject: "The quote", body: "Hi Sam", attachments: [{ sha256: "aa", name: "quote.pdf", type: "application/pdf", size: 2048 }], change: "update" };
 
+/** The version that the engine gives to the words of a draft. */
+const version = (d) => JSON.stringify([d.to, d.cc, d.bcc, d.subject, d.body, d.attachments]);
+const STALE = [409, { error: "This draft changed in another place. Look at it, then send again.", stale: true }];
 const PEOPLE = [dana, { name: "Daniel Ito", address: "daniel@acme.example" }, { name: "Sam Ortiz", address: "sam@acme.example" }];
 
 let engine, sent;
@@ -35,15 +38,19 @@ beforeEach(() => {
   const known = async (q) => (await engine.people(q.get("q"))).filter((p) => !q.get("without").toLowerCase().split(",").includes(p.address)).slice(0, 6);
   globalThis.fetch = async (url, init = {}) => {
     const path = String(url).replace(/^\/api\//, "");
-    if (init.method === "POST") sent.push({ path, body: typeof init.body === "string" ? JSON.parse(init.body) : undefined });
-    const answer = path === "attachments" ? await engine.file : init.method === "POST" ? (path === "write" ? engine.write(sent.at(-1).body) : ((engine.way = { state: "stopped", reason: "Cancelled in the outbox.", draft: engine.into ?? "d-3", change: engine.stopped ?? "update" }), [200, {}]))
+    const body = typeof init.body === "string" ? JSON.parse(init.body) : undefined;
+    // The engine takes a change of a draft only at the version that the form names. `sent` has what it took.
+    const draft = path === "write" && engine.drafts[body.draft];
+    const stale = draft && (draft[0] !== 200 || body.version !== version(draft[1]));
+    if (init.method === "POST" && !stale) sent.push({ path, body });
+    const answer = stale ? STALE : path === "attachments" ? await engine.file : init.method === "POST" ? (path === "write" ? engine.write(sent.at(-1).body) : ((engine.way = { state: "stopped", reason: "Cancelled in the outbox.", draft: engine.into ?? "d-3", change: engine.stopped ?? "update" }), [200, {}]))
       : path === "status" ? [200, { accounts: engine.accounts, messages: {} }]
       : path.startsWith("people?q=") ? [200, { people: await known(new URLSearchParams(path.slice(7))) }]
       : path === "outbox" ? [200, { sending: { on: true, since: null }, count: 0, sends: [], next: null }]
       : path === "threads/t-1/reply" ? [200, START]
       : path === "threads/t-2/reply" ? engine.second
       : path.startsWith("write/") ? [200, engine.way]
-      : path.startsWith("drafts/") ? (engine.drafts[path.slice(7)] ?? [404, { error: "Not found." }])
+      : path.startsWith("drafts/") ? (engine.drafts[path.slice(7)] ?? [404, { error: "Not found." }]).map((d, i, [code]) => (i && code === 200 ? { ...d, version: version(d) } : d))
       : [404, { error: "Not found." }];
     // The engine has the answer now, and the network brings it later.
     await engine.late?.(path);
@@ -589,6 +596,19 @@ test("a draft of a reply shows its words when Iris cannot read the conversation,
   await until(() => (app.flushSync(), app.target.querySelector("textarea")?.value === "Hi Sam"));
   assert.ok(!text().includes("cannot open"));
   app.destroy();
+});
+
+test("a draft with no version of now is not sent, and one press does not go on for ever", async () => {
+  engine.drafts["d-67"] = [200, { ...DRAFT, draft: "d-67" }];
+  const page = await open("write/d-67");
+  let tries = 0;
+  engine.late = (path) => void (path === "write" && tries++);
+  // Each read gives other words, but only in what the page does not show: the engine refuses each version.
+  Object.defineProperty(engine.drafts["d-67"][1], "subject", { enumerable: true, get: () => "The quote" + " ".repeat(++spaces) });
+  let spaces = 0;
+  await page.press("Send");
+  await page.says("This draft changed in another place. Look at it, then send again.");
+  assert.deepEqual([tries, sent, page.field("body").value], [3, [], "Hi Sam"]);
 });
 
 test("a draft that Iris cannot read again is not sent, and the words stay", async () => {

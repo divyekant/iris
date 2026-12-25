@@ -1252,8 +1252,10 @@ async fn a_stopped_write_changes_its_draft() {
         d,
         json!({"draft": "d-1", "account": "a-1", "thread": null, "to": ["priya@example.com"],
                "cc": [], "bcc": [], "subject": "Q4", "body": "Hi.\n", "attachments": [],
-               "change": "update", "send": st})
+               "change": "update", "send": st, "version": d["version"]})
     );
+    let seen = d["version"].clone();
+    assert!(seen.is_string(), "{d}");
     let mut body = new_mail("0123456789abcdef-2", json!(["new_recipient"]));
     body["body"] = json!("Changed.\n");
     body["draft"] = json!("d-1");
@@ -1291,6 +1293,35 @@ async fn a_stopped_write_changes_its_draft() {
         json!({"state": "stopped", "reason": "You stopped this mail.", "draft": "d-1",
                "change": "update"})
     );
+    // Another window still has the words from before that press. Its press
+    // writes nothing, until it names the version of now.
+    let mut old = new_mail("0123456789abcdef-3", json!(["new_recipient"]));
+    old["draft"] = json!("d-1");
+    old["version"] = seen;
+    let marks = "SELECT count(*) FROM write_send";
+    let before = count(&s, marks);
+    let (code, v) = call(&s, "POST", "/api/write", Some(old.clone())).await;
+    assert_eq!(
+        (code, v),
+        (
+            StatusCode::CONFLICT,
+            json!({"error": "This draft changed in another place. Look at it, then send again.",
+                   "stale": true})
+        )
+    );
+    assert_eq!(count(&s, marks), before);
+    old["version"] = d["version"].clone();
+    let (code, first) = call(&s, "POST", "/api/write", Some(old.clone())).await;
+    assert_eq!(code, StatusCode::CREATED, "{first}");
+    // The answer was lost: the same press finds its write, also when it
+    // names a version of before.
+    let (code, again) = call(&s, "POST", "/api/write", Some(old)).await;
+    assert_eq!((code, &again), (StatusCode::OK, &first));
+    let path = format!(
+        "/api/changesets/{}/withdraw",
+        first["write"].as_str().unwrap()
+    );
+    assert_eq!(call(&s, "POST", &path, None).await.0, StatusCode::OK);
     // A later change in Gmail has the newest words of the mail.
     s.write(|tx| {
         let sql = "UPDATE draft SET updated_at = ?1 WHERE id = 1";

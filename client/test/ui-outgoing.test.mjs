@@ -8,6 +8,9 @@ window.Element.prototype.scrollIntoView ??= () => {}; // happy-dom has none.
 const { forget } = await load("/src/ui/load.svelte.ts");
 const { stopState } = await load("/src/stop.svelte.ts");
 const DRAFT = { draft: "d-7", account: "a-1", thread: null, to: ["sam@acme.example"], cc: ["lena@acme.example"], bcc: ["dana@acme.example"], subject: "The quote", body: "Hi Sam", attachments: [{ sha256: "aa", name: "quote.pdf", type: "application/pdf", size: 2048 }] };
+/** The version that the engine gives to the words of a draft. */
+const version = (d) => JSON.stringify([d.to, d.cc, d.bcc, d.subject, d.body, d.attachments]);
+const STALE = [409, { error: "This draft changed in another place. Look at it, then send again.", stale: true }];
 const waiting = (more) => ({ state: "waiting", draft: "d-7", sending: true, bcc_check: null, leaves_at: new Date(Date.now() + 49_000).toISOString(), ...more });
 const stopped = (more) => ({ state: "stopped", reason: "Cancelled in the outbox.", draft: "d-7", ...more });
 
@@ -20,12 +23,15 @@ beforeEach(() => {
   engine = { id: "d-7", change: null, send: waiting(), draft: DRAFT, cancel: () => ((engine.change = "update"), (engine.send = stopped()), [200, {}]), write: () => [201, { write: "cs-5" }], way: { state: "saving" } };
   globalThis.fetch = async (url, init = {}) => {
     const path = String(url).replace(/^\/api\//, "");
-    if (init.method === "POST") sent.push({ path, body: init.body ? JSON.parse(init.body) : undefined });
-    const answer = path === `outbox/${engine.id}/cancel` ? engine.cancel()
+    const body = init.body ? JSON.parse(init.body) : undefined;
+    // The engine takes a change of a draft only at the version that the form names. `sent` has what it took.
+    const stale = path === "write" && body.draft === engine.id && body.version !== version(engine.draft);
+    if (init.method === "POST" && !stale) sent.push({ path, body });
+    const answer = stale ? STALE : path === `outbox/${engine.id}/cancel` ? engine.cancel()
       : path === "changesets/cs-4/withdraw" ? engine.withdraw()
       : path === "write" ? engine.write(sent.at(-1).body)
       : path === "write/cs-5" ? [200, engine.way]
-      : path === `drafts/${engine.id}` ? (engine.draft ? [200, { ...engine.draft, draft: engine.id, change: engine.change, send: engine.send }] : [404, { error: "Not found." }])
+      : path === `drafts/${engine.id}` ? (engine.draft ? [200, { ...engine.draft, draft: engine.id, change: engine.change, send: engine.send, version: version(engine.draft) }] : [404, { error: "Not found." }])
       : path === "threads/t-1/reply" ? engine.start
       : path === "status" ? [200, { accounts: [{ id: 1, address: "you@example.com", provider: "gmail", state: null }], messages: {}, mode: engine.mode }]
       : path.startsWith("outbox") ? [200, { sending: { on: true, since: null }, count: 0, sends: engine.box?.() ?? [], next: null }]

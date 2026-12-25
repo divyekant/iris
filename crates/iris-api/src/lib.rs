@@ -1798,6 +1798,11 @@ async fn post_write(
         )
             .into_response(),
         write::Pressed::Again(cs) => Json(serde_json::json!({ "write": cs })).into_response(),
+        write::Pressed::Stale => (
+            StatusCode::CONFLICT,
+            Json(serde_json::json!({ "error": write::STALE, "stale": true })),
+        )
+            .into_response(),
         write::Pressed::Conflict(text, flags, new) => (
             StatusCode::CONFLICT,
             Json(serde_json::json!({ "error": text, "flags": flags, "new_recipients": new })),

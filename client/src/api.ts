@@ -582,6 +582,8 @@ export type DraftContent = {
   newer_mail?: boolean;
   /** The state of the newest send of this draft, or null. */
   send?: WriteState | null;
+  /** The version of these words. A press on Send names it, and the engine takes the press only while the draft has this version. */
+  version?: string;
 };
 
 /** A message summary, or only the ID of a message that is not in the mirror any more. */

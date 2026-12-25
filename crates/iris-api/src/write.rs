@@ -36,6 +36,10 @@ pub struct WriteBody {
     /// section 5). Its account and thread must be `account` or `thread`.
     #[serde(default)]
     pub draft: Option<String>,
+    /// The `version` of `draft` that the person saw. A draft with another
+    /// version gives a 409 with `stale`.
+    #[serde(default)]
+    pub version: Option<String>,
 }
 
 /// The answer of a press.
@@ -48,12 +52,16 @@ pub enum Pressed {
     /// 409: the text, the flags to show (empty if none), and the addresses
     /// that give the flag `new_recipient`.
     Conflict(String, Vec<String>, Vec<String>),
+    /// 409: the draft has another version than the one that the person saw.
+    Stale,
 }
 
 /// The text of a 409 for a reply whose parent is not the newest mail.
 pub const NEW_PARENT: &str = "A new mail came into this thread. Read it, then send again.";
 /// The text of a 409 for warnings that the person did not see.
 pub const LOOK: &str = "Look at the warnings, then press Send again.";
+/// The text of a 409 for a draft that changed after the person saw it.
+pub const STALE: &str = "This draft changed in another place. Look at it, then send again.";
 /// The text of a 409 for a key of another mail.
 pub const KEY_TAKEN: &str = "This key belongs to another mail.";
 
@@ -114,6 +122,7 @@ pub fn write(store: &Store, b: &WriteBody, now_ms: i64) -> Result<Pressed> {
         key: &b.key,
         flags: &b.flags,
         draft: b.draft.as_deref(),
+        version: b.version.as_deref(),
     };
     let cs = iris_changeset::format_changeset_id;
     // A refusal of the store is a refusal of the input of the press (for
@@ -128,6 +137,7 @@ pub fn write(store: &Store, b: &WriteBody, now_ms: i64) -> Result<Pressed> {
         Err(Refusal::Denied(why)) => Err(Error::Query(why)),
         Err(Refusal::NewParent) => Ok(Pressed::Conflict(NEW_PARENT.into(), vec![], vec![])),
         Err(Refusal::Flags { flags, new }) => Ok(Pressed::Conflict(LOOK.into(), flags, new)),
+        Err(Refusal::Stale) => Ok(Pressed::Stale),
         Err(Refusal::KeyTaken) => Ok(Pressed::Conflict(KEY_TAKEN.into(), vec![], vec![])),
     }
 }
@@ -488,9 +498,9 @@ pub(crate) fn change(
 /// writes the draft, and `newer_mail`, the same values as the state of a
 /// stopped write. The Outbox reads it after a cancel (issue 941). `send` is
 /// the state of the newest send of the draft, with the values of the
-/// state of a write, or null (`newest_send`). `None`
-/// for a draft that does not exist, of an account that Iris removes, or
-/// with content that Iris does not write.
+/// state of a write, or null (`newest_send`). `version` is the version of
+/// these words, for the next press. `None` for a draft that does not exist,
+/// of an account that Iris removes, or with content that Iris does not write.
 pub fn draft_content(store: &Store, id: &str, now_ms: i64) -> Result<Option<Value>> {
     let Some((Kind::Draft, row)) = parse_id(id) else {
         return Ok(None);
@@ -501,6 +511,7 @@ pub fn draft_content(store: &Store, id: &str, now_ms: i64) -> Result<Option<Valu
         String,
         (Option<&'static str>, bool),
         Option<(Value, Option<iris_compose::Content>)>,
+        Option<String>,
     );
     let found: Option<Found> = store.read(|c| {
         let tx = c.unchecked_transaction()?;
@@ -517,12 +528,13 @@ pub fn draft_content(store: &Store, id: &str, now_ms: i64) -> Result<Option<Valu
             Some((account, thread, content)) => {
                 let changed = change(store, &tx, row, 0, now_ms)?;
                 let send = newest_send(store, &tx, row, now_ms)?;
-                Some((account, thread, content, changed, send))
+                let version = iris_changeset::draft_version(&tx, row)?;
+                Some((account, thread, content, changed, send, version))
             }
             None => None,
         })
     })?;
-    let Some((account, thread, content, (change, newer_mail), send)) = found else {
+    let Some((account, thread, content, (change, newer_mail), send, version)) = found else {
         return Ok(None);
     };
     let (send, words) = send.unzip();
@@ -544,6 +556,7 @@ pub fn draft_content(store: &Store, id: &str, now_ms: i64) -> Result<Option<Valu
         "attachments": m.attachments,
         "change": change,
         "send": send,
+        "version": version,
     });
     // As in the stopped state: only when a newer mail stops the change.
     if newer_mail {

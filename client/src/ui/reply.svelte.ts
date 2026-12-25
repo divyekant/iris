@@ -33,7 +33,8 @@ type Form = {
   account: string; to: string[]; cc: string[]; bcc?: string[]; files?: Attachment[]; subject: string; body: string;
   key: string; sig: string; flags: string[]; toText?: string; ccText?: string; bccText?: string;
   /** The draft that the next press changes, after a stop. */
-  draft?: { draft: string; account: string } | null;
+  /** The draft that Send changes. `version`: the one that the person saw. Without it, the engine refuses the first try, and `send` compares the words. */
+  draft?: { draft: string; account: string; version?: string } | null;
   /** What the person told Iris to say, in the old look. */
   intent?: string;
   // The old look does not know the next ones. `part`: this mail can have had more people and files.
@@ -42,7 +43,7 @@ type Form = {
 /** The mail that the engine took. The old look writes it with no `form` and no `thread`. */
 export type Taken = { write: string; to: string[]; subject: string; body: string; thread?: string; form?: Form };
 
-type Failed = { status?: number; body?: { flags?: string[]; new_recipients?: string[] } };
+type Failed = { status?: number; body?: { flags?: string[]; new_recipients?: string[]; stale?: boolean } };
 
 const ADDRESS = /^[^\s@,<>]+@[^\s@,<>]+\.[^\s@,<>]+$/;
 /** The largest file that the engine takes. */
@@ -104,8 +105,8 @@ function follow(id: string, next: string): void {
 const placeOf = (thread: string, remind: boolean) => writePlace(remind ? `${thread}.remind` : thread || "new");
 
 /** A stopped mail, or a draft that the person opens, in the form of this page. */
-const formOf = ({ draft, account, to, cc, bcc, subject, body, attachments, change }: DraftContent): Form => ({
-  account, to, cc, bcc, files: attachments, subject, body, key: "", sig: "", flags: [], draft: change === "update" ? { draft, account } : null,
+const formOf = ({ draft, account, to, cc, bcc, subject, body, attachments, change, version }: DraftContent): Form => ({
+  account, to, cc, bcc, files: attachments, subject, body, key: "", sig: "", flags: [], draft: change === "update" ? { draft, account, version } : null,
 });
 
 /** The accounts that Iris has. The engine still names an account while it deletes its mail, but nothing leaves from it any more. */
@@ -176,9 +177,10 @@ export class Reply implements Mailed {
     this.#place = opened ? writePlace(opened.draft) : placeOf(thread, remind);
     const taken = read<Taken>(`${this.#place}.taken`);
     const form = taken ? taken.form : (read<Form>(this.#place) ?? (opened && formOf(opened)));
-    // What the next press can do with the draft, the engine says each time.
-    if (form) this.#apply(opened && !taken ? { ...form, draft: formOf(opened).draft } : form);
-    if (form && opened && !taken && !read(this.#place)) this.#base = this.#says(form);
+    const fresh = form && opened && !taken && !read(this.#place);
+    // What the next press can do with the draft, the engine says each time. Words that this window kept are from an older version.
+    if (form) this.#apply(opened && !taken ? { ...form, draft: formOf(fresh ? opened : { ...opened, version: undefined }).draft } : form);
+    if (fresh) this.#base = this.#says(form);
     if (taken) this.out = { ...taken, live: this.#way(taken.write) };
   }
 
@@ -501,22 +503,6 @@ export class Reply implements Mailed {
     if (stop) return change(() => ([this.wide, this.miss] = [true, stop]));
     this.#busy = true;
     this.#wrong = this.#note = "";
-    // The person sees each change of the draft before their words go over it. A read that began before this press can
-    // bring the change too, so what counts is what the page showed at the press.
-    const turn = this.#turn;
-    const [words, theirs] = [this.#says(this.#form()), this.#theirs];
-    let look = false;
-    try {
-      await this.#renew();
-      look = words !== this.#says(this.#form()) || (!!this.#theirs && theirs !== this.#theirs);
-    } catch (e) {
-      [look, this.#wrong] = [true, `${own(e)} Your mail did not leave.`.trim()];
-    }
-    if (look || turn !== this.#turn) {
-      this.#busy = false;
-      this.begin(this.start ?? start);
-      return this.#show();
-    }
     this.#changed();
     const { parent } = this.#tried?.key === this.#key ? this.#tried : { parent: start.parent.id };
     // The person read the line about a newer mail: the mail answers that one now.
@@ -525,17 +511,37 @@ export class Reply implements Mailed {
     this.#tried = { parent, sig: this.#sig, key: this.#key, flags: this.#flags };
     const form = this.#form();
     keep(this.#place, form);
-    const draft = this.#target();
     const mail = {
       ...(this.thread ? { thread: this.thread, parent } : { account: form.account, subject: form.subject }), to: form.to, cc: form.cc, ...(form.bcc?.length && { bcc: form.bcc }),
-      ...(form.files?.length && { attachments: form.files }), ...(draft && { draft }), body: form.body, key: form.key, flags: form.flags,
+      ...(form.files?.length && { attachments: form.files }), body: form.body, key: form.key, flags: form.flags,
     };
+    // What the page shows at this press.
+    const [turn, words, theirs] = [this.#turn, this.#says(form), this.#theirs];
     let write = "";
     let failed: Failed | undefined;
-    try {
-      ({ write } = await post<{ write: string }>("write", mail));
-    } catch (e) {
-      failed = e as Failed;
+    // The engine refuses a draft that has another version than the one here. When the person saw these words, for example
+    // after a stop, the same press goes on. Else they look first.
+    for (let tries = 3; tries; tries--) {
+      const draft = this.#target();
+      failed = undefined;
+      try {
+        ({ write } = await post<{ write: string }>("write", { ...mail, ...(draft && { draft, version: this.#draft?.version ?? "" }) }));
+      } catch (e) {
+        failed = e as Failed;
+      }
+      if (!failed?.body?.stale) break;
+      let look = "";
+      try {
+        await this.#renew();
+      } catch (e) {
+        look = `${own(e)} Your mail did not leave.`.trim();
+      }
+      if (look || turn !== this.#turn || words !== this.#says(this.#form()) || (this.#theirs && theirs !== this.#theirs)) {
+        [this.#busy, this.#tried, this.#wrong] = [false, undefined, look];
+        this.#changed();
+        this.begin(this.start ?? start);
+        return this.#show();
+      }
     }
     if (failed) return this.#failed(failed);
     const taken: Taken = { write, thread: this.thread, to: form.to, subject: form.subject, body: form.body, form: { ...form, tried: undefined, part: false } };
@@ -727,7 +733,9 @@ export class Reply implements Mailed {
     const draft = await get<DraftContent>(`drafts/${id}`).catch((e: Failed) => {
       if (e.status !== 404) throw e;
     });
-    if (!draft?.change || this.out || turn !== this.#turn) return;
+    if (!draft || this.out || turn !== this.#turn) return;
+    if (this.#draft?.draft === id) this.#draft = { ...this.#draft, version: draft.version };
+    if (!draft.change) return;
     const next = formOf(draft);
     const [form, now] = [this.#form(), this.#says(next)];
     const mine = this.#says(form);
