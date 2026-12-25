@@ -118,15 +118,17 @@ test("a notice gives a button only for the one page that its mail has", async ()
   }
 });
 
-test("a notice of a mail that no model read says so, and gives no button for a page", async () => {
+test("a notice of a mail that no model read says so, and no link of it opens", async () => {
   const over = { checked: false, title: "Mail not checked by the model", text: "Open Iris to see the sender and the subject." };
   const hide = (n) => ({ ...n, ...over, message: { ...n.message, subject: null, from: { name: null, address: null } } });
   const answers = { "notices/n-4": hide, notices: (all) => ({ ...all, notices: all.notices.map((n) => (n.id === "n-4" ? hide(n) : n)) }) };
   const page = await at(DESKTOP, answers, NOTICE);
   await page.getByRole("heading", { name: "Mail not checked by the model" }).waitFor();
-  await page.getByText("No model read this mail, so Iris does not know if it is safe.").waitFor();
+  await page.getByText("No model read this mail, so Iris does not know if it is safe. No link of it opens here.").waitFor();
   assert.deepEqual(await steps(page), [["Done", "go"]]);
-  assert.equal(await page.locator("article.page .door").count(), 0);
+  // The link of the mail is only words, with its site.
+  await page.locator("article.page .mail").getByText("Open the patient page (this link goes to clinic.example)").waitFor();
+  assert.equal(await page.locator("article.page .door, article.page a[href]").count(), 0);
   assert.match(await row(page, "n-4").innerText(), /Mail not checked by the model/);
   // A mail that the model read can have no subject.
   page.answers = { "notices/n-4": (n) => ({ ...n, checked: true, message: { ...n.message, subject: null } }) };
@@ -151,20 +153,21 @@ test("an answer that the engine has stays, also when the page cannot read again"
     await page.evaluate((to) => (location.hash = to), hash);
     await page.getByText("You marked this as done").waitFor();
     assert.equal(await button(page, "Done").count(), 0);
-    page.answers = {};
-    await page.clock.runFor(61_000);
-    await page.getByRole("alert").waitFor({ state: "detached" });
-    await button(page, "Undo").waitFor();
-    // The way back too.
+    // The engine said the way back with the answer, so it is there before the next read. When it does not work, the answer stays.
+    page.answers = { [thing]: 503, [`POST ${thing}/${back}`]: 500 };
+    await button(page, "Undo").click();
+    await page.getByRole("alert").getByText("The store is busy.").waitFor();
+    assert.match(await text(page), /You marked this as done/);
     page.answers = { [thing]: 503 };
     await button(page, "Undo").click();
     await page.getByRole("alert").getByText("Iris took your answer back, but it could not read this again.").waitFor();
+    if (hash === CODE) assert.match(page.sent.at(-1)[1].entry, /^l-\d+$/);
     assert.doesNotMatch(await text(page), /You marked this as done/);
     page.answers = {};
     await page.clock.runFor(61_000);
     await page.getByRole("alert").waitFor({ state: "detached" });
     await button(page, "Done").waitFor();
-    assert.deepEqual(writes(page), [`${thing}/${verb}`, `${thing}/${back}`]);
+    assert.deepEqual(writes(page), [`${thing}/${verb}`, `${thing}/${back}`, `${thing}/${back}`]);
     await page.close();
   }
 });
@@ -186,7 +189,8 @@ test("an answer that fails comes back, and the page says why", async () => {
   await page.getByRole("alert").waitFor();
   assert.match(await text(page), /You marked this as done/);
   page.answers = {};
-  await button(page, "Undo").click();
+  // The page shows the code before the engine has the way back, and the next test needs that too.
+  await Promise.all([page.waitForResponse("**/items/s-901/undo"), button(page, "Undo").click()]);
   await page.locator(".digits").waitFor();
   assert.deepEqual(page.errors, []);
   await page.close();
@@ -281,23 +285,28 @@ async function hold(page, path) {
 }
 
 test("Iris finds a danger in the mail while its page is open: its links go away, and the mail is read only for that", async () => {
-  let bad = false;
+  let is = "good";
   let reads = 0;
   const page = await at(DESKTOP, {
-    messages: (a) => ({ messages: a.messages.map((m) => ({ ...m, hostile: bad })) }),
-    "messages/m-1": (m) => (reads++, bad ? { ...m, holds: ["link"], hostile: ["link"] } : m),
+    messages: (a) => ({ messages: a.messages.map((m) => ({ ...m, held: is !== "good" })) }),
+    "messages/m-1": (m) => (reads++, is === "good" ? m : { ...m, holds: [is], hostile: is === "link" ? [is] : [] }),
   }, NOTICE);
   await button(page, "Open the page").waitFor();
   await page.clock.runFor(61_000);
   await page.clock.runFor(61_000);
   assert.equal(reads, 1);
-  bad = true;
+  // New content waits for its link check first.
+  is = "check";
+  await page.clock.runFor(61_000);
+  await page.getByText("Iris checks this mail").waitFor();
+  assert.equal(await page.locator(".mail a[href]").count(), 0);
+  is = "link";
   await page.clock.runFor(61_000);
   await page.getByText("Do not trust this mail").waitFor();
   assert.equal(await button(page, "Open the page").count(), 0);
   assert.equal(await page.locator(".mail a[href]").count(), 0);
   await page.clock.runFor(61_000);
-  assert.equal(reads, 2);
+  assert.equal(reads, 3);
   assert.deepEqual(page.errors, []);
   await page.close();
 });
@@ -328,9 +337,12 @@ test("Iris cannot ask if the mail is still safe: no link of it opens until it ca
 test("another window did it before: the page does not say that it was you, and offers no Undo of that", async () => {
   for (const [hash, answers] of [
     [NOTICE, { "POST notices/n-4/done": (made) => ({ ...made, changed: false }) }],
-    [CODE, { "POST items/s-901/dismiss": (item) => ({ ...item, changed: false }) }],
+    [CODE, {}],
   ]) {
     const page = await at(DESKTOP, answers, hash);
+    await button(page, "Done").waitFor();
+    // The engine refuses to dismiss an item a second time.
+    if (hash === CODE) assert.equal(await page.evaluate(async () => (await fetch("/api/items/s-901/dismiss", { method: "POST", body: "{}" })).status), 200);
     await button(page, "Done").click();
     await page.getByText("This is done").waitFor();
     await button(page, "Next").waitFor();

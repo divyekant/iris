@@ -11,7 +11,7 @@
   import Icon from "./Icon.svelte";
 
   let {
-    from, you = false, date, text, quotes = [], square = false, address = false, to = "", bad = false, plain = false, still = false, end,
+    from, you = false, date, text, quotes = [], square = false, address = false, to = "", bad = false, plain = false, shut = false, still = false, end,
   }: {
     from: From;
     /** You wrote it. */
@@ -28,15 +28,17 @@
     to?: string;
     /** Iris does not trust this mail: its links do not open, and the address says more than the name. */
     bad?: boolean;
-    /** No link is a big button: the mail is an alert, or no model read it. */
+    /** No link is a big button: the mail is an alert. */
     plain?: boolean;
+    /** No link opens, and each one shows its site: no model read the mail. */
+    shut?: boolean;
     /** The mail can be old, so no link of it opens. It looks the same. */
     still?: boolean;
     /** The files. */
     end?: Snippet;
   } = $props();
 
-  const list = $derived(blocks(text, quotes, bad));
+  const list = $derived(blocks(text, quotes, bad || shut));
   // One or two links alone on a line are the next step of the mail. More of them are a menu.
   const doors = $derived(list.map(door).filter((d) => d !== null));
   const big = (part: Part | null) => !!part && !plain && doors.length <= 2;

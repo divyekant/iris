@@ -590,14 +590,14 @@ const setUndo = (item: Item, on: boolean) => {
 
 /** The state of an item after each verb. */
 const AFTER: Record<string, string> = { close: "done", decline: "declined", defer: "deferred", skip: "skipped", mute: "muted", dismiss: "dismissed" };
-/** A state verb of the person on the fixtures (spec 2 section 4), with its ledger entry. */
-export function act(id: string, verb: string, body: { date?: string }): Item | undefined {
+/** A state verb of the person on the fixtures (spec 2 section 4), with its ledger entry. The engine takes each verb one time, and only a day again. */
+export function act(id: string, verb: string, body: { date?: string }): [code: number, out: unknown] {
   const item = everyItem().find((x) => x.id === id);
-  if (!item) return undefined;
+  if (!item) return [404, { error: "Not found." }];
   const before = { status: item.status, deferred_until: item.deferred_until };
   const status = AFTER[verb];
   const until = verb === "defer" ? body.date : undefined;
-  if (before.status === status && before.deferred_until === until) return item;
+  if (before.status === status && before.deferred_until === until) return verb === "defer" ? [200, item] : [409, { error: `${id} is ${status}, so ${verb} changes nothing.` }];
   Object.assign(item, { status, deferred_until: until });
   setUndo(item, false);
   const made = entry(++lastEntry, new Date().toISOString(), { verb, args: until ? { date: until } : {}, items: 1, title: item.title ?? null, can_undo: true });
@@ -605,7 +605,7 @@ export function act(id: string, verb: string, body: { date?: string }): Item | u
   verbs.push({ item, entry: made, before });
   later.end(id);
   later.record(() => ({ kind: "item", decision: verb, id, title: item.title ?? null, count: 1, until: until ?? null, undone: made.state === "undone", undo: made.can_undo ? { path: `/api/ledger/${made.id}/undo`, body: null } : null }), made.at);
-  return item;
+  return [200, { ...item, entry: made.id, changed: true }];
 }
 
 /** The entries that are undone, each with its item. */

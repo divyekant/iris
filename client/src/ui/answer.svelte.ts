@@ -26,6 +26,8 @@ type Step = {
   refused: number;
   /** Why the last step did not work. */
   wrong: string;
+  /** What the engine said about the last answer. */
+  made?: Made;
   /** What brought the thing to the brief, and ended with the answer: notices and watches. */
   told: string[];
 };
@@ -43,11 +45,12 @@ type Doc = Pick<Live<unknown>, "since" | "write">;
  *   a step at once, and it never goes back to an older state when the engine has the answer and the next read fails.
  * - `yours`: the answer is from the person, since Iris opened. A rule, an agent or another window can answer a thing too, so
  *   the page says "You" only then.
- * - `back`: the page can offer the way back that `doc` has. It is not there while the engine did not say it, when the last
- *   answer changed nothing, and after the engine refused it, until it says it again.
- * - `late`: that read failed. The engine did not say yet if there is a way back.
+ * - `made`: what the engine said about the answer, while `doc` does not have the answer yet. The way back in `doc` is older.
+ * - `back`: the page can offer the way back, from `made` or from `doc`. It is not there while a step runs, when the last
+ *   answer changed nothing, and after the engine refused it, until `doc` has it again.
+ * - `late`: that read failed.
  */
-export function step(page: string, doc: Doc): Pick<Step, "now" | "shows" | "wrong"> & { late: boolean; yours: boolean; back: boolean } {
+export function step(page: string, doc: Doc): Pick<Step, "now" | "shows" | "wrong" | "made"> & { late: boolean; yours: boolean; back: boolean } {
   const shows = () => {
     const it = steps[page];
     return it && doc.since < it.at ? it.shows : "";
@@ -58,10 +61,11 @@ export function step(page: string, doc: Doc): Pick<Step, "now" | "shows" | "wron
   return {
     get now() { return steps[page]?.now ?? ""; },
     get shows() { return shows(); },
+    get made() { return shows() === "goes" ? steps[page].made : undefined; },
     get yours() { return steps[page]?.now === "goes" || !!steps[page]?.yours; },
     get back() {
       const it = steps[page];
-      return !it || (!it.now && !shows() && it.yours !== false && doc.since >= it.refused);
+      return !it || (!it.now && shows() !== "back" && it.yours !== false && doc.since >= it.refused);
     },
     get late() { return !!shows() && !steps[page].now; },
     get wrong() { return steps[page]?.wrong || (this.late ? `Iris ${shows() === "goes" ? "has your answer" : "took your answer back"}, but it could not read this again. It tries again in a minute.` : ""); },
@@ -69,7 +73,7 @@ export function step(page: string, doc: Doc): Pick<Step, "now" | "shows" | "wron
 }
 
 /** What the engine says about an answer. With `changed` false or no `record`, the thing had it already, for example from another window. */
-type Made = { changed?: boolean; record?: number | null } | null | undefined;
+type Made = { changed?: boolean; entry?: string; record?: number | null } | null | undefined;
 
 /** Why a step did not work, for the person. `read`: the page has a newer answer of the engine, so it shows what is true. */
 export function why(error: unknown, otherwise: string, read = false): string {
@@ -81,6 +85,7 @@ export function why(error: unknown, otherwise: string, read = false): string {
 function run(page: string, now: "goes" | "back", told: string[], doc: Doc, work: () => Promise<unknown>, ends: (id: string) => Promise<unknown>, otherwise: string): Promise<unknown> {
   // Its name of now: when the step fails, the lists can be without it.
   const about = find(known(), [page])?.title;
+  const was = steps[page];
   change(() => (steps[page] = { now, shows: now, at: Infinity, yours: steps[page]?.yours, refused: 0, wrong: "", told }));
   const mine = steps[page];
   const from = moment();
@@ -91,6 +96,7 @@ function run(page: string, now: "goes" | "back", told: string[], doc: Doc, work:
     })) as Made;
     // The way back leaves a thing with no answer.
     mine.yours = now === "goes" ? made?.changed !== false && made?.record !== null : undefined;
+    mine.made = now === "goes" ? made : undefined;
     mine.at = moment();
     // What brought the thing goes with it. If that fails, it is a row of its own again, so nothing is lost.
     await Promise.allSettled(told.map(ends));
@@ -99,7 +105,8 @@ function run(page: string, now: "goes" | "back", told: string[], doc: Doc, work:
     () => change(() => (mine.now = "")),
     (e: unknown) => {
       const wrong = why(e, otherwise, doc.since > from);
-      change(() => Object.assign(mine, { now: "", shows: "", wrong }));
+      // The page shows what it had before this step. That can be an earlier step, which `doc` does not have yet.
+      change(() => Object.assign(mine, { now: "", wrong, shows: was?.shows ?? "", at: was?.at ?? 0, made: was?.made }));
       // The person is on another page, so this one cannot say it. When it opens again, it says it too.
       if (nav.page !== page) tell({ text: wrong, about, step: { label: "Open", act: () => open(page, { place: "brief" }) }, bad: true });
     },
@@ -134,7 +141,21 @@ export async function decided(id: string): Promise<Decided> {
   ]);
   return { item, undo: entry };
 }
-export const decide = (id: string, verb: Verb, body: object = {}): Promise<Item> => post<Item>(`items/${id}/${verb}`, body);
+/** The state of an item after an answer that the engine takes one time only. */
+const AFTER: Partial<Record<Verb, Item["status"]>> = { close: "done", decline: "declined", skip: "skipped", mute: "muted", dismiss: "dismissed" };
+/**
+ * Give an answer to an item. `entry`: the ledger entry of this answer, for `undecide`. Without `changed` the item had this
+ * answer already: the engine refuses a second one, so Iris looks if that is the reason.
+ */
+export async function decide(id: string, verb: Verb, body: object = {}): Promise<Item & { entry?: string; changed: boolean }> {
+  try {
+    return await post(`items/${id}/${verb}`, body);
+  } catch (e) {
+    const item = (e as { status?: number }).status === 409 && AFTER[verb] ? await get<Item>(`items/${id}`).catch(() => undefined) : undefined;
+    if (item && item.status === AFTER[verb]) return { ...item, changed: false };
+    throw e;
+  }
+}
 /** Take back the decision `entry`. The engine refuses it when something changed since then. The same call again changes nothing. */
 export const undecide = (id: string, entry: string): Promise<Item> => post<Item>(`items/${id}/undo`, { entry });
 

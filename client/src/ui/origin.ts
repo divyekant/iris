@@ -22,8 +22,8 @@ export function opened(doc: Pick<Live<unknown>, "since" | "failed">): () => bool
 }
 
 /**
- * Gives a read for one page. A mail that came is read again only when Iris found a danger in it since then, or took one
- * back, when the mail left the mailbox, and while Iris still looks at its links. When the engine does not say it, the read
+ * Gives a read for one page. A mail that came is read again only when Iris holds it since then, or holds it no more, when
+ * the mail left the mailbox, and while Iris still looks at its links. When the engine does not say it, the read
  * fails: then the page says that it can be old.
  */
 export function reader(): (id: string | undefined) => Promise<Origin> {
@@ -32,7 +32,7 @@ export function reader(): (id: string | undefined) => Promise<Origin> {
     if (!id) return { lost: "gone" };
     const had = mails.get(id);
     const now = had && (await get<{ messages: ListedMail[] }>(`messages?ids=${id}`)).messages[0];
-    const is = now?.gone ? "gone" : !!now?.hostile;
+    const is = now?.gone ? "gone" : !!now?.held;
     if (had && !danger(had.mail).waits && is === had.is) return { mail: had.mail };
     try {
       const mail = await get<Message>(`messages/${id}`);
@@ -53,8 +53,8 @@ export const distrusted = ({ mail }: Origin): boolean => !!mail && danger(mail).
 export const by = (who: Party | undefined, bad: boolean): Party | undefined => (bad && who?.kind === "sender" ? { kind: "sender", address: who.address } : who);
 
 /** The mail for `Thread`. Its sender chose `date`, so the page has the date of the mail provider. */
-export const entry = (mail: Message, said: string[] = [], square = mail.sender_kind === "service", plain = false): ThreadMail => ({
-  id: mail.id, from: mail.from, date: mail.received ?? mail.date, text: mail.text ?? "", quotes: said, address: true, square, plain, bad: distrusted({ mail }),
+export const entry = (mail: Message, said: string[] = [], square = mail.sender_kind === "service", plain = false, shut = false): ThreadMail => ({
+  id: mail.id, from: mail.from, date: mail.received ?? mail.date, text: mail.text ?? "", quotes: said, address: true, square, plain, shut, bad: distrusted({ mail }),
 });
 
 /** The one page that a mail wants you to open, or undefined. A mail that Iris does not trust has none. */

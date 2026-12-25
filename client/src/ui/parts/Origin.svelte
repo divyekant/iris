@@ -8,7 +8,7 @@
   import Thread from "./Thread.svelte";
   import Way from "./Way.svelte";
 
-  let { from, fresh, old, items = [], square, plain, again }: {
+  let { from, fresh, old, items = [], square, plain, shut, again }: {
     from: Origin[];
     /** The mails are an answer of now (`opened`). Before that, none of their links opens. */
     fresh: boolean;
@@ -20,6 +20,8 @@
     square?: boolean;
     /** No link of these mails is a big button. */
     plain?: boolean;
+    /** No link of these mails opens here: no model read them. */
+    shut?: boolean;
     /** Read the mails again. */
     again: () => void;
   } = $props();
@@ -37,7 +39,7 @@
   </div>
 {/if}
 {#if last}
-  <Thread mails={mails.map((mail) => entry(mail, items.flatMap((item) => quotes(item, mail.id)), square, plain))} still={!fresh} />
+  <Thread mails={mails.map((mail) => entry(mail, items.flatMap((item) => quotes(item, mail.id)), square, plain, shut))} still={!fresh} />
   {#if last.text === null}<p class="note">{last.gone ? "This mail left your mailbox more than 30 days ago, so Iris removed its text." : "Iris did not read this mail yet. Open it again in a few minutes."}</p>{/if}
 {/if}
 {#if old && last}

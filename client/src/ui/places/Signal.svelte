@@ -45,6 +45,8 @@
   const verb = $derived(item && !over && quiet(item)?.verb);
 
   const finish = () => verb && answer(id, "Done", doc, () => decide(id, verb));
+  /** The way back of the answer that the page shows. */
+  const entry = $derived(did.made ? did.made.entry : it?.undo);
   const undo = (entry: string) => takeBack(id, doc, () => undecide(id, entry));
 
   const who = $derived(it && by(it.item.issuer, distrusted(it.from)));
@@ -72,7 +74,7 @@
 {#if it && item}
   <Page title={name} face={shop(who)} {line} {more} {bar} aside={facts.length ? aside : undefined}>
     {#if done}
-      <Result title={did.yours ? "You marked this as done" : "This is done"} text="You find it in Activity." undo={it.undo && did.back ? { label: "Undo", act: () => undo(it.undo ?? "") } : undefined} />
+      <Result title={did.yours ? "You marked this as done" : "This is done"} text="You find it in Activity." undo={entry && did.back ? { label: "Undo", act: () => undo(entry) } : undefined} />
     {:else if code}
       <p class="digits" data-k="digits">{digits(code)}</p>
       {#if item.expires}<p class="note">It ends at {clockTime(item.expires)}. Then it leaves your brief by itself.</p>{/if}

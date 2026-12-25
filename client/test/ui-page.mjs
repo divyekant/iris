@@ -19,7 +19,13 @@ export async function serve(name) {
   browser.newPage = async (options) => {
     const page = await newPage(options);
     const close = page.close.bind(page);
-    page.close = async () => (await page.unrouteAll({ behavior: "ignoreErrors" }), close());
+    page.never = [];
+    page.close = async () => {
+      // A request with no answer must not go to the server when the routes go away: it can be a write.
+      await Promise.all(page.never.map((route) => route.abort().catch(() => {})));
+      await page.unrouteAll({ behavior: "ignoreErrors" });
+      await close();
+    };
     return page;
   };
   const vite = await createServer({
@@ -74,7 +80,7 @@ export async function serve(name) {
       if (write) page.sent.push([name, request.postDataJSON()]);
       const answer = Object.hasOwn(page.answers, write || name) ? page.answers[write || name] : undefined;
       if (answer === undefined) return route.continue();
-      if (answer === NEVER) return;
+      if (answer === NEVER) return void page.never.push(route);
       const json = typeof answer === "function" ? await answer(await (await route.fetch()).json(), write ? request.postDataJSON() : url.searchParams) : answer;
       return route.fulfill(typeof json === "number" ? { status: json, json: { error: "The store is busy." } } : { json });
     });

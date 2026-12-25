@@ -64,8 +64,8 @@
   <Page title={unknown ? it.title : it.message ? it.message.subject || "No subject" : it.text} face={shop({ kind: "sender", name: (!bad && from?.name) || undefined, address: from?.address ?? it.title })} line={[unknown ? "" : who, "You asked for this notice"].filter(Boolean).join(". ")} {more} {bar} aside={it.rule === null ? undefined : aside}>
     {#if done}<Result title={did.yours ? "You marked this as done" : "This is done"} text="It is out of your brief. The mail stays in your mailbox." undo={did.back ? { label: "Undo", act: undo } : undefined} />{/if}
     {#if did.wrong}<p class="box look" role="alert">{did.wrong}</p>{/if}
-    {#if unknown}<p class="note">No model read this mail, so Iris does not know if it is safe.</p>{/if}
-    <Origin from={[it.from]} fresh={fresh()} old={doc.failed && !did.wrong} square plain={unknown} again={() => void doc.again()} />
+    {#if unknown}<p class="note">No model read this mail, so Iris does not know if it is safe. No link of it opens here.</p>{/if}
+    <Origin from={[it.from]} fresh={fresh()} old={doc.failed && !did.wrong} square shut={unknown} again={() => void doc.again()} />
   </Page>
 {:else}
   <Lost from={doc} name="notice" />

@@ -162,10 +162,10 @@ export default defineConfig(({ mode }) => {
             let text = "";
             req.on("data", (part: Buffer) => (text += part));
             req.on("end", () => {
-              const done = act(decodeURIComponent(verb[1]), verb[2], JSON.parse(text || "{}"));
-              res.statusCode = done ? 200 : 404;
+              const [code, out] = act(decodeURIComponent(verb[1]), verb[2], JSON.parse(text || "{}"));
+              res.statusCode = code;
               res.setHeader("content-type", "application/json");
-              res.end(JSON.stringify(done ?? { error: "Not found." }));
+              res.end(JSON.stringify(out));
             });
             return;
           }
