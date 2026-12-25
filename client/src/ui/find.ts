@@ -5,6 +5,7 @@ import { today } from "../act";
 import { get, type AskSource, type Item, type Matter, type Page, type Summary } from "../api";
 import { unexpired } from "../format";
 import { parts, type Turn } from "../ask.svelte.ts";
+import type { Watch } from "../watches";
 import { row, type Thing } from "./brief";
 import { sender } from "./mail";
 import { byMail, dated, type Mailed } from "./mailed";
@@ -44,8 +45,8 @@ export function wanted(text: string): string {
   return words.join(" ") + (typed ? "" : " ");
 }
 
-/** The answer of `GET /api/search`: the newest mail first. `hostile` has the IDs of the dangerous ones. */
-export type Hits = { messages: Summary[]; hostile?: string[] };
+/** The answer of `GET /api/search`: the newest mail first. `hostile` has the IDs of the dangerous ones. `watch` is the watch that waits for the same search. */
+export type Hits = { messages: Summary[]; hostile?: string[]; watch?: string | null };
 
 /** The row of a mail. A dangerous mail says so, and shows its address, because its name proves nothing. */
 export function mailRow(mail: Summary, bad = false, now = new Date()): Thing {
@@ -106,6 +107,30 @@ export async function newest(most = 5): Promise<Item[]> {
   }
   const things = [...new Map([...all.slice(0, 2 * most), ...(await talks).items].map((item) => [item.id, item])).values()];
   return byMail(things, mailed).map((item) => dated(item, mailed));
+}
+
+/** A day in a sentence: "today", "yesterday", "Nov 12". */
+export function dayWord(value: string | null, now = new Date()): string {
+  const day = value ? ago(today(new Date(value), access.zone), now) : "";
+  return day === "Today" || day === "Yesterday" ? day.toLowerCase() : day;
+}
+
+/** The row of a watch: what Iris watches for, and since when, or when the mail came. */
+export const watchRow = (watch: Watch, now = new Date()): Thing => ({
+  id: watch.id,
+  title: watch.text,
+  sub: watch.state === "arrived" ? `The mail came ${dayWord(watch.arrived, now)}`.trim() : `Since ${dayWord(watch.created, now)}`,
+  face: { icon: "bell", square: true },
+});
+
+/** What a watch finds. It takes the words as they are, but the search takes "vis" for "visa" too, so the row says it. */
+export function watchHint(text: string): string {
+  // A filter has its own rule. What stands beside it are words, as the engine reads them.
+  const beside = text.replace(/(^|\s)(from|to|after|before|label|form):("[^"]*"?|\S*)/g, " ");
+  const words = plain(beside);
+  if (!words.length) return "One notice, in your brief";
+  if (beside !== text || text.includes('"')) return "One notice, for full words only";
+  return `One notice, for the full ${words.length === 1 ? "word" : "words"} “${text.trim()}”`;
 }
 
 /** A piece of an answer: words, and the mails that say it. `last` is the last word, which stays on one line with its marks. */

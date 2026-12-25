@@ -466,7 +466,7 @@ function summaryOf(id: string): Target {
 }
 
 /** The mails with a head, by the words of their head and text. With `open`, the last word can be the start of a word. */
-function search(text: string, open: boolean, limit: number): { messages: DatedMail[]; hostile: string[] } | [number, unknown] {
+function search(text: string, open: boolean, limit: number): { messages: DatedMail[]; hostile: string[]; watch: string | null } | [number, unknown] {
   const empty = /(^|\s)(from|to|after|before|label|form):(\s|$)/.exec(text);
   if (empty) return [400, { error: `search: the filter ${empty[2]}: has no value` }];
   const split = (words: string) => words.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
@@ -476,7 +476,8 @@ function search(text: string, open: boolean, limit: number): { messages: DatedMa
     const has = split(`${name} ${address} ${subject} ${ASK_MAIL[id] ?? ""}`);
     return words.every((word, i) => has.some((h) => h === word || (open && i === words.length - 1 && !/\s$/.test(text) && h.startsWith(word))));
   }).map((id) => summaryOf(id)).filter((m): m is Summary => !("gone" in m)).sort((a, b) => (b.date ?? "").localeCompare(a.date ?? ""));
-  return { messages: messages.slice(0, limit).map((m) => ({ ...m, received: m.date })), hostile: messages.map((m) => m.id).filter((id) => id === "m-9003") };
+  const same = watches.find((w) => w.state === "waits" && w.text === text.trim());
+  return { messages: messages.slice(0, limit).map((m) => ({ ...m, received: m.date })), watch: same?.id ?? null, hostile: messages.map((m) => m.id).filter((id) => id === "m-9003") };
 }
 
 const action = (a: Partial<Action> & Pick<Action, "n" | "verb" | "resolved">): Action => ({
@@ -750,6 +751,9 @@ export function watchPost(path: string, body: { text?: string }): [number, unkno
   }
   const text = (body.text ?? "").trim();
   if (!text) return [400, { error: "watch: the watch has no search text" }];
+  // The engine compares the parts of the search. Here, only the same text is the same search.
+  const same = watches.find((w) => w.state === "waits" && w.text === text);
+  if (same) return [201, same];
   if (full()) return FULL;
   const w = { id: `w-${++lastWatch}`, text, created: new Date().toISOString(), state: "waits", arrived: null, message: null };
   watches.unshift(w);
