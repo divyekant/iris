@@ -336,8 +336,11 @@ export class Reply {
     this.#changed();
   };
 
+  /** The count of the mails that this place had. An answer for the mail before is not for this one. */
+  #turn = 0;
   async attach(files: File[]): Promise<void> {
     this.#wrong = "";
+    const turn = this.#turn;
     for (const file of files) {
       if (file.size > MOST) {
         this.#wrong = `${file.name} is larger than 4 MB. Iris cannot send it.`;
@@ -346,13 +349,15 @@ export class Reply {
       this.adding++;
       try {
         const next = await upload(file);
+        if (turn !== this.#turn) continue;
         // The mail left while the file came: it is not a part of the next one.
         if (!this.going && !this.files.some((f) => f.sha256 === next.sha256 && f.name === next.name)) change(() => (this.files = [...this.files, next]));
         this.#changed();
       } catch (e) {
-        this.#wrong = `${file.name}: ${own(e)}`;
+        if (turn === this.#turn) this.#wrong = `${file.name}: ${own(e)}`;
+      } finally {
+        this.adding--;
       }
-      this.adding--;
     }
     this.#rest();
   }
@@ -366,6 +371,7 @@ export class Reply {
     if (this.drafting || !this.start) return;
     const [body, parent, to] = [this.#body, this.start.parent.id, [...this.people.to.list]];
     const was = this.byIris ? (this.#wrote?.was ?? "") : body;
+    const turn = this.#turn;
     this.drafting = true;
     this.#wrong = this.#note = "";
     let next: { body: string; based_on: string } | undefined;
@@ -377,7 +383,7 @@ export class Reply {
     }
     change(() => {
       this.drafting = false;
-      if (this.#busy || this.going) return;
+      if (this.#busy || this.going || turn !== this.#turn) return;
       if (!next) this.#wrong = wrong;
       else if (next.based_on !== this.start?.parent.id) this.#wrong = "A new mail came into this conversation. Read it, then ask again.";
       else if (this.#body !== body || !same(to, this.people.to.list)) this.#note = "You changed the mail while Iris wrote, so Iris kept your words.";
@@ -569,6 +575,7 @@ export class Reply {
     keep(`${this.#place}.taken`);
   }
   #empty(): void {
+    this.#turn++;
     this.people = { to: { list: [], text: "" }, cc: { list: [], text: "" }, bcc: { list: [], text: "" } };
     [this.files, this.subject, this.#body, this.#from, this.#wrote, this.#draft, this.#intent, this.#tried, this.#part] = [[], "", "", undefined, undefined, null, "", undefined, false];
     [this.wide, this.miss, this.#wrong, this.#note] = [false, "", "", ""];

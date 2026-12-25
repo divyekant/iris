@@ -31,8 +31,8 @@ beforeEach(() => {
   };
   globalThis.fetch = async (url, init = {}) => {
     const path = String(url).replace(/^\/api\//, "");
-    if (init.method === "POST") sent.push({ path, body: init.body ? JSON.parse(init.body) : undefined });
-    const answer = init.method === "POST" ? (path === "write" ? engine.write(sent.at(-1).body) : ((engine.way = { state: "stopped", reason: "Cancelled in the outbox.", draft: engine.into ?? "d-3", change: engine.stopped ?? "update" }), [200, {}]))
+    if (init.method === "POST") sent.push({ path, body: typeof init.body === "string" ? JSON.parse(init.body) : undefined });
+    const answer = path === "attachments" ? await engine.file : init.method === "POST" ? (path === "write" ? engine.write(sent.at(-1).body) : ((engine.way = { state: "stopped", reason: "Cancelled in the outbox.", draft: engine.into ?? "d-3", change: engine.stopped ?? "update" }), [200, {}]))
       : path === "status" ? [200, { accounts: engine.accounts, messages: {} }]
       : path === "outbox" ? [200, { sending: { on: true, since: null }, count: 0, sends: [], next: null }]
       : path === "threads/t-1/reply" ? [200, START]
@@ -181,6 +181,23 @@ test("the words stay when the page closes, and Discard has Undo until you begin 
   assert.equal(page.field("body").value, "Other words");
 });
 
+test("a file that comes after Discard is not in the next mail", async () => {
+  const page = await open();
+  compose(page, "dana@acme.example");
+  let came;
+  engine.file = new Promise((done) => (came = done));
+  const input = page.target.querySelector("input[type=file]");
+  Object.defineProperty(input, "files", { configurable: true, value: [new window.File(["x"], "offer.pdf")] });
+  input.dispatchEvent(new window.Event("change", { bubbles: true }));
+  await until(() => sent.some((s) => s.path.startsWith("attachments")));
+  await page.press("Discard");
+  came([200, { sha256: "bb", name: "offer.pdf", type: "application/pdf", size: 1 }]);
+  await new Promise((r) => setTimeout(r, 40));
+  page.flushSync();
+  assert.ok(!page.target.textContent.includes("offer.pdf"));
+  assert.equal(store("new"), null);
+});
+
 test("Discard throws the words of a reply away too, and Undo brings them back", async () => {
   engine.accounts[0].state = null;
   engine.drafts["d-22"] = [200, { ...DRAFT, draft: "d-22", account: "a-1", thread: "t-1", to: [dana.address], cc: [], attachments: [] }];
@@ -254,6 +271,18 @@ test("a stop gives back the words that the draft has now, not older ones", async
   engine.into = "d-18";
   await page.press("Stop it");
   await until(() => (page.flushSync(), page.field("body")?.value === "Hi Sam, from Gmail."));
+});
+
+test("the words of a stopped mail come back, also when the engine does not give the draft at once", async () => {
+  const page = await open("write/d-18");
+  await page.press("Send");
+  const good = engine.drafts["d-18"];
+  engine.drafts["d-18"] = [503, { error: "Busy." }];
+  engine.into = "d-18";
+  await page.press("Stop it");
+  await new Promise((r) => setTimeout(r, 40));
+  engine.drafts["d-18"] = good;
+  await until(() => (page.flushSync(), page.field("body")?.value === "Hi Sam"));
 });
 
 test("the account that you chose stays, also with no words", async () => {

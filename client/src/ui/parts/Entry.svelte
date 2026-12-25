@@ -22,7 +22,7 @@
 <style>
   .entry {
     display: grid;
-    grid-template-columns: var(--label, 40px) minmax(0, 1fr) auto;
+    grid-template-columns: var(--label) minmax(0, 1fr) auto;
     align-items: start;
     border-bottom: 1px solid var(--tint-line);
     line-height: 2.75rem;
