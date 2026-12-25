@@ -253,6 +253,26 @@ pub struct Handled {
     pub count: i64,
     /// The count of messages of each verb.
     pub verbs: serde_json::Map<String, Value>,
+    /// The mails that these actions changed today ([`changed_today`]).
+    pub today: i64,
+}
+
+/// The count of the mails that an action of a rule changed since the start of
+/// the day of `now` in the time zone of the owner. `verbs` also counts the
+/// actions that wait, that a rule refused and that failed (issue #1315). Here
+/// a mail counts one time, only when the provider confirmed its change, and
+/// only while no undo brought it back.
+fn changed_today(c: &Connection, now: i64) -> rusqlite::Result<i64> {
+    // The entries are in the order of time, so the first older one from the
+    // end is the limit. The read does not go through the full ledger.
+    c.query_row(
+        "SELECT count(DISTINCT lm.message_id) FROM ledger l
+         JOIN changeset_action a ON a.id = l.action_id AND a.decided_by = 'rule'
+         JOIN ledger_message_back lm ON lm.ledger_id = l.id AND lm.done = 1 AND lm.back = 0
+         WHERE l.id > coalesce((SELECT id FROM ledger WHERE at < ?1 ORDER BY id DESC LIMIT 1), 0)",
+        [iris_store::day_start(c, now)?],
+        |r| r.get(0),
+    )
 }
 
 /// The message counts of each verb of the actions that `filter` selects
@@ -1402,6 +1422,7 @@ pub fn brief(store: &Store, now: i64) -> Result<Brief> {
             handled: Handled {
                 count: hidden + by_rule.count,
                 verbs: by_rule.verbs,
+                today: changed_today(c, now)?,
             },
             bundles,
             hidden,

@@ -1022,7 +1022,10 @@ async fn brief_follows_the_queries_of_section_8() {
         json!({"count": want, "verbs": {"archive": want}})
     );
     // Observe mode: no rule decided an action, so Iris handled nothing.
-    assert_eq!(after_run["handled"], json!({"count": 0, "verbs": {}}));
+    assert_eq!(
+        after_run["handled"],
+        json!({"count": 0, "verbs": {}, "today": 0})
+    );
     // The old in-memory proposal is gone: the review lists the stored one.
     let (code, _) = get(&store, "/api/proposal").await;
     assert_eq!(code, StatusCode::NOT_FOUND);
@@ -1510,7 +1513,10 @@ async fn each_item_of_the_brief_is_shown_bundled_or_hidden_once() {
             b["hidden"].as_i64().unwrap(),
             "seed {seed}"
         );
-        assert_eq!(b["handled"], json!({"count": b["hidden"], "verbs": {}}));
+        assert_eq!(
+            b["handled"],
+            json!({"count": b["hidden"], "verbs": {}, "today": 0})
+        );
         // No policy: a bundle page is there only while the brief lists it.
         for rule in 1..=9u64 {
             let (code, _) = get(&store, &format!("/api/brief/bundle-{rule}")).await;

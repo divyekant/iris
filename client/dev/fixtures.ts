@@ -108,7 +108,7 @@ export const brief: Brief = {
   bundles: [{ rule: 3, name: "Bundle the feed", ...of(byForm("feed")) }],
   hidden: 4,
   // Observe mode: no rule approves an action, so only the hidden items count.
-  handled: { count: 4, verbs: {} },
+  handled: { count: 4, verbs: {}, today: 0 },
   review: { changesets: 2, actions: 4 },
 };
 

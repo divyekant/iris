@@ -482,6 +482,26 @@ test("the brief says that Iris only looks when the engine says it, and not when 
   }
 });
 
+test("the brief counts only the mails that Iris changed today, and not what waits or did not happen", async () => {
+  const handled = (today, count = 4210) => ({ brief: { ...calm, you_owe: { count: 1, items: [todo(1)] }, hidden: 4, handled: { count, verbs: { archive: count - 4 }, today } } });
+  for (const look of [DESKTOP, PHONE, { ...PHONE, viewport: { width: 320, height: 568 } }]) {
+    const page = await start(look, { ...none, ...handled(2314) });
+    await page.getByRole("button", { name: "Iris handled 2,314 mails for you today" }).waitFor();
+    assert.deepEqual(await misfits(page), []);
+    page.answers = { ...none, ...handled(1) };
+    await page.clock.runFor(MINUTE);
+    await page.getByRole("button", { name: "Iris handled 1 mail for you today" }).waitFor();
+    // Each change waits, or a rule refused it. The day is new, or the engine does not say it.
+    for (const last of [handled(0), handled(undefined)]) {
+      page.answers = { ...none, ...last };
+      await page.clock.runFor(MINUTE);
+      await page.getByRole("button", { name: "See what Iris did" }).waitFor();
+      assert.equal(await page.getByText("Iris handled").count(), 0);
+    }
+    await page.close();
+  }
+});
+
 test("while the first copy runs, the brief says how far it is", async () => {
   const status = (s) => ({ ...s, messages: { ...s.messages, total: 38204, fetched: 12480 }, accounts: [{ ...s.accounts[0], mirror_ready_at: null }] });
   const page = await start(DESKTOP, { ...owe(1), status, brief: { ...calm, oldest_fetched: "2026-10-03", you_owe: { count: 1, items: [todo(1)] } } });

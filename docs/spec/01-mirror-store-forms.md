@@ -1350,7 +1350,9 @@ can have changed some messages. An action in `in_review` waits for the person,
 so the review lists it. An approved action that expires or whose changeset the
 author withdraws gets a new decision (`expiry` or `author`) and changed
 nothing, so it leaves the count and the list. One step shows the list of each, with the reason of each item and
-action.
+action. A second count, `today`, has only the mails that these actions changed
+since the start of the day of the person. Each mail counts one time, and only
+while no undo brought it back. The brief of the new look shows this count.
 
 The triage proposal of release 1 (crate `iris-observe`) has these rules:
 

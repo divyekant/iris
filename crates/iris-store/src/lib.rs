@@ -1219,6 +1219,16 @@ pub fn day_in(zone: &jiff::tz::TimeZone, now_ms: i64) -> String {
     zone.to_datetime(at).date().to_string()
 }
 
+/// The start of the day of the instant `now_ms` in the time zone of the owner
+/// ([`time_zone`]), in milliseconds. An instant out of range gives `now_ms`.
+pub fn day_start(c: &Connection, now_ms: i64) -> rusqlite::Result<i64> {
+    let zone = time_zone(c)?;
+    Ok(jiff::Timestamp::from_millisecond(now_ms)
+        .ok()
+        .and_then(|t| t.to_zoned_datetime(zone).start_of_day().ok())
+        .map_or(now_ms, |z| z.timestamp().as_millisecond()))
+}
+
 /// Mark each active signal whose `expires` time is at or before `now_ms` as
 /// `expired`, in the status column and the document (specification 1,
 /// section 6.8). The status rule of `iris_understand` sets it only when it
