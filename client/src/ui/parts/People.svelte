@@ -63,7 +63,7 @@
           </span>
         {/each}
         <input
-          name={field} type="text" inputmode="email" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="next"
+          class:idle={people[field].list.length && !people[field].text} name={field} type="text" inputmode="email" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="next"
           aria-label={NAMES[field]} aria-invalid={!!wrong || undefined} placeholder={people[field].list.length ? "" : "Address"}
           bind:value={() => people[field].text, (text) => reply.typed(field, text)} onkeydown={(e) => key(field, e)} onblur={(e) => reply.typed(field, e.currentTarget.value, true)}
         />
@@ -140,6 +140,27 @@
     height: 32px;
     border-radius: var(--radius-full);
     color: var(--color-text-muted);
+  }
+  /*
+    On a phone, an empty field with no room beside the last name would make an empty row. Until the person presses the
+    line, the field lies behind the names, and a press on a name or on "To" goes to it.
+  */
+  @media (max-width: 880px) {
+    .chip {
+      position: relative;
+      z-index: 1;
+      pointer-events: none;
+    }
+    .chip button {
+      pointer-events: auto;
+    }
+    .idle:not(:focus) {
+      position: absolute;
+      inset: 0;
+      width: auto;
+      max-width: none;
+      height: 100%;
+    }
   }
   /* The look is 32px high. The target is 44px. */
   .chip button::after {

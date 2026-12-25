@@ -21,6 +21,7 @@
 
 <style>
   .entry {
+    position: relative;
     display: grid;
     grid-template-columns: var(--label) minmax(0, 1fr) auto;
     align-items: start;
@@ -43,6 +44,8 @@
     min-height: 44px;
   }
   .do {
+    position: relative;
+    z-index: 1;
     gap: 4px 8px;
     padding: 0 8px;
   }

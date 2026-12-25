@@ -50,6 +50,16 @@ for (const [name, options] of [["desktop", DESKTOP], ["phone", PHONE], ["small p
     const at = await stopped.boundingBox();
     assert.ok(at.y > 0 && at.y < options.viewport.height / 2, "The page says that it stopped.");
     assert.equal(await line(page, "subject").inputValue(), "Offer for the spring order");
+    if (small) {
+      // Each name has a row, the field has none of its own, and a press on a name goes to the field.
+      const to = page.getByRole("group", { name: "To", exact: true });
+      const names = await to.locator(".chip").count();
+      assert.ok((await to.boundingBox()).height <= names * 44 + 1, "The line To has no empty row.");
+      const first = await to.locator(".chip b").first().boundingBox();
+      await page.touchscreen.tap(first.x + 8, first.y + 8);
+      await page.waitForFunction(() => document.activeElement?.name === "to");
+      assert.deepEqual(await misfits(page), []);
+    }
     // Discard has a way back.
     await button(page, "Discard").click();
     assert.equal(await line(page, "body").inputValue(), "");
