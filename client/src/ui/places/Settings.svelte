@@ -41,7 +41,7 @@
 <Head title={offline ? "Settings" : headline(policy.error ? undefined : policy.data, stopState)} />
 <Group title="Iris">
   <Row {...row("mode", "toggle", "What Iris may do", offline ? { sub: "Not known, until Iris answers" } : said(policy, (p) => modeRow(p, stopState)))} />
-  <Row {...row("rules", "rules", "Your rules", said(policy, rulesRow), /^(rules|rule\/.*|p-\d+)$/.test(nav.page))} />
+  <Row {...row("rules", "rules", "Your rules", said(policy, rulesRow), /^(rules|rule\/.*|suggested\/.*)$/.test(nav.page))} />
   <Row {...row("model", "spark", "What reads your mail", said(model, modelRow))} />
   <Row {...row("measures", "bars", "How much Iris helps", said(measures, measuresRow))} />
 </Group>

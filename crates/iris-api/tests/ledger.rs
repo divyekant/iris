@@ -240,10 +240,72 @@ async fn lists_each_entry_newest_first() {
     assert_eq!(p2["entries"][0]["id"], format!("l-{mine}"));
     assert_eq!(p2["next"], Value::Null);
 
-    for bad in ["after=0", "after=01", "after=x", "limit=0", "limit=201"] {
+    for bad in [
+        "after=0",
+        "after=01",
+        "after=x",
+        "limit=0",
+        "limit=201",
+        "rule=x",
+    ] {
         let (code, _) = call(&s, false, &format!("/api/ledger?{bad}")).await;
         assert_eq!(code, StatusCode::BAD_REQUEST, "{bad}");
     }
+}
+
+/// The entries of one rule in each state, and not those of the person or of
+/// another rule. The pages work the same.
+#[tokio::test]
+async fn lists_the_entries_of_one_rule() {
+    let dir = temp("rule");
+    let s = store(&dir);
+    s.write(|tx| {
+        tx.execute(
+            "INSERT INTO job(goal, created_at, state, updated_at) VALUES ('Tidy', 0, 'working', 0)",
+            [],
+        )?;
+        Ok(())
+    })
+    .unwrap();
+    let ids = |p: &Value| -> Vec<String> {
+        p["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|e| e["id"].as_str().unwrap().to_string())
+            .collect()
+    };
+    let old = archived(&s, "agent", &[1], RULE);
+    let undone = archived(&s, "agent", &[2], RULE);
+    archived(&s, "person", &[3], PERSON);
+    // The undo of the second entry: the person decided it, and not the rule.
+    call(&s, true, &format!("/api/ledger/l-{undone}/undo")).await;
+    undo_applied(&s, undone, &[(2, true, None)]);
+    let failed = unconfirmed_by(&s, &[1], &[3], &[], true, RULE);
+    let (_, p) = call(&s, false, "/api/ledger?rule=2").await;
+    assert_eq!(
+        ids(&p),
+        [
+            format!("l-{failed}"),
+            format!("l-{undone}"),
+            format!("l-{old}")
+        ]
+    );
+    assert_eq!(p["entries"][0]["state"], "failed");
+    assert_eq!(p["entries"][1]["returned"], 1);
+    let (_, p1) = call(&s, false, "/api/ledger?rule=2&limit=2").await;
+    assert_eq!(ids(&p1), [format!("l-{failed}"), format!("l-{undone}")]);
+    let next = p1["next"].as_str().unwrap();
+    let (_, p2) = call(
+        &s,
+        false,
+        &format!("/api/ledger?rule=2&limit=2&after={next}"),
+    )
+    .await;
+    assert_eq!(ids(&p2), [format!("l-{old}")]);
+    assert_eq!(p2["next"], Value::Null);
+    let (_, none) = call(&s, false, "/api/ledger?rule=3").await;
+    assert_eq!(ids(&none), Vec::<String>::new());
 }
 
 /// An undo starts one time: the entry shows the open undo, a second undo
@@ -945,6 +1007,18 @@ fn unconfirmed(s: &Store, unknown: &[i64], done: &[i64]) -> i64 {
 /// check yet. With `end` false, the entry stays in `writing`: its recovery
 /// did not end.
 fn unconfirmed_in(s: &Store, unknown: &[i64], done: &[i64], pending: &[i64], end: bool) -> i64 {
+    unconfirmed_by(s, unknown, done, pending, end, PERSON)
+}
+
+/// As `unconfirmed_in`, with the decision `by` ([`PERSON`] or [`RULE`]).
+fn unconfirmed_by(
+    s: &Store,
+    unknown: &[i64],
+    done: &[i64],
+    pending: &[i64],
+    end: bool,
+    by: &str,
+) -> i64 {
     let all: Vec<i64> = unknown.iter().chain(done).chain(pending).copied().collect();
     s.write(|tx| {
         tx.execute("INSERT INTO changeset(author_kind, created_at) VALUES ('person', 0)", [])?;
@@ -968,7 +1042,7 @@ fn unconfirmed_in(s: &Store, unknown: &[i64], done: &[i64], pending: &[i64], end
             params![cs, NOW],
         )?;
         tx.execute(
-            &format!("UPDATE changeset_action SET state = 'approved', {PERSON} WHERE id = ?1"),
+            &format!("UPDATE changeset_action SET state = 'approved', {by} WHERE id = ?1"),
             [a],
         )?;
         tx.execute(

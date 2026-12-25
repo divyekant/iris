@@ -7,16 +7,19 @@
   import { change } from "../motion";
   import Icon from "./Icon.svelte";
   let {
-    title, rows,
+    title, note = "", rows,
   }: {
     /** Fixed words of Iris. */
     title: string;
+    /** A line of Iris below the title. */
+    note?: string;
     rows: NearRow[];
   } = $props();
 </script>
 
 <section>
   <h2 class="voice">{title}</h2>
+  {#if note}<p class="fine muted">{note}</p>{/if}
   {#each rows as { id, title: name, sub, n, act } (id)}
     <button type="button" class:marked={!!n} onclick={() => change(act)}>
       {#if n}<span class="n" aria-hidden="true">{n}</span>{/if}

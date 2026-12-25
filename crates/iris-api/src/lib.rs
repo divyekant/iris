@@ -408,10 +408,11 @@ async fn get_handled(
 
 async fn get_ledger(
     State(s): State<Arc<Store>>,
-    q: std::result::Result<Query<PageQuery>, QueryRejection>,
+    q: std::result::Result<Query<LedgerQuery>, QueryRejection>,
 ) -> Result<Response> {
     let q = query(q)?;
-    Ok(Json(ledger(&s, q.limit.unwrap_or(50), q.after.as_deref())?).into_response())
+    let page = ledger(&s, q.limit.unwrap_or(50), q.after.as_deref(), q.rule)?;
+    Ok(Json(page).into_response())
 }
 
 /// The messages of a ledger entry that the recovery cannot confirm
@@ -756,6 +757,13 @@ impl std::io::Write for ChanWriter {
 struct PageQuery {
     limit: Option<u32>,
     after: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct LedgerQuery {
+    limit: Option<u32>,
+    after: Option<String>,
+    rule: Option<i64>,
 }
 
 async fn get_brief_section(

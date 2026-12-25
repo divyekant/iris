@@ -1,0 +1,430 @@
+// The rules in the new look: their words, the change of the file, and the steps with no way back.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { load } from "./render.mjs";
+import { DESKTOP, misfits, PHONE } from "./ui-page.mjs";
+import { policy, row, settings } from "./ui-settings.mjs";
+import * as fixtures from "../dev/fixtures.ts";
+
+const words = await load("/src/ui/rules.ts");
+const start = await settings("ui-rules");
+const pane = (page, name) => page.locator(".pane").getByRole("button", { name, exact: true });
+const path = (page) => new URL(page.url()).hash;
+const rule = (more) => ({ id: 20, name: "A rule", effect: "allow", verbs: ["archive"], when: {}, by: "person", added: "2026-11-10", job: null, line: 0, ...more });
+
+test("a rule is one sentence, and nothing of it is left out", () => {
+  const says = (when, more) => words.sentence(rule({ when, ...more }));
+  assert.equal(says({}), "Archive: mail.");
+  assert.equal(says({ form: "feed", sender_kind: "service", older_than_days: 3 }, { verbs: ["archive", "read"] }), "Archive and mark as read: news from companies and services that is older than 3 days.");
+  assert.equal(says({ form: "record", record_type: "receipt", older_than_days: 1 }), "Archive: receipts that are older than 1 day.");
+  assert.equal(says({ commitment_kind: "invitation", form: "commitment" }, { verbs: ["decline"] }), "Say no: invitations.");
+  assert.equal(says({ sender_kind: "hostile" }, { verbs: ["trash"] }), "Move to the trash: mail that looks dangerous.");
+  assert.equal(says({ sender_kind: "hostile", form: "conversation" }), "Archive: conversations that look dangerous.");
+  assert.equal(says({ label: "Bills", sender: "@bank.example" }), "Archive: mail from @bank.example with the label “Bills”.");
+  assert.equal(says({ recipients: "thread", author: "agent" }, { verbs: ["draft"] }), "Write a draft: mail to you or to the people of the conversation when a job asks for it.");
+  assert.equal(says({ form: "feed" }, { effect: "bundle", verbs: [] }), "Show news as one line.");
+  assert.equal(says({ sender: "a@b.example" }, { effect: "hide", verbs: [] }), "Hide in the brief: mail from a@b.example.");
+  assert.equal(says({ form: "signal" }, { effect: "notify", verbs: [] }), "Tell you at once about alerts.");
+  // The engine checks each of these, so the sentence has each one that is not the same as another.
+  assert.equal(says({ form: "commitment", commitment_kind: "task" }), says({ commitment_kind: "task" }));
+  assert.equal(says({ form: "feed", record_type: "receipt" }), "Archive: receipts that are also news.");
+  assert.equal(says({ record_type: "receipt", commitment_kind: "task" }), "Archive: receipts that are also tasks.");
+  // What a later engine adds stays in view with its own name.
+  assert.equal(says({ size: 5, form: "poll" }, { verbs: ["shred"] }), "Shred: poll (size: 5).");
+});
+
+test("each verb that a rule can have has words of its own", async () => {
+  const source = await readFile(new URL("../../crates/iris-policy/src/lib.rs", import.meta.url), "utf8");
+  const verbs = [...source.matchAll(/^ +Verb::\w+ => "(\w+)",$/gm)].map((m) => m[1]);
+  assert.equal(verbs.length, Number(source.match(/ALL: \[Verb; (\d+)\]/)[1]));
+  for (const verb of verbs) assert.ok(verb in words.VERBS, verb);
+});
+
+test("the group of a rule and what changes without it agree with the engine", () => {
+  const says = (more) => [words.kindOf(rule(more)), words.without(rule(more), "apply")];
+  assert.deepEqual(says({ effect: "deny" }), ["never", "Without this rule, Iris can do this if you say yes or if another rule allows it. Your other “Never” rules still count."]);
+  assert.deepEqual(says({ effect: "review" }), ["ask", "Without this rule, another rule can allow this without a question to you."]);
+  assert.deepEqual(says({}), ["allowed", "Without this rule, and with no other rule that covers this, Iris asks you first."]);
+  assert.deepEqual(says({ job: "j-1" }), ["job", "Without this rule, and with no other rule that covers this, the job asks you before each of these changes."]);
+  assert.deepEqual(says({ effect: "hide" }), ["brief", "Without this rule, and with no other rule that covers this, it comes to your brief."]);
+  // While Iris only looks, a change waits also with the rule. The brief follows its rules already.
+  assert.equal(words.without(rule(), "observe"), "Iris only looks now. After you let it follow your rules: without this rule, and with no other rule that covers this, Iris asks you first.");
+  assert.equal(words.without(rule({ effect: "hide" }), "observe"), words.without(rule({ effect: "hide" }), "apply"));
+  // A rule that forbids in one job still forbids.
+  assert.equal(words.kindOf(rule({ effect: "deny", job: "j-1" })), "never");
+  // A rule of one job says so in each group. The other jobs do not follow it.
+  for (const effect of ["deny", "review", "allow"]) {
+    const [one, each] = [rule({ effect, verbs: ["trash"], job: "j-1" }), rule({ effect, verbs: ["trash"] })];
+    assert.equal(words.sentence(one), "Move to the trash: mail. Only in the job j-1.");
+    assert.equal(words.sentence(each), "Move to the trash: mail.");
+    assert.match(words.lineOf(one, "apply"), /only (in )?one job/i);
+    assert.doesNotMatch(words.lineOf(each, "apply"), /job/);
+  }
+});
+
+test("the change of the file shows each fact that changes", () => {
+  const before = rule({ when: { form: "feed" } });
+  const file = (more) => ({ state: "changed", sha256: "0", text: "", mode: "apply", added: [], removed: [], changed: [], ...more });
+  const says = (more, mode = "apply") => words.changes(policy({ mode, file: file(more) }));
+  assert.deepEqual(says({}), []);
+  assert.deepEqual(says({}, "observe"), [{ tag: "Setting", title: "What Iris may do", text: "Iris follows your rules.", was: "Iris only looks." }]);
+  assert.deepEqual(says({ added: [rule({ job: "j-3" })] }), [{ tag: "New", title: "A rule", text: "In one job. Archive: mail. Only in the job j-3." }]);
+  assert.deepEqual(says({ removed: [rule({ name: "Bank rule", effect: "deny", verbs: ["trash"], when: { sender: "@bank.example" }, job: "j-1" })] })[0].text, "Without this rule, Iris can do this if you say yes or if another rule allows it. Your other “Never” rules still count. It said: Never. Move to the trash: mail from @bank.example. Only in the job j-1.");
+  // No change is silent: the two texts always differ.
+  for (const more of [{ name: "B" }, { effect: "deny" }, { verbs: ["read"] }, { when: {} }, { job: "j-9" }, { by: "proposal" }, { added: "2026-11-11" }]) {
+    const [line] = says({ changed: [{ before, after: { ...before, ...more } }] });
+    assert.notEqual(line.title + line.text, `${line.title}${line.was}`, JSON.stringify(more));
+  }
+  const receipt = (form) => rule({ when: { ...(form && { form }), record_type: "receipt" } });
+  assert.deepEqual(says({ changed: [{ before: receipt("record"), after: receipt("feed") }] })[0], { tag: "Changed", title: "A rule", text: "Archive: receipts that are also news.", was: "Archive: receipts." });
+  assert.deepEqual(says({ changed: [{ before: receipt("record"), after: receipt() }] })[0], { tag: "Changed", title: "A rule", text: "Archive: receipts. It does the same as before.", was: "Archive: receipts." });
+  assert.deepEqual(says({ changed: [{ before, after: { ...before, effect: "deny" } }] })[0], { tag: "Changed", title: "A rule", text: "Never. Archive: news.", was: "Allowed. Archive: news." });
+});
+
+test("a line of what a rule did last says how the change stands now", () => {
+  const says = (more) => { const { title, sub } = words.last({ ...fixtures.ledger.entries[0], rule: 5, messages: 18, changed: 18, state: "applied", ...more }); return [title, sub.split(". ")[0]]; };
+  assert.equal(says({})[0], "Archived 18 mails");
+  assert.doesNotMatch(says({})[1], /Undone|Failed|back|now/);
+  assert.deepEqual(says({ returned: 3 }), ["Archived 18 mails", "3 of 18 mails went back"]);
+  assert.equal(says({ state: "undone", returned: 18, undone_by: "l-9" })[1], "Undone");
+  assert.equal(says({ state: "failed", changed: 0 })[1], "Failed");
+  assert.equal(says({ state: "failed", unknown: 2 })[1], "Check it");
+  assert.equal(says({ state: "writing", changed: 0 })[1], "Iris does this now");
+  assert.equal(says({ undo_open: true })[1], "Iris undoes this now");
+});
+
+test("the page of a rule asks the engine for the last entries of this rule only", async () => {
+  const did = (id) => ({ ...fixtures.ledger.entries[0], id, rule: 5 });
+  const asked = [];
+  const page = await start(DESKTOP, "#/settings/rule/5", { policy: policy({ rules: [rule({ id: 5 })] }), ledger: (_, url) => (asked.push(url.search), { entries: [did("l-3"), did("l-1")], next: null }) });
+  await page.getByText("What it did last").waitFor();
+  assert.equal(await page.locator(".pane .did button").count(), 2);
+  assert.deepEqual(asked, ["?rule=5&limit=3"]);
+  await page.close();
+});
+
+test("no text says that a rule does more than the engine lets it do", () => {
+  const says = (more, mode = "apply") => words.lineOf(rule(more), mode);
+  // A limit of the engine is stricter than each rule that allows (spec 2 section 6.5).
+  assert.equal(says({}), "Iris does this by itself, but not large or risky changes");
+  assert.equal(says({ job: "j-1" }), "Only one job may do this by itself, but not large or risky changes");
+  assert.equal(says({ effect: "review" }), "Iris asks you first");
+  assert.equal(says({ effect: "deny" }), "Iris never does this");
+  assert.equal(says({ effect: "hide", verbs: [] }), "It decides what your brief shows");
+  // A dangerous mail gives no notice, and the brief does not follow this rule.
+  assert.match(says({ effect: "notify", verbs: [] }), /a notice for each new mail like this, but not for a dangerous one$/);
+  // While Iris only looks, it makes no change and asks about none. What is forbidden and what the brief shows stay.
+  for (const more of [{}, { job: "j-1" }, { effect: "review" }]) assert.equal(says(more, "observe"), "Not now, because Iris only looks.");
+  for (const effect of ["deny", "hide", "bundle", "notify"]) assert.equal(says({ effect }, "observe"), says({ effect }));
+
+  const why = (kind, mode) => words.because({ id: 1, kind, approvals: 14, rule: rule() }, mode);
+  assert.equal(why("approvals", "apply"), "You said yes to all 14 changes like this. With this rule, Iris does it by itself. It still asks about large or risky changes.");
+  assert.equal(why("approvals", "observe"), "You said yes to all 14 changes like this. After you let Iris follow your rules, it does this by itself. It still asks about large or risky changes.");
+  assert.equal(why("choices", "apply"), "You hid all 14 things like this. With this rule, they do not come to your brief. You still find them in Activity.");
+});
+
+test("while Iris only looks, no text says that it does something by itself", async () => {
+  // The first start: no rule, and Iris only looks.
+  let page = await start(DESKTOP, "#/settings/rules", { policy: policy({ mode: "observe", rules: [], proposals: [] }) });
+  await page.getByText("You have no rules yet, and Iris only looks now, so it changes nothing.").waitFor();
+  assert.equal(await page.getByText("Iris follows them").count(), 0);
+  await page.close();
+  page = await start(DESKTOP, "#/settings/rules", { policy: policy({ mode: "observe", rules: [rule(), rule({ id: 6, job: "j-1" })], proposals: [] }) });
+  await page.getByText("Not now, because Iris only looks.").first().waitFor();
+  assert.equal(await page.getByText("Not now, because Iris only looks.").count(), 2);
+  assert.equal(await page.getByText("Iris does this by itself").count(), 0);
+  await page.close();
+});
+
+test("a yes with a lost answer: the page finds the new rule, or says that it does not know", async () => {
+  for (const added of [true, false]) {
+    let now = policy();
+    const { rule: mine } = now.proposals.find((p) => p.id === 1);
+    const page = await start(DESKTOP, "#/settings/suggested/1", {
+      policy: () => now,
+      "POST policy/accept": () => ((now = { ...now, proposals: [], rules: added ? [...now.rules, { ...mine, id: 12 }] : now.rules }), "lost"),
+    });
+    await pane(page, "Add the rule").click();
+    if (added) await page.getByText("You added this rule").waitFor();
+    else await page.getByRole("alert").waitFor();
+    assert.equal(await page.locator(".pane").getByRole("alert").count(), added ? 0 : 1);
+    await page.close();
+  }
+});
+
+test("a removal, a no and a yes to the file with a lost answer: the page says only what the next read shows", async () => {
+  const drop = (list, id) => list.filter((x) => x.id !== id);
+  const ways = {
+    // The next version has no such rule, so it is removed.
+    "policy/remove": { hash: "rule/1", now: policy(), work: (now, { id }) => ({ ...now, version: now.version + 1, rules: drop(now.rules, id) }), end: "You removed this rule", act: async (page) => (await pane(page, "More").click(), await page.getByText("Remove this rule", { exact: true }).click(), await pane(page, "Remove it").click()) },
+    // Iris can drop a suggestion for another reason than your no.
+    "policy/dismiss": { hash: "suggested/1", now: policy(), work: (now, { id }) => ({ ...now, proposals: drop(now.proposals, id) }), end: "Iris does not suggest this any more", act: (page) => pane(page, "No").click() },
+    "policy/confirm": { hash: "rules", now: policy({ file: fixtures.policy.file }), work: ({ file, ...now }) => ({ ...now, version: now.version + 1, mode: file.mode, rules: [...drop(now.rules, file.removed[0]?.id).map((r) => file.changed.find((c) => c.after.id === r.id)?.after ?? r), ...file.added], file: { state: "same" } }), end: "Iris uses the new rules now", act: (page) => pane(page, "Use the new rules").click() },
+    "policy/discard": { hash: "rules", now: policy({ file: fixtures.policy.file }), work: (now) => ({ ...now, file: { state: "same" } }), end: "Iris keeps the old rules", act: (page) => pane(page, "Keep the old rules").click() },
+  };
+  for (const [post, way] of Object.entries(ways))
+    for (const worked of [true, false]) {
+      let { now } = way;
+      let sent = false;
+      let reads = 0;
+      const page = await start({ ...DESKTOP, clock: true }, `#/settings/${way.hash}`, { policy: () => (sent && reads++, now), [`POST ${post}`]: (body) => ((sent = true), worked && (now = way.work(now, body)), "lost") });
+      await way.act(page);
+      await page.clock.fastForward(5000);
+      while (!reads) await page.waitForTimeout(20);
+      if (worked) await page.locator(".pane").getByText(way.end, { exact: true }).waitFor();
+      else await page.locator(".pane").getByRole("alert").filter({ hasText: "Iris does not know if it" }).waitFor();
+      await page.waitForTimeout(100);
+      assert.equal(await page.locator(".pane").getByText(way.end, { exact: true }).count(), worked ? 1 : 0, `${post} ${worked}`);
+      assert.equal(await page.locator(".pane").getByRole("alert").count(), worked ? 0 : 1, `${post} ${worked}`);
+      assert.equal(await page.getByText("You said no to this rule").count(), 0);
+      assert.equal(page.sent.length, 1);
+      await page.close();
+    }
+});
+
+test("a yes with a lost answer does not count when another window dropped the file and changed the rules", async () => {
+  // The second file changes only a comment, so its rules are the same as before.
+  const comment = { ...fixtures.policy.file, mode: "apply", added: [], removed: [], changed: [] };
+  for (const [file, next] of [
+    [fixtures.policy.file, { version: 4, mode: "observe" }],
+    [comment, {}],
+    [comment, { version: 4, rules: fixtures.policy.rules.slice(1) }],
+  ]) {
+    let now = policy({ file });
+    const page = await start(DESKTOP, "#/settings/rules", { policy: () => now, "POST policy/confirm": () => ((now = { ...now, file: { state: "same" }, ...next }), "lost") });
+    await pane(page, "Use the new rules").click();
+    await page.locator(".pane").getByRole("alert").filter({ hasText: "Iris does not know if it" }).waitFor();
+    assert.equal(await page.getByText("Iris uses the new rules now").count(), 0);
+    await page.close();
+  }
+});
+
+test("a history of the rule that Iris could not read says so, and you can try again", async () => {
+  let good = false;
+  const page = await start(DESKTOP, "#/settings/rule/1", { ledger: () => (good ? { entries: [{ ...fixtures.ledger.entries[0], rule: 1 }], next: null } : [500, { error: "The store is busy." }]) });
+  await page.locator(".pane").getByText("Iris could not read what it did last").waitFor();
+  good = true;
+  await pane(page, "Try again").click();
+  await page.getByText("What it did last", { exact: true }).waitFor();
+  assert.equal(await page.locator(".pane").getByRole("alert").count(), 0);
+  await page.close();
+});
+
+test("No waits while Iris adds the rule", async () => {
+  let give;
+  const page = await start({ ...DESKTOP, clock: true }, "#/settings/suggested/1", { "POST policy/accept": () => new Promise((done) => (give = () => done([409, { error: "The rules changed." }]))) });
+  await pane(page, "Add the rule").click();
+  while (!give) await page.waitForTimeout(20);
+  await pane(page, "No").click({ force: true });
+  await page.clock.fastForward(6000);
+  give();
+  await page.getByRole("alert").filter({ hasText: "The rules changed." }).waitFor();
+  assert.deepEqual(page.sent.map(([path]) => path), ["policy/accept"]);
+  await pane(page, "No").click();
+  await page.getByText("You said no to this rule").waitFor();
+  await page.close();
+});
+
+test("the page shows the strict rules first, and a row opens its rule", async () => {
+  const page = await start(DESKTOP, "#/settings/rules", { policy: policy({ rules: [...fixtures.policy.rules, rule({ effect: "deny", name: "Never trash", verbs: ["trash"] })] }) });
+  await page.locator(".pane h2").first().waitFor();
+  assert.deepEqual(await page.locator(".pane h2").allTextContents(), ["Iris suggests", "Never", "Ask first", "Allowed", "In one job", "Brief"]);
+  await page.locator(".pane").getByRole("button", { name: /^Archive newsletters after 3 days/ }).click();
+  await page.getByRole("heading", { name: "Archive newsletters after 3 days" }).waitFor();
+  assert.equal(path(page), "#/settings/rule/1");
+  assert.equal(await row(page, /^Your rules/).getAttribute("aria-current"), "true");
+  assert.deepEqual(page.errors, []);
+  await page.close();
+});
+
+test("a changed file counts only after your yes, and the yes is for the file that you saw", async () => {
+  let now = policy({ mode: "observe", file: fixtures.policy.file });
+  const page = await start(DESKTOP, "#/settings/rules", {
+    policy: () => now,
+    "POST policy/confirm": ({ sha256 }) => (sha256 === now.file.sha256 ? (now = policy({ version: 4, rules: [...fixtures.policy.rules, ...fixtures.policy.file.added] })) : [409, { error: "The policy file changed." }]),
+  });
+  const box = page.locator(".pane .box.look");
+  await box.getByText("Before: Iris only looks.").waitFor();
+  await box.getByText("Mark receipts as read", { exact: true }).waitFor();
+  assert.equal(await box.getByText("# The rest of the file.").count(), 0);
+  await box.getByRole("button", { name: "Show the file" }).click();
+  await box.getByText("# The rest of the file.").waitFor();
+  // The file changes again after the page showed it.
+  now = { ...now, file: { ...now.file, sha256: "1".repeat(64) } };
+  await pane(page, "Use the new rules").click();
+  await page.getByRole("alert").filter({ hasText: "The policy file changed." }).waitFor();
+  assert.deepEqual(page.sent, [["policy/confirm", { sha256: "0".repeat(64) }]]);
+  // After the refusal, the page has the newest file, so the next yes is for that one.
+  await page.waitForFunction(() => !document.querySelector("[aria-busy=true]"));
+  await pane(page, "Use the new rules").click();
+  await page.getByText("Iris uses the new rules now").waitFor();
+  assert.deepEqual(page.sent.at(-1), ["policy/confirm", { sha256: "1".repeat(64) }]);
+  await row(page, /^Your rules 9 rules$/).waitFor();
+  assert.equal(await box.count(), 0);
+  await page.close();
+});
+
+test("the old rules stay, and the page names the copy of your file", async () => {
+  for (const [file, button, title] of [
+    [fixtures.policy.file, "Keep the old rules", "Iris keeps the old rules"],
+    [{ state: "invalid", error: { line: 14, message: "“archve” is not a verb" } }, "Drop my edit", "Iris keeps the old rules"],
+    [{ state: "missing" }, "Write the file again", "The file is there again"],
+  ]) {
+    let now = policy({ file });
+    const saved = file.state === "missing" ? null : "policy.toml.saved-1";
+    const page = await start(DESKTOP, "#/settings/rules", { policy: () => now, "POST policy/discard": () => ({ ...(now = policy()), saved }) });
+    if (file.error) await page.getByText("Line 14: “archve” is not a verb").waitFor();
+    await pane(page, button).click();
+    await page.locator(".pane").getByText(title, { exact: true }).waitFor();
+    assert.equal(await page.getByText("with the name policy.toml.saved-1").count(), saved ? 1 : 0);
+    assert.deepEqual(page.sent, [["policy/discard", {}]]);
+    await page.close();
+  }
+});
+
+test("rules that Iris cannot use say what to correct", async () => {
+  const error = { line: 3, message: "no such verb" };
+  const page = await start(DESKTOP, "#/settings/rules", { policy: policy({ error, rules: [], proposals: [] }) });
+  await page.getByText("Iris cannot use your rules, so it changes nothing").waitFor();
+  await page.getByText("Line 3: no such verb.").waitFor();
+  assert.equal(await page.getByText("You have no rules yet").count(), 0, "The rules exist. Iris cannot use them.");
+  await page.close();
+});
+
+test("a removed rule waits 5 seconds: Undo sends nothing, and after it there is no way back", async () => {
+  let now = policy();
+  const page = await start({ ...DESKTOP, clock: true }, "#/settings/rule/1", {
+    policy: () => now,
+    "POST policy/remove": ({ id }) => (now = { ...now, version: now.version + 1, rules: now.rules.filter((r) => r.id !== id) }),
+  });
+  const remove = async () => {
+    await pane(page, "More").click();
+    await page.getByRole("menuitem", { name: "Remove this rule" }).or(pane(page, "Remove this rule")).first().click();
+  };
+  await remove();
+  await page.getByText("Without this rule, and with no other rule that covers this, Iris asks you first. To have it back, you write it again.").waitFor();
+  await pane(page, "Keep it").click();
+  await remove();
+  await pane(page, "Remove it").click();
+  await pane(page, "Undo").click();
+  await page.clock.fastForward(6000);
+  await pane(page, "More").waitFor();
+  assert.deepEqual(page.sent, []);
+  await remove();
+  await pane(page, "Remove it").click();
+  // The step goes on when you open another page.
+  await row(page, /^Time zone/).click();
+  await page.clock.fastForward(5000);
+  await row(page, /^Your rules 7 rules$/).waitFor();
+  assert.deepEqual(page.sent, [["policy/remove", { version: 3, id: 1 }]]);
+  await page.evaluate(() => (location.hash = "#/settings/rule/1"));
+  await page.locator(".pane").getByText("You removed this rule", { exact: true }).waitFor();
+  assert.equal(await pane(page, "Undo").count(), 0);
+  // The file brings a rule with this number back: the page shows a rule again.
+  now = policy({ version: 9 });
+  await page.clock.fastForward(31_000);
+  await pane(page, "More").waitFor();
+  // You can remove that one too.
+  await remove();
+  await pane(page, "Remove it").click();
+  await page.clock.fastForward(5000);
+  await row(page, /^Your rules 7 rules$/).waitFor();
+  assert.deepEqual(page.sent.at(-1), ["policy/remove", { version: 9, id: 1 }]);
+  await page.close();
+});
+
+test("Iris does not remove another rule than the one that you saw", async () => {
+  let now = policy();
+  const page = await start({ ...DESKTOP, clock: true }, "#/settings/rule/1", { policy: () => now });
+  await pane(page, "More").click();
+  await page.getByText("Remove this rule", { exact: true }).click();
+  await pane(page, "Remove it").click();
+  now = policy({ version: 4, rules: fixtures.policy.rules.map((r) => (r.id === 1 ? { ...r, effect: "deny" } : r)) });
+  await page.clock.fastForward(5000);
+  await page.getByRole("alert").filter({ hasText: "This rule changed a moment ago, so Iris did not remove it." }).waitFor();
+  assert.deepEqual(page.sent, []);
+  await page.close();
+});
+
+test("a yes to a suggestion adds the rule, and a no can be undone for 5 seconds", async () => {
+  let now = policy();
+  const drop = (id) => now.proposals.filter((p) => p.id !== id);
+  const page = await start({ ...DESKTOP, clock: true }, "#/settings/suggested/1", {
+    policy: () => now,
+    // Another window adds a rule in the same moment.
+    "POST policy/accept": ({ id }) => (now = { ...now, version: 5, proposals: drop(id), rules: [...now.rules, { ...now.proposals[0].rule, id: 12 }, rule({ id: 13 })] }),
+    "POST policy/dismiss": ({ id }) => (now = { ...now, proposals: drop(id) }),
+  });
+  await page.getByText("You said yes to all 14 changes like this.").waitFor();
+  await pane(page, "Add the rule").click();
+  await pane(page, "Look at the rule").click();
+  await page.getByText("Iris suggested it, and you said yes").waitFor();
+  assert.equal(path(page), "#/settings/rule/12");
+  // The page of the suggestion does not say that Iris follows a rule that is gone or that changed.
+  const all = now.rules;
+  for (const rules of [all.filter((r) => r.id !== 12), all.map((r) => (r.id === 12 ? { ...r, effect: "deny", verbs: ["trash"] } : r))]) {
+    now = { ...now, rules };
+    await page.clock.fastForward(31_000);
+    await page.goto(page.url().replace(/#.*/, "#/settings/suggested/1"));
+    await page.getByRole("heading", { name: "Iris does not suggest this any more" }).waitFor();
+    assert.equal(await page.getByText("You added this rule").count(), 0);
+    now = { ...now, rules: all };
+    await page.goto(page.url().replace(/#.*/, "#/settings/rule/12"));
+    await page.clock.fastForward(31_000);
+    await page.getByText("Iris suggested it, and you said yes").waitFor();
+  }
+  await page.goto(page.url().replace("rule/12", "suggested/3"));
+  await pane(page, "No").click();
+  await pane(page, "Undo").click();
+  await pane(page, "No").click();
+  assert.deepEqual(page.sent, [["policy/accept", { version: 3, id: 1 }]]);
+  await page.clock.fastForward(5000);
+  await page.waitForFunction(() => ![...document.querySelectorAll(".pane button")].some((b) => b.textContent.trim() === "Undo"));
+  assert.deepEqual(page.sent.slice(1), [["policy/dismiss", { id: 3 }]]);
+  await page.getByText("You said no to this rule").waitFor();
+  await page.close();
+});
+
+test("a rule that somebody else removed is not a rule that you removed", async () => {
+  // Before the removal starts, and between its read and its request.
+  for (const late of [false, true]) {
+    let now = policy();
+    const other = () => (now = { ...now, version: now.version + 1, rules: now.rules.filter((r) => r.id !== 1) });
+    const page = await start({ ...DESKTOP, clock: true }, "#/settings/rule/1", { policy: () => now, "POST policy/remove": () => (other(), [409, { error: "Your rules changed." }]) });
+    await pane(page, "More").click();
+    await page.getByRole("menuitem", { name: "Remove this rule" }).or(pane(page, "Remove this rule")).first().click();
+    await pane(page, "Remove it").click();
+    await pane(page, "Undo").waitFor();
+    // The job of the rule ends.
+    if (!late) other();
+    await page.clock.fastForward(5000);
+    await page.getByRole("heading", { name: "This rule is not there any more" }).waitFor();
+    assert.equal(await page.getByText("You removed this rule").count(), 0);
+    assert.equal(page.sent.length, late ? 1 : 0);
+    await page.close();
+  }
+});
+
+test("a rule that is gone says so and has a way on", async () => {
+  for (const [hash, title] of [["rule/99", "This rule is not there any more"], ["suggested/99", "Iris does not suggest this any more"]]) {
+    const page = await start(DESKTOP, `#/settings/${hash}`);
+    await page.getByRole("heading", { name: title }).waitFor();
+    await pane(page, "Look at your rules").click();
+    assert.equal(path(page), "#/settings/rules");
+    await page.close();
+  }
+});
+
+test("the pages of the rules fit a small phone", async () => {
+  const long = "Archive-each-mail-of-a-company-with-a-very-long-name-that-has-no-space-in-it@example.example";
+  const file = { ...fixtures.policy.file, added: [rule({ name: long, when: { sender: long } })] };
+  const now = policy({ rules: [rule({ id: 1, name: long, when: { sender: long } }), ...fixtures.policy.rules.slice(1)] });
+  for (const viewport of [{ width: 390, height: 844 }, { width: 320, height: 568 }])
+    for (const [hash, answer] of [["rules", { ...now, file }], ["rules", { ...now, file: { state: "invalid", error: { line: 1, message: long } } }], ["rule/1", now], ["suggested/1", now]]) {
+      const page = await start({ ...PHONE, viewport }, `#/settings/${hash}`, { policy: answer });
+      await page.locator(".pane h1, .pane .lead").first().waitFor();
+      assert.deepEqual(await misfits(page), [], `${viewport.width} ${hash} ${answer.file.state}`);
+      await page.close();
+    }
+});
