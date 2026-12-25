@@ -621,7 +621,7 @@ async fn one_job_names_the_agent_of_each_step_on_any_clock() {
     );
 }
 
-/// Before schema 78, two moves of one job could have one time. Then the time
+/// Before schema 79, two moves of one job could have one time. Then the time
 /// names an agent only if one agent took each of these steps.
 #[tokio::test]
 async fn an_old_step_with_the_time_of_another_agent_names_nobody() {

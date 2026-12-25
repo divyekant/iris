@@ -323,3 +323,8 @@ test("Later: new mail and the day bring a thing of the dev server back (R6-41)",
   assert.equal(things().includes(owed), false);
   assert.ok(f.answer("/brief").you_owe.items.some((i) => i.id === owed));
 });
+
+test("the people of the preview come by the rule of the engine: the start of a word of the name or the address", async () => {
+  const names = async (q) => (await (await fetch(`${base}api/people?q=${encodeURIComponent(q)}`)).json()).people.map((p) => p.name.split(" ")[0]);
+  assert.deepEqual([await names("northwind"), await names("dana w"), await names("ana"), await names(" ")], [["Dana", "Sam", "Priya", "Lena"], ["Dana"], [], []]);
+});

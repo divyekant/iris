@@ -379,6 +379,46 @@ fn migration_40_marks_each_understood_thread() {
     assert_eq!(due, 2, "the two understood threads, not the new one");
 }
 
+/// Migration 78: an answered conversation of an older store counts its old
+/// mails as new. The upgrade computes it again, also when no mail comes, and
+/// leaves the conversations with nothing new alone.
+#[test]
+fn migration_78_counts_an_answered_conversation_again() {
+    let b = store("talknew");
+    b.model(false, None);
+    b.add("1", "a", 2, &["INBOX"]);
+    b.add_raw(
+        "2",
+        "a",
+        1,
+        "From: owner@example.com\nTo: Ana Lee <ana@example.org>\nSubject: Hi\n\
+         Message-ID: <s2@example.com>\nDate: Wed, 31 Dec 2025 08:00:00 +0000\n\
+         Content-Type: text/plain\n\nHello Ana.\n",
+        &["SENT"],
+    );
+    b.add("3", "b", 1, &["INBOX"]);
+    b.run(&Limits::default()).unwrap();
+    let new = "SELECT group_concat(doc ->> '$.new') FROM (SELECT doc FROM item
+                WHERE form = 'conversation' ORDER BY doc ->> '$.thread')";
+    let col = |s: &Store, sql: &str| -> String {
+        s.read(|c| Ok(c.query_row(sql, [], |r| r.get(0))?)).unwrap()
+    };
+    assert_eq!(col(&b.store, new), "0,1");
+    b.store
+        .write(|tx| {
+            tx.execute_batch(
+                "UPDATE item SET doc = json_set(doc, '$.new', 1)
+                   WHERE form = 'conversation' AND doc ->> '$.new' = 0;
+                 ALTER TABLE job_event DROP COLUMN options; PRAGMA user_version = 77;",
+            )?;
+            Ok(())
+        })
+        .unwrap();
+    let store = Store::open(&b._dir.0).unwrap();
+    iris_understand::store::update_due_talks(&store, 0).unwrap();
+    assert_eq!(col(&store, new), "0,1");
+}
+
 #[test]
 fn two_runs_share_one_budget() {
     let b = store("share");

@@ -8,7 +8,7 @@ import type { NoticePage } from "../notices";
 import { mail, verb, waits } from "../review";
 import { list } from "../rules";
 import type { Watch } from "../watches";
-import { agentName, ago, clockTime, dueChip, number } from "./say";
+import { agentName, ago, clockTime, dueChip, number, suggests } from "./say";
 import type { ChipLook, FaceLook } from "./parts/types";
 
 /** The answers of the engine (read.ts). A source that did not answer yet, or that failed, is not there. */
@@ -266,7 +266,7 @@ export function groups(s: Sources, now = new Date()): Group[] {
   more("You wait for", "promised", brief.owed_to_you.count, brief.owed_to_you.items);
 
   all["Iris suggests"] = [
-    ...(s.matters?.proposed ?? []).map((m): Thing => ({ id: m.id, title: m.title, sub: `These ${m.items.length} seem to belong together`, face: { icon: "topic", square: true } })),
+    ...(s.matters?.proposed ?? []).map((m): Thing => ({ id: m.id, title: suggests(m), sub: `These ${m.items.length} seem to belong together`, face: { icon: "topic", square: true } })),
     ...(s.matters?.confirmed ?? []).filter((m) => m.additions?.length).map((m): Thing => ({ id: m.id, title: `Add ${things(m.additions?.length ?? 0, "mail")} to ${m.title}?`, sub: "Iris found it in your mail", face: { icon: "plus", square: true } })),
     ...(s.policy?.proposals ?? []).map((p): Thing => ({ id: `suggested/${p.id}`, title: `${p.rule.name}?`, sub: `You ${p.kind === "choices" ? "skipped" : "approved"} this ${things(p.approvals, "time")}`, face: { icon: "rules", square: true } })),
   ];

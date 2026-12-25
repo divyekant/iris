@@ -679,7 +679,7 @@ The talk with one person or one group.
 | `role` | `direct`, `group` or `cc` | yes | `cc` when you are only in CC. |
 | `latest` | object | yes | `at` (date-time), `from` (party) and `snippet` (up to 200 characters). |
 | `messages` | integer | yes | The number of messages that the conversation counts (section 7.3). |
-| `new` | integer | yes | Messages after your last view in Iris. This is not an unread count of the mailbox. |
+| `new` | integer | yes | Messages after your last view in Iris and after your own last message. This is not an unread count of the mailbox. |
 | `your_turn` | boolean | yes | True when the last message is from another party and has your address in `To`. |
 | `summary` | string, up to 1,000 characters | no | A short summary of the thread. |
 | `status` | `active`, `quiet`, `muted` or `gone` | yes | `quiet`: no message for 14 days. |
@@ -1103,8 +1103,8 @@ The conversation rule runs for each message that is not hostile mail:
   it and is its origin. The origin does not change after that, also when the
   origin message is gone (section 4.5). Each other message of the thread is
   an `update` source.
-- `latest`, `messages`, `new` (messages after `thread.viewed_at`) and
-  `your_turn` come from these messages.
+- `latest`, `messages`, `new` (messages after `thread.viewed_at` and after
+  your own last message) and `your_turn` come from these messages.
 - When each message of the conversation is gone, the conversation gets the
   status `gone`. It is not deleted.
 - A thread with only `service` messages has no conversation. If the

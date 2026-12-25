@@ -559,7 +559,7 @@ export function withdraw(id: string): Changeset | undefined {
 }
 
 /** Each item of the fixture state, also those of the gate. */
-const everyItem = () => [...items, alexNotes, ...strangers, ...ignored.senders.flatMap((s) => s.items), aside];
+const everyItem = () => [...items, alexNotes, ...strangers, ...ignored.senders.flatMap((s) => s.items), aside, lease];
 /** The state verbs of the person that stand, oldest first, with the state of the item before each one. */
 const verbs: { item: Item; entry: LedgerEntry; before: Pick<Item, "status" | "deferred_until"> }[] = [];
 let lastEntry = 40;
@@ -811,6 +811,12 @@ export function answer(path: string): unknown {
   if (name === "changesets" && id && url.pathname.endsWith("/drafts")) return drafts[id] ? { drafts: drafts[id] } : undefined;
   if (name === "changesets" && id) return changesets.find((c) => c.id === id);
   if (name === "changesets") return { changesets };
+  if (name === "people") {
+    const text = (q.get("q") ?? "").trim().toLowerCase();
+    // The rule of the engine: a word of the name or of the address starts with the text.
+    const at = (of: string) => [...of].some((_, i) => !/[\p{L}\p{N}]/u.test(of[i - 1] ?? "") && of.toLowerCase().startsWith(text, i));
+    return { people: text ? KNOWN.filter((p) => at(p.name) || at(p.address)) : [] };
+  }
   if (name === "search") return { messages: q.get("q") ? ["m-55210", "m-55211", "m-55380"].map(summaryOf) : [] };
   if (name === "jobs" && id && url.pathname.includes("/scope/")) return jobDetails[id] && scopePreview(decodeURIComponent(url.pathname.split("/").pop()!));
   if (name === "policy") return policy;
@@ -867,7 +873,7 @@ const lateStart: ReplyStart = {
 
 // Matters: the two examples, with members from the item examples above.
 // g-4 has a signal member and one item that Iris proposes to add (D20, D21).
-const members = (base: object, list: Item[], added: Item[] = []): MatterView => {
+export const members = (base: object, list: Item[], added: Item[] = []): MatterView => {
   const by = (form: string) => list.filter((i) => i.form === form);
   const items = { commitment: by("commitment"), conversation: by("conversation"), record: by("record"), signal: by("signal") };
   const counts = { commitment: items.commitment.length, conversation: items.conversation.length, record: items.record.length, signal: items.signal.length };
@@ -875,9 +881,11 @@ const members = (base: object, list: Item[], added: Item[] = []): MatterView => 
   const extra = added.length ? { additions: added.map((i) => i.id) } : {};
   return { matter: { ...rest, items: list.map((i) => i.id), counts, ...extra }, items, ...(added.length ? { additions: added } : {}) };
 };
+/** A thing of the suggested topic. No other topic has it: a thing is in one topic at most. */
+export const lease = { ...owedToYou, id: "c-340", title: "Signed lease" } as unknown as Item;
 export const matterViews: Record<string, MatterView> = {
   "g-4": members(matterConfirmed, [youOwe, conversation, booking, signal] as unknown as Item[], [payment] as unknown as Item[]),
-  "g-5": members(matterProposed, [receipt, owedToYou] as unknown as Item[]),
+  "g-5": members(matterProposed, [receipt, lease] as unknown as Item[]),
   [matterByHand.id]: members({ ...matterByHand, title: "Kitchen remodel" }, [owedToYou] as unknown as Item[]),
 };
 export const matters: MatterList = { proposed: [matterViews["g-5"].matter], confirmed: [matterViews["g-4"].matter, matterViews[matterByHand.id].matter] };
@@ -1158,6 +1166,15 @@ function writeState(id: string): WriteState | undefined {
   if (past < 1000) return { state: "saving" };
   return past < 61_000 ? { state: "waiting", draft, sending: true, leaves_at: new Date(write.at + 61_000).toISOString() } : { state: "sent", draft };
 }
+
+/** GET /api/people. */
+const KNOWN = [
+  { name: "Dana Whitfield", address: "dana@northwind.example" },
+  { name: "Daniel Acheampong-Worthington", address: "daniel.acheampong-worthington@harbor-property-group.example" },
+  { name: "Sam Ortiz", address: "sam@northwind.example" },
+  { name: "Priya Raman", address: "priya@northwind.example" },
+  { name: "Lena Fischer", address: "lena@northwind.example" },
+];
 
 /** POST /api/write. An address that no fixture names gives a warning first. */
 export function writePost(body: { to?: string[]; cc?: string[]; bcc?: string[]; flags?: string[] }): [number, unknown] {

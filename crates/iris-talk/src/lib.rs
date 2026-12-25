@@ -626,6 +626,13 @@ fn doc(
         .map(|m| m.text.as_str())
         .collect();
     let text = iris_clean::remove_repeated_end(&last.text, &earlier);
+    // Your own mail says that you saw what came before it.
+    let new = mails
+        .iter()
+        .rev()
+        .take_while(|m| !m.mine)
+        .filter(|m| viewed_at.is_none_or(|v| m.at > v))
+        .count();
     let status = status.unwrap_or(if now - last.at >= QUIET_MS {
         "quiet"
     } else {
@@ -642,7 +649,7 @@ fn doc(
         "role": role,
         "latest": { "at": rfc3339(last.at), "from": from, "snippet": cut(&line(&text), SNIPPET_CHARS) },
         "messages": mails.len(),
-        "new": mails.iter().filter(|m| viewed_at.is_none_or(|v| m.at > v)).count(),
+        "new": new,
         "your_turn": !last.mine && last.to.iter().any(is_me),
         "derived": { "by": "rule", "rule": RULE },
     })))

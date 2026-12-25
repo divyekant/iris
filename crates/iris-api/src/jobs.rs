@@ -289,7 +289,7 @@ fn newest_session(c: &Connection, job: i64) -> Result<Value> {
 /// `job.events`. A step of an agent ends its session (`job_session_job_state`
 /// of migration 21) at the time of the step, and no two moves that end a
 /// session have one time (`add_event` of iris-job). So the session names the
-/// agent, and no clock decides it. Before migration 78, two moves could have
+/// agent, and no clock decides it. Before migration 79, two moves could have
 /// one time. If two agents have a session with that time, the store does not
 /// say who took the step, and the list has no entry for it.
 fn agents(c: &Connection, job: i64) -> rusqlite::Result<Value> {
