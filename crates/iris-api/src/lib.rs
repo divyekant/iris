@@ -1627,10 +1627,10 @@ async fn post_notice_done(
     Path(id): Path<String>,
     _: NoBody,
 ) -> Result<Response> {
-    if !notice_done(&s, &id, now_ms())? {
+    let Some(changed) = notice_done(&s, &id, now_ms())? else {
         return Ok(not_found());
-    }
-    Ok(Json(serde_json::json!({ "done": id })).into_response())
+    };
+    Ok(Json(serde_json::json!({ "done": id, "changed": changed })).into_response())
 }
 
 async fn get_outbox(

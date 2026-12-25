@@ -737,7 +737,7 @@ fn a_done_conversation_waits_for_a_new_mail() {
     assert_eq!(away(), Value::Null);
     assert_eq!(done(&l, V, &["m-1"]).unwrap(), Some(true));
     assert!(!v());
-    assert_eq!(away(), json!({ "until": null }));
+    assert_eq!(away(), json!({ "until": null, "record": 1 }));
     let b = l.brief(NOW);
     assert!(things(&b).is_empty() && b.later.away.is_empty());
     assert_eq!(later(&l.store, NOW, 50, None).unwrap().count, 0);
@@ -890,7 +890,10 @@ fn the_page_of_a_sender_says_that_it_is_away() {
         let d = iris_api::gate::one(&l.store, P, now).unwrap().unwrap();
         (d["answer"].clone(), d["away"].clone())
     };
-    let away = (json!("waiting"), json!({ "until": "2099-11-18" }));
+    let away = (
+        json!("waiting"),
+        json!({ "until": "2099-11-18", "record": 1 }),
+    );
     let here = (json!("waiting"), Value::Null);
     assert_eq!(page(NOW), here);
     set_later(&l.store, P, "2099-11-18", NOW).unwrap();
@@ -898,6 +901,7 @@ fn the_page_of_a_sender_says_that_it_is_away() {
     remove_later(&l.store, P, NOW).unwrap();
     assert_eq!(page(NOW), here);
     set_later(&l.store, P, "2099-11-18", NOW).unwrap();
+    assert_eq!(page(NOW).1["record"], json!(2));
     answer(&l.store, P, "accept", NOW).unwrap();
     assert_eq!(page(NOW), (json!("accepted"), Value::Null));
 }
@@ -920,7 +924,10 @@ async fn done_over_http() {
     let (code, b) = call(s, "GET", "/api/items/v-1/undo", "").await;
     assert_eq!(
         (code, b),
-        (200, json!({ "entry": null, "away": { "until": null } }))
+        (
+            200,
+            json!({ "entry": null, "away": { "until": null, "record": 2 } })
+        )
     );
     for (uri, body, want) in [
         ("/api/items/v-9/done", r#"{"seen":["m-1"]}"#, 404),

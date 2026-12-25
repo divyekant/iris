@@ -416,6 +416,27 @@ async fn an_undo_takes_back_the_decision_that_it_names() {
     assert_eq!(item["status"], json!("open"));
 }
 
+/// The same `defer` again, after a lost answer, is the same decision: one undo
+/// opens the task. A reason of the person makes a decision of its own.
+#[tokio::test]
+async fn the_same_defer_again_is_one_decision() {
+    let s = store("defer-twice", "open");
+    let day = r#"{"date":"2099-01-05"}"#;
+    for _ in 0..2 {
+        let (code, item) = post(&s, "/api/items/c-1/defer", day).await;
+        assert_eq!((code, &item["entry"]), (StatusCode::OK, &json!("l-1")));
+    }
+    let (_, item) = post(&s, "/api/items/c-1/undo", r#"{"entry":"l-1"}"#).await;
+    assert_eq!(item["status"], json!("open"));
+    // After the undo, the same day is a new decision.
+    let (_, item) = post(&s, "/api/items/c-1/defer", day).await;
+    let entry = item["entry"].clone();
+    assert_ne!(entry, json!("l-1"));
+    let why = r#"{"date":"2099-01-05","reason":"The bank is closed."}"#;
+    let (_, item) = post(&s, "/api/items/c-1/defer", why).await;
+    assert_ne!(item["entry"], entry);
+}
+
 /// No undo when the item left the status of the decision, when the decision
 /// also changed another item, and when the newest entry is a correction. A
 /// POST then writes nothing.

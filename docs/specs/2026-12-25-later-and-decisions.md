@@ -155,7 +155,9 @@ zone of the owner. In one write transaction, the engine checks that the thing wa
 away already with the same day, nothing changes. The answer is the entry of the list below,
 with `record`: the ID of the new row, or `null` when nothing changed. A client gives it to
 `POST /api/later/remove`, so its undo takes back its own decision, and never a later one from
-another window (409).
+another window (409). A client that lost the answer reads the number again: it is in `away` of
+`GET /api/items/{id}/undo` and `GET /api/senders/{id}`, and in the undo of the list of
+decisions.
 
 For `c-`, one write transaction holds the check of the day, the approval and the apply of
 `defer`. If the commitment is deferred to the same day already, the engine adds no changeset
@@ -229,7 +231,7 @@ that takes the decision back now.
 | `topic` | `accept`, `decline` | the new table `matter_decision`: the answer to a matter that Iris or an agent proposed | `null` |
 | `rule` | `accept`, `dismiss` | `rule_proposal.updated_at` | `/api/policy/remove` for an accepted rule that the active policy has, while `policy.toml` is the active policy |
 | `watch` | `close` | the new column `watch.removed_at` | `/api/watches/{id}/restore` |
-| `later` | `later`, or `done` for a conversation that is done until a new mail comes (`until` is `null`) | `later.since` | `/api/later/remove`, while the thing is away |
+| `later` | `later`, or `done` for a conversation that is done until a new mail comes (`until` is `null`) | `later.since` | `/api/later/remove` with the `record` of this decision, while it hides the thing |
 
 - `sender_decision(id, sender_id, decision, at)` gets one row in the transaction of each
   answer that changes a sender. An answer that changes nothing adds no row. Its foreign key
@@ -279,7 +281,7 @@ or 409, and nothing changes.
 |---|---|---|
 | A mail arrives between the look of the person and the POST | The mark covers the mail, so the thing stays away. The day still brings it back. A limit issue records it | `later_mark_is_of_the_write` |
 | Two tabs set the same thing aside | The writes run one after the other. The last day wins, and one row is not ended | `later_twice_keeps_one_row` |
-| A POST is sent again after a lost answer, or two come at the same time | No second row or ledger entry, the same answer | `later_twice_keeps_one_row`, `the_same_request_at_the_same_time_is_one_decision` |
+| A POST is sent again after a lost answer, or two come at the same time | No second row or ledger entry. The answer has the same thing, with `record: null`. For a `defer` of the page of a task, it has the same `entry` | `later_twice_keeps_one_row`, `the_same_request_at_the_same_time_is_one_decision`, `the_same_defer_again_is_one_decision` |
 | A rule approved one action of a change that is away. Its policy changes, and the action goes back to review | The change shows, with no new revision | `an_action_that_goes_back_to_review_shows_the_change` |
 | The person declines a sender that is away, then reopens it | The sender is at the gate again. The same for a mute and its undo | `a_decision_that_is_taken_back_shows_the_thing` |
 | The answer to a task gets lost on the way back, or the undo comes from another window | The task and its conversation change in one transaction, so both have the new state or none has it. The undo needs only the ledger entry | `an_answer_to_a_task_ends_its_conversation_and_undo_brings_back_both` |

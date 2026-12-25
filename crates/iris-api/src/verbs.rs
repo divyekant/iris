@@ -54,6 +54,15 @@ pub fn apply_verb(
     let done = store.write(|tx| {
         // An `Err` rolls back what each step wrote.
         let no = || iris_store::Error::Query(String::new());
+        // A reason is new words of the person, so it makes a new entry.
+        if let (Verb::Defer, Some(day), None) = (verb, &b.date, &b.reason) {
+            if let Some(entry) = crate::later::deferred_by(tx, row, day, now_ms)? {
+                if b.seen.is_some() {
+                    crate::later::rest_with(tx, row, entry, &seen, now_ms)?;
+                }
+                return Ok(Ok(entry));
+            }
+        }
         let (_, actions) = match approve_in(tx, &[id], verb, &args, &why, now_ms) {
             Ok(made) => made,
             Err(iris_changeset::Error::Store(e)) => return Err(e),

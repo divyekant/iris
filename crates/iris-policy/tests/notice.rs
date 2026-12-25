@@ -356,12 +356,10 @@ fn done_hides_a_notice_from_the_list() {
         list.iter().map(|n| n.id).collect::<Vec<_>>(),
         [new[1].id, new[0].id]
     );
-    assert!(notice::done(&s, new[0].id, NOW).unwrap());
-    assert!(
-        notice::done(&s, new[0].id, NOW + 1).unwrap(),
-        "done again is fine"
-    );
-    assert!(!notice::done(&s, 999, NOW).unwrap());
+    assert_eq!(notice::done(&s, new[0].id, NOW).unwrap(), Some(true));
+    let again = notice::done(&s, new[0].id, NOW + 1).unwrap();
+    assert_eq!(again, Some(false), "done again is fine");
+    assert_eq!(notice::done(&s, 999, NOW).unwrap(), None);
     let list = s.read(notice::list).unwrap();
     assert_eq!(list.iter().map(|n| n.id).collect::<Vec<_>>(), [new[1].id]);
 }

@@ -575,9 +575,11 @@ pub(crate) fn rest_with(
 }
 
 /// How a thing is away now: until a day, or until something new comes.
+/// `record` is the decision that hides it, for [`take_back`].
 #[derive(Debug, Serialize, serde::Deserialize, PartialEq)]
 pub struct Away {
     pub until: Option<String>,
+    pub record: i64,
 }
 
 /// How the thing `row` of `kind` is away at the time `now` (milliseconds), or
@@ -588,8 +590,11 @@ pub(crate) fn away_now(
     row: i64,
     now: i64,
 ) -> iris_store::Result<Option<Away>> {
-    Ok(away_day(c, kind, row, now)?.map(|day| Away {
+    let day = away_day(c, kind, row, now)?;
+    let record = away_row(c, kind, row, now)?;
+    Ok(day.zip(record).map(|(day, record)| Away {
         until: (day != NO_DAY).then_some(day),
+        record,
     }))
 }
 
@@ -744,6 +749,24 @@ fn commitment_day(c: &Connection, row: i64) -> iris_store::Result<Option<Option<
         |r| r.get(0),
     )
     .optional()?)
+}
+
+/// The ledger entry that defers the commitment `row` to the day `until`, if
+/// this decision stands and the person can take it back. So the same `defer`
+/// again, after a lost answer, needs no second entry: its undo would only give
+/// back the first one.
+pub(crate) fn deferred_by(
+    c: &Connection,
+    row: i64,
+    until: &str,
+    now: i64,
+) -> iris_store::Result<Option<i64>> {
+    if until <= iris_store::today(c, now)?.as_str()
+        || commitment_day(c, row)?.flatten().as_deref() != Some(until)
+    {
+        return Ok(None);
+    }
+    iris_apply::last_decision(c, row)
 }
 
 /// The verb `defer` of the person on the commitment `row`, in the write

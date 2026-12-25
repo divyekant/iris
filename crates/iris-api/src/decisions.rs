@@ -313,7 +313,7 @@ fn one(
                 undone: back,
                 undo: crate::later::is_away(c, now, row)?.then(|| WayBack {
                     path: "/api/later/remove".into(),
-                    body: Some(json!({ "id": id })),
+                    body: Some(json!({ "id": id, "record": row })),
                 }),
                 id: Some(id),
                 ..base
