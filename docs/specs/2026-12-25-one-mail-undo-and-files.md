@@ -2,7 +2,7 @@
 
 - Date: 2026-12-25
 - Card: R6-42
-- Status: Agreed
+- Status: Built
 
 ## Problem
 
