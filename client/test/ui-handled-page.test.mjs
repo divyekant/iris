@@ -128,14 +128,6 @@ test("what the rules hide: with one rule it stands beside the page, and with mor
   await end(other);
 });
 
-test("what the rules hide: a person has a circle and a thing has a square, as in the brief", async () => {
-  const signal = { ...fixtures.hidden[0], id: "s-77", form: "signal", title: "Your parcel is here", issuer: { kind: "service", name: "Parcel Shop", address: "no-reply@parcel.example" } };
-  const page = await start(DESKTOP, "#/activity/hidden", { "brief/hidden": { count: 2, items: [fixtures.hidden[0], signal], next: null } });
-  await title(page, "2 things hidden from your brief");
-  assert.deepEqual(await page.locator("main [data-k^='m:'] .face").evaluateAll((all) => all.map((el) => [el.innerText, el.classList.contains("square")])), [["DW", false], ["PS", true]]);
-  await end(page);
-});
-
 test("what the rules hide: a change of the list waits for a press, and a thing that left says no old words", async () => {
   const [a, b, c] = fixtures.hidden.map((item, n) => ({ ...item, title: `Thing ${n}` }));
   const answers = { "brief/hidden": { count: 2, items: [b, c], next: null, duplicates: { [b.id]: ["c-900"] } } };

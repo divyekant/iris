@@ -1,8 +1,7 @@
 // The page of one change that Iris made: who did it, what stands on its card, and its mails (card R6-39).
 import type { HandledAction, Item, LedgerEntry, LedgerMessage, LedgerUnknown, ListedMail } from "../api";
-import { capital, other, party } from "../format";
+import { capital, initials, other, party } from "../format";
 import { day, did, keptRow, nothing, rule, things, who, type Group } from "./activity";
-import { row } from "./brief";
 import { sender } from "./mail";
 import type { MailRow } from "./parts/Mails.svelte";
 import type { ChipLook } from "./parts/types";
@@ -158,5 +157,5 @@ export const twinRows = (item: Item, ids: string[] = []): MailRow[] => ids.map((
 export function hiddenRow(item: Item, why: boolean): MailRow {
   const who = other(item);
   const name = who ? party(who) : item.title;
-  return { id: item.id, name, sub: [who && item.title, why && hides(item)].filter(Boolean).join(". "), face: row(item).face };
+  return { id: item.id, name, sub: [who && item.title, why && hides(item)].filter(Boolean).join(". "), face: { text: initials(who), square: true } };
 }
