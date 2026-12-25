@@ -11,7 +11,7 @@ import { KEEP, moment, type Live } from "./load.svelte.ts";
 import { change } from "./motion";
 import { nav, open } from "./nav.svelte.ts";
 import { tell } from "./notice.svelte.ts";
-import { settle, unsettle } from "./settled.svelte.ts";
+import { settle, toldNow, unsettle } from "./settled.svelte.ts";
 import { known } from "./sources";
 
 type As = { is: string; day?: string };
@@ -84,7 +84,7 @@ export function step(page: string, doc: Doc): Pick<Step, "now" | "shows" | "wron
 }
 
 /** What the engine says about an answer. With `changed` false or no `record`, the thing had it already, for example from another window. */
-type Made = { changed?: boolean; entry?: string; record?: number | null; changeset?: string } | null | undefined;
+export type Made = { changed?: boolean; entry?: string; record?: number | null; changeset?: string } | null | undefined;
 
 /** Why a step did not work, for the person. `read`: the page has a newer answer of the engine, so it shows what is true. */
 export function why(error: unknown, otherwise: string, read = false): string {
@@ -93,7 +93,7 @@ export function why(error: unknown, otherwise: string, read = false): string {
 }
 
 /** Run one step of `page`. Its end is the end of the promise, and only the last step of a page says how it ended. */
-function run(page: string, now: "goes" | "back", told: string[], doc: Doc, work: () => Promise<unknown>, ends: (id: string) => Promise<unknown>, otherwise: string, as?: As): Promise<unknown> {
+function run(page: string, now: "goes" | "back", told: string[], doc: Doc | undefined, work: () => Promise<unknown>, ends: (id: string) => Promise<unknown>, otherwise: string, as?: As): Promise<unknown> {
   // Its name of now: when the step fails, the lists can be without it.
   const about = find(known(), [page])?.title;
   const was = steps.get(page);
@@ -105,7 +105,7 @@ function run(page: string, now: "goes" | "back", told: string[], doc: Doc, work:
     for (const [old, { now }] of steps) if (steps.size > KEEP && !now && old !== page && old !== nav.page) steps.delete(old);
   });
   const from = moment();
-  const end = doc.write(async () => {
+  const all = async () => {
     const made = (await work().catch((e: { status?: number }) => {
       if (now === "back" && (e.status ?? 0) >= 400 && (e.status ?? 0) < 500) mine.refused = moment();
       throw e;
@@ -120,7 +120,8 @@ function run(page: string, now: "goes" | "back", told: string[], doc: Doc, work:
     const ended = await Promise.allSettled(told.map(ends));
     // One that was done already belongs to another window, so the way back does not touch it.
     if (now === "goes") mine.told = told.filter((_, i) => ended[i].status === "fulfilled" && (ended[i].value as Made)?.changed !== false);
-  });
+  };
+  const end = doc ? doc.write(all) : all();
   const over = () => runs.get(page) === end && runs.delete(page);
   end.then(
     () => {
@@ -129,7 +130,7 @@ function run(page: string, now: "goes" | "back", told: string[], doc: Doc, work:
     },
     (e: unknown) => {
       over();
-      const wrong = why(e, otherwise, doc.since > from);
+      const wrong = why(e, otherwise, !!doc && doc.since > from);
       // The page shows what it had before this step. That can be an earlier step, which `doc` does not have yet.
       change(() => Object.assign(mine, { now: "", wrong, shows: was?.shows ?? "", at: was?.at ?? 0, as: was?.as, made: was?.made, told: was?.told ?? [] }));
       // The person is on another page, so this one cannot say it. When it opens again, it says it too.
@@ -140,23 +141,33 @@ function run(page: string, now: "goes" | "back", told: string[], doc: Doc, work:
   return end;
 }
 
-/** The person answered the thing of `page`. `said`: what its row says now. `work` gives the answer to the engine. `side`: where the row goes. `as`: for `step`. */
-export function answer(page: string, said: string, doc: Doc, work: () => Promise<unknown>, side: "done" | "later" = "done", as?: As): void {
-  // The thing comes back now, so this press counts a moment later. If it did not come back, there is nothing to answer.
-  if (steps.get(page)?.now === "back") return void runs.get(page)?.then(() => answer(page, said, doc, work, side, as), () => {});
-  if (steps.get(page)?.now) return;
-  const told = (find(known(), [page])?.told ?? []).filter((id) => id !== page);
+/**
+ * The person answered the thing of `page`. `said`: what its row says now. `work` gives the answer to the engine. A push of
+ * a row has no `doc`. `side`: where the row goes. `as`: for `step`. `all`: what brought the thing, and ends with it. Gives
+ * the end of the step, or undefined when another one still runs.
+ */
+export function answer(page: string, said: string, doc: Doc | undefined, work: () => Promise<unknown>, side: "done" | "later" = "done", as?: As, all = toldNow(page)): Promise<unknown> | undefined {
+  if (steps.get(page)?.now === "back") {
+    // The thing comes back now, so this press counts a moment later. If it did not come back, there is nothing to answer.
+    const next = runs.get(page)?.then(() => answer(page, said, doc, work, side, as, all) ?? Promise.reject(new Error("Another answer was first.")));
+    next?.catch(() => {});
+    return next;
+  }
+  if (steps.get(page)?.now) return undefined;
+  const told = all.filter((id) => id !== page);
   const over = [page];
   const ends = async (id: string) => {
     const made = await (id.startsWith("n-") ? doneNotice(id) : removeWatch(id));
     over.push(id);
     return made;
   };
-  settle(page, said, side, run(page, "goes", told, doc, work, ends, "Iris could not save your answer. Try again.", as).then(() => over));
+  const end = run(page, "goes", told, doc, work, ends, "Iris could not save your answer. Try again.", as);
+  settle(page, said, side, end.then(() => over), undefined, all);
+  return end;
 }
 
 /** The person takes the answer back. Its notices and its watches come back with it. */
-export function takeBack(page: string, doc: Doc, work: () => Promise<unknown>): void {
+export function takeBack(page: string, doc: Doc | undefined, work: () => Promise<unknown>): void {
   if (steps.get(page)?.now) return;
   const told = steps.get(page)?.told ?? [];
   unsettle(page, run(page, "back", told, doc, work, (id) => (id.startsWith("n-") ? reopenNotice(id) : restoreWatch(id)), "Iris could not take this back. Try again."));

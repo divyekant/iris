@@ -38,7 +38,7 @@ export function engine(world = things()) {
   const did = {};
   const away = {};
   let entry = 100;
-  let record = 0;
+  let records = 0;
   const WAITS = ["open", "active"];
   const AFTER = { close: "done", decline: "declined", mute: "muted", defer: "deferred" };
   /** The conversation has no mail that the person did not see. */
@@ -80,7 +80,8 @@ export function engine(world = things()) {
     "senders/p-31": { items: [{ id: "r-91", form: "record", title: "Example Cloud, 298.10 USD", published: "2026-10-19T06:00:00Z" }] },
     "POST later": (_, { id, until, seen }) => {
       if (!saw(items.find((i) => i.id === id), seen)) return 409;
-      away[id] = { until, record: ++record };
+      const record = away[id]?.until === until ? null : ++records;
+      if (record) away[id] = { until, record };
       return { id, until, record };
     },
     "POST later/remove": (_, { id, record: only }) => {
@@ -103,21 +104,22 @@ export function engine(world = things()) {
     answers[`items/${i.id}/summary`] = summary[i.id] ?? 404;
     for (const verb of Object.keys(AFTER))
       answers[`POST items/${i.id}/${verb}`] = (_, { seen, date }) => {
-        // The conversation ends with the last thing that you owe in it, in the same write.
         // The engine takes each verb one time only, but Later can change its day.
         if (i.status === AFTER[verb] && verb !== "defer") return 409;
+        if (i.status === AFTER[verb] && i.deferred_until === date) return { ...i, entry: did[i.id].entry, changed: false };
+        // The conversation ends with the last thing that you owe in it, in the same write.
         const more = items.some((x) => x !== i && x.direction === "you_owe" && waits(x) && x.sources[0].thread === i.sources[0].thread);
         const ended = i.direction === "you_owe" && seen && !more ? items.filter((x) => x.form === "conversation" && x.thread === i.sources[0].thread && waits(x) && saw(x, seen)).map((x) => x.id) : [];
         did[i.id] = { entry: `l-${++entry}`, was: { status: i.status, deferred_until: i.deferred_until }, ended, before: did[i.id] };
         Object.assign(i, { status: AFTER[verb], deferred_until: date });
-        for (const id of ended) away[id] = { until: null, record: ++record };
+        for (const id of ended) away[id] = { until: null, record: ++records };
         return { ...i, entry: did[i.id].entry, changed: true };
       };
     answers[`POST items/${i.id}/done`] = (_, { seen }) => {
       if (!saw(i, seen)) return 409;
       const done = !(i.id in away);
-      if (done) away[i.id] = { until: null, record: ++record };
-      return { id: i.id, done, record: done ? record : null };
+      if (done) away[i.id] = { until: null, record: ++records };
+      return { id: i.id, done, record: done ? records : null };
     };
     answers[`POST items/${i.id}/undo`] = (_, { entry }) => {
       if (did[i.id] && did[i.id].entry !== entry) return 409;

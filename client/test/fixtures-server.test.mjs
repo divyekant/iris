@@ -164,8 +164,11 @@ test("an answer to a task ends the conversation of its mail, and each undo bring
     ["defer", { date: until }, async () => post("later/remove", { id: "c-401" })],
     ["close", {}, async () => post("later/remove", { id: "v-402", record: (await get("items/v-402/undo")).away.record })],
   ]) {
-    const [code, { entry }] = await post(`items/c-401/${verb}`, { ...more, seen: ["m-60101"] });
+    const [code, { entry, changed: first }] = await post(`items/c-401/${verb}`, { ...more, seen: ["m-60101"] });
     assert.deepEqual([code, await waits()], [200, [false, false]], verb);
+    // The same answer again changes nothing. The engine refuses it, except the same day.
+    const [twice, again] = await post(`items/c-401/${verb}`, { ...more, seen: ["m-60101"] });
+    assert.deepEqual([first, twice, again.changed, again.entry], verb === "defer" ? [true, 200, false, entry] : [true, 409, undefined, undefined]);
     // One press is one decision.
     assert.equal((await get("decisions")).decisions[0].id, "c-401");
     assert.equal((await back(entry))[0], 200);

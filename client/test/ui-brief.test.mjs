@@ -393,6 +393,32 @@ test("a row keeps its place when it gets a notice, a date or another order, and 
   assert.deepEqual(list.see(owe(3, 1, 2)), ["Now 1: c-1, Can wait 2: c-3 c-2", 0]);
 });
 
+test("a row stands for the mails that it had when the person saw it, and for those of each conversation in it", () => {
+  const task = todo(1, { sources: [...src(1), ...src(2)] });
+  const mails = (list) => list.groups.flatMap((g) => g.things).find((t) => t.id === "c-1").holds;
+  const before = groups({ brief: { ...empty, you_owe: section(task), conversations: section(talk(1, { sources: [...src(1), { message: "m-10", thread: "t-1", role: "update" }] }), talk(2)) } }, NOW);
+  const first = arrange(before, { page: "", answers: {}, all: true });
+  assert.deepEqual(mails(first), ["m-1", "m-2", "m-10"]);
+  // A mail comes. The words of the row are the same, so the person cannot know it.
+  const after = groups({ brief: { ...empty, you_owe: section(task), conversations: section(talk(1, { sources: [...src(1), { message: "m-10", thread: "t-1", role: "update" }, { message: "m-11", thread: "t-1", role: "update" }] }), talk(2)) } }, NOW);
+  const next = arrange(after, { board: first.board, page: "", answers: {} });
+  assert.deepEqual(mails(next), ["m-1", "m-2", "m-10"]);
+  assert.deepEqual(mails(arrange(after, { board: next.board, page: "", answers: {}, all: true })), ["m-1", "m-2", "m-10", "m-11"]);
+});
+
+test("a late mail of a conversation and a new letter of a bundle are not in the row that the person saw", () => {
+  const bundle = (...n) => ({ rule: 3, name: "Offers", count: n.length, takes: n.join(), items: n.map(letter) });
+  const at = (sources, snippet, ...letters) => groups({ brief: { ...empty, conversations: section(talk(1, { sources, latest: { at: "2026-11-15T09:00:00Z", from: dana, snippet } })), bundles: [bundle(...letters)] } }, NOW);
+  const holds = (list) => list.groups.flatMap((g) => g.things).map((t) => `${t.id}: ${t.holds ?? t.takes}`);
+  const late = [...src(1), { message: "m-10", thread: "t-1", role: "update" }];
+  const first = arrange(at(src(1), "Hi", 4, 5), { page: "", answers: {}, all: true });
+  assert.deepEqual(holds(first), ["v-1: m-1", "bundle/3: 4,5"]);
+  const next = arrange(at(late, "Hi", 3, 4, 5), { board: first.board, page: "", answers: {} });
+  assert.deepEqual(holds(next), ["v-1: m-1", "bundle/3: 4,5"]);
+  // The row says the words of the new mail, so the person sees it.
+  assert.deepEqual(holds(arrange(at(late, "Are you there?", 3, 5), { board: next.board, page: "", answers: {} })), ["v-1: m-1,m-10", "bundle/3: 5"]);
+});
+
 test("a notice that the person saw became a task: this is not a new thing", () => {
   const list = screen({ notices: { count: 1, notices: [told(1, 2)] } });
   assert.deepEqual(list.start, ["Just in 1: n-1", 0]);
