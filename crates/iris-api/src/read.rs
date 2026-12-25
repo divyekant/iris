@@ -229,8 +229,9 @@ pub struct Section {
     /// brief shows the pair once, so the newer items are not in `items`.
     #[serde(skip_serializing_if = "serde_json::Map::is_empty")]
     pub duplicates: serde_json::Map<String, Value>,
-    /// For each signal of `items`, the date of the mail that made it (when the
-    /// mail is gone: the time when Iris made the signal). The document of a
+    /// For each signal of `items`, the date of the mail that made it, also when
+    /// the mail left the mailbox. When the store does not have the mail any
+    /// more: the time when Iris made the signal. The document of a
     /// signal has only the time when Iris made it, and Iris does not read the
     /// mails of different threads in the order of their dates.
     #[serde(skip_serializing_if = "serde_json::Map::is_empty")]
@@ -866,8 +867,9 @@ pub fn items(store: &Store, filter: &Filter, limit: u32) -> Result<Page> {
     Ok(Page { items, next })
 }
 
-/// The date of the origin message of the item row `t`, or the time when Iris
-/// made the item when the message is gone (milliseconds since the Unix epoch).
+/// The date of the origin message of the item row `t`, also when the message
+/// left the mailbox (`gone_at`), or the time when Iris made the item when the
+/// store does not have the message any more (milliseconds since the Unix epoch).
 fn mailed_sql(t: &str) -> String {
     format!(
         "coalesce((SELECT m.internal_date FROM item_source s JOIN message m ON m.id = s.message_id
@@ -1514,9 +1516,10 @@ pub fn brief_section(
         .iter()
         .filter_map(|d| d["id"].as_str())
         .collect();
-    section
-        .duplicates
-        .retain(|k, _| shown.contains(&k.as_str()));
+    // The page read one item more than `limit`. Each map has only the items of the page.
+    let in_page = |k: &String, _: &mut Value| shown.contains(&k.as_str());
+    section.duplicates.retain(in_page);
+    section.mailed.retain(in_page);
     let next = more
         .then(|| page_keys.last().map(|k| encode_cursor(name, k)))
         .flatten();

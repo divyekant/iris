@@ -101,8 +101,9 @@ for an item in `items`, the IDs of the newer items whose `duplicate_of` is that
 item (specification 1, section 7.5). The brief shows such a pair once, so the
 newer item is not in `items` and not in `count`. A list with signals has `mailed`:
 for each signal in `items`, the date of the mail that made it (`{"s-4": "2026-11-16T09:00:00Z"}`),
-or the time when Iris made it if the mail is gone. The `created` time of a signal does not
-give the order of the mails, because Iris reads the newest thread first.
+also when the mail left the mailbox, or the time when Iris made the signal if Iris does not
+have the mail any more. The `created` time of a signal does not give the order of the mails,
+because Iris reads the newest thread first.
 
 An item of a list field, of a bundle or of a page of `/api/brief/{section}`
 has `"ready": ["draft"]` when Iris prepared a reply for it (card R3-09): the
