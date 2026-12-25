@@ -37,7 +37,7 @@ export type Step = {
 
 /** What a push of a row does on the phone. A step can give a promise: the row stays away until it ends, and comes back when it is still in the list. */
 export type Push = {
-  /** To the right. Without it, the row says that it needs an answer. */
+  /** To the right. Without it, the row says that it needs an answer. The row stays away until the promise ends. */
   done?: () => unknown;
   /** To the left: back tomorrow. */
   later?: () => unknown;

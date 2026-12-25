@@ -3,13 +3,15 @@
   import type { ComponentProps, Snippet } from "svelte";
   import Mail from "./Mail.svelte";
 
-  export type ThreadMail = Omit<ComponentProps<typeof Mail>, "end"> & { id: string };
+  /** `why`: why this mail has no text here. */
+  export type ThreadMail = Omit<ComponentProps<typeof Mail>, "end"> & { id: string; why?: string };
 </script>
 
 <script lang="ts">
   import { tick } from "svelte";
   import Btn from "./Btn.svelte";
   import Old from "./Old.svelte";
+  import { hiddenMails } from "../say";
 
   let {
     mails, main = [], before = 0, still = false, files,
@@ -44,12 +46,12 @@
 </script>
 
 <div class="thread" bind:this={box}>
-  {#if before}<p class="note">{before === 1 ? "1 older mail is" : `${before} older mails are`} not shown here.</p>{/if}
+  {#if before}<p class="note">{hiddenMails(before)}</p>{/if}
   {#if hidden.length}<p class="more"><Btn label="Show {hidden.length} older mails" tiny act={() => show(hidden[0].id, () => (all = true))} /></p>{/if}
-  {#each list as { id, ...mail } (id)}
+  {#each list as { id, why, ...mail } (id)}
     <div data-mail={id} data-k="mail:{id}" tabindex="-1">
       {#if isOpen(id)}
-        <Mail {...mail} {still}>{#snippet end()}{@render files?.(id)}{/snippet}</Mail>
+        <Mail {...mail} {still}>{#snippet end()}{#if why}<p class="note">{why}</p>{/if}{@render files?.(id)}{/snippet}</Mail>
       {:else}
         <Old from={mail.from} you={mail.you} date={mail.date} text={mail.text} square={mail.square} bad={mail.bad} act={() => show(id, () => opened.push(id))} />
       {/if}

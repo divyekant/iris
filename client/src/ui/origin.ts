@@ -7,6 +7,7 @@ import { moment, type Live } from "./load.svelte.ts";
 import { blocks, type Part } from "./mail";
 import { tell } from "./notice.svelte.ts";
 import type { ThreadMail } from "./parts/Thread.svelte";
+import { patient } from "./sources";
 
 /** `lost`: the engine does not have the mail (`gone`), or it did not answer (`fails`). */
 export type Origin = { mail?: Message; lost?: "gone" | "fails" };
@@ -24,22 +25,34 @@ export function opened(doc: Pick<Live<unknown>, "since" | "failed">): () => bool
 /**
  * Gives a read for one page. A mail that came is read again only when Iris holds it since then, or holds it no more, when
  * the mail left the mailbox, and while Iris still looks at its links. When the engine does not say it, the read
- * fails: then the page says that it can be old.
+ * fails: then the page says that it can be old. A mail that does not come in 5 seconds stops nothing: the page shows the
+ * thing without it, and the next read has the mail when it came since then. A page that has the mail keeps it, with what the
+ * engine said about it a moment ago: so a danger that Iris knows stays on the page.
  */
 export function reader(): (id: string | undefined) => Promise<Origin> {
-  const mails = new Map<string, { mail: Message; is: "gone" | boolean }>();
+  const mails = new Map<string, { mail: Message; is: "gone" | boolean; at: number }>();
   return async (id) => {
     if (!id) return { lost: "gone" };
     const had = mails.get(id);
-    const now = had && (await get<{ messages: ListedMail[] }>(`messages?ids=${id}`)).messages[0];
+    const list = had && (await patient(get<{ messages: ListedMail[] }>(`messages?ids=${id}`)));
+    if (had && !list) throw new Error("Iris got no answer about this mail.");
+    const now = list?.messages[0];
     const is = now?.gone ? "gone" : !!now?.held;
     if (had && !danger(had.mail).waits && is === had.is) return { mail: had.mail };
+    const at = moment();
+    // The full read says why Iris holds the mail. Without it, the page still knows that Iris does.
+    const kept = (): Origin => (had ? { mail: { ...had.mail, gone: is === "gone", holds: is === true && !had.mail.holds.length ? ["other"] : had.mail.holds } } : { lost: "fails" });
     try {
-      const mail = await get<Message>(`messages/${id}`);
-      mails.set(id, { mail, is: had ? is : mail.gone ? "gone" : distrusted({ mail }) });
-      return { mail };
+      const mail = await patient(
+        get<Message>(`messages/${id}`).then((mail) => {
+          // A slow answer can come after that of a later request, which knows more.
+          if ((mails.get(id)?.at ?? 0) < at) mails.set(id, { mail, is: had ? is : mail.gone ? "gone" : distrusted({ mail }), at });
+          return mail;
+        }),
+      );
+      return mail ? { mail } : kept();
     } catch (e) {
-      return { lost: (e as { status?: number }).status === 404 ? "gone" : "fails" };
+      return (e as { status?: number }).status === 404 ? { lost: "gone" } : kept();
     }
   };
 }
@@ -54,9 +67,13 @@ export const unsure = (from: Origin): boolean => from.lost === "fails" || distru
 /** Who a thing is from, for the words and the face of its page. The name in a mail that Iris does not trust can be false, so there it is only the address. */
 export const by = (who: Party | undefined, bad: boolean): Party | undefined => (bad && who?.kind === "sender" ? { kind: "sender", address: who.address } : who);
 
+/** Why Iris has no text of this mail. */
+const untold = (mail: Message): string | undefined =>
+  mail.text !== null ? undefined : mail.gone ? "This mail left your mailbox more than 30 days ago, so Iris removed its text." : "Iris did not read this mail yet. Open it again in a few minutes.";
+
 /** The mail for `Thread`. Its sender chose `date`, so the page has the date of the mail provider. */
 export const entry = (mail: Message, said: string[] = [], square = mail.sender_kind === "service", plain = false, shut = false): ThreadMail => ({
-  id: mail.id, from: mail.from, date: mail.received ?? mail.date, text: mail.text ?? "", quotes: said, address: true, square, plain, shut, bad: distrusted({ mail }),
+  id: mail.id, from: mail.from, date: mail.received ?? mail.date, text: mail.text ?? "", why: untold(mail), quotes: said, address: true, square, plain, shut, bad: distrusted({ mail }),
 });
 
 /** The one page that a mail wants you to open, or undefined. A mail that Iris does not trust has none. */

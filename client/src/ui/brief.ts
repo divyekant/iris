@@ -49,6 +49,14 @@ export type Thing = {
   calm?: boolean;
   /** Its source, if that source can have more than it gave. */
   of?: Rest["of"];
+  /**
+   * What this row stands for, and Done ends no more than this. A thing to do: its mails, and those of each conversation in
+   * the same row. A conversation: its mails. A new person: the mail that came last. Each row: its notices and watches
+   * (`told`).
+   */
+  holds?: string[];
+  /** A bundle: what Done takes of it, as the engine gave it then. Empty: nothing. */
+  takes?: string;
 };
 const NAMES = ["Iris needs you", "Now", "Just in", "Can wait", "You wait for", "Iris suggests", "To read", "Later"] as const;
 export type GroupName = (typeof NAMES)[number];
@@ -126,11 +134,22 @@ function commitment(item: Item, now: Date): Thing {
   return { id: item.id, title: item.title, sub: ready(item) ? [sub, mine ? "Draft ready" : "Reminder ready"].filter(Boolean).join(". ") : sub, face: face(who), chip: mine ? chip : calm(chip), of: mine ? "todo" : "promised" };
 }
 
+/**
+ * The conversation of a task: the thread of the mail that made it. A task can have a mail of another thread too. The page of
+ * the task does not show that one, so it has a row of its own, and an answer to the task never ends it.
+ */
+export const root = (item: Item): string | undefined => item.sources.find((x) => x.role === "origin")?.thread;
+const mailsOf = (...items: Item[]) => [...new Set(items.flatMap((i) => i.sources.map((x) => x.message)))];
 function conversation(item: Item): Thing {
   const { latest } = item;
-  return { id: item.id, title: item.title, sub: latest ? `${party(latest.from)}: ${latest.snippet}` : party(other(item)), said: !!latest, face: face(other(item)), of: "conversations" };
+  return { id: item.id, title: item.title, holds: mailsOf(item), sub: latest ? `${party(latest.from)}: ${latest.snippet}` : party(other(item)), said: !!latest, face: face(other(item)), of: "conversations" };
 }
 
+/** If a letter of the row is still in the bundle. The engine knows which ones: `takes` of now can leave out an older one. */
+const some = (takes: string, now: string): boolean => {
+  const left = new Set(now && now.split(","));
+  return takes.split(",").some((row) => left.has(row));
+};
 const signal = (item: Item): Thing => ({ id: item.id, title: item.title, sub: party(item.issuer), face: shop(item.issuer) });
 const code = (item: Item): Thing => ({
   ...signal(item),
@@ -157,7 +176,7 @@ export const jobVersion = (job: Pick<Job, "updated" | "state">, session?: string
 /** The mails that a rule of the person puts together. */
 export function bundle(b: Bundle): Thing {
   const names = [...new Set(b.items.map((i) => party(i.publisher ?? i.issuer ?? other(i))).filter(Boolean))];
-  return { id: `bundle/${b.rule}`, title: b.name, sub: names.length > 3 ? `${names.slice(0, 2).join(", ")} and ${names.length - 2} more` : list(names), face: { icon: "mail", square: true }, chip: { text: b.count.toLocaleString("en-US"), tone: "plain" } };
+  return { id: `bundle/${b.rule}`, title: b.name, takes: b.takes, sub: names.length > 3 ? `${names.slice(0, 2).join(", ")} and ${names.length - 2} more` : list(names), face: { icon: "mail", square: true }, chip: { text: b.count.toLocaleString("en-US"), tone: "plain" } };
 }
 
 /** The day that brings back a thing that the person set aside. The engine opens it a moment after this day starts, so the day can be over here. */
@@ -255,7 +274,7 @@ export function groups(sources: Sources, now = new Date()): Group[] {
   // What others owe the person is not in it: that group is quiet, and a new mail must not go in there.
   const byThread = new Map<string, { thing: Thing; at: number }>();
   const own = (threads: (string | undefined)[], row: { thing: Thing; at: number }) => threads.forEach((t) => t && !byThread.has(t) && byThread.set(t, row));
-  for (const row of owed) own(row.item.sources.map((x) => x.thread), row);
+  for (const row of owed) own([root(row.item)], row);
   const { gate } = s;
   const people = (gate?.senders ?? []).map((g) => {
     const p = from(g);
@@ -264,11 +283,12 @@ export function groups(sources: Sources, now = new Date()): Group[] {
     const last = g.latest ?? g.items.reduce<string | undefined>((a, i) => (time(i.latest?.at) > time(a) ? i.latest?.at : a), undefined);
     const asksFor = first ? `${g.name ? "New person" : "New sender"}. ${first.title}` : g.name ? "New person" : "New sender";
     const soonest = g.items.reduce((a, i) => (dueTime(i) < dueTime(a) ? i : a), first);
-    const row = { thing: { id: g.id, title: party(p), sub: g.known_as ? parts("A new address", ago(last, now)) : asksFor, face: { ...face(p), tone: "new" as const }, chip: calm(dueChip(soonest?.due, now)), of: "senders" as const }, at, last: time(last) };
+    const row = { thing: { id: g.id, title: party(p), holds: g.newest ? [g.newest] : [], sub: g.known_as ? parts("A new address", ago(last, now)) : asksFor, face: { ...face(p), tone: "new" as const }, chip: calm(dueChip(soonest?.due, now)), of: "senders" as const }, at, last: time(last) };
     own(g.items.flatMap((i) => i.sources.map((x) => x.thread)), row);
     return row;
   });
   const talks: { thing: Thing; at: number }[] = [];
+  for (const { item, thing } of owed) thing.holds = mailsOf({ ...item, sources: item.sources.filter((x) => x.thread === root(item)) }, ...brief.conversations.items.filter((v) => v.thread && v.thread === root(item)));
   for (const item of brief.conversations.items) {
     if (item.thread && byThread.has(item.thread)) continue;
     const row = { thing: conversation(item), at: Infinity };
@@ -283,6 +303,7 @@ export function groups(sources: Sources, now = new Date()): Group[] {
   const arrive = (told: string, message: { id: string; thread: string; date: string | null } | null, at: string | null, make: () => Thing) => {
     const thing = (message && (byThread.get(message.thread)?.thing ?? byMail.get(message.id))) || make();
     thing.told = [...(thing.told ?? []), told];
+    thing.holds = [...(thing.holds ?? []), told];
     fresh.set(thing, Math.max(fresh.get(thing) ?? 0, time(message?.date ?? at)));
     if (message) byMail.set(message.id, thing);
   };
@@ -443,7 +464,12 @@ export function arrange(fresh: Group[], { board: old = { places: [], rest: [], o
       const mine = known.filter((p) => needs(p) === needs(group) && (needs(p) || !moves || p.name === group.name));
       const place = mine.find((p) => p.thing.id === thing.id) ?? mine[0];
       if (place) {
-        Object.assign(place, { thing, here: true });
+        // The words of a row can stay the same when a mail or a notice comes. So the row stands for what it had when the person
+        // saw it. Only the words of a mail say that another one came.
+        const { id, sub, holds, takes } = place.thing;
+        const same = id === thing.id && !(thing.said && thing.sub !== sub);
+        const { holds: _, takes: now, ...words } = thing;
+        Object.assign(place, { thing: same ? { ...words, ...(holds && { holds }), ...(takes && { takes: some(takes, now ?? "") ? takes : "" }) } : thing, here: true });
         if (needs(group) && order(group.name) < order(place.name)) up++;
       } else if (moves || (thing.id === page && !known.length)) put(group.name, thing, group.things.slice(0, group.things.indexOf(thing)));
       else waits.push({ group, thing, known: !!known.length });

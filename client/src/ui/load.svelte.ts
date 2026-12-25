@@ -23,6 +23,8 @@ export class Live<T> {
   reads = $state(0);
   /** The `moment` when the read or the write of `data` started. */
   since = $state(0);
+  /** The `moment` when that read or write ended. What came later is not in `data`. */
+  came = $state(0);
   /** The count of the components that show it now. */
   users = 0;
   /** How many of them read it now. A component with no time reads nothing. */
@@ -47,6 +49,7 @@ export class Live<T> {
     // thing, so it is a failure and never the state.
     if (next === null) throw new Error("Iris got an answer that it cannot read. Try again.");
     const put = () => ((this.data = next), (this.since = from));
+    this.came = moment();
     // The same answer moves nothing and draws nothing.
     if (JSON.stringify(next) === JSON.stringify(this.data)) this.since = from;
     else this.data === undefined ? put() : change(put);

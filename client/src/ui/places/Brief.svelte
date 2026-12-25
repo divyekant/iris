@@ -17,6 +17,7 @@
   import Row from "../parts/Row.svelte";
   import Track from "../parts/Track.svelte";
   import Way from "../parts/Way.svelte";
+  import { push } from "../push";
   import { clockTime, fullDay, shortDay } from "../say";
   import { screen } from "../screen.svelte.ts";
   import { zoned } from "../zoned.svelte.ts";
@@ -103,7 +104,7 @@
   {#each list.groups as g (g.name)}
     <Group title={g.name} fold={fold(g)} sum={sum(g)}>
       {#each g.things.slice(0, limit(g)) as t (t.id)}
-        <Row id={t.id} title={t.title} sub={t.sub} said={t.said} face={t.face} chip={t.chip} calm={t.calm} on={stands(t.id)} act={() => pick(t.id)} quick={t.code ? code : undefined} />
+        <Row id={t.id} title={t.title} sub={t.sub} said={t.said} face={t.face} chip={t.chip} calm={t.calm} on={stands(t.id)} act={() => pick(t.id)} push={push(t, g.name)} quick={t.code ? code : undefined} />
         {#snippet code()}<Code id={t.id} code={t.code ?? ""} />{/snippet}
       {/each}
       {#if further(g) > 0}
