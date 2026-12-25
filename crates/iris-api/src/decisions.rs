@@ -96,7 +96,8 @@ fn sources() -> [(&'static str, String); 7] {
         ),
         (
             "later",
-            "SELECT since AS at, id AS row FROM later".to_string(),
+            // A row with an entry is a part of the answer in `item`.
+            "SELECT since AS at, id AS row FROM later WHERE entry IS NULL".to_string(),
         ),
     ]
 }

@@ -341,8 +341,18 @@ same request.
 | `GET /api/items/{id}/undo` | `{"entry": "l-12", "away": null}`. `away` is `{"until"}` when the person set the conversation aside ([Later](#later)): a day, or null for "until a new mail comes". Then `POST /api/later/remove` brings it back. `entry` is the ledger entry of the last decision on the item, when the person can take it back now. A decision is one of the verbs above, or `skip`, `mute` or `dismiss`. `entry` is null when there is no decision, when the decision also changed other items (then the undo is in the ledger), and when the item changed after it. An ID that no item has is a 404. |
 | `POST /api/items/{id}/undo` | Body `{"entry": "l-12"}`. Takes back this decision. The undo and its apply are one transaction, with the ledger entries of specification 2, section 7.4. The answer is the item after it. An entry that is undone changes nothing, so a retry is safe. An entry that is not the last decision is a 409, and nothing is written. A body that is not valid is a 400. An ID that no item has is a 404. |
 
+`close`, `decline` and `defer` also take the optional field `seen`: each mail
+(`m-103`) that the person saw of the conversation of this mail. The brief shows
+a commitment that you owe and this conversation as one row, so the
+conversation ends in the same transaction, until a new mail comes
+([Later](#later)). It stays in the brief if it has a mail of another person
+that is not in `seen`. The change of the commitment does not depend on that.
+The undo of the entry, in each way, brings back both. An ID in `seen` that is
+not of a message is a 400.
+
 A `reason` is 1 to 500 characters and not blank. The answer is the item
-after the change. The verb changes only a commitment with the status `open`
+after the change, with `entry`: the ledger entry (`l-12`) of this change, for
+`POST /api/items/{id}/undo`. The verb changes only a commitment with the status `open`
 or `deferred`. For another commitment, the answer is a 409 with the reason,
 and the ledger keeps a `failed` entry. For an item of another form (for
 example `POST /api/items/r-1/close`), the answer is a 400, and nothing is

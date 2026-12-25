@@ -435,7 +435,7 @@ pub fn set_later(store: &Store, id: &str, until: &str, now: i64) -> Result<Optio
             )
             .optional()?;
         if same.is_none() {
-            put(tx, kind, row, until, now)?;
+            put(tx, kind, row, until, None, now)?;
         }
         Ok(Ok(Some(Thing {
             id: id.into(),
@@ -446,15 +446,23 @@ pub fn set_later(store: &Store, id: &str, until: &str, now: i64) -> Result<Optio
     })?
 }
 
-/// A new row for the thing, in place of the one that is not ended.
-fn put(tx: &Connection, kind: &str, row: i64, until: &str, now: i64) -> iris_store::Result<()> {
+/// A new row for the thing, in place of the one that is not ended. `entry`: the
+/// ledger entry of the answer that it is a part of.
+fn put(
+    tx: &Connection,
+    kind: &str,
+    row: i64,
+    until: &str,
+    entry: Option<i64>,
+    now: i64,
+) -> iris_store::Result<()> {
     end(tx, kind, row, now)?;
     tx.execute(
         &format!(
-            "INSERT INTO later(kind, row_id, until, mark, since) SELECT ?1, ?2, ?3, {}, ?4",
+            "INSERT INTO later(kind, row_id, until, mark, since, entry) SELECT ?1, ?2, ?3, {}, ?4, ?5",
             newest(kind, "?2")
         ),
-        params![kind, row, until, now],
+        params![kind, row, until, now, entry],
     )?;
     Ok(())
 }
@@ -469,13 +477,7 @@ pub fn rest(store: &Store, id: &str, seen: &[String], now: i64) -> Result<Option
     let Some((Kind::Conversation, row)) = parse_id(id) else {
         return Err(Error::Query(format!("{id:?} is not a conversation")));
     };
-    let seen: Vec<i64> = seen
-        .iter()
-        .map(|m| match parse_id(m) {
-            Some((Kind::Message, row)) => Ok(row),
-            _ => Err(Error::Query("seen must hold messages (m-103)".into())),
-        })
-        .collect::<Result<_>>()?;
+    let seen = seen_mails(seen)?;
     one_write(store, |tx| {
         if !exists(tx, "v", row)? {
             return Ok(None);
@@ -493,9 +495,55 @@ pub fn rest(store: &Store, id: &str, seen: &[String], now: i64) -> Result<Option
                 "This conversation has a mail that you did not see. Look at it first.".into(),
             ));
         }
-        put(tx, "v", row, NO_DAY, now)?;
+        put(tx, "v", row, NO_DAY, None, now)?;
         Ok(Some(true))
     })
+}
+
+/// The rows of the mails `seen` (`m-103`).
+pub(crate) fn seen_mails(seen: &[String]) -> Result<Vec<i64>> {
+    seen.iter()
+        .map(|m| match parse_id(m) {
+            Some((Kind::Message, row)) => Ok(row),
+            _ => Err(Error::Query("seen must hold messages (m-103)".into())),
+        })
+        .collect()
+}
+
+/// The person answered the commitment `item` with the ledger entry `entry`.
+/// The brief shows a commitment that you owe and the conversation of its mail
+/// as one row, so [`rest`] of this conversation is a part of the answer, and
+/// the undo of the entry brings it back (migration 79). A conversation with a
+/// mail that is not in `seen` stays: it is a row of its own now. One that is
+/// away, or that does not wait, stays as it is.
+pub(crate) fn rest_with(
+    tx: &Connection,
+    item: i64,
+    entry: i64,
+    seen: &[i64],
+    now: i64,
+) -> iris_store::Result<()> {
+    let talks: Vec<i64> = tx
+        .prepare(
+            "SELECT DISTINCT v.id FROM item c
+               JOIN item_source cs ON cs.item_id = c.id
+               JOIN message cm ON cm.id = cs.message_id
+               JOIN message vm ON vm.thread_id = cm.thread_id
+               JOIN item_source vs ON vs.message_id = vm.id AND vs.role = 'origin'
+               JOIN item v ON v.id = vs.item_id AND v.form = 'conversation'
+              WHERE c.id = ?1 AND c.form = 'commitment' AND c.doc ->> '$.direction' = 'you_owe'",
+        )?
+        .query_map([item], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    for talk in talks {
+        if waits_now(tx, "v", talk, now)?
+            && away_day(tx, "v", talk, now)?.is_none()
+            && !crate::write::unseen_mail(tx, talk, seen)?
+        {
+            put(tx, "v", talk, NO_DAY, Some(entry), now)?;
+        }
+    }
+    Ok(())
 }
 
 /// How a thing is away now: until a day, or until something new comes.
@@ -658,6 +706,7 @@ fn defer_in(
         let body = VerbBody {
             reason: None,
             date: Some(until.into()),
+            ..VerbBody::default()
         };
         let (verb, args, why) = crate::verbs::parse("defer", &body)?;
         let (_, actions) =

@@ -104,7 +104,8 @@ CREATE TABLE later (
   mark INTEGER NOT NULL,
   since INTEGER NOT NULL,
   ended_at INTEGER,     -- brought back, set aside again, or decided
-  back INTEGER NOT NULL -- 1: the person brought it back
+  back INTEGER NOT NULL, -- 1: the person brought it back
+  entry INTEGER         -- the ledger entry of the answer that it is a part of
 );
 CREATE UNIQUE INDEX later_now ON later(kind, row_id) WHERE ended_at IS NULL;
 ```
@@ -126,6 +127,22 @@ count: the brief itself says how many mails Iris could not read. Dangerous mail 
 count, because the conversation does not show it. A retry changes nothing.
 `POST /api/later/remove` takes it back, and `GET /api/items/{id}/undo` says how the
 conversation is away.
+
+**A task and its conversation.** The brief shows a task that you owe and the conversation of
+its mail as one row. So one answer ends both. `close`, `decline` and `defer` of a commitment
+take the optional field `seen`: each mail of the conversation that the person saw. In the
+transaction of the answer, the engine adds the row of "Done" for each conversation of a mail
+of the commitment, with the ledger entry of the answer in `entry` (migration 79). The answer
+of the verb has this ledger entry too. The rules are:
+
+- The answer to the task never fails because of the conversation. A conversation stays in the
+  brief if it has a mail of another person that is not in `seen`. It stays as it is if it is
+  away or does not wait.
+- With no `seen`, the conversation stays: an agent and an old client change the task only.
+- The trigger `later_entry_undone` ends the rows of an entry when the ledger marks the entry
+  as undone. So each way to undo the answer brings back both: the undo of the item, the undo
+  in the ledger, and `/api/later/remove` for a deferred task.
+- One press is one decision, so the list of decisions leaves out the rows with an `entry`.
 
 A commitment has no row. Its status `deferred` and its field `deferred_until` are the one
 source, as now.
@@ -259,6 +276,9 @@ or 409, and nothing changes.
 | A POST is sent again after a lost answer, or two come at the same time | No second row or ledger entry, the same answer | `later_twice_keeps_one_row`, `the_same_request_at_the_same_time_is_one_decision` |
 | A rule approved one action of a change that is away. Its policy changes, and the action goes back to review | The change shows, with no new revision | `an_action_that_goes_back_to_review_shows_the_change` |
 | The person declines a sender that is away, then reopens it | The sender is at the gate again. The same for a mute and its undo | `a_decision_that_is_taken_back_shows_the_thing` |
+| The answer to a task gets lost on the way back, or the undo comes from another window | The task and its conversation change in one transaction, so both have the new state or none has it. The undo needs only the ledger entry | `an_answer_to_a_task_ends_its_conversation_and_undo_brings_back_both` |
+| A mail comes between the look of the person and the answer to the task | The task gets the answer. The conversation stays | `an_answer_to_a_task_leaves_a_conversation_with_news` |
+| A mail comes after the answer to the task, and the person then takes the answer back | The conversation is back since the mail. The undo changes the task only | `a_new_mail_after_the_answer_brings_the_conversation_back` |
 | A new mail brings a thing back, and Iris then deletes or moves the mail | The thing stays in the brief | `a_thing_that_came_back_stays_back` |
 | One `defer` of an agent holds two commitments, and the person removes one from Later | 409, and both stay deferred | `an_undo_of_a_shared_defer_is_refused` |
 | An agent removes a watch | The row is deleted, and the list of decisions does not have it | `only_the_person_removes_with_a_record` |
@@ -272,7 +292,7 @@ or 409, and nothing changes.
 
 ## Impact
 
-- `crates/iris-store`: two migrations, `watch.rs`.
+- `crates/iris-store`: three migrations, `watch.rs`.
 - `crates/iris-senders/src/gate.rs`: the rows of `sender_decision`.
 - `crates/iris-api`: `later.rs` and `decisions.rs` (new), `read.rs`, `gate.rs`, `review.rs`,
   `watch.rs`, the README.
