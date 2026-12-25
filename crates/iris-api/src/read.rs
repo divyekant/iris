@@ -1192,7 +1192,13 @@ pub fn brief(store: &Store, now: i64) -> Result<Brief> {
             not_understood,
             unconfirmed: crate::ledger::unconfirmed(c)?,
             oldest_fetched,
-            proposal: Some(verb_counts(c, TRIAGE_OPEN)?),
+            proposal: Some(verb_counts(
+                c,
+                &format!(
+                    "{TRIAGE_OPEN} AND {}",
+                    crate::later::not_away("cs", "c.id", &iris_store::today(c, now)?)
+                ),
+            )?),
             handled: Handled {
                 count: hidden + by_rule.count,
                 verbs: by_rule.verbs,

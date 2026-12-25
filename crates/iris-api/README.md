@@ -79,7 +79,7 @@ The text of a message is data. Show it as text, never as markup.
 | `declined` | The count of senders of `/api/gate/declined`. |
 | `hostile` | The count of hostile mail of the last 7 days. |
 | `not_understood` | The count of messages that the model failed 3 times. |
-| `proposal` | The triage proposal: `{"count", "verbs": {"archive": 412}}`, the count of messages of the actions of the open triage changesets that are `proposed` or `in_review` (specification 2, section 5.4). The engine stores these changesets (`iris-triage`), and `/api/changesets` lists them. |
+| `proposal` | The triage proposal: `{"count", "verbs": {"archive": 412}}`, the count of messages of the actions of the open triage changesets that are `proposed` or `in_review` (specification 2, section 5.4). A changeset that the person set aside does not count. The engine stores these changesets (`iris-triage`), and `/api/changesets` lists them. |
 | `handled` | What Iris did without the person: `{"count", "verbs"}`. `verbs` counts the messages of the actions that a rule decided, for each verb (`/api/handled` lists them). `count` is `hidden` and these messages together. |
 | `later` | What the person set aside: `{"count", "things", "next", "away"}`. The first 20 things of `/api/later`. `away` holds the day of each change, job, matter, rule proposal and watch that is away, by ID. See [Later](#later). |
 | `review` | `{"changesets", "actions"}`: the count of the actions that wait for a person (`proposed` or `in_review`, specification 2, section 5.5) in the open changesets of `/api/changesets`, and of those changesets. A changeset whose new revision is a draft is not open, so it is not counted. A changeset that the person set aside is not counted. |
