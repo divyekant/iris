@@ -468,6 +468,54 @@ test("the conversation knows first that the mail is dangerous: no link opens, an
   await end(page);
 });
 
+test("a mail that came during a read is not in the answer, before the page shows it", async () => {
+  const late = (world) => {
+    world.mails["t-11"].push({ ...world.mails["t-11"][0], id: "m-112", date: "2026-11-15T20:00:00Z", text: "Or is Friday better?" });
+    const item = world.items.find((i) => i.id === "v-88");
+    item.sources = [...item.sources, { message: "m-112", thread: "t-11", role: "update" }];
+  };
+  // The mails came first, then the new mail, then the end of the read of the conversation, which names it.
+  // Or the person pressed Done during both reads, and then both came with the new mail.
+  for (const pressed of [false, true]) {
+    const world = things();
+    const answers = engine(world);
+    const page = await at(DESKTOP, answers, "#/brief/v-88");
+    await page.locator(".mail").first().waitFor();
+    await button(page, "Done").waitFor();
+    const gate = () => {
+      let open;
+      const shut = new Promise((next) => (open = next));
+      return { shut, open };
+    };
+    const [item, mails] = [gate(), gate()];
+    const [was, reads] = [page.asked["items/v-88"], page.asked["threads/t-11/reply"]];
+    page.answers = {
+      ...answers,
+      "items/v-88": async () => (await item.shut, answers["items/v-88"]()),
+      "threads/t-11/reply": async () => (pressed && (await mails.shut), answers["threads/t-11/reply"]()),
+    };
+    await page.clock.runFor(61_000);
+    await wait(() => page.asked["items/v-88"] > was && page.asked["threads/t-11/reply"] > reads);
+    if (pressed) await button(page, "Done").click();
+    else {
+      await new Promise((next) => setTimeout(next, 300));
+      page.answers["threads/t-11/reply"] = NEVER;
+    }
+    late(world);
+    mails.open();
+    if (pressed) await page.getByText("Or is Friday better?").waitFor();
+    item.open();
+    if (!pressed) {
+      // The page asks for the mails again, because it does not have the new one.
+      await wait(() => page.asked["threads/t-11/reply"] > reads + 1);
+      await button(page, "Done").click();
+    }
+    await page.locator("article.page").getByRole("alert").waitFor();
+    assert.deepEqual([page.sent.map(([, body]) => body.seen), world.items.find((i) => i.id === "v-88").status], [[["m-111"]], "active"]);
+    await end(page);
+  }
+});
+
 test("a mail that comes later shows on the page before Done takes it", async () => {
   const world = things();
   const page = await start(DESKTOP, "v-88", world);

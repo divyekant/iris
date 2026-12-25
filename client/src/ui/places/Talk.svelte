@@ -61,13 +61,14 @@
   /** The conversation that this page shows: this thing, or what one row of the brief shows with it. */
   const conv = $derived(talk ? item : it.talk?.item);
   // The page shows the newest mails, and says how many others there are. A mail that the engine had before the page read its
-  // mails is one of these. A mail that came later is new to the person until the page shows it.
+  // mails is one of these. A mail that came later is new to the person until the page shows it. So the thing counts from the
+  // end of its read (`at`), and the mails from the start of theirs.
   let older = $state.raw<string[]>([]);
   $effect(() => {
     const now = conv?.sources.map((s) => s.message) ?? [];
     const start = reply.at?.start;
     if (!start?.data) return;
-    if (doc.since < start.since) older = now;
+    if (it.at < start.since) older = now;
     else if (untrack(() => now.some((m) => !seen().includes(m)))) void start.again();
   });
   /** The mails that the person saw. */
@@ -87,11 +88,13 @@
   /** The brief shows a thing to do and the conversation of its mail as one row. The engine ends both with one answer, and one Undo brings back both. */
   const VERB = { close: "close", decline: "decline", later: "defer" } as const;
   function say(is: Exclude<Said, "over" | "gone">, day = "") {
+    // A read can end before the engine gets this. The answer is about what the page shows now, at the press.
+    const saw = seen();
     const words = { close: "Done", rest: "Done", decline: "Closed", mute: "Muted", later: backOn(day) }[is];
     const one = () => {
-      if (is === "rest") return rest(id, seen()).catch(refused);
+      if (is === "rest") return rest(id, saw).catch(refused);
       if (is === "mute") return decide(id, is);
-      return talk ? later(id, day, seen()).catch(refused) : decide(id, VERB[is], { seen: seen(), ...(day && { date: day }) });
+      return talk ? later(id, day, saw).catch(refused) : decide(id, VERB[is], { seen: saw, ...(day && { date: day }) });
     };
     answer(id, words, doc, one, is === "later" ? "later" : "done", { is, day });
   }
