@@ -7,7 +7,7 @@ import { DESKTOP, misfits, PHONE, serve } from "./ui-page.mjs";
 const { start: open } = await serve("ui-parts");
 async function start(options, hash = "#/brief") {
   const page = await open(options, hash, "dev/parts.html");
-  await page.locator(hash === "#/brief" ? ".list" : "main article").waitFor();
+  await page.locator(hash === "#/brief" ? ".list" : "main article").first().waitFor();
   return page;
 }
 const button = (page, name) => page.getByRole("button", { name, exact: true });
@@ -265,8 +265,10 @@ test("while a question of Iris is open, nothing else on its page takes a press o
     const ask = page.getByRole("group", { name: "End this job?" });
     await ask.waitFor();
     const got = [];
-    for (let i = 0; i < 4; i++) got.push((await page.keyboard.press("Shift+Tab"), await page.evaluate(() => document.activeElement.closest(".text, aside, .more")?.className ?? "")));
+    for (let i = 0; i < 4; i++) got.push((await page.keyboard.press("Shift+Tab"), await page.evaluate(() => document.activeElement.closest(".text, aside, .strip")?.className ?? "")));
     assert.deepEqual(got, ["", "", "", ""]);
+    const pressed = await page.evaluate(() => [...document.querySelectorAll("main button")].filter((e) => !e.closest(".asks, [inert]")).map((e) => e.textContent.trim()));
+    assert.deepEqual(pressed, []);
     // The page takes the keyboard again after the answer.
     await button(page, "Keep it").click();
     await ask.waitFor({ state: "detached" });
@@ -297,7 +299,7 @@ test("a page opens at its top, and the way back finds the place where you were",
 });
 
 test("on each width nothing scrolls sideways, and each control is at least 44 px", async () => {
-  const cases = [320, 360, 390, 760, 900, 1100, 1440].flatMap((width) => ["#/brief", "#/brief/c-2", "#/brief/c-3", "#/brief/m-9"].map((hash) => [width, hash]));
+  const cases = [320, 360, 390, 760, 900, 1100, 1440].flatMap((width) => ["#/brief", "#/brief/c-2", "#/brief/c-3", "#/brief/m-9", "#/brief/m-1"].map((hash) => [width, hash]));
   await Promise.all([0, 1, 2, 3].map(async (n) => {
     for (const [width, hash] of cases.filter((_, i) => i % 4 === n)) {
       const small = width <= 880;

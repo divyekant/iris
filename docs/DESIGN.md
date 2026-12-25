@@ -261,6 +261,10 @@ The browser keeps the choice, and `?look=old` goes back.
 | Result | `ui/parts/Result.svelte` | The violet card: what you decided, what it does, and Undo in the corner while there is a way back. |
 | Menus | `ui/parts/Menu.svelte`, `Later.svelte` | Escape, a press outside and a press on the button close a menu, and the keyboard goes back to the button. A press on a part that takes the keyboard, such as the page, gives it to that part. Later offers three days or any day of the next weeks. |
 | Buttons | `ui/parts/Btn.svelte`, `Way.svelte` | `Btn` does something, `Way` goes to another page and has an arrow. Nothing is underlined. A button that waits for words is an outline, and a press says what is missing. |
+| Mail | `ui/parts/Thread.svelte`, `Mail.svelte`, `Old.svelte`, `ui/mail.ts` | A view gives the mails to `Thread`. The newest one is open, and each older one is a line. The sentence that matters has a violet mark. `mail.ts` makes blocks of text from the clean text of a mail, never HTML. Only `http` and `https` links open. A dangerous mail shows its address in place of its name, and no link of it opens. |
+| Your words | `ui/parts/Mine.svelte` | A draft of you, or your mail that leaves soon. It stands at the right side, in the color of what is yours. |
+| Beside a page | `ui/parts/Facts.svelte`, `Near.svelte` | What Iris knows, and what is near: the topic, the job, the mail. On the phone they stand below the page. |
+| What happened | `ui/parts/Steps.svelte` | A line of time. The violet dot is now. |
 | Times | `ui/say.ts` | One form for each kind of time, in the zone of the owner: "9:41 AM", "Yesterday", "Nov 9", "2 days late". |
 
 To see each part in its states, start `pnpm dev --mode fixtures` and open `/dev/parts.html`. `test/ui-page.mjs` has

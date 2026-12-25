@@ -4,6 +4,7 @@
   page as a sheet, and one bar at the bottom.
 -->
 <script lang="ts">
+  import type { Component } from "svelte";
   import { access } from "../access.svelte.ts";
   import type { IconName } from "./icons";
   import { go, nav, open } from "./nav.svelte.ts";
@@ -17,7 +18,7 @@
   const top = PLACES.filter((name) => name !== "settings");
   const list = $derived([nav.place, nav.list].filter(Boolean).join("/"));
   const List = $derived(LISTS[list]);
-  const View = $derived(PAGES.find(([pattern]) => pattern.test(nav.page))?.[1]);
+  const View = $derived(PAGES.find(([pattern]) => pattern.test(nav.page))?.[1] as Component<{ id: string }> | undefined);
   // Write is a page over the place, not a place. A reply and a draft have their own addresses.
   const writing = $derived(/^write(\/|$)/.test(nav.page));
   const write = () => writing || open("write");

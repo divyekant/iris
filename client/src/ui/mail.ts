@@ -1,0 +1,155 @@
+// The clean text of a mail (docs/specs/2026-11-16-clean-text.md) as blocks for the page. The text is
+// data from outside: this file reads it with fixed rules, loses no word, and never gives HTML.
+
+import { initials } from "../format";
+
+/** Some words of a mail. `said`: the sentence that matters. `href`: a page outside Iris, and `host` is its site. A dangerous mail has the site only. */
+export type Part = { text: string; said?: true; href?: string; host?: string };
+export type Block = { kind: "text" | "item" | "head" | "quote"; parts: Part[] };
+
+type Range = [from: number, to: number];
+
+// The engine compares a quote with the mail in one plain form, so a model can write other quote marks, dashes, spaces or
+// capitals than the mail has. This is the same form (`fold` in crates/iris-understand/src/prompt.rs).
+const PLAIN: [RegExp, string][] = [[/[\u2018-\u201b\u2032]/g, "'"], [/[\u201c-\u201f\u2033\u00ab\u00bb]/g, '"'], [/[\u2010-\u2015\u2212]/g, "-"], [/\u2026/g, "..."], [/ς/g, "σ"], [/\u0085/g, " "], [/[\u00ad\u200b-\u200d\u2060\ufeff]/g, ""]];
+
+/** The plain form of a text, and for each of its letters the place of that letter in the text. */
+function fold(text: string): { plain: string; at: Range[] } {
+  let plain = "";
+  const at: Range[] = [];
+  let space = false;
+  // A letter goes together with the marks on it, because "é" can be one sign or two.
+  for (const { 0: piece, index } of text.matchAll(/[\u1100-\u11ff]+|\P{M}\p{M}*|\p{M}+/gu)) {
+    const small = piece.toLowerCase();
+    const letter = piece.length === 1 && piece < "\x7f" ? small : PLAIN.reduce((s, [from, to]) => s.replace(from, to), small.normalize("NFC"));
+    if (/^\s/.test(letter)) space = true;
+    if (!letter.trim()) continue;
+    const place: Range = [index, index + piece.length];
+    if (space && plain) (plain += " "), at.push(place);
+    space = false;
+    plain += letter.trim();
+    while (at.length < plain.length) at.push(place);
+  }
+  return { plain, at };
+}
+
+/** Where each quote stands in the text. */
+function find(text: string, quotes: readonly string[]): Range[] {
+  const wanted = quotes.map((quote) => fold(quote).plain).filter(Boolean);
+  if (!wanted.length) return [];
+  const { plain, at } = fold(text);
+  return wanted.flatMap((quote): Range[] => {
+    const from = plain.indexOf(quote);
+    return from < 0 ? [] : [[at[from][0], at[from + quote.length - 1][1]]];
+  });
+}
+
+/** The web page of an address, or null when Iris does not open the address. `href` is the full address that Iris read, so the browser opens the site that Iris shows. */
+export function page(address: string): { href: string; host: string } | null {
+  try {
+    const { protocol, href, host } = new URL(address);
+    return protocol === "https:" || protocol === "http:" ? { href, host: host.replace(/^www\./, "") } : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The real site of a link, when its words do not say it: words can name another site than the link opens. */
+export function site({ text, host }: Part): string {
+  return !host || text === host || text.startsWith(`${host}/`) ? "" : host;
+}
+
+// `[words](address)` or an address alone. An address can have pairs of round brackets. The address is always the complete one
+// of the mail, so a link never opens another page. No part of the pattern can take the letter of the part after it, so a
+// hostile text takes no long time.
+const LINK = /\[([^[\]\n]{1,300})\]\(([^()\s<>]+(?:\([^()\s<>]*\)[^()\s<>]*)*)\)|https?:\/\/[^\s<>()[\]"'`]+(?:\([^()\s<>]*\)[^\s<>()[\]"'`]*)*/g;
+
+function link(words: string, address: string): Part {
+  const goes = page(address);
+  if (goes) return { text: words, ...goes };
+  // An address of a person: the words, and the address if the words do not say it.
+  const to = address.replace(/^mailto:/i, "");
+  return { text: words.includes(to) ? words : `${words} (${to})` };
+}
+
+/** A long address shows its site and the start of its path. */
+function short(href: string): string {
+  const rest = href.replace(/^https?:\/\/(www\.)?/, "").replace(/\/$/, "");
+  return rest.length > 48 ? `${rest.slice(0, 47)}…` : rest;
+}
+
+/** The parts of one line, which starts at `at` in the full text. */
+function parts(line: string, at: number, said: readonly Range[]): Part[] {
+  const out: Part[] = [];
+  const mark = (from: number, to: number) => said.some(([a, b]) => a < to && b > from);
+  const words = (from: number, to: number) => {
+    // Cut the words where a quote starts or ends.
+    const cuts = [from, ...said.flat().filter((n) => n > from && n < to).sort((a, b) => a - b), to];
+    for (let i = 1; i < cuts.length; i++) {
+      const text = line.slice(cuts[i - 1] - at, cuts[i] - at);
+      if (text) out.push(mark(cuts[i - 1], cuts[i]) ? { text, said: true } : { text });
+    }
+  };
+  let done = 0;
+  for (const hit of line.matchAll(LINK)) {
+    // The end of a sentence is not a part of an address.
+    const raw = hit[1] === undefined ? hit[0].replace(/[.,;:!?]+$/, "") : hit[0];
+    words(at + done, at + hit.index);
+    const goes = hit[1] === undefined ? page(raw) : null;
+    const part = hit[1] === undefined ? goes && { text: short(raw), ...goes } : link(hit[1], hit[2]);
+    if (!part) words(at + hit.index, at + hit.index + raw.length);
+    else out.push(mark(at + hit.index, at + hit.index + raw.length) ? { ...part, said: true } : part);
+    done = hit.index + raw.length;
+  }
+  words(at + done, at + line.length);
+  return out;
+}
+
+/**
+ * The mail as blocks. A line that only draws a rule goes away, and each other word stays. A `bad` mail
+ * gets no address to open and no mark, so no part of Iris can make a link of it.
+ */
+export function blocks(text: string, quotes: readonly string[] = [], bad = false): Block[] {
+  const said = bad ? [] : find(text, quotes);
+  const out: Block[] = [];
+  let open: Block | null = null;
+  let at = 0;
+  for (const line of text.split("\n")) {
+    const mark = /^[ \t]*(?:(#{1,6}[ \t]+)|((?:[-*+•]|\d{1,3}[.)])[ \t]+)|((?:>[ \t]?)+))?/.exec(line) as RegExpExecArray;
+    const kind = mark[1] ? "head" : mark[2] ? "item" : mark[3] ? "quote" : "text";
+    const rest = line.slice(mark[0].length).trimEnd();
+    // A number is a word of the mail, so it stays. A dot takes the place of a dash.
+    const lead = mark[2] && /\d/.test(mark[2]) ? `${mark[2].trim()} ` : "";
+    if (!rest && !lead) open = kind === "quote" ? open : null;
+    else if (/^[-*_=~][-*_=~ \t]+$/.test(line.trim())) open = null;
+    else {
+      const more = parts(rest, at + mark[0].length, said);
+      if (lead) more.unshift({ text: lead });
+      // A line goes on with the block above it. A title is one line, and each item starts a new block.
+      if (open && open.kind !== "head" && (kind === "text" || (kind === "quote" && open.kind === "quote"))) open.parts.push({ text: "\n" }, ...more);
+      else out.push((open = { kind, parts: more }));
+    }
+    at += line.length + 1;
+  }
+  if (bad) for (const block of out) for (const part of block.parts) delete part.href;
+  return out;
+}
+
+/** The words of a mail in one line, for a mail that is closed. */
+export const plain = (text: string): string => blocks(text.slice(0, 1000)).map((b) => b.parts.map((p) => p.text).join("")).join(" ").replace(/\s+/g, " ").slice(0, 200);
+
+/** The link of a block that is only a link: it shows as a button. */
+export function door(block: Block): Part | null {
+  const full = block.parts.filter((p) => p.text.trim());
+  return block.kind === "text" && full.length === 1 && full[0].href && full[0].text.length <= 60 ? full[0] : null;
+}
+
+export type From = { name?: string | null; address?: string | null };
+
+/** How a mail shows its sender. A name proves nothing in a dangerous mail, so there the address is the name. */
+export function sender(from: From, you = false, bad = false): { name: string; note: string; face: string } {
+  const { name, address } = from;
+  if (you) return { name: "You", note: "", face: initials({ kind: "self" }) };
+  if (bad) return { name: address || "Unknown sender", note: name && name !== address ? `Calls itself “${name}”` : "", face: initials({ kind: "sender", address: address ?? undefined }) };
+  return { name: name || address || "Unknown sender", note: name && address ? address : "", face: initials({ kind: "sender", name: name ?? undefined, address: address ?? undefined }) };
+}
