@@ -178,7 +178,7 @@ test("words that Iris watches for already start no second watch, also before Iri
     await wait;
     await route.continue();
   });
-  await page.goto(page.url().replace("#/settings", "#/find"));
+  await page.goto(page.url().replace(/#.*/, "#/find"));
   await page.reload();
   await field(page).fill("invoice from:dana");
   await row(page, /Tell me when a new mail matches/).click();

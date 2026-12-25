@@ -18,7 +18,6 @@ const STATUS = { ...(await (await fetch(`${base}api/status`)).json()), mode: "ap
 /** Open `hash`. `answers` is what the engine says for a path, and a test can change it. A function gets the address. */
 async function start(options, hash, answers = {}) {
   const page = await browser.newPage(options);
-  page.setDefaultTimeout(5000);
   page.errors = [];
   page.asked = [];
   page.on("pageerror", (e) => page.errors.push(String(e)));

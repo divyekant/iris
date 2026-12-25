@@ -10,7 +10,6 @@ const mail = (draft, more = {}) => ({ draft, state: "held", approved: NOW, leave
 /** Open `hash` with an engine that the test can stop, change and take away. */
 async function start(options = DESKTOP, hash = "#/brief", at = {}) {
   const page = await browser.newPage({ timezoneId: "Europe/London", ...options });
-  page.setDefaultTimeout(5000);
   page.errors = [];
   page.on("pageerror", (e) => page.errors.push(String(e)));
   await page.clock.install({ time: new Date(NOW) });

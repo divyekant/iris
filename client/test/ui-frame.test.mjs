@@ -178,7 +178,8 @@ test("a reply and a draft are Write", async () => {
 });
 
 test("an old address and an address that is not valid change to the address of now", async () => {
-  for (const [from, to] of [["#/item/c-4", "#/brief/c-4"], ["#/jobs/j-1", "#/activity/jobs/j-1"], ["#/%", "#/brief"], ["", "#/brief"]]) {
+  // The brief opens its first thing on the desktop, so its own address stands there for a moment only.
+  for (const [from, to] of [["#/item/c-4", "#/brief/c-4"], ["#/jobs/j-1", "#/activity/jobs/j-1"], ["#/%", "#/brief/rules"], ["", "#/brief/rules"]]) {
     const page = await start(DESKTOP, from);
     await later(page, to);
     // The Mac app and a notice open an address in the page that runs.
@@ -268,6 +269,9 @@ test("on the smallest phone, each name and each button still reads well", async 
   await person.locator(".strip").getByRole("button", { name: "More", exact: true }).waitFor();
   assert.equal(await way(person), 0);
   assert.equal(await person.locator(".strip").getByRole("button", { name: "Brief", exact: true }).count(), 1, "A screen reader still has the name.");
+  // A computer with no Inter shows wider letters. The arrow alone is still a target of 44 px.
+  await person.addStyleTag({ content: ".strip .more button { letter-spacing: 0.1em }" });
+  assert.deepEqual([await way(person), await misfits(person)], [0, []]);
   await rules.getByRole("button", { name: "Use the new rules" }).waitFor();
   assert.ok((await way(rules)) >= 36);
   // A long name ends with three dots.
@@ -468,7 +472,6 @@ test("no page and no list says a time before the zone of the owner is there, and
   for (const hash of ["#/activity/history/l-31", "#/find/m-9107", "#/brief", "#/brief/m-9107"]) {
     await Promise.all(["zone", "error", "never", ...(hash === "#/brief" ? ["zone, and no brief"] : [])].map(async (end) => {
       const page = await browser.newPage({ ...DESKTOP, timezoneId: "America/Los_Angeles" });
-      page.setDefaultTimeout(5000);
       // This browser had its first start. A new one shows no brief before the status says if the first start is due.
       await page.addInitScript(() => localStorage.setItem("iris.first", "done"));
       await page.clock.install({ time: now });

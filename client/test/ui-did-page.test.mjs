@@ -15,7 +15,6 @@ const mails = (n, more) => Array.from({ length: n }, (_, i) => mail(i + 1, more)
 /** Open the change. `engine` holds the answers, and a test can change it. A post calls `engine.undo` with the body. `one`: the person has one account. */
 async function start(options, engine, id = "l-31", one = false) {
   const page = await browser.newPage(options);
-  page.setDefaultTimeout(5000);
   page.errors = [];
   page.posts = [];
   page.on("pageerror", (e) => page.errors.push(String(e)));

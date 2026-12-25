@@ -57,6 +57,6 @@
   <p style="margin-top: 12px">Legal changed the notice period from 30 to 60 days. Dana signs on Wednesday and waits for your answer.</p>
   <div class="box look"><b>Check this first</b><span>This draft says yes to the 60 days.</span></div>
   <div class="box bad"><b>This mail pretends to come from a bank</b><span>Do not press a link in it.</span></div>
-  {#each Array.from({ length: id === "c-1" ? 40 : 3 }, (_, i) => i) as i (i)}<p style="margin-top: 12px">Line {i + 1} of a long mail, so that the page scrolls and the answers stay at the bottom.</p>{/each}
+  {#each Array.from({ length: id === "c-1" ? 40 : 2 }, (_, i) => i) as i (i)}<p style="margin-top: 12px">Line {i + 1} of a long mail, so that the page scrolls and the answers stay at the bottom.</p>{/each}
   {#if id === "c-3" || id === "c-1"}<p class="box" data-read="text">Hi Dana, did you have time to sign the renewal? We need it by December 1.</p>{/if}
 </Page>

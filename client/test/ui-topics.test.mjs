@@ -3,12 +3,16 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { DESKTOP, misfits, PHONE, serve } from "./ui-page.mjs";
 
-const { start: opens } = await serve("ui-topics");
+const { start: opens, at } = await serve("ui-topics");
 /** Open an address of the topics. The clock of the page stands still until `runFor`, so nobody waits 5 seconds. */
 async function start(options, page = "", before) {
   const tab = await opens(options);
   await tab.clock.install();
-  await before?.(tab);
+  if (before) {
+    // The brief reads the topics too, so a page that is open can have the answer of the engine already.
+    await before(tab);
+    await tab.reload();
+  }
   await tab.evaluate((to) => (location.hash = to), `#/find/topics${page && `/${page}`}`);
   await tab.clock.runFor(500);
   await (page ? tab.locator("main h1") : tab.locator(".row").first()).waitFor();
@@ -547,19 +551,15 @@ test("no topic, and no answer of the engine, have their own words", async () => 
   const none = await start(PHONE, "g-404");
   await none.getByRole("heading", { name: "Iris does not have this topic." }).waitFor();
   await none.close();
-  const empty = await opens(PHONE);
-  await empty.route("**/api/matters", (r) => r.fulfill(json({ proposed: [], confirmed: [] })));
-  await empty.evaluate(() => (location.hash = "#/find/topics"));
+  const empty = await at(PHONE, { matters: { proposed: [], confirmed: [] } }, "#/find/topics");
   await empty.getByText("You have no topics yet.").waitFor();
   // The words have the edge of the title.
   const edge = (e) => e.boundingBox().then((b) => b.x);
   assert.equal(await edge(empty.getByText("You have no topics yet.")), await edge(empty.getByRole("heading", { name: "Topics" })));
   await empty.close();
-  const broken = await opens(PHONE);
-  await broken.route("**/api/matters", (r) => r.fulfill(json({ error: "The disk is full." }, 500)));
-  await broken.evaluate(() => (location.hash = "#/find/topics"));
-  await broken.getByText("Iris cannot show your topics now. The disk is full.").waitFor();
-  await broken.unroute("**/api/matters");
+  const broken = await at(PHONE, { matters: 500 }, "#/find/topics");
+  await broken.getByText("Iris cannot show your topics now. The store is busy.").waitFor();
+  delete broken.answers.matters;
   await button(broken, "Try again").click();
   await broken.locator(".row").first().waitFor();
   await broken.close();

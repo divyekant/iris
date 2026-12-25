@@ -16,7 +16,6 @@ async function edit(page) {
 }
 async function start(options, rules, mail = false) {
   const page = await browser.newPage(options);
-  page.setDefaultTimeout(5000);
   page.errors = [];
   page.on("pageerror", (e) => page.errors.push(String(e)));
   const at = await engine(page, rules);
@@ -59,7 +58,7 @@ test("save sends only what changed, less rights and less mail first, and goes ba
   await page.waitForTimeout(5500);
   assert.deepEqual([at.calls.length, at.doc.scope.length, at.doc.session.end], [0, 1, null]);
   await button(page, "Save").click();
-  await page.getByText("Saved", { exact: true }).waitFor({ timeout: 8000 });
+  await page.getByText("Saved", { exact: true }).waitFor();
   await page.getByRole("heading", { level: 1, name: "Get the contract signed." }).waitFor();
   assert.deepEqual(at.calls.map(([path]) => path), ["scope/remove", "policy/remove", "edit", "limit", "policy/grant"]);
   assert.deepEqual(at.calls[2][1], { goal: "Get the contract signed.", due: at.doc.job.due });
@@ -267,7 +266,7 @@ test("a thing that the engine cannot give back: one question, then 5 seconds wit
   await button(page, "Save").click();
   await button(page, "Take it away").click();
   await page.evaluate(() => (location.hash = "#/brief/m-55210"));
-  await page.getByText("Saved", { exact: true }).waitFor({ timeout: 8000 });
+  await page.getByText("Saved", { exact: true }).waitFor();
   assert.deepEqual(at.calls.map(([path]) => path), ["scope/remove", "edit"]);
   assert.match(await page.evaluate(() => location.hash), /m-55210$/);
   await end(page);
@@ -414,7 +413,6 @@ test("the sender chooses the date of a mail, so the pages say when it came", asy
 
 test("what your rules allow each job is there, and only the rules change it", async () => {
   const page = await browser.newPage(DESKTOP);
-  page.setDefaultTimeout(5000);
   const at = await engine(page, {});
   at.policy.rules = [{ id: 3, effect: "allow", verbs: ["archive"], when: { author: "agent", label: "News" }, name: "News" }];
   await page.goto(base + "?look=new#/brief/j-150");

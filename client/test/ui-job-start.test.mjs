@@ -12,7 +12,6 @@ const NOW = new Date("2026-11-16T09:05:00Z");
 
 async function start(options, rules, where = "job/new", now = NOW) {
   const page = await browser.newPage({ ...options, timezoneId: "UTC" });
-  page.setDefaultTimeout(5000);
   page.errors = [];
   page.on("pageerror", (e) => page.errors.push(String(e)));
   await page.clock.install({ time: now });

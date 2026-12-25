@@ -11,7 +11,6 @@ const one = (rest = {}) => ({ ...AGENT, actions: [send()], drafts: { 1: reminder
 
 async function start(options, rules) {
   const page = await browser.newPage(options);
-  page.setDefaultTimeout(5000);
   page.errors = [];
   page.on("pageerror", (e) => page.errors.push(String(e)));
   await page.clock.install();

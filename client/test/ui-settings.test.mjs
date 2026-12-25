@@ -259,9 +259,9 @@ test("a setting that Iris could not read says so, and Try again reads it", async
   const page = await start(DESKTOP, "#/settings/zone", { status: () => (bad ? [500, { error: "The store is busy." }] : fixtures.status) });
   const box = page.locator(".pane").getByRole("alert");
   await box.filter({ hasText: "Iris could not read your time zone" }).waitFor();
-  // The page reads the status more than once at its start. A late one of these reads must not be the good one.
-  await page.waitForLoadState("networkidle");
-  bad = false;
+  // The page also reads the status by its clock. Only a read after the press can be good, or the button goes away before the press.
+  await page.exposeFunction("pressed", () => (bad = false));
+  await page.evaluate(() => addEventListener("click", () => window.pressed(), { capture: true, once: true }));
   await box.getByRole("button", { name: "Try again" }).click();
   await page.getByRole("combobox", { name: "Your time zone" }).waitFor();
   await page.close();

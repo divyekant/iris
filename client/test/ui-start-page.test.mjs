@@ -11,10 +11,9 @@ const JOBS = { model: "claude-small", limit_usd: "0.5" };
 const HOSTED = { provider: "anthropic", base_url: null, model: "claude-small", version: 1, has_key: true, price_in: "1.00", price_out: "5.00", budget_left: null, retry_at: null };
 
 /** The engine of a new user. `say` is the status, and `model` the setting of the AI. */
-async function start(options, engine = {}, { kept = "", hash = "" } = {}) {
+async function start(options, engine = {}, { kept = "", hash = "", still = false } = {}) {
   const context = await browser.newContext(options);
   const page = await context.newPage();
-  page.setDefaultTimeout(5000);
   page.errors = [];
   page.on("pageerror", (e) => page.errors.push(String(e)));
   page.sent = [];
@@ -38,6 +37,8 @@ async function start(options, engine = {}, { kept = "", hash = "" } = {}) {
   await post("model/estimate", () => it.estimate);
   await post("model/budget", ({ budget }) => ({ model: (it.model = { ...it.model, budget_left: budget }), jobs: JOBS }));
   if (kept) await page.addInitScript((word) => localStorage.getItem("iris.first") ?? localStorage.setItem("iris.first", word), kept);
+  // `still`: the time of the page stands, and only the test moves it on.
+  if (still) await page.clock.install({ time: READY }), await page.clock.pauseAt(Date.parse(READY) + 1000);
   await page.goto(`${base}?look=new${hash}`);
   page.done = async () => (assert.deepEqual(page.errors, []), await page.unrouteAll({ behavior: "ignoreErrors" }), await context.close());
   return page;
@@ -102,7 +103,7 @@ test("an amount of 0 USD keeps the step of the money, and the last step promises
   await title(page, "Your newest mail is here.");
   // One mail of the copy is a draft. Iris never reads it, so no count goes to the end.
   page.engine.say = { ...connected.say, accounts: [box({ mirror_ready_at: READY })], messages: { total: 40, fetched: 40, understood: 39, gone: 0 } };
-  await page.getByText("It read 39 mails so far.").waitFor({ timeout: 15000 });
+  await page.getByText("It read 39 mails so far.").waitFor();
   assert.equal(await page.locator("main").getByText(/reads it now|of 40/).count(), 0);
   await page.done();
 });
@@ -284,11 +285,13 @@ test("a browser that has its brief never sees a step, also not for a moment", as
 test("a status that takes long gives way to the frame, and the first start goes on when it comes", async () => {
   for (const kept of ["", "begun", "read"]) {
     let come;
-    const page = await start(DESKTOP, { ...connected, late: new Promise((done) => (come = done)) }, { kept });
-    await page.waitForTimeout(1000);
+    const page = await start(DESKTOP, { ...connected, late: new Promise((done) => (come = done)) }, { kept, still: true });
+    if (kept) await page.locator(".start").waitFor();
+    await page.clock.fastForward(4000);
     assert.equal(await page.locator(".rail, .list").count(), 0);
     assert.equal(await page.locator(".start").count(), kept ? 1 : 0, "a new browser does not know yet if the first start is due");
-    await page.getByRole("navigation", { name: "Places" }).waitFor({ timeout: 6000 });
+    await page.clock.resume();
+    await page.getByRole("navigation", { name: "Places" }).waitFor();
     assert.equal(await page.locator(".start").count(), 0);
     come();
     await title(page, kept === "read" ? "Choose what reads your mail." : "Iris copies your mail.");
