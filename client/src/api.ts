@@ -470,7 +470,9 @@ export function shutBy(draft?: Pick<DraftContent, "change" | "send" | "newer_mai
   if (draft.change) return undefined;
   if (draft.newer_mail) return { why: "A new mail came into this conversation, so Iris cannot send this draft.", see: "" };
   const { send } = draft;
-  if (send?.state === "sent" || (send?.state === "stopped" && send.left === "yes")) return { why: "This draft left already, from another place.", see: "sent" };
+  if (send?.state === "sent") return { why: "This draft left already, from another place.", see: "sent" };
+  // The person sent it from Gmail, so Iris has no record of a send.
+  if (send?.state === "stopped" && send.left === "yes") return { why: "This draft left already. Look for it in your sent mail.", see: "stopped" };
   if (send?.state === "stopped" && send.left) return { why: "Iris does not know if this draft left. Look for it in your sent mail.", see: "stopped" };
   if (send?.state === "saving") return { why: "Iris saves this draft now, from another place. In a moment it waits in the Outbox.", see: "saving" };
   if (send?.state === "review") return { why: "This draft waits for your yes.", see: "review" };

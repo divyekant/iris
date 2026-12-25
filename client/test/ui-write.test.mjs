@@ -612,11 +612,12 @@ test("a draft of a reply shows its words when Iris cannot read the conversation,
 
 /** What the engine says of a draft that no press can change now, and what the page says and offers. */
 const SHUT = [
-  [{ send: { state: "saving" } }, "Iris saves this draft now, from another place.", "Open Activity"],
+  [{ send: { state: "saving" } }, "Iris saves this draft now, from another place.", ""],
   [{ send: { state: "waiting", draft: "d-7", sending: true, leaves_at: null } }, "This draft is on its way, from another place.", "Open Activity"],
-  [{ send: { state: "review", draft: "d-7", reason: null } }, "This draft waits for your yes.", "Open Activity"],
+  [{ send: { state: "review", draft: "d-7", reason: null } }, "This draft waits for your yes.", "Open your brief"],
   [{ send: { state: "sent", draft: "d-7" } }, "This draft left already, from another place.", "Open Activity"],
-  [{ send: { state: "stopped", reason: "No answer.", draft: "d-7", left: "maybe" } }, "Iris does not know if this draft left.", "Open Activity"],
+  [{ send: { state: "stopped", reason: "No answer.", draft: "d-7", left: "maybe" } }, "Iris does not know if this draft left.", undefined],
+  [{ send: { state: "stopped", reason: "The mail went out from Gmail.", draft: "d-7", left: "yes" } }, "This draft left already. Look for it in your sent mail.", undefined],
   [{ send: null }, "Iris cannot change this draft now.", "Make a new mail"],
   [undefined, "Iris does not have this draft any more.", "Make a new mail"],
 ];
@@ -646,8 +647,15 @@ for (const [now, says, next] of SHUT)
         const later = await open(`write/${place}`);
         await later.says(says);
         assert.ok(!later.button("Send") && later.target.textContent.includes("My own words") && later.button("Discard"));
-        await later.press(next);
-        if (next === "Open Activity") assert.equal(nav.place, "activity");
+        if (next) await later.press(next);
+        if (next === undefined) assert.ok(!later.button("Open Activity") && !later.button("Make a new mail"));
+        else if (!next) {
+          // No other place has the mail yet, so this page follows it.
+          assert.ok(!later.button("Open Activity"));
+          engine.drafts[place][1].send = { state: "waiting", draft: place, sending: true, leaves_at: null };
+          await later.says("This draft is on its way, from another place.");
+          assert.ok(later.button("Open Activity"));
+        } else if (next.startsWith("Open")) assert.equal(nav.place, next === "Open Activity" ? "activity" : "brief");
         else await until(() => (later.flushSync(), later.field("body")?.value === "My own words"));
         if (next === "Make a new mail") {
           engine.write = () => [201, { write: "cs-5" }];
