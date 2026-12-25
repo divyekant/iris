@@ -103,6 +103,22 @@ for (const [name, size] of [["desktop", DESKTOP], ["phone", PHONE]]) {
     await end(page);
   });
 
+  test(`${name}: a thing that is open goes to Iris as a job, and a thing that is done does not`, async () => {
+    for (const id of ["c-311", "c-207", "v-88"]) {
+      const page = await start(size, id);
+      await menu(page, /^Give this to Iris/);
+      assert.equal(await page.evaluate(() => location.hash), `#/brief/give/${id}`);
+      await page.close();
+    }
+    const page = await start(size, "c-311");
+    await button(page, "Done").click();
+    await page.getByText("You marked this as done").waitFor();
+    await button(page, "More").first().click();
+    await button(page, "Open the whole mail").waitFor();
+    assert.equal(await page.getByRole("button", { name: /^Give this to Iris/ }).count(), 0);
+    await end(page);
+  });
+
   test(`${name}: a promise that is late has a reminder, and you can say that you do not need it`, async () => {
     const page = await start(size, "c-207");
     await page.getByText("did the SDK examples get stuck?").or(page.locator("textarea")).first().waitFor();

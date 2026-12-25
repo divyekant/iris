@@ -124,6 +124,22 @@ test("the due date passed: go on, or end the job after a question", async () => 
   await end(page);
 });
 
+test("a job that got what the person wanted: they mark it as done", async () => {
+  for (const options of [DESKTOP, PHONE]) {
+    const { page, at, sent } = await start(options, { doc: job("working", { session: session({ end: "exit", exit: 1 }) }) });
+    await more(page, /^Mark as done/);
+    await page.getByText("Mark this job as done?").waitFor();
+    await button(page, "It is done").click();
+    await says(page, "You marked this job as done");
+    await page.clock.runFor(4000);
+    assert.equal(at.calls.length, 0, "Undo is there for 5 seconds.");
+    await page.clock.runFor(1500);
+    await until(() => sent("finish").length);
+    assert.deepEqual(sent("finish"), [{ end: "complete" }]);
+    await end(page);
+  }
+});
+
 test("a job that waits: the way to its mail, and to go on without the reply", async () => {
   // The program of the person does not start by itself.
   const mine = await start(DESKTOP, { doc: job("waiting") });
