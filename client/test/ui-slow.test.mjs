@@ -72,6 +72,17 @@ test("at the end of the wait the page goes on by itself", async () => {
   await page.close();
 });
 
+test("the next try needs money: the page says so, and does not say that Iris tries now", async () => {
+  const page = await start(DESKTOP, { say: { model: true, model_fails: true, waits_model: 3 } });
+  await heading(page, "Iris waits for your answer").waitFor();
+  // The brief has the same thing as a row, because only the person can end this wait.
+  await page.locator(".list").getByText("Say how much Iris may spend").waitFor();
+  await page.locator("main").getByRole("button", { name: "Say how much Iris may spend" }).click();
+  await page.waitForFunction(() => location.hash.endsWith("/model"));
+  assert.deepEqual(page.errors, []);
+  await page.close();
+});
+
 test("a try that did not reach the engine says so and keeps the button", async () => {
   const page = await start(DESKTOP, { say: { model_retry_at: LATER, model_fails: true }, fail: true });
   await page.getByRole("button", { name: "Try now" }).click();

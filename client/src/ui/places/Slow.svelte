@@ -14,7 +14,9 @@
   const status = source("status", () => (waits ? 60_000 : 3000));
   const now = $derived(status.data);
   const until = $derived(now?.model_retry_at);
-  $effect(() => void (waits = !!until || (!!now && !silent(now))));
+  // The wait is over, but the next call needs the money that only the person approves.
+  const pays = $derived(!!now && !until && silent(now) && !!now.waits_model);
+  $effect(() => void (waits = !!until || pays || (!!now && !silent(now))));
   // At that time the wait is over.
   $effect(() => {
     if (!until) return;
@@ -39,6 +41,7 @@
   const [title, line, text] = $derived.by(() => {
     if (!now) return status.error ? ["Iris could not load this.", "", "It tries again each minute."] : ["", "", ""];
     if (until) return ["The AI does not answer", "Iris waits", `Iris tries again by itself at ${agoAt(until)}. Until then, your brief shows the mail that Iris read before.`];
+    if (pays) return ["Iris waits for your answer", "The next try costs money", "The AI did not answer the last time. Say how much Iris may spend, and Iris tries it again."];
     if (silent(now)) return ["Iris tries the AI again now", "This can take a minute", "You can close this page. When the AI answers, the new mail comes to your brief."];
     return ["The AI answers", "Iris reads your mail", "New mail comes to your brief again."];
   });
@@ -47,7 +50,9 @@
 {#if title}
   <Page {title} {line} face={{ icon: "clock", square: true }} bar={until ? { main: { label: "Try now", busy: busy ? "Trying" : "", act: () => void tryNow() }, tell: wrong } : undefined}>
     <p class="lead">{text}</p>
-    {#if now && silent(now)}
+    {#if pays}
+      <p class="note"><Way label="Say how much Iris may spend" act={() => open("model", { place: "settings", list: "" })} /></p>
+    {:else if now && silent(now)}
       <p class="note">If this takes hours, check how you set it up. <Way label="What reads your mail" act={() => open("model", { place: "settings", list: "" })} /></p>
     {/if}
   </Page>
