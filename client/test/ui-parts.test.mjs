@@ -265,8 +265,10 @@ test("while a question of Iris is open, nothing else on its page takes a press o
     const ask = page.getByRole("group", { name: "End this job?" });
     await ask.waitFor();
     const got = [];
-    for (let i = 0; i < 4; i++) got.push((await page.keyboard.press("Shift+Tab"), await page.evaluate(() => document.activeElement.closest(".text, aside, .more")?.className ?? "")));
+    for (let i = 0; i < 4; i++) got.push((await page.keyboard.press("Shift+Tab"), await page.evaluate(() => document.activeElement.closest(".text, aside, .strip")?.className ?? "")));
     assert.deepEqual(got, ["", "", "", ""]);
+    const pressed = await page.evaluate(() => [...document.querySelectorAll("main button")].filter((e) => !e.closest(".asks, [inert]")).map((e) => e.textContent.trim()));
+    assert.deepEqual(pressed, []);
     // The page takes the keyboard again after the answer.
     await button(page, "Keep it").click();
     await ask.waitFor({ state: "detached" });
