@@ -299,7 +299,7 @@ test("a page opens at its top, and the way back finds the place where you were",
 });
 
 test("on each width nothing scrolls sideways, and each control is at least 44 px", async () => {
-  const cases = [320, 360, 390, 760, 900, 1100, 1440].flatMap((width) => ["#/brief", "#/brief/c-2", "#/brief/c-3", "#/brief/m-9", "#/brief/m-1"].map((hash) => [width, hash]));
+  const cases = [320, 360, 390, 760, 900, 1100, 1440].flatMap((width) => ["#/brief", "#/brief/c-2", "#/brief/c-3", "#/brief/m-9", "#/brief/m-1", "#/brief/j-1"].map((hash) => [width, hash]));
   await Promise.all([0, 1, 2, 3].map(async (n) => {
     for (const [width, hash] of cases.filter((_, i) => i % 4 === n)) {
       const small = width <= 880;
