@@ -483,6 +483,40 @@ test("each mail of a conversation is in the bin: the page counts them, and Done 
   await end(page);
 });
 
+test("the mails of a conversation do not load: Done names only the mail that the page shows", async () => {
+  for (const [id, shown] of [["v-87", "m-101"], ["c-311", "m-103"]]) {
+    const world = things();
+    const talk = world.items.find((i) => i.id === "v-87");
+    world.mails["t-10"].push({ ...world.mails["t-10"].at(-1), id: "m-104", date: "2026-11-15T21:00:00Z", text: "One more thing." });
+    talk.sources = [...talk.sources, { message: "m-104", thread: "t-10", role: "update" }];
+    const page = await at(DESKTOP, { ...engine(world), "threads/t-10/reply": 503 }, `#/brief/${id}`);
+    await button(page, "Done").click();
+    await wrote(page, 1);
+    assert.deepEqual(page.sent[0][1].seen, [shown], id);
+    assert.equal(talk.status, "active", "The conversation has a mail that the person did not see.");
+    await end(page);
+  }
+});
+
+test("a page load with no brief and no mail of the task: Done still ends the conversation with it", async () => {
+  const world = things();
+  const answers = engine(world);
+  const reply = answers["threads/t-10/reply"];
+  // The conversation has more mails than the engine gives, and the list waits for its brief when the page asks.
+  let asked = 0;
+  let free;
+  const gate = new Promise((go) => (free = go));
+  const page = await at(PHONE, { ...answers, "messages/m-103": 503, brief: async (b) => (asked++ || (await gate), answers.brief(b)), "threads/t-10/reply": () => ({ ...reply(), earlier: 2, conversation: reply().conversation.slice(-1) }) }, "#/brief/c-311");
+  await button(page, "Done").click();
+  await page.getByText("You marked this as done").waitFor();
+  await wrote(page, 1);
+  assert.ok(asked > 1);
+  free();
+  assert.deepEqual(page.sent[0][1].seen.toSorted(), ["m-101", "m-102", "m-103"]);
+  assert.equal(await page.getByText(/still waits in your brief/).count(), 0);
+  await end(page);
+});
+
 test("a mail that came during a read is not in the answer, before the page shows it", async () => {
   const late = (world) => {
     world.mails["t-11"].push({ ...world.mails["t-11"][0], id: "m-112", date: "2026-11-15T20:00:00Z", text: "Or is Friday better?" });

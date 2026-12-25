@@ -1,6 +1,6 @@
 <!-- A thing to do, a promise of another person (`c-`) or a conversation (`v-`). Todo reads it, and Talk shows it. -->
 <script lang="ts" module>
-  import { get, type Item, type ItemSummary, type Target } from "../../api";
+  import { get, type Brief, type Item, type ItemSummary, type Target } from "../../api";
   import { origin } from "../../format";
   import { decided, type Decided } from "../answer.svelte.ts";
   import type { Origin } from "../origin";
@@ -21,7 +21,8 @@
   };
   /**
    * The conversation that is one row with this thing to do, as in `groups` of brief.ts. The brief knows it by its thread.
-   * When it is set aside, only the mail knows it. Without the mail, the page only says less, and it does not wait for the mail again.
+   * When it is set aside, only the mail knows it. The brief that this window has can be missing or old, so without the mail
+   * the page asks the engine for the brief of now. Without both, the page only says less.
    */
   async function pair(item: Item, from: Origin): Promise<Decided | undefined> {
     const yours = item.form === "commitment" && item.direction === "you_owe";
@@ -29,8 +30,9 @@
     if (!yours) return undefined;
     // The page shows this thread, so it can name its mails. The conversation of another one stays.
     const thread = item.sources.find((s) => s.role === "origin")?.thread;
-    let id = known().brief?.conversations.items.find((i) => thread && i.thread === thread)?.id;
-    id ??= from.mail?.items.find((i) => i.startsWith("v-"));
+    const row = (brief?: Brief) => brief?.conversations.items.find((i) => thread && i.thread === thread)?.id;
+    let id = row(known().brief) ?? from.mail?.items.find((i) => i.startsWith("v-"));
+    if (!from.mail || from.mail.gone) id ??= row(await get<Brief>("brief"));
     return id ? decided(id).catch(gone) : undefined;
   }
 </script>

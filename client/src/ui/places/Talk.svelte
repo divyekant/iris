@@ -62,13 +62,14 @@
   const conv = $derived(talk ? item : it.talk?.item);
   // The page shows the newest mails, and says how many others there are. A mail that the engine had before the page read its
   // mails is one of these. A mail that came later is new to the person until the page shows it. So the thing counts from the
-  // end of its read, and the mails from the start of theirs. When the engine gives no mails, for example because each one is
-  // in the bin, the page counts those of the thing.
+  // end of its read, and the mails from the start of theirs. When the engine says that it has no mails to show (409),
+  // for example because each one is in the bin, the page counts those of the thing. After another failure the page does not
+  // know what it does not show. Then an answer names only the mails that stand here.
   let older = $state.raw<string[]>([]);
   $effect(() => {
     const now = conv?.sources.map((s) => s.message) ?? [];
     const start = reply.at?.start;
-    if (!start || (!start.data && !start.failed)) return;
+    if (!start || (!start.data && start.status !== 409)) return;
     if (!start.data || doc.came < start.since) older = now;
     else if (untrack(() => now.some((m) => !seen().includes(m)))) void start.again();
   });
