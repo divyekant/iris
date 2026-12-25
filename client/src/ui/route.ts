@@ -104,7 +104,7 @@ export function parse(hash: string): Spot {
 /** The address of a spot. */
 export const address = ({ place, list, page }: Spot): string => `#/${[place, list, page].filter(Boolean).join("/")}`;
 
-/** The address of a spot in the old look. Card R6-44 removes it together with the old look. */
+/** The address of a spot in the old look. Card R6-47 removes it together with the old look. */
 export function former({ place, list, page }: Spot): string {
   const [kind = "", rest = ""] = page.split("/");
   const thing = /^[a-z]+(?=-)/.exec(kind)?.[0] ?? "";
