@@ -14,10 +14,10 @@
   const time = clock(() => (sends.data?.sends.length ? 1000 : 30_000));
   const halt = halted(() => sends);
   const board = new Steady([sends], time, () => (sends.data ? outbox(sends.data, time.now, halt.clock) : []));
-  // With another reason, each mail has another group. So the groups change at once, and wait for no press.
+  // With another reason, each mail has another title above it. The titles are right at once, and a new mail still waits for a press.
   let was = untrack(() => halt.clock);
   $effect(() => {
-    if (halt.clock !== was) untrack(() => board.show());
+    if (halt.clock !== was) untrack(() => board.regroup());
     was = halt.clock;
   });
   // On the page of a mail, the reason stands with the mail. The strip of the phone has room for one word.

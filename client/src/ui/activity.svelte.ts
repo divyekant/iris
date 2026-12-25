@@ -1,7 +1,7 @@
 // What Activity reads from the engine, and the list that stays in its place while the person looks at it (card R6-39).
 import { untrack } from "svelte";
 import { get, type Brief, type HandledAction, type HandledPage, type Item, type Job, type JobPage, type JobSession, type LedgerEntry, type LedgerMessage, type LedgerMessages, type LedgerPage, type Outbox, type OutboxSend, type Page as Items } from "../api";
-import { hold, type Group } from "./activity";
+import { hold, regroup, type Group } from "./activity";
 import type { Change } from "./brief";
 import { live, type Live } from "./load.svelte.ts";
 import { change } from "./motion";
@@ -194,8 +194,10 @@ export class Steady {
     const group = this.groups.find((g) => g.things.some((t) => t.id === nav.page));
     return group && { pages: group.things.filter((t) => !t.calm || t.id === nav.page).map((t) => t.id), name: name(group.name) };
   }
-  /** Bring the new things in. A wait for the answers of the lists goes on: what they bring comes in with no press. */
-  show = (): void => change(() => (this.#due ? this.#shown && (this.#shown = this.#now()) : this.#take()));
+  /** Bring the new things in. */
+  show = (): void => change(() => this.#take());
+  /** Each row goes to its group of now, with no press. New things still wait for one, or for the answers of the lists. */
+  regroup = (): void => change(() => this.#shown && (this.#shown = regroup(this.#shown, this.#now())));
   /** Read one part more of a list, and show it. The rows that are there stay. */
   more = async (list: Live<unknown>): Promise<void> => {
     await more(list);

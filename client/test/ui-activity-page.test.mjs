@@ -444,6 +444,43 @@ test("the reason changes while the Outbox is on its way, at the first look and a
   await page.close();
 });
 
+test("the reason changes while a new mail waits for a press: the titles are right at once, and the new mail still waits", async () => {
+  const answers = { outbox: box(send(14), send(15), send(17)) };
+  const page = await start(DESKTOP, "#/activity/outbox", answers);
+  await row(page, "d-17").waitFor();
+  answers.outbox = box(send(14), send(15), send(16));
+  await later(page, 5000);
+  await button(page, "1 new thing came in. Show it").waitFor();
+  answers.status = { ...STATUS, mode: "observe" };
+  await later(page, 5000);
+  await page.getByRole("heading", { name: "Waits until you choose “Follow my rules”" }).waitFor();
+  assert.deepEqual([await groups(page), await rows(page)], [["Waits until you choose “Follow my rules”"], ["d-14", "d-15", "d-17"]]);
+  assert.match(await row(page, "d-17").innerText(), /It does not wait any more/);
+  await button(page, "1 new thing came in. Show it").click();
+  await row(page, "d-16").waitFor();
+  assert.deepEqual(await rows(page), ["d-14", "d-15", "d-16"]);
+  assert.deepEqual(page.errors, []);
+  await page.close();
+});
+
+test("a job or a request of the list that Iris does not have any more: Next goes to the one after it", async () => {
+  for (const options of [DESKTOP, PHONE]) {
+    const page = await start(options, "#/activity/jobs");
+    await page.route(/api\/(jobs\/j-14|changesets\/cs-77)$/, (route) => route.fulfill({ status: 404, json: { error: "not found" } }));
+    const ids = await rows(page);
+    for (const [id, words] of [["j-14", "Iris does not have this job."], ["cs-77", "Iris does not have this request."]]) {
+      await row(page, id).click();
+      await page.locator(".pane").getByText(words).waitFor();
+      await button(page, "Next").click();
+      await page.waitForFunction((to) => location.hash.endsWith(`/${to}`), ids[ids.indexOf(id) + 1]);
+      if (options === PHONE) await page.evaluate(() => (location.hash = "#/activity/jobs"));
+      await row(page, "cs-77").waitFor();
+    }
+    assert.deepEqual(page.errors, []);
+    await page.close();
+  }
+});
+
 test("at midnight of the owner each day has its new title, and nothing else moved before", async () => {
   const page = await start(DESKTOP, "#/activity/history", { ledger: { entries: [step(3, { at: "2026-11-17T09:00:00Z" }), step(2, { at: "2026-11-16T09:00:00Z" })], next: null }, "brief/hidden": { count: 0, items: [], next: null } });
   await row(page, "l-3").waitFor();

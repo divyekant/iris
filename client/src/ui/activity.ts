@@ -257,3 +257,15 @@ export function hold(shown: Group[], now: Group[], cut: (id: string, group: stri
   const groups = shown.map((g) => ({ ...g, things: g.things.map((t) => row(t, g)) }));
   return { groups, news: [...next.keys()].filter((id) => !known.has(id)).length, moved };
 }
+/**
+ * The rows of `shown` in their groups of `now`, for a change that gives each row another title. A new thing is not in it,
+ * so it still waits for a press. A row that is gone stays: in its group, or under the first title when that group is gone too.
+ */
+export function regroup(shown: Group[], now: Group[]): Group[] {
+  const known = new Set(shown.flatMap((g) => g.things.map((t) => t.id)));
+  const here = new Set(now.flatMap((g) => g.things.map((t) => t.id)));
+  const out = now.map((g) => ({ ...g, things: g.things.filter((t) => known.has(t.id)) })).filter((g) => g.things.length);
+  if (!out.length) return shown;
+  for (const g of shown) (out.find(({ name }) => name === g.name) ?? out[0]).things.push(...g.things.filter((t) => !here.has(t.id)));
+  return out;
+}

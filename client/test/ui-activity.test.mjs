@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { load } from "./render.mjs";
 
-const { day, did, headline, history, hold, jobs, leaving, outbox, reason, step, who } = await load("/src/ui/activity.ts");
+const { day, did, headline, history, hold, jobs, leaving, outbox, reason, regroup, step, who } = await load("/src/ui/activity.ts");
 const { left } = await load("/src/ui/leaving.svelte.ts");
 const { access } = await load("/src/access.svelte.ts");
 const fixtures = await load("/dev/fixtures.ts");
@@ -221,6 +221,29 @@ test("the list does not move: a row keeps its place, and a new thing waits", () 
   assert.deepEqual([asks.groups[0].things[0].sub, asks.news], ["It waits for you now", 1]);
   const [mail] = hold([{ name: "outbox", things: [{ id: "d-1", title: "M", sub: "To x" }] }], []).groups[0].things;
   assert.equal(mail.sub, "It does not wait any more");
+});
+
+test("another title for the rows: each row goes to its group, a new one still waits, and one that is gone stays", () => {
+  // Property: for any two states of the engine, the list has the same rows as before. Each row that is still there is in its group of now.
+  let seed = 11;
+  const any = (n) => (seed = (seed * 48271) % 2147483647) % n;
+  const state = () => {
+    const out = ["A", "B", "C"].map((name) => ({ name, things: [] }));
+    for (let id = 0; id < 6; id++) if (any(3)) out[any(3)].things.push({ id: `d-${id}`, title: `T${id}`, sub: "" });
+    return out.filter((g) => g.things.length);
+  };
+  const ids = (groups) => groups.flatMap((g) => g.things.map((t) => t.id));
+  const place = (groups, id) => groups.find((g) => g.things.some((t) => t.id === id))?.name;
+  for (let round = 0; round < 300; round++) {
+    const [was, now] = [state(), state()];
+    const out = regroup(was, now);
+    const here = ids(was).filter((id) => ids(now).includes(id));
+    assert.deepEqual(ids(out).sort(), ids(was).sort());
+    for (const id of here) assert.equal(place(out, id), place(now, id));
+    if (here.length) assert.deepEqual([hold(out, now).moved, hold(out, now).news], [0, ids(now).length - here.length]);
+    // No title of before stays above a row that is still there, or above nothing.
+    if (here.length) assert.ok(out.every((g) => g.things.length && now.some(({ name }) => name === g.name)));
+  }
 });
 
 test("a mail that leaves says how each address gets it, and its first warning", () => {
