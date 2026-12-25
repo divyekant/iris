@@ -204,7 +204,7 @@ test("a form from the browser is whole or not there, also when somebody changed 
   const kept = new Map();
   const store = { getItem: (k) => kept.get(k) ?? null, setItem: (k, v) => kept.set(k, v), removeItem: (k) => kept.delete(k) };
   Object.assign(globalThis, { sessionStorage: store, localStorage: store });
-  const form = { goal: "Book a dentist.", due: "2026-11-20", who: "iris", limit: "2", request: "r-1", asked: ["m-1"], made: "j-1", until: null, shown: "2026-11-20 Book a dentist." };
+  const form = { goal: "Book a dentist.", due: "2026-11-20", who: "iris", limit: "2", request: "r-1", asked: ["m-1"], made: "j-1", until: null, sent: "2026-11-20 Book a dentist.", shown: "2026-11-20 Book a dentist." };
   keepForm("job/new", form);
   assert.deepEqual(formOf("job/new"), form);
   // Each part of a good form gets each of these values, and the text of it is cut at each place.
@@ -216,7 +216,7 @@ test("a form from the browser is whole or not there, also when somebody changed 
     assert.ok(["", "claude-code", "codex"].includes(programOf("goal")), raw);
     const f = formOf("job/new");
     if (!f) return;
-    assert.ok(text(f.goal) && text(f.request) && f.request && [f.due, f.limit, f.shown, f.until ?? undefined].every((v) => v === undefined || text(v)), raw);
+    assert.ok(text(f.goal) && text(f.request) && f.request && [f.due, f.limit, f.sent, f.shown, f.until ?? undefined].every((v) => v === undefined || text(v)), raw);
     assert.ok([undefined, "iris", "claude-code", "codex"].includes(f.who), raw);
     assert.ok(f.asked === undefined || (Array.isArray(f.asked) && f.asked.every(text)), raw);
     assert.ok(f.made === undefined || /^j-\d+$/.test(f.made), raw);
