@@ -32,6 +32,8 @@ async function start(options, hash, answers = {}) {
   });
   await page.goto(`${base}?look=new${hash}`);
   await page.locator(".list h1").waitFor();
+  // Each list has its first answer, so what comes now is new.
+  await page.waitForLoadState("networkidle");
   return page;
 }
 const title = (page, name) => page.getByRole("heading", { level: 1, name, exact: true }).waitFor();
@@ -312,7 +314,7 @@ test("after 5 minutes away, the rows move one time, when each list answered", as
   await page.route("**/api/outbox**", async (route) => (await wait, route.fulfill({ json: box(send(16), send(14), send(15)) })));
   const read = page.waitForResponse("**/api/ledger?**");
   await see("visible");
-  await read;
+  await (await read).finished();
   await later(page, 1000);
   assert.deepEqual(await rows(page), was);
   assert.equal(await page.getByRole("button", { name: /came in/ }).count(), 0);
@@ -325,7 +327,9 @@ test("after 5 minutes away, the rows move one time, when each list answered", as
   await page.clock.fastForward(6 * 60_000);
   answers.ledger = { entries: [step(3), step(2), step(1)], next: null };
   await page.route("**/api/outbox**", () => {});
+  const last = page.waitForResponse("**/api/ledger?**");
   await see("visible");
+  await (await last).finished();
   await later(page, 6000);
   await row(page, "l-3").waitFor();
   await page.close();
