@@ -224,7 +224,8 @@ export class Reply implements Mailed {
     if (this.going) return "";
     return this.at?.outbox.data?.sending.on === false ? "Sending is off, so your mail waits in the Outbox. To turn it on, run iris sending on." : "";
   });
-  readonly state = $derived<WriteState>(this.out?.live.data ?? { state: "saving" });
+  readonly live = $derived(this.out?.live);
+  readonly state = $derived<WriteState>(this.live?.data ?? { state: "saving" });
   /** The mail left, or nobody knows: the person sent the draft from Gmail, or a send has no answer. It never comes back as words to send. */
   readonly left = $derived(leftOf(this.state));
   /** The mail is on its way, and the field for words is not there. */

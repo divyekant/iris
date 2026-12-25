@@ -100,6 +100,14 @@ test("while Iris makes no change at all, no mail counts down, and the list says 
     }
 });
 
+test("after Resume, a mail leaves soon and has no time until its new one is there", () => {
+  const sends = box([mail(1, { leaves: "2026-11-17T09:59:59Z" }), mail(2, { bcc_check: "gmail" }), mail(3, { leaves: null })]);
+  assert.deepEqual(outbox(sends, NOW, "again").map((g) => [g.name, g.things.map((t) => t.chip?.text)]), [["Leaves soon", ["Soon", "Soon"]], ["Waits, because Iris did not check yet that Gmail hides Bcc", [undefined]]]);
+  assert.equal(headline([], leaving(sends, NOW, "again")), "Two mails leave soon.");
+  assert.deepEqual([left(sends, "d-1", NOW.getTime(), "again"), reason(box([mail(1)]), NOW, "again")], [{ note: "Leaves soon" }, ""]);
+  assert.deepEqual(outbox(box([mail(1)], false), NOW, "again").map((g) => g.name), ["Waits, because sending is off"]);
+});
+
 test("the title counts what waits and what leaves", () => {
   const asks = (n) => Array.from({ length: n }, (_, i) => ({ id: `j-${i}` }));
   const sends = (b) => leaving(b, NOW);

@@ -889,6 +889,7 @@ function takeStatus(n: number, s: Status): boolean {
   access.none = accounts.length === 0;
   access.accounts = accountNames(accounts);
   access.zone = s.time_zone ?? null;
+  access.looks = s.mode === "observe";
   return true;
 }
 

@@ -5,7 +5,7 @@ import { capital, daysFrom } from "../format";
 import { idle } from "../jobs";
 import { FLAGS } from "../review";
 import { change, question, stalled, type Change, type Thing } from "./brief";
-import { wait } from "./leaving.svelte";
+import { SOON, wait } from "./leaving.svelte";
 import { agentName, ago, clockTime, dueChip, number, shortDay } from "./say";
 import type { FaceLook } from "./parts/types";
 
@@ -68,10 +68,10 @@ export function jobs(open?: JobPage, done?: JobPage, changes: Change[] = [], now
 
 // The mails that leave.
 
-/** Why a mail does not leave by itself now, or "". Its page says the same words. `halt`: why Iris makes no change at all. */
+/** Why a mail does not leave by itself now, or "". Its page says the same words. `halt`: why no mail shows a time (`halted`). */
 function waits(send: OutboxSend, box: Outbox, now: Date, halt: string): string {
   const it = wait({ sending: box.sending.on, bcc_check: send.bcc_check, leaves: send.leaves }, now.getTime(), halt);
-  return it.part === undefined ? it.note : "";
+  return it.part === undefined && it.note !== SOON ? it.note : "";
 }
 /** The time until a mail leaves: "0:42". */
 export function left(leaves: string, now: number): string {
@@ -83,7 +83,7 @@ function warning(flags: string[]): string {
   const [first] = [...Object.keys(FLAGS).filter((f) => flags.includes(f)), ...flags];
   return first ? `. ${FLAGS[first] ?? first}${flags.length > 1 ? `, and ${things(flags.length - 1, "more warning")}` : ""}` : "";
 }
-function send(s: OutboxSend, now: Date, soon: boolean): Thing {
+function send(s: OutboxSend, now: Date, soon: boolean, halt: string): Thing {
   // The first address says how it gets the mail: nobody else sees a Bcc address.
   const [first, ...more] = (["to", "cc", "bcc"] as const).flatMap((how) => (s[how] ?? []).map((address) => `${capital(how)} ${address}`));
   const to = (!s.readable ? "Iris cannot read this draft" : first ? `${first}${more.length ? ` and ${more.length} more` : ""}` : "To nobody") + warning(s.flags);
@@ -92,16 +92,15 @@ function send(s: OutboxSend, now: Date, soon: boolean): Thing {
     title: s.readable ? s.subject?.trim() || "(no subject)" : "A mail",
     sub: to,
     face: you,
-    ...(soon && s.leaves && { chip: Date.parse(s.leaves) > now.getTime() ? { text: left(s.leaves, now.getTime()), tone: "soon" as const } : { text: "Leaves now" } }),
+    ...(soon && halt === "again" ? { chip: { text: "Soon", tone: "soon" as const } } : soon && s.leaves && { chip: Date.parse(s.leaves) > now.getTime() ? { text: left(s.leaves, now.getTime()), tone: "soon" as const } : { text: "Leaves now" } }),
   };
 }
-export const SOON = "Leaves soon";
-/** The mails that leave soon come first, then the ones that wait, one group for each reason. `halt`: why no mail leaves at all (`halted`). */
+/** The mails that leave soon come first, then the ones that wait, one group for each reason. `halt`: why no mail shows a time (`halted`). */
 export function outbox(box: Outbox, now = new Date(), halt = ""): Group[] {
   const out = new Map<string, Thing[]>([["", []]]);
   for (const s of box.sends) {
     const why = waits(s, box, now, halt);
-    out.set(why, [...(out.get(why) ?? []), send(s, now, !why)]);
+    out.set(why, [...(out.get(why) ?? []), send(s, now, !why, halt)]);
   }
   return [...out].filter(([, rows]) => rows.length).map(([why, rows]) => ({ name: why || SOON, things: rows }));
 }

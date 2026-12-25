@@ -233,22 +233,27 @@ test("Iris only looks, or you stopped it: no mail counts down, and each reason c
   assert.deepEqual([await groups(page), await chips(page)], [[LOOKS], 0]);
   /** The titles change without a press: the person does not see that a mail leaves when none does. */
   const comes = async (name, count) => {
-    for (let i = 0; i < 20 && (await groups(page))[0] !== name; i++) (await later(page, 2000), await new Promise((r) => setTimeout(r, 25)));
+    for (let i = 0; i < 20 && ((await groups(page))[0] !== name || (await chips(page)) !== count); i++) (await later(page, 2000), await new Promise((r) => setTimeout(r, 25)));
     assert.deepEqual([await groups(page), await chips(page), await page.getByRole("button", { name: /Show them/ }).count()], [[name], count, 0]);
   };
   answers.status = STATUS;
   await comes("Leaves soon", 2);
   answers.stop = { stopped: true, since: NOW.toISOString(), live: 0, busy: false };
   await comes("Waits until you press Resume", 0);
-  // Resume gives each mail a new minute. The list asks for it at once, so no old time shows.
-  const next = new Date((await page.evaluate(() => Date.now())) + 58_000).toISOString();
+  // Resume gives each mail a new minute. The Outbox does not answer now, so no old time shows, also when its minute is over.
   await page.route("**/api/resume", (route) => {
     answers.stop = { stopped: false, since: null, live: 0, busy: false };
-    answers.outbox = box(send(14, { leaves: next }), send(15, { leaves: next }));
+    answers.outbox = { error: "The engine is busy." };
     return route.fulfill({ json: { ...answers.stop, resumed: true } });
   });
   await button(page, "Resume").click();
-  await page.getByRole("heading", { name: "Leaves soon" }).waitFor();
+  await comes("Leaves soon", 0);
+  await later(page, 60_000);
+  await comes("Leaves soon", 0);
+  assert.match(await row(page, "d-14").innerText(), /Soon$/);
+  const next = new Date((await page.evaluate(() => Date.now())) + 59_000).toISOString();
+  answers.outbox = box(send(14, { leaves: next }), send(15, { leaves: next }));
+  await comes("Leaves soon", 2);
   assert.match(await row(page, "d-14").innerText(), /0:5\d/);
   assert.deepEqual(page.errors, []);
   await page.close();

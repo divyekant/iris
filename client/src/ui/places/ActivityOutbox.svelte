@@ -1,7 +1,9 @@
 <!-- Each mail that you approved waits here for one minute before it leaves. -->
 <script lang="ts">
-  import { outbox, SOON } from "../activity";
-  import { box, clock, holds, Steady } from "../activity.svelte.ts";
+  import { untrack } from "svelte";
+  import { outbox } from "../activity";
+  import { box, clock, Steady } from "../activity.svelte.ts";
+  import { halted, SOON } from "../leaving.svelte";
   import Command from "../parts/Command.svelte";
   import Group from "../parts/Group.svelte";
   import { walks } from "../walk.svelte.ts";
@@ -10,9 +12,14 @@
 
   const sends = box();
   const time = clock(() => (sends.data?.sends.length ? 1000 : 30_000));
+  const halt = halted(() => sends);
+  const board = new Steady([sends], time, () => (sends.data ? outbox(sends.data, time.now, halt.clock) : []));
   // With another reason, each mail has another group. So the groups change at once, and wait for no press.
-  const halt = holds(sends, () => board.show());
-  const board = new Steady([sends], time, () => (sends.data ? outbox(sends.data, time.now, halt.why) : []));
+  let was = untrack(() => halt.clock);
+  $effect(() => {
+    if (halt.clock !== was) untrack(() => board.show());
+    was = halt.clock;
+  });
   // On the page of a mail, the reason stands with the mail. The strip of the phone has room for one word.
   walks(() => board.lane((group) => (group === SOON ? group : "Waits")));
 </script>

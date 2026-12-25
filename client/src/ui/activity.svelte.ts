@@ -3,7 +3,6 @@ import { untrack } from "svelte";
 import { get, type Brief, type HandledAction, type HandledPage, type Item, type Job, type JobPage, type JobSession, type LedgerEntry, type LedgerMessage, type LedgerMessages, type LedgerPage, type Outbox, type OutboxSend, type Page as Items } from "../api";
 import { hold, type Group } from "./activity";
 import type { Change } from "./brief";
-import { halted } from "./leaving.svelte";
 import { live, type Live } from "./load.svelte.ts";
 import { change } from "./motion";
 import { nav } from "./nav.svelte.ts";
@@ -85,20 +84,6 @@ export const box = (): Live<Outbox> =>
     want[BOX] = Math.max(want[BOX], things.length);
     return { ...page!, sends: things, next };
   });
-/**
- * Why no mail leaves at all now (`halted`). Call it while a component starts. A Resume gives each mail a new minute,
- * so each change of the reason reads `sends` again, and then `then` runs.
- */
-export function holds(sends: Live<Outbox>, then: () => void = () => {}): ReturnType<typeof halted> {
-  const halt = halted();
-  let was = untrack(() => halt.why);
-  $effect(() => {
-    if (halt.why === was) return;
-    was = halt.why;
-    void untrack(() => sends.again()).then(then);
-  });
-  return halt;
-}
 export const requests = (): Live<Change[]> => source("changes", 10 * SECOND);
 /** The brief counts the mails to check. */
 export const brief = (): Live<Brief> => source("brief");

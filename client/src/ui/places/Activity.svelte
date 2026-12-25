@@ -1,7 +1,8 @@
 <!-- Activity: what waits for you, the mails that leave, the jobs, and what Iris did. -->
 <script lang="ts">
   import { headline, history, jobs, leaving, reason } from "../activity";
-  import { box, clock, hidden, holds, jobsOf, ledger, requests, Steady } from "../activity.svelte.ts";
+  import { box, clock, hidden, jobsOf, ledger, requests, Steady } from "../activity.svelte.ts";
+  import { halted } from "../leaving.svelte";
   import { open, show } from "../nav.svelte.ts";
   import Btn from "../parts/Btn.svelte";
   import Group from "../parts/Group.svelte";
@@ -16,7 +17,7 @@
   const [work, changes, sends, steps, kept] = [jobsOf("open"), requests(), box(), ledger(), hidden()];
   const lists = [work, changes, sends, steps, kept];
   const time = clock(() => (sends.data?.sends.length ? 1000 : 30_000));
-  const halt = holds(sends);
+  const halt = halted(() => sends);
 
   const job = $derived(jobs(work.data, undefined, changes.data, time.now));
   const past = $derived(history(steps.data?.entries ?? [], kept.data?.count, time.now));
@@ -25,14 +26,14 @@
     time,
     () => [
       { name: "asks", things: job.needs_you, asks: true },
-      { name: "outbox", things: sends.data ? leaving(sends.data, time.now, halt.why) : [] },
+      { name: "outbox", things: sends.data ? leaving(sends.data, time.now, halt.clock) : [] },
       { name: "jobs", things: [...job.still, ...job.working, ...job.waiting] },
       ...past,
     ],
     (id) => /^l-/.test(id),
   );
 
-  const why = $derived(sends.data ? reason(sends.data, time.now, halt.why) : "");
+  const why = $derived(sends.data ? reason(sends.data, time.now, halt.clock) : "");
   const known = $derived(!!(work.data && changes.data && sends.data));
   const title = $derived(board.empty && board.current ? "Nothing runs now." : known ? headline(board.of("asks"), board.of("outbox"), board.current) : NAMES.activity);
   // The newest steps, day by day. "What happened" is the title of today.
