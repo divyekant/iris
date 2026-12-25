@@ -266,8 +266,8 @@ pub const SENDER_MAILS: usize = 5;
 /// sender. It is there also when the sender is on no list: after an accept,
 /// or when a rule took its items out. The fields of the sender row, and:
 ///
-/// - `answer`: `waiting` (at the gate now), `accepted` or `declined` (an
-///   answer of the person that `reopen` takes back), or null: the person has
+/// - `answer`: `waiting` (at the gate now), `accepted`, `declined` or `trusted`
+///   (an answer of the person that `reopen` takes back), or null: the person has
 ///   nothing to answer.
 /// - `known_as`, as in [`GateSender`].
 /// - `count` and `first`: the count and the first date of the live mail that
@@ -290,16 +290,14 @@ pub fn one(store: &Store, id: &str, now: i64) -> Result<Option<Value>> {
         let Some(mut doc) = sender(c, row).optional()? else {
             return Ok(None);
         };
-        let (accepted, known_as): (bool, Option<String>) = c.query_row(
-            &format!(
-                "SELECT coalesce(s.decided_by = 'person' AND s.kind = 'person' AND s.basis = ?2, 0), {KNOWN_AS}
-                   FROM sender s WHERE s.id = ?1"
-            ),
-            rusqlite::params![row, gate::ACCEPTED],
-            |r| Ok((r.get(0)?, r.get(1)?)),
+        let yes = gate::accepted(c, row)?;
+        let known_as: Option<String> = c.query_row(
+            &format!("SELECT {KNOWN_AS} FROM sender s WHERE s.id = ?1"),
+            [row],
+            |r| r.get(0),
         )?;
-        doc["answer"] = if accepted {
-            "accepted".into()
+        doc["answer"] = if let Some(answer) = yes {
+            answer.into()
         } else if doc["kind"] == "stranger" && doc["declined"] == true {
             "declined".into()
         } else if on_list(c, now, false, row)? {

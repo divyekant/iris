@@ -1018,7 +1018,10 @@ async fn trust_takes_a_near_copy_out_of_quarantine_and_reopen_undoes_it() {
     );
     assert_eq!(g.get("/api/messages/m-1").await["near_copy"], Value::Null);
 
+    let answer = || async { g.get(&format!("/api/senders/{look}")).await["answer"].clone() };
+    assert_eq!(answer().await, Value::Null);
     let (code, v) = g.answer(&look, "trust").await;
+    assert_eq!(answer().await, "trusted");
     assert_eq!(code, StatusCode::OK, "{v}");
     assert_eq!(
         (v["kind"].as_str(), v["decided_by"].as_str()),

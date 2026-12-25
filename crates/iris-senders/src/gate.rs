@@ -66,6 +66,18 @@ impl Row {
     }
 }
 
+/// The yes of the person to the sender `id` that `reopen` takes back:
+/// `accepted` or `trusted`.
+pub fn accepted(conn: &Connection, id: i64) -> rusqlite::Result<Option<&'static str>> {
+    Ok(row(conn, id)?.filter(Row::accepted).map(|r| {
+        if r.basis.as_deref() == Some(TRUSTED) {
+            "trusted"
+        } else {
+            "accepted"
+        }
+    }))
+}
+
 fn row(conn: &Connection, id: i64) -> rusqlite::Result<Option<Row>> {
     conn.query_row(
         "SELECT address, kind, decided_by, basis, declined_at IS NOT NULL
