@@ -18,7 +18,7 @@
 -->
 <script lang="ts">
   import { onDestroy, untrack } from "svelte";
-  import { get, NEWER_MAIL, NO_ANSWER, own, post, upload, writePlace, type Account, type Attachment, type DraftContent, type ReplyStart, type ThreadDraft, type WriteState } from "../api";
+  import { get, NEWER_MAIL, NO_ANSWER, own, post, shutBy, upload, writePlace, type Account, type Attachment, type DraftContent, type ReplyStart, type ThreadDraft, type WriteState } from "../api";
   import { chips, unique } from "../chips";
   import { bytes, initials, PROVIDER, when } from "../format";
   import { FLAGS } from "../review";
@@ -30,7 +30,9 @@
   let { start, every = 2000 }: { start: Start; every?: number } = $props();
 
   // svelte-ignore state_referenced_locally
-  const reply = "reply" in start ? start.reply : null;
+  const first = "reply" in start ? start.reply : null;
+  // "Make a new reply" reads it again, because a newer mail can be there.
+  let reply = $state.raw(first);
   // svelte-ignore state_referenced_locally
   const thread = "thread" in start ? start.thread : null;
   // svelte-ignore state_referenced_locally
@@ -41,7 +43,8 @@
   // replaces the unfinished form of a new mail or of a reply.
   const place = writePlace(opened?.draft ?? thread ?? "new");
 
-  type Changing = { draft: string; account: string };
+  /** `version`: the words of the draft that this form saw. The engine refuses a press with another version. */
+  type Changing = { draft: string; account: string; version?: string };
   type Saved = {
     account: string;
     to: string[];
@@ -111,16 +114,18 @@
   // the same draft. A reload keeps the form of this place.
   const fromDraft = (d: DraftContent): Saved => ({
     account: d.account, to: d.to, cc: d.cc, bcc: d.bcc, files: d.attachments, subject: d.subject, body: d.body,
-    key: "", sig: "", flags: [], draft: d.change === "update" ? { draft: d.draft, account: d.account } : null,
+    key: "", sig: "", flags: [], draft: d.change === "update" ? { draft: d.draft, account: d.account, version: d.version } : null,
   });
   let changeNote = $state(opened ? "This is the draft that you cancelled. Change it, then press Send." : "");
   // A draft link (only for a draft that can change now) opens its own saved
   // form after a reload, else the draft. The next press changes the draft
-  // only as the engine allows now.
-  const saved = opened ? { ...(restore() ?? fromDraft(opened)), draft: fromDraft(opened).draft } : restore();
-  let account = $state(saved?.account ?? reply?.account ?? (accounts[0] ? `a-${accounts[0].id}` : ""));
-  let to = $state<string[]>(unique(saved?.to ?? reply?.to ?? []));
-  const startCc = unique(saved?.cc ?? reply?.cc ?? []);
+  // only as the engine allows now. A saved form keeps the version that it saw.
+  const form = restore();
+  const draftNow = opened && fromDraft(opened).draft;
+  const saved = !opened ? form : form ? { ...form, draft: draftNow && { ...draftNow, version: form.draft?.version } } : fromDraft(opened);
+  let account = $state(saved?.account ?? first?.account ?? (accounts[0] ? `a-${accounts[0].id}` : ""));
+  let to = $state<string[]>(unique(saved?.to ?? first?.to ?? []));
+  const startCc = unique(saved?.cc ?? first?.cc ?? []);
   let cc = $state<string[]>(startCc);
   let subject = $state(saved?.subject ?? "");
   let body = $state(saved?.body ?? "");
@@ -143,6 +148,8 @@
   let problem = $state("");
   let unknown = $state(false);
   let busy = $state(false);
+  // Why no press can change the draft of this form any more, for example when another window sends it.
+  let shut = $state<ReturnType<typeof shutBy>>();
   // The Gmail draft that the next press changes in place, after "Change and send".
   // It holds only for its own account: a press from another account makes a new draft.
   let changing = $state<Changing | null>(saved?.draft && typeof saved.draft === "object" ? saved.draft : null);
@@ -180,7 +187,7 @@
   const ADDRESS = /^[^\s@,<>]+@[^\s@,<>]+\.[^\s@,<>]+$/;
   const valid = (a: string) => ADDRESS.test(a);
   // No mail with no text (issue 741): the engine refuses it too.
-  let ready = $derived(to.some(valid) && (thread !== null || subject.trim() !== "") && body.trim() !== "" && !busy && adding === 0);
+  let ready = $derived(to.some(valid) && (thread !== null || subject.trim() !== "") && body.trim() !== "" && !busy && !shut && adding === 0);
 
   type Field = "to" | "cc" | "bcc";
   const list = (f: Field) => (f === "to" ? to : f === "cc" ? cc : bcc);
@@ -264,15 +271,15 @@
       !f.bccText?.trim() &&
       !f.bcc?.length &&
       !f.files?.length &&
-      same(f.to, reply?.to ?? []) &&
-      same(f.cc, reply?.cc ?? []));
+      same(f.to, first?.to ?? []) &&
+      same(f.cc, first?.cc ?? []));
   let filled = $state(false);
   let asked = false;
   // A draft link fills the form only from its own draft (draft change spec, section 5).
-  if (!opened && thread && reply && untouched(saved) && !taken()) {
+  if (!opened && thread && first && untouched(saved) && !taken()) {
     get<ThreadDraft>(`threads/${encodeURIComponent(thread)}/draft`).then(
       (d) => {
-        if (alive && !write && !asked && !d.nudge && d.based_on === reply.parent.id && untouched({ to, cc, bcc, files, body, intent, toText, ccText, bccText })) {
+        if (alive && !write && !asked && !d.nudge && d.based_on === reply?.parent.id && untouched({ to, cc, bcc, files, body, intent, toText, ccText, bccText })) {
           body = d.body;
           filled = true;
         }
@@ -286,6 +293,46 @@
   let ws = $state<WriteState>({ state: "saving" });
   let now = $state(Date.now());
   let note = $state("");
+
+  /** Why the draft cannot change now. While Iris saves it, no other view shows the mail, so this one follows it. */
+  function lock(draft: string, d?: DraftContent) {
+    shut = shutBy(d);
+    if (!shut) return void (problem = "");
+    problem = `${shut.why} Your words here did not leave.`;
+    if (shut.see !== "saving") return;
+    const next = async () => {
+      const mine = () => alive && shut?.see === "saving" && changing?.draft === draft;
+      if (!mine()) return;
+      try {
+        const now = await get<DraftContent>(`drafts/${encodeURIComponent(draft)}`);
+        if (mine()) lock(draft, now);
+      } catch (e) {
+        if (!mine()) return;
+        if ((e as { status?: number }).status === 404) lock(draft);
+        else setTimeout(next, every);
+      }
+    };
+    setTimeout(next, every);
+  }
+
+  /** The words go into a new mail. A new reply answers the newest mail, so the form shows that one first. */
+  async function anew() {
+    busy = true;
+    const parent = reply?.parent.id;
+    try {
+      if (thread) {
+        const [was, next] = [reply, await get<ReplyStart>(`threads/${encodeURIComponent(thread)}/reply`)];
+        // The people of the mail before get this one only if the person chose them.
+        if (was && same(to, was.to) && same(cc, was.cc)) [to, cc] = [unique(next.to), unique(next.cc)];
+        reply = next;
+      }
+      [changing, shut, problem] = [null, undefined, ""];
+      if (reply?.parent.id !== parent) problem = "Read the newest mail above and look who gets yours, then press Send.";
+    } catch (e) {
+      problem = own(e);
+    }
+    busy = false;
+  }
 
   async function send() {
     typed("to", true);
@@ -301,7 +348,7 @@
     const extra = {
       ...(bcc.length ? { bcc: [...bcc] } : {}),
       ...(files.length ? { attachments: files.map((f) => ({ ...f })) } : {}),
-      ...(target_() ? { draft: target_() } : {}),
+      ...(target_() ? { draft: target_(), version: changing?.version ?? "" } : {}),
     };
     const mail = { ...target, to: [...to], cc: [...cc], ...extra, body, key, flags: [...flags] };
     try {
@@ -320,13 +367,25 @@
       follow();
     } catch (e) {
       const status = (e as { status?: number }).status;
-      const answer = (e as { body?: { flags?: string[] } }).body;
+      const answer = (e as { body?: { flags?: string[]; stale?: boolean } }).body;
+      const stale = changing;
       if (!status || status >= 500) {
         // No answer: the engine may have the mail. The next press uses the same key.
         unknown = true;
       } else {
         problem = own(e);
         if (status === 409 && answer?.flags?.length) flags = answer.flags;
+        // The draft can have newer words, or it cannot change any more. The person must know it before the next press.
+        if ("draft" in extra && stale && (answer?.stale || status === 400)) {
+          let read = true;
+          const d = await get<DraftContent>(`drafts/${encodeURIComponent(stale.draft)}`).catch((e) => void (read = (e as { status?: number }).status === 404));
+          const locked = read && changing === stale && !!shutBy(d);
+          if (locked) lock(stale.draft, d);
+          else if (answer?.stale && d && changing === stale) {
+            changing = { ...stale, version: d.version };
+            problem = "This draft has other words in another place. If you press Send again, your words here take their place.";
+          }
+        }
       }
     }
     busy = false;
@@ -430,7 +489,7 @@
       if (!thread) [account, subject] = [d.account, d.subject];
       copy = cc.length > 0;
       blind = bcc.length > 0;
-      changing = update ? { draft, account: d.account } : null;
+      changing = update ? { draft, account: d.account, version: d.version } : null;
       // A new write: a new key, also when the content is the same as the stopped one.
       sig = "";
       rekey();
@@ -647,8 +706,17 @@
       <p role="alert">{problem}</p>
     {/if}
     <div class="foot">
-      <button type="submit" class="primary" disabled={!ready}>{busy ? "Sending" : "Send"}</button>
-      <p class="hint">It waits 60 seconds in the Outbox, so you can still cancel it.</p>
+      {#if shut?.see}
+        <!-- The view that has the mail now. While Iris saves it, no view has it, and this one follows it. A mail that can have left is in the sent mail, if at all. -->
+        {#if shut.see === "review"}<a class="pill" href="#/review">Open Review</a>
+        {:else if shut.see === "waiting"}<a class="pill" href="#/outbox">Open the Outbox</a>
+        {:else if shut.see === "sent"}<a class="pill" href="#/history">Open History</a>{/if}
+      {:else if shut}
+        <button type="button" class="pill" onclick={anew}>Make a new {reply ? "reply" : "mail"}</button>
+      {:else}
+        <button type="submit" class="primary" disabled={!ready}>{busy ? "Sending" : "Send"}</button>
+        <p class="hint">It waits 60 seconds in the Outbox, so you can still cancel it.</p>
+      {/if}
       <label class="quiet attach">Attach a file<input type="file" multiple onchange={attach} /></label>
       <button type="button" class="quiet" onclick={discard}>Discard</button>
     </div>
