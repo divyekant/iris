@@ -4,42 +4,50 @@ import assert from "node:assert/strict";
 import { load } from "./render.mjs";
 
 const { danger, differs } = await load("/src/ui/danger.ts");
-const mail = (more = {}) => ({ from: { name: "Example Bank", address: "help@bank.example" }, hostile: [], released: [], sender_kind: "stranger", near_copy: null, gone: false, ...more });
+const mail = (more = {}) => ({ from: { name: "Example Bank", address: "help@bank.example" }, holds: [], released: [], near_copy: null, gone: false, ...more });
 
 /** All parts of a list. */
 const parts = (list) => list.reduce((all, x) => all.flatMap((part) => [part, [...part, x]]), [[]]);
-const MARKS = ["dmarc", "spoof", "link", "spam", "phishing", "new_mark"];
+const HOLDS = ["dmarc", "spoof", "link", "spam", "phishing", "check", "other", "new_mark"];
 const CAN = ["dmarc", "spoof", "link"];
 
-test("the words and the step fit the marks, for each set of marks, releases and senders", () => {
-  for (const hostile of parts(MARKS)) for (const released of parts(CAN)) for (const sender of ["stranger", "hostile", "copy"]) for (const gone of [false, true]) {
+test("the words and the steps fit the reasons, for each set of reasons, senders and releases", () => {
+  for (const marks of parts(HOLDS)) for (const sender of ["", "sender", "copy"]) for (const released of [[], ["link"]]) for (const gone of [false, true]) {
     const copy = sender === "copy";
-    const d = danger(mail({ hostile, released, gone, sender_kind: sender === "stranger" ? "stranger" : "hostile", near_copy: copy ? { sender: "p-1", of: "bamk.example" } : null }));
-    const left = hostile.filter((m) => !released.includes(m));
-    const at = JSON.stringify({ hostile, released, sender, gone });
-    assert.equal(d.held, left.length > 0 || sender !== "stranger", at);
-    // Each reason has its sentence, and a mail that is not held keeps the sentences of what the person released.
-    assert.equal(d.why.length, d.held ? left.length + (sender === "stranger" ? 0 : 1) : released.length, at);
+    const holds = [...marks, ...(sender ? ["sender"] : [])];
+    const d = danger(mail({ holds, released, gone, near_copy: copy ? { sender: "p-1", of: "bamk.example" } : null }));
+    const at = JSON.stringify({ holds, released, sender, gone });
+    // The engine says if it holds the mail. Nothing here can make a held mail look safe.
+    assert.equal(d.held, holds.length > 0, at);
+    assert.equal(d.waits, holds.length === 1 && holds[0] === "check", at);
+    // Each reason has its sentence. The reasons with no name share one. A free mail keeps the sentences of its releases.
+    const nameless = holds.filter((h) => ["other", "new_mark"].includes(h)).length;
+    assert.equal(d.why.length, d.held ? holds.length - Math.max(0, nameless - 1) : released.length, at);
     assert.equal(new Set(d.why).size, d.why.length, at);
-    // A release changes something only when it takes the last reason away, and the engine refuses it for a gone mail.
-    if (d.step === "release") assert.ok(!gone && sender === "stranger" && left.length && left.every((m) => CAN.includes(m)), at);
-    else assert.ok(!d.held || gone || sender !== "stranger" || left.some((m) => !CAN.includes(m)), at);
-    if (d.step === "trust") assert.ok(copy && !left.includes("phishing") && !left.includes("spam"), at);
-    if (d.step) assert.ok(d.way, at);
-    if (!d.held) assert.equal(d.way, "", at);
     assert.equal(!!d.near, copy, at);
+    // Each step that the engine takes now is there, and no other one: a release for each check, and trust for a look-alike.
+    const steps = d.ways.filter((w) => w.step);
+    const can = holds.filter((h) => CAN.includes(h));
+    assert.deepEqual(steps.map((w) => w.step), [...(copy ? ["trust"] : []), ...(can.length && !gone ? ["release"] : [])], at);
+    for (const way of d.ways) assert.equal(!!way.step, !!way.label, at);
+    // A step promises to let the mail in only when nothing else holds it.
+    for (const way of steps) {
+      const rest = holds.some((h) => !(way.step === "trust" ? ["sender"] : CAN).includes(h));
+      assert.equal(way.text.endsWith("This mail stays out for its other reasons."), rest, at);
+      if (way.step === "release") assert.equal(way.label === "Let it in", !rest, at);
+    }
   }
 });
 
-test("an old engine gives no releases and no kind of the sender", () => {
-  const { released: _, sender_kind: __, near_copy: ___, ...old } = mail({ hostile: ["link"] });
-  assert.equal(danger(old).step, "release");
-  assert.equal(danger({ ...old, hostile: [] }).held, false);
+test("a release beside another reason names what the person says", () => {
+  const says = (...holds) => danger(mail({ holds })).ways[0];
+  assert.deepEqual(says("dmarc", "spam"), { text: "If you know that its sender is honest, you can say so. This mail stays out for its other reasons.", step: "release", label: "It is honest" });
+  assert.deepEqual(says("spoof", "link", "phishing"), { text: "If you know that its sender and its links are honest, you can say so. This mail stays out for its other reasons.", step: "release", label: "They are honest" });
 });
 
 test("the words name the domain that did not confirm the mail", () => {
-  assert.deepEqual(danger(mail({ hostile: ["dmarc"] })).why, ["Its address can be false: bank.example did not confirm this mail."]);
-  assert.deepEqual(danger(mail({ hostile: ["dmarc"], from: { name: "Bank", address: null } })).why, ["Its address can be false: its domain did not confirm this mail."]);
+  assert.deepEqual(danger(mail({ holds: ["dmarc"] })).why, ["Its address can be false: bank.example did not confirm this mail."]);
+  assert.deepEqual(danger(mail({ holds: ["dmarc"], from: { name: "Bank", address: null } })).why, ["Its address can be false: its domain did not confirm this mail."]);
 });
 
 test("a look-alike domain says which letters are different", () => {
@@ -49,7 +57,7 @@ test("a look-alike domain says which letters are different", () => {
   assert.equal(differs("exmple.test", "example.test"), "without “a”");
   assert.equal(differs("shop-secure.example.net", "shop.example.com"), "", "Too much is different to say it in letters.");
   assert.equal(differs("xn--exmple-cua.test", "example.test"), "");
-  assert.equal(danger(mail({ sender_kind: "hostile", from: { name: null, address: "pay@northwlnd.example" }, near_copy: { sender: "p-1", of: "northwind.example" } })).near, "You know northwind.example. This mail comes from northwlnd.example, with “l” in place of “i”.");
+  assert.equal(danger(mail({ holds: ["sender"], from: { name: null, address: "pay@northwlnd.example" }, near_copy: { sender: "p-1", of: "northwind.example" } })).near, "You know northwind.example. This mail comes from northwlnd.example, with “l” in place of “i”.");
 });
 
 test("the letters that it names turn the known domain into the other one, for 3,000 changed domains", () => {

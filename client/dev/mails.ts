@@ -3,7 +3,7 @@ import type { GateAnswer, Message } from "../src/api";
 
 const at = (day: number, h: number, m = 0) => new Date(Date.UTC(2026, 10, day, h, m)).toISOString();
 /** Mails that the page of a mail shows in its own way: a dangerous one, a sender that looks like a known one, and mails that left the mailbox. */
-const TO = { to: "you@example.com", cc: null, gone: false, hostile: [], released: [], sender_kind: "stranger", near_copy: null, trusted_sender: null, labels: ["INBOX"], items: [] } as const;
+const TO = { to: "you@example.com", cc: null, gone: false, hostile: [], holds: [], released: [], sender_kind: "stranger", near_copy: null, trusted_sender: null, labels: ["INBOX"], items: [] } as const;
 export const SPECIAL: Record<string, Message> = Object.fromEntries(
   [
     { id: "m-9101", date: at(17, 6, 20), from: { name: "Example Bank", address: "help@examp1e-bank.example" }, subject: "Your account is locked", hostile: ["dmarc", "link"], text: "Dear customer,\n\nYour account is locked. Open the link below in 24 hours to keep your money.\n\n[example-bank.example/unlock](https://unlock.examp1e-bank.example/a)" },
@@ -13,9 +13,16 @@ export const SPECIAL: Record<string, Message> = Object.fromEntries(
     { id: "m-9105", date: at(16, 11, 0), from: { name: null, address: "you@example.com" }, subject: "Re: Contract draft v3", labels: ["SENT"], to: "Dana Whitfield <dana@northwind.example>", cc: "legal@northwind.example", text: "Hi Dana,\n\nI read section 4 on Monday." },
     { id: "m-9106", date: at(16, 12, 0), from: { name: "A shop", address: "win@prize.example" }, subject: "You won", labels: ["SPAM"], hostile: ["spam", "link"], text: "Open https://prize.example/now" },
     { id: "m-9107", date: at(16, 15, 20), from: { name: "Dana Whitfield", address: "dana@northwind.example" }, subject: "Contract draft v3", sender_kind: "person", to: Array.from({ length: 40 }, (_, i) => `person${i + 1}@northwind.example`).join(", "), cc: "legal@northwind.example", items: ["c-311", "c-999999", "r-1201"], text: "Hi, version 3 is here. Legal changed the notice period in section 4 from 30 to 60 days. The rest is the same.\n\nCan you review section 4 by Tuesday? I sign on Wednesday.\n\nDana" },
+    { id: "m-9109", date: at(17, 9, 5), from: { name: "Sam Lee", address: "sam@example.org" }, subject: "The pictures", text: "They are here: https://example.org/pictures", holds: ["check"] },
+    { id: "m-9110", date: at(16, 8, 0), from: { name: "Northwind Finance", address: "pay@northwlnd.example" }, subject: "Pay this today", sender_kind: "hostile", near_copy: { sender: "p-9110", of: "northwind.example" }, hostile: ["link", "phishing"], text: "Pay at https://northwlnd.example/pay" },
     { id: "m-9108", date: at(17, 9, 0), from: { name: "Sam Lee", address: "sam@example.org" }, subject: null, text: null },
-  ].map((m) => [m.id, { ...TO, thread: `t-${m.id.slice(2)}`, ...m } as unknown as Message]),
+  ].map((m) => [m.id, holding({ ...TO, thread: `t-${m.id.slice(2)}`, ...m } as unknown as Message)]),
 );
+/** A mail with the reasons that hold it now, as the engine makes them. */
+function holding(m: Message): Message {
+  const marks = m.hostile.filter((mark) => !m.released?.includes(mark));
+  return { ...m, holds: [...marks, ...(m.sender_kind === "hostile" ? ["sender"] : []), ...m.holds.filter((reason) => reason === "check")] };
+}
 /** POST /api/messages/{id}/release and /unrelease, as the engine answers. */
 export function releasePost(id: string, verb: string): [number, unknown] {
   const m = SPECIAL[id];
@@ -24,11 +31,13 @@ export function releasePost(id: string, verb: string): [number, unknown] {
   if (m.gone) return [409, { error: "This mail is gone." }];
   if (verb === "release" && !now.length) return [409, { error: "Iris holds this mail for a reason that you cannot release here." }];
   if (verb === "unrelease" && !m.released?.length) return [409, { error: "You did not release this mail." }];
-  return [200, (SPECIAL[id] = { ...m, released: now })];
+  return [200, (SPECIAL[id] = holding({ ...m, released: now }))];
 }
-/** The trust of the look-alike sender p-9102, and its end. */
-export function trust(answer: string): GateAnswer {
+/** The trust of the look-alike senders p-9102 and p-9110, and its end. */
+export function trust(sender: string, answer: string): GateAnswer {
   const on = answer === "trust";
-  Object.assign(SPECIAL["m-9102"], { sender_kind: on ? "person" : "hostile", near_copy: on ? null : { sender: "p-9102", of: "northwind.example" }, trusted_sender: on ? "p-9102" : null });
-  return { id: "p-9102", address: "billing@northwlnd.example", name: "Northwind Finance", kind: on ? "person" : "hostile", decided_by: on ? "person" : "engine", declined: false };
+  const id = `m-${sender.slice(2)}`;
+  const m = SPECIAL[id];
+  SPECIAL[id] = holding({ ...m, sender_kind: on ? "person" : "hostile", near_copy: on ? null : { sender, of: "northwind.example" }, trusted_sender: on ? sender : null });
+  return { id: sender, address: m.from.address ?? "", name: "Northwind Finance", kind: on ? "person" : "hostile", decided_by: on ? "person" : "engine", declined: false };
 }

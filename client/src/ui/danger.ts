@@ -1,29 +1,32 @@
-// Why Iris keeps a mail out of the brief, in words for the person, and the one step that can let it in
+// Why Iris keeps a mail out of the brief, in words for the person, and the steps that can let it in
 // (docs/spec/01-mirror-store-forms.md, the hostile marks). Pure functions, with fixed words only: a dangerous mail
-// writes none of them, except the domain of its address.
+// writes none of them, except the domain of its address. The engine says if it holds the mail (`holds`), not this file.
 import { RELEASABLE, type Message } from "../api";
 
-type Mail = Pick<Message, "from" | "hostile" | "released" | "sender_kind" | "near_copy" | "gone">;
+type Mail = Pick<Message, "from" | "holds" | "released" | "near_copy" | "gone">;
+/** What the person can do, in words. `label`: the button. `release`: say that the checks are wrong. `trust`: trust the sender. */
+export type Way = { text: string; step?: "release" | "trust"; label?: string };
 export type Danger = {
   /** Iris keeps the mail out now. */
   held: boolean;
+  /** Iris found nothing bad in it, and only did not check its links yet. */
+  waits: boolean;
   /** The reasons, each as one sentence. For a mail that the person let in: what to look at. */
   why: string[];
   /** How the address differs from the one that the person knows. */
   near: string;
-  /** What the person can do about the first reason, or why there is no step. */
-  way: string;
-  /** `release`: let this mail in. `trust`: trust its sender. */
-  step?: "release" | "trust";
+  ways: Way[];
 };
 
 // The reasons in the order of what the person can see best. A mark can hold an honest mail, so the words say "can".
 const WHY: Record<string, (domain: string) => string> = {
+  sender: () => "Its sender is marked as dangerous.",
   spoof: () => "Its name can be false: it is the name or the address of somebody else.",
   dmarc: (domain) => `Its address can be false: ${domain || "its domain"} did not confirm this mail.`,
   link: () => "A link in it can lie: it goes to another site than it shows, or Iris could not check it.",
   phishing: () => "Its words look like a trick to get your password, your money or your data.",
   spam: () => "Your mail provider says that it is spam.",
+  check: () => "Iris did not check its links yet.",
 };
 const domain = (address: string | null | undefined) => address?.split("@").at(-1) ?? "";
 const reasons = (marks: string[], from: string) => [
@@ -47,22 +50,28 @@ export function differs(domain: string, known: string): string {
 }
 
 export function danger(mail: Mail): Danger {
-  const released = mail.released ?? [];
-  const marks = mail.hostile.filter((mark) => !released.includes(mark));
+  const { holds } = mail;
   const from = domain(mail.from.address);
-  const hostile = mail.sender_kind === "hostile";
-  if (!marks.length && !hostile) return { held: false, why: reasons(released, from), near: "", way: "" };
+  if (!holds.length) return { held: false, waits: false, why: reasons(mail.released ?? [], from), near: "", ways: [] };
+  if (holds.every((reason) => reason === "check")) return { held: true, waits: true, why: reasons(holds, from), near: "", ways: [] };
 
-  const copy = hostile ? mail.near_copy : null;
-  const why = [...(copy ? ["Its address is almost the same as one that you know."] : hostile ? ["Its sender is marked as dangerous."] : []), ...reasons(marks, from)];
+  const copy = holds.includes("sender") ? mail.near_copy : null;
+  const why = copy ? ["Its address is almost the same as one that you know.", ...reasons(holds.filter((r) => r !== "sender"), from)] : reasons(holds, from);
   const how = copy ? differs(from, copy.of) : "";
   const near = copy ? `You know ${copy.of}. This mail comes from ${from}${how && `, ${how}`}.` : "";
-  const out = { held: true, why, near };
-  // One step at a time: each answer takes one reason away, and the next one shows then.
-  // What no answer can take away comes first, so that no step promises too much.
-  if (marks.includes("phishing")) return { ...out, way: "You cannot let this mail in, because its words are the reason." };
-  if (marks.includes("spam")) return { ...out, way: mail.gone ? "" : "If you know that this mail is honest, move it out of spam in your mailbox." };
-  if (copy) return { ...out, way: "If you know this address, you can trust it. Iris then reads each mail from it.", step: "trust" };
-  if (hostile || mail.gone || !marks.every((mark) => RELEASABLE.includes(mark))) return { ...out, way: "" };
-  return { ...out, way: "If you know that this mail is honest, you can let it in.", step: "release" };
+
+  // Each step takes only its own reasons away, so its words say when the mail stays out.
+  const ways: Way[] = [];
+  const stays = (mine: string[]) => (holds.some((reason) => !mine.includes(reason)) ? " This mail stays out for its other reasons." : "");
+  if (copy) ways.push({ text: `If you know this address, you can trust it. Iris then reads each mail from it.${stays(["sender"])}`, step: "trust", label: "Trust this sender" });
+  const checks = holds.filter((reason) => RELEASABLE.includes(reason));
+  if (checks.length && !mail.gone) {
+    const rest = stays(RELEASABLE);
+    const what = [...(checks.some((r) => r !== "link") ? ["its sender"] : []), ...(checks.includes("link") ? ["its links"] : [])].join(" and ");
+    ways.push({ text: rest ? `If you know that ${what} ${what === "its sender" ? "is" : "are"} honest, you can say so.${rest}` : "If you know that this mail is honest, you can let it in.", step: "release", label: !rest ? "Let it in" : what === "its sender" ? "It is honest" : "They are honest" });
+  }
+  // What the person cannot take away here.
+  if (holds.includes("phishing")) ways.push({ text: "You cannot let this mail in, because its words are a reason." });
+  else if (holds.includes("spam") && !mail.gone) ways.push({ text: "Iris follows your mail provider for spam. If this mail is honest, move it out of spam in your mailbox." });
+  return { held: true, waits: false, why, near, ways };
 }

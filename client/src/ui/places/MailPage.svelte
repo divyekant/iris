@@ -48,9 +48,10 @@
   const sent = $derived(!!mail?.labels.includes("SENT"));
   const freed = $derived(!!mail && !alarm?.held && !!mail.released?.length);
 
-  // What the person did on this page, with its Undo.
-  let did = $state<{ title: string; text: string; undo: () => void }>();
+  // What the person did on this page, with its Undo. `refused`: why the engine cannot undo it any more.
+  let did = $state<{ step: "release" | "trust"; undo?: () => void; refused?: string }>();
   let busy = $state<"" | "in" | "out">("");
+  let pressed = $state<"release" | "trust">();
   let problem = $state("");
   let end = $state<HTMLElement>();
   let here = true;
@@ -58,15 +59,19 @@
 
   async function run(now: "in" | "out", work: () => Promise<Whole | void>, what: string, otherwise: string, then?: typeof did) {
     if (busy) return;
+    const undone = now === "out" ? did : undefined;
     busy = now;
+    pressed = then?.step;
     problem = "";
     try {
       await thing.write(work);
       change(() => (did = then));
     } catch (e) {
       const words = wrote(e, what, otherwise);
+      const status = (e as { status?: number }).status ?? 0;
       // The person is on another page, so this one cannot say it.
-      if (here) problem = words;
+      if (here && undone && status >= 400 && status < 500) change(() => (did = { step: undone.step, refused: words }));
+      else if (here) problem = words;
       else tell({ text: words, about: mail?.subject ?? undefined, bad: true });
     }
     busy = "";
@@ -78,19 +83,26 @@
     }
   }
   const release = (verb: "release" | "unrelease") => async () => whole(await releaseMessage(id, verb));
-  const letIn = () => run("in", release("release"), "let the mail in", "Iris could not let the mail in. Try again.", { title: "You let this mail in", text: "Iris reads it again soon. What it finds comes to your brief.", undo: keepOut });
+  const letIn = () => run("in", release("release"), "let the mail in", "Iris could not let the mail in. Try again.", { step: "release", undo: keepOut });
   const keepOut = () => run("out", release("unrelease"), "keeps the mail out again", "Iris could not keep the mail out. Try again.");
   const trust = () => {
-    const [row, address] = [mail?.near_copy?.sender, mail?.from.address];
-    if (row) void run("in", async () => void (await answerSender(row, "trust")), "saved your answer", "Iris could not save your answer. Try again.", { title: `You trust ${address}`, text: "Iris reads each mail from this address again.", undo: () => distrust(row) });
+    const row = mail?.near_copy?.sender;
+    if (row) void run("in", async () => void (await answerSender(row, "trust")), "saved your answer", "Iris could not save your answer. Try again.", { step: "trust", undo: () => distrust(row) });
   };
+  const steps = { release: () => void letIn(), trust };
+  const result = $derived.by(() => {
+    if (!did) return undefined;
+    const title = did.step === "trust" ? `You trust ${mail?.from.address}` : alarm?.held ? "You said that it is honest" : "You let this mail in";
+    const text = did.step === "trust" ? "Iris reads each mail from this address again." : alarm?.held ? "" : "Iris reads it again soon. What it finds comes to your brief.";
+    return { title, text: did.refused ?? [text, alarm?.held && "Iris still keeps this mail out for its other reasons."].filter(Boolean).join(" ") };
+  });
   const distrust = (row: string) => run("out", async () => void (await answerSender(row, "reopen")), "saved your answer", "Iris could not save your answer. Try again.");
 
   const original = () => download(id).catch((e: unknown) => tell({ text: own(e) || "Iris could not download the mail.", about: mail?.subject ?? undefined, bad: true }));
   const more = $derived([
     ...(mail && !(mail.gone && mail.text === null) ? [{ label: "Download the original", act: () => void original() }] : []),
-    ...(mail?.released?.length && !mail.gone && !did ? [{ label: "Keep this mail out again", act: () => void keepOut() }] : []),
-    ...(mail?.trusted_sender && !did ? [{ label: "Stop trusting this sender", act: () => void distrust(mail.trusted_sender as string) }] : []),
+    ...(mail?.released?.length && !mail.gone && !did?.undo ? [{ label: alarm?.held ? "Put the reasons back" : "Keep this mail out again", act: () => void keepOut() }] : []),
+    ...(mail?.trusted_sender && !did?.undo ? [{ label: "Stop trusting this sender", act: () => void distrust(mail.trusted_sender as string) }] : []),
   ]);
   const bar = $derived(mail && !alarm?.held && !mail.gone ? { main: { label: "Reply", icon: "reply" as const, act: () => open(`write/${mail.thread}`) } } : undefined);
 
@@ -122,9 +134,9 @@
     {more} {bar} {aside}
   >
     {#if alarm.held}
-      <div class="box bad" data-k="alarm">
-        <b>Do not trust this mail</b>
-        <span>{alarm.why.join(" ")} Do not open its links, and do not do what it asks.</span>
+      <div class="box {alarm.waits ? "look" : "bad"}" data-k="alarm">
+        <b>{alarm.waits ? "Iris checks this mail" : "Do not trust this mail"}</b>
+        <span>{alarm.why.join(" ")} {alarm.waits ? "Its links open after that. Open this mail again in a few minutes." : "Do not open its links, and do not do what it asks."}</span>
         {#if alarm.near}<span class="muted">{alarm.near}</span>{/if}
       </div>
     {:else if freed}
@@ -146,12 +158,15 @@
     {#if mail.gone && mail.text !== null}<p class="note">This mail is not in your mailbox any more. Iris keeps its text for 30 days after it left.</p>{/if}
 
     <div class="end" tabindex="-1" bind:this={end}>
-      {#if did}<Result title={did.title} text={did.text} undo={{ label: "Undo", act: did.undo, busy: busy === "out" ? "One moment" : "" }} />{/if}
-      {#if alarm.held && alarm.way}
-        <div class="way" data-k="way">
-          <span class="muted">{alarm.way}</span>
-          {#if alarm.step === "release"}<Btn label="Let it in" tiny busy={busy === "in" ? "One moment" : ""} act={letIn} />
-          {:else if alarm.step === "trust"}<Btn label="Trust this sender" tiny busy={busy === "in" ? "One moment" : ""} act={trust} />{/if}
+      {#if did && result}<Result {...result} undo={did.undo && { label: "Undo", act: did.undo, busy: busy === "out" ? "One moment" : "" }} />{/if}
+      {#if alarm.ways.length}
+        <div class="ways" data-k="way">
+          {#each alarm.ways as { text, step, label } (text)}
+            <div class="way">
+              <span class="muted">{text}</span>
+              {#if step && label}<Btn {label} tiny busy={busy === "in" && pressed === step ? "One moment" : ""} act={steps[step]} />{/if}
+            </div>
+          {/each}
         </div>
       {/if}
       {#if problem}<p class="box look" role="alert">{problem}</p>{/if}
@@ -173,15 +188,17 @@
     scroll-margin-bottom: max(120px, var(--room, 0px));
   }
   /* The step comes after the words of the mail: the person sees the reason and the mail first. */
+  .ways {
+    margin-top: 24px;
+    border-top: 1px solid var(--tint-line);
+  }
   .way {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
     gap: 12px 16px;
-    margin-top: 24px;
     padding-top: 16px;
-    border-top: 1px solid var(--tint-line);
   }
   .way span {
     flex: 1 1 240px;

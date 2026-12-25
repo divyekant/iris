@@ -92,12 +92,69 @@ test("spam and a mail that left the mailbox have no step that cannot work", asyn
   const spam = await start(DESKTOP, "m-9106");
   await spam.getByText("move it out of spam in your mailbox").waitFor();
   assert.equal(await button(spam, "Let it in").count(), 0);
+  // The person can still say that its link is honest. The mail stays out, and the words say so.
+  await button(spam, "They are honest").click();
+  await spam.getByRole("status").filter({ hasText: "You said that it is honest" }).getByText("Iris still keeps this mail out for its other reasons.").waitFor();
+  assert.equal(await spam.locator(".box.bad").innerText(), "Do not trust this mail\nYour mail provider says that it is spam. Do not open its links, and do not do what it asks.");
+  assert.deepEqual([await spam.locator("[data-mail] a").count(), await button(spam, "Reply").count()], [0, 0]);
+  await spam.getByRole("status").getByRole("button", { name: "Undo" }).click();
+  await button(spam, "They are honest").waitFor();
   await spam.close();
 
   const gone = await start(DESKTOP, "m-9103");
   await gone.getByText("This mail left your mailbox more than 30 days ago, so Iris removed its text.").waitFor();
   assert.deepEqual([await button(gone, "Reply").count(), await button(gone, "More").count()], [0, 0]);
   await gone.close();
+});
+
+test("a mail whose links Iris did not check yet has no link and no reply", async () => {
+  const page = await start(DESKTOP, "m-9109");
+  assert.match(await page.locator(".box.look").innerText(), /^Iris checks this mail\nIris did not check its links yet\./);
+  assert.deepEqual([await page.locator("[data-mail] a").count(), await button(page, "Reply").count(), await page.locator(".way").count()], [0, 0, 0]);
+  await page.close();
+});
+
+test("a look-alike sender with a bad link has both steps, and each one takes its own reason away", async () => {
+  const page = await start(PHONE, "m-9110");
+  await page.getByText("You cannot let this mail in, because its words are a reason.").waitFor();
+  await button(page, "Trust this sender").click();
+  await page.getByRole("status").filter({ hasText: "You trust pay@northwlnd.example" }).getByText("Iris still keeps this mail out for its other reasons.").waitFor();
+  assert.equal(await page.getByText("You know northwind.example.").count(), 0);
+  await button(page, "They are honest").click();
+  await page.getByRole("status").filter({ hasText: "You said that it is honest" }).waitFor();
+  assert.equal(await page.locator(".way button").count(), 0);
+  // Both ways back are there: the last one on the page, the other one under More.
+  await page.getByRole("status").getByRole("button", { name: "Undo" }).click();
+  await button(page, "They are honest").waitFor();
+  await button(page, "More").click();
+  await page.getByRole("button", { name: "Stop trusting this sender" }).click();
+  await button(page, "Trust this sender").waitFor();
+  assert.deepEqual(page.errors, []);
+  await page.close();
+});
+
+test("an undo that the engine refuses says why and loses its button", async () => {
+  const page = await start(DESKTOP, "m-9101");
+  await button(page, "Let it in").click();
+  const done = page.getByRole("status").filter({ hasText: "You let this mail in" });
+  await done.getByRole("button", { name: "Undo" }).waitFor();
+  // No answer is not a refusal: the undo stays.
+  await page.route("**/api/messages/m-9101/unrelease", (r) => r.fulfill(json({ error: "The disk is full." }, 500)));
+  await done.getByRole("button", { name: "Undo" }).click();
+  await page.getByRole("alert").getByText("The disk is full.").waitFor();
+  assert.equal(await done.getByRole("button", { name: "Undo" }).count(), 1);
+  // New content ended the release.
+  await page.unroute("**/api/messages/m-9101/unrelease");
+  await page.route("**/api/messages/m-9101/unrelease", (r) => r.fulfill(json({ error: "You did not release this mail." }, 409)));
+  await done.getByRole("button", { name: "Undo" }).click();
+  await done.getByText("You did not release this mail.").waitFor();
+  assert.deepEqual([await done.getByRole("button").count(), await page.getByRole("alert").count()], [0, 0]);
+  await page.unroute("**/api/messages/m-9101/unrelease");
+  await button(page, "More").click();
+  await page.getByRole("button", { name: "Keep this mail out again" }).click();
+  await button(page, "Let it in").waitFor();
+  assert.deepEqual(page.errors, []);
+  await page.close();
 });
 
 test("a step that fails says so and changes nothing, now or later", async () => {
@@ -158,7 +215,7 @@ test("an item that does not answer hides nothing", async () => {
 for (const [name, viewport] of [["a small phone", { width: 320, height: 300 }], ["a phone", PHONE.viewport]])
   test(`each kind of mail fits on ${name}`, async () => {
     const page = await opens({ ...PHONE, viewport });
-    for (const id of ["m-9101", "m-9102", "m-9103", "m-9104", "m-9105", "m-9106", "m-9107", "m-9108"]) {
+    for (const id of ["m-9101", "m-9102", "m-9103", "m-9104", "m-9105", "m-9106", "m-9107", "m-9108", "m-9109", "m-9110"]) {
       await page.evaluate((to) => (location.hash = to), `#/find/${id}`);
       await page.locator(`[data-mail=${id}]`).waitFor();
       assert.deepEqual(await misfits(page), [], id);

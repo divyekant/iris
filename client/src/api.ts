@@ -213,6 +213,8 @@ export type Message = Summary & {
   text: string | null;
   gone: boolean;
   hostile: string[];
+  /** Why Iris keeps the mail out now: marks that the person did not release, "spam", "sender", "check" (its link check waits) or "other". Empty: Iris does not hold it. */
+  holds: string[];
   /** The kind of the From sender (spec 1 section 6.7). */
   sender_kind?: "person" | "service" | "stranger" | "hostile";
   /** The sender when only its look-alike domain makes it hostile: you can trust it (issue #49). */

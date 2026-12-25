@@ -248,6 +248,7 @@ export function message(id: string): Message | undefined {
     text: ASK_MAIL[id] ?? `${source.quote ?? item.title}\n\nThis is a fixture message, made from the open model examples.`,
     gone: false,
     hostile: [],
+    holds: [],
     items: items.filter((i) => i.sources.some((s) => s.message === id)).map((i) => i.id),
   };
 }
@@ -368,7 +369,7 @@ function askMail(id: string): Message | undefined {
   const text = ASK_MAIL[id];
   if (text === undefined) return undefined;
   const s = summaryOf(id) as Summary;
-  return { ...s, to: "you@example.com", cc: null, text, gone: false, hostile: [], items: [] };
+  return { ...s, to: "you@example.com", cc: null, text, gone: false, hostile: [], holds: [], items: [] };
 }
 
 /** POST /api/ask: a fixed answer for each kind of question, with no model. */
@@ -793,7 +794,7 @@ function briefNow(): Brief {
 
 /** Accept, decline or reopen a sender of the gate, as the engine does. */
 export function answerSender(id: string, answer: string): GateAnswer | undefined {
-  if (id === "p-9102" && ["trust", "reopen"].includes(answer)) return trust(answer);
+  if (["p-9102", "p-9110"].includes(id) && ["trust", "reopen"].includes(answer)) return trust(id, answer);
   const sender = senders.find((s) => s.id === id);
   if (!sender || !["accept", "decline", "reopen"].includes(answer)) return undefined;
   state.set(id, answer === "accept" ? "accepted" : answer === "decline" ? "declined" : "waiting");
