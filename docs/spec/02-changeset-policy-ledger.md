@@ -2,7 +2,7 @@
 
 - Status: draft, for the approval of the maintainer
 - Applies to: release 2 ("Apply"). Parts for releases 3 to 5 are marked.
-- Open model version: 1.4
+- Open model version: 1.5
 - Related: [Specification 1](01-mirror-store-forms.md), the manifesto and the
   experience document "Iris: the ideal experience"
 
@@ -202,7 +202,7 @@ documents in `schema/examples/` (files `changeset*.json`).
 
 ```json
 {
-  "model": "iris/1.4",
+  "model": "iris/1.5",
   "id": "cs-77",
   "revision": 1,
   "author": { "kind": "agent", "name": "Claude Code", "session": "se-12", "job": "j-142" },
@@ -1285,7 +1285,7 @@ and goes through the policy as an agent changeset does. A rule with
 | `iris ledger [filters]` | Lists ledger entries. | host | 2 |
 | `iris draft <thread> <file>`, `iris send <draft>` | Adds write actions. `iris nudge <c-id>` is not built (decision D8, section 7.5). | both | 3 |
 | `iris write <t-id or m-id> [--intent <text>]` | Writes a draft of a reply in the voice of the owner with one model call, and one more call if the answer is not a valid draft and not a refusal (decision D7). It saves the draft in the store and prints it. It sends nothing and adds no action. It opens the store directly (section 8.1). | host | 3 |
-| `iris wait`, `iris ask` | Ends the session and waits, or asks the person. | session | 5 |
+| `iris wait`, `iris ask` | Ends the session and waits, or asks the person. `iris ask --option <answer>` offers one or two short answers. | session | 5 |
 
 Each form of `iris mirror` and `iris understand` (also `iris mirror verify`
 and `iris understand --estimate`) writes two more local changes before its

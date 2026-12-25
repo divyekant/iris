@@ -131,6 +131,9 @@ pub struct Event {
     pub by: By,
     pub wait: Option<Wait>,
     pub question: Option<String>,
+    /// The short answers that the agent offers with the question. Empty
+    /// for none.
+    pub options: Vec<String>,
     pub answer: Option<String>,
     pub end: Option<End>,
     pub why: Option<String>,
@@ -257,6 +260,7 @@ pub fn edit_in(
 struct Move<'a> {
     wait: Option<Wait>,
     question: Option<&'a str>,
+    options: &'a [String],
     answer: Option<&'a str>,
     end: Option<End>,
     why: Option<&'a str>,
@@ -281,10 +285,14 @@ fn add_event(c: &Connection, job: i64, state: State, by: By, m: Move, now_ms: i6
     } else {
         now_ms
     };
+    let options = match m.options {
+        [] => None,
+        o => Some(serde_json::to_string(o).map_err(std::io::Error::other)?),
+    };
     c.execute(
         "INSERT INTO job_event
-           (job_id, at, state, by, wait_thread, wait_until, question, answer, end_kind, why)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+           (job_id, at, state, by, wait_thread, wait_until, question, answer, end_kind, why, options)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
         params![
             job,
             now_ms,
@@ -296,6 +304,7 @@ fn add_event(c: &Connection, job: i64, state: State, by: By, m: Move, now_ms: i6
             m.answer,
             m.end.map(End::as_str),
             m.why,
+            options,
         ],
     )?;
     Ok(())
@@ -362,6 +371,37 @@ pub fn check_text(text: &str, max: usize) -> std::result::Result<(), String> {
     Ok(())
 }
 
+/// The check of the short answers that an agent offers with a question: at
+/// most [`OPTIONS`], each one line of 1 to [`OPTION_CHARS`] characters, and
+/// no two the same. The page shows each one as a button, so a longer answer
+/// belongs in the question.
+pub fn check_options(options: &[String]) -> std::result::Result<(), String> {
+    // Characters that nobody sees, or that turn the direction of the text:
+    // the person must read on the button what the job gets.
+    let hidden = |c: char| {
+        c.is_control()
+            || matches!(c, '\u{ad}' | '\u{61c}' | '\u{180e}' | '\u{200b}'..='\u{200f}'
+                | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}')
+    };
+    let short = |o: &String| {
+        !o.trim().is_empty() && o.chars().count() <= OPTION_CHARS && !o.chars().any(hidden)
+    };
+    if options.len() > OPTIONS || !options.iter().all(short) {
+        return Err(format!(
+            "give at most {OPTIONS} options, each one line of 1 to {OPTION_CHARS} characters"
+        ));
+    }
+    if options.len() == 2 && options[0].trim() == options[1].trim() {
+        return Err("the two options are the same".into());
+    }
+    Ok(())
+}
+
+/// The most short answers of one question.
+pub const OPTIONS: usize = 2;
+/// The most characters of one short answer.
+pub const OPTION_CHARS: usize = 24;
+
 /// Refuses unless `session` is a session of `job` that did not end.
 fn open_in(c: &Connection, session: i64, job: i64) -> Result<()> {
     let open: bool = c.query_row(
@@ -390,11 +430,12 @@ pub fn session_ask(
     session: i64,
     job: i64,
     question: &str,
+    options: &[String],
     now_ms: i64,
 ) -> Result<()> {
     transaction(store, |c| {
         open_in(c, session, job)?;
-        ask_in(c, job, question, None, now_ms)
+        ask_options_in(c, job, question, options, None, now_ms)
     })
 }
 
@@ -429,6 +470,19 @@ pub fn ask_in(
     why: Option<&str>,
     now_ms: i64,
 ) -> Result<()> {
+    ask_options_in(c, job, question, &[], why, now_ms)
+}
+
+/// [`ask_in`] with the short answers `options` ([`check_options`]).
+fn ask_options_in(
+    c: &Connection,
+    job: i64,
+    question: &str,
+    options: &[String],
+    why: Option<&str>,
+    now_ms: i64,
+) -> Result<()> {
+    check_options(options).map_err(Error::Refused)?;
     // A question is later than each earlier event of its job, so the
     // `updated` time of a job in `needs_you` names one question: an answer
     // binds to it ([`Asked`]), even when the clock gives the same
@@ -436,6 +490,7 @@ pub fn ask_in(
     let at = now_ms.max(get_in(c, job)?.updated_ms.saturating_add(1));
     let m = Move {
         question: Some(question),
+        options,
         why,
         ..Move::default()
     };
@@ -702,6 +757,10 @@ fn event_of(r: &Row) -> rusqlite::Result<Event> {
         answer: r.get(6)?,
         end: named_opt(r, 7, End::parse)?,
         why: r.get(8)?,
+        options: match r.get::<_, Option<String>>(9)? {
+            None => Vec::new(),
+            Some(t) => serde_json::from_str(&t).map_err(|_| bad(9, &t))?,
+        },
     })
 }
 
@@ -752,7 +811,8 @@ pub fn page_in(
 /// Call `f` for each event of `job`, in order.
 fn each_event(c: &Connection, job: i64, mut f: impl FnMut(Event) -> Result<()>) -> Result<()> {
     let mut q = c.prepare(
-        "SELECT at, state, by, wait_thread, wait_until, question, answer, end_kind, why
+        "SELECT at, state, by, wait_thread, wait_until, question, answer, end_kind, why,
+                options
          FROM job_event WHERE job_id = ?1 ORDER BY id",
     )?;
     let mut rows = q.query([job])?;
@@ -823,6 +883,9 @@ fn event_json(e: &Event) -> Value {
         if let Some(v) = v {
             m.insert(key.into(), v.as_str().into());
         }
+    }
+    if !e.options.is_empty() {
+        m.insert("options".into(), e.options.clone().into());
     }
     if let Some(end) = e.end {
         m.insert("end".into(), end.as_str().into());

@@ -133,6 +133,11 @@ pub enum Command {
     Ask {
         /// The question, at most 2000 characters.
         question: String,
+        /// A short answer that the person can press, at most 24 characters.
+        /// Give it one or two times. The person can always write another
+        /// answer.
+        #[arg(long = "option", value_name = "ANSWER")]
+        options: Vec<String>,
     },
     /// In a job workspace: the job is complete. The session ends, and Iris
     /// removes the mail files of the workspace. A verb of a session only.
@@ -1009,10 +1014,13 @@ fn session_run(path: &std::path::Path, c: &Command) -> Result<(), socket::Failur
         );
         return Ok(());
     }
-    if let Command::Ask { question } = c {
+    if let Command::Ask { question, options } = c {
         // The ask ends this session: after a lost answer, `iris status` in
         // a new session, or the job page, shows the state of the job.
-        let args = serde_json::json!({ "question": question });
+        let mut args = serde_json::json!({ "question": question });
+        if !options.is_empty() {
+            args["options"] = options.clone().into();
+        }
         let r = socket::request_at(path, "ask", args, socket::ANSWER_WAIT, "iris status")
             .map_err(unreachable)?;
         println!(

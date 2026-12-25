@@ -614,7 +614,7 @@ fn work(store: &Store, me: &Author, line: &[u8]) -> Result<Done, Failure> {
         }
         Some("wait") => Err(usage("wait is a verb of a session")),
         Some("ask") if session => {
-            only(&["question"])?;
+            only(&["question", "options"])?;
             ask(store, me, args).map(Done::Value)
         }
         Some("ask") => Err(usage("ask is a verb of a session")),
@@ -866,13 +866,19 @@ fn ask(
         .ok_or_else(|| Failure::new(code::ERROR, "the session has no job"))?;
     let question = text(args, "question")?.ok_or_else(|| usage("give the question"))?;
     iris_job::check_text(question, 2000).map_err(usage)?;
+    let options: Vec<String> = match args.get("options") {
+        None | Some(Value::Null) => Vec::new(),
+        Some(o) => serde_json::from_value(o.clone())
+            .map_err(|_| usage("options must be a list of texts"))?,
+    };
+    iris_job::check_options(&options).map_err(usage)?;
     let session = me
         .session
         .as_deref()
         .and_then(iris_job::parse_session_id)
         .ok_or_else(|| Failure::new(code::ERROR, "the session has no ID"))?;
     let now = crate::engine::now_ms();
-    iris_job::session_ask(store, session, job, question, now).map_err(|e| match e {
+    iris_job::session_ask(store, session, job, question, &options, now).map_err(|e| match e {
         iris_job::Error::Refused(why) => Failure::new(code::DENIED, why),
         e => Failure::new(code::ERROR, e.to_string()),
     })?;
