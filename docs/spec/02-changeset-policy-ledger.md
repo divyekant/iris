@@ -145,6 +145,24 @@ the same request. If the submit denies the action (for example, a date that
 is not valid), nothing stays. If the engine stops before the apply, the next
 tick applies the approved action.
 
+There is one exception, for Later (card R6-41,
+`docs/specs/2026-12-25-later-and-decisions.md`). When the person sets a
+commitment aside with `POST /api/later`, the submit, the approval and the
+apply of `defer` are one transaction. `POST /api/later/remove` starts and
+applies the undo of each applied `defer` entry in one transaction too. A
+state verb makes no call to a provider, so this holds no lock on a network.
+The changeset, the approval, the checks and the ledger entry are the same as
+above.
+
+- If the engine stops before the commit, nothing stays: no changeset, no
+  approval and no entry. The tick has nothing to apply, and the person sends
+  the request again.
+- If the engine stops after the commit, the change is complete. A retry of
+  the same day adds nothing. A retry of the remove finds a commitment that
+  is not deferred, and changes nothing.
+- If the apply refuses or fails, the transaction rolls back and the request
+  gets 409. The ledger has no `failed` row for it.
+
 The undo of the action is one action with the verb `restore` (section 7.4).
 Its apply sets the old values, sets the sender ID of each party from its
 address again, and deletes the correction rows of the entry (their IDs are in
