@@ -1,0 +1,293 @@
+<!--
+  The frame of the new look (docs/specs/2026-12-25-new-look.md, "The frame").
+  Desktop: the places, the list and the page side by side. Phone: the list or the open
+  page as a sheet, and one bar at the bottom.
+-->
+<script lang="ts">
+  import { access } from "../access.svelte.ts";
+  import type { IconName } from "./icons";
+  import { back, backName, go, nav, open, up, upName } from "./nav.svelte.ts";
+  import Icon from "./parts/Icon.svelte";
+  import NotYet from "./places/NotYet.svelte";
+  import { NAMES, PLACES, type Place } from "./route";
+  import { screen } from "./screen.svelte.ts";
+
+  const [settings, ...first] = [...PLACES].reverse();
+  const top = first.reverse();
+  const title = $derived(NAMES[nav.list || nav.place]);
+  // Write is a page over the place, not a place. A reply and a draft have their own addresses.
+  const writing = $derived(/^write(\/|$)/.test(nav.page));
+  const write = () => writing || open("write");
+</script>
+
+{#snippet place(name: Place, look: string)}
+  <button type="button" class={look} class:on={nav.place === name} aria-current={nav.place === name ? (writing ? "true" : "page") : undefined} onclick={() => go(name)}>
+    <Icon name={name as IconName} size={screen.small ? 22 : 20} />
+    <span>{NAMES[name]}</span>
+  </button>
+{/snippet}
+{#snippet pen(look: string)}
+  <button type="button" class="{look} pen" aria-current={writing ? "page" : undefined} onclick={write}>
+    <Icon name="pen" size={screen.small ? 22 : 20} />
+    <span>Write</span>
+  </button>
+{/snippet}
+
+<!-- The Mac app drags its window by the empty parts that have data-tauri-drag-region. -->
+<div class="app" class:sheet={screen.small && !!nav.page}>
+  {#if access.problem}<p class="band" role="alert">{access.problem}</p>{/if}
+  {#if !screen.small}
+    <nav class="rail" aria-label="Places" data-tauri-drag-region>
+      <p class="mark voice" data-tauri-drag-region>
+        <svg width="28" height="28" viewBox="0 0 24 24" aria-hidden="true">
+          <circle cx="12" cy="12" r="9.5" fill="none" stroke="currentColor" stroke-width="2" />
+          <circle cx="12" cy="12" r="4" fill="currentColor" />
+        </svg>
+        Iris
+      </p>
+      {#each top as name (name)}{@render place(name, "place")}{/each}
+      {@render pen("place")}
+      <span class="gap" data-tauri-drag-region></span>
+      {@render place(settings, "place")}
+    </nav>
+  {/if}
+  {#if !(screen.small && nav.page)}
+    <section class="list" aria-label={title}>
+      <header class="top" data-tauri-drag-region>
+        {#if nav.list}
+          <button type="button" class="back" onclick={up}><Icon name="back" line={2} /><span>{upName()}</span></button>
+        {/if}
+        <h1 class="voice">{title}</h1>
+      </header>
+      {#if screen.small}<NotYet />{/if}
+    </section>
+  {/if}
+  {#if nav.page || !screen.small}
+    <main class="pane">
+      {#if nav.page && (screen.small || nav.trail.length)}
+        <div class="strip"><button type="button" class="back" onclick={back}><Icon name="back" line={2} /><span>{backName()}</span></button></div>
+      {/if}
+      <NotYet />
+    </main>
+  {/if}
+</div>
+{#if screen.small}
+  <nav class="dock" aria-label="Places">
+    {#each top as name (name)}{@render place(name, "tab")}{/each}
+    {@render place(settings, "tab")}
+    {@render pen("tab")}
+  </nav>
+{/if}
+
+<style>
+  .app {
+    display: grid;
+    grid-template: auto minmax(0, 1fr) / 88px clamp(376px, 31vw, 480px) minmax(0, 1fr);
+    height: 100%;
+    background: var(--color-page);
+  }
+  /* A state that changes each page: over the full width. */
+  .band {
+    grid-column: 1 / -1;
+    display: flex;
+    align-items: center;
+    min-height: 56px;
+    padding: 8px 24px;
+    background: var(--color-warning);
+    color: var(--color-on-warning);
+  }
+
+  .rail {
+    grid-row: 2;
+    grid-column: 1;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding: 24px 0 16px 8px;
+    overflow: hidden;
+    background: var(--color-rail);
+    color: color-mix(in srgb, var(--color-rail-text) 72%, var(--color-rail));
+  }
+  /* The window buttons of the Mac app stand at the top of the rail. */
+  :global(:root[data-shell="mac"]) .rail {
+    padding-top: 48px;
+  }
+  .mark {
+    display: grid;
+    justify-items: center;
+    gap: 4px;
+    margin: 0 8px 12px 0;
+    color: var(--color-rail-text);
+    line-height: 1.25rem;
+  }
+  .gap {
+    flex: 1;
+  }
+  .place {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    min-height: 56px;
+    padding-right: 8px;
+    border-radius: var(--radius-lg) 0 0 var(--radius-lg);
+    font-size: var(--font-size--1);
+    font-weight: 500;
+    line-height: 1rem;
+    transition: color var(--time-fast) var(--ease);
+  }
+  .place:hover {
+    color: var(--color-rail-text);
+  }
+  .place:focus-visible {
+    border-radius: var(--radius-lg);
+    outline-offset: -4px;
+  }
+  .place.pen {
+    margin-top: 16px;
+  }
+  /* The open place and its list are one surface, with round corners between them. */
+  .place.on {
+    background: var(--color-list);
+    color: var(--color-text);
+  }
+  .place.on::before,
+  .place.on::after {
+    content: "";
+    position: absolute;
+    right: 0;
+    width: 12px;
+    height: 12px;
+    pointer-events: none;
+  }
+  .place.on::before {
+    top: -12px;
+    background: radial-gradient(circle at 0 0, transparent 11.5px, var(--color-list) 12px);
+  }
+  .place.on::after {
+    bottom: -12px;
+    background: radial-gradient(circle at 0 100%, transparent 11.5px, var(--color-list) 12px);
+  }
+
+  .list {
+    grid-row: 2;
+    grid-column: 2;
+    overflow: hidden auto;
+    background: var(--color-list);
+  }
+  .top {
+    padding: 24px 16px 8px 24px;
+  }
+  .top h1 {
+    font-size: var(--font-size-4);
+    line-height: 2.25rem;
+    letter-spacing: -0.01em;
+    text-wrap: balance;
+  }
+  .pane {
+    grid-row: 2;
+    grid-column: 3;
+    overflow: hidden auto;
+    background: var(--color-page);
+  }
+  .strip {
+    display: flex;
+    align-items: center;
+    min-height: 48px;
+    padding: 0 8px;
+  }
+  .back {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    max-width: 100%;
+    min-height: 44px;
+    padding: 0 12px 0 8px;
+    border-radius: var(--radius-full);
+    font-weight: 500;
+    transition: background var(--time-fast) var(--ease);
+  }
+  .back:hover {
+    background: var(--tint-text);
+  }
+  .back span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .top .back {
+    margin: -12px 0 4px -12px;
+  }
+
+  @media (max-width: 880px) {
+    .app {
+      display: flex;
+      flex-direction: column;
+      padding-top: env(safe-area-inset-top);
+      background: var(--color-list);
+    }
+    .list,
+    .pane {
+      flex: 1;
+      padding-bottom: calc(96px + env(safe-area-inset-bottom));
+    }
+    .band {
+      padding: 8px 16px;
+    }
+    .top {
+      padding: 24px 16px 8px 20px;
+    }
+    .dock {
+      position: fixed;
+      right: 8px;
+      bottom: max(8px, env(safe-area-inset-bottom));
+      left: 8px;
+      display: flex;
+      gap: 4px;
+      padding: 4px;
+      border-radius: 32px;
+      background: var(--color-dock);
+      box-shadow: 0 0 0 1px var(--tint-line), var(--shadow);
+    }
+    .tab {
+      position: relative;
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 4px;
+      height: 56px;
+      border-radius: var(--radius-full);
+      color: var(--color-text-muted);
+      font-size: var(--font-size--1);
+      font-weight: 500;
+      line-height: 1rem;
+      white-space: nowrap;
+    }
+    .tab:active {
+      background: var(--tint-text-strong);
+    }
+    .tab.on {
+      color: var(--color-text);
+    }
+    .tab.on :global(svg) {
+      color: var(--color-primary);
+    }
+    /* Write is not a place. A thin line stands before it. */
+    .tab.pen {
+      margin-left: 4px;
+    }
+    .tab.pen::before {
+      content: "";
+      position: absolute;
+      top: 16px;
+      bottom: 16px;
+      left: -4px;
+      width: 1px;
+      background: var(--tint-line);
+    }
+  }
+</style>
