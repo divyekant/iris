@@ -26,6 +26,8 @@
   --keys: 0px;
   /* A field on the bar (FEET in places.ts) stands this high. With the keyboard open, it stands on the keyboard, and the bar is behind that. */
   --low: max(calc(var(--room) - 24px), calc(var(--keys) + 8px));
+  /* The room of the name of a line, such as "To". Letter.svelte makes it wider. */
+  --label: 40px;
 
   /* Fonts. The voice font is only for fixed words of Iris. */
   --font-family: Inter, system-ui, sans-serif;

@@ -7,9 +7,11 @@ import ActivityOutbox from "./places/ActivityOutbox.svelte";
 import Ask from "./places/Ask.svelte";
 import Brief from "./places/Brief.svelte";
 import Change from "./places/Change.svelte";
+import Did from "./places/Did.svelte";
 import Find from "./places/Find.svelte";
 import Seek from "./places/Seek.svelte";
 import Watch from "./places/Watch.svelte";
+import Write from "./places/Write.svelte";
 
 /** The lists: "find" is the main list of Find, and "find/todo" is its list "To do". */
 export const LISTS: Record<string, Component | undefined> = {
@@ -30,5 +32,7 @@ export const FEET: Record<string, Component | undefined> = {
 export const PAGES: [RegExp, Component<{ id: string }> | Component][] = [
   [/^ask$/, Ask],
   [/^cs-/, Change],
+  [/^l-/, Did],
   [/^w-/, Watch],
+  [/^write/, Write as Component<{ id: string }>],
 ];
