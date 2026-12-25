@@ -49,8 +49,10 @@
   const entry = $derived(did.made ? did.made.entry : it?.undo);
   const undo = (entry: string) => takeBack(id, doc, () => undecide(id, entry));
 
-  const who = $derived(it && by(it.item.issuer, distrusted(it.from)));
-  const name = $derived(item?.code && who?.name ? `${who.name} code` : (item?.title ?? ""));
+  const bad = $derived(!!it && distrusted(it.from));
+  const who = $derived(it && by(it.item.issuer, bad));
+  // The sender of a mail that Iris does not trust can put a false name in the title.
+  const name = $derived(bad ? (item?.code ? "A login code" : "An alert") : item?.code && who?.name ? `${who.name} code` : (item?.title ?? ""));
   const when = $derived(it?.from.mail?.received ?? it?.from.mail?.date ?? item?.created);
   const line = $derived([party(who), agoAt(when, now)].filter(Boolean).join(", "));
   const facts = $derived([
