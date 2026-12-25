@@ -121,6 +121,10 @@ test("mail that waits for money says so in each state, because no try of Iris en
   for (const say of [{ model_retry_at: LATER, model_fails: true }, { model_fails: true }, {}]) {
     const page = await start(DESKTOP, { say: { model: true, waits_model: 2, ...say } });
     await page.locator("main").getByText("2 new mails wait for your answer.").waitFor();
+    const lead = await page.locator("main .lead").innerText();
+    assert.match(lead, /[Ss]ay how much Iris may spend/);
+    assert.doesNotMatch(lead, /by itself|comes to your brief/);
+    assert.equal(await page.getByText("It approves no money.").count(), say.model_retry_at ? 1 : 0);
     await page.locator("main").getByRole("button", { name: "Say how much Iris may spend" }).waitFor();
     assert.deepEqual(page.errors, []);
     await page.close();

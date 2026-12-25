@@ -44,17 +44,20 @@
   const [title, line, text] = $derived.by(() => {
     // `error` is empty when the band above says what is wrong, so the end of the read counts.
     if (!now) return status.ready ? ["Iris could not load this.", "", "It tries again by itself."] : ["", "", ""];
+    // No try pays for mail that waits for money, so no state with such mail promises one.
+    if (until && held) return ["The AI does not answer", "Iris waits", `Iris calls it again only after ${agoAt(until)}. But the new mail also waits for you: Iris reads it after you say how much Iris may spend.`];
     if (until) return ["The AI does not answer", "Iris waits", `Iris tries again by itself at ${agoAt(until)}. Until then, your brief shows the mail that Iris read before.`];
     if (pays) return ["Iris waits for your answer", "The next try costs money", "The AI did not answer the last time. Say how much Iris may spend, and Iris tries it again."];
     // The status does not say if a call runs now, or if a mail is there for one.
     if (silent(now)) return ["The AI did not answer the last time", "Iris does not wait any more", "Iris tries it again by itself with the next mail that it reads. When the AI answers, the new mail comes to your brief. This can take a minute."];
+    if (held) return ["Iris does not wait for the AI now", "Iris waits for your answer", "Iris reads the new mail after you say how much Iris may spend."];
     // The end of the trouble does not prove an answer: a new key ends it too.
     return ["Iris does not wait for the AI now", "", "New mail comes to your brief when Iris has read it."];
   });
 </script>
 
 {#if title}
-  <Page {title} {line} face={{ icon: "clock", square: true }} bar={until ? { main: { label: "Try now", busy: busy ? "Trying" : "", act: () => void tryNow() }, tell: wrong } : undefined}>
+  <Page {title} {line} face={{ icon: "clock", square: true }} bar={until ? { main: { label: "Try now", busy: busy ? "Trying" : "", act: () => void tryNow() }, tell: wrong || (held ? "This ends the wait for the AI. It approves no money." : "") } : undefined}>
     <p class="lead">{text}</p>
     {#if held}
       <p class="note">{held}. <Way label="Say how much Iris may spend" act={() => open("model", { place: "settings", list: "" })} /></p>
