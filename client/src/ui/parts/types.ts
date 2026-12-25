@@ -2,6 +2,7 @@
 // the phone each draw it in their own way.
 import type { Snippet } from "svelte";
 import type { IconName } from "../icons";
+import type { Reply } from "../reply.svelte.ts";
 
 /** The mark in front of a row: the letters of a sender, or an icon. */
 export type FaceLook = {
@@ -47,12 +48,18 @@ export type Words = {
   title: string;
   /** Who wrote them, when it was not the person: "Iris wrote this for you". */
   by?: string;
+  /** The way back to the words before. It stands beside `by`. */
+  undo?: Step;
   /** The line above the words: who gets them, or the fields for people. */
   top?: string | Snippet;
   /** The button of the phone that opens the field, such as "Reply". With no button, a line that looks like the field opens it. */
   open?: { label: string; icon: IconName };
   /** What to check before Send, such as a day that Iris chose. */
   check?: string;
+  /** Why the last step failed. */
+  wrong?: string;
+  /** A mail (`replyTo`): the field shows the people, the files and the help of Iris in place of `top` and `tools`. */
+  reply?: Reply;
   /** Small buttons under the words, such as Attach, and the files. */
   tools?: Snippet;
 };
