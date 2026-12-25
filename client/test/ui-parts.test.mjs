@@ -146,6 +146,19 @@ test("a field for people over your words takes its own press", async () => {
   }
 });
 
+test("Send waits for all that the view asks for, and not only for words", async () => {
+  const page = await start(DESKTOP, "#/brief/c-4");
+  await page.getByRole("textbox", { name: "Reply to Dana" }).fill("Hi Dana, yes.");
+  const send = button(page, "Send");
+  assert.equal(await send.getAttribute("aria-disabled"), null);
+  await page.getByRole("textbox", { name: "To", exact: true }).fill("");
+  assert.equal(await send.getAttribute("aria-disabled"), "true");
+  assert.equal(await page.locator(".say .btn.go").count(), 0);
+  await send.click({ force: true });
+  assert.equal(await page.getByRole("status").count(), 0);
+  await page.close();
+});
+
 test("a press outside closes a menu whose button did not get the focus", async () => {
   // Safari gives no focus to a button that you press. A click with no pointer does the same here.
   const page = await start(DESKTOP, "#/brief/c-2");
@@ -154,17 +167,21 @@ test("a press outside closes a menu whose button did not get the focus", async (
     await button(page, name).dispatchEvent("click");
     const menu = page.getByRole("group", { name: label });
     await menu.waitFor();
+    // In each way that it closes, the keyboard goes back to its button. A press on a part that takes the keyboard gives it to that part.
+    const ways = [() => page.locator(".roll h1").click({ position: { x: 4, y: 4 } }), () => button(page, name).dispatchEvent("click"), () => button(page, name).click(), () => page.keyboard.press("Escape")];
+    for (const [i, close] of ways.entries()) {
+      if (i) await button(page, name).dispatchEvent("click");
+      await menu.waitFor();
+      await page.waitForFunction(() => document.activeElement?.closest(".menu"));
+      await close();
+      await menu.waitFor({ state: "detached" });
+      assert.equal(await focus(page), name, `way ${i}`);
+    }
+    await button(page, name).dispatchEvent("click");
+    await menu.waitFor();
     await page.locator("main h1").click({ position: { x: 4, y: 4 } });
     await menu.waitFor({ state: "detached" });
-    // Its button closes it with its own press, and Escape gives the keyboard back to the button.
-    await button(page, name).dispatchEvent("click");
-    await menu.waitFor();
-    await button(page, name).click();
-    await menu.waitFor({ state: "detached" });
-    await button(page, name).dispatchEvent("click");
-    await menu.waitFor();
-    await page.keyboard.press("Escape");
-    assert.equal(await focus(page), name);
+    assert.equal(await page.evaluate(() => document.activeElement.tagName), "ARTICLE");
   }
   await page.close();
 });
@@ -239,6 +256,24 @@ test("a question of Iris takes the place of the steps, and the keyboard starts a
   await button(page, "Approve").waitFor();
   assert.equal(await page.evaluate(() => document.activeElement.tagName), "ARTICLE", "The keyboard stays in the page.");
   await page.close();
+});
+
+test("while a question of Iris is open, nothing else on its page takes a press or the keyboard", async () => {
+  for (const options of [DESKTOP, PHONE]) {
+    const page = await start(options, "#/brief/c-3");
+    await button(page, "No").click();
+    const ask = page.getByRole("group", { name: "End this job?" });
+    await ask.waitFor();
+    const got = [];
+    for (let i = 0; i < 4; i++) got.push((await page.keyboard.press("Shift+Tab"), await page.evaluate(() => document.activeElement.closest(".text, aside, .more")?.className ?? "")));
+    assert.deepEqual(got, ["", "", "", ""]);
+    // The page takes the keyboard again after the answer.
+    await button(page, "Keep it").click();
+    await ask.waitFor({ state: "detached" });
+    await button(page, "More").click();
+    await page.getByRole("group", { name: "More" }).waitFor();
+    await page.close();
+  }
 });
 
 test("a page opens at its top, and the way back finds the place where you were", async () => {

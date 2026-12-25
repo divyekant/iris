@@ -9,6 +9,8 @@
   let missing = $state(false);
   let inside = $state(false);
   const full = $derived(!!words.text.trim() || inside);
+  // Send waits for the words, and for all that the view asks for, such as a person.
+  const ready = $derived(!!words.text.trim() && !words.send.off);
   // The field is as high as its words, up to a third of the window.
   $effect(() => {
     void words.text;
@@ -41,7 +43,7 @@
   {#if missing}<p class="why fine" role="alert">{words.empty}</p>{/if}
   {#if full}
     <div class="tools">{@render words.tools?.()}</div>
-    <Btn {...words.send} act={send} tone={words.text.trim() ? "go" : ""} off={!words.text.trim()} />
+    <Btn {...words.send} act={send} tone={ready ? "go" : ""} off={!ready} />
   {/if}
 </div>
 

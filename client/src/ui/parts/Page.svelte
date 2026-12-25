@@ -38,23 +38,26 @@
   let open = $state(false);
   let article = $state<HTMLElement>();
   $effect(() => called(title));
+  // A question of Iris is the only thing on its page that you can press.
+  const asks = $derived(!!bar?.ask);
   // The button that opened this page, or the last answer, is gone. The keyboard and the screen reader
   // go on in the page, and in a question of Iris at the answer that changes nothing.
   $effect(() => {
     void bar;
-    if (document.activeElement === document.body) (article?.querySelector<HTMLElement>(".asks button") ?? article)?.focus({ preventScroll: true });
+    const at = document.activeElement;
+    if (at === document.body || at?.closest("[inert]")) (article?.querySelector<HTMLElement>(".asks button") ?? article)?.focus({ preventScroll: true });
   });
 </script>
 
 {#snippet seldom()}
-  <div class="more">
+  <div class="more" inert={asks}>
     <Btn label="More" icon="more" tone="word" tiny={!screen.small} {open} act={() => change(() => (open = !open))} />
     {#if open}<Menu label="More" items={more} close={() => change(() => (open = false))} />{/if}
   </div>
 {/snippet}
 
 <!-- What stands around the page comes before the answers when it stands above them, so that the keyboard goes down the page in one way. -->
-{#snippet around()}{#if aside}<aside aria-label="Around this">{@render aside()}</aside>{/if}{/snippet}
+{#snippet around()}{#if aside}<aside aria-label="Around this" inert={asks}>{@render aside()}</aside>{/if}{/snippet}
 
 {#if screen.small}
   <div class="strip">
@@ -65,7 +68,7 @@
 <div class="scroll" {@attach keep(address(nav))}>
   <article class="page" class:wide={!aside} tabindex="-1" bind:this={article}>
     <div class="col">
-      <div class="text">
+      <div class="text" inert={asks}>
         {#if !screen.small && nav.trail.length}
           <button type="button" class="back up" onclick={back}><Icon name="back" line={2} /><span>{backName()}</span></button>
         {/if}
@@ -164,7 +167,6 @@
   }
   .page:has(:global(.asks)) :is(.text, aside) {
     opacity: 0.4;
-    pointer-events: none;
   }
   /* The facts stay in place while a long mail scrolls. */
   @media (width > 1240px) and (min-height: 640px) {
@@ -206,6 +208,9 @@
     }
     .strip .back {
       flex: 0 1 auto;
+    }
+    .strip .more[inert] {
+      opacity: 0.4;
     }
     h1 {
       text-wrap: pretty;

@@ -259,7 +259,7 @@ The browser keeps the choice, and `?look=old` goes back.
 | Words | `ui/parts/Say.svelte` | One line until you write. The view keeps the words, so they stay when the page closes. Send with no words says what is missing. |
 | Question | `ask` of `Bar` | Only before a step with no way back. It takes the place of the steps, the page steps back, and the keyboard starts at the answer that changes nothing. |
 | Result | `ui/parts/Result.svelte` | The violet card: what you decided, what it does, and Undo in the corner while there is a way back. |
-| Menus | `ui/parts/Menu.svelte`, `Later.svelte` | Escape, a press outside and a press on the button close a menu, and the keyboard goes back to the button. Later offers three days or any day of the next weeks. |
+| Menus | `ui/parts/Menu.svelte`, `Later.svelte` | Escape, a press outside and a press on the button close a menu, and the keyboard goes back to the button. A press on a part that takes the keyboard, such as the page, gives it to that part. Later offers three days or any day of the next weeks. |
 | Buttons | `ui/parts/Btn.svelte`, `Way.svelte` | `Btn` does something, `Way` goes to another page and has an arrow. Nothing is underlined. A button that waits for words is an outline, and a press says what is missing. |
 | Times | `ui/say.ts` | One form for each kind of time, in the zone of the owner: "9:41 AM", "Yesterday", "Nov 9", "2 days late". |
 

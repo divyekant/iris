@@ -13,6 +13,7 @@
   let { id }: { id: string } = $props();
   let said = $state("");
   let asks = $state(false);
+  let to = $state("Dana Whitfield");
   const undo = { label: "Undo", act: () => (said = "") };
   const TITLES: Record<string, string> = { "c-2": "Review contract section 4", "c-1": "Send the signed form for the office", "m-9": "Smaller inboxes, one year later" };
   const title = $derived(TITLES[id] ?? `The thing ${id}`);
@@ -29,7 +30,7 @@
                 hint: "Reply to Dana", empty: "Write your reply first.", top: id === "c-4" ? people : "Reply to Dana. Iris wrote this for you", check: "“Friday” comes from Iris, not from the mail. Check it before you send.",
                 get text() { return kept[id] ?? ""; },
                 set text(value) { kept[id] = value; },
-                send: { label: "Send", act: () => ((said = "Your reply leaves in one minute"), delete kept[id]) },
+                send: { label: "Send", off: !to, act: () => { if (to) (said = "Your reply leaves in one minute"), delete kept[id]; } },
               },
               no: { label: "Done", act: () => (said = "You marked it as done") },
             }
@@ -39,7 +40,7 @@
   );
 </script>
 
-{#snippet people()}To <input aria-label="To" value="Dana Whitfield" style="height: 44px" />{/snippet}
+{#snippet people()}To <input aria-label="To" bind:value={to} style="height: 44px" />{/snippet}
 {#snippet aside()}<Way label="Northwind contract" act={() => open("g-1")} />{/snippet}
 
 <Page {title} face={{ text: "DW" }} line="Dana Whitfield waits for this" chip={{ text: "Today", tone: "soon" }} bar={id === "m-9" ? undefined : bar} {aside}

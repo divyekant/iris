@@ -24,21 +24,26 @@
     // The keyboard goes on in the menu. A menu that opened by touch shows no ring, because the browser
     // shows :focus-visible only after a key.
     tick().then(() => menu?.querySelector<HTMLElement>("button")?.focus({ preventScroll: true }));
+    // The menu took the focus with it. The keyboard goes back to the button, in each way that a menu closes.
+    const back = () => document.activeElement === document.body && opener?.focus({ preventScroll: true });
     const out = (e: Event) => {
       // The button of the menu closes it by its own press.
-      if (e.target instanceof Node && !menu?.contains(e.target) && !opener?.contains(e.target)) close();
+      if (!(e.target instanceof Node) || menu?.contains(e.target) || opener?.contains(e.target)) return;
+      close();
+      // The rest of a press on an empty part of the page takes the focus away again.
+      document.addEventListener("click", back, { once: true });
     };
     const key = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
       e.stopPropagation();
       close();
-      opener?.focus({ preventScroll: true });
     };
     document.addEventListener("pointerdown", out);
     document.addEventListener("keydown", key, true);
     return () => {
       document.removeEventListener("pointerdown", out);
       document.removeEventListener("keydown", key, true);
+      back();
     };
   });
 </script>

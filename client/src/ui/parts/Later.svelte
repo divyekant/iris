@@ -4,7 +4,7 @@
   import { access } from "../../access.svelte.ts";
   import { daysFrom } from "../../format";
   import { change } from "../motion";
-  import { month, quickDays, shortDay, weeks, fullDay } from "../say";
+  import { month, months, quickDays, shortDay, weeks, fullDay } from "../say";
   import Icon from "./Icon.svelte";
   import Menu from "./Menu.svelte";
 
@@ -24,7 +24,6 @@
     })),
   );
   const days = $derived(weeks(now, access.zone, turn));
-  const months = $derived([...new Set([days.find((d) => d.open)?.day ?? days[0].day, days[days.length - 1].day].map(month))].join(" and "));
 
   let calendar = $state<HTMLElement>();
   /** The days take the place of the button, so the keyboard goes to the first open day. */
@@ -41,7 +40,7 @@
     <button type="button" class="any" onclick={pick}>Pick a date<Icon name="booking" size={18} line={1.6} /></button>
   {:else}
     <div class="days" bind:this={calendar}>
-      <b>{months}</b>
+      <b>{months(days.map((d) => d.day))}</b>
       <button type="button" aria-label="The weeks before" disabled={turn === 0} onclick={() => change(() => turn--)}><Icon name="back" line={2} /></button>
       <button type="button" aria-label="The next weeks" disabled={turn === 9} onclick={() => change(() => turn++)}><Icon name="ahead" line={2} /></button>
       {#each ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"] as name (name)}<i class="fine">{name}</i>{/each}

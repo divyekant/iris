@@ -3,7 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { load } from "./render.mjs";
 
-const { ago, agoAt, dueChip, quickDays, weeks, shortDay, fullDay, month, clockTime } = await load("/src/ui/say.ts");
+const { ago, agoAt, dueChip, quickDays, weeks, months, shortDay, fullDay, month, clockTime } = await load("/src/ui/say.ts");
 const { access } = await load("/src/access.svelte.ts");
 const NY = "America/New_York";
 // Tuesday, November 17, 2026, 11:30 PM in New York. In UTC it is Wednesday already.
@@ -87,6 +87,13 @@ test("the calendar has full weeks from Monday, and no day before tomorrow is ope
       if (n) assert.equal(Date.parse(day) - Date.parse(days[n - 1].day), 864e5, `${day} follows the day before.`);
     });
   }
+});
+
+test("the title of the calendar names each month in it", () => {
+  const title = (day) => months(weeks(new Date(`${day}T16:00:00Z`), NY).map((d) => d.day));
+  assert.equal(title("2026-02-02"), "February and March");
+  assert.equal(title("2026-01-26"), "January, February and March");
+  assert.equal(months(["2027-02-01", "2027-02-28"]), "February");
 });
 
 test("a day has the same words in each time zone", () => {
