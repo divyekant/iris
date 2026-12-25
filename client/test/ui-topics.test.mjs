@@ -78,7 +78,9 @@ test("an edit changes the name and takes items out in one request, and Cancel ch
   assert.deepEqual(sent[1], ["matters/g-4/edit", { title: "Tokyo trip", add: sent[0][1].remove }]);
 
   // The answer gets lost after the engine saved. The topic shows the change, so it counts, with Undo.
-  await page.route("**/api/matters/g-4/edit", async (r) => (await r.fetch(), r.abort()), { times: 1 });
+  // One route for the whole test: a route that goes away can take the next one with it for a moment.
+  let how = async (r) => (await r.fetch(), r.abort());
+  await page.route("**/api/matters/g-4/edit", (r) => how(r));
   await button(page, "More").click();
   await page.getByRole("button", { name: /^Edit/ }).click();
   await name.fill("Japan");
@@ -87,9 +89,10 @@ test("an edit changes the name and takes items out in one request, and Cancel ch
   assert.equal(await page.getByRole("alert").count(), 0);
   // Undo that fails says why, and waits for one more press.
   const undo = status(page, "You changed this topic").getByRole("button", { name: "Undo" });
-  await page.route("**/api/matters/g-4/edit", (r) => r.fulfill(json({ error: "The disk is full." }, 500)), { times: 1 });
+  how = (r) => r.fulfill(json({ error: "The disk is full." }, 500));
   await undo.click();
   await status(page, "The disk is full.").getByRole("button", { name: "Undo" }).waitFor();
+  how = (r) => r.continue();
   // Another window gives a new name before the Undo: that one stays, and nothing goes out.
   await page.evaluate(() => fetch("/api/matters/g-4/edit", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ title: "Japan 2027" }) }));
   await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
@@ -107,7 +110,7 @@ test("an edit changes the name and takes items out in one request, and Cancel ch
   await button(page, "Save").click();
   await undo.waitFor();
   let answer;
-  await page.route("**/api/matters/g-4/edit", (r) => void (answer = r), { times: 1 });
+  how = (r) => void (answer = r);
   await undo.click();
   const card = status(page, "You changed this topic");
   await card.getByRole("button", { name: "One moment" }).waitFor();
@@ -306,8 +309,10 @@ test("an answer that ends on another page changes its row at once, and No to an 
   await button(page, "Make this topic").click();
   await page.evaluate(() => (location.hash = "#/find/topics/r-1"));
   await page.locator("main h1", { hasNotText: "Lease" }).waitFor();
-  // Less than the minute of the next read of the list.
+  // Less than the minute of the next read of the list. The list reads again only when the step ended: before that, the page shows the answer.
+  const ended = page.waitForResponse("**/api/matters");
   await page.clock.runFor(HOLD);
+  await ended;
   await page.locator(".row", { hasText: "You made this topic" }).waitFor();
   await page.evaluate(() => (location.hash = "#/find/topics/g-77"));
   await page.getByText("Your topic. One item since").waitFor();
