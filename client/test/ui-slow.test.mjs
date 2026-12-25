@@ -44,6 +44,18 @@ test("the quiet line opens the page, and the page says when Iris tries again", a
   await page.close();
 });
 
+test("the quiet line does not wait for the brief", async () => {
+  const page = await browser.newPage({ ...DESKTOP, timezoneId: "Europe/London" });
+  page.setDefaultTimeout(5000);
+  // Only the status answers.
+  await page.route("**/api/**", (route) => (new URL(route.request().url()).pathname === "/api/status" ? route.fallback() : new Promise(() => {})));
+  await page.route("**/api/status", async (route) => route.fulfill({ json: { ...(await (await route.fetch()).json()), accounts: [], waits_model: 0, model_fails: true } }));
+  await page.goto(`${base}?look=new#/brief`);
+  await hint(page).waitFor();
+  await page.getByRole("heading", { name: "Your brief comes now." }).waitFor();
+  await page.close();
+});
+
 test("Try now does not say that it works before the AI answered", async () => {
   const page = await start(DESKTOP, { say: { model_retry_at: LATER, model_fails: true } });
   await page.getByRole("button", { name: "Try now" }).click();

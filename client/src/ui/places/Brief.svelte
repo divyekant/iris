@@ -55,6 +55,7 @@
   const handled = $derived(brief?.handled?.count ?? brief?.hidden ?? 0);
   // Say it only when the engine says it now. An old status can be wrong.
   const sure = $derived(list.status.error ? undefined : status);
+  const quiet = $derived(!!sure && silent(sure));
   const looks = $derived(!!brief && sure?.mode === "observe" && !Object.keys(brief?.handled?.verbs ?? {}).length);
 </script>
 
@@ -91,11 +92,11 @@
   {/if}
 {/if}
 
-{#if brief || list.brief.error || list.groups.length}
+{#if brief || list.brief.error || list.groups.length || quiet}
   {#if list.news}
     <Hint icon="down" fresh k="news" act={() => list.accept()}>{list.news === 1 ? "1 new thing came in. Show it" : `${n(list.news)} new things came in. Show them`}</Hint>
   {/if}
-  {#if sure && silent(sure)}
+  {#if quiet}
     <Hint icon="wake" k="slow" on={nav.page === "slow"} act={() => pick("slow")}>The AI does not answer</Hint>
   {/if}
 
