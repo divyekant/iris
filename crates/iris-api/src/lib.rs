@@ -178,6 +178,7 @@ fn routes(
         )
         .route("/api/gate", get(get_gate))
         .route("/api/gate/declined", get(get_declined))
+        .route("/api/senders/{id}", get(get_sender))
         .route("/api/senders/{id}/{answer}", post(post_answer))
         .route("/api/records", get(get_records))
         .route("/api/items", get(get_items))
@@ -854,6 +855,10 @@ async fn get_declined(
         q.after.as_deref(),
     )?;
     Ok(Json(page).into_response())
+}
+
+async fn get_sender(State(s): State<Arc<Store>>, Path(id): Path<String>) -> Result<Response> {
+    Ok(gate::one(&s, &id, now_ms())?.map_or_else(not_found, |d| Json(d).into_response()))
 }
 
 /// The answer of the person at the stranger gate: `accept`, `decline` or

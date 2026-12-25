@@ -391,6 +391,16 @@ sender whose kind is `stranger` (or no kind yet) and whose mail of now gives
 `stranger` too. For another sender, the answer is a 409 and nothing is
 written. A `p-` ID that no sender has, or another answer, is a 404.
 
+`GET /api/senders/{id}` gives one sender for its page, also when it is on no
+list: the sender row, and `{"answer", "known_as", "count", "first", "mails",
+"items"}`. `answer` is `waiting` (at the gate now), `accepted` or `declined`
+(`reopen` takes it back), or null when the person has nothing to answer.
+`known_as` is the address of a known person with the same name, or null.
+`count` and `first` are the count and the first date of the mail that came
+from the address and is in the mailbox. `mails` has the IDs of its newest 5
+mails, oldest first. `items` has the newest 3 items that this mail made and
+that no rule hides. A `p-` ID that no sender has is a 404.
+
 ### Release a message from quarantine
 
 | Endpoint | Does |

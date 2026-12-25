@@ -914,6 +914,69 @@ async fn a_gate_sender_with_the_name_of_a_known_person_says_so() {
 }
 
 #[tokio::test]
+async fn one_sender_has_its_answer_and_its_mail_also_on_no_list() {
+    let g = Gate::new("one");
+    let s = sample(&g);
+    let page = |id: &str| format!("/api/senders/{id}");
+    let ana = g.get(&page(&s.ana)).await;
+    assert_eq!(ana["address"], "ana@paypal.com");
+    assert_eq!(
+        (&ana["answer"], &ana["count"], &ana["first"]),
+        (&json!("waiting"), &json!(2), &json!("1970-01-01T00:00:01Z"))
+    );
+    // Oldest first, as the page shows them.
+    assert_eq!(ana["mails"], json!(["m-1", "m-2"]));
+    assert_eq!(ids(&ana["items"]), [s.group.clone(), s.ask.clone()]);
+
+    // The page stays after each answer, and says which one it is.
+    for (verb, answer) in [
+        ("accept", json!("accepted")),
+        ("reopen", json!("waiting")),
+        ("decline", json!("declined")),
+        ("accept", json!("accepted")),
+    ] {
+        assert_eq!(g.answer(&s.ana, verb).await.0, StatusCode::OK);
+        let now = g.get(&page(&s.ana)).await;
+        assert_eq!(now["answer"], answer, "after {verb}");
+        assert_eq!(now["mails"], ana["mails"]);
+    }
+
+    // A person that the engine knows needs no answer, and has the name by right.
+    g.exec(
+        "UPDATE sender SET name = 'Dee Ray' WHERE kind = 'person'",
+        [],
+    );
+    let dee = g.get(&page(&s.dee)).await;
+    assert_eq!(
+        (&dee["answer"], &dee["known_as"]),
+        (&Value::Null, &Value::Null)
+    );
+    g.exec("UPDATE sender SET name = 'dee ray' WHERE kind IS NULL", []);
+    let bo = g.get(&page(&s.bo)).await;
+    assert_eq!(bo["known_as"], "ana@paypal.com");
+
+    // A rule that hides its items takes a sender off the gate. Mail that is gone does not count.
+    g.exec(
+        "UPDATE item SET doc = json_set(doc, '$.attention.state', 'hidden')",
+        [],
+    );
+    g.exec("UPDATE message SET gone_at = 1 WHERE id = 3", []);
+    let bo = g.get(&page(&s.bo)).await;
+    assert_eq!(bo["answer"], Value::Null);
+    assert_eq!((&bo["count"], &bo["first"]), (&json!(0), &Value::Null));
+    assert_eq!((&bo["mails"], &bo["items"]), (&json!([]), &json!([])));
+
+    assert_eq!(
+        g.call("GET", "/api/senders/p-999").await.0,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        g.call("GET", "/api/senders/c-1").await.0,
+        StatusCode::BAD_REQUEST
+    );
+}
+
+#[tokio::test]
 async fn trust_takes_a_near_copy_out_of_quarantine_and_reopen_undoes_it() {
     // Issue #49.
     let g = Gate::new("trust");

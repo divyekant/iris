@@ -8,7 +8,7 @@
 
 use iris_senders::gate::{self, Answer};
 use iris_store::{format_id, Kind, Store};
-use rusqlite::{types::Value as SqlValue, Connection};
+use rusqlite::{types::Value as SqlValue, Connection, OptionalExtension};
 use serde::Serialize;
 use serde_json::{json, Value};
 
@@ -135,6 +135,12 @@ fn on_list(c: &Connection, now: i64, declined: bool, sender: i64) -> rusqlite::R
     )
 }
 
+/// The address of a person that you know with the name of the sender `s`, or
+/// NULL. An index search: `sender_person_name_nocase` (migration 68).
+const KNOWN_AS: &str = "(SELECT k.address FROM sender k
+    WHERE k.kind = 'person' AND k.id != s.id AND trim(s.name) != ''
+      AND k.name = s.name COLLATE NOCASE ORDER BY k.id LIMIT 1)";
+
 /// One page of `limit` senders after the sort keys `after`: newest first by
 /// the newest item of each sender.
 pub(crate) fn read_gate(
@@ -157,10 +163,7 @@ pub(crate) fn read_gate(
                  FROM party JOIN sender ON sender.id = party.sender JOIN g ON g.id = party.item
                 GROUP BY sender.id)
          SELECT id, address, name, n, at,
-                -- An index search: sender_person_name_nocase (migration 68).
-                (SELECT k.address FROM sender k
-                  WHERE k.kind = 'person' AND k.id != s.id AND trim(s.name) != ''
-                    AND k.name = s.name COLLATE NOCASE ORDER BY k.id LIMIT 1),
+                {KNOWN_AS},
                 dated
            FROM s WHERE {seek}
          ORDER BY at DESC, id DESC LIMIT {}",
@@ -254,6 +257,84 @@ pub fn gate_page(
     let name = if declined { "declined" } else { "gate" };
     let after = after.map(|t| decode_cursor(t, name, 2)).transpose()?;
     Ok(store.read_snapshot(|c| read_gate(c, now, declined, limit, after.as_deref()))?)
+}
+
+/// The newest mails of a sender that [`one`] gives.
+pub const SENDER_MAILS: usize = 5;
+
+/// The sender `id` with its answer of the gate now, for the page of the
+/// sender. It is there also when the sender is on no list: after an accept,
+/// or when a rule took its items out. The fields of the sender row, and:
+///
+/// - `answer`: `waiting` (at the gate now), `accepted` or `declined` (an
+///   answer of the person that `reopen` takes back), or null: the person has
+///   nothing to answer.
+/// - `known_as`, as in [`GateSender`].
+/// - `count` and `first`: the count and the first date of the live mail that
+///   came from the address. `mails`: the IDs of the newest [`SENDER_MAILS`],
+///   oldest first.
+/// - `items`: the newest [`GATE_ITEMS`] items that this mail made and that no
+///   rule hides.
+///
+/// `None` when no sender has the ID.
+pub fn one(store: &Store, id: &str, now: i64) -> Result<Option<Value>> {
+    let row = row_of(id, Kind::Sender)?;
+    // The mail of the sender `?1` (`sender.address` has any case).
+    let mail = format!(
+        "SELECT m.id, coalesce(m.internal_date, h.date) AS at
+           FROM sender s JOIN header h ON h.from_addr = lower(s.address) JOIN message m ON m.id = h.message_id
+          WHERE s.id = ?1 AND m.gone_at IS NULL AND NOT {}",
+        iris_store::draft_or_copy!("m")
+    );
+    Ok(store.read_snapshot(|c| {
+        let Some(mut doc) = sender(c, row).optional()? else {
+            return Ok(None);
+        };
+        let (accepted, known_as): (bool, Option<String>) = c.query_row(
+            &format!(
+                "SELECT coalesce(s.decided_by = 'person' AND s.kind = 'person' AND s.basis = ?2, 0), {KNOWN_AS}
+                   FROM sender s WHERE s.id = ?1"
+            ),
+            rusqlite::params![row, gate::ACCEPTED],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?;
+        doc["answer"] = if accepted {
+            "accepted".into()
+        } else if doc["kind"] == "stranger" && doc["declined"] == true {
+            "declined".into()
+        } else if on_list(c, now, false, row)? {
+            "waiting".into()
+        } else {
+            Value::Null
+        };
+        // A person that you know has the name by right.
+        doc["known_as"] = known_as.filter(|_| doc["kind"] != "person").into();
+        let (count, first): (i64, Option<i64>) = c.query_row(
+            &format!("SELECT count(*), min(at) FROM ({mail})"),
+            [row],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?;
+        doc["count"] = count.into();
+        doc["first"] = first.map(rfc3339).into();
+        let mut mails: Vec<String> = c
+            .prepare(&format!("{mail} ORDER BY at DESC, m.id DESC LIMIT {SENDER_MAILS}"))?
+            .query_map([row], |r| Ok(format_id(Kind::Message, r.get(0)?)))?
+            .collect::<rusqlite::Result<_>>()?;
+        mails.reverse();
+        doc["mails"] = mails.into();
+        let items: Vec<Value> = c
+            .prepare(&format!(
+                "SELECT id, form, status, doc, {MATTER}, {} FROM item
+                  WHERE id IN (SELECT i.item_id FROM item_source i JOIN ({mail}) x ON x.id = i.message_id)
+                    AND status != 'gone' AND {SHOWN}
+                  ORDER BY created_at DESC, id DESC LIMIT {GATE_ITEMS}",
+                ready_columns(c)?
+            ))?
+            .query_map([row], ready_doc_of)?
+            .collect::<rusqlite::Result<_>>()?;
+        doc["items"] = items.into();
+        Ok(Some(doc))
+    })?)
 }
 
 /// The answer `answer` (`accept`, `decline`, `reopen` or `trust`) of the
