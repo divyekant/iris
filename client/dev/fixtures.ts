@@ -690,12 +690,13 @@ export function undoDecision(id: string, entry: unknown): [number, unknown] {
 
 /** POST /api/brief/bundle-{rule}/skip and /api/changesets/{id}/unskip (R6-26): Done for a whole bundle, and the way back. */
 const skips = new Map<string, Item[]>();
-export function skipBundle(rule: number, body: { newest?: string }): { changeset: string | null } | undefined {
+export function skipBundle(rule: number, body: { newest?: string; count?: number }): { changeset: string | null } | string | undefined {
   const bundle = brief.bundles?.find((b) => b.rule === rule);
   if (!bundle) return undefined;
   const top = bundle.items.findIndex((i) => i.id === body.newest);
   const seen = top < 0 ? [] : bundle.items.slice(top).filter((i) => i.form === "feed" && i.status === "new");
   if (!seen.length) return { changeset: null };
+  if (body.count !== undefined && bundle.items.slice(top).filter((i) => !["skipped", "read"].includes(i.status)).length > body.count) return "This has a thing that you did not see. Look at it first.";
   const changeset = `cs-${9001 + skips.size}`;
   skips.set(changeset, seen);
   for (const item of seen) item.status = "skipped";

@@ -21,7 +21,8 @@ function engine(items) {
     const all = waits();
     return { count: all.length, items: all.slice(from, from + limit), next: all.length > from + limit ? String(from + limit) : null, bundle: { name: "Shop news", undo: undo() } };
   };
-  const skip = (_, { newest }) => {
+  const skip = (_, { newest, count }) => {
+    if (items.slice(items.findIndex((i) => i.id === newest)).filter((i) => i.status !== "skipped").length > count) return 409;
     const takes = items.slice(items.findIndex((i) => i.id === newest)).filter((i) => i.form === "feed" && i.status !== "skipped");
     if (!takes.length) return { changeset: null };
     for (const i of takes) i.status = "skipped";
@@ -72,7 +73,7 @@ for (const [name, size] of [["desktop", DESKTOP], ["phone", PHONE]]) {
     await button(page, "Undo").click();
     await button(page, "Done with all").waitFor();
     await lines(page).first().waitFor();
-    assert.deepEqual(page.sent, [["brief/bundle-3/skip", { newest: "f-1014" }], ["changesets/cs-70/unskip", {}]]);
+    assert.deepEqual(page.sent, [["brief/bundle-3/skip", { newest: "f-1014", count: 14 }], ["changesets/cs-70/unskip", {}]]);
     assert.deepEqual([await misfits(page), page.errors], [[], []]);
     await page.close();
   });
@@ -135,7 +136,7 @@ test("a mail that comes after Done can be done on the same visit", async () => {
   await page.getByText("Letter 13").waitFor();
   await button(page, "Done").click();
   await page.getByText("You find them in Activity.").waitFor();
-  assert.deepEqual([items.every((i) => i.status === "skipped"), page.sent.map(([, body]) => body)], [true, [{ newest: "f-12" }, { newest: "f-13" }]]);
+  assert.deepEqual([items.every((i) => i.status === "skipped"), page.sent.map(([, body]) => body)], [true, [{ newest: "f-12", count: 2 }, { newest: "f-13", count: 1 }]]);
   await page.close();
 });
 
@@ -183,6 +184,20 @@ test("something to read from a dangerous mail: the page has the address of the s
   assert.match(await text(page), /weekly@mai1\.example, Yesterday/);
   await page.getByRole("heading", { name: "Something to read", exact: true }).waitFor();
   assert.deepEqual((await text(page)).split("\n").filter((line) => line.includes("Mail Weekly") && !line.includes("Calls itself")), []);
+  await page.close();
+});
+
+test("a rule puts an older thing in the bundle: Done takes nothing, and the page shows that thing", async () => {
+  const items = letters(3);
+  const page = await at(DESKTOP, engine(items), BUNDLE);
+  await button(page, "Done with all").waitFor();
+  items.push(letter(7));
+  await button(page, "Done with all").click();
+  await page.getByRole("alert").waitFor();
+  assert.deepEqual([items.every((i) => i.status === "new"), await lines(page).count()], [true, 4]);
+  await button(page, "Done with all").click();
+  await button(page, "Undo").waitFor();
+  assert.ok(items.every((i) => i.status === "skipped"));
   await page.close();
 });
 

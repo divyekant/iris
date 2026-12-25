@@ -13,11 +13,12 @@
   /** Something to read asks nothing from the person, so Done of a bundle takes it. */
   export const reads = (item: Item): boolean => item.form === "feed";
   /**
-   * Done for the whole bundle, from the thing `newest` on. The engine leaves what came above it since then. Gives the
+   * Done for the whole bundle, from the thing `newest` on. The engine leaves what came above it since then. It refuses
+   * when the bundle has more than the `count` that the person saw: a rule can put an older thing in it. Gives the
    * changeset, for the way back.
    */
-  export async function skip(rule: number | string, newest: string): Promise<string> {
-    const { changeset } = await post<{ changeset: string | null }>(`brief/bundle-${rule}/skip`, { newest });
+  export async function skip(rule: number | string, newest: string, count: number): Promise<string> {
+    const { changeset } = await post<{ changeset: string | null }>(`brief/bundle-${rule}/skip`, { newest, count });
     if (changeset) return changeset;
     throw new Error("This bundle changed since you saw it, so Iris marked nothing as done. Look at it again.");
   }
@@ -66,7 +67,7 @@
   const done = $derived(did.shows === "goes" || (did.shows !== "back" && !!it?.bundle.undo && (it.bundle.undo === mine || !takes)));
 
   // From the thing at the top, as the person sees it.
-  const finish = () => answer(id, "Done", doc, async () => ({ changeset: (mine = await skip(rule, items[0].id)) }));
+  const finish = () => answer(id, "Done", doc, async () => ({ changeset: (mine = await skip(rule, items[0].id, it!.count)) }));
   /** The way back of the last Done of this bundle. */
   const changeset = $derived(did.made ? did.made.changeset : it?.bundle.undo);
   const undo = (changeset: string) => takeBack(id, doc, () => unskip(changeset));

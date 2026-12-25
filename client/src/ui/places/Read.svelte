@@ -1,6 +1,6 @@
 <!-- Something to read (`f-`): a newsletter, or another mail that asks nothing from you. So no sentence has the violet mark. -->
 <script lang="ts">
-  import { access } from "../../access.svelte.ts";
+  import { accountFact } from "../../access.svelte.ts";
   import { quiet } from "../../act";
   import { get, type OneSender } from "../../api";
   import { origin, party } from "../../format";
@@ -51,7 +51,7 @@
   const line = $derived([party(who), ago(item?.published)].filter(Boolean).join(", "));
   const facts = $derived([
     ...(it?.from.mail?.from.address ? [{ name: "From", value: it.from.mail.from.address }] : []),
-    ...(item?.account && access.accounts[item.account] ? [{ name: "Account", value: access.accounts[item.account] }] : []),
+    ...accountFact(item?.account),
   ]);
   const bar: Bar | undefined = $derived.by(() => {
     if (verb && !done) return { main: { label: "Done", act: finish } };
