@@ -72,7 +72,7 @@ export function bars(m: Measures, now = new Date()): Bar[] {
 }
 
 /** The days of the window since the first use: Iris cannot be used before its first day. */
-function since(m: Measures, shown: Bar[]): Bar[] {
+export function since(m: Measures, shown: Bar[]): Bar[] {
   const first = m.days.reduce((a, d) => (d.day < a ? d.day : a), shown[shown.length - 1].day);
   return shown.filter((b) => b.day >= first);
 }
@@ -86,8 +86,8 @@ export function shortDay(value: string): string {
   return d.toLocaleDateString("en-GB", { day: "numeric", month: "short" });
 }
 
-/** One row for each measure other than the opens, in the order of the manifesto. */
-export function rows(m: Measures, now = new Date()): Row[] {
+/** One row for each measure other than the opens, in the order of the manifesto. `day` writes a date. */
+export function rows(m: Measures, now = new Date(), day = shortDay): Row[] {
   const window = since(m, bars(m, now));
   const used = window.filter((b) => b.opens !== null).length;
   const brief = m.first_brief;
@@ -117,7 +117,7 @@ export function rows(m: Measures, now = new Date()): Row[] {
       ? {
           name: "Time to the first brief",
           value: brief.seconds < 60 ? "Under 1 min" : `${num(Math.ceil(brief.seconds / 60))} min`,
-          detail: `From the connect step on ${shortDay(brief.connect)}. Target: 10 minutes or less.`,
+          detail: `From the connect step on ${day(brief.connect)}. Target: 10 minutes or less.`,
           tone: brief.seconds <= MAX_FIRST_BRIEF ? "met" : "missed",
         }
       : brief
@@ -128,7 +128,7 @@ export function rows(m: Measures, now = new Date()): Row[] {
       : {
           name: "Differences from Gmail",
           value: num(differences),
-          detail: `${unchecked ? `${plural(unchecked, "account has", "accounts have")} no check yet. ` : ""}${stopped ? "A check stopped before its end. " : ""}${skipped ? `${skippers === 1 ? "A check" : `${skippers} checks`} skipped ${plural(skipped, "message", "messages")} that changed during the check. ` : ""}${checks.length === 1 ? "Last check" : `Last checks of ${checks.length} accounts, the oldest`} on ${shortDay(oldest)}. Target: zero.`,
+          detail: `${unchecked ? `${plural(unchecked, "account has", "accounts have")} no check yet. ` : ""}${stopped ? "A check stopped before its end. " : ""}${skipped ? `${skippers === 1 ? "A check" : `${skippers} checks`} skipped ${plural(skipped, "message", "messages")} that changed during the check. ` : ""}${checks.length === 1 ? "Last check" : `Last checks of ${checks.length} accounts, the oldest`} on ${day(oldest)}. Target: zero.`,
           tone: differences > 0 ? "missed" : stopped || skipped || unchecked ? "flat" : "met",
         },
     rss === null

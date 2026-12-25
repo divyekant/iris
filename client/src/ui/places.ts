@@ -4,6 +4,7 @@ import Settings from "./places/Settings.svelte";
 import Account from "./places/settings/Account.svelte";
 import Accounts from "./places/settings/Accounts.svelte";
 import AddAccount from "./places/settings/AddAccount.svelte";
+import Measures from "./places/settings/Measures.svelte";
 import Mode from "./places/settings/Mode.svelte";
 import Model from "./places/settings/Model.svelte";
 import Rule from "./places/settings/Rule.svelte";
@@ -27,4 +28,5 @@ export const PAGES: [RegExp, Component<{ id: string }> | Component][] = [
   [/^account\/\d+$/, Account],
   [/^zone$/, Zone],
   [/^model$/, Model],
+  [/^measures$/, Measures],
 ];
