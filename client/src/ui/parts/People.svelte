@@ -171,7 +171,10 @@
     white-space: nowrap;
   }
   .look {
-    box-shadow: inset 0 0 0 1px var(--color-warning);
+    background: var(--color-warning);
+  }
+  .look :is(b, .x) {
+    color: var(--color-on-warning);
   }
   .bad {
     background: var(--tint-error);

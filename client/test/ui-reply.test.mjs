@@ -417,6 +417,29 @@ test("a draft that Iris prepared fills only a reply that you did not begin, and 
   page.destroy();
 });
 
+test("a mail can be stopped at each step before the engine sends it", async () => {
+  for (const [way, words, path] of [
+    [{ state: "saving" }, "Iris saves it", "changesets/cs-5/withdraw"],
+    [{ ...WAITS(), sending: false, leaves_at: null }, "Waits, because sending is off", "outbox/d-3/cancel"],
+    [{ ...WAITS(), bcc_check: "gmail" }, "hides Bcc", "outbox/d-3/cancel"],
+    [WAITS(), "Leaves in", "outbox/d-3/cancel"],
+    [{ state: "review", draft: "d-3", reason: "This mail names an amount of money." }, "Waits for your yes", "changesets/cs-5/withdraw"],
+  ]) {
+    count++;
+    asked = [];
+    engine.way = way;
+    const page = await open();
+    page.words("Hi Dana");
+    await page.press("Send");
+    await page.says(words);
+    await page.press("Stop it");
+    await page.says("Stopped. It does not leave.");
+    assert.equal(page.field().value, "Hi Dana");
+    assert.deepEqual(posts().map((p) => p.path), ["write", path]);
+    page.destroy();
+  }
+});
+
 test("Iris says before the first word that sending is off, or that it cannot send", async () => {
   engine.on = false;
   let page = await open();

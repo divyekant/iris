@@ -46,7 +46,7 @@
     return left ? `Leaves in ${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}` : "Leaves now";
   });
   const on = $derived(reply.going && way.state !== "stopped");
-  const stop = $derived(on && way.state !== "review" && !reply.gone ? { label: "Stop it", act: () => void reply.stop(), busy: reply.stopping ? "Stopping" : undefined } : undefined);
+  const stop = $derived(on && !reply.gone ? { label: "Stop it", act: () => void reply.stop(), busy: reply.stopping ? "Stopping" : undefined } : undefined);
 </script>
 
 {#if out}
