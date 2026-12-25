@@ -234,8 +234,26 @@ test("the AI is saved and the change of the jobs is not: the page says both, and
   await pane(page, "Test and save").click();
   await page.getByText("Only a part is saved").waitFor();
   assert.equal(sent(page, "model").length, 1);
+  await page.getByText("The AI that reads your mail is saved. The change for the jobs is not.").waitFor();
   await pane(page, "Say how much Iris may spend").click();
   await page.getByText("Iris may not spend anything yet").waitFor();
+  await page.close();
+});
+
+test("a new key is saved and the change of the jobs is not: the page says both, and the next press sends only the change of the jobs", async () => {
+  let answer = [500, { error: "The store is busy." }];
+  const api = engine({});
+  const page = await start(DESKTOP, "#/settings/model", { ...api, "POST model/jobs": (body) => answer ?? api["POST model/jobs"](body) });
+  await page.getByLabel("API key").fill(KEY);
+  await page.getByLabel("Iris may spend on one job").fill("2");
+  await pane(page, "Test and save").click();
+  await page.getByText("Your new key is saved. The change for the jobs is not.").waitFor();
+  await alert(page, "The store is busy.");
+  answer = undefined;
+  await pane(page, "Test and save").click();
+  await page.getByText("It counts for each new job of Iris.").waitFor();
+  assert.equal(await page.getByText("Only a part is saved").count(), 0);
+  assert.equal(sent(page, "model/key").length, 1);
   await page.close();
 });
 
@@ -713,9 +731,14 @@ test("the cost follows the model, also when another window changes the model whi
   let now = model(1);
   const page = await start({ ...DESKTOP, clock: true }, "#/settings/model", engine({}, { model: () => now, "POST model/budget": [409, { error: "This estimate is for another model." }], "POST model/estimate": () => ({ messages: now.model.version * 100, recent: 1, cost: "2", code: `code-${now.model.version}` }) }));
   await page.getByText("about 100 mails").waitFor();
+  // An amount that you wrote for the first model says nothing about the next one.
+  const field = page.getByLabel("Iris may spend", { exact: true });
+  const offer = await field.inputValue();
+  await field.fill("40");
   now = model(2);
   await page.clock.fastForward(31_000);
   await page.getByText("about 200 mails").waitFor();
+  assert.equal(await field.inputValue(), offer);
   // The model changes after the page read it, and before the engine counts. The page never offers that amount for the old model.
   now = model(3);
   await pane(page, "Approve").click();

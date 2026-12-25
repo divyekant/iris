@@ -215,9 +215,12 @@ export class Reader {
     return true;
   }
 
+  /** What the last press saved before a later change of it failed. */
+  part = $state<"" | "model" | "key">("");
   /** Test, and save what changed. It gives true when all of it is saved. */
   async save(): Promise<boolean> {
     if (this.busy) return false;
+    this.part = "";
     this.problem = { field: "", text: "" };
     if (!this.#ready()) return false;
     this.busy = true;
@@ -252,12 +255,17 @@ export class Reader {
       if (!(await this.#write("model", body, sent, ["provider", "key", "base_url", "model"], ({ model: now }) => !key && now?.version !== old && now?.provider === by && now.model === model && (!prices.price_in || (now.price_in === prices.price_in && now.price_out === prices.price_out)) && (by !== "local" || now.base_url === server)))) return false;
       // A price that you changed while the engine worked is not saved, so it stays.
       for (const f of PRICES) if (usd(this.#prices[model]?.[f] ?? "") === prices[f]) delete this.#prices[model]?.[f];
-    } else if (key && !(await this.#write("model/key", { key }, sent, ["key"]))) return false;
+      this.part = "model";
+    } else if (key) {
+      if (!(await this.#write("model/key", { key }, sent, ["key"]))) return false;
+      this.part = "key";
+    }
     if (jobs) {
       const old = (this.setting.data as ModelSetting).jobs;
       const body = { ...(jobs.model === old.model ? {} : { model: jobs.model }), ...(jobs.limit_usd === old.limit_usd ? {} : { limit_usd: jobs.limit_usd }) };
       if (Object.keys(body).length && !(await this.#write("model/jobs", body, sent, ["job", "limit_usd"], (now) => now.jobs.model === jobs.model && now.jobs.limit_usd === jobs.limit_usd))) return false;
     }
+    this.part = "";
     if (!this.models && !this.mute) void this.look();
     return true;
   }
@@ -336,8 +344,8 @@ export function reader(setting: Live<ModelSetting>): Reader {
 export class Money {
   /** The estimate, and the version of the setting that it is for. */
   #found = $state.raw<{ of?: number; is: Estimate }>();
-  /** What you wrote, or undefined for the offer of Iris. */
-  typed = $state<string>();
+  /** What you wrote, and the version of the setting that you wrote it for. */
+  #typed = $state.raw<{ of?: number; text: string }>();
   busy = $state(false);
   /** Why there is no estimate, or why the approval failed. */
   lost = $state("");
@@ -350,6 +358,13 @@ export class Money {
   /** The version of the setting that the page shows. */
   get #version() {
     return this.setting.data?.model?.version;
+  }
+  /** What you wrote, or undefined for the offer of Iris. An amount for one model says nothing about the next one. */
+  get typed(): string | undefined {
+    return this.#typed?.of === this.#version ? this.#typed?.text : undefined;
+  }
+  set typed(text: string | undefined) {
+    this.#typed = text === undefined ? undefined : { of: this.#version, text };
   }
   /** What the mail costs with the model that the page shows. */
   get estimate(): Estimate | undefined {
@@ -431,7 +446,7 @@ export class Money {
       await this.setting.write(() => post<ModelSetting>("model/budget", { code, budget }), ({ model }) => model?.version === version && model?.budget_left !== before && usd(model?.budget_left ?? "") === budget);
     } catch (e) {
       problem = wrote(e, "approved this amount", "Iris could not approve it. Try again.");
-      // The estimate can be too old, or for the model before this one. Your amount stays, and the next press is for the new estimate.
+      // The estimate can be too old, or for the model before this one. The next press is for the new estimate.
       if ((e as { status?: number }).status === 409) await this.look();
     }
     change(() => ([this.busy, this.problem, this.#approved] = [false, problem, problem ? undefined : { usd: budget, version, left: this.setting.data?.model?.budget_left }]));

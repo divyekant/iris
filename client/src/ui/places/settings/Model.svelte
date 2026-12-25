@@ -56,13 +56,13 @@
     // The engine saves a change of the jobs with no test of the AI that reads the mail.
     const jobs = form.jobs && !!now && !reads && !form.typed.key?.trim();
     if (!(await form.save())) {
-      // The AI is saved, but the change of the jobs after it is not. A key that is still in the form is not saved for sure.
-      if (reads && now && !form.other && !form.typed.key?.trim()) change(() => ([did, asked, money.typed] = ["part", undefined, undefined]));
+      // The AI or its key is saved, but the change of the jobs after it is not.
+      if (form.part) change(() => ([did, asked] = ["part", undefined]));
       return;
     }
     change(() => (did = jobs ? "jobs" : saves ? "saved" : "tested"));
     // Another model has no approved money, so the page goes on to it.
-    if (reads) change(() => ((asked = undefined), (money.typed = undefined)));
+    if (reads) change(() => (asked = undefined));
   }
   async function approve() {
     if (await money.approve()) change(() => (asked = undefined));
@@ -118,7 +118,7 @@
     {:else}
       {#if did === "part"}
         <div class="box look" role="status">
-          <b>Only a part is saved</b><span>The AI that reads your mail is saved. The change for the jobs is not.{#if stop}{" "}Iris reads no new mail until you approve an amount.{/if}</span>
+          <b>Only a part is saved</b><span>{form.part === "key" ? "Your new key" : "The AI that reads your mail"} is saved. The change for the jobs is not.{#if stop}{" "}Iris reads no new mail until you approve an amount.{/if}</span>
           {#if stop}<span class="two"><Btn label="Say how much Iris may spend" tiny act={() => (asked = "money")} /></span>{/if}
         </div>
       {:else if did === "jobs" && !form.dirty}<Result title="Saved" text="It counts for each new job of Iris." />
