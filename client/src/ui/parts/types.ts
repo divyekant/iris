@@ -27,6 +27,8 @@ export type Step = {
   icon?: IconName;
   /** The step needs words or a choice first. It shows as an outline, and `act` says what is missing. */
   off?: boolean;
+  /** The step needs no engine, such as "Copy". So it stays violet while Iris does not answer. */
+  local?: boolean;
   /** The words while the step runs. A second press does nothing. */
   busy?: string;
 };
@@ -50,6 +52,8 @@ export type Words = {
   text: string;
   /** Sends the words. The label is "Send" for a mail. */
   send: Step;
+  /** The words are one short text, such as a question: Enter sends them, and Shift with Enter starts a line. */
+  enter?: boolean;
   /** What the field says after a press on Send with no words: "Write your reply first." */
   empty: string;
   /** What the words are: "Your reply to Dana". */

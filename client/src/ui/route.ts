@@ -45,7 +45,7 @@ const at = (place: Place, list = "", page = ""): Spot => ({ place, list, page })
 // What each view of the old look is now. The Mac app, the notices and the bookmarks use these addresses.
 const OLD: Record<string, Spot> = {
   matters: at("find", "topics"),
-  ask: at("find"),
+  ask: at("find", "", "ask"),
   review: at("brief"),
   handled: at("activity", "", "handled"),
   jobs: at("activity", "jobs"),
@@ -115,6 +115,9 @@ export function former({ place, list, page }: Spot): string {
   if (kind === "ignored") return "#/brief/declined";
   if (kind === "rule" || kind === "suggested") return "#/rules";
   if (kind === "check") return "#/history";
+  if (kind === "hidden") return "#/handled";
+  // A mail that waits to leave: the old Outbox has its Cancel.
+  if (place === "activity" && thing === "d") return "#/outbox";
   if (kind === "account") return "#/accounts";
   if (kind === "job") return "#/jobs";
   if (["handled", "ask", "setup", "rules", "accounts", "measures"].includes(kind)) return `#/${kind}`;

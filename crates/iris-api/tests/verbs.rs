@@ -298,3 +298,205 @@ async fn skip_mute_and_dismiss_change_their_form_only() {
     assert_eq!(count(&s, "SELECT count(*) FROM changeset"), 0);
     assert_eq!(one(&s, "SELECT status FROM item"), "open");
 }
+
+/// `GET /api/items/{id}/undo`: the status and the answer.
+async fn can_undo(store: &Arc<Store>, id: &str) -> (StatusCode, Value) {
+    let auth = Arc::new(Auth::new("127.0.0.1:4800".parse().unwrap()).unwrap());
+    let req = Request::get(format!("/api/items/{id}/undo"))
+        .header("host", "127.0.0.1:4800")
+        .header("authorization", auth.bearer())
+        .body(Body::empty())
+        .unwrap();
+    let res = iris_api::router(store.clone(), auth)
+        .oneshot(req)
+        .await
+        .unwrap();
+    let code = res.status();
+    let body = to_bytes(res.into_body(), 1 << 20).await.unwrap();
+    (code, serde_json::from_slice(&body).unwrap_or(Value::Null))
+}
+
+fn entry(id: Option<&str>) -> (StatusCode, Value) {
+    (StatusCode::OK, json!({ "entry": id }))
+}
+
+/// Each verb has a way back in one request: the item is as before, and the
+/// entry of the ledger is `undone`. A second undo is a 409.
+#[tokio::test]
+async fn the_last_decision_on_an_item_can_be_taken_back() {
+    for (verb, body, form, example, id, status) in [
+        (
+            "close",
+            "{}",
+            "commitment",
+            "commitment-you-owe.json",
+            "c-1",
+            "open",
+        ),
+        (
+            "decline",
+            "{}",
+            "commitment",
+            "commitment-you-owe.json",
+            "c-1",
+            "open",
+        ),
+        (
+            "defer",
+            r#"{"date":"2099-01-05"}"#,
+            "commitment",
+            "commitment-you-owe.json",
+            "c-1",
+            "open",
+        ),
+        ("skip", "{}", "feed", "feed.json", "f-1", "read"),
+        (
+            "mute",
+            "{}",
+            "conversation",
+            "conversation.json",
+            "v-1",
+            "quiet",
+        ),
+        (
+            "dismiss",
+            "{}",
+            "signal",
+            "signal-code.json",
+            "s-1",
+            "active",
+        ),
+    ] {
+        let s = store_of(&format!("back-{verb}"), form, example, id, status);
+        let undo = format!("/api/items/{id}/undo");
+        assert_eq!(can_undo(&s, id).await, entry(None), "{verb}");
+        let (code, _) = post(&s, &format!("/api/items/{id}/{verb}"), body).await;
+        assert_eq!(code, StatusCode::OK, "{verb}");
+        assert_eq!(can_undo(&s, id).await, entry(Some("l-1")), "{verb}");
+        let (code, item) = post(&s, &undo, r#"{"entry":"l-1"}"#).await;
+        assert_eq!(
+            (code, &item["status"]),
+            (StatusCode::OK, &json!(status)),
+            "{verb}: {item}"
+        );
+        assert_eq!(item["deferred_until"], Value::Null, "{verb}");
+        assert_eq!(
+            one(
+                &s,
+                "SELECT group_concat(state) FROM (SELECT state FROM ledger ORDER BY id)"
+            ),
+            "undone,applied"
+        );
+        assert_eq!(can_undo(&s, id).await, entry(None), "{verb}");
+        // The same request again changes nothing.
+        let (code, again) = post(&s, &undo, r#"{"entry":"l-1"}"#).await;
+        assert_eq!((code, again), (StatusCode::OK, item), "{verb}");
+        assert_eq!(count(&s, "SELECT count(*) FROM ledger"), 2, "{verb}");
+    }
+}
+
+/// One step at a time: the undo of the second day gives the first day. A
+/// retry of it does not take back the first day, and the older entry has to
+/// wait for its turn.
+#[tokio::test]
+async fn an_undo_takes_back_the_decision_that_it_names() {
+    let s = store("back-two", "open");
+    post(&s, "/api/items/c-1/defer", r#"{"date":"2099-01-05"}"#).await;
+    post(&s, "/api/items/c-1/defer", r#"{"date":"2099-02-05"}"#).await;
+    let undo = |body: &'static str| {
+        let s = s.clone();
+        async move { post(&s, "/api/items/c-1/undo", body).await }
+    };
+    assert_eq!(undo(r#"{"entry":"l-1"}"#).await.0, StatusCode::CONFLICT);
+    for _ in 0..2 {
+        let (_, item) = undo(r#"{"entry":"l-2"}"#).await;
+        assert_eq!(item["deferred_until"], json!("2099-01-05"));
+    }
+    let (_, item) = undo(r#"{"entry":"l-1"}"#).await;
+    assert_eq!(item["status"], json!("open"));
+}
+
+/// No undo when the item left the status of the decision, when the decision
+/// also changed another item, and when the newest entry is a correction. A
+/// POST then writes nothing.
+#[tokio::test]
+async fn an_undo_that_would_change_something_else_is_refused() {
+    for (name, sql) in [
+        (
+            "moved",
+            "UPDATE item SET status = 'open', doc = json_set(doc, '$.status', 'open')",
+        ),
+        (
+            "shared",
+            "DROP TRIGGER action_item_insert; INSERT INTO action_item VALUES (1, 2)",
+        ),
+        (
+            "corrected",
+            "PRAGMA ignore_check_constraints = ON; UPDATE changeset_action SET verb = 'correct'",
+        ),
+    ] {
+        let s = store(&format!("back-{name}"), "open");
+        post(&s, "/api/items/c-1/close", "{}").await;
+        s.write(|tx| {
+            tx.execute(
+                "INSERT INTO item(form, account_id, status, doc, created_at, updated_at)
+                 SELECT form, account_id, status, json_set(doc, '$.id', 'c-2'), 0, 0 FROM item",
+                [],
+            )?;
+            // The triggers keep an action as it is, so the test drops them.
+            for t in tx
+                .prepare("SELECT name FROM sqlite_master WHERE type = 'trigger' AND tbl_name = 'changeset_action'")?
+                .query_map([], |r| r.get::<_, String>(0))?
+                .collect::<rusqlite::Result<Vec<_>>>()?
+            {
+                tx.execute_batch(&format!("DROP TRIGGER {t}"))?;
+            }
+            tx.execute_batch(sql)?;
+            Ok(())
+        })
+        .unwrap();
+        let before = one(&s, "SELECT group_concat(status || doc) FROM item");
+        assert_eq!(can_undo(&s, "c-1").await, entry(None), "{name}");
+        let (code, _) = post(&s, "/api/items/c-1/undo", r#"{"entry":"l-1"}"#).await;
+        assert_eq!(code, StatusCode::CONFLICT, "{name}");
+        assert_eq!(
+            one(&s, "SELECT group_concat(status || doc) FROM item"),
+            before
+        );
+        assert_eq!(count(&s, "SELECT count(*) FROM changeset"), 1, "{name}");
+    }
+    // An ID that no item has, one that is not an item ID, and a body.
+    let s = store("back-bad", "open");
+    assert_eq!(can_undo(&s, "c-9").await.0, StatusCode::NOT_FOUND);
+    assert_eq!(can_undo(&s, "m-1").await.0, StatusCode::BAD_REQUEST);
+    for (uri, body, code) in [
+        (
+            "/api/items/c-9/undo",
+            r#"{"entry":"l-1"}"#,
+            StatusCode::NOT_FOUND,
+        ),
+        (
+            "/api/items/m-1/undo",
+            r#"{"entry":"l-1"}"#,
+            StatusCode::BAD_REQUEST,
+        ),
+        (
+            "/api/items/c-1/undo",
+            r#"{"entry":"l-9"}"#,
+            StatusCode::CONFLICT,
+        ),
+        (
+            "/api/items/c-1/undo",
+            r#"{"entry":"c-1"}"#,
+            StatusCode::BAD_REQUEST,
+        ),
+        (
+            "/api/items/c-1/undo",
+            r#"{"entry":null}"#,
+            StatusCode::BAD_REQUEST,
+        ),
+        ("/api/items/c-1/undo", "{}", StatusCode::BAD_REQUEST),
+    ] {
+        assert_eq!(post(&s, uri, body).await.0, code, "{uri} {body}");
+    }
+}
