@@ -158,6 +158,71 @@ impl Case {
     }
 }
 
+/// The search of a person for the line To: a word of the name or of the
+/// address, only known people, the last one that you wrote to first.
+#[test]
+fn find_gives_known_people_by_the_start_of_a_word() {
+    let mut c = Case::new("find");
+    for (t, to) in [
+        ("t1", "Dana Whitfield <dana@northwind.example>"),
+        ("t2", "\"Åsa Öberg\" <asa.oberg@example.org>"),
+        ("t3", "sam@dana.example"),
+        ("t4", "Bogdana <bo@example.org>"),
+    ] {
+        c.put(t, &["SENT"], &format!("From: {OWNER}\r\nTo: {to}"));
+    }
+    c.put("t5", &[], "From: Dana Stranger <dana@stranger.example>");
+    let find = |text: &str, limit| {
+        let found = c.store.read(|r| Ok(iris_senders::find(r, text, limit)?));
+        let found: Vec<String> = found.unwrap().into_iter().map(|(a, _)| a).collect();
+        found.join(" ")
+    };
+    // The stranger is no known person, and `Bogdana` does not start with it.
+    assert_eq!(find("DAN", 6), "sam@dana.example dana@northwind.example");
+    assert_eq!(find("dan", 1), "sam@dana.example");
+    assert_eq!(find(" dana whit", 6), "dana@northwind.example");
+    assert_eq!(find("ö", 6), "asa.oberg@example.org");
+    assert_eq!(find("oberg@", 6), "asa.oberg@example.org");
+    // The first sync takes the newest mail first, so the order is by the date
+    // of the mail, not by its row. A mail that is gone counts no more.
+    let date = |provider: &str, sql: &str| {
+        c.store
+            .write(|tx| {
+                tx.execute(
+                    &format!("UPDATE message SET {sql} WHERE provider_id = ?1"),
+                    [provider],
+                )?;
+                Ok(())
+            })
+            .unwrap()
+    };
+    date("m1", "internal_date = 90000");
+    assert_eq!(find("dan", 6), "dana@northwind.example sam@dana.example");
+    date("m1", "gone_at = 1");
+    assert_eq!(find("dan", 6), "sam@dana.example dana@northwind.example");
+    // No pattern: each letter is only a letter.
+    for none in ["", "  ", "%", "_", "ana", "zz"] {
+        assert_eq!(find(none, 6), "", "{none:?}");
+    }
+    // One address in two letter cases: the most cautious row decides.
+    let other = |kind: Option<&str>| {
+        c.store
+            .write(|tx| {
+                tx.execute("DELETE FROM sender WHERE address = 'Sam@Dana.example'", [])?;
+                tx.execute(
+                    "INSERT INTO sender (address, kind) VALUES ('Sam@Dana.example', ?1)",
+                    [kind],
+                )?;
+                Ok(())
+            })
+            .unwrap()
+    };
+    for kind in [Some("hostile"), Some("stranger"), Some("service"), None] {
+        other(kind);
+        assert_eq!(find("sam", 6), "", "{kind:?}");
+    }
+}
+
 const GMAIL_PASS: &str = "Authentication-Results: mx.google.com;\r\n dkim=pass header.i=@shop.example.com;\r\n dmarc=pass header.from=shop.example.com";
 
 fn service_mail() -> String {
