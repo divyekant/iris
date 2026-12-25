@@ -34,6 +34,12 @@
     missing = true;
     field?.focus();
   }
+  function key(e: KeyboardEvent) {
+    // Enter can also end a word that the keyboard is still writing, such as a Japanese one.
+    if (!words.enter || e.key !== "Enter" || e.shiftKey || e.isComposing) return;
+    e.preventDefault();
+    send();
+  }
 </script>
 
 <!-- A press on a button of the field must not close the field before the press ends. -->
@@ -56,7 +62,7 @@
     </div>
   {/if}
   {#if words.check && words.text.trim()}<p class="check fine" role="status">{words.check}</p>{/if}
-  <textarea bind:this={field} bind:value={words.text} rows="1" aria-label={words.hint} placeholder={words.hint} aria-invalid={missing || undefined} oninput={() => (missing = false)}></textarea>
+  <textarea bind:this={field} bind:value={words.text} rows="1" aria-label={words.hint} placeholder={words.hint} aria-invalid={missing || undefined} enterkeyhint={words.enter ? "send" : undefined} oninput={() => (missing = false)} onkeydown={key}></textarea>
   {#if missing || words.wrong}<p class="why fine" role="alert">{missing ? words.empty : words.wrong}</p>{/if}
   {#if full}
     <div class="tools">{#if words.reply}<Files reply={words.reply} />{:else}{@render words.tools?.()}{/if}</div>

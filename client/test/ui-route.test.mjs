@@ -31,7 +31,7 @@ test("each address of the old look opens the same thing", () => {
     ["#/brief/gate", "#/brief"], ["#/brief/strangers", "#/brief"], ["#/brief/declined", "#/brief/ignored"], ["#/brief/bundle/3", "#/brief/bundle/3"],
     ["#/brief/you_owe", "#/find/todo"], ["#/brief/owed_to_you", "#/find/todo"], ["#/brief/conversations", "#/find/conversations"],
     ["#/brief/signals", "#/find/alerts"], ["#/brief/feed", "#/find/reading"],
-    ["#/matters", "#/find/topics"], ["#/matters/g-4", "#/find/topics/g-4"], ["#/ask", "#/find"], ["#/review", "#/brief"],
+    ["#/matters", "#/find/topics"], ["#/matters/g-4", "#/find/topics/g-4"], ["#/ask", "#/find/ask"], ["#/review", "#/brief"],
     ["#/handled", "#/activity/handled"], ["#/history", "#/activity/history"], ["#/outbox", "#/activity/outbox"], ["#/jobs", "#/activity/jobs"], ["#/jobs/j-1", "#/activity/jobs/j-1"],
     ["#/commitments", "#/find/todo"], ["#/conversations", "#/find/conversations"], ["#/feed", "#/find/reading"], ["#/signals", "#/find/alerts"],
     ["#/records", "#/find/records"], ["#/records/receipt", "#/find/records/type/receipt"],
