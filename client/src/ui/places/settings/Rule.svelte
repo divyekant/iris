@@ -30,7 +30,7 @@
   // svelte-ignore state_referenced_locally
   const number = Number(id.split("/")[1]);
   // What the rule did last. The engine looks for it, because it can be far back in the history.
-  const ledger = live<LedgerPage>(`ledger?rule=${number}&limit=3`);
+  const ledger = live<LedgerPage>(`ledger?rule=${number}&limit=3`, 30_000);
 
   // The engine gives the changes of the text that the rule has now. So an answer from before this moment can be of another text.
   let from = $state(moment());

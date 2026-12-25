@@ -112,11 +112,16 @@ test("after an edit of a rule, its page shows no change of the text before the e
   const page = await start({ ...DESKTOP, clock: true }, "#/settings/rule/5", { policy: () => now, ledger: async () => (await wait, { entries, next: null }) });
   const rows = page.locator(".pane .did button");
   await page.getByText("What it did last").waitFor();
+  // Iris follows the rule one more time.
+  entries = [did("l-5"), ...entries];
+  await page.clock.fastForward(31_000);
+  await page.waitForFunction(() => document.querySelectorAll(".pane .did button").length === 3);
+  entries = entries.slice(1);
   // A new name is the same rule.
   now = policy({ rules: [rule({ id: 5, name: "Another name" })] });
   await page.clock.fastForward(31_000);
   await page.getByRole("heading", { name: "Another name" }).waitFor();
-  assert.equal(await rows.count(), 2);
+  await rows.nth(1).waitFor();
   // The edit comes, and the engine did not answer yet about the new text.
   let answer;
   wait = new Promise((done) => (answer = done));
