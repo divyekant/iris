@@ -305,8 +305,10 @@ test("Iris finds a danger in the mail while its page is open: its links go away,
   await page.getByText("Do not trust this mail").waitFor();
   assert.equal(await button(page, "Open the page").count(), 0);
   assert.equal(await page.locator(".mail a[href]").count(), 0);
+  // While the check waits, each read of the page can ask again. Then the mail is read no more.
+  const had = reads;
   await page.clock.runFor(61_000);
-  assert.equal(reads, 3);
+  assert.equal(reads, had);
   assert.deepEqual(page.errors, []);
   await page.close();
 });

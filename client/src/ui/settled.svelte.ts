@@ -19,7 +19,7 @@ type Answer = {
 };
 export const answers: Record<string, Answer> = $state({});
 /** The engine gave no answer. It can have done the work, so only a read says what is true. */
-export const lost = (error: unknown): boolean => (error as Error).message === UNREACHABLE;
+export const lost = (error: unknown): boolean => (error as Error | undefined)?.message === UNREACHABLE;
 
 /**
  * The person answered the thing of `page`. `work` ends when the engine has the answer. If it fails,
