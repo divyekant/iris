@@ -155,9 +155,11 @@
   // The Gmail draft that the next press changes in place, after "Change and send".
   // It holds only for its own account: a press from another account makes a new draft.
   let changing = $state<Changing | null>(saved?.draft && typeof saved.draft === "object" ? saved.draft : null);
-  /** The mail of the form, to know if the person changed the draft that came into it. */
-  const says = () => JSON.stringify([to, cc, bcc, files.map((f) => [f.sha256, f.name, f.type]), subject, body, toText, ccText, bccText]);
-  let base = saved?.base ?? (opened && !form ? says() : "");
+  /** The mail as text, to know if the person changed the draft that came into the form. */
+  const words = (m: Saved) => JSON.stringify([unique(m.to), unique(m.cc), unique(m.bcc ?? []), (m.files ?? []).map((f) => [f.sha256, f.name, f.type]), m.subject, m.body, m.toText ?? "", m.ccText ?? "", m.bccText ?? ""]);
+  const says = () => words({ account, to, cc, bcc, files, subject, body, key, sig, flags, toText, ccText, bccText });
+  // A form that an older Iris saved has no `base`: it is unchanged if it says what the draft says.
+  let base = form?.base ?? (opened ? words(fromDraft(opened)) : "");
   /** The words of the draft go into the form. */
   function fill(d: DraftContent) {
     [to, cc, bcc, files, body, toText, ccText, bccText] = [unique(d.to), unique(d.cc), unique(d.bcc), d.attachments, d.body, "", "", ""];

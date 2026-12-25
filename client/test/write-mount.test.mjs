@@ -1202,7 +1202,7 @@ test("#/write/d-N: a draft that changed in another window is replaced only after
 
 test("#/write/d-N: a form that nobody changed takes the words of the other window, also after a reload (R6-28)", async () => {
   const DRAFT = { draft: "d-7", account: "a-1", thread: null, to: ["sam@okafor.example"], cc: [], bcc: [], subject: "Dinner", body: "Hi Sam,\n", attachments: [], change: "update", version: "1" };
-  for (const reload of [false, true]) {
+  for (const reload of [false, true, "a form of an older Iris"]) {
     window.sessionStorage.clear();
     const now = { ...DRAFT, to: ["sam@okafor.example", "kim@example.com"], body: "Newer words.\n", version: "2" };
     const net = serve((path, method, body) => {
@@ -1215,7 +1215,10 @@ test("#/write/d-N: a form that nobody changed takes the words of the other windo
       app.flushSync();
       if (reload) {
         app.destroy();
-        app = await mount("/src/views/Write.svelte", { start: { accounts: ACCOUNTS, change: now }, every: 20 });
+        const { base, ...older } = JSON.parse(window.sessionStorage.getItem("iris.write.d-7"));
+        assert.ok(base);
+        if (reload !== true) window.sessionStorage.setItem("iris.write.d-7", JSON.stringify(older));
+        app = await mount("/src/views/Write.svelte", { start: { accounts: ACCOUNTS, change: reload === true ? now : DRAFT }, every: 20 });
         app.flushSync();
       }
       press(app);
