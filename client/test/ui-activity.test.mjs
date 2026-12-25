@@ -160,14 +160,15 @@ test("a day has one name, in the zone of the owner", () => {
 });
 
 test("the list does not move: a row keeps its place, and a new thing waits", () => {
-  // Property: for any two states of the engine, the list has the same rows in the same groups, and `news` counts the others.
+  // Property: for any two states of the engine, the list has the same rows in the same groups. `news` counts the new rows, and
+  // `moved` the rows whose group is another one now. So the button is there when the list is not the one of now.
   const was = [{ name: "Today", things: [{ id: "hidden", title: "4 things hidden from your brief", sub: "By your rules" }] }];
   const [now] = hold(was, [], () => true).groups[0].things;
   assert.deepEqual([now.title, now.calm], ["Nothing is hidden from your brief now", true]);
   let seed = 7;
   const any = (n) => (seed = (seed * 48271) % 2147483647) % n;
   const state = () => {
-    const out = ["A", "B", "C"].map((name) => ({ name, things: [] }));
+    const out = ["A", "B", "C"].map((name) => ({ name, things: [], ...(name === "A" && { asks: true }) }));
     for (let id = 0; id < 9; id++) if (any(3)) out[any(3)].things.push({ id: `j-${id}`, title: `T${id}`, sub: String(any(99)) });
     return out;
   };
@@ -176,14 +177,35 @@ test("the list does not move: a row keeps its place, and a new thing waits", () 
     const [was, now] = [state(), state()];
     const here = new Map(now.flatMap((g) => g.things.map((t) => [t.id, t])));
     const cut = (id, group) => id === "j-0" || group === "C";
-    const { groups, news } = hold(was, now, cut);
+    const { groups, news, moved } = hold(was, now, cut);
+    const place = (groups, id) => groups.find((g) => g.things.some((t) => t.id === id))?.name;
+    assert.equal(moved, ids(was).flat().filter((id) => here.has(id) && place(was, id) !== place(now, id)).length);
     assert.deepEqual(ids(groups), ids(was));
     assert.equal(news, [...here.keys()].filter((id) => !ids(was).flat().includes(id)).length);
     for (const [g, group] of groups.entries())
       for (const [n, t] of group.things.entries()) {
-        if (here.has(t.id)) assert.ok(t === here.get(t.id));
+        // A thing that does not ask any more is quiet between those that do.
+        if (here.has(t.id)) group.asks && place(now, t.id) !== "A" ? assert.deepEqual(t, { ...here.get(t.id), calm: true }) : assert.ok(t === here.get(t.id));
         else if (cut(t.id, group.name)) assert.ok(t === was[g].things[n]);
-        else assert.deepEqual([t.calm, t.chip, t.sub], [true, undefined, "It does not wait any more"]);
+        else assert.deepEqual([t.calm, t.chip, t.sub], [true, undefined, "This job ended"]);
       }
   }
+  // A job that asks with a request has another row, and its old one says so.
+  const job = [{ name: "jobs", things: [{ id: "j-1", title: "T", sub: "Iris works on it" }] }];
+  const asks = hold(job, [{ name: "asks", asks: true, things: [{ id: "cs-4", title: "R", sub: "", job: "j-1" }] }]);
+  assert.deepEqual([asks.groups[0].things[0].sub, asks.news], ["It waits for you now", 1]);
+  const [mail] = hold([{ name: "outbox", things: [{ id: "d-1", title: "M", sub: "To x" }] }], []).groups[0].things;
+  assert.equal(mail.sub, "It does not wait any more");
+});
+
+test("a mail that leaves says how each address gets it, and its first warning", () => {
+  const at = new Date("2026-11-17T10:00:00Z");
+  const sub = (more) => outbox({ sending: { on: true, since: null }, count: 1, next: null, sends: [{ draft: "d-1", state: "held", approved: at.toISOString(), leaves: "2026-11-17T10:00:42Z", flags: [], readable: true, to: [], cc: [], subject: "Hi", ...more }] }, at)[0].things[0].sub;
+  assert.equal(sub({ to: ["a@x.example"], cc: ["b@x.example"], bcc: ["c@x.example"] }), "To a@x.example and 2 more");
+  assert.equal(sub({ cc: ["b@x.example"] }), "Cc b@x.example");
+  assert.equal(sub({ bcc: ["c@x.example", "d@x.example"] }), "Bcc c@x.example and 1 more");
+  assert.equal(sub({}), "To nobody");
+  assert.equal(sub({ to: ["a@x.example"], flags: ["attachment"] }), "To a@x.example. Mentions an attachment");
+  assert.equal(sub({ to: ["a@x.example"], flags: ["money", "new_recipient", "date"] }), "To a@x.example. Goes to an address you never wrote to, and 2 more warnings");
+  assert.equal(sub({ to: ["a@x.example"], flags: ["money", "date"] }), "To a@x.example. Names an amount of money, and 1 more warning");
 });

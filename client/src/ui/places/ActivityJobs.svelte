@@ -17,7 +17,7 @@
     lists,
     time,
     () => [
-      { name: "Waits for you", things: all.needs_you },
+      { name: "Waits for you", things: all.needs_you, asks: true },
       { name: "Stands still", things: all.still },
       { name: "Works now", things: all.working },
       { name: "Waits for a reply or a day", things: all.waiting },

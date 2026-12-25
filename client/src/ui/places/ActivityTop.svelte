@@ -10,6 +10,11 @@
   let { title, reads, board, children }: { title: string; reads: [name: string, from: Live<unknown>][]; board: Steady; children?: Snippet } = $props();
   // The frame says when Iris does not answer at all: then `error` is empty.
   const bad = $derived(reads.filter(([, from]) => from.error));
+  const news = $derived.by(() => {
+    const n = board.news || board.moved;
+    const what = `${n.toLocaleString("en-US")} ${board.news ? "new " : ""}${n === 1 ? "thing" : "things"}`;
+    return n && `${what} ${board.news ? "came in" : n === 1 ? "has a new place" : "have a new place"}. Show ${n === 1 ? "it" : "them"}`;
+  });
 </script>
 
 <Head {title} {children} />
@@ -19,7 +24,7 @@
     <Btn label="Try again" tiny act={() => bad.forEach(([, from]) => void from.again())} />
   </div>
 {/if}
-{#if board.news}<div class="foot" role="status"><Btn label="{board.news === 1 ? '1 new thing' : `${board.news.toLocaleString('en-US')} new things`} came in. Show {board.news === 1 ? 'it' : 'them'}" icon="down" tiny k="news" act={board.show} /></div>{/if}
+{#if news}<div class="foot" role="status"><Btn label={news} icon="down" tiny k="news" act={board.show} /></div>{/if}
 
 <style>
   .foot {

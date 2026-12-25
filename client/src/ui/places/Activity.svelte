@@ -23,7 +23,7 @@
     lists,
     time,
     () => [
-      { name: "asks", things: job.needs_you },
+      { name: "asks", things: job.needs_you, asks: true },
       { name: "outbox", things: sends.data ? leaving(sends.data, time.now) : [] },
       { name: "jobs", things: [...job.still, ...job.working, ...job.waiting] },
       ...past,

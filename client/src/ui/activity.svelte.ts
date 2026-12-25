@@ -71,7 +71,7 @@ export class Steady {
   #cut: (id: string, group: string) => boolean;
   #from = $state.raw<number[]>([]);
   #shown = $state.raw<Group[] | null>(null);
-  #seen = $derived.by(() => (this.#shown ? hold(this.#shown, this.#now(), this.#cut) : { groups: this.#now(), news: 0 }));
+  #seen = $derived.by(() => (this.#shown ? hold(this.#shown, this.#now(), this.#cut) : { groups: this.#now(), news: 0, moved: 0 }));
 
   constructor(lists: Live<unknown>[], time: { readonly now: Date }, now: () => Group[], cut: (id: string, group: string) => boolean = () => false) {
     this.#lists = lists;
@@ -110,6 +110,10 @@ export class Steady {
   /** How many new things wait for a press. */
   get news(): number {
     return this.#seen.news;
+  }
+  /** How many things have another group than the one where they stand. */
+  get moved(): number {
+    return this.#seen.moved;
   }
   /** The rows of the group `name`. */
   of(name: string): Group["things"] {

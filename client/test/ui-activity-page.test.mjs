@@ -225,7 +225,7 @@ test("each job that goes on is in the list, and a job that ended says so also wh
   assert.match(await row(page, "j-7").innerText(), /Iris works on it/);
   open = open.slice(0, -1);
   await later(page, 11_000);
-  await row(page, "j-7").getByText("It does not wait any more").waitFor();
+  await row(page, "j-7").getByText("This job ended").waitFor();
   assert.equal(await button(page, "Show more").count(), 1);
   assert.deepEqual(page.errors, []);
   await page.close();
@@ -242,5 +242,23 @@ test("at midnight of the owner each day has its new title, and nothing else move
   await later(page, 4 * 60_000);
   await page.getByRole("heading", { name: "Mon, Nov 16" }).waitFor();
   assert.deepEqual(await groups(page), ["Yesterday", "Mon, Nov 16"]);
+  await page.close();
+});
+
+test("a job that goes to another group keeps its place, and the button brings it to its group of now", async () => {
+  const job = { id: "j-1", goal: "Goal", created: "2026-11-16T09:00:00Z", updated: "2026-11-16T09:00:00Z", state: "needs_you", question: "Go on?" };
+  let now = job;
+  const sessions = { "j-1": { id: "se-1", agent: "iris", state: "running" } };
+  const page = await start(DESKTOP, "#/activity/jobs", { changesets: { changesets: [] }, jobs: (q) => ({ jobs: q.get("state") === "open" ? [now] : [], next: null, sessions }) });
+  await row(page, "j-1").getByText("Go on?").waitFor();
+  now = { ...job, state: "working", question: undefined };
+  await later(page, 11_000);
+  await row(page, "j-1").getByText("Iris works on it").waitFor();
+  assert.deepEqual(await groups(page), ["Waits for you"]);
+  await button(page, "1 thing has a new place. Show it").click();
+  await page.getByRole("heading", { name: "Works now" }).waitFor();
+  assert.deepEqual(await groups(page), ["Works now"]);
+  assert.equal(await page.getByRole("button", { name: /new place/ }).count(), 0);
+  assert.deepEqual(page.errors, []);
   await page.close();
 });

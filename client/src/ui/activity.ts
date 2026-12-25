@@ -3,14 +3,15 @@
 import type { Job, JobPage, JobState, LedgerEntry, Outbox, OutboxSend } from "../api";
 import { capital, daysFrom, PROVIDER } from "../format";
 import { idle } from "../jobs";
+import { FLAGS } from "../review";
 import { change, question, stalled, type Change, type Thing } from "./brief";
 import { agentName, ago, clockTime, dueChip, number, shortDay } from "./say";
 import type { FaceLook } from "./parts/types";
 
 /** A row. `job`: the job that asks, because one job can have two requests. */
 export type Row = Thing & { job?: string };
-/** The rows under one title. */
-export type Group = { name: string; things: Row[] };
+/** The rows under one title. `asks`: each row of it waits for the person. */
+export type Group = { name: string; things: Row[]; asks?: boolean };
 
 const things = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString("en-US")} ${n === 1 ? one : many}`;
 const iris: FaceLook = { icon: "iris", square: true };
@@ -74,9 +75,15 @@ export function left(leaves: string, now: number): string {
   const s = Math.max(0, Math.ceil((Date.parse(leaves) - now) / 1000));
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 }
+/** The heaviest warning about a mail. The page of the mail has each one. */
+function warning(flags: string[]): string {
+  const [first] = [...Object.keys(FLAGS).filter((f) => flags.includes(f)), ...flags];
+  return first ? `. ${FLAGS[first] ?? first}${flags.length > 1 ? `, and ${things(flags.length - 1, "more warning")}` : ""}` : "";
+}
 function send(s: OutboxSend, box: Outbox, now: Date): Thing {
-  const [first, ...more] = [...(s.to ?? []), ...(s.cc ?? []), ...(s.bcc ?? [])];
-  const to = !s.readable ? "Iris cannot read this draft" : first ? `To ${first}${more.length ? ` and ${more.length} more` : ""}` : "To nobody";
+  // The first address says how it gets the mail: nobody else sees a Bcc address.
+  const [first, ...more] = (["to", "cc", "bcc"] as const).flatMap((how) => (s[how] ?? []).map((address) => `${capital(how)} ${address}`));
+  const to = (!s.readable ? "Iris cannot read this draft" : first ? `${first}${more.length ? ` and ${more.length} more` : ""}` : "To nobody") + warning(s.flags);
   return {
     id: s.draft,
     title: s.readable ? s.subject?.trim() || "(no subject)" : "A mail",
@@ -218,13 +225,23 @@ export function headline(asks: Row[], sends: Row[]): string {
 
 /**
  * What the person sees of `now`. The list does not move under the hand: a row keeps its place and changes only its words.
- * A row that is gone stays too, and says so. `cut` says that a thing of a group can be missing in `now` because the list is long: such
- * a row stays as it was. The row of what the rules hide has a count, so with nothing hidden it says that. `news` says how many new things wait for a press.
+ * A row that has another group now stays too, and is quiet if its old group asks something of the person. A row that is gone stays, and says so. `cut` says that a thing of a group can be missing in `now` because the list is long: such
+ * a row stays as it was. The row of what the rules hide has a count, so with nothing hidden it says that. `news` says how many new things wait for a press, and `moved` how many have another group.
  */
-export function hold(shown: Group[], now: Group[], cut: (id: string, group: string) => boolean = () => false): { groups: Group[]; news: number } {
-  const next = new Map(now.flatMap((g) => g.things.map((t) => [t.id, t] as const)));
+export function hold(shown: Group[], now: Group[], cut: (id: string, group: string) => boolean = () => false): { groups: Group[]; news: number; moved: number } {
+  const next = new Map(now.flatMap((g) => g.things.map((t) => [t.id, { t, group: g.name }] as const)));
   const known = new Set(shown.flatMap((g) => g.things.map((t) => t.id)));
-  const gone = (t: Row, group: string): Row => (t.id === "hidden" ? { ...t, title: "Nothing is hidden from your brief now", calm: true } : cut(t.id, group) ? t : { ...t, sub: "It does not wait any more", said: false, chip: undefined, calm: true });
-  const groups = shown.map((g) => ({ ...g, things: g.things.map((t) => next.get(t.id) ?? gone(t, g.name)) }));
-  return { groups, news: [...next.keys()].filter((id) => !known.has(id)).length };
+  const asking = new Set(now.flatMap((g) => (g.asks ? g.things.map((t) => t.job) : [])));
+  const end = (id: string) => (asking.has(id) ? "It waits for you now" : id.startsWith("j-") ? "This job ended" : "It does not wait any more");
+  const gone = (t: Row, group: string): Row => (t.id === "hidden" ? { ...t, title: "Nothing is hidden from your brief now", calm: true } : cut(t.id, group) ? t : { ...t, sub: end(t.id), said: false, chip: undefined, calm: true });
+  let moved = 0;
+  const row = (t: Row, g: Group): Row => {
+    const to = next.get(t.id);
+    if (!to) return gone(t, g.name);
+    if (to.group === g.name) return to.t;
+    moved++;
+    return g.asks ? { ...to.t, calm: true } : to.t;
+  };
+  const groups = shown.map((g) => ({ ...g, things: g.things.map((t) => row(t, g)) }));
+  return { groups, news: [...next.keys()].filter((id) => !known.has(id)).length, moved };
 }
