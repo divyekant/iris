@@ -30,13 +30,15 @@ test("each step goes out one time after its hold, or never after Undo, also with
     }
     for (const [key, end] of ends) {
       assert.equal(await end, !back.has(key), key);
+      // A press on an old page of a thing, after its step went out.
+      if (!back.has(key)) assert.equal(await hold(key, async () => void sent[key]++, words, 1), true, key);
       assert.equal(sent[key], back.has(key) ? undefined : 1, key);
       assert.equal(held(key)?.state, back.has(key) ? undefined : "done", key);
     }
   }
 });
 
-test("a step says that it waits, runs and is done, and the thing can take a new step after it", async () => {
+test("a step says that it waits, runs and is done, and the thing can take another step after it", async () => {
   let go;
   const first = hold("j-1", () => new Promise((resolve) => (go = resolve)), words, 1);
   assert.equal(held("j-1").state, "waits");
@@ -45,11 +47,15 @@ test("a step says that it waits, runs and is done, and the thing can take a new 
   go();
   assert.equal(await first, true);
   assert.equal(held("j-1").state, "done");
-  const next = hold("j-1", async () => {}, words, 5);
-  assert.equal(held("j-1").state, "waits");
+  // An undo that comes late takes nothing back.
   unhold("j-1");
+  assert.equal(held("j-1").state, "done");
+  // The next step has its own key.
+  const next = hold("j-1.2", async () => {}, words, 5);
+  assert.equal(held("j-1.2").state, "waits");
+  unhold("j-1.2");
   assert.equal(await next, false);
-  assert.equal(held("j-1"), undefined);
+  assert.equal(held("j-1.2"), undefined);
 });
 
 test("a step that fails says why, and the person can try it again", async () => {
@@ -58,6 +64,10 @@ test("a step that fails says why, and the person can try it again", async () => 
   // A fault before the request starts is a failure too.
   assert.equal(await hold("d-1", () => { throw new Error("No key."); }, words, 1), false);
   assert.equal(held("d-1").why, "No key.");
+  // A failure that the page has no words for ends the step too.
+  assert.equal(await hold("d-1", () => Promise.reject(null), words, 1), false);
+  assert.equal(held("d-1").state, "failed");
+  assert.ok(held("d-1").why);
   assert.equal(await hold("d-1", async () => {}, words, 1), true);
   assert.deepEqual([held("d-1").state, held("d-1").why], ["done", ""]);
 });

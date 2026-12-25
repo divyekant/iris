@@ -15,18 +15,28 @@ function set(key: string, next: Step): void {
   });
 }
 
+/** A step always ends, also when its page has no words for this failure. */
+function reason(error: unknown, words: (error: unknown) => string): string {
+  try {
+    return words(error);
+  } catch {
+    return "This did not work. Look at it again.";
+  }
+}
+
 /** The last step of the thing `key`: what it does now, or how it ended. Undefined after Undo, and when none began. */
 export const held = (key: string): Held | undefined => steps[key];
 
 /**
- * Do `work` after 5 seconds. `key` names the thing and its step. Many things can wait at the same time, and a
- * second press on one of them changes nothing. `words` gives the reason of a failure to the person: the page
+ * Do `work` after 5 seconds. `key` names one step of one thing, and that step runs one time: a second press
+ * changes nothing, also after the end. Only a failed step can run again. A new step of the same thing, such as the
+ * answer to its next version, needs its own key. `words` gives the reason of a failure to the person: the page
  * takes it from `held`, or `tell` says it when no page of the thing is open.
  * The promise gives true when the step is done, and false after Undo or a failure. It never throws.
  */
 export function hold(key: string, work: () => Promise<unknown>, words: (error: unknown) => string, ms = HOLD): Promise<boolean> {
   const now = steps[key];
-  if (now?.state === "waits" || now?.state === "runs") return now.end;
+  if (now && now.state !== "failed") return now.end;
   let stop = () => {};
   const end = new Promise<boolean>((give) => {
     const timer = setTimeout(async () => {
@@ -37,7 +47,7 @@ export function hold(key: string, work: () => Promise<unknown>, words: (error: u
         to("done");
         give(true);
       } catch (e) {
-        to("failed", words(e));
+        to("failed", reason(e, words));
         give(false);
       }
     }, ms);
