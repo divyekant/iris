@@ -1,7 +1,7 @@
 <!-- The things that one of your rules keeps together (`bundle/N`). Done takes all of them that ask nothing from you. -->
 <script lang="ts" module>
   import { SvelteMap } from "svelte/reactivity";
-  import { get, post, type BundlePage, type Item } from "../../api";
+  import { get, post, type BundlePage } from "../../api";
 
   const FEW = 6;
   const MORE = 50;
@@ -10,15 +10,12 @@
   /** How many things of a bundle the person asked for. A kept `live` reads it, so it is here and not in the page. */
   const wanted = new SvelteMap<string, number>();
 
-  /** Something to read asks nothing from the person, so Done of a bundle takes it. */
-  export const reads = (item: Item): boolean => item.form === "feed";
   /**
-   * Done for the whole bundle, from the thing `newest` on. The engine leaves what came above it since then. It refuses
-   * when the bundle has more than the `count` that the person saw: a rule can put an older thing in it. Gives the
-   * changeset, for the way back.
+   * Done for the letters `takes` of the bundle, as the engine gave them with it. What came into the bundle since then
+   * stays. Gives the changeset, for the way back.
    */
-  export async function skip(rule: number | string, newest: string, count: number): Promise<string> {
-    const { changeset } = await post<{ changeset: string | null }>(`brief/bundle-${rule}/skip`, { newest, count });
+  export async function skip(rule: number | string, takes: string): Promise<string> {
+    const { changeset } = await post<{ changeset: string | null }>(`brief/bundle-${rule}/skip`, { takes });
     if (changeset) return changeset;
     throw new Error("This bundle changed since you saw it, so Iris marked nothing as done. Look at it again.");
   }
@@ -51,14 +48,15 @@
     let all = await part();
     while (all.next && all.items.length < want()) {
       const next = await part(all.next);
-      all = { ...next, items: addPage(all.items, next.items) };
+      // What Done takes is that of the first part: a letter can come between two parts.
+      all = { ...next, items: addPage(all.items, next.items), bundle: { ...next.bundle, takes: all.bundle.takes } };
     }
     return all;
   });
   const it = $derived(doc.status === 404 ? undefined : doc.data);
   const items = $derived(it?.items.slice(0, want()) ?? []);
-  /** Done can take something of what Iris read here, also of the things that the page does not show yet. */
-  const takes = $derived(!!it?.items.some(reads));
+  /** Done can take something of the bundle, also of the things that the page does not show yet. */
+  const takes = $derived(!!it?.bundle.takes);
 
   // svelte-ignore state_referenced_locally
   const did = step(id, doc);
@@ -66,8 +64,7 @@
   let mine = $state("");
   const done = $derived(did.shows === "goes" || (did.shows !== "back" && !!it?.bundle.undo && (it.bundle.undo === mine || !takes)));
 
-  // From the thing at the top, as the person sees it.
-  const finish = () => answer(id, "Done", doc, async () => ({ changeset: (mine = await skip(rule, items[0].id, it!.count)) }));
+  const finish = () => answer(id, "Done", doc, async () => ({ changeset: (mine = await skip(rule, it!.bundle.takes)) }));
   /** The way back of the last Done of this bundle. */
   const changeset = $derived(did.made ? did.made.changeset : it?.bundle.undo);
   const undo = (changeset: string) => takeBack(id, doc, () => unskip(changeset));

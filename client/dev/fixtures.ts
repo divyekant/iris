@@ -126,7 +126,7 @@ export const brief: Brief = {
   not_understood: 1,
   oldest_fetched: null,
   proposal: { count: 447, verbs: { archive: 412, label: 35 } },
-  bundles: [{ rule: 3, name: "Bundle the feed", ...of(byForm("feed")) }],
+  bundles: [{ rule: 3, name: "Bundle the feed", takes: "", ...of(byForm("feed")) }],
   hidden: 4,
   // Observe mode: no rule approves an action, so only the hidden items count.
   handled: { count: 4, verbs: {}, today: 0 },
@@ -690,13 +690,14 @@ export function undoDecision(id: string, entry: unknown): [number, unknown] {
 
 /** POST /api/brief/bundle-{rule}/skip and /api/changesets/{id}/unskip (R6-26): Done for a whole bundle, and the way back. */
 const skips = new Map<string, Item[]>();
-export function skipBundle(rule: number, body: { newest?: string; count?: number }): { changeset: string | null } | string | undefined {
+/** What Done takes of these things: the rows of the letters, as the engine names them. */
+const takesOf = (list: Item[]) => list.filter((i) => i.form === "feed" && i.status === "new").map((i) => i.id.slice(2)).join(",");
+export function skipBundle(rule: number, body: { takes?: string }): { changeset: string | null } | undefined {
   const bundle = brief.bundles?.find((b) => b.rule === rule);
   if (!bundle) return undefined;
-  const top = bundle.items.findIndex((i) => i.id === body.newest);
-  const seen = top < 0 ? [] : bundle.items.slice(top).filter((i) => i.form === "feed" && i.status === "new");
+  const takes = body.takes?.split(",") ?? [];
+  const seen = bundle.items.filter((i) => i.form === "feed" && i.status === "new" && takes.includes(i.id.slice(2)));
   if (!seen.length) return { changeset: null };
-  if (body.count !== undefined && bundle.items.slice(top).filter((i) => !["skipped", "read"].includes(i.status)).length > body.count) return "This has a thing that you did not see. Look at it first.";
   const changeset = `cs-${9001 + skips.size}`;
   skips.set(changeset, seen);
   for (const item of seen) item.status = "skipped";
@@ -910,7 +911,7 @@ export function answer(path: string): unknown {
     const bundle = briefNow().bundles?.find((b) => `bundle-${b.rule}` === id);
     const limit = Number(url.searchParams.get("limit") ?? 50);
     const undo = [...skips].reverse().find(([, seen]) => seen.some((i) => i.status === "skipped"))?.[0] ?? null;
-    return bundle ? { count: bundle.count, items: bundle.items.slice(0, limit), next: bundle.count > limit ? "more" : null, bundle: { name: bundle.name, undo } } : undefined;
+    return bundle ? { count: bundle.count, items: bundle.items.slice(0, limit), next: bundle.count > limit ? "more" : null, bundle: { name: bundle.name, takes: bundle.takes, undo } } : undefined;
   }
   if (name === "records") return counts(items.filter((i) => i.form === "record"));
   if (name === "brief" && id === "hidden") return { count: hidden.length, items: hidden, next: null };
@@ -1167,7 +1168,7 @@ function briefNow(): Brief {
     you_owe: here(brief.you_owe, [...brief.you_owe.items, ...accepted().filter((i) => i.form === "commitment")]),
     owed_to_you: here(brief.owed_to_you),
     feed: here(brief.feed),
-    bundles: brief.bundles?.map((b) => here(b)),
+    bundles: brief.bundles?.map((b) => here(b)).map((b) => ({ ...b, takes: takesOf(b.items) })),
     signals: here(brief.signals),
     conversations: here(brief.conversations, conversations()),
     strangers: of(strangers.filter((i) => waiting.some((x) => x.id === i.id) && !isGone(i.id))),

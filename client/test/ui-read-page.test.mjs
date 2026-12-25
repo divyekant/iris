@@ -15,17 +15,18 @@ function engine(items) {
   let made = 0;
   const undo = () => (items.some((i) => i.status === "skipped") ? `cs-${69 + made}` : null);
   const waits = () => items.filter((i) => i.status !== "skipped");
+  const letters = () => waits().filter((i) => i.form === "feed");
+  const takes = () => letters().map((i) => i.id.slice(2)).join();
   const part = (_, query) => {
     const limit = Number(query.get("limit"));
     const from = Number(query.get("after") ?? 0);
     const all = waits();
-    return { count: all.length, items: all.slice(from, from + limit), next: all.length > from + limit ? String(from + limit) : null, bundle: { name: "Shop news", undo: undo() } };
+    return { count: all.length, items: all.slice(from, from + limit), next: all.length > from + limit ? String(from + limit) : null, bundle: { name: "Shop news", takes: takes(), undo: undo() } };
   };
-  const skip = (_, { newest, count }) => {
-    if (items.slice(items.findIndex((i) => i.id === newest)).filter((i) => i.status !== "skipped").length > count) return 409;
-    const takes = items.slice(items.findIndex((i) => i.id === newest)).filter((i) => i.form === "feed" && i.status !== "skipped");
-    if (!takes.length) return { changeset: null };
-    for (const i of takes) i.status = "skipped";
+  const skip = (_, { takes }) => {
+    const seen = letters().filter((i) => takes.split(",").includes(i.id.slice(2)));
+    if (!seen.length) return { changeset: null };
+    for (const i of seen) i.status = "skipped";
     return { changeset: `cs-${69 + ++made}` };
   };
   const back = () => {
@@ -33,7 +34,7 @@ function engine(items) {
     return {};
   };
   return {
-    brief: (b) => ({ ...b, bundles: waits().length ? [{ rule: 3, name: "Shop news", count: waits().length, items: waits().slice(0, 20) }] : [] }),
+    brief: (b) => ({ ...b, bundles: waits().length ? [{ rule: 3, name: "Shop news", count: waits().length, takes: takes(), items: waits().slice(0, 20) }] : [] }),
     "brief/bundle-3": part,
     "POST brief/bundle-3/skip": skip,
     "POST changesets/cs-70/unskip": back,
@@ -73,7 +74,7 @@ for (const [name, size] of [["desktop", DESKTOP], ["phone", PHONE]]) {
     await button(page, "Undo").click();
     await button(page, "Done with all").waitFor();
     await lines(page).first().waitFor();
-    assert.deepEqual(page.sent, [["brief/bundle-3/skip", { newest: "f-1014", count: 14 }], ["changesets/cs-70/unskip", {}]]);
+    assert.deepEqual(page.sent, [["brief/bundle-3/skip", { takes: "1014,1013,1012,1011,1010,1009,1008,1007,1006,1005,1004,1003,1002,1001" }], ["changesets/cs-70/unskip", {}]]);
     assert.deepEqual([await misfits(page), page.errors], [[], []]);
     await page.close();
   });
@@ -136,7 +137,7 @@ test("a mail that comes after Done can be done on the same visit", async () => {
   await page.getByText("Letter 13").waitFor();
   await button(page, "Done").click();
   await page.getByText("You find them in Activity.").waitFor();
-  assert.deepEqual([items.every((i) => i.status === "skipped"), page.sent.map(([, body]) => body)], [true, [{ newest: "f-12", count: 2 }, { newest: "f-13", count: 1 }]]);
+  assert.deepEqual([items.every((i) => i.status === "skipped"), page.sent.map(([, body]) => body)], [true, [{ takes: "12,11" }, { takes: "13" }]]);
   await page.close();
 });
 
@@ -187,16 +188,17 @@ test("something to read from a dangerous mail: the page has the address of the s
   await page.close();
 });
 
-test("a rule puts an older thing in the bundle: Done takes nothing, and the page shows that thing", async () => {
+test("a rule puts an older thing in the bundle after the page: Done leaves it, and the page shows it", async () => {
   const items = letters(3);
   const page = await at(DESKTOP, engine(items), BUNDLE);
   await button(page, "Done with all").waitFor();
   items.push(letter(7));
   await button(page, "Done with all").click();
-  await page.getByRole("alert").waitFor();
-  assert.deepEqual([items.every((i) => i.status === "new"), await lines(page).count()], [true, 4]);
-  await button(page, "Done with all").click();
-  await button(page, "Undo").waitFor();
+  await page.getByText("What is below still waits for you.").waitFor();
+  await page.getByText("Letter 7").waitFor();
+  assert.deepEqual(items.map((i) => i.status), ["skipped", "skipped", "skipped", "new"]);
+  await button(page, "Done").click();
+  await page.getByText("You find them in Activity.").waitFor();
   assert.ok(items.every((i) => i.status === "skipped"));
   await page.close();
 });
@@ -272,7 +274,7 @@ test("the way back of a bundle is there after a reload, and it goes when the eng
   await button(page, "Undo").waitFor();
   // Something changed since then, so the engine has no way back any more.
   const part = answers["brief/bundle-3"];
-  page.answers = { ...answers, "POST changesets/cs-71/unskip": 409, "brief/bundle-3": (...a) => ({ ...part(...a), bundle: { name: "Shop news", undo: null } }) };
+  page.answers = { ...answers, "POST changesets/cs-71/unskip": 409, "brief/bundle-3": (...a) => ({ ...part(...a), bundle: { ...part(...a).bundle, undo: null } }) };
   await button(page, "Undo").click();
   await page.getByRole("alert").waitFor();
   await page.getByText("New mail that your rule puts here comes to your brief.").waitFor();

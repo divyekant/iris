@@ -189,10 +189,9 @@ export default defineConfig(({ mode }) => {
             req.on("end", () => {
               const body = JSON.parse(text || "{}");
               const done = bundle[2] ? skipBundle(Number(bundle[2]), body) : unskipBundle(bundle[3]) ? {} : undefined;
-              const no = typeof done === "string";
-              res.statusCode = no ? 409 : done ? 200 : 404;
+              res.statusCode = done ? 200 : 404;
               res.setHeader("content-type", "application/json");
-              res.end(JSON.stringify(no ? { error: done } : (done ?? { error: "Not found." })));
+              res.end(JSON.stringify(done ?? { error: "Not found." }));
             });
             return;
           }
