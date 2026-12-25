@@ -32,7 +32,7 @@
   <div class="letter" class:quiet role="group" aria-label="The mail">
     <dl>
       {@render people("To", l.to)}{@render people("Cc", l.cc)}{@render people("Bcc", l.bcc)}
-      <div><dt>Subject</dt><dd>{#if l.subject.length}{@render words(l.subject)}{:else}No subject{/if}</dd></div>
+      <div><dt>Subject</dt><dd>{#if l.subject.length}{@render words(l.subject)}{:else if l.keeps}The subject of the conversation{:else}No subject{/if}</dd></div>
       {#if l.files.length}<div><dt>Files</dt><dd>{fileLine(l.files)}</dd></div>{/if}
     </dl>
     <p data-read={quiet ? undefined : "text"}>{@render words(l.body)}</p>

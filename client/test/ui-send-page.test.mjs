@@ -274,3 +274,33 @@ test("each mail of the conversation can be read before the yes", async () => {
   assert.equal(await button(few.page, /^Show/).count(), 0);
   await end(few.page);
 });
+
+test("after a reload, a saved reply does not say that it has no subject, and a refused mail says why", async () => {
+  const args = { to: ["dana@acme.example"], cc: [], body: "Thanks, Dana." };
+  // A new answer to a conversation, and a change of an answer that is there.
+  for (const targets of [{ threads: ["t-1"] }, { drafts: ["d-21"] }]) {
+    const { page, at } = await start(DESKTOP, { ...AGENT, actions: [action(1, "draft", 3000, 1, { targets, args })], drafts: { 1: reminder({ body: [{ text: "Thanks, Dana." }] }) } });
+    await button(page, "Approve").click();
+    await page.clock.runFor(6000);
+    await until(() => at.doc.actions[0].decision.state !== "in_review");
+    await page.reload();
+    await button(page, "Look at it").or(said(page, "Save a draft to")).first().waitFor();
+    assert.equal(await page.getByText("No subject").count(), 0);
+    await end(page);
+  }
+  const { page } = await start(DESKTOP, one({ actions: [send(1, { decision: { state: "denied", by: "engine", reason: "The draft changed after the request." } })] }));
+  await said(page, "Iris refused this: The draft changed after the request").waitFor();
+  await end(page);
+});
+
+test("the person goes to another page while the no goes out: the draft does not take its place", async () => {
+  const { page, sent } = await start(DESKTOP, one({ slow: 400 }));
+  await button(page, "More").click();
+  await page.getByText("Write it myself").click();
+  await page.evaluate(() => (location.hash = "#/brief/m-55210"));
+  await until(() => sent("/decide").length);
+  await new Promise((r) => setTimeout(r, 900));
+  await page.clock.runFor(1000);
+  assert.match(await page.evaluate(() => location.hash), /m-55210$/);
+  await end(page);
+});

@@ -143,9 +143,12 @@
       }
     }), no.length || yes.some((a) => a.verb === "draft") ? HOLD : 0);
   }
+  // The person can go to another page while the no goes out. Then the draft does not take its place.
+  let here = true;
+  onDestroy(() => (here = false));
   /** Say no to this mail only, and write its draft further. The draft stays, so nothing is lost. */
   async function self(a: Action, draft: string) {
-    if (await run({ no: [key(a)] }, () => doc.write(async () => void (await post(`${path}/decide`, { actions: [{ revision: a.revision, n: a.n, approve: false, hash: a.hash }] }))), 0)) open(`write/${draft}`);
+    if (await run({ no: [key(a)] }, () => doc.write(async () => void (await post(`${path}/decide`, { actions: [{ revision: a.revision, n: a.n, approve: false, hash: a.hash }] }))), 0) && here) open(`write/${draft}`);
   }
   /** End the request: no change of it starts any more, also none that a rule allowed. The page shows each one for 5 seconds, with Undo. */
   const withdraw = () => void run({ end: true }, () => doc.write(async () => void (await post(`${path}/withdraw`, {}))), HOLD);

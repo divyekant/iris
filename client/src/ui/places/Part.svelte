@@ -66,6 +66,7 @@
   {#if from !== undefined}<p class="look under fine muted">It comes from version {a.revision}{from ? `, which said: “${from}”` : "."}</p>{/if}
   {#if mail(a)}
     <div class="under">
+      {#if note}<p class="look fine muted">{note}</p>{/if}
       {#if letter?.about}<p class="look fine muted">It answers <Way label="“{letter.about.subject}”" act={() => open(letter.about?.id ?? "")} /></p>{/if}
       {#if letter?.late && !quiet}<div class="box look"><b>A new mail came into this conversation</b><span>It came after this answer was written. If this mail does not fit any more, say no.</span></div>{/if}
       {#if letter}<Letter {letter} look={checks(a, letter)} {quiet} />

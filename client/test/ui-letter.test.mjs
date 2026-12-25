@@ -29,6 +29,8 @@ test("the title says what goes to whom, and a name only for an address that you 
   assert.equal(title(request([...two, act("archive", { n: 3, targets: {} })])), "Send 2 mails and change 1 mail");
   // After the answer, the text of the draft says the same.
   assert.deepEqual([plain(fromDraft({ body: "Hi.", to: ["a@x.example"], thread: "t-1" }).body), whom(fromDraft({ to: ["a@x.example"] }))], ["Hi.", "a@x.example"]);
+  // Only an answer to a conversation has no subject of its own in the request, also when the request changes a draft.
+  assert.deepEqual([fromDraft({ to: [] }), fromDraft({ to: [], subject: "" })].map((l) => [l.reply, !!l.keeps]), [[true, true], [false, false]]);
 });
 
 test("each flag of a mail is in the box, with the words that gave it", () => {

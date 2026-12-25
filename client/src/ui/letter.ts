@@ -15,6 +15,8 @@ export type Letter = {
   unreadable?: true;
   /** It answers a mail. */
   reply: boolean;
+  /** The request does not name the subject, because an answer keeps the subject of its conversation. */
+  keeps?: true;
   /** The draft that you can write further yourself (`d-N`). */
   yours?: string;
   /** A mail came into the conversation after this one was written. */
@@ -32,9 +34,9 @@ export const fromView = (d: DraftView): Letter =>
     : { ...EMPTY, unreadable: true, reply: !!d.thread };
 const people = (list: unknown): Recipient[] => (Array.isArray(list) ? list.map((address) => ({ address: String(address) })) : []);
 const text = (value: unknown): Part[] => (typeof value === "string" && value ? [{ text: value }] : []);
-/** The same mail after the answer: the engine marks nothing in it any more. */
-export const fromDraft = (d: Partial<DraftContent>, reply = !!d.thread): Letter =>
-  ({ to: people(d.to), cc: people(d.cc), bcc: people(d.bcc), files: d.attachments ?? [], subject: text(d.subject), body: text(d.body), reply });
+/** The same mail after the answer: the engine marks nothing in it any more. The arguments of a change have no subject for each answer to a conversation, and only for that (docs/specs/2026-11-25-draft-change.md). */
+export const fromDraft = (d: Partial<DraftContent>, reply = !!d.thread || d.subject === undefined): Letter =>
+  ({ ...(d.subject === undefined && { keeps: true as const }), to: people(d.to), cc: people(d.cc), bcc: people(d.bcc), files: d.attachments ?? [], subject: text(d.subject), body: text(d.body), reply });
 
 /** The words of a marked text. */
 export const plain = (parts: Part[]): string => parts.map((p) => p.text).join("");

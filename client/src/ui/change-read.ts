@@ -80,7 +80,7 @@ async function letters(c: Changeset, shows: Record<string, Lined[]>, had: Letter
     // The request changed between the two reads: the next read has it, and until then nobody can approve it.
     if (waits(a)) return views.get(key(a));
     if (had[key(a)]) return had[key(a)];
-    if (a.verb === "draft") return fromDraft(a.args as Partial<DraftContent>, !!a.targets.threads?.length);
+    if (a.verb === "draft") return fromDraft(a.args as Partial<DraftContent>);
     if (!draft || !FIXED.includes(a.decision?.state ?? "")) return undefined;
     return get<DraftContent>(`drafts/${encodeURIComponent(draft)}`).then((d) => fromDraft(d), (e) => ((e as { status?: number }).status === 404 ? undefined : Promise.reject(e)));
   };
