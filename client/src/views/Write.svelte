@@ -299,9 +299,14 @@
     busy = true;
     const parent = reply?.parent.id;
     try {
-      if (thread) reply = await get<ReplyStart>(`threads/${encodeURIComponent(thread)}/reply`);
+      if (thread) {
+        const [was, next] = [reply, await get<ReplyStart>(`threads/${encodeURIComponent(thread)}/reply`)];
+        // The people of the mail before get this one only if the person chose them.
+        if (was && same(to, was.to) && same(cc, was.cc)) [to, cc] = [unique(next.to), unique(next.cc)];
+        reply = next;
+      }
       [changing, shut, problem] = [null, undefined, ""];
-      if (reply?.parent.id !== parent) problem = "Read the newest mail above, then press Send.";
+      if (reply?.parent.id !== parent) problem = "Read the newest mail above and look who gets yours, then press Send.";
     } catch (e) {
       problem = own(e);
     }
@@ -681,7 +686,8 @@
     {/if}
     <div class="foot">
       {#if shut?.see}
-        <a class="pill" href="#/outbox">Open the Outbox</a>
+        <!-- The Outbox has only a mail that waits. For each other state, the line above says all. -->
+        {#if shut.see === "waiting"}<a class="pill" href="#/outbox">Open the Outbox</a>{:else if shut.see === "review"}<a class="pill" href="#/review">Open Review</a>{/if}
       {:else if shut}
         <button type="button" class="pill" onclick={anew}>Make a new {reply ? "reply" : "mail"}</button>
       {:else}
