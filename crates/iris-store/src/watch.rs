@@ -52,6 +52,43 @@ const WAITS: &str = concat!("(watch.removed_at IS NULL AND NOT ", safe_match!(),
 
 const FULL: Error = Error::Watch("100 watches wait already: remove one first");
 
+/// If a watch other than `id`, for the same search ([`Query::key`]), has the
+/// message `m`. A watch that the person removed counts too: its notice was
+/// there.
+fn has_mail(tx: &rusqlite::Connection, id: i64, search: &Query, m: i64) -> Result<bool> {
+    let key = search.key(tx)?;
+    let mut st = tx.prepare("SELECT text FROM watch WHERE message_id = ?1 AND id <> ?2")?;
+    let texts = st.query_map([m, id], |r| r.get::<_, String>(0))?;
+    for other in texts {
+        // A text that a later version refuses is no search.
+        if let Ok(other) = Query::parse(&other?) {
+            if other.key(tx)? == key {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
+}
+
+/// The first watch that waits for the same search ([`Query::key`]).
+fn waiting_for(tx: &rusqlite::Connection, search: &Query) -> Result<Option<i64>> {
+    let key = search.key(tx)?;
+    let all: Vec<(i64, String)> = tx
+        .prepare(&format!(
+            "SELECT id, text FROM watch WHERE {WAITS} ORDER BY id"
+        ))?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    for (id, text) in all {
+        if let Ok(other) = Query::parse(&text) {
+            if other.key(tx)? == key {
+                return Ok(Some(id));
+            }
+        }
+    }
+    Ok(None)
+}
+
 /// Refuse one more watch that waits when [`WAIT_MAX`] watches wait.
 fn check_room(tx: &rusqlite::Connection) -> Result<()> {
     let waiting: i64 = tx.query_row(
@@ -96,7 +133,10 @@ pub struct Watch {
 impl Store {
     /// Add a watch for `text` (the search syntax of specification 1,
     /// section 5.6). Only a message that the mirror gets after this call
-    /// can match. Gives the row ID.
+    /// can match. Gives the row ID. When a watch waits for the same words
+    /// already ([`Query::key`]), it gives that one: two
+    /// watches would give two notices for one mail. The check and the write
+    /// are one transaction, so two windows cannot add both.
     pub fn add_watch(&self, text: &str, now_ms: i64) -> Result<i64> {
         let text = text.trim();
         if text.is_empty() {
@@ -105,8 +145,11 @@ impl Store {
         if text.chars().count() > TEXT_MAX {
             return Err(Error::Watch("the search text has more than 500 characters"));
         }
-        Query::parse(text)?;
+        let search = Query::parse(text)?;
         self.write(|tx| {
+            if let Some(id) = waiting_for(tx, &search)? {
+                return Ok(id);
+            }
             check_room(tx)?;
             tx.execute(
                 "INSERT INTO watch(text, created_at, after_message)
@@ -173,8 +216,9 @@ impl Store {
 
     /// Find the first new match of each watch that waits, and keep it. Each
     /// watch matches one time only. A watch whose match became hostile mail
-    /// waits again. Gives the pairs (watch, message) that matched in this
-    /// call.
+    /// waits again. A mail that a watch for the same words has already is not
+    /// a match: one mail gives one notice, and the watch looks at the next
+    /// mail. Gives the pairs (watch, message) that matched in this call.
     pub fn check_watches(&self, now_ms: i64) -> Result<Vec<(i64, i64)>> {
         let waiting: Vec<(i64, String, i64, i64)> = self.read(|c| {
             let mut st = c.prepare(&format!(
@@ -192,9 +236,15 @@ impl Store {
             // The search and the write are one transaction, so a message
             // that goes gone between the two cannot match.
             let hit = self.write(|tx| {
-                let Some(m) = q.first_arrival(tx, after, created_at - SINCE_MARGIN_MS)? else {
-                    return Ok(None);
-                };
+                let since = created_at - SINCE_MARGIN_MS;
+                let mut next = q.first_arrival(tx, after, since)?;
+                while let Some(m) = next {
+                    if !has_mail(tx, id, &q, m)? {
+                        break;
+                    }
+                    next = q.first_arrival(tx, m, since)?;
+                }
+                let Some(m) = next else { return Ok(None) };
                 let set = tx.execute(
                     &format!(
                         "UPDATE watch SET message_id = ?2, arrived_at = ?3

@@ -191,11 +191,146 @@ fn a_watch_needs_a_valid_text_and_a_free_place() {
         assert!(store.add_watch(bad, NOW).is_err(), "{bad:?}");
     }
     assert!(store.add_watch(&"x".repeat(500), NOW).is_ok());
-    for _ in 1..WAIT_MAX {
-        store.add_watch("visa", NOW).unwrap();
+    for i in 1..WAIT_MAX {
+        store.add_watch(&format!("visa{i}"), NOW).unwrap();
     }
     assert!(matches!(store.add_watch("visa", NOW), Err(Error::Watch(_))));
+    // The same words need no new place.
+    assert!(store.add_watch("visa1", NOW).is_ok());
     assert_eq!(store.watches().unwrap().len() as i64, WAIT_MAX);
+}
+
+/// One mail gives one notice, so the same words have one watch that waits,
+/// also when two windows start it at the same moment.
+#[test]
+fn the_same_words_have_one_watch_that_waits() {
+    let dir = TempDir::new("same");
+    let (store, _) = setup(&dir);
+    let ids: Vec<i64> = std::thread::scope(|s| {
+        let runs: Vec<_> = ["Émile Visa from:Ana", " from:ana visa,  emile visa "]
+            .iter()
+            .cycle()
+            .take(8)
+            .map(|text| s.spawn(|| store.add_watch(text, NOW).unwrap()))
+            .collect();
+        runs.into_iter().map(|r| r.join().unwrap()).collect()
+    });
+    assert!(ids.iter().all(|id| *id == ids[0]), "{ids:?}");
+    assert_eq!(store.watches().unwrap().len(), 1);
+    // These are other searches: `FROM:ana` is a word, and no filter.
+    for other in [
+        "émile visa",
+        "émile from:ana",
+        "\"émile visa\" from:ana",
+        "émile visa FROM:ana",
+        "émile visa to:ana",
+        "émile visa label:ana",
+    ] {
+        assert_ne!(store.add_watch(other, NOW).unwrap(), ids[0], "{other}");
+    }
+    // A label can be an ID of the provider, so its capital letters count.
+    let label = store.add_watch("label:Label_5", NOW).unwrap();
+    assert_ne!(store.add_watch("label:label_5", NOW).unwrap(), label);
+}
+
+/// The property behind "the same words": when a second add gives the watch
+/// that is there, both texts find the same mails. Another order of the same
+/// parts always gives that watch.
+#[test]
+fn two_texts_with_one_watch_find_the_same_mails() {
+    let dir = TempDir::new("texts");
+    let (store, acc) = setup(&dir);
+    let words = ["visa", "letter", "visa letter", "letter visa", "émile", "-"];
+    for bits in 1..(1 << words.len()) {
+        let subject: Vec<&str> = (0..words.len())
+            .filter(|i| bits & (1 << i) != 0)
+            .map(|i| words[i])
+            .collect();
+        let labels: &[&str] = if bits % 3 == 0 { &["INBOX"] } else { &["WORK"] };
+        let id = format!("t{bits}");
+        put(
+            &store,
+            acc,
+            msg(&id, NOW, labels, &subject.join(" / "), true),
+        );
+    }
+    let parts = [
+        "visa",
+        "VISA",
+        "visa,",
+        "letter",
+        "\"visa letter\"",
+        "visa-letter",
+        "\"letter visa\"",
+        "Émile",
+        "emile",
+        "-",
+        "\"\"",
+        "label:INBOX",
+        "label:WORK",
+        "from:ana",
+        "from:ANA",
+        "FROM:ana",
+        "after:2020-01-01",
+    ];
+    let mut seed: u64 = 0x9E37_79B9_7F4A_7C15;
+    let mut below = |n: usize| {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        (seed % n as u64) as usize
+    };
+    let mut same = 0;
+    for _ in 0..600 {
+        let one: Vec<&str> = (0..=below(2)).map(|_| parts[below(parts.len())]).collect();
+        let two: Vec<&str> = (0..=below(2)).map(|_| parts[below(parts.len())]).collect();
+        let mut turned = one.clone();
+        turned.reverse();
+        let (one, two, turned) = (one.join(" "), two.join(" "), turned.join("  "));
+        let first = store.add_watch(&one, NOW).unwrap();
+        assert_eq!(store.add_watch(&turned, NOW).unwrap(), first, "{one:?}");
+        let second = store.add_watch(&two, NOW).unwrap();
+        if first == second {
+            same += 1;
+            let find = |text: &str| store.search(text, 100).unwrap();
+            assert_eq!(find(&one), find(&two), "{one:?} {two:?}");
+        } else {
+            store.remove_watch(second, None).unwrap();
+        }
+        store.remove_watch(first, None).unwrap();
+    }
+    assert!(same > 10, "{same}");
+}
+
+/// Two watches can wait for the same words: a removed one came back, the mail
+/// of the first one became hostile mail, or an older version of Iris added
+/// both. Each one gives its notice, and never for the same mail.
+#[test]
+fn two_watches_for_the_same_words_never_have_the_same_mail() {
+    let dir = TempDir::new("back");
+    let (store, acc) = setup(&dir);
+    let first = store.add_watch("visa letter", NOW).unwrap();
+    assert!(store.remove_watch(first, Some(NOW)).unwrap());
+    let put = |id: &str| put(&store, acc, msg(id, NOW, &["INBOX"], "visa letter", true));
+    let a = put("a");
+    let second = store.add_watch("Letter Visa", NOW).unwrap();
+    assert_ne!(first, second);
+    assert!(store.restore_watch(first).unwrap());
+    // Both can find `b`. The first one started before `a`, so it has `a`.
+    let b = put("b");
+    assert_eq!(store.check_watches(NOW).unwrap(), [(first, a), (second, b)]);
+    assert_eq!(store.check_watches(NOW).unwrap(), []);
+    // The mail that came is with a watch, also when the person removed it.
+    let third = store.add_watch("visa letter", NOW).unwrap();
+    assert!(store.remove_watch(third, Some(NOW)).unwrap());
+    let fourth = store.add_watch("visa letter", NOW).unwrap();
+    let c = put("c");
+    assert_eq!(store.check_watches(NOW).unwrap(), [(fourth, c)]);
+    assert!(store.remove_watch(fourth, Some(NOW)).unwrap());
+    assert!(store.restore_watch(third).unwrap());
+    assert_eq!(store.check_watches(NOW).unwrap(), []);
+    let d = put("d");
+    assert_eq!(store.check_watches(NOW).unwrap(), [(third, d)]);
 }
 
 /// The invariant: a watch matches at most one time, and its message is the
