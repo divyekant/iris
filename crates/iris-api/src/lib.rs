@@ -752,6 +752,7 @@ struct ItemsQuery {
     #[serde(rename = "type")]
     kind: Option<String>,
     before: Option<String>,
+    sort: Option<String>,
     limit: Option<u32>,
 }
 
@@ -765,11 +766,15 @@ async fn get_items(
     q: std::result::Result<Query<ItemsQuery>, QueryRejection>,
 ) -> Result<Response> {
     let q = query(q)?;
+    if let Some(sort) = q.sort.as_deref().filter(|s| *s != "latest") {
+        return Err(Error::Query(format!("unknown sort {sort}")));
+    }
     let filter = Filter {
         form: q.form.as_deref(),
         status: q.status.as_deref(),
         kind: q.kind.as_deref(),
         before: q.before.as_deref(),
+        latest: q.sort.is_some(),
     };
     Ok(Json(items(&s, &filter, q.limit.unwrap_or(50))?).into_response())
 }
@@ -866,6 +871,8 @@ async fn post_unrelease(
 struct SearchQuery {
     q: String,
     limit: Option<u32>,
+    #[serde(default)]
+    open: bool,
 }
 
 async fn get_search(
@@ -873,8 +880,8 @@ async fn get_search(
     q: std::result::Result<Query<SearchQuery>, QueryRejection>,
 ) -> Result<Response> {
     let q = query(q)?;
-    let messages = search(&s, &q.q, q.limit.unwrap_or(50))?;
-    Ok(Json(serde_json::json!({ "messages": messages })).into_response())
+    let found = find(&s, &q.q, q.open, q.limit.unwrap_or(50))?;
+    Ok(Json(found).into_response())
 }
 
 async fn get_message(State(s): State<Arc<Store>>, Path(id): Path<String>) -> Result<Response> {

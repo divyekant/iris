@@ -549,11 +549,32 @@ The engine adds indexes for the queries of the brief: `item(form, status)`,
   filters into SQL conditions and the words into an FTS5 query. It never
   passes the text of a person or an agent to FTS5 without the escape of
   quotes and operators.
+- A word finds only the same word. While a person types in the client, the
+  last word of the text can be the start of a word: "inv" finds "invoice"
+  (`GET /api/search` with `open=true`). A space, a quote or another mark after
+  the word ends it. `iris search`, a watch and a job session find the same word only.
 - The sync stores bytes only (section 4.7). The `header` and `body` rows,
   and so the words and the `from:` and `to:` filters, come from step 8 of
   understanding (section 7.1). Until understanding reads a message, only
   `label:`, `after:` and `before:` find it. The engine runs understanding
   after each sync (tracker item R1-28, after R1-10).
+
+#### Failure list of a search text
+
+Supported input: each text. The person types it, or an agent gives it, so a
+text can stop at each letter. The search only reads.
+
+| Input | Result | Test |
+|---|---|---|
+| No text, or only spaces | No words and no filters: the newest messages | `search_words_phrases_and_filters` |
+| A filter with no value (`from:`), an unknown form (`form:zz`) or a date that is not `YYYY-MM-DD` | Refused, with the reason (400 or a command error). The client says that the words are not complete, and keeps them | `search_words_phrases_and_filters`, `any_search_text_finds_what_its_words_say` |
+| A name before a `:` that is no filter (`subject:x`) | Words | `any_search_text_finds_what_its_words_say` |
+| An operator of FTS5 (`OR`, `NEAR(`, `*`, `^`, `-`) | A word, or a mark between words | the same |
+| A quote with no end | A phrase to the end of the text | the same |
+| Only marks (`-`, `"`) | No hits | the same |
+| A NUL character | A space, because SQLite ends the query there | the same |
+| With `open=true`, a text that ends with a letter or a digit outside quotes and filters | The last word finds longer words too | the same |
+| With `open=true`, all other text | The same result as without `open` | the same |
 
 ### 5.7 IDs
 

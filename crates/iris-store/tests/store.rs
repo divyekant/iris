@@ -176,6 +176,183 @@ fn a_label_filter_folds_unicode_case() {
     assert_eq!(s("label:Entwurfe"), Vec::<i64>::new(), "a letter differs");
 }
 
+/// A small xorshift generator with a fixed seed, so a failure repeats.
+struct Rng(u64);
+
+impl Rng {
+    fn below(&mut self, n: usize) -> usize {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        (self.0 % n as u64) as usize
+    }
+}
+
+/// The words of a text as the index has them: letters and digits, small,
+/// with no accent.
+fn plain_words(text: &str) -> Vec<String> {
+    let small: String = text
+        .to_lowercase()
+        .replace('\u{e9}', "e")
+        .replace('\u{301}', "");
+    small
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
+/// What a search text with no filter must find, from the rules of spec 1
+/// section 5.6 and without FTS5: each phrase is in one column of the message,
+/// and only a last word with nothing after it can be the start of a word.
+fn must_find(query: &str, columns: [&str; 2], open: bool) -> bool {
+    const SPACES: [char; 4] = [' ', '\n', '\u{a0}', '\0'];
+    let mut phrases: Vec<(Vec<String>, bool)> = Vec::new();
+    let mut rest = query.trim_start_matches(SPACES);
+    while !rest.is_empty() {
+        let quoted = rest.strip_prefix('"');
+        let cut = match quoted {
+            Some(inner) => inner.split_once('"'),
+            None => rest.split_once(SPACES),
+        };
+        let (phrase, tail) = cut.unwrap_or((quoted.unwrap_or(rest), ""));
+        let typing = open
+            && quoted.is_none()
+            && cut.is_none()
+            && phrase.ends_with(|c: char| c.is_alphanumeric() || c == '\u{301}');
+        phrases.push((plain_words(phrase), typing));
+        rest = tail.trim_start_matches(SPACES);
+    }
+    let columns = columns.map(plain_words);
+    // A text of marks only finds nothing. No text finds all.
+    if !phrases.is_empty() && phrases.iter().all(|(words, _)| words.is_empty()) {
+        return false;
+    }
+    phrases.iter().all(|(words, typing)| {
+        let Some((last, first)) = words.split_last() else {
+            return true;
+        };
+        columns
+            .iter()
+            .flat_map(|c| c.windows(words.len()))
+            .any(|at| {
+                let end = &at[first.len()];
+                at.starts_with(first) && (end == last || *typing && end.starts_with(last.as_str()))
+            })
+    })
+}
+
+/// The invariant of the search text: no text of a person is an operator of
+/// FTS5 or an error of SQLite, and only a word that is still at its last
+/// letter finds longer words.
+#[test]
+fn any_search_text_finds_what_its_words_say() {
+    let dir = TempDir::new("search-any");
+    let (store, acc) = setup(&dir);
+    let texts = [
+        "The invoice or the receipt near noon",
+        "Not in stock and no invoice",
+        "in v 42 caf\u{e9} inv",
+        "Near and far: invoicing for 4 2",
+        "stra\u{df}e body text sender",
+    ];
+    let mut all = Vec::new();
+    for (n, text) in texts.iter().enumerate() {
+        let id = format!("k{n}");
+        let one = msg(&id, "t1", n as i64, &[], "", text);
+        all.push((
+            store.put_messages(acc, &[one]).unwrap()[0],
+            format!("Ana Lee {id}@example.com"),
+            *text,
+        ));
+    }
+    all.reverse();
+    let pieces = [
+        "in",
+        "inv",
+        "invoice",
+        "or",
+        "OR",
+        "AND",
+        "NOT",
+        "NEAR(",
+        "near",
+        "42",
+        "4",
+        "caf",
+        "cafe",
+        "caf\u{e9}",
+        "e\u{301}",
+        "stra\u{df}",
+        "text:",
+        "body : ",
+        "zz",
+        "\"",
+        "\"",
+        "\"\"",
+        " ",
+        " ",
+        " ",
+        "\n",
+        "\u{a0}",
+        "*",
+        "^",
+        "+",
+        "-",
+        ".",
+        ",",
+        "(",
+        ")",
+        "{",
+        "}",
+        "'",
+        "\u{201d}",
+        "\u{1f600}",
+        "\0",
+        "\\",
+        ";",
+    ];
+    let filters = [
+        "from:ana ",
+        "form:zz ",
+        "label:\"",
+        "after:2025-01-01 ",
+        "before:",
+        "to:",
+    ];
+    let mut r = Rng(0x9E37_79B9_7F4A_7C15);
+    let mut found = 0;
+    for round in 0..6000 {
+        let mut q: String = (0..r.below(7))
+            .map(|_| pieces[r.below(pieces.len())])
+            .collect();
+        for open in [true, false] {
+            let got = if open {
+                store.search_open(&q, 10)
+            } else {
+                store.search(&q, 10)
+            };
+            let want: Vec<i64> = all
+                .iter()
+                .filter(|(_, from, t)| must_find(&q, [from, t], open))
+                .map(|(id, ..)| *id)
+                .collect();
+            assert_eq!(got.unwrap(), want, "round {round}, open {open}: {q:?}");
+            found += usize::from(!want.is_empty() && want.len() < all.len());
+        }
+        // With filters: an answer, or an error that tells the person what is wrong.
+        let at = r.below(q.chars().count() + 1);
+        let at = q.char_indices().nth(at).map_or(q.len(), |(at, _)| at);
+        q.insert_str(at, filters[r.below(filters.len())]);
+        let got = store.search_open(&q, 10);
+        assert!(
+            matches!(got, Ok(_) | Err(Error::Query(_))),
+            "round {round}: {q:?}: {got:?}"
+        );
+    }
+    assert!(found > 500, "The texts find something: {found}");
+}
+
 #[test]
 fn search_words_phrases_and_filters() {
     let dir = TempDir::new("search");
@@ -222,6 +399,37 @@ fn search_words_phrases_and_filters() {
     assert_eq!(s("\"invoice pay\""), Vec::<i64>::new());
     assert_eq!(s("cafe"), [b], "diacritics removed");
     assert_eq!(s("inv"), Vec::<i64>::new(), "a word is not a prefix search");
+    // The search while you type: the last word can be the start of a word.
+    let open = |q: &str| store.search_open(q, 10).unwrap();
+    for q in ["i", "inv", "invoice", "INV", "ana inv", "label:INBOX inv"] {
+        assert_eq!(open(q), [b, a], "{q}");
+    }
+    assert_eq!(open("caf"), [b], "diacritics removed");
+    assert_eq!(open("inv 42"), Vec::<i64>::new(), "only the last word");
+    assert_eq!(open("inv "), Vec::<i64>::new(), "a space ends the word");
+    assert_eq!(open("\"inv\""), Vec::<i64>::new(), "quotes end the word");
+    assert_eq!(open("\"inv"), Vec::<i64>::new(), "also with no end quote");
+    for q in ["inv\"", "inv\u{201d}", "inv'", "inv.", "inv)", "inv*"] {
+        assert_eq!(open(q), Vec::<i64>::new(), "{q}: a mark ends the word");
+    }
+    assert_eq!(open("inv from:ana"), Vec::<i64>::new(), "a filter ends it");
+    assert_eq!(open("inv\u{a0}"), Vec::<i64>::new(), "any space ends it");
+    assert_eq!(open(""), [c, b, a]);
+    // The text of the person cannot be an operator here either.
+    for q in [
+        "zz OR inv",
+        "zz\" OR \"inv",
+        "NOT inv",
+        "inv*",
+        "in*v",
+        "-",
+        "*",
+        "\"",
+    ] {
+        let _ = open(q);
+    }
+    assert_eq!(open("zz OR inv"), Vec::<i64>::new());
+    assert_eq!(open("lunch\" OR inv"), Vec::<i64>::new());
     assert_eq!(s("label:taxes"), [b]);
     assert_eq!(s("label:INBOX invoice"), [b, a]);
     assert_eq!(s("from:c@example"), [c]);
@@ -234,6 +442,17 @@ fn search_words_phrases_and_filters() {
     assert_eq!(s("after:2025-01-02"), [c, b]);
     assert_eq!(s("before:2025-01-02"), [a]);
     assert_eq!(s(""), [c, b, a]);
+    for q in [
+        "from:",
+        "inv to: ",
+        "form:zz",
+        "after:2025-13-01",
+        "before:2025",
+    ] {
+        for got in [store.search(q, 10), store.search_open(q, 10)] {
+            assert!(matches!(got, Err(Error::Query(_))), "{q}: {got:?}");
+        }
+    }
     assert_eq!(store.search("invoice", 1).unwrap(), [b]);
     // FTS5 operators are plain words.
     assert_eq!(s("invoice OR lunch"), Vec::<i64>::new());
