@@ -76,13 +76,20 @@ export function headline(policy: Policy | undefined, { stopped, known }: Stop): 
   }[does(policy)];
 }
 
-/** Only a model with a price needs an amount that you approve. */
-export function modelRow({ model }: ModelSetting): Said {
+/** Why Iris may not spend now, or "". Only a model with a price needs an amount that you approve. */
+export function money({ model }: ModelSetting): "" | "none" | "spent" {
+  if (!model || model.price_in === null) return "";
+  if (model.budget_left === null) return "none";
+  return Number(model.budget_left) > 0 ? "" : "spent";
+}
+
+/** `refused`: a test in this window said that the provider refuses the saved key. */
+export function modelRow(setting: ModelSetting, refused = false): Said {
+  const { model } = setting;
   if (!model) return { sub: "Not set yet", needs: true };
-  if (model.price_in !== null) {
-    if (model.budget_left === null) return { sub: "Approve how much Iris may spend", needs: true };
-    if (!(Number(model.budget_left) > 0)) return { sub: "The money is used up", needs: true };
-  }
+  if (refused) return { sub: "The key does not work", needs: true };
+  const stops = { none: "Approve how much Iris may spend", spent: "The money is used up", "": "" }[money(setting)];
+  if (stops) return { sub: stops, needs: true };
   if (model.retry_at) return { sub: "It does not answer now" };
   return { sub: model.price_in === null ? "Your own server" : `${dollars(model.budget_left ?? "0")} left` };
 }
