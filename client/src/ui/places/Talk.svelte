@@ -62,13 +62,14 @@
   const conv = $derived(talk ? item : it.talk?.item);
   // The page shows the newest mails, and says how many others there are. A mail that the engine had before the page read its
   // mails is one of these. A mail that came later is new to the person until the page shows it. So the thing counts from the
-  // end of its read (`at`), and the mails from the start of theirs.
+  // end of its read, and the mails from the start of theirs. When the engine gives no mails, for example because each one is
+  // in the bin, the page counts those of the thing.
   let older = $state.raw<string[]>([]);
   $effect(() => {
     const now = conv?.sources.map((s) => s.message) ?? [];
     const start = reply.at?.start;
-    if (!start?.data) return;
-    if (it.at < start.since) older = now;
+    if (!start || (!start.data && !start.failed)) return;
+    if (!start.data || doc.came < start.since) older = now;
     else if (untrack(() => now.some((m) => !seen().includes(m)))) void start.again();
   });
   /** The mails that the person saw. */
@@ -159,7 +160,7 @@
     return apart ? [entry(mail!, marks(mail!.id)), ...all] : all;
   });
   /** The conversation has these too, for example in the bin. The count of the engine does not have a mail in the bin. */
-  const missing = $derived(older.filter((m) => !(apart && m === mail?.id) && !list.some((x) => x.id === m)).length);
+  const missing = $derived(older.filter((m) => !((apart || !list.length) && m === mail?.id) && !list.some((x) => x.id === m)).length);
   const before = $derived(Math.max((reply.start?.earlier ?? 0) - (counted ? 1 : 0), missing));
   const cut = $derived(list.filter((m) => m.cut && m.id !== mail?.id).map((m) => m.id));
   const bad = $derived(list.filter((m) => m.hostile).at(-1));
@@ -265,7 +266,7 @@
     {#if (doc.failed || reply.at?.start?.failed) && !did.wrong}<Stale again={look} />{/if}
   {/if}
   {#if list.length && !held ? lost : held || !waits}
-    <Origin fresh={fresh()} old={doc.failed && !did.wrong} from={[it.from]} items={talk ? [] : [item]} square={service} again={() => void doc.again()} />
+    <Origin fresh={fresh()} old={doc.failed && !did.wrong} from={[it.from]} items={talk ? [] : [item]} square={service} before={said || list.length ? 0 : missing} again={() => void doc.again()} />
   {/if}
   <Leaves {reply} />
 </Page>

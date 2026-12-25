@@ -13,8 +13,6 @@
     talk?: Decided;
     /** `upTo`: the date of the newest mail that it is about. */
     summary?: ItemSummary & { upTo?: string | null };
-    /** The `moment` when all of this was here. */
-    at: number;
   };
 
   /** What the engine does not have is not there. Each other failure says nothing. */
@@ -38,7 +36,7 @@
 </script>
 
 <script lang="ts">
-  import { live, moment } from "../load.svelte.ts";
+  import { live } from "../load.svelte.ts";
   import { opened, reader } from "../origin";
   import Lost from "../parts/Lost.svelte";
   import Talk from "./Talk.svelte";
@@ -53,7 +51,7 @@
     const { item } = it;
     const [from, sum] = await Promise.all([mail(origin(item)), maybe<ItemSummary>(`items/${id}/summary`)]);
     const [talk, summary] = await Promise.all([patient(pair(item, from)).catch(() => undefined), sum && dated(sum)]);
-    return { ...it, from, talk, summary, at: moment() };
+    return { ...it, from, talk, summary };
   });
   async function dated(sum: ItemSummary): Promise<Whole["summary"]> {
     const mail = (await maybe<{ messages: Target[] }>(`messages?ids=${encodeURIComponent(sum.based_on)}`))?.messages[0];

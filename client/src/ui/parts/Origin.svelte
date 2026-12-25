@@ -4,12 +4,13 @@
   import { danger } from "../danger";
   import { open } from "../nav.svelte.ts";
   import { entry, quotes, type Origin } from "../origin";
+  import { hiddenMails } from "../say";
   import Btn from "./Btn.svelte";
   import Stale from "./Stale.svelte";
   import Thread from "./Thread.svelte";
   import Way from "./Way.svelte";
 
-  let { from, fresh, old, items = [], square, plain, shut, again }: {
+  let { from, fresh, old, items = [], square, plain, shut, before = 0, again }: {
     from: Origin[];
     /** The mails are an answer of now (`opened`). Before that, none of their links opens. */
     fresh: boolean;
@@ -23,6 +24,8 @@
     plain?: boolean;
     /** No link of these mails opens here: no model read them. */
     shut?: boolean;
+    /** How many other mails this has that are not here. */
+    before?: number;
     /** Read the mails again. */
     again: () => void;
   } = $props();
@@ -40,7 +43,7 @@
   </div>
 {/if}
 {#if last}
-  <Thread mails={mails.map((mail) => entry(mail, items.flatMap((item) => quotes(item, mail.id)), square, plain, shut))} still={!fresh} />
+  <Thread mails={mails.map((mail) => entry(mail, items.flatMap((item) => quotes(item, mail.id)), square, plain, shut))} {before} still={!fresh} />
 {/if}
 {#if old && last}<Stale {again} />{/if}
 {#if from.some(({ lost }) => lost === "fails")}
@@ -48,3 +51,4 @@
 {:else if !last}
   <p class="note">The mail is not in your mailbox any more.</p>
 {/if}
+{#if before && !last}<p class="note">{hiddenMails(before)}</p>{/if}

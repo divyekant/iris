@@ -468,6 +468,21 @@ test("the conversation knows first that the mail is dangerous: no link opens, an
   await end(page);
 });
 
+test("each mail of a conversation is in the bin: the page counts them, and Done still ends it", async () => {
+  // The engine gives no start of a reply then (409), so it gives no mails of the conversation.
+  const world = things();
+  for (const m of world.mails["t-10"]) m.labels = ["TRASH"];
+  const page = await at(PHONE, { ...engine(world), "threads/t-10/reply": 409 }, "#/brief/v-87");
+  await page.getByText("2 more mails are not shown here.").waitFor();
+  await page.getByText("Version 2 is here.").waitFor();
+  assert.equal(await button(page, "Send").count(), 0);
+  await button(page, "Done").click();
+  await page.getByText("You marked this as done").waitFor();
+  assert.deepEqual(page.sent, [["items/v-87/done", { seen: ["m-101", "m-102", "m-103"] }]]);
+  assert.equal(await page.getByText("not shown here").count(), 0);
+  await end(page);
+});
+
 test("a mail that came during a read is not in the answer, before the page shows it", async () => {
   const late = (world) => {
     world.mails["t-11"].push({ ...world.mails["t-11"][0], id: "m-112", date: "2026-11-15T20:00:00Z", text: "Or is Friday better?" });
