@@ -124,7 +124,7 @@ test("a first start that opens during the copy stays when the copy completes", a
     await title(page, "Iris copies your mail.");
     page.engine.say = { ...connected.say, accounts: [box({ mirror_ready_at: READY })], messages: { ...MAILS, fetched: MAILS.total } };
     if (load) await page.reload();
-    await page.getByText("100%").first().waitFor();
+    await title(page, "Your mail is here.");
     await press(page, "Go on");
     await title(page, "Choose what reads your mail.");
     await page.done();

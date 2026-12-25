@@ -216,20 +216,14 @@ test("an address that the Mac app or a link sets opens its page, and a sign-in a
   await page.close();
 });
 
-test("a part that is not built yet leads to the address of the old look that opened it", async () => {
-  const page = await start(DESKTOP, "#/item/n-1");
-  const door = page.locator("main").getByRole("link", { name: "Open it in the old look" });
-  const leads = (to) => page.waitForFunction((to) => document.querySelector("main .door a")?.getAttribute("href") === `?look=old${to}`, to);
-  // By a link in an open tab, and after a page load.
-  await page.evaluate(() => (location.hash = "#/setup"));
-  await leads("#/setup");
-  await page.reload();
-  assert.equal(await door.getAttribute("href"), "?look=old#/setup");
-  // The next step in the new look has its own address.
+test("the page of a new rule is not built, and leads to the rules of the old look", async () => {
+  const page = await start(DESKTOP, "#/settings/rules");
+  const leads = () => page.waitForFunction(() => document.querySelector("main .door a")?.getAttribute("href") === "?look=old#/rules");
+  // By a step in the new look, and after a page load.
   await nav(page, "open", "rule/new");
-  await leads("#/rules");
-  await page.goBack();
-  await leads("#/setup");
+  await leads();
+  await page.reload();
+  await leads();
   await page.close();
 });
 
