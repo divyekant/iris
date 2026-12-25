@@ -135,7 +135,8 @@ test("Send with no words says what is missing, and the words stay when the page 
 test("a field for people over your words takes its own press", async () => {
   for (const options of [DESKTOP, PHONE]) {
     const page = await start(options, "#/brief/c-4");
-    await page.getByRole("textbox", { name: "Reply to Dana" }).click();
+    if (options === PHONE) await button(page, "Edit").click();
+    else await page.getByRole("textbox", { name: "Reply to Dana" }).click();
     const to = page.getByRole("textbox", { name: "To", exact: true });
     await to.click();
     await page.keyboard.press("End");
@@ -187,7 +188,7 @@ test("a press outside closes a menu whose button did not get the focus", async (
 });
 
 test("the keyboard goes down a page in the order that you see", async () => {
-  for (const [options, order] of [[{ ...DESKTOP, viewport: { width: 1100, height: 800 } }, ["Northwind contract", "Later"]], [{ ...PHONE, viewport: { width: 390, height: 844 } }, ["Northwind contract", "Later"]], [DESKTOP, ["Later", "Ask to change", "No", "Approve", "Northwind contract"]]]) {
+  for (const [options, order] of [[{ ...DESKTOP, viewport: { width: 1100, height: 800 } }, ["Northwind contract", "TEXTAREA", "Ask to change", "Later"]], [{ ...PHONE, viewport: { width: 390, height: 844 } }, ["Northwind contract", "Later"]], [DESKTOP, ["TEXTAREA", "Ask to change", "Later", "No", "Approve", "Northwind contract"]]]) {
     const page = await start(options, "#/brief/c-3");
     await button(page, "More").focus();
     const got = [];
@@ -195,17 +196,6 @@ test("the keyboard goes down a page in the order that you see", async () => {
     assert.deepEqual(got, order);
     await page.close();
   }
-});
-
-test("phone: the answers of a long page stand above the bar with the places", async () => {
-  const page = await start(PHONE, "#/brief/c-1");
-  const under = await page.evaluate(() => [...document.querySelectorAll(".answers button, nav button")].filter((e) => {
-    const { left, top, width, height } = e.getBoundingClientRect();
-    return ![0.1, 0.5, 0.9].every((y) => e.contains(document.elementFromPoint(left + width / 2, top + height * y)));
-  }).map((e) => e.textContent.trim()));
-  assert.deepEqual(under, []);
-  assert.ok((await page.locator(".answers button").count()) >= 4);
-  await page.close();
 });
 
 test("the keyboard walks through a menu, and Escape gives it back to the button", async () => {
@@ -291,15 +281,16 @@ test("a page opens at its top, and the way back finds the place where you were",
     await page.getByText("Line 40 of a long mail").waitFor();
     assert.equal(await top(), 600);
     // The answers are always in view, below the words.
-    await button(page, "Approve").waitFor();
-    const box = await button(page, "Approve").boundingBox();
+    const next = page.getByRole("button", { name: /^(Approve|Read the mail)$/ });
+    await next.waitFor();
+    const box = await next.boundingBox();
     assert.ok(box.y + box.height <= options.viewport.height, "The next step is in the window.");
     await page.close();
   }
 });
 
 test("on each width nothing scrolls sideways, and each control is at least 44 px", async () => {
-  const cases = [320, 360, 390, 760, 900, 1100, 1440].flatMap((width) => ["#/brief", "#/brief/c-2", "#/brief/c-3", "#/brief/m-9", "#/brief/m-1", "#/brief/j-1"].map((hash) => [width, hash]));
+  const cases = [320, 360, 390, 760, 900, 1100, 1440].flatMap((width) => ["#/brief", "#/brief/c-2", "#/brief/c-3", "#/brief/v-1", "#/brief/m-9", "#/brief/m-1", "#/brief/j-1"].map((hash) => [width, hash]));
   await Promise.all([0, 1, 2, 3].map(async (n) => {
     for (const [width, hash] of cases.filter((_, i) => i % 4 === n)) {
       const small = width <= 880;

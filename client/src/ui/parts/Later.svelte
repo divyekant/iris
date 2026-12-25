@@ -45,7 +45,7 @@
       <button type="button" aria-label="The next weeks" disabled={turn === 9} onclick={() => change(() => turn++)}><Icon name="ahead" line={2} /></button>
       {#each ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"] as name (name)}<i class="fine">{name}</i>{/each}
       {#each days as { day, open } (day)}
-        <button type="button" data-day={day} class:due={day === due} disabled={!open} aria-label={fullDay(day)} onclick={() => (close(), act(day))}>
+        <button type="button" data-day={day} class:due={day === due} disabled={!open} aria-label={fullDay(day)} onclick={() => change(() => (close(), act(day)))}>
           {#if day.endsWith("-01")}<small class="fine">{month(day).slice(0, 3)} 1</small>{:else}{Number(day.slice(8))}{/if}
         </button>
       {/each}

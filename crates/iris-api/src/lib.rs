@@ -51,7 +51,8 @@ pub use later::{
     later, remove_later, set_later, settle_later, Later, LaterPage, Thing, LATER_IN_BRIEF,
 };
 pub use ledger::{
-    dismiss_unconfirmed, ledger, undo_entry, unknown_messages, LedgerEntry, LedgerPage, Unconfirmed,
+    dismiss_unconfirmed, entry_messages, ledger, undo_entry, unknown_messages, LedgerEntry,
+    LedgerPage, Unconfirmed,
 };
 pub use matters::{
     confirm_matter, create_matter, decline_matter, delete_matter, edit_matter, matter, matters,
@@ -174,6 +175,7 @@ fn routes(
         .route("/api/ledger", get(get_ledger))
         .route("/api/ledger/{id}/undo", post(post_undo))
         .route("/api/ledger/{id}/unknown", get(get_unknown))
+        .route("/api/ledger/{id}/messages", get(get_entry_messages))
         .route(
             "/api/ledger/unconfirmed/dismiss",
             post(post_dismiss_unconfirmed),
@@ -402,13 +404,57 @@ async fn get_unknown(
     )
 }
 
-/// The person undoes a ledger entry (specification 2, section 7.4).
+/// The messages of a ledger entry, with the ones that are back (card R6-42).
+async fn get_entry_messages(
+    State(s): State<Arc<Store>>,
+    Path(id): Path<String>,
+    q: std::result::Result<Query<PageQuery>, QueryRejection>,
+) -> Result<Response> {
+    let q = query(q)?;
+    Ok(
+        entry_messages(&s, &id, q.limit.unwrap_or(50), q.after.as_deref())?
+            .map_or_else(not_found, |v| Json(v).into_response()),
+    )
+}
+
+/// The body of an undo: none or `{}` for the whole entry, or
+/// `{"messages": ["m-4"]}` for a part of it. Each other body, `null` as
+/// `messages` too, is a 400, so a wrong body never undoes the whole entry.
+struct UndoBody(Option<Vec<String>>);
+
+/// The longest body of an undo: 200 IDs of 22 characters, with their quotes.
+const UNDO_BODY_MAX: usize = 8 * 1024;
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct UndoPart {
+    messages: Vec<String>,
+}
+
+impl<S: Send + Sync> axum::extract::FromRequest<S> for UndoBody {
+    type Rejection = Error;
+
+    async fn from_request(req: axum::extract::Request, _: &S) -> Result<Self> {
+        let b = axum::body::to_bytes(req.into_body(), UNDO_BODY_MAX)
+            .await
+            .map_err(|_| Error::Query("the body is too long".into()))?;
+        if is_no_body(&b) {
+            return Ok(UndoBody(None));
+        }
+        let part: UndoPart = serde_json::from_slice(&b).map_err(|e| Error::Query(e.to_string()))?;
+        Ok(UndoBody(Some(part.messages)))
+    }
+}
+
+/// The person undoes a ledger entry, or some of its messages (specification
+/// 2, section 7.4).
 async fn post_undo(
     State(s): State<Arc<Store>>,
     Path(id): Path<String>,
-    _: NoBody,
+    UndoBody(messages): UndoBody,
 ) -> Result<Response> {
-    Ok(undo_entry(&s, &id, now_ms())?.map_or_else(not_found, |e| Json(e).into_response()))
+    Ok(undo_entry(&s, &id, messages.as_deref(), now_ms())?
+        .map_or_else(not_found, |e| Json(e).into_response()))
 }
 
 #[derive(Deserialize)]
@@ -889,15 +935,19 @@ impl<S: Send + Sync> axum::extract::FromRequest<S> for NoBody {
         let b = axum::body::to_bytes(req.into_body(), NO_BODY_MAX)
             .await
             .map_err(|_| Error::Query("this route takes no body".into()))?;
-        let none = b.is_empty()
-            || serde_json::from_slice::<serde_json::Map<String, serde_json::Value>>(&b)
-                .is_ok_and(|m| m.is_empty());
-        if none {
+        if is_no_body(&b) {
             Ok(NoBody)
         } else {
             Err(Error::Query("this route takes no body".into()))
         }
     }
+}
+
+/// True for zero bytes, and for the empty JSON object.
+fn is_no_body(b: &[u8]) -> bool {
+    b.is_empty()
+        || serde_json::from_slice::<serde_json::Map<String, serde_json::Value>>(b)
+            .is_ok_and(|m| m.is_empty())
 }
 
 /// A JSON body that does not parse gives the JSON error of the API.

@@ -26,10 +26,11 @@
   let opened = $state<string[]>([]);
   let all = $state(false);
   let box: HTMLElement;
-  const isOpen = (id: string) => id === mails.at(-1)?.id || main.includes(id) || opened.includes(id);
-  // The newest mail must stand near the top: of many closed mails, only the last 2 show.
-  const closed = $derived(mails.filter((m) => !isOpen(m.id)));
-  const hidden = $derived(all || closed.length <= 3 ? [] : closed.slice(0, -2));
+  const first = (id: string) => id === mails.at(-1)?.id || main.includes(id);
+  const isOpen = (id: string) => first(id) || opened.includes(id);
+  // The newest mail must stand near the top: of many closed mails, only the last 2 show. A mail that the person opens shows no other mail.
+  const closed = $derived(mails.filter((m) => !first(m.id)));
+  const hidden = $derived(all || closed.length <= 3 ? [] : closed.slice(0, -2).filter((m) => !opened.includes(m.id)));
   const list = $derived(mails.filter((m) => !hidden.includes(m)));
 
   /** Show it, and give the keyboard the first new thing. The line that had it is gone. */

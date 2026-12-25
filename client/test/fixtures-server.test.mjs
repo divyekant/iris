@@ -35,3 +35,15 @@ test("the Ask route refuses a question over 500 characters, as the engine", asyn
   assert.equal(most.status, 200);
   assert.equal((await ask("😀".repeat(501))).status, 400);
 });
+
+test("the undo route refuses a wrong body as the engine, and changes nothing", async () => {
+  const ledger = async () => (await fetch(`${base}api/ledger`)).json();
+  const before = await ledger();
+  const { id } = before.entries.find((e) => e.can_undo);
+  const undo = (body) => fetch(`${base}api/ledger/${id}/undo`, { method: "POST", headers: { "content-type": "application/json" }, body });
+  for (const body of ["null", "[]", "1", "{", '{"messages":null}', '{"messages":[]}', '{"messages":[1]}', '{"messages":["m-0"]}', '{"message":["m-1"]}']) {
+    assert.equal((await undo(body)).status, 400, body);
+  }
+  assert.deepEqual(await ledger(), before);
+  assert.equal((await undo(undefined)).status, 200);
+});

@@ -208,23 +208,34 @@ section 7).
 | Endpoint | Does |
 |---|---|
 | `GET /api/ledger?limit=&after=` | `{"entries": [...], "next"}`: each ledger entry, the newest first. `limit` is 1 to 200, default 50. `after` is the `next` value of the page before. An `after` that is not such a value is a 400. |
-| `POST /api/ledger/{id}/undo` | No body. The person undoes the entry `id` (`l-12`): the engine makes an approved changeset of the person with the inverse action (section 7.4), and applies it at its next step. The answer is the entry after the start, with `undo_open` true. An entry with no undo now (an open undo, the state `writing` or `undone`, the undo `none`, or no changed message that is not gone) is a 409 with the reason, and nothing is written. An ID that no entry has, or that is not in the form `l-<n>`, is a 404. |
+| `POST /api/ledger/{id}/undo` | No body or `{}`: the undo of the whole entry. `{"messages": ["m-4"]}` (1 to 200 IDs): the undo of these messages only, see below. The person undoes the entry `id` (`l-12`): the engine makes an approved changeset of the person with the inverse action (section 7.4), and applies it at its next step. The answer is the entry after the start, with `undo_open` true. An entry with no undo now (an open undo has each message, the state `writing` or `undone`, the undo `none`, or no changed message that is not gone) is a 409 with the reason, and nothing is written. An ID that no entry has, or that is not in the form `l-<n>`, is a 404. |
+| `GET /api/ledger/{id}/messages?limit=&after=` | `{"messages": [...], "next"}`: the messages of the entry, in the order of their IDs. `limit` is 1 to 200, default 50. `after` is the `next` value of the page before. Each message has the form of `GET /api/messages?ids=` (with `gone`), and `state` and `can_undo`. An ID that no entry has is a 404. |
+
+The undo of some messages of an entry (card R6-42,
+`docs/specs/2026-12-25-one-mail-undo-and-files.md`):
+
+- The other messages of the entry keep their undo. More than one such undo can be open at the same time, for different messages. An undo with no body then takes the messages that no open undo has. So `can_undo` and `undo_open` of an entry can both be true.
+- A message that is back, or that an open undo has, needs no undo. If that is each message of the body, nothing is written, and the answer is 200 with the entry. So the same call again is safe, also when the entry is `undone`.
+- A message that the entry did not change, or that is gone, is a 409, and nothing is written. An empty list, `null`, an unknown field or a text that is not a message ID is a 400. A wrong body never undoes the whole entry.
+- `state` of a message is `changed` (the change stands), `returning` (an open undo has it), `back` (an undo brought it back), `unchanged` (Iris did not change it) or `unknown` (Iris cannot confirm the change). `can_undo` is true when an undo of this message can start now.
+- The entry becomes `undone` when each message that it changed, and that is not gone, is back.
 
 Each entry is `{"id", "verb", "args", "state", "at", "error", "messages",
 "changed", "items", "title", "changeset", "author", "decided_by", "rule",
 "policy", "reason", "why", "can_undo", "undo_open", "undone_by", "undo_of",
-"skipped", "tried", "retry", "mail"}`:
+"skipped", "tried", "retry", "mail", "returned"}`:
 
 - `args` holds only the short arguments that the words of a verb need: `label`, `until`, `date` and `field`. Each other argument (for example the body of a draft) stays out.
 - Each text has at most 2,000 characters, so a page stays small.
 - `state` is `writing`, `applied`, `failed` or `undone`. `error` is the reason of a failure.
 - `messages` counts the messages of the entry. `changed` counts the messages that Gmail confirmed. A `failed` entry can have changed some messages.
+- `returned` counts the messages of `changed` that an undo of the entry brought back.
 - `items` counts the items of a state verb (`close`, `decline`, `defer`, `correct`). `title` is the title of the first item.
 - `author` is `{"kind", "name", "job", "goal"}`: `goal` is the goal of the job of an agent.
 - `decided_by` is `rule` (with `rule` and `policy`) or `person`. `reason` is the reason of the decision, and `why` is the reason of the author.
 - `can_undo` is true when an undo can start now (the view `ledger_can_undo`). `undo_open` is true while an undo waits or applies. `undone_by` is the entry of the undo. `undo_of` is the entry that this entry undoes.
 - `mail` is `{"subject", "to", "recipients"}` for a `send` or a `draft` entry (issue 490): the subject of the draft (at most 200 characters), its first `to` address, and the count of all its recipients (to, cc and bcc). The words are the mail as it was at that entry: a create or a change of a draft gives the content that it wrote (its `post`). A send gives the content with the hash that it sent: the post of a ledger row with that hash, or else the stored bytes of its draft, only while they have that hash. A later change of the draft never changes the words of an older entry. `mail` is null for each other entry, and for a mail whose content Iris cannot read.
-- `tried` counts the targets that an undo entry tries to restore: each message that the undone entry changed (also a message that is gone now) and each item of a state entry. Step 2 of the undo of `trash` (`archive`) tries only the messages that had no `INBOX` before the trash. `skipped` counts the targets of `tried` that an applied undo entry left as they were, because an earlier undo restored them, they changed again after the undone entry, or they are gone. `retry` is true when an undo of the undone entry can start now. For each other entry, `tried` and `skipped` are 0 and `retry` is false. An undo that changed nothing keeps the undone entry open (D18).
+- `tried` counts the targets that an undo entry tries to restore: each message that the undone entry changed (also a message that is gone now) and each item of a state entry. An undo of some messages tries only these messages. Step 2 of the undo of `trash` (`archive`) tries only the messages that had no `INBOX` before the trash. `skipped` counts the targets of `tried` that an applied undo entry left as they were, because an earlier undo restored them, they changed again after the undone entry, or they are gone. `retry` is true when an undo of the undone entry can start now. For each other entry, `tried` and `skipped` are 0 and `retry` is false. An undo that changed nothing keeps the undone entry open (D18).
 
 ## Measures
 

@@ -331,6 +331,8 @@ export type LedgerEntry = {
   changed: number;
   /** The messages whose change Iris could not confirm after an unknown answer of the mail provider. */
   unknown?: number;
+  /** The mails of `changed` that an undo of this entry brought back (card R6-42). An older engine leaves it out. */
+  returned?: number;
   /** The items of a state verb, and the title of the first item. */
   items: number;
   title: string | null;
@@ -358,6 +360,17 @@ export type LedgerEntry = {
 };
 
 export type LedgerPage = { entries: LedgerEntry[]; next: string | null };
+
+/**
+ * GET /api/ledger/{id}/messages: the mails of one entry (card R6-42). `can_undo` is true when
+ * `POST /api/ledger/{id}/undo` with `{"messages": [id]}` can take this mail back now.
+ */
+export type LedgerMessage = (Summary & { gone: false } | { id: string; gone: true }) & {
+  state: "changed" | "returning" | "back" | "unchanged" | "unknown";
+  can_undo: boolean;
+};
+
+export type LedgerMessages = { messages: LedgerMessage[]; next: string | null };
 
 /** `count` is the count of all such actions, not only of this page. */
 export type HandledPage = { count: number; actions: HandledAction[]; next: string | null };

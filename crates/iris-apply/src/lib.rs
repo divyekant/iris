@@ -53,7 +53,7 @@ use rusqlite::{params, Connection, OptionalExtension};
 use unicase::UniCase;
 
 mod undo;
-pub use undo::{undo, CHANGE_LATER};
+pub use undo::{undo, undo_messages, CHANGE_LATER};
 
 #[derive(Debug)]
 pub enum Error {
@@ -612,17 +612,19 @@ pub fn apply(
     let mut after = 0;
     loop {
         // A gone message has no provider ID here. An undo of the entry `o`
-        // changes a message only if `o` changed it, and no later change of
-        // the message stands ([`later_change_stands`]). Step 2 of the undo
-        // of a `trash` changes only a message that an `untrash` of an undo
-        // of `o` changed (section 7.4).
+        // changes a message only if `o` changed it, it is not back
+        // (`ledger_message_back`), and no later change of the message
+        // stands ([`later_change_stands`]). Step 2 of the undo of a `trash`
+        // changes only a message that an `untrash` of an undo of `o`
+        // changed (section 7.4).
         let page: Vec<(i64, Option<String>, bool)> = store.read(|c| {
             let mut st = c.prepare_cached(
                 "SELECT am.message_id, m.provider_id, u.ledger_id,
                    u.ledger_id IS NULL
-                   OR (EXISTS (SELECT 1 FROM ledger_message lm
+                   OR (EXISTS (SELECT 1 FROM ledger_message_back lm
                                WHERE lm.ledger_id = u.ledger_id
-                                 AND lm.message_id = am.message_id AND lm.done = 1)
+                                 AND lm.message_id = am.message_id AND lm.done = 1
+                                 AND lm.back = 0)
                        AND (u.step = 1 OR EXISTS (
                          SELECT 1 FROM ledger_undo f JOIN ledger l ON l.action_id = f.action_id
                          JOIN ledger_message lm ON lm.ledger_id = l.id
@@ -1115,7 +1117,7 @@ impl<'a, 'b> Run<'a, 'b> {
             )?;
             // An undo whose actions are each `applied`, and that changed one
             // or more messages, makes its entry `undone`, with the entry of
-            // step 1 (section 7.4). After a failed action of the undo, or an
+            // step 1 (section 7.4; step 6 for an entry with a part undo). After a failed action of the undo, or an
             // undo that skipped each message (decision D18, issue #463), the
             // entry keeps its state, and the person can undo it again: the
             // next undo skips each message that is back.
@@ -1135,14 +1137,35 @@ impl<'a, 'b> Run<'a, 'b> {
                          SELECT 1 FROM ledger n JOIN changeset_action a ON a.id = n.action_id
                          JOIN changeset_action x ON x.changeset_id = a.changeset_id
                          WHERE n.id = ?1 AND x.state IS NOT 'applied')
+                       AND CASE WHEN NOT EXISTS (
+                              SELECT 1 FROM ledger_undo u
+                              JOIN ledger_undo_part p ON p.action_id = u.action_id
+                              WHERE u.ledger_id = ledger.id)
                        -- An undo that changed no message does not use up
                        -- the undo of the entry.
-                       AND EXISTS (
+                       THEN EXISTS (
                          SELECT 1 FROM ledger n JOIN changeset_action a ON a.id = n.action_id
                          JOIN changeset_action x ON x.changeset_id = a.changeset_id
                          JOIN ledger lx ON lx.action_id = x.id
                          JOIN ledger_message lm ON lm.ledger_id = lx.id AND lm.done = 1
                          WHERE n.id = ?1)
+                       -- An entry that had a part undo: a message is back,
+                       -- each other one that it changed is back or gone, and
+                       -- no undo is open. So a message that an undo skips
+                       -- keeps its undo.
+                       ELSE EXISTS (
+                              SELECT 1 FROM ledger_message_back b
+                              WHERE b.ledger_id = ledger.id AND b.done = 1 AND b.back = 1)
+                            AND NOT EXISTS (
+                              SELECT 1 FROM ledger_message_back b
+                              JOIN message m ON m.id = b.message_id AND m.gone_at IS NULL
+                              WHERE b.ledger_id = ledger.id AND b.done = 1 AND b.back = 0)
+                            AND NOT EXISTS (
+                              SELECT 1 FROM ledger_undo u
+                              JOIN changeset_action o ON o.id = u.action_id
+                              WHERE u.ledger_id = ledger.id
+                                AND coalesce(o.state, 'proposed')
+                                    IN ('proposed', 'in_review', 'approved')) END
                        -- No step 1 entry: no undo to record, and the end of
                        -- this entry must not fail.
                        AND EXISTS (
