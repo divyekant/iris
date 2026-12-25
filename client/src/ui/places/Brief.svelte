@@ -19,12 +19,13 @@
   import Way from "../parts/Way.svelte";
   import { clockTime, fullDay, shortDay } from "../say";
   import { screen } from "../screen.svelte.ts";
+  import { zoned } from "../zoned.svelte.ts";
 
   const list = briefNow();
-  const brief = $derived(list.zoned ? list.brief.data : undefined);
+  const brief = $derived(zoned() ? list.brief.data : undefined);
   const status = $derived(list.status.data);
   // The line keeps its place while the day is not sure.
-  const day = $derived(list.zoned ? fullDay(list.now.toISOString()) : "\u00a0");
+  const day = $derived(zoned() ? fullDay(list.now.toISOString()) : "\u00a0");
 
   // While the first copy runs, the brief grows.
   const copy = $derived(status && copying(status).length ? status.messages : null);

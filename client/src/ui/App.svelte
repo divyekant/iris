@@ -4,8 +4,7 @@
   page as a sheet, and one bar at the bottom.
 -->
 <script lang="ts">
-  import { onMount, type Component } from "svelte";
-  import { access } from "../access.svelte.ts";
+  import type { Component } from "svelte";
   import { dock } from "./dock.svelte.ts";
   import { glide } from "./glide";
   import { hand, type Way } from "./hand";
@@ -21,19 +20,15 @@
   import { address, NAMES, PLACES, type Place } from "./route";
   import { screen } from "./screen.svelte.ts";
   import { keep } from "./scroll";
-  import { patient, source } from "./sources";
+  import { source } from "./sources";
   import { near, walk } from "./walk.svelte.ts";
+  import { waitForZone, zoned } from "./zoned.svelte.ts";
 
   const top = PLACES.filter((name) => name !== "settings");
   const list = $derived([nav.place, nav.list].filter(Boolean).join("/"));
   const List = $derived(LISTS[list]);
   // Each page needs the zone and the accounts of the owner (`access`), which come with the status. The brief reads it itself.
-  const status = source("status", () => (list === "brief" ? undefined : 60_000));
-  // No page starts before the zone is there: a time or a day of the browser can be wrong. A status that fails, or that
-  // does not come in 5 seconds, holds nothing back.
-  let late = $state(false);
-  onMount(() => void patient(new Promise(() => {})).then(() => (late = true)));
-  const zoned = $derived(access.zone !== undefined || status.ready || late);
+  waitForZone(source("status", () => (list === "brief" ? undefined : 60_000)));
   const View = $derived(PAGES.find(([pattern]) => pattern.test(nav.page))?.[1] as Component<{ id: string }> | undefined);
   // Write is a page over the place, not a place. A reply and a draft have their own addresses.
   const writing = $derived(/^write(\/|$)/.test(nav.page));
@@ -44,7 +39,7 @@
   const moved = (way: Way) => (way === "y" ? pane : pane?.querySelector<HTMLElement>(".scroll")) as HTMLElement;
   const next = (by: number) => (by < 0 ? 1 : -1);
   const swipe = hand({
-    can: (at) => (at.closest(".menu, pre, input, textarea, select") ? "" : at.closest(".strip") || !zoned ? "y" : at.closest(".scroll")?.scrollTop ? "x" : "xy"),
+    can: (at) => (at.closest(".menu, pre, input, textarea, select") ? "" : at.closest(".strip") || !zoned() ? "y" : at.closest(".scroll")?.scrollTop ? "x" : "xy"),
     move: (way, by) => void (moved(way).style.transform = way === "y" ? `translateY(${by}px)` : `translateX(${near(next(by)) ? by : by * 0.2}px)`),
     end(way, by) {
       if (way === "y" && by > 110) return shut();
@@ -87,13 +82,14 @@
       {@render place("settings", "place")}
     </nav>
   {/if}
+  <!-- The brief waits for the zone by itself: it reads all of its sources at the start, and says "Your brief comes now." -->
   <!-- On the phone, a page is a sheet over the list. The list stays under it, so the way back is there at once. -->
   <section class="list" aria-label={NAMES[nav.list || nav.place]} inert={screen.small && !!nav.page}>
-    {#key list}<div class="roll" {@attach keep(address({ ...nav, page: "" }))}><div>{#if !List}<NotYet list />{:else if zoned || list === "brief"}<List />{/if}</div></div>{/key}
+    {#key list}<div class="roll" {@attach keep(address({ ...nav, page: "" }))}><div>{#if !zoned() && list !== "brief"}<!-- The zone comes. -->{:else if List}<List />{:else}<NotYet list />{/if}</div></div>{/key}
   </section>
   {#if nav.page || !screen.small}
     <!-- Each page starts new. What must stay, such as the words of the person, is not in the component. -->
-    <main class="pane" bind:this={pane} {@attach screen.small && swipe}>{#key address(nav)}{#if !zoned}<!-- The zone comes. -->{:else if View}<View id={nav.page} />{:else if List && !nav.page}<Rest />{:else}<NotYet />{/if}{/key}</main>
+    <main class="pane" bind:this={pane} {@attach screen.small && swipe}>{#key address(nav)}{#if !zoned()}<!-- The zone comes. -->{:else if View}<View id={nav.page} />{:else if List && !nav.page}<Rest />{:else}<NotYet />{/if}{/key}</main>
   {/if}
   <Notice />
 </div>

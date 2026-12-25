@@ -358,9 +358,11 @@ test("no page and no list says a time before the zone of the owner is there, and
       const text = () => page.locator("main, .list").allInnerTexts().then((all) => all.join(" "));
       assert.doesNotMatch(await text(), /\d (AM|PM)|Tomorrow|day\b|Nov/i, `${hash} says a time that can be wrong.`);
       assert.equal(await page.locator("main button, .list button").count(), 0, `${hash} has a step before the zone is there.`);
+      assert.equal((await text()).trim(), hash.startsWith("#/brief") ? "Your brief comes now." : "", `${hash} shows only that it waits.`);
       go();
       if (end === "never") await page.clock.runFor(5100);
       await page.locator("main h1").first().waitFor();
+      await page.locator(".list h1", { hasNotText: "Your brief comes now." }).waitFor();
       if (end === "zone" && hash.endsWith("l-31")) await page.locator("main", { hasText: "Today, 9:42 AM" }).waitFor();
       if (end === "zone" && hash.startsWith("#/brief")) await page.locator(".list", { hasText: "Tuesday, November 17" }).waitFor();
       await page.close();

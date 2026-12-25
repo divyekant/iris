@@ -1,6 +1,5 @@
 // The brief that the person sees: the answers of the engine, the time, and what the person did since.
 import { tick, untrack } from "svelte";
-import { access } from "../access.svelte.ts";
 import { watch } from "../clock";
 import { copying, nextDay, nextExpiry } from "../format";
 import { arrange, groups, needs, NOTHING, type Board } from "./brief";
@@ -10,6 +9,7 @@ import { screen } from "./screen.svelte.ts";
 import { answers } from "./settled.svelte.ts";
 import { patient, source } from "./sources";
 import { walks } from "./walk.svelte.ts";
+import { zoned } from "./zoned.svelte.ts";
 
 /** How many things need the person, with the new ones, for the page beside the list. It is not there while Iris does not know it. */
 export const waits: { count?: number } = $state({});
@@ -34,10 +34,8 @@ export function briefNow() {
   let now = $state.raw(new Date());
   // True while the first answers of a visit come: then nothing is new.
   let first = $state(true);
-  // Each day here needs the zone of the owner, so nothing shows before the status answered or failed, or `first` ended.
-  const zoned = $derived(!first || access.zone !== undefined || status.ready);
-  // When the brief itself does not load, or not in time, the others show.
-  const some = $derived(zoned && (!first || !!brief.data || !!brief.error));
+  // When the brief itself does not load, or not in time, the others show. Each day in a row needs the zone of the owner.
+  const some = $derived(zoned() && (!first || !!brief.data || !!brief.error));
   const fresh = $derived.by(() => {
     if (!some) return [];
     const { policy, gate, watches, notices, questions, idle, changes, matters } = rest;
@@ -135,8 +133,6 @@ export function briefNow() {
     /** Read the brief again. */
     retry: () => ((asked = true), brief.again()),
     get now() { return now; },
-    /** False while a time or a day can be wrong. */
-    get zoned() { return zoned; },
     get groups() { return shown.groups; },
     /** How many new things wait for a press. */
     get news() { return shown.news; },
