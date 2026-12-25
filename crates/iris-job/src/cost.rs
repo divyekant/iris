@@ -125,6 +125,14 @@ pub fn set_limit(store: &Store, job: i64, limit: i64) -> Result<()> {
     transaction(store, |c| set_limit_in(c, job, limit))
 }
 
+/// [`set_limit`] for a job that no agent had yet ([`crate::unstarted_in`]).
+pub fn set_first_limit(store: &Store, job: i64, limit: i64) -> Result<()> {
+    transaction(store, |c| {
+        crate::unstarted_in(c, job)?;
+        set_limit_in(c, job, limit)
+    })
+}
+
 fn set_limit_in(c: &Connection, job: i64, limit: i64) -> Result<()> {
     get_in(c, job)?;
     c.execute(

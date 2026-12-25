@@ -103,7 +103,7 @@ a second job on purpose is a second form.
 | Route | Body | Answer |
 |---|---|---|
 | `POST /api/jobs` | `{"goal", "due"?, "request"}` (no `item`, no `messages`) | 201 and the job document; 409 with `job` for a request ID that has a job |
-| `POST /api/jobs/{id}/edit` | `{"goal", "due"}` (`due` null for no due date) | 200 and the job document |
+| `POST /api/jobs/{id}/edit` | `{"goal", "due", "unstarted"?}` (`due` null for no due date) | 200 and the job document |
 | `GET /api/jobs/{id}/scope/{thread}` | none | `{"messages": [...]}`: the preview of the add, each summary with `readable` |
 | `POST /api/jobs/{id}/scope` | `{"thread", "messages"}` | 200 and the job page |
 | `POST /api/jobs/{id}/scope/remove` | `{"ref"}` (`t-<n>` or the item ID) | 200 and the job page |
@@ -112,8 +112,34 @@ a second job on purpose is a second form.
   `messages` field is a 400, and a missing or empty `request` is a 400. The
   goal and the due date have the checks of the start with an item. A retry
   with the same request ID (after a lost answer, a time-out or a reload of
-  the form with its draft) gets 409 and `job`, the same answer as a second
-  start from an item, and the client opens that job.
+  the form with its draft) gets 409 with `job` and `same: true`, and the
+  client opens that job. A start from an item can have `request` too.
+- In the new look (R6-27) a 409 with `same: true`, for a typed goal and for
+  an item, proves that the job is the one of this form, because only this
+  form has the request ID. So "Try again" ends the start that did not end. The person can change the goal,
+  the day, the program and the limit first. The client reads the job, then:
+
+  | The job now | What the client does |
+  |---|---|
+  | It has a session, or it is not `working` | It changes nothing, starts nobody and opens the job. The form stays, if the job is not as the form says or its session could not launch. Then other words or another day make a new request ID |
+  | It is `working` with no session, and its goal or its day is not as in the form | It sends `edit`, then the start below |
+  | It is `working` with no session, and the same | The start below |
+  | The read fails | It changes nothing. The form stays |
+
+  The start for a program of the person is no call: the job page shows the
+  command. The start for Iris is `run` with the limit of the form. While
+  Iris is stopped, the client sends only the limit.
+
+  `edit` and `limit` of this start have `"unstarted": true`: the engine
+  refuses them with a 409 if the job is not `working` or had a session, in
+  the transaction of the write. So the form changes nothing for an agent
+  that another client started since the read.
+
+  | Call | Success | A definite no (4xx) | No sure answer | Retry |
+  |---|---|---|---|---|
+  | `edit` | The start | The form stays and says the reason. Nobody starts | As a no | The client reads the job again, and sends `edit` only for a difference |
+  | `run` | The job opens | The client uses the answer as below | It reads the job one time. A session of Iris with this limit says that the start worked, also when the session ended already. A session that could not launch does not | The engine has one live session for each job, so a second `run` starts no second one |
+  | `limit`, after a `run` that made no session | The job opens and says that it did not start | The form stays and says so | The client reads the job one time | It writes the same limit |
 - `edit`: the same checks of the goal and the due date as the start. A job
   in `done` is a 409.
 - The preview of an add lists each message of the thread now, in the order

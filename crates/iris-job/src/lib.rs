@@ -198,8 +198,18 @@ pub fn create_in(c: &Connection, goal: &str, due_ms: Option<i64>, now_ms: i64) -
     Ok(c.last_insert_rowid())
 }
 
-/// Make a job from a typed goal with the request ID `request` of the
-/// start form (decision D25). A request ID that has a job gives that job
+/// The job that the start form with the request ID `request` made.
+pub fn job_of_request_in(c: &Connection, request: &str) -> Result<Option<i64>> {
+    Ok(c.query_row(
+        "SELECT job_id FROM job_request WHERE request = ?1",
+        [request],
+        |r| r.get(0),
+    )
+    .optional()?)
+}
+
+/// Make a job with the request ID `request` of the start form
+/// (decision D25). A request ID that has a job gives that job
 /// and makes no job, so a retry after a lost answer makes one job. Gives
 /// the job and `true` when this call made it.
 pub fn create_for_request_in(
@@ -209,14 +219,7 @@ pub fn create_for_request_in(
     request: &str,
     now_ms: i64,
 ) -> Result<(i64, bool)> {
-    let have: Option<i64> = c
-        .query_row(
-            "SELECT job_id FROM job_request WHERE request = ?1",
-            [request],
-            |r| r.get(0),
-        )
-        .optional()?;
-    if let Some(job) = have {
+    if let Some(job) = job_of_request_in(c, request)? {
         return Ok((job, false));
     }
     let job = create_in(c, goal, due_ms, now_ms)?;
@@ -225,6 +228,22 @@ pub fn create_for_request_in(
         params![request, job],
     )?;
     Ok((job, true))
+}
+
+/// Refuses a job that is not `working`, or that an agent had already. A
+/// start form uses it to end its own start: it must change nothing for an
+/// agent that another client started since the form read the job.
+pub fn unstarted_in(c: &Connection, job: i64) -> Result<()> {
+    let j = get_in(c, job)?;
+    let had: bool = c.query_row(
+        "SELECT EXISTS (SELECT 1 FROM job_session WHERE job_id = ?1)",
+        [job],
+        |r| r.get(0),
+    )?;
+    if had || !matches!(j.state, State::Working) {
+        return Err(Error::Refused("This job started already.".into()));
+    }
+    Ok(())
 }
 
 /// The person changes the goal and the due date of an open job (decision

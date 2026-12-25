@@ -1277,38 +1277,41 @@ fn field<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
     Option::<T>::deserialize(d).map(Some)
 }
 
-/// Start a job. With `item` and `messages`: from one item ("Handle this").
+/// Start a job. With `item` and `messages`: from one item ("Handle this"),
+/// also with `request`.
 /// With `request` and no item: from a typed goal, with no mail (decision
 /// D25). The answer is 201 with the job document. If an open job has the
-/// item, or the request ID has a job, 409 names that job.
+/// item, or the request ID has a job, 409 names that job. `same` is true for
+/// the request ID: only then this form made the job.
 async fn post_job(
     State(s): State<Arc<Store>>,
     b: std::result::Result<Json<StartBody>, JsonRejection>,
 ) -> Result<Response> {
     let b = body(b)?;
-    let (started, open) = match (&b.item, &b.messages, &b.request) {
-        (Some(Some(item)), Some(Some(messages)), None) => (
-            start_job(&s, item, &b.goal, b.due.as_deref(), messages, now_ms())?,
-            "A job that is not done has this item already.",
-        ),
-        (None, None, Some(Some(request))) => (
-            start_typed_job(&s, &b.goal, b.due.as_deref(), request, now_ms())?,
-            "This start made a job already.",
-        ),
+    let due = b.due.as_deref();
+    let started = match (&b.item, &b.messages, &b.request) {
+        (Some(Some(item)), Some(Some(messages)), None) => {
+            start_job(&s, item, &b.goal, due, messages, None, now_ms())?
+        }
+        (Some(Some(item)), Some(Some(messages)), Some(Some(request))) => {
+            start_job(&s, item, &b.goal, due, messages, Some(request), now_ms())?
+        }
+        (None, None, Some(Some(request))) => start_typed_job(&s, &b.goal, due, request, now_ms())?,
         _ => {
             return Err(Error::Query(
                 "give item and messages, or request with no item".into(),
             ))
         }
     };
+    let taken = |error: &str, job: String, same: bool| {
+        let answer = serde_json::json!({ "error": error, "job": job, "same": same });
+        (StatusCode::CONFLICT, Json(answer)).into_response()
+    };
     Ok(match started {
         Started::Created(doc) => (StatusCode::CREATED, Json(doc)).into_response(),
         Started::NotFound => not_found(),
-        Started::Open(job) => (
-            StatusCode::CONFLICT,
-            Json(serde_json::json!({ "error": open, "job": job })),
-        )
-            .into_response(),
+        Started::Open(job) => taken("A job that is not done has this item already.", job, false),
+        Started::Same(job) => taken("This start made a job already.", job, true),
     })
 }
 
@@ -1319,6 +1322,9 @@ struct EditBody {
     /// Required: null for no due date.
     #[serde(deserialize_with = "present_text")]
     due: Option<String>,
+    /// Only if no agent had the job yet.
+    #[serde(default)]
+    unstarted: bool,
 }
 
 /// The person changes the goal and the due date of an open job (decision
@@ -1329,7 +1335,8 @@ async fn post_job_edit(
     b: std::result::Result<Json<EditBody>, JsonRejection>,
 ) -> Result<Response> {
     let b = body(b)?;
-    Ok(edit_job(&s, &id, &b.goal, b.due.as_deref(), now_ms())?
+    let due = b.due.as_deref();
+    Ok(edit_job(&s, &id, &b.goal, due, b.unstarted, now_ms())?
         .map_or_else(not_found, |d| Json(d).into_response()))
 }
 

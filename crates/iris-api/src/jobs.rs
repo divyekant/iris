@@ -405,6 +405,8 @@ pub enum Started {
     NotFound,
     /// An open job has the item in its scope: its ID (`j-4`).
     Open(String),
+    /// The start form with this request ID made this job before.
+    Same(String),
 }
 
 /// The form and the row of a start item: a commitment or a conversation.
@@ -518,17 +520,20 @@ pub fn start_preview(store: &Store, item: &str) -> Result<Option<Value>> {
 /// `docs/specs/2026-11-17-start-job.md`, section 2). `messages` are the
 /// IDs of the preview that the person saw. The scope is the item and the
 /// thread of each source message. All steps are one write transaction, so
-/// two starts for the same item make one job.
+/// two starts for the same item make one job. `request` is the ID that the
+/// start form made: a retry with the same ID gives [`Started::Same`].
 pub fn start_job(
     store: &Store,
     item: &str,
     goal: &str,
     due: Option<&str>,
     messages: &[String],
+    request: Option<&str>,
     now_ms: i64,
 ) -> Result<Started> {
     let (form, row) = start_item(item)?;
     let (goal, due_ms) = goal_and_due(goal, due)?;
+    let request = request.map(request_id).transpose()?;
     let seen = message_ids(messages)?;
     enum Out {
         Done(Started),
@@ -537,6 +542,11 @@ pub fn start_job(
     let out = iris_job::transaction(store, |c| {
         // First: a retry after a lost answer finds the job, also when the
         // item closed after that start.
+        if let Some(r) = request {
+            if let Some(job) = iris_job::job_of_request_in(c, r)? {
+                return Ok(Out::Done(Started::Same(iris_job::format_job_id(job))));
+            }
+        }
         let open: Option<i64> = c
             .query_row(
                 "SELECT j.id FROM job_scope s JOIN job j ON j.id = s.job_id
@@ -559,7 +569,10 @@ pub fn start_job(
         if grant_list(c, row)?.into_iter().collect::<BTreeSet<_>>() != seen {
             return Ok(Out::Refused("The mail changed. Look at it again."));
         }
-        let job = iris_job::create_in(c, &goal, due_ms, now_ms)?;
+        let job = match request {
+            Some(r) => iris_job::create_for_request_in(c, &goal, due_ms, r, now_ms)?.0,
+            None => iris_job::create_in(c, &goal, due_ms, now_ms)?,
+        };
         iris_job::add_scope_in(c, job, Ref::Item(row), By::Person, now_ms)?;
         let mut q = c.prepare_cached(
             "SELECT DISTINCT m.thread_id FROM item_source s
@@ -626,8 +639,20 @@ fn message_ids(messages: &[String]) -> Result<BTreeSet<i64>> {
     Ok(seen)
 }
 
-/// The most characters of the request ID of a typed start.
+/// The most characters of the request ID of a start form.
 const REQUEST_MAX: usize = 64;
+
+/// The request ID of a start form, with the check of the table. It stays as
+/// it came, so two IDs are the same only if each character is the same.
+fn request_id(request: &str) -> Result<&str> {
+    if request.trim().is_empty() || request.chars().count() > REQUEST_MAX || request.contains('\0')
+    {
+        return Err(Error::Query(format!(
+            "the request must have 1 to {REQUEST_MAX} characters, not only white space, and no NUL"
+        )));
+    }
+    Ok(request)
+}
 
 /// The document of `job`, as GET gives it.
 fn document_in(c: &Connection, job: i64) -> iris_job::Result<Value> {
@@ -648,7 +673,7 @@ fn refused(e: iris_job::Error) -> Error {
 
 /// Start a job from a typed goal, with no mail (decision D25,
 /// `docs/specs/2026-11-24-job-goal-and-scope.md`). `request` is the ID that
-/// the start form made: a retry with the same ID gives [`Started::Open`]
+/// the start form made: a retry with the same ID gives [`Started::Same`]
 /// with the job of the first start, and makes no job.
 pub fn start_typed_job(
     store: &Store,
@@ -658,18 +683,13 @@ pub fn start_typed_job(
     now_ms: i64,
 ) -> Result<Started> {
     let (goal, due_ms) = goal_and_due(goal, due)?;
-    let request = request.trim();
-    if request.is_empty() || request.chars().count() > REQUEST_MAX || request.contains('\0') {
-        return Err(Error::Query(format!(
-            "the request must have 1 to {REQUEST_MAX} characters, and no NUL"
-        )));
-    }
+    let request = request_id(request)?;
     iris_job::transaction(store, |c| {
         let (job, made) = iris_job::create_for_request_in(c, &goal, due_ms, request, now_ms)?;
         Ok(if made {
             Started::Created(document_in(c, job)?)
         } else {
-            Started::Open(iris_job::format_job_id(job))
+            Started::Same(iris_job::format_job_id(job))
         })
     })
     .map_err(refused)
@@ -677,12 +697,14 @@ pub fn start_typed_job(
 
 /// The person changes the goal and the due date of an open job (decision
 /// D25). `None` when no job has the ID. A done job, or an edit that
-/// changes nothing, is a 409. The answer is the job document.
+/// changes nothing, is a 409. With `unstarted`, also a job that an agent had
+/// already. The answer is the job document.
 pub fn edit_job(
     store: &Store,
     id: &str,
     goal: &str,
     due: Option<&str>,
+    unstarted: bool,
     now_ms: i64,
 ) -> Result<Option<Value>> {
     let (goal, due_ms) = goal_and_due(goal, due)?;
@@ -690,7 +712,12 @@ pub fn edit_job(
         return Ok(None);
     };
     iris_job::transaction(store, |c| {
-        match iris_job::edit_in(c, row, &goal, due_ms, now_ms) {
+        let free = if unstarted {
+            iris_job::unstarted_in(c, row)
+        } else {
+            Ok(())
+        };
+        match free.and_then(|()| iris_job::edit_in(c, row, &goal, due_ms, now_ms)) {
             Err(iris_job::Error::NotFound) => return Ok(None),
             r => r?,
         }

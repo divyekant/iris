@@ -432,6 +432,42 @@ async fn a_job_shows_its_cost_and_starts_only_the_agent_iris() {
     let (code, _) = call(&s, "/api/jobs/j-9/limit", limit("3")).await;
     assert_eq!(code, StatusCode::NOT_FOUND);
 
+    // The end of a start (`unstarted`) changes nothing after an agent had the
+    // job. Without it, the person can change both.
+    let own = iris_job::create(&s, "another goal", None, 1).unwrap();
+    let id = iris_job::format_job_id(own);
+    let (limit_of, edit) = (
+        format!("/api/jobs/{id}/limit"),
+        format!("/api/jobs/{id}/edit"),
+    );
+    let first = |t: &str| Some(json!({ "limit_usd": t, "unstarted": true }));
+    let words = |t: &str| Some(json!({ "goal": t, "due": null, "unstarted": true }));
+    assert_eq!(call(&s, &limit_of, first("3")).await.0, StatusCode::OK);
+    assert_eq!(call(&s, &edit, words("b")).await.0, StatusCode::OK);
+    let bad = json!({ "limit_usd": "3", "unstarted": "yes" });
+    assert_eq!(
+        call(&s, &limit_of, Some(bad)).await.0,
+        StatusCode::BAD_REQUEST
+    );
+    let session = iris_job::register(&s, own, "codex", 2).unwrap();
+    for ended in [false, true] {
+        if ended {
+            iris_job::end(&s, session, iris_job::EndReason::Exit, None, 3).unwrap();
+            iris_job::reap(&s, session, 4).unwrap();
+        }
+        assert_eq!(
+            call(&s, &limit_of, first("4")).await.0,
+            StatusCode::CONFLICT
+        );
+        assert_eq!(call(&s, &edit, words("c")).await.0, StatusCode::CONFLICT);
+        let (_, v) = call(&s, &format!("/api/jobs/{id}"), None).await;
+        assert_eq!(
+            (&v["cost"]["limit_usd"], &v["job"]["goal"]),
+            (&json!("3"), &json!("b"))
+        );
+    }
+    assert_eq!(call(&s, &limit_of, limit("4")).await.0, StatusCode::OK);
+
     let agent = |a: &str| Some(json!({ "agent": a }));
     let (code, _) = call(&s, "/api/jobs/j-1/run", agent("iris")).await;
     assert_eq!(code, StatusCode::SERVICE_UNAVAILABLE, "no engine");
