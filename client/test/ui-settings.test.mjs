@@ -103,6 +103,8 @@ test("the row of an account is yellow only when you must act", () => {
   const run = (result, kind = "incremental") => said({ last_sync: { ...account.last_sync, kind, result } });
   assert.deepEqual(run("ok: history 9120, fetched 3, gone 0, failed 1"), { sub: "Some mail is missing" });
   assert.deepEqual(run("ok: history 9120, fetched 30, gone 0, failed 10"), { sub: "Some mail is missing" });
+  // The engine syncs again by itself. A check runs only when the person starts one.
+  assert.deepEqual(run("3 differences, then error: no disk", "verify"), { sub: "The last check of the copy failed" });
   assert.deepEqual(run("1 differences, 0 skipped\nmessage 18: bad content file, the new fetch failed", "verify"), { sub: "Some mail is missing" });
   assert.deepEqual(run("1 differences, 0 skipped\nmessage 18: bad content file, fetched again", "verify"), { sub: "Up to date" });
   const failed = { sub: "The last copy failed. Iris tries again" };
@@ -122,6 +124,28 @@ test("the list shows each setting as it is now, and a part with no answer says s
   await page.getByRole("heading", { name: "Time zone" }).waitFor();
   assert.equal(await row(page, /^Time zone/).getAttribute("aria-current"), "true");
   assert.deepEqual(page.errors, []);
+  await page.close();
+});
+
+test("the last of two quick presses counts, also when the answer to the first one got lost", async () => {
+  let now = policy({ version: 3, mode: "observe" });
+  const page = await start(DESKTOP, "#/settings/mode", {
+    policy: () => now,
+    "POST policy/mode": async ({ version, mode }) => {
+      await new Promise((done) => setTimeout(done, 60));
+      if (version !== now.version) return [409, { error: "The policy changed." }];
+      now = { ...now, mode, version: version + 1 };
+      return mode === "apply" ? "lost" : now;
+    },
+  });
+  const pane = page.getByRole("radiogroup", { name: "What Iris may do" });
+  await pane.getByText("Follow my rules").click();
+  await pane.getByText("Only look").click();
+  while (page.sent.length < 2) await page.waitForTimeout(20);
+  await row(page, /^What Iris may do It only looks$/).waitFor();
+  assert.deepEqual(page.sent, [["policy/mode", { version: 3, mode: "apply" }], ["policy/mode", { version: 4, mode: "observe" }]]);
+  assert.equal(now.mode, "observe");
+  assert.equal(await page.getByRole("alert").count(), 0);
   await page.close();
 });
 

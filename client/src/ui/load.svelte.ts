@@ -52,16 +52,18 @@ export class Live<T> {
 
   /** Read again. It never throws: `error` says what is wrong. */
   again(): Promise<void> {
-    return this.#step(async (from) => {
-      try {
-        this.#good(await this.read(), from);
-      } catch (e) {
-        this.status = (e as { status?: number }).status ?? 0;
-        this.error = own(e);
-        this.ready = true;
-      }
-      this.reads++;
-    });
+    return this.#step((from) => this.#load(from));
+  }
+
+  async #load(from: number): Promise<void> {
+    try {
+      this.#good(await this.read(), from);
+    } catch (e) {
+      this.status = (e as { status?: number }).status ?? 0;
+      this.error = own(e);
+      this.ready = true;
+    }
+    this.reads++;
   }
 
   /** The end of each step that waits now. */
@@ -78,22 +80,23 @@ export class Live<T> {
    * Change this thing. `work` sends the change, and gives the new state if the engine answers with it.
    * With no new state, a read follows. A failed change reads too, because the engine can have it, and
    * then throws: use `wrote` of `api.ts` for the words. `did` looks for the change in that read: when only
-   * the answer got lost and the change is there, nothing failed.
+   * the answer got lost and the change is there, nothing failed. That read belongs to the step of the change,
+   * so the change after it starts from the state that the engine has.
    */
-  async write(work: () => Promise<T | void>, did?: (now: T) => boolean): Promise<void> {
-    const sent = this.#step(async (from) => {
-      const next = await work();
-      // The new state is an answer of now, so an old failure is over.
-      if (next !== undefined) this.#good(next, from);
-      return next;
+  write(work: () => Promise<T | void>, did?: (now: T) => boolean): Promise<void> {
+    return this.#step(async (from) => {
+      let failed: { why: unknown } | undefined;
+      try {
+        const next = await work();
+        // The new state is an answer of now, so an old failure is over.
+        if (next !== undefined) return this.#good(next, from);
+      } catch (why) {
+        failed = { why };
+      }
+      const then = moment();
+      await this.#load(then);
+      if (failed && !(silence(failed.why) && this.since >= then && did?.(this.data as T))) throw failed.why;
     });
-    try {
-      if ((await sent) === undefined) await this.again();
-    } catch (e) {
-      const from = moment();
-      await this.again();
-      if (!(silence(e) && this.since > from && did?.(this.data as T))) throw e;
-    }
   }
 }
 

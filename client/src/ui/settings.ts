@@ -119,5 +119,5 @@ export function accountRow(a: Account): Said {
   if (a.state === "removing") return { sub: "Iris removes it now" };
   if (a.state === "needs_sign_in") return { sub: "No new mail until you sign in", needs: true };
   // Not yellow: an account that Iris can only read can be your choice.
-  return { sub: { failed: "The last copy failed. Iris tries again", unchecked: "The last check failed. Iris tries again", first: "Iris copies it now", again: "Iris copies it again now", part: "Some mail is missing", good: a.state === "read_only" ? "Iris can only read it" : "Up to date" }[copies(a)] };
+  return { sub: { failed: "The last copy failed. Iris tries again", unchecked: "The last check of the copy failed", first: "Iris copies it now", again: "Iris copies it again now", part: "Some mail is missing", good: a.state === "read_only" ? "Iris can only read it" : "Up to date" }[copies(a)] };
 }
