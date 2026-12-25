@@ -210,7 +210,7 @@ async fn a_use_counts_on_the_day_of_the_owner_and_not_of_the_browser() {
 /// Invariant: each day on which the person is active counts, also when the
 /// person only makes a change and reads nothing after it. The day is the one
 /// at the start of the request, so a change of the time zone counts in the
-/// old zone. Stop alone counts nothing: it must not wait for the measures.
+/// old zone, and the next change in the new zone. Stop alone counts nothing: it must not wait for the measures.
 #[tokio::test]
 async fn a_change_with_no_read_after_it_is_a_use() {
     // These two zones never have the same date.
@@ -222,16 +222,36 @@ async fn a_change_with_no_read_after_it_is_a_use() {
     ] {
         let s = store(&format!("change-{name}"));
         s.set_time_zone(Some(from)).unwrap();
-        let before = get(&s).await["today"].as_str().unwrap().to_string();
-        let mut req = Request::post(uri).header(iris_api::measures::DAY, today());
-        let mut body = Body::empty();
-        if let Some(to) = to {
-            req = req.header("content-type", "application/json");
-            body = Body::from(json!({ "zone": to }).to_string());
+        let mut want = Vec::new();
+        // One client: the second change goes to the same counter.
+        let auth = Arc::new(Auth::new("127.0.0.1:4800".parse().unwrap()).unwrap());
+        let router = iris_api::router(s.clone(), auth.clone());
+        if to.is_some() {
+            // The counter knows the old zone from a read.
+            let req = Request::get("/api/status")
+                .header(iris_api::measures::DAY, today())
+                .header("host", "127.0.0.1:4800")
+                .header("authorization", auth.bearer());
+            let res = router.clone().oneshot(req.body(Body::empty()).unwrap());
+            assert_eq!(res.await.unwrap().status(), StatusCode::OK);
         }
-        let (code, answer) = call(&s, req.body(body).unwrap()).await;
-        assert_eq!(code, StatusCode::OK, "{answer}");
-        let want: Vec<_> = to.map(|_| (before, 0)).into_iter().collect();
+        for _ in 0..2 {
+            if to.is_some() {
+                want.push((get(&s).await["today"].as_str().unwrap().to_string(), 0));
+            }
+            let mut req = Request::post(uri)
+                .header(iris_api::measures::DAY, today())
+                .header("host", "127.0.0.1:4800")
+                .header("authorization", auth.bearer());
+            let mut body = Body::empty();
+            if let Some(to) = to {
+                req = req.header("content-type", "application/json");
+                body = Body::from(json!({ "zone": to }).to_string());
+            }
+            let res = router.clone().oneshot(req.body(body).unwrap()).await;
+            assert_eq!(res.unwrap().status(), StatusCode::OK, "{name}");
+        }
+        want.sort();
         assert_eq!(days(&s), want, "{name}");
     }
 }

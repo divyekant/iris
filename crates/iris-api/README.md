@@ -320,8 +320,10 @@ Each request of the web client while the person is active (an input of the
 person in the last 5 minutes) has the header `x-iris-day: YYYY-MM-DD`, the
 date of the browser. A poll of a tab that nobody uses has no header. The
 header says only that the person is active. The API counts on the day of the
-owner (`today`), because the browser can have another date. `POST /api/stop`
-counts nothing, so that Stop never waits for the measures:
+owner (`today`), because the browser can have another date. (Before
+`today` was in the answer, it counted on the date of the browser, and those
+rows stay as they are.) A `POST` does not wait for the measures when its day
+is counted already, and `POST /api/stop` counts nothing:
 
 - The first request of a day counts a use of that day, before the request
   runs. So a read of the measures already has the day.

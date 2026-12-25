@@ -2,6 +2,7 @@
 //! engine computes each measure from the store on this machine. Nothing
 //! leaves the machine.
 
+use std::ops::Range;
 use std::sync::{Arc, Mutex};
 
 use axum::extract::{Request, State};
@@ -317,11 +318,14 @@ fn near(c: &rusqlite::Connection, day: &str, now_ms: i64) -> rusqlite::Result<bo
 /// the time zone of the owner ([`iris_store::today`]), as in
 /// [`Measures::today`]. The browser can have another date, and it does not
 /// know the zone of the owner before its first status. `None` when `sent` is
-/// no day near `now_ms`.
-pub fn day_of_use(store: &Store, sent: &str, now_ms: i64) -> Result<Option<String>> {
+/// no day near `now_ms`. With the day comes its time in milliseconds.
+fn day_of_use(store: &Store, sent: &str, now_ms: i64) -> Result<Option<(String, Range<i64>)>> {
     Ok(store.read(|c| {
         Ok(if near(c, sent, now_ms)? {
-            Some(iris_store::today(c, now_ms)?)
+            Some((
+                iris_store::today(c, now_ms)?,
+                iris_store::day_of(c, now_ms)?,
+            ))
         } else {
             None
         })
@@ -371,6 +375,9 @@ pub struct Counter {
 #[derive(Default)]
 struct Days {
     last: String,
+    /// The time of the day `last` in milliseconds, in the time zone that the
+    /// owner had at the last read. Empty after a change of the time zone.
+    span: Range<i64>,
     counting: std::collections::HashSet<String>,
 }
 
@@ -380,6 +387,10 @@ impl Counter {
             store,
             day: Arc::default(),
         }
+    }
+
+    fn days(&self) -> std::sync::MutexGuard<'_, Days> {
+        self.day.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     /// Count a use of `day`, if no request counted it yet. With
@@ -394,13 +405,13 @@ impl Counter {
         // request of another day counts its own: two requests can have two
         // days at midnight, or when the owner changes the time zone.
         let (first, mine) = {
-            let mut d = self.day.lock().unwrap_or_else(|e| e.into_inner());
+            let mut d = self.days();
             let first = d.last != day && d.counting.insert(day.to_owned());
             (first, first || d.last != day && reads_measures)
         };
         if mine {
             let ok = count_use(&self.store, day, None, crate::now_ms()).is_ok();
-            let mut d = self.day.lock().unwrap_or_else(|e| e.into_inner());
+            let mut d = self.days();
             if first {
                 d.counting.remove(day);
             }
@@ -419,32 +430,43 @@ impl Counter {
 ///
 /// The use counts before the request runs. So a read of the measures
 /// includes its own use, and the day is the day on which the person acted,
-/// also when the request ends after midnight or changes the time zone. The
-/// count needs a connection of the store, as the request itself does.
+/// also when the request ends after midnight or changes the time zone.
 ///
-/// `POST /api/stop` counts nothing, because Stop must take effect also when
-/// long reads hold each reader. The page with Stop reads before, and that
-/// read counts.
+/// The count needs a connection of the store, and long reads can hold each
+/// reader. So a change does not use the store when its day is counted
+/// already. It takes the time zone of the last read (`GET`) for that, and
+/// after `POST /api/zone` it looks at the store again. `POST /api/stop` counts nothing at
+/// all, because Stop must take effect also as the first request of a day.
+/// The page with Stop reads before, and that read counts.
 pub async fn count(State(c): State<Counter>, req: Request, next: Next) -> Response {
-    if req.method() == Method::POST && req.uri().path() == "/api/stop" {
+    let read = req.method() == Method::GET;
+    let now = crate::now_ms();
+    if !read && req.uri().path() == "/api/zone" {
+        c.days().span = 0..0;
+    }
+    if !read && (req.uri().path() == "/api/stop" || c.days().span.contains(&now)) {
         return next.run(req).await;
     }
     let day = req
         .headers()
         .get(DAY)
         .and_then(|v| v.to_str().ok())
-        .and_then(|sent| day_of_use(&c.store, sent, crate::now_ms()).ok().flatten());
-    let open = (req.method() == Method::GET)
+        .and_then(|sent| day_of_use(&c.store, sent, now).ok().flatten());
+    let open = read
         .then(|| req.uri().path().strip_prefix("/api/messages/"))
         .flatten()
         .filter(|id| !id.contains('/'))
         .map(str::to_owned);
     let reads_measures = req.uri().path() == "/api/measures";
-    if let Some(day) = &day {
+    if let Some((day, span)) = &day {
         c.count_day(day, reads_measures);
+        let mut d = c.days();
+        if read && d.last == *day {
+            d.span = span.clone();
+        }
     }
     let res = next.run(req).await;
-    if let (Some(day), Some(id)) = (day, open) {
+    if let (Some((day, _)), Some(id)) = (day, open) {
         if res.status().is_success() {
             let _ = count_use(&c.store, &day, Some(&id), crate::now_ms());
         }
