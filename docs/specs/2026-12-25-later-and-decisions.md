@@ -125,6 +125,9 @@ away. The check reads no date and no order of the mails, because a mail with an 
 come late. A mail that Iris did not read yet counts too. After 3 tries that fail it does not
 count: the brief itself says how many mails Iris could not read. Dangerous mail does not
 count, because the conversation does not show it. A retry changes nothing.
+The page of a conversation shows the newest 20 mails, and says how many are older. It names
+the older ones too, because the person knows that they are there. Each mail that comes after
+the page read its mails shows on the page first, or the count of the older ones goes up.
 `POST /api/later/remove` takes it back, and `GET /api/items/{id}/undo` says how the
 conversation is away.
 

@@ -7,6 +7,7 @@ import { moment, type Live } from "./load.svelte.ts";
 import { blocks, type Part } from "./mail";
 import { tell } from "./notice.svelte.ts";
 import type { ThreadMail } from "./parts/Thread.svelte";
+import { patient } from "./sources";
 
 /** `lost`: the engine does not have the mail (`gone`), or it did not answer (`fails`). */
 export type Origin = { mail?: Message; lost?: "gone" | "fails" };
@@ -24,20 +25,27 @@ export function opened(doc: Pick<Live<unknown>, "since" | "failed">): () => bool
 /**
  * Gives a read for one page. A mail that came is read again only when Iris holds it since then, or holds it no more, when
  * the mail left the mailbox, and while Iris still looks at its links. When the engine does not say it, the read
- * fails: then the page says that it can be old.
+ * fails: then the page says that it can be old. A mail that does not come in 5 seconds stops nothing: the page shows the
+ * thing without it, and the next read has the mail when it came since then.
  */
 export function reader(): (id: string | undefined) => Promise<Origin> {
   const mails = new Map<string, { mail: Message; is: "gone" | boolean }>();
   return async (id) => {
     if (!id) return { lost: "gone" };
     const had = mails.get(id);
-    const now = had && (await get<{ messages: ListedMail[] }>(`messages?ids=${id}`)).messages[0];
+    const list = had && (await patient(get<{ messages: ListedMail[] }>(`messages?ids=${id}`)));
+    if (had && !list) throw new Error("Iris got no answer about this mail.");
+    const now = list?.messages[0];
     const is = now?.gone ? "gone" : !!now?.held;
     if (had && !danger(had.mail).waits && is === had.is) return { mail: had.mail };
     try {
-      const mail = await get<Message>(`messages/${id}`);
-      mails.set(id, { mail, is: had ? is : mail.gone ? "gone" : distrusted({ mail }) });
-      return { mail };
+      const mail = await patient(
+        get<Message>(`messages/${id}`).then((mail) => {
+          mails.set(id, { mail, is: had ? is : mail.gone ? "gone" : distrusted({ mail }) });
+          return mail;
+        }),
+      );
+      return mail ? { mail } : { lost: "fails" };
     } catch (e) {
       return { lost: (e as { status?: number }).status === 404 ? "gone" : "fails" };
     }

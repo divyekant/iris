@@ -162,15 +162,18 @@ export function takeBack(page: string, doc: Doc, work: () => Promise<unknown>): 
   unsettle(page, run(page, "back", told, doc, work, (id) => (id.startsWith("n-") ? reopenNotice(id) : restoreWatch(id)), "Iris could not take this back. Try again."));
 }
 
-/** An item, and the entry of the ledger that takes back its last decision, when there is one. */
-export type Decided = { item: Item; undo: string | null };
+/**
+ * An item, and the entry of the ledger that takes back its last decision, when there is one. `away`: the person set
+ * the conversation aside until this day, or until a new mail comes (null).
+ */
+export type Decided = { item: Item; undo: string | null; away?: { until: string | null; record: number } | null };
 export async function decided(id: string): Promise<Decided> {
-  const [item, { entry }] = await Promise.all([
+  const [item, { entry, away }] = await Promise.all([
     get<Item>(`items/${id}`),
     // Without it the page has no Undo, and it still shows the thing.
-    get<{ entry: string | null }>(`items/${id}/undo`).catch(() => ({ entry: null })),
+    get<{ entry: string | null; away?: Decided["away"] }>(`items/${id}/undo`).catch(() => ({ entry: null, away: null })),
   ]);
-  return { item, undo: entry };
+  return { item, undo: entry, away };
 }
 /** The state of an item after an answer that the engine takes one time only. */
 const AFTER: Partial<Record<Verb, Item["status"]>> = { close: "done", decline: "declined", skip: "skipped", mute: "muted", dismiss: "dismissed" };
@@ -191,7 +194,9 @@ export async function decide(id: string, verb: Verb, body: object = {}): Promise
 export const undecide = (id: string, entry: string): Promise<Item> => post<Item>(`items/${id}/undo`, { entry });
 /** Set a thing aside until the day `until`. `record`: this decision, for `bring`. Null: it was away until this day already. `seen`: what the person saw of a conversation (each mail) or of a sender (`newest`). The engine refuses it when there is another one. */
 export const later = (id: string, until: string, seen: string[]): Promise<{ record: number | null }> => post("later", { id, until, seen });
-/** Bring back what `later` set aside. The same call again changes nothing. With `record`, the engine refuses it when a later decision set the thing aside. */
+/** A conversation is done until a new mail comes. `seen`: the mails that the person saw. The engine refuses it when there is another one. `record`: this decision, for `bring`. Null: it was done already. */
+export const rest = (id: string, seen: string[]): Promise<{ record: number | null }> => post(`items/${id}/done`, { seen });
+/** Bring back what `later` or `rest` set aside. The same call again changes nothing. With `record`, the engine refuses it when a later decision set the thing aside. */
 export const bring = (id: string, record?: number): Promise<unknown> => post("later/remove", { id, record });
 
 /** One notice, also after it is done. */

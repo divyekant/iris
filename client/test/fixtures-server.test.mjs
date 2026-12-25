@@ -144,6 +144,50 @@ test("Done on a conversation needs each mail that the person saw, as in the engi
   assert.deepEqual(await get("brief"), first);
 });
 
+test("an answer to a task ends the conversation of its mail, and each undo brings back both (R6-26)", async () => {
+  // Maria's task and her conversation come from one mail.
+  await post("senders/p-71/accept");
+  const waits = async () => {
+    const { you_owe, conversations } = await get("brief");
+    return [you_owe.items.some((i) => i.id === "c-401"), conversations.items.some((i) => i.id === "v-402")];
+  };
+  assert.deepEqual(await waits(), [true, true]);
+  // A body can hold any JSON value. A wrong one is a 400, and changes nothing.
+  const values = [null, true, 0, 1.5, "", "m-1x", "v-1", " m-1", "m-01", {}, { toString: null }, { valueOf: 1 }, [], ["m-1"], [null], { seen: ["m-1"] }];
+  const wrong = [...values.slice(0, 11), ...values.map((v) => [v]), ...values.map((v) => ["m-1", v])];
+  for (const seen of wrong) assert.equal((await post("items/c-401/close", { seen }))[0], 400, JSON.stringify(seen));
+  for (const path of ["items/c-401/close", "items/c-401/undo", "brief/bundle-3/skip"]) for (const body of ["{", "null", "[]", "1", '"x"', "true"]) assert.equal((await send(path, body)).status, 400, `${path} ${body}`);
+  assert.deepEqual(await waits(), [true, true]);
+  for (const [verb, more, back] of [
+    ["close", {}, async (entry) => post("items/c-401/undo", { entry })],
+    ["decline", {}, async (entry) => post(`ledger/${entry}/undo`)],
+    ["defer", { date: until }, async () => post("later/remove", { id: "c-401" })],
+    ["close", {}, async () => post("later/remove", { id: "v-402", record: (await get("items/v-402/undo")).away.record })],
+  ]) {
+    const [code, { entry }] = await post(`items/c-401/${verb}`, { ...more, seen: ["m-60101"] });
+    assert.deepEqual([code, await waits()], [200, [false, false]], verb);
+    // One press is one decision.
+    assert.equal((await get("decisions")).decisions[0].id, "c-401");
+    assert.equal((await back(entry))[0], 200);
+    assert.deepEqual(await waits(), [true, true], verb);
+  }
+  // A newer answer to the task stands when its conversation comes back.
+  await post("items/c-401/defer", { date: until, seen: ["m-60101"] });
+  const second = new Date(Date.parse(until) + 86_400_000).toISOString().slice(0, 10);
+  await post("items/c-401/defer", { date: second });
+  assert.equal((await post("later/remove", { id: "v-402", record: (await get("items/v-402/undo")).away.record }))[0], 200);
+  assert.deepEqual([await waits(), (await get("items/c-401")).deferred_until], [[false, true], second]);
+  await post("later/remove", { id: "c-401" });
+  assert.deepEqual(await waits(), [true, true]);
+  // A mail that the person did not see, or a client that says nothing: the conversation stays.
+  for (const body of [{ seen: [] }, {}]) {
+    const [, { entry }] = await post("items/c-401/close", body);
+    assert.deepEqual(await waits(), [false, true]);
+    await post("items/c-401/undo", { entry });
+  }
+  await post("senders/p-71/reopen");
+});
+
 test("Later: a wrong body, day or ID is refused as in the engine (R6-41)", async () => {
   const before = [await get("later"), await get("decisions")];
   for (const path of ["later", "later/remove"]) {
