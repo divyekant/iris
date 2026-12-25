@@ -237,7 +237,8 @@
   });
   const more = $derived([
     ...(said || waits ? [] : talk ? [{ label: "Mute it", note: "New mail here stays quiet", act: () => say("mute") }] : [{ label: owed ? "I do not need this" : "I will not do this", note: "No mail goes out", act: () => say("decline") }]),
-    ...(service && !field && !held && !newest?.hostile && !said ? [{ label: owed ? "Write a reminder" : "Write a reply", act: begin }] : []),
+    // With no start of a reply, for example when each mail is in the bin, no field can open.
+    ...(service && reply.start && !field && !held && !newest?.hostile && !said ? [{ label: owed ? "Write a reminder" : "Write a reply", act: begin }] : []),
     ...(join.can ? [{ label: "Add to a topic", menu: topics }] : []),
     ...(mail ? [{ label: "Open the whole mail", act: () => open(mail.id) }] : []),
   ]);

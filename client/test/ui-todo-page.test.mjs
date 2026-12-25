@@ -694,6 +694,17 @@ test("a conversation that you answered asks for nothing", async () => {
   await end(page);
 });
 
+test("a bill whose conversation takes no reply offers none", async () => {
+  for (const [answer, offers] of [[undefined, 1], [409, 0], [503, 0]]) {
+    const page = await at(DESKTOP, { ...engine(), ...(answer && { "threads/t-13/reply": answer }) }, "#/brief/c-300");
+    await button(page, "Done").waitFor();
+    await button(page, "More").first().click();
+    await page.getByRole("button", { name: /^I will not do this/ }).waitFor();
+    assert.equal(await page.getByRole("button", { name: "Write a reply" }).count(), offers, String(answer));
+    await end(page);
+  }
+});
+
 test("the conversation does not load: the mail that made the thing still shows", async () => {
   const page = await at(DESKTOP, { ...engine(), "threads/t-10/reply": 500 }, "#/brief/c-311");
   await page.getByText("Hi, version 3 is here.").waitFor();
