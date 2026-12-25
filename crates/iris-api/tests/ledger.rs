@@ -165,6 +165,10 @@ const PERSON: &str = "decided_by = 'person', decided_at = 1";
 const RULE: &str = "decided_by = 'rule', rule = 2, policy = 1, reason = 'Rule 2 (Tidy) allows archive.', decided_at = 1";
 
 async fn call(store: &Arc<Store>, post: bool, uri: &str) -> (StatusCode, Value) {
+    call_body(store, post, uri, "").await
+}
+
+async fn call_body(store: &Arc<Store>, post: bool, uri: &str, body: &str) -> (StatusCode, Value) {
     let auth = Arc::new(Auth::new("127.0.0.1:4800".parse().unwrap()).unwrap());
     let req = if post {
         Request::post(uri)
@@ -173,7 +177,7 @@ async fn call(store: &Arc<Store>, post: bool, uri: &str) -> (StatusCode, Value) 
     }
     .header("host", "127.0.0.1:4800")
     .header("authorization", auth.bearer())
-    .body(Body::empty())
+    .body(Body::from(body.to_string()))
     .unwrap();
     let res = iris_api::router(store.clone(), auth)
         .oneshot(req)
@@ -1240,4 +1244,128 @@ async fn an_entry_lists_its_unconfirmed_messages() {
     assert_eq!(code, StatusCode::BAD_REQUEST);
     let (code, _) = call(&s, false, "/api/ledger/l-999/unknown").await;
     assert_eq!(code, StatusCode::NOT_FOUND);
+}
+
+/// Card R6-42: the undo of one message, what the entry and its messages say
+/// before, during and after it, and the same press again.
+#[tokio::test]
+async fn an_undo_of_one_message_keeps_the_others() {
+    let dir = temp("part");
+    let s = store(&dir);
+    let l = archived(&s, "person", &[1, 2, 3], PERSON);
+    let undo = format!("/api/ledger/l-{l}/undo");
+    let states = |p: &Value| -> Vec<(String, bool)> {
+        p["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|m| {
+                let state = m["state"].as_str().unwrap().to_string();
+                (state, m["can_undo"].as_bool().unwrap())
+            })
+            .collect()
+    };
+    let of = |v: &[(&str, bool)]| -> Vec<(String, bool)> {
+        v.iter().map(|(s, c)| (s.to_string(), *c)).collect()
+    };
+    let list = format!("/api/ledger/l-{l}/messages");
+    let (code, p) = call(&s, false, &list).await;
+    assert_eq!(code, StatusCode::OK);
+    assert_eq!(states(&p), of(&[("changed", true); 3]));
+    assert_eq!(p["messages"][0]["id"], "m-1");
+    assert_eq!(p["messages"][0]["subject"], "Hi");
+    assert_eq!(p["messages"][0]["gone"], false);
+
+    let (code, e) = call_body(&s, true, &undo, r#"{"messages":["m-2"]}"#).await;
+    assert_eq!(code, StatusCode::OK, "{e}");
+    assert_eq!((&e["undo_open"], &e["returned"]), (&json!(true), &json!(0)));
+    let (_, p) = call(&s, false, &list).await;
+    assert_eq!(
+        states(&p),
+        of(&[("changed", true), ("returning", false), ("changed", true)])
+    );
+
+    let u = undo_applied(&s, l, &[(2, true, None)]);
+    let (_, p) = call(&s, false, &list).await;
+    assert_eq!(
+        states(&p),
+        of(&[("changed", true), ("back", false), ("changed", true)])
+    );
+    // The same press again gives the entry, and writes nothing.
+    let count = || {
+        s.read(|c| Ok(c.query_row("SELECT count(*) FROM changeset", [], |r| r.get::<_, i64>(0))?))
+            .unwrap()
+    };
+    let n = count();
+    let (code, e) = call_body(&s, true, &undo, r#"{"messages":["m-2"]}"#).await;
+    assert_eq!(code, StatusCode::OK);
+    assert_eq!(
+        (&e["returned"], &e["changed"], &e["can_undo"], &e["state"]),
+        (&json!(1), &json!(3), &json!(true), &json!("applied"))
+    );
+    assert_eq!(count(), n);
+    let (_, p) = call(&s, false, "/api/ledger").await;
+    let part = &p["entries"][0];
+    assert_eq!(part["id"], format!("l-{u}"));
+    assert_eq!((&part["tried"], &part["skipped"]), (&json!(1), &json!(0)));
+
+    // A page ends at `limit`, and `after` starts the next one.
+    let (_, one) = call(&s, false, &format!("{list}?limit=2")).await;
+    assert_eq!(one["next"], "m-2");
+    let (_, two) = call(&s, false, &format!("{list}?limit=2&after=m-2")).await;
+    assert_eq!(two["messages"][0]["id"], "m-3");
+    assert_eq!(two["next"], Value::Null);
+}
+
+/// A wrong body is a 400, and never the undo of the whole entry. A message
+/// that the entry did not change, or that is gone, is a 409.
+#[tokio::test]
+async fn a_wrong_part_never_undoes_the_entry() {
+    let dir = temp("part-wrong");
+    let s = store(&dir);
+    let l = archived(&s, "person", &[1, 2], PERSON);
+    let undo = format!("/api/ledger/l-{l}/undo");
+    s.write(|tx| {
+        tx.execute("UPDATE message SET gone_at = 1 WHERE id = 2", [])?;
+        Ok(())
+    })
+    .unwrap();
+    let many: Vec<String> = (1..=201).map(|m| format!("m-{m}")).collect();
+    let many = json!({ "messages": many }).to_string();
+    let long = format!(r#"{{"messages":["{}"]}}"#, "m".repeat(9000));
+    for (body, want) in [
+        (r#"{"messages":[]}"#, 400),
+        (r#"{"messages":null}"#, 400),
+        (r#"{"message":["m-1"]}"#, 400),
+        (r#"{"messages":["m-1"],"all":true}"#, 400),
+        (r#"{"messages":["1"]}"#, 400),
+        (r#"{"messages":["t-1"]}"#, 400),
+        (r#"["m-1"]"#, 400),
+        ("null", 400),
+        (&many, 400),
+        (&long, 400),
+        (r#"{"messages":["m-1","m-3"]}"#, 409),
+        (r#"{"messages":["m-1","m-2"]}"#, 409),
+    ] {
+        let (code, v) = call_body(&s, true, &undo, body).await;
+        assert_eq!(code.as_u16(), want, "{body:.60}: {v}");
+    }
+    let (_, p) = call(&s, false, "/api/ledger").await;
+    assert_eq!(p["entries"][0]["undo_open"], false);
+    let list = format!("/api/ledger/l-{l}/messages");
+    let (_, p) = call(&s, false, &list).await;
+    assert_eq!(
+        p["messages"][1],
+        json!({"id": "m-2", "gone": true, "state": "changed", "can_undo": false})
+    );
+    for (uri, want) in [
+        ("/api/ledger/l-99/messages".to_string(), 404),
+        ("/api/ledger/x/messages".to_string(), 404),
+        (format!("{list}?limit=0"), 400),
+        (format!("{list}?after=l-1"), 400),
+    ] {
+        assert_eq!(call(&s, false, &uri).await.0.as_u16(), want, "{uri}");
+    }
+    let (code, _) = call_body(&s, true, &undo, "{}").await;
+    assert_eq!(code, StatusCode::OK);
 }

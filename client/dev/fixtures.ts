@@ -1,6 +1,6 @@
 // Answers of the local API, made from the examples of docs/spec/schema/examples.
 // The dev server (`pnpm dev --mode fixtures`) and the tests use them. They are not in the build.
-import type { Outbox, Action, AskAnswer, DraftView, Brief, GateAnswer, GatePage, Changeset, HandledPage, Item, ItemSummary, LedgerEntry, LedgerPage, Job, JobDetail, Matter, MatterList, MatterView, Message, Policy, ReplyStart, Rule, Status, Summary, Target } from "../src/api";
+import type { Outbox, Action, AskAnswer, DraftView, Brief, GateAnswer, GatePage, Changeset, HandledPage, Item, ItemSummary, LedgerEntry, LedgerMessage, LedgerPage, Job, JobDetail, Matter, MatterList, MatterView, Message, Policy, ReplyStart, Rule, Status, Summary, Target } from "../src/api";
 import type { Measures } from "../src/measures";
 import youOwe from "../../docs/spec/schema/examples/commitment-you-owe.json" with { type: "json" };
 import owedToYou from "../../docs/spec/schema/examples/commitment-owed-to-you.json" with { type: "json" };
@@ -185,10 +185,29 @@ export const ledger: LedgerPage = {
   ],
 };
 
-/** POST /api/ledger/{id}/undo: the entry with its open undo. */
-export function undoEntry(id: string): LedgerEntry | undefined {
-  const e = ledger.entries.find((x) => x.id === id && x.can_undo);
-  if (!e) return undefined;
+/** The mails of l-30 (card R6-42): the two mails of the trash, each with its own undo. */
+let trashed: LedgerMessage[] | undefined;
+const entryMails = (id?: string): LedgerMessage[] | undefined =>
+  id === "l-30"
+    ? (trashed ??= ["m-55210", "m-55211"].map((m) => ({ ...summaryOf(m), state: "changed", can_undo: true }) as LedgerMessage))
+    : undefined;
+
+/**
+ * POST /api/ledger/{id}/undo: the entry with its open undo. With `messages`, the undo of these
+ * mails only: the fixtures apply it at once, and the other mails keep their undo.
+ */
+export function undoEntry(id: string, messages?: string[]): LedgerEntry | undefined {
+  const e = ledger.entries.find((x) => x.id === id);
+  const mails = entryMails(id);
+  if (messages) {
+    if (!e || !mails || !messages.length || messages.some((m) => !mails.some((x) => x.id === m))) return undefined;
+    for (const m of mails) if (messages.includes(m.id) && m.state === "changed") Object.assign(m, { state: "back", can_undo: false });
+    const returned = mails.filter((m) => m.state === "back").length;
+    Object.assign(e, { returned }, returned === e.changed && { state: "undone", can_undo: false });
+    return e;
+  }
+  if (!e?.can_undo) return undefined;
+  for (const m of mails ?? []) if (m.state === "changed") Object.assign(m, { state: "returning", can_undo: false });
   Object.assign(e, { can_undo: false, undo_open: true });
   return e;
 }
@@ -648,6 +667,7 @@ export function answer(path: string): unknown {
   if (name === "brief" && id === "hidden") return { count: hidden.length, items: hidden, next: null };
   if (name === "handled") return handled;
   if (name === "ledger" && !id) return ledger;
+  if (name === "ledger" && url.pathname.endsWith("/messages")) return ledger.entries.some((e) => e.id === id) ? { messages: entryMails(id) ?? [], next: null } : undefined;
   if (name === "outbox") return outbox();
   if (name === "gate") return page(id === "declined" ? "declined" : "waiting");
   if (name === "brief" && id) {

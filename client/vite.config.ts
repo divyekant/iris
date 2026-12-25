@@ -54,10 +54,14 @@ export default defineConfig(({ mode }) => {
           }
           const undo = url.match(/^\/ledger\/([^/?]+)\/undo$/);
           if (undo && req.method === "POST") {
-            const done = undoEntry(decodeURIComponent(undo[1]));
-            res.statusCode = done ? 200 : 409;
-            res.setHeader("content-type", "application/json");
-            res.end(JSON.stringify(done ?? { error: "This change has no undo now." }));
+            let text = "";
+            req.on("data", (part: Buffer) => (text += part));
+            req.on("end", () => {
+              const done = undoEntry(decodeURIComponent(undo[1]), JSON.parse(text || "{}").messages);
+              res.statusCode = done ? 200 : 409;
+              res.setHeader("content-type", "application/json");
+              res.end(JSON.stringify(done ?? { error: "This change has no undo now." }));
+            });
             return;
           }
           const decision = url.match(/^\/changesets\/([^/?]+)\/(decide|withdraw)$/);
