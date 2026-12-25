@@ -386,27 +386,53 @@ test("a job that goes to another group keeps its place, and the button brings it
   await page.close();
 });
 
-test("on each phone the way back keeps its name, and a group name with no room is not there", async () => {
+test("on each phone the way back keeps its name as long as there is room, and a group name with no room is not there", async () => {
   const day = (n) => step(n, { at: `2026-11-16T0${n}:00:00Z` });
-  for (const [width, group] of [[320, false], [390, true], [430, true]]) {
-    const page = await start({ ...PHONE, viewport: { width, height: 700 } }, "#/activity/history", { ledger: { entries: [day(3), day(2), day(1)], next: null }, "brief/hidden": { count: 0, items: [], next: null } });
-    await row(page, "l-2").click();
-    await page.locator(".strip .spot").waitFor();
-    const seen = await page.locator(".strip").evaluate((strip) => {
-      const line = strip.querySelector(".spot p").getBoundingClientRect();
-      const shows = (node) => {
-        const words = document.createRange();
-        words.selectNodeContents(node);
-        const at = words.getBoundingClientRect();
-        return at.top >= line.top - 1 && at.bottom <= line.bottom + 1 && at.left >= line.left - 1 && at.right <= line.right + 1;
-      };
-      const back = strip.querySelector(".back span");
-      const [name, number] = [strip.querySelector(".name"), [...strip.querySelector(".spot p").childNodes].at(-1)];
-      return { back: back.scrollWidth <= back.clientWidth + 1, name: shows(name), number: shows(number), words: number.textContent.trim(), fits: strip.scrollWidth <= strip.clientWidth };
-    });
-    assert.deepEqual(seen, { back: width > 320, name: group, number: true, words: "2 of 3", fits: true }, `${width}`);
-    assert.deepEqual(await misfits(page), []);
-    assert.deepEqual(page.errors, []);
-    await page.close();
+  const page = await start(PHONE, "#/activity/history", { ledger: { entries: [day(3), day(2), day(1)], next: null }, "brief/hidden": { count: 0, items: [], next: null } });
+  await row(page, "l-2").click();
+  await page.locator(".strip .spot").waitFor();
+  assert.equal(await page.locator(".strip .back").innerText(), "What happened");
+  /** The line above the page with this name, and with a "More" of this width, or none. */
+  const line = (name, more) => page.locator(".strip").evaluate((strip, [name, more]) => {
+    strip.querySelector(".more")?.remove();
+    if (more) strip.insertAdjacentHTML("beforeend", `<div class="${strip.className.replace("strip", "more")}"><button style="width: ${more}px; height: 44px"></button></div>`);
+    const back = strip.querySelector(".back span");
+    back.textContent = name;
+    const box = strip.querySelector(".spot p").getBoundingClientRect();
+    const shows = (node) => {
+      const words = document.createRange();
+      words.selectNodeContents(node);
+      const at = words.getBoundingClientRect();
+      return at.top >= box.top - 1 && at.bottom <= box.bottom + 1 && at.left >= box.left - 1 && at.right <= box.right + 1;
+    };
+    const number = [...strip.querySelector(".spot p").childNodes].at(-1);
+    const all = [...strip.querySelectorAll("button")].map((b) => b.getBoundingClientRect());
+    return {
+      full: back.scrollWidth <= back.clientWidth,
+      room: innerWidth - 12 - 152 - more - (back.scrollWidth + all[0].width - back.clientWidth),
+      group: shows(strip.querySelector(".name")),
+      number: shows(number) && number.textContent.trim(),
+      small: all.filter((b) => b.width < 43.9 || b.height < 43.9).length,
+      over: all.some((b, n) => b.right > innerWidth || (n && b.left < all[n - 1].right - 0.5)),
+    };
+  }, [name, more]);
+  for (const width of [320, 360, 390, 430])
+    for (const name of ["Jobs", "Receipts and files", "Re: The contract for the new office, and the keys"])
+      for (const more of [0, 88]) {
+        await page.setViewportSize({ width, height: 700 });
+        const { full, room, group, ...rest } = await line(name, more);
+        const at = `${width} ${name} ${more}`;
+        assert.deepEqual(rest, { number: "2 of 3", small: 0, over: false }, at);
+        assert.equal(full, room >= 0, `${at}: the name is cut only when nothing else can give room (${room})`);
+        if (name === "Jobs" && width >= 390 && !more) assert.ok(group, `${at}: the group name has room`);
+        if (!full) assert.ok(!group, `${at}: the group name goes away first`);
+      }
+  await page.close();
+  for (const width of [320, 390]) {
+    const real = await start({ ...PHONE, viewport: { width, height: 700 } }, "#/activity/history", { ledger: { entries: [day(3), day(2), day(1)], next: null }, "brief/hidden": { count: 0, items: [], next: null } });
+    await row(real, "l-2").click();
+    await real.locator(".strip .spot").waitFor();
+    assert.deepEqual([await misfits(real), real.errors], [[], []]);
+    await real.close();
   }
 });

@@ -277,8 +277,9 @@
       z-index: 3;
       display: grid;
       flex: none;
-      /* The way back keeps its name. The place on the way stands in the middle when there is room for it. */
-      grid-template-columns: minmax(max-content, 1fr) minmax(0, auto) minmax(max-content, 1fr);
+      /* The way back keeps its name as long as the number, its two arrows (152px) and More have their room. The place on the way
+         stands in the middle of the window, or in the middle of what is left. */
+      grid-template-columns: minmax(max-content, 1fr) minmax(0, auto) minmax(0, 1fr);
       align-items: center;
       height: 48px;
       padding: 0 4px 0 8px;
@@ -286,7 +287,7 @@
     }
     .strip .back {
       justify-self: start;
-      max-width: 45vw;
+      max-width: calc(100vw - 164px);
     }
     .strip .more {
       grid-column: 3;
@@ -297,7 +298,11 @@
     .strip:not(:has(.spot)) {
       grid-template-columns: minmax(0, 1fr) 0 auto;
     }
-    .strip:not(:has(.spot)) .back {
+    .strip:has(.spot):has(.more) {
+      grid-template-columns: minmax(0, max-content) minmax(152px, 1fr) max-content;
+    }
+    .strip:not(:has(.spot)) .back,
+    .strip:has(.more) .back {
       max-width: 100%;
     }
     /* The round corners of the sheet. They are a part of the strip, so they stand still while a page moves below them. */
