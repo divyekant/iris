@@ -16,7 +16,7 @@
   const PAD = 4;
   /** Above the bar, the words of a page fade out. */
   const FADE = 32;
-  let { places }: { places: Snippet } = $props();
+  let { places }: { /** Without them, the bar is there only for the steps of a page. */ places?: Snippet } = $props();
   let box = $state<HTMLElement>();
   const bar = $derived(dock.bar);
   const words = $derived(bar?.words);
@@ -80,41 +80,43 @@
 {#snippet into(k: string)}<button type="button" class="into" data-k={k} onclick={() => write()}>{words?.hint}</button>{/snippet}
 {#snippet tell()}{#if bar?.tell}<p class="tell fine muted" data-k="tell">{bar.tell}</p>{/if}{/snippet}
 
-<div class="foot" class:veil={days || dock.mode === "ask"}>
-  <div class="dock" role={dock.mode === "places" ? undefined : "region"} aria-label={dock.mode === "places" ? undefined : "What you can do"} data-mode={dock.mode} class:days class:line={dock.line} bind:this={box}>
-    {#if dock.mode === "places"}
-      <nav aria-label="Places">{@render places()}</nav>
-    {:else if dock.mode === "field" && words}
-      <Say {words} close={shut} />
-    {:else if bar?.ask}
-      <div class="asks" role="group" aria-label={bar.ask.title} data-k="asks" style:max-height="{screen.high - 24}px">
-        <p><b>{bar.ask.title}</b>{#if bar.ask.text}<span>{bar.ask.text}</span>{/if}</p>
-        <span class="two"><Btn {...bar.ask.no} /><Btn {...bar.ask.yes} /></span>
-      </div>
-    {:else if bar}
-      {#if dock.line}
-        {#if dock.typed}{@render send()}{:else}{@render tell()}{@render into("into")}{/if}
-      {/if}
-      {#if !dock.line || dock.typed}{@render tell()}{/if}
-      <div class="steps">
-        {#if bar.later}<Btn label="Later" icon="clock" tone="slot" open={days} act={() => change(() => (dock.open = days ? "" : "days"))} />{/if}
-        {#if bar.main && words?.open && !dock.typed}<Btn {...words.open} tone="slot" act={write} />{/if}
-        {#each bar.small ?? [] as step (step.label)}<Btn {...step} tone="slot" />{/each}
-        {#if bar.no}<Btn {...bar.no} icon={undefined} k="no" />{/if}
-        {#if bar.main}
-          {#if dock.typed}<Btn {...first(bar.main, "text")} tone="" k="yes" />{:else}<Btn {...first(bar.main, "text")} k="main" />{/if}
-        {:else if words && dock.typed}
-          {@render send()}
-        {:else if words?.open}
-          <Btn {...words.open} k="main" act={write} />
-        {:else if words}
-          {@render into("main")}
+{#if places || dock.mode !== "places"}
+  <div class="foot" class:veil={days || dock.mode === "ask"}>
+    <div class="dock" role={dock.mode === "places" ? undefined : "region"} aria-label={dock.mode === "places" ? undefined : "What you can do"} data-mode={dock.mode} class:days class:line={dock.line} bind:this={box}>
+      {#if dock.mode === "places"}
+        <nav aria-label="Places">{@render places?.()}</nav>
+      {:else if dock.mode === "field" && words}
+        <Say {words} close={shut} />
+      {:else if bar?.ask}
+        <div class="asks" role="group" aria-label={bar.ask.title} data-k="asks" style:max-height="{screen.high - 24}px">
+          <p><b>{bar.ask.title}</b>{#if bar.ask.text}<span>{bar.ask.text}</span>{/if}</p>
+          <span class="two"><Btn {...bar.ask.no} /><Btn {...bar.ask.yes} /></span>
+        </div>
+      {:else if bar}
+        {#if dock.line}
+          {#if dock.typed}{@render send()}{:else}{@render tell()}{@render into("into")}{/if}
         {/if}
-      </div>
-      {#if bar.later && days}<Later {...bar.later} close={() => change(() => (dock.open = ""))} />{/if}
-    {/if}
+        {#if !dock.line || dock.typed}{@render tell()}{/if}
+        <div class="steps">
+          {#if bar.later}<Btn label="Later" icon="clock" tone="slot" open={days} act={() => change(() => (dock.open = days ? "" : "days"))} />{/if}
+          {#if bar.main && words?.open && !dock.typed}<Btn {...words.open} tone="slot" act={write} />{/if}
+          {#each bar.small ?? [] as step (step.label)}<Btn {...step} tone="slot" />{/each}
+          {#if bar.no}<Btn {...bar.no} icon={undefined} k="no" />{/if}
+          {#if bar.main}
+            {#if dock.typed}<Btn {...first(bar.main, "text")} tone="" k="yes" />{:else}<Btn {...first(bar.main, "text")} k="main" />{/if}
+          {:else if words && dock.typed}
+            {@render send()}
+          {:else if words?.open}
+            <Btn {...words.open} k="main" act={write} />
+          {:else if words}
+            {@render into("main")}
+          {/if}
+        </div>
+        {#if bar.later && days}<Later {...bar.later} close={() => change(() => (dock.open = ""))} />{/if}
+      {/if}
+    </div>
   </div>
-</div>
+{/if}
 
 <style>
   .foot {

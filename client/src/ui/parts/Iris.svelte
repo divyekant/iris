@@ -21,8 +21,8 @@
     far: rays(300, (i) => ray(i * 1.2 + any() - 90, 15, 38 + 9 * Math.abs(Math.cos((i * 1.2 * Math.PI) / 120)) + any() * 12, bend(12))),
     close: rays(180, (i) => ray(i * 2 + any() * 1.6 - 90, 14.5, 22 + any() * 13, bend(8))),
   });
-  // The large iris comes in five parts, one for each step of the first start.
-  const STEPS = [0, 0.04, 0.33, 0.66, 0.8, 1];
+  // The large iris grows in small parts, so that it shows how much of the first copy is there.
+  const STEPS = Array.from({ length: 26 }, (_, i) => i / 25);
   /** With more petals than this, they stand too close to tell one from the other. The number in the middle is exact. */
   export const MOST = 24;
 </script>
@@ -31,7 +31,7 @@
   /** `gap`: a new group starts here. */
   type Petal = { id: string; long?: boolean; on?: boolean; gap?: boolean };
   let {
-    look = "large", petals = [], count = 0, part = 1,
+    look = "large", petals = [], count = 0, part = 1, late = false,
   }: {
     /** `small`: beside the title. `corner`: at the top of the phone. `large`: alone on a page. */
     look?: "small" | "corner" | "large";
@@ -40,6 +40,8 @@
     count?: number;
     /** How much of the large iris is there, from 0 to 1. */
     part?: number;
+    /** What makes it grow stopped: a yellow petal stands where it stopped. */
+    late?: boolean;
   } = $props();
 
   const shown = $derived(petals.slice(0, MOST));
@@ -63,6 +65,7 @@
     {#each parts as step, i (step)}
       <g class="grown"><path class="far" d={cut(largeRays().far, i)} stroke-width="0.55" /><path class="close" d={cut(largeRays().close, i)} stroke-width="0.6" /></g>
     {/each}
+    {#if late}<!-- The motion sets the transform of the petal, so the turn is on the group. --><g transform="rotate({(parts.at(-1) ?? 0) * 360 - 90})"><path class="petal grown" d={petal(44, 5)} /></g>{/if}
     <circle r="12.5" class="middle" />
   </svg>
 {:else}

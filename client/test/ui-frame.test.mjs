@@ -475,6 +475,8 @@ test("no page and no list says a time before the zone of the owner is there, and
     await Promise.all(["zone", "error", "never", ...(hash === "#/brief" ? ["zone, and no brief"] : [])].map(async (end) => {
       const page = await browser.newPage({ ...DESKTOP, timezoneId: "America/Los_Angeles" });
       page.setDefaultTimeout(5000);
+      // This browser had its first start. A new one shows no brief before the status says if the first start is due.
+      await page.addInitScript(() => localStorage.setItem("iris.first", "done"));
       await page.clock.install({ time: now });
       let go;
       const held = new Promise((done) => (go = done));
