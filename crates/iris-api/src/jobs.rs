@@ -287,16 +287,19 @@ fn newest_session(c: &Connection, job: i64) -> Result<Value> {
 /// Which agent took each step of `job` that an agent took:
 /// `[{"at", "agent"}]`, the oldest first. `at` is the time of the step in
 /// `job.events`. A step of an agent ends its session (`job_session_job_state`
-/// of migration 21) at the time of the step, and no two moves that end
-/// a session have one time (`add_event` of iris-job). So the session names the agent, and no
-/// clock decides it.
+/// of migration 21) at the time of the step, and no two moves that end a
+/// session have one time (`add_event` of iris-job). So the session names the
+/// agent, and no clock decides it. Before migration 78, two moves could have
+/// one time. If two agents have a session with that time, the store does not
+/// say who took the step, and the list has no entry for it.
 fn agents(c: &Connection, job: i64) -> rusqlite::Result<Value> {
     let mut q = c.prepare_cached(
-        "SELECT s.ended_at, s.agent FROM job_session s
+        "SELECT s.ended_at, min(s.agent) FROM job_session s
          WHERE s.job_id = ?1 AND s.end_reason = 'job_state'
            AND EXISTS (SELECT 1 FROM job_event e
                        WHERE e.job_id = s.job_id AND e.by = 'agent' AND e.at = s.ended_at)
-         ORDER BY s.id",
+         GROUP BY s.ended_at HAVING min(s.agent) = max(s.agent)
+         ORDER BY min(s.id)",
     )?;
     let rows = q.query_map([job], |r| {
         Ok(json!({ "at": iris_job::rfc3339(r.get(0)?), "agent": r.get::<_, String>(1)? }))

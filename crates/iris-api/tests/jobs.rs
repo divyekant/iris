@@ -621,6 +621,61 @@ async fn one_job_names_the_agent_of_each_step_on_any_clock() {
     );
 }
 
+/// Before schema 78, two moves of one job could have one time. Then the time
+/// names an agent only if one agent took each of these steps.
+#[tokio::test]
+async fn an_old_step_with_the_time_of_another_agent_names_nobody() {
+    let dir = temp("agents-old");
+    let s = store(&dir);
+    let job = iris_job::create(&s, "Get the contract.", None, NOW).unwrap();
+    let order = ["codex", "iris", "codex", "codex", "claude-code"];
+    for (i, agent) in order.into_iter().enumerate() {
+        let at = NOW + 1000 * (i as i64 + 1);
+        let id = iris_job::register(&s, job, agent, at).unwrap();
+        iris_job::start(&s, id, at).unwrap();
+        iris_job::session_ask(&s, id, job, "Which one?", &[], at).unwrap();
+        iris_job::reap(&s, id, at).unwrap();
+        iris_job::answer(&s, job, "This one", None, at).unwrap();
+    }
+    // The rows as an old Iris wrote them: the steps 1 and 2 have one time, and
+    // the steps 3 and 4 have one time.
+    s.write(|tx| {
+        tx.execute_batch(
+            "DROP TRIGGER job_event_update;
+             DROP TRIGGER job_session_update;",
+        )?;
+        let ends: Vec<i64> = tx
+            .prepare("SELECT ended_at FROM job_session ORDER BY id")?
+            .query_map([], |r| r.get(0))?
+            .collect::<rusqlite::Result<_>>()?;
+        for (from, to) in [(ends[1], ends[0]), (ends[3], ends[2])] {
+            tx.execute("UPDATE job_event SET at = ?2 WHERE at = ?1", [from, to])?;
+            tx.execute(
+                "UPDATE job_session SET ended_at = ?2 WHERE ended_at = ?1",
+                [from, to],
+            )?;
+        }
+        Ok(())
+    })
+    .unwrap();
+
+    let v = get(&s, &format!("/api/jobs/{}", iris_job::format_job_id(job)))
+        .await
+        .1;
+    let steps: Vec<&Value> = v["job"]["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|e| e["by"] == "agent")
+        .map(|e| &e["at"])
+        .collect();
+    assert_eq!((steps.len(), steps[0], steps[2]), (5, steps[1], steps[3]));
+    assert_eq!(
+        v["agents"],
+        json!([{ "at": steps[2], "agent": "codex" }, { "at": steps[4], "agent": "claude-code" }])
+    );
+}
+
 /// Issue 791: the list gives the newest session of each working job of the
 /// page, by job ID, so that it can say when no agent works on a job. A
 /// working job with no session has null. A job in another state has no
