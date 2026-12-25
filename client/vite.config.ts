@@ -1,6 +1,6 @@
 import { defineConfig } from "vite";
 import { svelte } from "@sveltejs/vite-plugin-svelte";
-import { act, answer, answerJob, answerSender, jobPost, askAnswer, replyDraft, decide, file, noticePost, undoPost, outboxPost, zonePost, policyPost, raw, startJob, stopPost, watchPost, withdraw } from "./dev/fixtures.ts";
+import { act, answer, answerJob, answerSender, jobPost, askAnswer, replyDraft, decide, file, noticePost, undoPost, outboxPost, zonePost, policyPost, raw, startJob, stopPost, watchPost, withdraw, writePost, writeStop } from "./dev/fixtures.ts";
 import { engineProxy } from "./dev/proxy.ts";
 
 // `pnpm dev` sends /api to an engine on 127.0.0.1:4800 (`iris serve`).
@@ -68,6 +68,24 @@ export default defineConfig(({ mode }) => {
               res.statusCode = 201;
               res.setHeader("content-type", "application/json");
               res.end(JSON.stringify({ sha256: String(size).padStart(64, "0"), size }));
+            });
+            return;
+          }
+          const halt = req.method === "POST" ? writeStop(url) : undefined;
+          if (halt) {
+            res.statusCode = halt[0];
+            res.setHeader("content-type", "application/json");
+            res.end(JSON.stringify(halt[1]));
+            return;
+          }
+          if (url === "/write" && req.method === "POST") {
+            let text = "";
+            req.on("data", (part: Buffer) => (text += part));
+            req.on("end", () => {
+              const [code, out] = writePost(JSON.parse(text || "{}"));
+              res.statusCode = code;
+              res.setHeader("content-type", "application/json");
+              res.end(JSON.stringify(out));
             });
             return;
           }
