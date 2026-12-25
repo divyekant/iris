@@ -246,6 +246,8 @@ export type Action = {
   flags: string[];
   hash: string | null;
   decision: Decision | null;
+  /** The entry of the history that this action made (`l-N`). Absent before Iris starts it. */
+  ledger?: string;
 };
 
 /** A part of a draft text, with the draft flags that its words gave (card R4-07). `source` is the mail of copied text. */
@@ -291,6 +293,8 @@ export type Changeset = {
   submitted: string | null;
   state: "draft" | "open" | "closed" | "withdrawn";
   actions: Action[];
+  /** Since open model 1.2: what the person asked the author to change, oldest first. Absent when there is none. */
+  comments?: { revision: number; text: string; at: string }[];
 };
 
 /**
