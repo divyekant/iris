@@ -318,6 +318,17 @@ async fn a_thing_set_aside() {
     );
     undo(&l).await;
     assert_eq!(newest(&l), row("later", "later", V, true, ""));
+    // "Done" on a conversation waits for a new mail, so it has no day.
+    iris_api::rest(&l.store, V, &["m-1".into()], NOW + 9)
+        .unwrap()
+        .unwrap();
+    let d = list(&l).remove(0);
+    assert_eq!(
+        (short(&d), d.until),
+        (row("later", "done", V, false, "/api/later/remove"), None)
+    );
+    undo(&l).await;
+    assert_eq!(newest(&l), row("later", "done", V, true, ""));
     // The day came: nothing to take back, and the decision stays.
     l.set(J, TOMORROW).unwrap().unwrap();
     let late = decisions(&l.store, NOW + 2 * DAY, 200, None)

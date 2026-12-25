@@ -29,6 +29,16 @@ export function chips(list: readonly string[], text: string, end = false): [stri
   return [out, rest];
 }
 
+/**
+ * `chips` for a field that finds people by name. A text with no `@`, comma or semicolon is a name: a space does not end
+ * it, and at the end it is one chip, which shows as not valid.
+ */
+export function named(list: readonly string[], text: string, end = false): [string[], string] {
+  if (/[@,;]/.test(text)) return chips(list, text, end);
+  const name = text.trim();
+  return end && name ? [unique([...list, name]), ""] : [unique(list), text.trimStart()];
+}
+
 /** The list with each address once, the first spelling kept. */
 export function unique(list: readonly string[]): string[] {
   const seen = new Set<string>();

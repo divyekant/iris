@@ -446,6 +446,9 @@ export type Outbox = { sending: { on: boolean; since: string | null }; count: nu
 /** The words of a reply draft whose thread has a newer mail (draft change spec, section 5). */
 export const NEWER_MAIL = "A new mail came into this thread. Write a new reply.";
 
+/** GET /api/people: a person that you know. The name can be missing. */
+export type Known = { address: string; name: string | null };
+
 /** The words of a stopped write that can have left (`left: "maybe"`): the send has no definite end. */
 export const NO_ANSWER = "Iris began to send it and got no answer. Look for it in your sent mail before you write it again.";
 

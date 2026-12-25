@@ -6,8 +6,8 @@
 // form as the old look. One key belongs to one mail: a press after a lost answer sends the same key,
 // so the engine makes the mail only once.
 import { untrack } from "svelte";
-import { get, own, post, upload, writePlace, type Attachment, type DraftContent, type Outbox, type ReplyStart, type Status, type ThreadDraft, type WriteState } from "../api";
-import { chips, unique } from "../chips";
+import { get, own, post, upload, writePlace, type Attachment, type DraftContent, type Known, type Outbox, type ReplyStart, type Status, type ThreadDraft, type WriteState } from "../api";
+import { chips, named, unique } from "../chips";
 import { FLAGS } from "../review";
 import { newDays } from "./days";
 import { dock } from "./dock.svelte.ts";
@@ -36,7 +36,7 @@ type Form = {
   /** What the person told Iris to say, in the old look. */
   intent?: string;
   // The old look does not know the next ones. `part`: this mail can have had more people and files.
-  from?: From; wrote?: Wrote; tried?: Tried; part?: boolean; fresh?: string[]; note?: string;
+  from?: From; wrote?: Wrote; tried?: Tried; part?: boolean; fresh?: string[]; names?: Record<string, string>; note?: string;
 };
 /** The mail that the engine took. The old look writes it with no `form` and no `thread`. */
 export type Taken = { write: string; to: string[]; subject: string; body: string; thread?: string; form?: Form };
@@ -128,6 +128,8 @@ export class Reply {
   #flags = $state.raw<string[]>([]);
   /** The addresses that the person never wrote to: the engine said it. It is a fact about an address, so it stays when the mail changes. */
   #fresh = $state.raw<string[]>([]);
+  /** The names of the people that the person chose from the list, by address. */
+  #names = $state.raw<Record<string, string>>({});
   /** Why the last step failed, and what happened to the words. */
   #wrong = $state("");
   #note = $state("");
@@ -209,7 +211,9 @@ export class Reply {
   });
 
   name(address: string): string {
-    return this.start?.conversation.find((m) => !m.you && !m.hostile && m.from.address?.toLowerCase() === address.toLowerCase())?.from.name || address;
+    // The name that the person chose in the list comes first. A mail can give each address another name.
+    const same = (other?: string | null) => other?.toLowerCase() === address.toLowerCase();
+    return this.#names[address.toLowerCase()] || this.start?.conversation.find((m) => !m.you && !m.hostile && same(m.from.address))?.from.name || address;
   }
   names(list: string[]): string {
     const [first, ...rest] = list.map((a) => this.name(a));
@@ -296,14 +300,14 @@ export class Reply {
     const { to, cc, bcc } = this.people;
     return {
       account: this.from, to: [...to.list], cc: [...cc.list], bcc: [...bcc.list], files: this.files, subject: this.subject, body: this.#body,
-      key: this.#key, sig: this.#sig, flags: this.#flags, toText: to.text, ccText: cc.text, bccText: bcc.text, draft: this.#draft, intent: this.#intent, from: this.#from, wrote: this.#wrote, tried: this.#tried, part: this.#part, fresh: this.#fresh,
+      key: this.#key, sig: this.#sig, flags: this.#flags, toText: to.text, ccText: cc.text, bccText: bcc.text, draft: this.#draft, intent: this.#intent, from: this.#from, wrote: this.#wrote, tried: this.#tried, part: this.#part, fresh: this.#fresh, names: this.#names,
     };
   }
   #apply(form: Form): void {
     this.people = { to: { list: unique(form.to), text: form.toText ?? "" }, cc: { list: unique(form.cc ?? []), text: form.ccText ?? "" }, bcc: { list: unique(form.bcc ?? []), text: form.bccText ?? "" } };
     [this.files, this.#body, this.#key, this.#sig, this.#flags] = [form.files ?? [], form.body ?? "", form.key ?? "", form.sig ?? "", form.flags ?? []];
     [this.#draft, this.#from, this.#wrote, this.#intent] = [form.draft ?? null, form.from ?? { parent: parentOf(this.#sig) }, form.wrote, form.intent ?? ""];
-    [this.#tried, this.#part, this.#fresh, this.#account, this.subject] = [form.tried, !!form.part, form.fresh ?? [], form.account, this.thread ? "" : (form.subject ?? "")];
+    [this.#names, this.#tried, this.#part, this.#fresh, this.#account, this.subject] = [form.names ?? {}, form.tried, !!form.part, form.fresh ?? [], form.account, this.thread ? "" : (form.subject ?? "")];
     this.#note = form.note ?? "";
     // The old look has a field for what Iris must say. Here, Iris writes from the words of the person.
     if (!this.#body.trim()) [this.#body, this.#intent] = [this.#intent, ""];
@@ -324,11 +328,16 @@ export class Reply {
   /** The person typed in a line for people. `end`: the text is a whole address now. */
   typed(field: Field, text: string, end = false): void {
     const line = this.people[field];
-    const [list, rest] = chips(line.list, text, end);
+    const [list, rest] = named(line.list, text, end);
     this.miss = "";
     if (list.length === line.list.length) line.text = rest;
     else change(() => (this.people[field] = { list, text: rest }));
     this.#changed();
+  }
+  /** The person chose a known person from the list. It takes the place of what is in the field. */
+  add(field: Field, { address, name }: Known): void {
+    if (name) this.#names = { ...this.#names, [address.toLowerCase()]: name };
+    this.typed(field, `${address} `);
   }
   /** Take an address out of its line. `fix`: it goes back into the field, so that the person can correct it. */
   take(field: Field, address: string, fix = false): void {

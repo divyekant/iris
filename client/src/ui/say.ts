@@ -84,3 +84,6 @@ export function weeks(now: Date, zone: Zone = access.zone, turn = 0): { day: str
   const monday = plus(day, -((plus(day, 0).weekday + 6) % 7)).date;
   return Array.from({ length: 35 }, (_, i) => plus(monday, turn * 35 + i).date).map((d) => ({ day: d, open: d >= from }));
 }
+
+/** The title of a topic that Iris suggests, on each list and on its page: a question, because the person decides. */
+export const suggests = (topic: { title: string }): string => `Make “${topic.title}” a topic?`;
