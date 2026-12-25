@@ -915,6 +915,16 @@ export async function download(id: string, keep: (blob: Blob, name: string) => v
   keep(await response.blob(), `${id}.eml`);
 }
 
+/** Download one file of a mail. `version` is that of the list which has it. An error has the status of the engine. */
+export async function downloadFile(id: string, version: string, file: { index: number; name: string }): Promise<void> {
+  const response = await call(`messages/${encodeURIComponent(id)}/files/${file.index}?version=${encodeURIComponent(version)}`, "application/octet-stream");
+  if (!response.ok) {
+    const body = await response.json().catch(() => null);
+    throw Object.assign(new Error(body?.error ?? `The engine answered ${response.status}.`), { status: response.status });
+  }
+  save(await response.blob(), file.name);
+}
+
 /**
  * The brief, with all of Signals. The API gives at most 200 items of a section and sorts
  * signals by expiry, so a live login code can be after the cut. Signals are few: load the
