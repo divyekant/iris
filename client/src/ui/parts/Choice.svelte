@@ -1,5 +1,6 @@
 <!-- One of a few answers, each as a tile. The chosen one has a check mark, so it never looks like the one that has the keyboard. -->
 <script lang="ts">
+  import { change } from "../motion";
   import Icon from "./Icon.svelte";
 
   let {
@@ -25,7 +26,7 @@
 <div class="choice" class:slim class:bare class:three={options.length === 3} role="radiogroup" aria-labelledby="{id}-name" aria-describedby={why ? `${id}-why` : undefined}>
   {#each options as o (o.value)}
     <label class:on={o.value === value}>
-      <input class="unseen" type="radio" name={id} value={o.value} checked={o.value === value} onchange={() => act(o.value)} />
+      <input class="unseen" type="radio" name={id} value={o.value} checked={o.value === value} onchange={() => change(() => act(o.value))} />
       <strong>{o.title}</strong>
       {#if o.text}<span class="fine muted">{o.text}</span>{/if}
       {#if o.value === value}<i><Icon name="tick" size={16} line={2.4} /></i>{/if}

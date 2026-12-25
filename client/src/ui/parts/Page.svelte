@@ -4,17 +4,20 @@
 -->
 <script lang="ts">
   import type { Snippet } from "svelte";
-  import { change } from "../motion";
+  import { dock, type Words } from "../dock.svelte.ts";
+  import { change, moving } from "../motion";
   import { back, backName, called, nav } from "../nav.svelte.ts";
   import { address } from "../route";
   import { keep } from "../scroll";
   import { screen } from "../screen.svelte.ts";
+  import { near, spot, walk } from "../walk.svelte.ts";
   import Answers from "./Answers.svelte";
   import Btn from "./Btn.svelte";
   import Chip from "./Chip.svelte";
   import Face from "./Face.svelte";
   import Icon from "./Icon.svelte";
   import Menu from "./Menu.svelte";
+  import Mine from "./Mine.svelte";
   import type { Bar, ChipLook, FaceLook, Item } from "./types";
 
   let {
@@ -36,6 +39,7 @@
   } = $props();
 
   let open = $state(false);
+  const place = $derived(screen.small ? spot() : null);
   let article = $state<HTMLElement>();
   $effect(() => called(title));
   // A question of Iris is the only thing on its page that you can press.
@@ -46,6 +50,54 @@
     void bar;
     const at = document.activeElement;
     if (at === document.body || at?.closest("[inert]")) (article?.querySelector<HTMLElement>(".asks button") ?? article)?.focus({ preventScroll: true });
+  });
+
+  // The phone: the answers are in the bar of the frame, and the words of the person are in the page until they open the field.
+  const draft = $derived(screen.small && bar?.words?.text.trim() && dock.open !== "words" ? bar.words : undefined);
+  // A step says this until the person saw the end of the words that it acts on.
+  const say = $derived({ text: bar?.read ?? "", mine: draft ? (draft.by ? "Read the draft" : "Read it") : "" });
+  let far = $state({ text: false, mine: false });
+  const has = $derived(screen.small && !!bar);
+  const box = () => article?.parentElement as HTMLElement;
+  /** Where the last of these words stand in the window. A motion does not change it: the words are there when it ends. */
+  function last(words: Words): { top: number; bottom: number } | undefined {
+    const end = [...(article?.querySelectorAll<HTMLElement>(`[data-read="${words}"]`) ?? [])].at(-1);
+    if (!end) return undefined;
+    let top = -box().scrollTop;
+    for (let e: Element | null = end; e instanceof HTMLElement; e = e.offsetParent) top += e.offsetTop;
+    return { top, bottom: top + end.offsetHeight };
+  }
+  /** How far the end of these words is below the place where the person can read them: 16px above the bar, because words fade out there. */
+  const under = (r = { bottom: -Infinity }) => r.bottom - dock.top + 16;
+  function now() {
+    dock.look();
+    return { text: under(last("text")) > 0, mine: under(last("mine")) > 0 };
+  }
+  function check() {
+    const next = has ? now() : far;
+    if (next.text !== far.text || next.mine !== far.mine) change(() => (far = next));
+  }
+  /** Goes on to the end of the words, and at most one screen at a time. `atOnce`: the person wrote them a moment ago. */
+  function read(words: Words, atOnce = false) {
+    const r = last(words);
+    if (!r) return;
+    dock.look();
+    box().scrollBy({ top: atOnce ? under(r) : Math.min(under(r), Math.max(r.top - 72, innerHeight * 0.6)), behavior: !atOnce && moving() ? "smooth" : "instant" });
+    if (atOnce) far = now();
+  }
+  $effect(() => {
+    if (!has) return;
+    return dock.take({ get bar() { return bar; }, unread: (words) => (far[words] ? say[words] : ""), read });
+  });
+  $effect(() => {
+    void [draft, dock.top];
+    if (has && article) far = now();
+  });
+  $effect(() => {
+    if (!has || !article || typeof ResizeObserver === "undefined") return;
+    const size = new ResizeObserver(check);
+    size.observe(article);
+    return () => size.disconnect();
   });
 </script>
 
@@ -62,10 +114,17 @@
 {#if screen.small}
   <div class="strip" inert={asks}>
     <button type="button" class="back" onclick={back}><Icon name="back" line={2} /><span>{backName()}</span></button>
+    {#if place}
+      <div class="spot fine muted">
+        <button type="button" disabled={!near(-1)} onclick={() => walk(-1)}><Icon name="back" line={2} /><span class="unseen">The one before</span></button>
+        <p>{#if place.done}<Icon name="tick" size={16} line={2.4} />{:else if place.name}<span class="name">{place.name},</span>{/if} {place.text}</p>
+        <button type="button" disabled={!near(1)} onclick={() => walk(1)}><Icon name="ahead" line={2} /><span class="unseen">The next one</span></button>
+      </div>
+    {/if}
     {#if more.length}{@render seldom()}{/if}
   </div>
 {/if}
-<div class="scroll" {@attach keep(address(nav))}>
+<div class="scroll" onscroll={check} {@attach keep(address(nav))}>
   <article class="page" class:wide={!aside} tabindex="-1" bind:this={article}>
     <div class="col">
       <div class="text" inert={asks}>
@@ -81,9 +140,11 @@
         <h1 class={voice ? "voice" : "theirs"}>{title}</h1>
         {#if !face && line}<p class="about muted">{line}</p>{/if}
         {@render children?.()}
+        {#if draft?.check}<div class="box look">{draft.check}</div>{/if}
+        {#if draft}<Mine title={draft.title} note={draft.by} text={draft.text.trim()} read step={{ label: "Edit", icon: "pen", act: () => dock.write() }} />{/if}
       </div>
       {#if !screen.wide}{@render around()}{/if}
-      {#if bar}<Answers {...bar} />{/if}
+      {#if bar && !screen.small}<Answers {...bar} />{/if}
     </div>
     {#if screen.wide}{@render around()}{/if}
   </article>
@@ -112,6 +173,9 @@
     flex-direction: column;
     width: 100%;
     max-width: 680px;
+  }
+  .text {
+    position: relative;
   }
   .text:last-child {
     padding-bottom: 48px;
@@ -193,24 +257,95 @@
       flex: 1;
       height: auto;
       overscroll-behavior: contain;
+      background: var(--color-page);
+      touch-action: pan-y pinch-zoom;
     }
     .page {
-      padding: 20px 20px 112px;
+      padding: 20px 20px var(--room);
     }
     .strip {
-      display: flex;
+      position: relative;
+      z-index: 3;
+      display: grid;
       flex: none;
+      grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
       align-items: center;
-      gap: 8px;
       height: 48px;
       padding: 0 4px 0 8px;
       background: var(--color-list);
     }
     .strip .back {
-      flex: 0 1 auto;
+      justify-self: start;
+      max-width: 100%;
+    }
+    .strip .more {
+      grid-column: 3;
+      margin: 0;
+      justify-self: end;
+    }
+    /* No place on a way: the name of the way back has the room. */
+    .strip:not(:has(.spot)) {
+      grid-template-columns: minmax(0, 1fr) 0 auto;
+    }
+    /* The round corners of the sheet. They are a part of the strip, so they stand still while a page moves below them. */
+    .strip::before {
+      content: "";
+      position: absolute;
+      z-index: -1;
+      top: 100%;
+      right: 0;
+      left: 0;
+      height: 16px;
+      pointer-events: none;
+      background:
+        radial-gradient(circle at 16px 16px, transparent 15.5px, var(--color-list) 16px) 0 0 / 16px 16px no-repeat,
+        radial-gradient(circle at 0 16px, transparent 15.5px, var(--color-list) 16px) 100% 0 / 16px 16px no-repeat;
+    }
+    .spot {
+      display: flex;
+      align-items: center;
+      white-space: nowrap;
+      font-variant-numeric: tabular-nums;
+    }
+    .spot p {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 4px;
+      min-width: 72px;
+      margin: 0 -4px;
+    }
+    .spot button {
+      display: grid;
+      place-items: center;
+      width: 44px;
+      height: 44px;
+      border-radius: var(--radius-full);
+      color: var(--color-text);
+    }
+    .spot button:disabled {
+      opacity: 0.3;
     }
     .strip[inert] > :global(*) {
       opacity: 0.4;
+    }
+    /* The menu of More is open: the page behind it steps back. */
+    .strip::after {
+      content: "";
+      position: absolute;
+      z-index: -1;
+      top: 100%;
+      right: 0;
+      left: 0;
+      height: 100vh;
+      background: var(--color-page);
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity var(--time-fast) var(--ease);
+    }
+    .strip:has(:global(.menu))::after {
+      opacity: 0.72;
+      pointer-events: auto;
     }
     h1 {
       text-wrap: pretty;
@@ -222,6 +357,11 @@
       margin-top: 32px;
       padding: 0;
       border: 0;
+    }
+  }
+  @media (max-width: 384px) {
+    .name {
+      display: none;
     }
   }
 </style>

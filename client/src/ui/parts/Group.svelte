@@ -4,6 +4,7 @@
 -->
 <script lang="ts">
   import { tick, type Snippet } from "svelte";
+  import { change } from "../motion";
   import Icon from "./Icon.svelte";
 
   let {
@@ -23,7 +24,7 @@
   let group: HTMLElement;
   /** The button that opens the group and the one that closes it take the place of each other, so the keyboard goes along. */
   async function turn() {
-    fold?.act();
+    if (fold) change(fold.act);
     await tick();
     group.querySelector<HTMLElement>("[aria-expanded]")?.focus({ preventScroll: true });
   }
@@ -36,7 +37,7 @@
     </button>
   {:else}
     <div class="head" data-k="h:{title}">
-      <h2 class="voice">{#if way}<button type="button" class="whole" onclick={way}>{title}<Icon name="ahead" size={12} line={2.4} /></button>{:else}{title}{/if}</h2>
+      <h2 class="voice">{#if way}<button type="button" class="whole" onclick={() => change(way)}>{title}<Icon name="ahead" size={12} line={2.4} /></button>{:else}{title}{/if}</h2>
       {#if fold}<button type="button" class="shut" aria-expanded="true" onclick={turn}><Icon name="up" size={16} line={2} /><span class="unseen">Close this group</span></button>{/if}
       {#if end}<div class="end">{@render end()}</div>{/if}
     </div>

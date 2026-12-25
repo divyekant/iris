@@ -127,7 +127,7 @@ pub fn undo_defer_in(
             ));
         }
         below = entry;
-        let actions = match crate::undo::undo_in(tx, entry, now_ms) {
+        let actions = match crate::undo::make(tx, entry, None, now_ms) {
             Ok(actions) => actions,
             Err(iris_changeset::Error::Store(e)) => return Err(e),
             Err(_) => return Ok(Err(NOT_NOW.into())),

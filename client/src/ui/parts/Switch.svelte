@@ -1,5 +1,6 @@
 <!-- Something that is on or off. The words say what happens when it is on. With `tick`, it is one part of a list that you take or leave. -->
 <script lang="ts">
+  import { change } from "../motion";
   import type { ChipLook } from "./types";
   import Chip from "./Chip.svelte";
   import Icon from "./Icon.svelte";
@@ -9,7 +10,7 @@
   }: { label: string; note?: string; on: boolean; act: () => void; tick?: boolean; chip?: ChipLook } = $props();
 </script>
 
-<button type="button" class="switch" class:tick class:on role={tick ? "checkbox" : "switch"} aria-checked={on} onclick={act}>
+<button type="button" class="switch" class:tick class:on role={tick ? "checkbox" : "switch"} aria-checked={on} onclick={() => change(act)}>
   {#if tick}<i class="box1"><Icon name="tick" size={16} line={2.6} /></i>{/if}
   <span><strong>{label}</strong>{#if note}<small class="fine muted">{note}</small>{/if}</span>
   {#if chip}<Chip {...chip} />{/if}
