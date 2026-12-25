@@ -15,8 +15,8 @@
   const [settings, ...first] = [...PLACES].reverse();
   const top = first.reverse();
   const title = $derived(NAMES[nav.list || nav.place]);
-  // Write is a page over the place, not a place.
-  const writing = $derived(nav.page === "write");
+  // Write is a page over the place, not a place. A reply and a draft have their own addresses.
+  const writing = $derived(/^write(\/|$)/.test(nav.page));
   const write = () => writing || open("write");
 </script>
 

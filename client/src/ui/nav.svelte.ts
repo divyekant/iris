@@ -8,7 +8,7 @@ import { screen } from "./screen.svelte.ts";
 type Entry = {
   /** The addresses of the pages under the open page. */
   trail: string[];
-  /** True when the list of the phone is the history entry before this one. */
+  /** True when the history entry before this one is what `back` opens. */
   below: boolean;
   /** Where the person opened this list from, when that was another place. */
   up: string;
@@ -24,24 +24,24 @@ export const nav: Spot & Entry = $state({ ...parse(here()), ...entry() });
 
 // The title of each page that was open, for the name of the way back.
 const titles: Record<string, string> = $state({});
-// The page that was open in each place, so that a place opens where the person left it.
-const kept: Partial<Record<Place, Spot>> = {};
+// What was open in each place, with its way back, so that a place opens where the person left it.
+const kept: Partial<Record<Place, { spot: Spot } & Pick<Entry, "trail" | "up">>> = {};
+const now = (): Spot => ({ place: nav.place, list: nav.list, page: nav.page });
 
 function enter(spot: Spot, how: "pushState" | "replaceState", next: Partial<Entry> = {}, way?: Way): void {
+  // The thing is open already: it keeps its way back.
+  if (address(spot) === address(nav)) return;
+  if (spot.place !== nav.place) kept[nav.place] = { spot: now(), trail: [...nav.trail], up: nav.up };
   const same = spot.place === nav.place && spot.list === nav.list;
   const state: Entry = { trail: [], below: false, up: same ? nav.up : "", ...next };
-  // A step to the address that is open already adds no history.
-  history[address(spot) === here() ? "replaceState" : how](state, "", address(spot));
+  history[how](state, "", address(spot));
   change(() => Object.assign(nav, spot, state), way);
 }
-const now = (): Spot => ({ place: nav.place, list: nav.list, page: nav.page });
 
 /** Open a place. A second press on the open place goes to its main list. */
 export function go(place: Place): void {
-  const same = nav.place === place;
-  if (!same) kept[nav.place] = now();
-  const last = same || screen.small ? undefined : kept[place];
-  enter(last ?? { place, list: "", page: "" }, "pushState");
+  const last = nav.place === place || screen.small ? undefined : kept[place];
+  enter(last?.spot ?? { place, list: "", page: "" }, "pushState", last && { trail: last.trail, up: last.up });
 }
 
 /** Open a list. The way up goes back to the place that it was opened from. */
@@ -50,7 +50,12 @@ export function show(list: string, place: Place = nav.place): void {
 }
 
 /** Go up from a list: to the place that it was opened from, or to the main list of its place. */
-export const up = (): void => enter(nav.up ? parse(nav.up) : { place: nav.place, list: "", page: "" }, "pushState", { up: "" }, { from: "left" });
+export function up(): void {
+  const spot = nav.up ? parse(nav.up) : { place: nav.place, list: "", page: "" };
+  const last = kept[spot.place];
+  const next = nav.up && last && address(last.spot) === nav.up ? { trail: last.trail, up: last.up } : { up: "" };
+  enter(spot, "pushState", next, { from: "left" });
+}
 
 /** The name of what `up` opens. */
 export const upName = (): string => NAMES[nav.up ? parse(nav.up).place : nav.place];
@@ -58,19 +63,20 @@ export const upName = (): string => NAMES[nav.up ? parse(nav.up).place : nav.pla
 /** Open a row of the list. On the desktop the page takes the place of the open one, so a walk through the list adds no history. */
 export function pick(page: string, way?: Way): void {
   const sheet = screen.small && !nav.page;
-  enter({ ...now(), page }, sheet ? "pushState" : "replaceState", { below: sheet || (screen.small && nav.below) }, way);
+  enter({ ...now(), page }, sheet ? "pushState" : "replaceState", { below: sheet || (screen.small && nav.below && !nav.trail.length) }, way);
 }
 
 /** Open a page from a page. The way back goes to the page that is open now. */
 export function open(page: string, spot: Partial<Spot> = {}): void {
   const trail = nav.page ? [...nav.trail, address(now())] : [];
-  enter({ ...now(), ...spot, page }, "pushState", { trail, below: !nav.page || nav.below }, { from: "right" });
+  enter({ ...now(), ...spot, page }, "pushState", { trail, below: true }, { from: "right" });
 }
 
 /** Go back from a page: to the page under it, or to the list. */
 export function back(): void {
-  if (nav.trail.length || nav.below) history.back();
-  else enter({ ...now(), page: "" }, "replaceState", {}, { from: "left" });
+  const last = nav.trail.at(-1);
+  if (nav.below) history.back();
+  else enter(last ? parse(last) : { ...now(), page: "" }, "replaceState", { trail: nav.trail.slice(0, -1) }, { from: "left" });
 }
 
 /** Tell the title of the open page. */
@@ -90,6 +96,8 @@ export function follow(): void {
     // A sign-in address that the person opens in this tab. api.ts loads the page again with the token.
     if (/^#code=/.test(here())) return void followSignIn();
     const next = entry();
-    change(() => Object.assign(nav, parse(here()), next), { from: next.trail.length < nav.trail.length ? "left" : "right" });
+    const spot = parse(here());
+    history.replaceState(next, "", address(spot));
+    change(() => Object.assign(nav, spot, next), { from: next.trail.length < nav.trail.length ? "left" : "right" });
   });
 }

@@ -115,9 +115,12 @@ export function former({ place, list, page }: Spot): string {
   if (kind === "ignored") return "#/brief/declined";
   if (kind === "rule") return "#/rules";
   if (kind === "account") return "#/accounts";
+  if (kind === "job") return "#/jobs";
   if (["handled", "ask", "setup", "rules", "accounts", "measures"].includes(kind)) return `#/${kind}`;
-  const things: Record<string, string> = { c: "item", v: "item", f: "item", s: "item", m: "mail", g: "matters", j: "jobs" };
-  if (thing) return Object.hasOwn(things, thing) ? `#/${things[thing]}/${kind}` : thing === "cs" ? "#/review" : "#/brief";
+  const things: Record<string, string> = { c: "item", v: "item", f: "item", r: "item", s: "item", m: "mail", d: "write", g: "matters", j: "jobs" };
+  // The old look shows a change, a step of the history and a proposal of a rule only in their lists.
+  const places: Record<string, string> = { cs: "review", l: "history", p: "rules" };
+  if (thing) return Object.hasOwn(things, thing) ? `#/${things[thing]}/${kind}` : `#/${Object.hasOwn(places, thing) ? places[thing] : "brief"}`;
   const lists: Record<string, string> = {
     topics: "matters", todo: "commitments", conversations: "conversations", records: "records", reading: "feed", alerts: "signals",
     jobs: "jobs", outbox: "outbox", history: "history",

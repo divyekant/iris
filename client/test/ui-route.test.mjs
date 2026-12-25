@@ -57,6 +57,11 @@ test("a text that is no address opens the nearest list and never a page", () => 
   ]) assert.equal(address(parse(hash)), to, hash);
 });
 
+test("an address of one thing in the old look comes back to the same thing from the fallback", () => {
+  for (const hash of ["#/item/c-4", "#/item/v-4", "#/item/f-4", "#/item/r-4", "#/item/s-4", "#/item/c-4/job", "#/mail/m-4", "#/matters/g-4", "#/jobs/j-4", "#/write/t-4", "#/write/d-4", "#/records/receipt", "#/brief/bundle/3"])
+    assert.equal(former(parse(hash)), hash);
+});
+
 test("the address of a spot reads back as the same spot", () => {
   // Property: parse(address(parse(x))) === parse(x), for random parts.
   const parts = ["brief", "find", "activity", "settings", "todo", "jobs", "history", "c-4", "g-12", "write", "t-4", "give", "rule", "3", "new", "item", "mail", "", "%", "x/y", "é", "ignored", "records", "bundle", "job"];
@@ -74,6 +79,7 @@ test("a part that is not built yet leads to the same thing in the old look", () 
     ["#/brief", "#/brief"], ["#/brief/c-4", "#/item/c-4"], ["#/brief/v-4", "#/item/v-4"], ["#/brief/m-4", "#/mail/m-4"], ["#/brief/give/c-4", "#/item/c-4/job"],
     ["#/find", "#/ask"], ["#/find/topics/g-4", "#/matters/g-4"], ["#/find/todo", "#/commitments"], ["#/activity/jobs/j-1", "#/jobs/j-1"], ["#/activity", "#/handled"],
     ["#/brief/write/t-4", "#/write/t-4"], ["#/brief/write", "#/write"], ["#/brief/ignored", "#/brief/declined"], ["#/settings/rule/new", "#/rules"], ["#/brief/cs-3", "#/review"],
+    ["#/brief/r-3", "#/item/r-3"], ["#/brief/d-9", "#/write/d-9"], ["#/activity/history/l-4", "#/history"], ["#/settings/p-2", "#/rules"], ["#/activity/job/new", "#/jobs"],
     ["#/find/records/type/receipt", "#/records/receipt"], ["#/settings", "#/accounts"], ["#/brief/setup", "#/setup"], ["#/brief/bundle/3", "#/brief/bundle/3"],
   ]) {
     assert.equal(former(parse(from)), to, from);

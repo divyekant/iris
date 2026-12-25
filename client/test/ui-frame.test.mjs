@@ -131,6 +131,74 @@ test("the way back holds after a page load, and an address with no trail goes to
   await page.close();
 });
 
+test("the way back opens what its name says, after each walk", async () => {
+  // Property: `back` opens the last page of the trail, or the list. A place that the person comes back to has its trail again.
+  for (const options of [DESKTOP, PHONE]) {
+    const page = await start(options, "#/brief");
+    await places(page).waitFor();
+    const wrong = await page.evaluate(async () => {
+      const { nav, go, show, pick, open, up, back } = await import("/src/ui/nav.svelte.ts");
+      const { address } = await import("/src/ui/route.ts");
+      const wrong = [];
+      let seed = 11;
+      const any = (list) => list[(seed = (seed * 48271) % 2147483647) % list.length];
+      const steps = [];
+      for (let i = 0; i < 600; i++) {
+        const step = any(["go", "show", "pick", "pick", "open", "open", "up", "back", "back", "back"]);
+        const from = address(nav);
+        steps.push(step);
+        if (step === "go") go(any(["brief", "find", "activity"]));
+        else if (step === "show") show(any(["topics", "todo"]), "find");
+        else if (step === "pick") pick(any(["c-1", "c-2", "c-3"]));
+        else if (step === "open") open(any(["m-1", "m-2", "g-1", "c-1"]));
+        else if (step === "up") up();
+        else if (nav.page) {
+          const to = nav.trail.at(-1) ?? address({ ...nav, page: "" });
+          const trail = nav.trail.slice(0, -1);
+          const gone = nav.below && new Promise((done) => addEventListener("popstate", done, { once: true }));
+          back();
+          await gone;
+          if (address(nav) !== to || location.hash !== to || String(nav.trail) !== String(trail)) wrong.push([from, to, location.hash, String(nav.trail), steps.slice(-6).join(" ")]);
+        }
+        if (nav.trail.includes(address(nav)) && step === "open" && nav.trail.at(-1) === address(nav)) wrong.push(["a page over itself", from]);
+      }
+      return wrong.slice(0, 3);
+    });
+    assert.deepEqual(wrong, []);
+    await page.close();
+  }
+});
+
+test("a place keeps the way back of its page, and a list keeps the page that opened it", async () => {
+  const page = await start(DESKTOP, "#/find/todo/c-3");
+  await nav(page, "open", "m-9");
+  await place(page, "Brief").click();
+  await place(page, "Find").click();
+  assert.equal(await at(page), "#/find/todo/m-9");
+  await page.locator("main").getByRole("button").click();
+  await later(page, "#/find/todo/c-3");
+  await place(page, "Brief").click();
+  await nav(page, "pick", "c-9");
+  await nav(page, "open", "m-1");
+  await nav(page, "show", "reading", "find");
+  await list(page, "To read").getByRole("button", { name: "Brief" }).click();
+  assert.equal(await at(page), "#/brief/m-1");
+  await page.locator("main").getByRole("button").click();
+  await later(page, "#/brief/c-9");
+  await page.close();
+});
+
+test("a reply and a draft are Write", async () => {
+  for (const hash of ["#/write/t-4", "#/brief/write/d-9"]) {
+    const page = await start(DESKTOP, hash);
+    await place(page, "Write").click();
+    assert.equal(await place(page, "Write").getAttribute("aria-current"), "page");
+    assert.equal(await place(page, "Brief").getAttribute("aria-current"), "true");
+    assert.match(await at(page), /^#\/brief\/write\/[td]-\d$/, "Write does not open an empty page over the reply.");
+    await page.close();
+  }
+});
+
 test("an old address and an address that is not valid change to the address of now", async () => {
   for (const [from, to] of [["#/item/c-4", "#/brief/c-4"], ["#/jobs/j-1", "#/activity/jobs/j-1"], ["#/%", "#/brief"], ["", "#/brief"]]) {
     const page = await start(DESKTOP, from);
