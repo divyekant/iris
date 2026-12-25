@@ -274,6 +274,9 @@ test("on the smallest phone, each name and each button still reads well", async 
   await person.locator(".strip").getByRole("button", { name: "More", exact: true }).waitFor();
   assert.equal(await way(person), 0);
   assert.equal(await person.locator(".strip").getByRole("button", { name: "Brief", exact: true }).count(), 1, "A screen reader still has the name.");
+  // A computer with no Inter shows wider letters. The arrow alone is still a target of 44 px.
+  await person.addStyleTag({ content: ".strip .more button { letter-spacing: 0.1em }" });
+  assert.deepEqual([await way(person), await misfits(person)], [0, []]);
   await rules.getByRole("button", { name: "Use the new rules" }).waitFor();
   assert.ok((await way(rules)) >= 36);
   // A long name ends with three dots.

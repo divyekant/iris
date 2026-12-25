@@ -321,7 +321,8 @@
       grid-template-columns: minmax(0, 1fr) 0 auto;
     }
     .strip:has(.spot):has(.more) {
-      grid-template-columns: minmax(0, max-content) minmax(152px, 1fr) max-content;
+      /* 44px: the arrow alone keeps its target when the letters of More are wide, as on a computer with no Inter. */
+      grid-template-columns: minmax(44px, max-content) minmax(152px, 1fr) max-content;
     }
     .strip:not(:has(.spot)) .back,
     .strip:has(.more) .back {
