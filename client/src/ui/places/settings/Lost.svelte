@@ -3,7 +3,7 @@
   import type { Live } from "../../load.svelte.ts";
   import Btn from "../../parts/Btn.svelte";
 
-  let { of, what }: { of: Live<unknown>; /** It ends "Iris could not read …". */ what: string } = $props();
+  let { of, what, after = 0 }: { of: Live<unknown>; /** It ends "Iris could not read …". */ what: string; /** A `moment`: an answer from before it does not count. */ after?: number } = $props();
   let busy = $state(false);
   async function again() {
     busy = true;
@@ -12,7 +12,7 @@
   }
 </script>
 
-{#if of.ready && of.data === undefined}
+{#if of.ready && (of.data === undefined || of.since < after)}
   <div class="box" role="alert">
     <b>Iris could not read {what}</b>
     {#if of.error}<span>{of.error}</span>{/if}

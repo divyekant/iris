@@ -109,6 +109,7 @@ test("a mail, a model or a person never speaks in the voice font", () => {
     /(\.count|\.length|\.actions|b\.count, 0\)|^count\.toLocaleString\("en-US"\))$/, // A count.
     /^\w+(\.\w+)* === 1 \? "[^"]*" : "[^"]*"$/, // One or many: two fixed words.
     /^(who|account\.address)$/, // A name inside a sentence of Iris.
+    /^needs\.title$/, // What an account needs from you: ui/accounts.ts has the two titles.
   ];
   const dir = new URL("../src/", import.meta.url);
   let theirs = 0;
