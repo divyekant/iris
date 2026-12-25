@@ -5,7 +5,7 @@ import { unfinished } from "../format";
 import { money, type ModelSetting } from "./settings";
 
 /**
- * What the engine cannot know. `begun`: this browser showed the first step. `read`: the person went on from the copy
+ * What the engine cannot know. `begun`: this browser showed the first start. `read`: the person went on from the copy
  * to the AI. `done`: the person opened the brief, or Iris had its mail before this browser came.
  */
 export type Kept = "" | "begun" | "read" | "done";

@@ -45,9 +45,10 @@
   const turn = $derived(Math.min(0, 60 - part * 360));
   const n = (count: number) => count.toLocaleString("en-US");
 
+  // The first start that a browser shows is begun there, at each step: a copy that completes must not take it away.
   // Without a mailbox, each earlier answer of this browser is about a mailbox that is gone.
   $effect(() => {
-    if (real === "connect") keep("begun");
+    if (real === "connect" || (real && !first.kept)) keep("begun");
   });
 
   let side = $state<HTMLElement>();

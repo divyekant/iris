@@ -118,6 +118,19 @@ test("your own server costs nothing, so no page asks for money", async () => {
   await page.done();
 });
 
+test("a first start that opens during the copy stays when the copy completes", async () => {
+  for (const load of [false, true]) {
+    const page = await start(DESKTOP, connected);
+    await title(page, "Iris copies your mail.");
+    page.engine.say = { ...connected.say, accounts: [box({ mirror_ready_at: READY })], messages: { ...MAILS, fetched: MAILS.total } };
+    if (load) await page.reload();
+    await page.getByText("100%").first().waitFor();
+    await press(page, "Go on");
+    await title(page, "Choose what reads your mail.");
+    await page.done();
+  }
+});
+
 test("the AI and the money can wait, and the brief opens", async () => {
   for (const model of [null, HOSTED]) {
     const page = await start(PHONE, { ...connected, model }, { kept: "read" });
