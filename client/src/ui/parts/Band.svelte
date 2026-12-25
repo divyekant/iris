@@ -17,8 +17,8 @@
   import Btn from "./Btn.svelte";
 
   // The mails that leave after Resume. A view that changes the Outbox reads the same thing. This reads all its pages,
-  // because only the send itself says if it can leave.
-  const outbox = live<Outbox>("outbox", () => (stopState.stopped || stopState.busyAction === "stop" ? 5000 : 0), loadOutbox);
+  // because only the send itself says if it can leave. So it reads nothing while Iris runs.
+  const outbox = live<Outbox>("outbox", () => (stopState.stopped || stopState.busyAction === "stop" ? 5000 : undefined), loadOutbox);
   const mails = $derived(outbox.data && !outbox.data.next ? outbox.data.sends.filter((s) => s.leaves && s.readable && !s.bcc_check).length : undefined);
   // How many reads in a row got an answer that does not say if Iris is stopped.
   let misses = $state(0);
