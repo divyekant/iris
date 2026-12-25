@@ -498,6 +498,43 @@ async fn search_message_and_raw_source() {
     assert_eq!(get(&store, "/api/nothing").await.0, StatusCode::NOT_FOUND);
 }
 
+/// A conversation that began long ago and has new mail is one of the first.
+#[tokio::test]
+async fn conversations_by_their_latest_message() {
+    let dir = temp("latest");
+    let (store, _) = filled(&dir);
+    // The origin messages are 1, 2, 3 and 4. The latest messages have another order.
+    let days = ["2025-02-01", "2025-05-01", "2025-05-01", "2025-03-01"];
+    let v: Vec<String> = (1..)
+        .zip(days)
+        .map(|(n, day)| {
+            let latest =
+                json!({"at": format!("{day}T08:00:00Z"), "from": party("p-1"), "snippet": "Hello"});
+            let doc = json!({"your_turn": false, "latest": latest});
+            format!("v-{}", add_item(&store, "conversation", "quiet", n, n, doc))
+        })
+        .collect();
+    let all = "/api/items?form=conversation&status=quiet";
+    let order = [&v[2], &v[1], &v[3], &v[0]];
+    let (_, p) = get(&store, &format!("{all}&sort=latest")).await;
+    assert_eq!(ids(&p["items"]), order);
+    assert_eq!(p["next"], Value::Null);
+    // Each page goes on after the one before, also between two equal dates.
+    let mut got = Vec::new();
+    let mut next = String::new();
+    loop {
+        let (code, p) = get(&store, &format!("{all}&sort=latest&limit=1{next}")).await;
+        assert_eq!(code, StatusCode::OK);
+        got.extend(ids(&p["items"]).iter().map(|id| id.to_string()));
+        let Some(id) = p["next"].as_str() else { break };
+        next = format!("&before={id}");
+    }
+    assert_eq!(got.iter().collect::<Vec<_>>(), order);
+    // Without it, the order is that of the origin messages.
+    let (_, p) = get(&store, all).await;
+    assert_ne!(ids(&p["items"]), order);
+}
+
 #[tokio::test]
 async fn items_by_id_and_by_page() {
     let dir = temp("items");
@@ -590,6 +627,9 @@ async fn items_by_id_and_by_page() {
         "/api/items?status=opn",
         "/api/items?form=record&status=open",
         "/api/items?form=record&type=reciept",
+        "/api/items?form=conversation&sort=oldest",
+        "/api/items?form=record&sort=latest",
+        "/api/items?sort=latest",
         "/api/items?limit=0",
         "/api/items?before=m-2",
         "/api/items?form=record&before=c-2",

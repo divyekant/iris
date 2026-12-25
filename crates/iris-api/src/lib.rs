@@ -746,6 +746,7 @@ struct ItemsQuery {
     #[serde(rename = "type")]
     kind: Option<String>,
     before: Option<String>,
+    sort: Option<String>,
     limit: Option<u32>,
 }
 
@@ -759,11 +760,15 @@ async fn get_items(
     q: std::result::Result<Query<ItemsQuery>, QueryRejection>,
 ) -> Result<Response> {
     let q = query(q)?;
+    if let Some(sort) = q.sort.as_deref().filter(|s| *s != "latest") {
+        return Err(Error::Query(format!("unknown sort {sort}")));
+    }
     let filter = Filter {
         form: q.form.as_deref(),
         status: q.status.as_deref(),
         kind: q.kind.as_deref(),
         before: q.before.as_deref(),
+        latest: q.sort.is_some(),
     };
     Ok(Json(items(&s, &filter, q.limit.unwrap_or(50))?).into_response())
 }

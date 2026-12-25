@@ -344,6 +344,9 @@ pub struct Filter<'a> {
     pub kind: Option<&'a str>,
     /// Give only items older than this item ID.
     pub before: Option<&'a str>,
+    /// Order conversations by the date of their latest message. Only for the
+    /// form `conversation`.
+    pub latest: bool,
 }
 
 pub fn status(store: &Store) -> Result<Status> {
@@ -604,7 +607,7 @@ pub fn item(store: &Store, id: &str) -> Result<Option<Value>> {
 }
 
 /// The items that match `filter`, newest first by the date of the origin
-/// message. Items with the status
+/// message, or of the latest message with `latest`. Items with the status
 /// `gone` are left out, unless the filter asks for that status.
 pub fn items(store: &Store, filter: &Filter, limit: u32) -> Result<Page> {
     if let Some(form) = filter.form {
@@ -629,6 +632,9 @@ pub fn items(store: &Store, filter: &Filter, limit: u32) -> Result<Page> {
             return Err(Error::Query(format!("unknown record type {kind}")));
         }
     }
+    if filter.latest && filter.form != Some("conversation") {
+        return Err(Error::Query("sort needs form=conversation".into()));
+    }
     check_limit(limit)?;
     let before = match filter.before {
         // The cursor is an item ID of the form of the filter.
@@ -647,6 +653,11 @@ pub fn items(store: &Store, filter: &Filter, limit: u32) -> Result<Page> {
     // Newest by the date of the origin message: the first sync fetches newest
     // first, so the row order is not the mail order.
     let date = |t: &str| {
+        if filter.latest {
+            return format!(
+                "coalesce(unixepoch(json_extract({t}.doc, '$.latest.at'), 'subsec'), 0)"
+            );
+        }
         format!(
             "coalesce((SELECT m.internal_date FROM item_source s JOIN message m ON m.id = s.message_id
                WHERE s.item_id = {t}.id AND s.role = 'origin'), {t}.created_at)"
