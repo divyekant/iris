@@ -970,6 +970,9 @@ async fn get_search(
 #[derive(Deserialize)]
 struct PeopleQuery {
     q: String,
+    /// The addresses that are in the mail now, with a comma between them.
+    #[serde(default)]
+    without: String,
 }
 
 /// The most people that `GET /api/people` gives.
@@ -981,8 +984,9 @@ async fn get_people(
     q: std::result::Result<Query<PeopleQuery>, QueryRejection>,
 ) -> Result<Response> {
     let q = query(q)?;
+    let without: Vec<&str> = q.without.split(',').map(str::trim).collect();
     let people: Vec<_> = s
-        .read(|c| Ok(iris_senders::find(c, &q.q, MAX_PEOPLE)?))?
+        .read(|c| Ok(iris_senders::find(c, &q.q, &without, MAX_PEOPLE)?))?
         .into_iter()
         .map(|(address, name)| serde_json::json!({ "address": address, "name": name }))
         .collect();
@@ -1871,6 +1875,11 @@ async fn post_write(
         )
             .into_response(),
         write::Pressed::Again(cs) => Json(serde_json::json!({ "write": cs })).into_response(),
+        write::Pressed::Stale => (
+            StatusCode::CONFLICT,
+            Json(serde_json::json!({ "error": write::STALE, "stale": true })),
+        )
+            .into_response(),
         write::Pressed::Conflict(text, flags, new) => (
             StatusCode::CONFLICT,
             Json(serde_json::json!({ "error": text, "flags": flags, "new_recipients": new })),

@@ -232,6 +232,7 @@ fn press(
             key,
             flags: &flags,
             draft: None,
+            version: None,
         },
         now(),
     )
