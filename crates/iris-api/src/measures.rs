@@ -367,13 +367,22 @@ pub struct Counter {
     clock: fn() -> i64,
 }
 
-/// The days of [`Counter`]: the last day that a use was counted, and each
-/// day that a request counts now.
+/// The days of [`Counter`]: the last day that a use was counted, each day
+/// that a request counts now, and the changes that wait for their count
+/// ([`Counter::count_later`]).
 #[derive(Default)]
 struct Days {
     last: String,
     counting: std::collections::HashSet<String>,
+    /// The day of the header and the start of each change.
+    changes: std::collections::VecDeque<(String, i64)>,
+    /// True while a thread counts `changes`.
+    runs: bool,
 }
+
+/// The most changes that wait for their count. One count is enough for a
+/// day, so a later change is not necessary.
+const MAX_CHANGES: usize = 64;
 
 impl Counter {
     pub fn new(store: Arc<Store>) -> Self {
@@ -389,6 +398,51 @@ impl Counter {
         }
     }
 
+    fn days(&self) -> std::sync::MutexGuard<'_, Days> {
+        self.day.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Count the use of a request that started at `now` with the day `sent`
+    /// in its header. Gives the day of the owner, or `None` for a day that
+    /// is not near `now`.
+    fn count_request(&self, sent: &str, now: i64, reads_measures: bool) -> Option<String> {
+        let day = day_of_use(&self.store, sent, now).ok().flatten()?;
+        self.count_day(&day, reads_measures);
+        Some(day)
+    }
+
+    /// Count the use of a change on a thread of its own, and return at once.
+    /// A count needs a connection of the store, and other requests can hold
+    /// each one. The thread is not one of the runtime, because its blocking
+    /// threads are for the requests ([`crate::BLOCKING_THREADS`]). There is
+    /// at most one, and it ends when no change waits.
+    fn count_later(&self, sent: String, now: i64) {
+        {
+            let mut d = self.days();
+            if d.changes.len() < MAX_CHANGES {
+                d.changes.push_back((sent, now));
+            }
+            if std::mem::replace(&mut d.runs, true) {
+                return;
+            }
+        }
+        let counter = self.clone();
+        let next = move || {
+            let mut d = counter.days();
+            let change = d.changes.pop_front();
+            d.runs = change.is_some();
+            drop(d);
+            let (sent, now) = change?;
+            counter.count_request(&sent, now, false);
+            Some(())
+        };
+        let thread = std::thread::Builder::new().name("iris-measures".into());
+        if thread.spawn(move || while next().is_some() {}).is_err() {
+            // The next change starts a thread, and that thread counts this one.
+            self.days().runs = false;
+        }
+    }
+
     /// Count a use of `day`, if no request counted it yet. With
     /// `reads_measures`, it waits for the count of another request too: a
     /// read of the measures must not pass a count that is not written yet.
@@ -401,13 +455,13 @@ impl Counter {
         // request of another day counts its own: two requests can have two
         // days at midnight, or when the owner changes the time zone.
         let (first, mine) = {
-            let mut d = self.day.lock().unwrap_or_else(|e| e.into_inner());
+            let mut d = self.days();
             let first = d.last != day && d.counting.insert(day.to_owned());
             (first, first || d.last != day && reads_measures)
         };
         if mine {
             let ok = count_use(&self.store, day, None, (self.clock)()).is_ok();
-            let mut d = self.day.lock().unwrap_or_else(|e| e.into_inner());
+            let mut d = self.days();
             if first {
                 d.counting.remove(day);
             }
@@ -425,42 +479,33 @@ impl Counter {
 /// measures never stop the web client.
 ///
 /// A read (`GET`) counts before it runs, so a read of the measures includes
-/// its own use. A change counts after it ran, because it must not wait for
-/// the measures: they need a reader, and two long reads can hold each one.
-/// `POST /api/stop` counts nothing, so its answer does not wait for them
-/// either. The page with Stop reads before, and that read counts.
+/// its own use. A change must not wait for the measures: the count needs a
+/// connection of the store, and other requests can hold each one. So a
+/// change counts apart from its answer ([`Counter::count_later`]). When the
+/// engine stops in the moment before that count, the count is lost, and the
+/// next request of the day makes it.
 pub async fn count(State(c): State<Counter>, req: Request, next: Next) -> Response {
-    let path = req.uri().path();
-    let read = req.method() == Method::GET;
     let sent = req
         .headers()
         .get(DAY)
         .and_then(|v| v.to_str().ok())
         .map(str::to_owned);
-    let Some(sent) = sent.filter(|_| read || path != "/api/stop") else {
+    let Some(sent) = sent else {
         return next.run(req).await;
     };
-    let open = read
-        .then(|| path.strip_prefix("/api/messages/"))
-        .flatten()
-        .filter(|id| !id.contains('/'))
-        .map(str::to_owned);
-    let reads_measures = path == "/api/measures";
     // The person acts when the request starts. It can end after midnight.
     let now = (c.clock)();
-    let count = || {
-        let day = day_of_use(&c.store, &sent, now).ok().flatten();
-        if let Some(day) = &day {
-            c.count_day(day, reads_measures);
-        }
-        day
-    };
-    if !read {
+    if req.method() != Method::GET {
         let res = next.run(req).await;
-        count();
+        c.count_later(sent, now);
         return res;
     }
-    let day = count();
+    let path = req.uri().path();
+    let open = path
+        .strip_prefix("/api/messages/")
+        .filter(|id| !id.contains('/'))
+        .map(str::to_owned);
+    let day = c.count_request(&sent, now, path == "/api/measures");
     let res = next.run(req).await;
     if let (Some(day), Some(id)) = (day, open) {
         if res.status().is_success() {

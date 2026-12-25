@@ -207,23 +207,91 @@ async fn a_use_counts_on_the_day_of_the_owner_and_not_of_the_browser() {
     }
 }
 
+/// Wait until `count` days are counted: a change counts apart from its
+/// answer. Gives the days, the oldest first, also when the time is over.
+fn wait_for_days(s: &Store, count: usize) -> Vec<String> {
+    let start = std::time::Instant::now();
+    loop {
+        let got: Vec<String> = days(s).into_iter().map(|(day, _)| day).collect();
+        if got.len() >= count || start.elapsed().as_secs() >= 10 {
+            return got;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+}
+
 /// Invariant: each day on which the person is active counts, also when the
-/// person only makes a change and reads nothing after it. Stop alone counts
-/// nothing: its answer must not wait for the measures.
+/// person only makes a change and reads nothing after it.
 #[tokio::test]
 async fn a_change_with_no_read_after_it_is_a_use() {
-    for (uri, used) in [("/api/zone", true), ("/api/stop", false)] {
-        let s = store(&format!("change-{used}"));
-        let mut req = Request::post(uri).header(iris_api::measures::DAY, today());
-        if used {
+    for (name, body) in [("zone", r#"{"zone":"UTC"}"#), ("stop", "")] {
+        let s = store(&format!("change-{name}"));
+        s.set_time_zone(Some("UTC")).unwrap();
+        let mut req =
+            Request::post(format!("/api/{name}")).header(iris_api::measures::DAY, today());
+        if !body.is_empty() {
             req = req.header("content-type", "application/json");
         }
-        let body = if used { r#"{"zone":"UTC"}"# } else { "" };
         let (code, answer) = call(&s, req.body(Body::from(body)).unwrap()).await;
         assert_eq!(code, StatusCode::OK, "{answer}");
-        let want = if used { vec![(today(), 0)] } else { vec![] };
-        assert_eq!(days(&s), want, "{uri}");
+        assert_eq!(wait_for_days(&s, 1), vec![today()], "{name}");
     }
+}
+
+/// Invariant: no change waits for the measures. Other threads hold each
+/// reader and the writer of the store, and many changes that use no
+/// connection still get their answer. The use counts after they are free.
+#[tokio::test]
+async fn a_change_does_not_wait_for_its_count() {
+    let s = store("busy");
+    s.set_time_zone(Some("UTC")).unwrap();
+    let router = axum::Router::new()
+        .route("/change", axum::routing::post(|| async {}))
+        .layer(axum::middleware::from_fn_with_state(
+            iris_api::measures::Counter::new(s.clone()),
+            iris_api::measures::count,
+        ));
+    let (held, wait) = std::sync::mpsc::channel();
+    let holders = [false, false, true].map(|writes| {
+        let (s, held) = (s.clone(), held.clone());
+        let (free, until) = std::sync::mpsc::channel::<()>();
+        let hold = move || {
+            held.send(()).unwrap();
+            // The end of the test, or the limit for a test that hangs.
+            until.recv_timeout(std::time::Duration::from_secs(20)).ok();
+            Ok(())
+        };
+        let thread = std::thread::spawn(move || {
+            if writes {
+                s.write(|_| hold()).unwrap();
+            } else {
+                s.read(|_| hold()).unwrap();
+            }
+        });
+        (free, thread)
+    });
+    for _ in 0..3 {
+        wait.recv().unwrap();
+    }
+    let start = std::time::Instant::now();
+    for _ in 0..200 {
+        let req = Request::post("/change")
+            .header(iris_api::measures::DAY, today())
+            .body(Body::empty())
+            .unwrap();
+        let res = router.clone().oneshot(req).await.unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+    }
+    let took = start.elapsed();
+    for (free, thread) in holders {
+        drop(free);
+        thread.join().unwrap();
+    }
+    assert!(
+        took.as_secs() < 10,
+        "a change waited for its count: {took:?}"
+    );
+    assert_eq!(wait_for_days(&s, 1), vec![today()]);
 }
 
 /// Invariant: a use counts on the day on which the person acted. A change
@@ -252,8 +320,7 @@ async fn a_change_over_midnight_counts_on_the_day_of_its_start() {
             .unwrap();
         let res = router.clone().oneshot(req).await.unwrap();
         assert_eq!(res.status(), StatusCode::OK);
-        let got: Vec<String> = days(&s).into_iter().map(|(day, _)| day).collect();
-        assert_eq!(got, want);
+        assert_eq!(wait_for_days(&s, want.len()), want);
     }
 }
 
