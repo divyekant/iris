@@ -164,6 +164,7 @@
 
 <style>
   .scroll {
+    --high: 0px;
     height: 100%;
     overflow: hidden auto;
     scrollbar-width: none;
