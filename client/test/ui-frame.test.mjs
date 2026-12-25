@@ -279,3 +279,24 @@ test("a problem with the engine shows over each part, and the Mac app has room f
   assert.ok((await page.locator("[data-tauri-drag-region]").count()) >= 3);
   await page.close();
 });
+
+test("another page of Iris does not stop the hold of a final step, and a reload sends nothing", async () => {
+  const page = await start(DESKTOP, "#/brief/c-1");
+  const sent = [];
+  page.on("request", (r) => r.method() === "POST" && sent.push(new URL(r.url()).pathname));
+  const hold = (key) =>
+    page.evaluate(async (key) => {
+      const { hold } = await import("/src/ui/hold.svelte.ts");
+      window.end = hold(key, () => fetch(`/api/${key}`, { method: "POST" }), String, 300);
+    }, key);
+  await hold("one");
+  await nav(page, "go", "settings");
+  await later(page, "#/settings");
+  await page.evaluate(() => window.end);
+  assert.deepEqual(sent, ["/api/one"]);
+  await hold("two");
+  await page.reload();
+  await page.waitForTimeout(600);
+  assert.deepEqual(sent, ["/api/one"]);
+  await page.close();
+});

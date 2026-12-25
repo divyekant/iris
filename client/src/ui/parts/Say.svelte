@@ -3,7 +3,9 @@
   import { change } from "../motion";
   import { screen } from "../screen.svelte.ts";
   import Btn from "./Btn.svelte";
+  import Files from "./Files.svelte";
   import Icon from "./Icon.svelte";
+  import People from "./People.svelte";
   import type { Words } from "./types";
 
   let { words, close }: {
@@ -47,17 +49,17 @@
     if (e.target === e.currentTarget) field?.focus();
   }}
 >
-  {#if full && (words.top || words.by || close)}
+  {#if full && (words.top || words.reply || words.by || close)}
     <div class="cap fine muted">
-      <div>{#if typeof words.top === "string"}{words.top}{:else if words.top}{@render words.top()}{:else}{words.title}{/if}{#if words.by}<p>{words.by}</p>{/if}</div>
+      <div>{#if typeof words.top === "string"}{words.top}{:else if words.top}{@render words.top()}{:else if words.reply}<People reply={words.reply} />{:else}{words.title}{/if}{#if words.by}<p class="by" role="status">{words.by}{#if words.undo}<Btn {...words.undo} tiny />{/if}</p>{/if}</div>
       {#if close}<button type="button" class="shut" aria-label="Close" onclick={() => close()}><Icon name="close" line={2} /></button>{/if}
     </div>
   {/if}
-  {#if words.check && words.text.trim()}<p class="check fine">{words.check}</p>{/if}
+  {#if words.check && words.text.trim()}<p class="check fine" role="status">{words.check}</p>{/if}
   <textarea bind:this={field} bind:value={words.text} rows="1" aria-label={words.hint} placeholder={words.hint} aria-invalid={missing || undefined} oninput={() => (missing = false)}></textarea>
-  {#if missing}<p class="why fine" role="alert">{words.empty}</p>{/if}
+  {#if missing || words.wrong}<p class="why fine" role="alert">{missing ? words.empty : words.wrong}</p>{/if}
   {#if full}
-    <div class="tools">{@render words.tools?.()}</div>
+    <div class="tools">{#if words.reply}<Files reply={words.reply} />{:else}{@render words.tools?.()}{/if}</div>
     <Btn {...words.send} act={send} tone={ready ? "go" : ""} off={!ready} />
   {/if}
 </div>
@@ -97,6 +99,7 @@
     margin-left: 12px;
   }
   .sheet textarea {
+    width: calc(100% - 24px);
     min-height: 72px;
   }
   .missing:not(.sheet),
@@ -118,8 +121,15 @@
     flex: 1;
     min-width: 0;
   }
-  .sheet .cap {
+  .by {
+    display: flex;
+    flex-wrap: wrap;
     align-items: center;
+    gap: 0 8px;
+    min-height: 32px;
+    margin-top: 4px;
+  }
+  .sheet .cap {
     min-height: 44px;
   }
   .shut {

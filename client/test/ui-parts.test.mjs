@@ -156,7 +156,7 @@ test("Send waits for all that the view asks for, and not only for words", async 
   assert.equal(await send.getAttribute("aria-disabled"), "true");
   assert.equal(await page.locator(".say .btn.go").count(), 0);
   await send.click({ force: true });
-  assert.equal(await page.getByRole("status").count(), 0);
+  assert.equal(await page.locator("[data-k=res]").count(), 0);
   await page.close();
 });
 
