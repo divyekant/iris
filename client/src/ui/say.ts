@@ -36,6 +36,11 @@ export function calls(name: string | null | undefined): string {
   const first = name?.trim().split(/\s+/)[0] ?? "";
   return /^\p{L}[\p{L}\p{M}'’-]{0,23}$/u.test(first) ? first : "";
 }
+/** "November 12", or "November 12, 2025" for another year: a day in the facts of a page. */
+export function factDay(value: string, now = new Date(), zone: Zone = access.zone): string {
+  const year = (at: string) => words(at, { year: "numeric" }, zone);
+  return words(value, { month: "long", day: "numeric", ...(year(value) !== year(now.toISOString()) && { year: "numeric" }) }, zone);
+}
 /** "9:41 AM". */
 export const clockTime = (value: string, zone?: Zone): string => words(value, { hour: "numeric", minute: "2-digit" }, zone);
 

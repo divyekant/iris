@@ -201,6 +201,7 @@
   }
   .line {
     overflow-wrap: anywhere;
+    text-wrap: pretty;
   }
   .more {
     position: relative;

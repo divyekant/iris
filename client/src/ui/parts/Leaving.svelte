@@ -5,7 +5,7 @@
   import Mine from "./Mine.svelte";
   import Track from "./Track.svelte";
 
-  let { draft, title, text, end = "", halt = "", ended }: {
+  let { draft, title, text, end = "", ended }: {
     /** The draft of the mail (`d-N`). */
     draft: string;
     /** "Your mail to Dana". */
@@ -13,13 +13,11 @@
     text: string;
     /** What became of it: "Sent at 10:04 AM". Empty while it is in the Outbox. */
     end?: string;
-    /** Why Iris makes no change now: "stopped", or "looks" in observe mode. */
-    halt?: string;
     /** Read again what the mail belongs to. */
     ended?: () => unknown;
   } = $props();
   // svelte-ignore state_referenced_locally
-  const mail = leaving(draft, () => halt, () => ended?.());
+  const mail = leaving(draft, () => ended?.());
   const now = $derived(end ? { note: end } : mail.left);
 </script>
 

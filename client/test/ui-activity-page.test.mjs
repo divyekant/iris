@@ -12,6 +12,9 @@ const step = (n, more = {}) => ({
   author: { kind: "person", name: null, job: null, goal: null }, decided_by: "person", rule: null, policy: null, reason: null, why: null, can_undo: true, undo_open: false, undone_by: null, undo_of: null, skipped: 0, tried: 0, retry: false, ...more,
 });
 
+// Iris follows the rules, so a mail leaves by itself.
+const STATUS = { ...(await (await fetch(`${base}api/status`)).json()), mode: "apply" };
+
 /** Open `hash`. `answers` is what the engine says for a path, and a test can change it. A function gets the address. */
 async function start(options, hash, answers = {}) {
   const page = await browser.newPage(options);
@@ -20,6 +23,7 @@ async function start(options, hash, answers = {}) {
   page.asked = [];
   page.on("pageerror", (e) => page.errors.push(String(e)));
   await page.clock.install({ time: NOW });
+  answers.status ??= STATUS;
   answers.outbox ??= box(send(14), send(15, { leaves: "2026-11-17T10:00:55Z" }));
   await page.route("**/api/**", (route) => {
     const url = new URL(route.request().url());
@@ -220,6 +224,50 @@ test("with sending off, the Outbox gives the command, and no mail counts down", 
   await page.close();
 });
 
+test("Iris only looks, or you stopped it: no mail counts down, and each reason comes and goes while you look", async () => {
+  const LOOKS = "Waits until you choose “Follow my rules”";
+  const chips = (page) => page.locator(".list .row").filter({ hasText: /\d:\d\d|Leaves now/ }).count();
+  const status = { ...STATUS, mode: "observe" };
+  const answers = { status, stop: { stopped: false, since: null, live: 0, busy: false }, outbox: box(send(14), send(15)) };
+  const page = await start(DESKTOP, "#/activity/outbox", answers);
+  assert.deepEqual([await groups(page), await chips(page)], [[LOOKS], 0]);
+  /** The titles change without a press: the person does not see that a mail leaves when none does. */
+  const comes = async (name, count) => {
+    for (let i = 0; i < 20 && ((await groups(page))[0] !== name || (await chips(page)) !== count); i++) (await later(page, 2000), await new Promise((r) => setTimeout(r, 25)));
+    assert.deepEqual([await groups(page), await chips(page), await page.getByRole("button", { name: /Show them/ }).count()], [[name], count, 0]);
+  };
+  answers.status = STATUS;
+  await comes("Leaves soon", 2);
+  answers.stop = { stopped: true, since: NOW.toISOString(), live: 0, busy: false };
+  await comes("Waits until you press Resume", 0);
+  // Resume gives each mail a new minute. The Outbox does not answer now, so no old time shows, also when its minute is over.
+  await page.route("**/api/resume", (route) => {
+    answers.stop = { stopped: false, since: null, live: 0, busy: false };
+    answers.outbox = { error: "The engine is busy." };
+    return route.fulfill({ json: { ...answers.stop, resumed: true } });
+  });
+  await button(page, "Resume").click();
+  await comes("Leaves soon", 0);
+  await later(page, 60_000);
+  await comes("Leaves soon", 0);
+  assert.match(await row(page, "d-14").innerText(), /Soon$/);
+  const next = new Date((await page.evaluate(() => Date.now())) + 59_000).toISOString();
+  answers.outbox = box(send(14, { leaves: next }), send(15, { leaves: next }));
+  await comes("Leaves soon", 2);
+  assert.match(await row(page, "d-14").innerText(), /0:5\d/);
+  assert.deepEqual(page.errors, []);
+  await page.close();
+  // The first page of Activity says it in its title, and one time above the rows. The strip of the phone has one word for it.
+  const first = await start(PHONE, "#/activity", { ...answers, status });
+  await title(first, /No mail leaves now\.$/);
+  assert.equal(await first.locator(".list").getByText(LOOKS, { exact: true }).count(), 1);
+  assert.equal(await first.locator('.list [data-k^="r:d-"]').filter({ hasText: /\d:\d\d/ }).count(), 0);
+  await first.evaluate(() => (location.hash = "#/activity/outbox/d-14"));
+  await first.locator(".strip .spot p").getByText("Waits,").waitFor();
+  assert.equal((await first.locator(".strip .spot p").innerText()).replace(/\s+/g, " "), "Waits, 1 of 2");
+  await first.close();
+});
+
 test("long words and a small phone: nothing is cut or too wide", async () => {
   const long = "Donaudampfschifffahrtsgesellschaftskapitän".repeat(4);
   const small = { ...PHONE, viewport: { width: 320, height: 568 } };
@@ -348,6 +396,140 @@ test("after 5 minutes away, the rows move one time, when each list answered", as
   await later(page, 6000);
   await row(page, "l-3").waitFor();
   await page.close();
+});
+
+test("the reason changes while the Outbox is on its way, at the first look and after 5 minutes away: its mails come with no press", async () => {
+  const LOOKS = "Waits until you choose “Follow my rules”";
+  const answers = {};
+  const page = await start(DESKTOP, "#/settings", answers);
+  const see = (state) => page.evaluate((s) => (Object.defineProperty(document, "visibilityState", { value: s, configurable: true }), document.dispatchEvent(new Event("visibilitychange"))), state);
+  /** From now on, each answer of the Outbox waits for the function that this gives. */
+  const late = async (sends) => {
+    let free;
+    const wait = new Promise((go) => (free = go));
+    await page.route("**/api/outbox**", async (route) => (await wait, route.fulfill({ json: box(...sends) })));
+    return free;
+  };
+  /** Iris only looks from now on (`observe`), or it follows the rules again. The page reads it at the next `beat`. */
+  const goes = async (mode, beat = () => later(page, 5000)) => {
+    answers.status = { ...STATUS, mode };
+    const read = page.waitForResponse("**/api/status");
+    await beat();
+    await (await read).finished();
+    await later(page, 100);
+  };
+  const come = async (name, ids) => {
+    await page.getByRole("heading", { name }).waitFor();
+    await row(page, ids.at(-1)).waitFor();
+    assert.deepEqual([await groups(page), await rows(page), await page.getByRole("button", { name: /Show (it|them)/ }).count()], [[name], ids, 0]);
+  };
+  let free = await late([send(14), send(15)]);
+  await page.evaluate(() => (location.hash = "#/activity/outbox"));
+  await title(page, "Outbox");
+  await goes("observe");
+  assert.deepEqual(await rows(page), []);
+  free();
+  await come(LOOKS, ["d-14", "d-15"]);
+  await goes("apply");
+  await come("Leaves soon", ["d-14", "d-15"]);
+  await see("hidden");
+  await page.clock.fastForward(6 * 60_000);
+  free = await late([send(14), send(15), send(16)]);
+  // The page reads at once when the person comes back. After 5 seconds it would not wait for the Outbox any more.
+  await goes("observe", () => see("visible"));
+  await come(LOOKS, ["d-14", "d-15"]);
+  free();
+  await come(LOOKS, ["d-14", "d-15", "d-16"]);
+  assert.deepEqual(page.errors, []);
+  await page.close();
+});
+
+test("the reason changes while a new mail waits for a press: the titles are right at once, and the new mail still waits", async () => {
+  const answers = { outbox: box(send(14), send(15), send(17)) };
+  const page = await start(DESKTOP, "#/activity/outbox", answers);
+  await row(page, "d-17").waitFor();
+  answers.outbox = box(send(14), send(15), send(16));
+  await later(page, 5000);
+  await button(page, "1 new thing came in. Show it").waitFor();
+  answers.status = { ...STATUS, mode: "observe" };
+  await later(page, 5000);
+  await page.getByRole("heading", { name: "Waits until you choose “Follow my rules”" }).waitFor();
+  assert.deepEqual([await groups(page), await rows(page)], [["Waits until you choose “Follow my rules”"], ["d-14", "d-15", "d-17"]]);
+  assert.match(await row(page, "d-17").innerText(), /It does not wait any more/);
+  await button(page, "1 new thing came in. Show it").click();
+  await row(page, "d-16").waitFor();
+  assert.deepEqual(await rows(page), ["d-14", "d-15", "d-16"]);
+  // Also when each mail that stands there is gone, no title says that a mail leaves soon.
+  answers.outbox = box(send(18));
+  await later(page, 5000);
+  await button(page, "1 new thing came in. Show it").waitFor();
+  assert.deepEqual([await groups(page), await rows(page)], [["Waits until you choose “Follow my rules”"], ["d-14", "d-15", "d-16"]]);
+  answers.status = STATUS;
+  await later(page, 5000);
+  await page.getByRole("heading", { name: "Leaves soon" }).waitFor();
+  answers.status = { ...STATUS, mode: "observe" };
+  await later(page, 5000);
+  await page.getByRole("heading", { name: "Waits until you choose “Follow my rules”" }).waitFor();
+  assert.deepEqual([await groups(page), await rows(page)], [["Waits until you choose “Follow my rules”"], ["d-14", "d-15", "d-16"]]);
+  await button(page, "1 new thing came in. Show it").waitFor();
+  assert.deepEqual(page.errors, []);
+  await page.close();
+});
+
+test("the reason above the mails is the one of the mails that stand there, not of a new one that waits for a press", async () => {
+  const BCC = "Waits, because Iris did not check yet that Gmail hides Bcc";
+  const answers = { outbox: box(send(14), send(15)) };
+  const page = await start(DESKTOP, "#/activity", answers);
+  await row(page, "d-14").waitFor();
+  answers.outbox = box(send(16, { bcc_check: "gmail" }));
+  await later(page, 5000);
+  await button(page, "1 new thing came in. Show it").waitFor();
+  assert.match(await row(page, "d-14").innerText(), /It does not wait any more/);
+  assert.equal(await page.locator(".list").getByText(BCC).count(), 0);
+  await button(page, "1 new thing came in. Show it").click();
+  await row(page, "d-16").waitFor();
+  assert.equal(await page.locator(".list").getByText(BCC, { exact: true }).count(), 1);
+  assert.doesNotMatch(await row(page, "d-16").innerText(), /Waits/);
+  // Two mails with different reasons have no words above them, so each one says its own.
+  answers.outbox = box(send(16, { bcc_check: "gmail" }), send(17));
+  await later(page, 5000);
+  await button(page, "1 new thing came in. Show it").click();
+  await row(page, "d-17").waitFor();
+  assert.equal(await page.locator(".list").getByText(BCC, { exact: true }).count(), 0);
+  assert.match(await row(page, "d-16").innerText(), new RegExp(BCC));
+  // In the full list, a mail that stands below another title says its reason itself.
+  answers.outbox = box(send(16), send(17));
+  await later(page, 5000);
+  await page.evaluate(() => (location.hash = "#/activity/outbox"));
+  await row(page, "d-17").waitFor();
+  answers.outbox = box(send(16, { bcc_check: "gmail" }), send(17));
+  await later(page, 5000);
+  await button(page, "1 thing changed. Show it").waitFor();
+  assert.deepEqual([await groups(page), await rows(page)], [["Leaves soon"], ["d-16", "d-17"]]);
+  assert.match(await row(page, "d-16").innerText(), new RegExp(BCC));
+  await button(page, "1 thing changed. Show it").click();
+  await page.getByRole("heading", { name: BCC }).waitFor();
+  assert.doesNotMatch(await row(page, "d-16").innerText(), /Waits/);
+  assert.deepEqual(page.errors, []);
+  await page.close();
+});
+
+test("a job or a request of the list that Iris does not have any more: Next goes to the one after it", async () => {
+  for (const options of [DESKTOP, PHONE]) {
+    const page = await start(options, "#/activity/jobs");
+    await page.route(/api\/(jobs\/j-14|changesets\/cs-77)$/, (route) => route.fulfill({ status: 404, json: { error: "not found" } }));
+    const ids = await rows(page);
+    for (const [id, words] of [["j-14", "Iris does not have this job."], ["cs-77", "Iris does not have this request."]]) {
+      await row(page, id).click();
+      await page.locator(".pane").getByText(words).waitFor();
+      await button(page, "Next").click();
+      await page.waitForFunction((to) => location.hash.endsWith(`/${to}`), ids[ids.indexOf(id) + 1]);
+      if (options === PHONE) await page.evaluate(() => (location.hash = "#/activity/jobs"));
+      await row(page, "cs-77").waitFor();
+    }
+    assert.deepEqual(page.errors, []);
+    await page.close();
+  }
 });
 
 test("at midnight of the owner each day has its new title, and nothing else moved before", async () => {

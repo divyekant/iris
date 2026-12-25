@@ -1,12 +1,17 @@
-<!-- The desktop with no open page. When nothing needs the person, it says so. Before Iris knows it, there are no words. -->
+<!-- The desktop with no open page: calm words for the place. It never opens a thing that nobody chose. -->
 <script lang="ts">
   import { waits } from "../brief.svelte.ts";
   import { nav } from "../nav.svelte.ts";
   import Iris from "../parts/Iris.svelte";
 
+  const WORDS: Record<string, [title: string, line: string]> = {
+    find: ["Ask your mail.", "For example: When does my flight leave?"],
+    activity: ["What can Iris do for you?", "Iris can book a dentist, ask for a late reply or tidy your mail. It asks you before each change."],
+  };
+  // When nothing needs the person, the brief says so. Before Iris knows it, there are no words.
   const [title, line] = $derived.by(() => {
-    if (nav.place !== "brief" || waits.count) return ["Pick one on the left.", "It opens here."];
-    return waits.count === 0 ? ["The rest can wait.", "You can close this page now."] : [];
+    if (nav.place === "brief" && !waits.count) return waits.count === 0 ? ["The rest can wait.", "You can close this page now."] : [];
+    return (!nav.list && WORDS[nav.place]) || ["Pick one on the left.", "It opens here."];
   });
 </script>
 
@@ -39,5 +44,9 @@
     font-size: var(--font-size-6);
     line-height: 3.5rem;
     text-wrap: balance;
+  }
+  p {
+    max-width: 400px;
+    margin: 0 auto;
   }
 </style>

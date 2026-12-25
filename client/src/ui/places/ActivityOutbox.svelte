@@ -1,7 +1,8 @@
 <!-- Each mail that you approved waits here for one minute before it leaves. -->
 <script lang="ts">
-  import { outbox } from "../activity";
+  import { below, outbox } from "../activity";
   import { box, clock, Steady } from "../activity.svelte.ts";
+  import { halted, HELD, SOON } from "../leaving.svelte";
   import Command from "../parts/Command.svelte";
   import Group from "../parts/Group.svelte";
   import { walks } from "../walk.svelte.ts";
@@ -10,8 +11,11 @@
 
   const sends = box();
   const time = clock(() => (sends.data?.sends.length ? 1000 : 30_000));
-  const board = new Steady([sends], time, () => (sends.data ? outbox(sends.data, time.now) : []));
-  walks(() => board.lane());
+  const halt = halted(() => sends);
+  // While no mail leaves at all, that reason is the title of the whole list.
+  const board = new Steady([sends], time, () => (sends.data ? outbox(sends.data, time.now, halt.clock) : []), undefined, () => HELD[halt.clock] ?? "");
+  // On the page of a mail, the reason stands with the mail. The strip of the phone has room for one word.
+  walks(() => board.lane((group) => (group === SOON ? group : "Waits")));
 </script>
 
 <ActivityTop title="Outbox" {board} reads={[["the Outbox", sends]]}>
@@ -24,7 +28,7 @@
   </div>
 {/if}
 {#each board.groups as { name, things }, n (name)}
-  <Group title={name}><ActivityRows rows={things} more={sends.data?.next && n === board.groups.length - 1 ? () => board.more(sends) : undefined} /></Group>
+  <Group title={name}><ActivityRows rows={below(things, name)} more={sends.data?.next && n === board.groups.length - 1 ? () => board.more(sends) : undefined} /></Group>
 {/each}
 
 <style>

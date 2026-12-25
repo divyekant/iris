@@ -150,6 +150,13 @@ a second job on purpose is a second form.
   result shows each message of its thread (the add preview, with "Hidden
   from the agent for now" on a message that it cannot read), then "Add this
   thread".
+- New look (`?look=new`, `docs/specs/2026-12-25-new-look.md`, card R6-27):
+  the page of a job asks and tells, and the changes have their own pages.
+  "Edit the job" in "More" opens "Edit this job" with the goal, the due
+  date, the limit, the grants and the scope. A tick takes a ref of the scope
+  away, and "Save" sends each change. "Add more mail" opens "Which mail can
+  it read?": a search, a tick for each thread, and each message of a ticked
+  thread before "Add this mail".
 - The before/after page shows the jobs page and the job page. dk picks
   before the client PR merges.
 

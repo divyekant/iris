@@ -17,9 +17,9 @@
   let { reply }: { reply: Mailed } = $props();
   let now = $state(Date.now());
   const { out, state: way } = $derived(reply);
-  const halt = halted();
+  const halt = halted(() => reply.live);
   const held = $derived.by(() => {
-    if (way.state === "waiting" && !reply.gone) return wait({ ...way, leaves: way.leaves_at }, now, halt.why);
+    if (way.state === "waiting" && !reply.gone) return wait({ ...way, leaves: way.leaves_at }, now, halt.clock);
     // Iris saves nothing either while it makes no change at all.
     return way.state === "saving" && halt.why ? wait({ sending: true, leaves: null }, now, halt.why) : undefined;
   });

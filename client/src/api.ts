@@ -200,6 +200,8 @@ export type Proposal = { id: number; kind?: "approvals" | "choices"; approvals: 
 export type Policy = {
   mode: Mode;
   version: number | null;
+  /** The hash of the active text: the `sha256` of the file that the person confirmed. */
+  sha256?: string | null;
   /** One more than the highest rule ID that a rule had: the ID of a removed rule is never used again. */
   next_id: number;
   rules: Rule[];
@@ -208,7 +210,8 @@ export type Policy = {
   error: { line: number; message: string } | null;
   file:
     | { state: "same" | "missing" }
-    | { state: "invalid"; error: { line: number; message: string } }
+    // `sha256` names the file for a discard. Null: Iris cannot read it, it is too large, or it changed during the read.
+    | { state: "invalid"; error: { line: number; message: string }; sha256: string | null }
     | { state: "changed"; sha256: string; text: string; mode: Mode; added: Rule[]; removed: Rule[]; changed: { before: Rule; after: Rule }[] };
 };
 
@@ -237,8 +240,8 @@ export type ListedMail = (Summary & { gone: false; hostile?: boolean; held?: boo
 export type AskSource = { n: number; quote: string | null; message: Summary; stranger: boolean };
 export type AskAnswer = { answer: string | null; sources: AskSource[]; read: number; cost_micro_usd: number | null };
 
-/** GET /api/held. `received` gives the order: the date of the mail provider, because the sender chooses `date`. */
-export type HeldMail = Summary & { received: string | null };
+/** A mail of `held`, of `search` and of a preview of a job. `received` is the date of the mail provider, because the sender chooses `date`. */
+export type DatedMail = Summary & { received: string | null };
 
 export type Message = Summary & {
   /** The account that has the mail (`a-1`). An older engine leaves it out. */
@@ -892,6 +895,7 @@ function takeStatus(n: number, s: Status): boolean {
   access.none = accounts.length === 0;
   access.accounts = accountNames(accounts);
   access.zone = s.time_zone ?? null;
+  access.looks = s.mode === "observe";
   return true;
 }
 

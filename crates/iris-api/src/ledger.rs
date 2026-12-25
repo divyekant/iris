@@ -338,8 +338,15 @@ fn entry(r: &rusqlite::Row) -> rusqlite::Result<LedgerEntry> {
 
 /// The ledger entries, newest first. `after` is the `next` value of the
 /// page before. Keyset on the row ID: a row ID never changes, so a page
-/// does not repeat or skip an entry.
-pub fn ledger(store: &Store, limit: u32, after: Option<&str>) -> Result<LedgerPage> {
+/// does not repeat or skip an entry. With `rule`, only the entries that this
+/// rule decided with what it does now ([`iris_policy::rule_since`]),
+/// in each state: the entry says if it failed or was undone.
+pub fn ledger(
+    store: &Store,
+    limit: u32,
+    after: Option<&str>,
+    rule: Option<u32>,
+) -> Result<LedgerPage> {
     if !(1..=crate::MAX_LIMIT).contains(&limit) {
         return Err(Error::Query(format!(
             "limit must be 1 to {}",
@@ -351,9 +358,18 @@ pub fn ledger(store: &Store, limit: u32, after: Option<&str>) -> Result<LedgerPa
         Some(t) => crate::review::parse_after(t)
             .ok_or_else(|| Error::Query(format!("after {t} is not the next value of a page")))?,
     };
-    let mut entries: Vec<LedgerEntry> = store.read(|c| {
-        let mut st = c.prepare_cached(&entry_sql("WHERE l.id < ?1 ORDER BY l.id DESC LIMIT ?2"))?;
-        let rows = st.query_map(params![before, limit + 1], entry)?;
+    // One snapshot: the entries are of the text that `since` found.
+    let mut entries: Vec<LedgerEntry> = store.read_snapshot(|c| {
+        let since = match rule {
+            None => None,
+            Some(id) => iris_policy::rule_since(c, id)?,
+        };
+        let mut st = c.prepare_cached(&entry_sql(
+            "WHERE l.id < ?1 AND (?3 IS NULL OR (a.decided_by = 'rule' AND a.rule = ?3 AND a.policy >= ?4))
+             ORDER BY l.id DESC LIMIT ?2",
+        ))?;
+        // With no version, no entry matches: `policy >= NULL` is not true.
+        let rows = st.query_map(params![before, limit + 1, rule, since], entry)?;
         let rows: Vec<LedgerEntry> = rows.collect::<rusqlite::Result<_>>()?;
         Ok(rows.into_iter().map(|e| with_mail(c, e)).collect())
     })?;

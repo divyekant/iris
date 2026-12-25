@@ -126,6 +126,22 @@ test("the same question again opens its answer and asks nothing", async () => {
   await page.close();
 });
 
+test("a mail keeps its number when an older question is asked again", async () => {
+  const page = await start(DESKTOP, "#/find/ask");
+  const main = page.locator("main");
+  await engine(page, (route, n) => route.fulfill({ json: { answer: `Fact ${n} [1].`, sources: [source(1, n)], read: 1, cost_micro_usd: null } }));
+  await ask(page, "First?");
+  await main.getByText("Fact 1.").waitFor();
+  for (const [question, fact] of [["Second?", 2], ["First?", 1]]) {
+    await field(page).fill(question);
+    await field(page).press("Enter");
+    await main.locator(".now").getByText(`Fact ${fact}.`).waitFor();
+    for (const n of [1, 2]) await main.getByRole("button", { name: `Mail ${n}: Letter ${n}` }).waitFor();
+    assert.match(await main.getByRole("complementary").innerText(), /1\s+Letter 1\s[^]*2\s+Letter 2/);
+  }
+  await page.close();
+});
+
 test("Try again keeps another question that waits in the field", async () => {
   const page = await start(DESKTOP, "#/find/ask");
   const main = page.locator("main");

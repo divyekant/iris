@@ -1,6 +1,6 @@
 // Answers of the local API, made from the examples of docs/spec/schema/examples.
 // The dev server (`pnpm dev --mode fixtures`) and the tests use them. They are not in the build.
-import type { DraftContent, Outbox, Action, AskAnswer, DraftView, Brief, GateAnswer, GatePage, GateSender, Changeset, HandledPage, Item, ItemSummary, LedgerEntry, LedgerMessage, LedgerPage, LaterThing, Decided, Job, JobDetail, Matter, MatterList, MatterView, Message, Policy, ReplyStart, Rule, Status, Summary, Target, WriteState, Mode } from "../src/api";
+import type { DatedMail, DraftContent, Outbox, Action, AskAnswer, DraftView, Brief, GateAnswer, GatePage, GateSender, Changeset, HandledPage, Item, ItemSummary, LedgerEntry, LedgerMessage, LedgerPage, LaterThing, Decided, Job, JobDetail, Matter, MatterList, MatterView, Message, Policy, ReplyStart, Rule, Status, Summary, Target, WriteState, Mode } from "../src/api";
 import { laterOf, type Seen } from "./later.ts";
 import type { MailFiles, OneSender } from "../src/api";
 import type { Measures } from "../src/measures";
@@ -249,11 +249,11 @@ export function undoPost(id: string, text: string): [number, unknown] {
 export function message(id: string): Message | undefined {
   if (SPECIAL[id]) return SPECIAL[id];
   const told = notices.find((n) => n.message?.id === id)?.message;
-  if (told) return { ...told, received: told.date, to: "you@example.com", cc: null, text: NOTICE_MAIL[id], gone: false, hostile: [], holds: [], sender_kind: "service", items: [] };
+  if (told) return { ...told, account: "a-1", received: told.date, to: "you@example.com", cc: null, text: NOTICE_MAIL[id], gone: false, hostile: [], holds: [], sender_kind: "service", items: [] };
   const asks = senders.find((s) => s.items.some((i) => i.sources.some((x) => x.message === id)));
   if (asks) {
     const from = { name: asks.name, address: asks.address };
-    return { id, thread: `t-${id.slice(2)}`, date: asks.latest ?? null, received: asks.latest ?? null, from, subject: asks.items[0].title, labels: ["INBOX"], to: "you@example.com", cc: null, text: STRANGER_MAIL[id], gone: false, hostile: [], holds: [], sender_kind: "stranger", items: asks.items.map((i) => i.id) };
+    return { id, thread: `t-${id.slice(2)}`, account: "a-1", date: asks.latest ?? null, received: asks.latest ?? null, from, subject: asks.items[0].title, labels: ["INBOX"], to: "you@example.com", cc: null, text: STRANGER_MAIL[id], gone: false, hostile: [], holds: [], sender_kind: "stranger", items: asks.items.map((i) => i.id) };
   }
   const item = items.find((i) => i.sources.some((s) => s.message === id));
   if (!item) return askMail(id);
@@ -356,6 +356,7 @@ const rules: Rule[] = [
 export const policy: Policy = {
   mode: "observe",
   version: 3,
+  sha256: "f".repeat(64),
   next_id: 12,
   rules,
   proposals: [
@@ -394,6 +395,7 @@ export const policy: Policy = {
 };
 
 const HEADS: Record<string, [string, string, string, string]> = {
+  "m-90": ["t-90", "Consulate Visa Office", "visa@consulate.example", "Your visa application: decision"],
   "m-50101": ["t-7712", "Morning Brew", "crew@morningbrew.example", "The week in markets, in five minutes"],
   "m-50102": ["t-7712", "Morning Brew", "crew@morningbrew.example", "Why oil fell on Tuesday"],
   "m-50140": ["t-7713", "Product Hunt Daily", "hello@producthunt.example", "Top launches of the week"],
@@ -421,6 +423,7 @@ const PUBLISHERS = [
 const ASK_MAIL: Record<string, string> = {
   "m-55210": "Hi,\n\nCould you review section 4 by Tuesday? The board meets on Wednesday.\n\nPriya",
   "m-55211": "Thanks, Priya. I will send it on Monday.",
+  "m-90": "Dear applicant,\n\nWe completed the review of your application. Your visa is approved.\n\nCollect your passport from Monday, November 23, between 9 AM and noon. Bring the receipt and a photo ID.",
   "m-53500": "Booking reference QX7K2P\n\nYour flight to Tokyo leaves on 10 December at 11:05 and lands on 11 December at 07:40, Tokyo time. The gate shows 24 hours before departure.",
 };
 
@@ -452,6 +455,13 @@ export function askAnswer(question: string): AskAnswer {
   };
 }
 
+/** A page of `GET /api/items`, with the day when the mail of each thing arrived. */
+const itemPage = (list: Item[], next: string | null = null) => ({
+  items: list,
+  next,
+  mailed: Object.fromEntries(list.map((i) => [i.id, (summaryOf(i.sources.find((s) => s.role === "origin")?.message ?? "") as { date?: string }).date ?? i.created])),
+});
+
 /** A summary for each fixture message ID. The triage IDs get a newsletter head. */
 function summaryOf(id: string): Target {
   const num = Number(id.slice(2));
@@ -460,6 +470,21 @@ function summaryOf(id: string): Target {
   const [thread, name, address, subject] = head ?? [`t-${num}`, ...PUBLISHERS[num % PUBLISHERS.length]];
   const date = new Date(Date.UTC(2026, 10, 15, 8) - (num % 61) * 3_600_000).toISOString();
   return { id, thread, date, from: { name, address }, subject, labels: ["INBOX"] };
+}
+
+/** The mails with a head, by the words of their head and text. With `open`, the last word can be the start of a word. */
+function search(text: string, open: boolean, limit: number): { messages: DatedMail[]; hostile: string[]; watch: string | null } | [number, unknown] {
+  const empty = /(^|\s)(from|to|after|before|label|form):(\s|$)/.exec(text);
+  if (empty) return [400, { error: `search: the filter ${empty[2]}: has no value` }];
+  const split = (words: string) => words.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+  const words = split(text.replace(/(^|\s)(from|to|label|form):/g, " "));
+  const messages = Object.keys(HEADS).filter((id) => {
+    const [, name, address, subject] = HEADS[id];
+    const has = split(`${name} ${address} ${subject} ${ASK_MAIL[id] ?? ""}`);
+    return words.every((word, i) => has.some((h) => h === word || (open && i === words.length - 1 && !/\s$/.test(text) && h.startsWith(word))));
+  }).map((id) => summaryOf(id)).filter((m): m is Summary => !("gone" in m)).sort((a, b) => (b.date ?? "").localeCompare(a.date ?? ""));
+  const same = watches.find((w) => w.state === "waits" && w.text === text.trim());
+  return { messages: messages.slice(0, limit).map((m) => ({ ...m, received: m.date })), watch: same?.id ?? null, hostile: messages.map((m) => m.id).filter((id) => id === "m-9003") };
 }
 
 const action = (a: Partial<Action> & Pick<Action, "n" | "verb" | "resolved">): Action => ({
@@ -740,6 +765,9 @@ export function watchPost(path: string, body: { text?: string }): [number, unkno
   }
   const text = (body.text ?? "").trim();
   if (!text) return [400, { error: "watch: the watch has no search text" }];
+  // The engine compares the parts of the search. Here, only the same text is the same search.
+  const same = watches.find((w) => w.state === "waits" && w.text === text);
+  if (same) return [201, same];
   if (full()) return FULL;
   const w = { id: `w-${++lastWatch}`, text, created: new Date().toISOString(), state: "waits", arrived: null, message: null };
   watches.unshift(w);
@@ -848,7 +876,10 @@ export function answer(path: string): unknown {
   if (name === "brief" && id === "hidden") return { count: hidden.length, items: hidden, next: null };
   if (name === "handled") return handled;
   if (name === "held") return held(q);
-  if (name === "ledger" && !id) return ledger;
+  if (name === "ledger" && !id) {
+    const rule = url.searchParams.get("rule");
+    return rule === null ? ledger : { entries: ledger.entries.filter((e) => e.decided_by === "rule" && e.rule === Number(rule)), next: null };
+  }
   if (name === "ledger" && url.pathname.endsWith("/messages")) return ledger.entries.some((e) => e.id === id) ? { messages: entryMails(id) ?? [], next: null } : undefined;
   if (name === "ledger") return ledger.entries.find((e) => e.id === id);
   if (name === "outbox") return outbox();
@@ -868,11 +899,9 @@ export function answer(path: string): unknown {
     return { joinable: !!item && free && ["commitment", "conversation", "record", "signal"].includes(item.form) };
   }
   if (name === "items" && id) return [...everyItem(), ...kept, ...hidden].find((i) => i.id === id);
-  if (name === "items" && q.get("status") === "deferred") return { items: everyItem().filter((i) => i.status === "deferred"), next: null };
+  if (name === "items" && q.get("status") === "deferred") return itemPage(everyItem().filter((i) => i.status === "deferred"));
   if (name === "items" && q.get("form") === "record" && q.get("type")) return records(q, items.filter((i) => i.form === "record"));
-  if (name === "items") {
-    return { items: items.filter((i) => (!q.get("form") || i.form === q.get("form")) && (!q.get("type") || i.type === q.get("type"))), next: null };
-  }
+  if (name === "items") return itemPage(items.filter((i) => (!q.get("form") || i.form === q.get("form")) && (!q.get("type") || i.type === q.get("type"))));
   if (name === "messages" && id && url.pathname.endsWith("/files")) return files(id);
   if (name === "messages" && id) return message(id);
   if (name === "messages" && q.get("ids")) return { messages: q.get("ids")!.split(",").map(summaryOf) };
@@ -888,7 +917,7 @@ export function answer(path: string): unknown {
     const without = (q.get("without") ?? "").toLowerCase().split(",");
     return { people: text ? KNOWN.filter((p) => (at(p.name) || at(p.address)) && !without.includes(p.address)).slice(0, 6) : [] };
   }
-  if (name === "search") return { messages: q.get("q") ? ["m-55210", "m-55211", "m-55380"].map(summaryOf) : [] };
+  if (name === "search") return search(q.get("q") ?? "", q.get("open") === "true", Number(q.get("limit") ?? 50));
   if (name === "jobs" && id && url.pathname.includes("/scope/")) return jobDetails[id] && scopePreview(decodeURIComponent(url.pathname.split("/").pop()!));
   if (name === "policy") return policy;
   if (name === "watches") return watches;
@@ -1158,7 +1187,7 @@ const START: Record<string, [string, boolean][]> = {
 function startPreview(id: string) {
   const list = START[id];
   // The engine order: the thread, then the date.
-  return list && { messages: list.map(([m, readable], i) => ({ ...(summaryOf(m) as Summary), date: at(15, 9 + 3 * i, 12), readable })) };
+  return list && { messages: list.map(([m, readable], i) => ({ ...(summaryOf(m) as Summary), date: at(15, 9 + 3 * i, 12), received: at(15, 9 + 3 * i, 12), readable })) };
 }
 /** POST /api/jobs/<id>/answer, as the engine answers: the job with the answer, 400 for no text, 409 with no question (R5-05). */
 export function answerJob(id: string, body: { answer?: unknown; question?: unknown; updated?: unknown }): [number, unknown] {
@@ -1179,7 +1208,7 @@ export function answerJob(id: string, body: { answer?: unknown; question?: unkno
 /** GET /api/jobs/<id>/scope/<thread>: the messages of a fixture thread, with one that the agent cannot read yet. */
 function scopePreview(thread: string) {
   const ids = Object.values(START).flat().filter(([m]) => (summaryOf(m) as Summary).thread === thread);
-  return ids.length ? { messages: ids.map(([m, readable], i) => ({ ...(summaryOf(m) as Summary), date: at(15, 9 + 3 * i, 12), readable })) } : undefined;
+  return ids.length ? { messages: ids.map(([m, readable], i) => ({ ...(summaryOf(m) as Summary), date: at(15, 9 + 3 * i, 12), received: at(15, 9 + 3 * i, 12), readable })) } : undefined;
 }
 /** POST /api/jobs/<id>/edit, /scope and /scope/remove (decision D25), on the fixture jobs. */
 export function jobPost(path: string, body: { goal?: string; due?: string | null; thread?: string; messages?: string[]; ref?: string }): [number, unknown] {
@@ -1206,7 +1235,10 @@ export function startJob(): [number, unknown] {
   return [201, jobs["j-12"]];
 }
 /** POST /api/policy/grant, /api/policy/remove and /api/policy/mode on the fixture policy. */
-export function policyPost(path: string, body: { job?: string; verbs?: string[]; id?: number; mode?: Mode }): [number, unknown] {
+export function policyPost(path: string, body: { job?: string; verbs?: string[]; id?: number; mode?: Mode; sha256?: string; seen?: string }): [number, unknown] {
+  const { file } = policy;
+  const suggested = policy.proposals?.find((p) => p.id === body.id);
+  let saved: string | null = null;
   if (path === "/policy/grant" && body.job && body.verbs?.length) {
     const r = rule({ id: policy.next_id++, name: `In job ${body.job}, allow ${body.verbs.join(", ")} without review`, effect: "allow", verbs: body.verbs, when: { author: "agent" }, job: body.job, added: "2026-11-17", line: 70 });
     policy.rules = [...policy.rules, r];
@@ -1214,9 +1246,22 @@ export function policyPost(path: string, body: { job?: string; verbs?: string[];
     policy.rules = policy.rules.filter((r) => r.id !== body.id);
   } else if (path === "/policy/mode" && body.mode) {
     policy.mode = body.mode;
+  } else if (path === "/policy/confirm") {
+    if (file.state !== "changed" || file.sha256 !== body.sha256) return [409, { error: "The policy file changed." }];
+    const after = new Map(file.changed.map((c) => [c.before.id, c.after]));
+    policy.rules = [...policy.rules.filter((r) => !file.removed.some((x) => x.id === r.id)).map((r) => after.get(r.id) ?? r), ...file.added];
+    [policy.mode, policy.sha256, policy.file] = [file.mode, file.sha256, { state: "same" }];
+  } else if (path === "/policy/discard") {
+    if (body.seen !== ("sha256" in file ? file.sha256 : file.state)) return [409, { error: "The policy file changed again. Look at the new change." }];
+    if (file.state !== "missing") saved = "policy.toml.saved";
+    policy.file = { state: "same" };
+  } else if ((path === "/policy/accept" || path === "/policy/dismiss") && suggested) {
+    policy.proposals = policy.proposals?.filter((p) => p !== suggested);
+    if (path === "/policy/dismiss") return [200, policy];
+    policy.rules = [...policy.rules, { ...suggested.rule, id: policy.next_id++ }];
   } else return [404, { error: "Not found." }];
   policy.version = (policy.version ?? 0) + 1;
-  return [200, policy];
+  return [200, path === "/policy/discard" ? { ...policy, saved } : policy];
 }
 
 /** The outbox of the fixture state: the holds run from the load of the dev server. */

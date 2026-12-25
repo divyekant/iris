@@ -2,13 +2,14 @@
 import { get as read, post, own } from "./api";
 
 type Answer = { stopped: boolean; since: string | null; live?: number; busy?: boolean; resumed?: boolean };
-type Shared = { stopped: boolean; since: string | null; live: number; busy: boolean; known: boolean; busyAction: "" | "stop" | "resume"; note: string; error: string };
+type Shared = { stopped: boolean; since: string | null; live: number; busy: boolean; known: boolean; seen: boolean; busyAction: "" | "stop" | "resume"; note: string; error: string };
 /**
  * One state for the button and the band. Only a read of GET /api/stop sets
  * it. `known` is true only when no Stop or Resume is open and the newest
- * read agrees with the last action that the person asked for.
+ * read agrees with the last action that the person asked for. `seen` is
+ * false until the first good read: before it, `stopped` says nothing.
  */
-export const stopState: Shared = $state({ stopped: false, since: null, live: 0, busy: false, known: true, busyAction: "", note: "", error: "" });
+export const stopState: Shared = $state({ stopped: false, since: null, live: 0, busy: false, known: true, seen: false, busyAction: "", note: "", error: "" });
 
 // The number of the newest read. Only the newest read changes the state.
 let newest = 0;
@@ -23,7 +24,7 @@ function show(n: number, a: Answer) {
   if (n !== newest) return;
   const known = open === 0 && (!wanted || a.stopped === (wanted === "stop"));
   if (known) wanted = "";
-  Object.assign(stopState, { stopped: a.stopped, since: a.since, live: a.stopped ? (a.live ?? 0) : 0, busy: a.stopped && !!a.busy, known });
+  Object.assign(stopState, { stopped: a.stopped, since: a.since, live: a.stopped ? (a.live ?? 0) : 0, busy: a.stopped && !!a.busy, known, seen: true });
   if (known) stopState.error = "";
 }
 

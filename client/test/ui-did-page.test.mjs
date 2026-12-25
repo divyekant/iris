@@ -162,6 +162,8 @@ test("a change with no way back says what stands", async () => {
 test("a change that is gone says so, and the facts lead to the rule and to the undo", async () => {
   const gone = await start(DESKTOP, {}, "l-999");
   assert.ok(await gone.getByText("Iris does not have this change.").isVisible());
+  // The page of each thing that is not here has these words.
+  await gone.getByText("It is not here any more, or its address is wrong.").waitFor();
   await end(gone);
   const page = await start(DESKTOP, { "l-31": change({ state: "undone", returned: 14, can_undo: false, undone_by: "l-40" }), "l-40": change({ id: "l-40", verb: "inbox", undo_of: "l-31", decided_by: "person", author: { kind: "person", name: null, job: null, goal: null } }), mails: mails(1) });
   await page.getByRole("button", { name: /A later change/ }).click();

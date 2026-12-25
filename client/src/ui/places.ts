@@ -4,7 +4,9 @@ import Activity from "./places/Activity.svelte";
 import ActivityHistory from "./places/ActivityHistory.svelte";
 import ActivityJobs from "./places/ActivityJobs.svelte";
 import ActivityOutbox from "./places/ActivityOutbox.svelte";
+import Find from "./places/Find.svelte";
 import Held from "./places/Held.svelte";
+import Seek from "./places/Seek.svelte";
 import TopicPage from "./places/TopicPage.svelte";
 import Topics from "./places/Topics.svelte";
 import RecordPage from "./places/RecordPage.svelte";
@@ -15,10 +17,13 @@ import Brief from "./places/Brief.svelte";
 import Ask from "./places/Ask.svelte";
 import Change from "./places/Change.svelte";
 import Job from "./places/Job.svelte";
+import JobEdit from "./places/JobEdit.svelte";
+import JobMail from "./places/JobMail.svelte";
 import Check from "./places/Check.svelte";
 import Did from "./places/Did.svelte";
 import Outgoing from "./places/Outgoing.svelte";
 import Slow from "./places/Slow.svelte";
+import Watch from "./places/Watch.svelte";
 import Write from "./places/Write.svelte";
 import Handled from "./places/Handled.svelte";
 import Hidden from "./places/Hidden.svelte";
@@ -28,11 +33,15 @@ import Person from "./places/Person.svelte";
 import Signal from "./places/Signal.svelte";
 import Settings from "./places/Settings.svelte";
 import Mode from "./places/settings/Mode.svelte";
+import Rule from "./places/settings/Rule.svelte";
+import Rules from "./places/settings/Rules.svelte";
+import Suggested from "./places/settings/Suggested.svelte";
 import Zone from "./places/settings/Zone.svelte";
 
 /** The lists: "find" is the main list of Find, and "find/todo" is its list "To do". */
 export const LISTS: Record<string, Component | undefined> = {
   brief: Brief,
+  find: Find,
   activity: Activity,
   "activity/jobs": ActivityJobs,
   "activity/outbox": ActivityOutbox,
@@ -40,6 +49,11 @@ export const LISTS: Record<string, Component | undefined> = {
   "find/topics": Topics,
   "find/records": Records,
   settings: Settings,
+};
+
+/** What stands on the bar of the phone while a list shows, such as the field of Find. */
+export const FEET: Record<string, Component | undefined> = {
+  find: Seek,
 };
 
 /** The pages: the first pattern that fits the page word of the address wins. A component gets that word as `id`, if it asks for it. */
@@ -52,8 +66,11 @@ export const PAGES: [RegExp, Component<{ id: string }> | Component][] = [
   [/^ask$/, Ask],
   [/^cs-/, Change],
   [/^j-/, Job],
+  [/^edit\/j-/, JobEdit],
+  [/^reads\/j-/, JobMail],
   [/^l-/, Did],
   [/^slow$/, Slow],
+  [/^w-/, Watch],
   [/^write/, Write as Component<{ id: string }>],
   [/^d-/, Outgoing as Component<{ id: string }>],
   [/^check$/, Check],
@@ -63,6 +80,9 @@ export const PAGES: [RegExp, Component<{ id: string }> | Component][] = [
   [/^p-/, Person],
   [/^s-/, Signal],
   [/^mode$/, Mode],
+  [/^rules$/, Rules],
+  [/^rule\/\d+$/, Rule],
+  [/^suggested\/\d+$/, Suggested],
   [/^zone$/, Zone],
   [/^ignored$/, Ignored],
 ];

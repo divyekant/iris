@@ -10,6 +10,8 @@ export interface Mailed {
   /** The mail, or undefined while there is none. `write` changes with each send. */
   readonly out?: { write: string; to: string[]; body: string; form?: { cc: string[]; bcc?: string[]; files?: Attachment[] } };
   readonly state: WriteState;
+  /** The answer of the engine that `state` comes from. */
+  readonly live?: Live<unknown>;
   /** The mail left ("yes"), or nobody knows ("maybe"). */
   readonly left?: "yes" | "maybe";
   /** The mail is on its way. */

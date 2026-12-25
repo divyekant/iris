@@ -182,7 +182,7 @@ use rusqlite::{
 };
 
 pub use backup::{
-    Backup, BackupLock, Cleaned, PolicyExpect, PolicyWrite, ATTACH_BATCH, GONE_KEEP_MS,
+    file_sha256, Backup, BackupLock, Cleaned, PolicyExpect, PolicyWrite, ATTACH_BATCH, GONE_KEEP_MS,
 };
 pub use content::ContentWriter;
 pub use file_lock::{FileLock, Probe};

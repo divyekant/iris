@@ -224,7 +224,7 @@ export default defineConfig(({ mode }) => {
             });
             return;
           }
-          if (/^\/policy\/(grant|remove|mode)$/.test(url) && req.method === "POST") {
+          if (/^\/policy\/(grant|remove|mode|confirm|discard|accept|dismiss)$/.test(url) && req.method === "POST") {
             let text = "";
             req.on("data", (part: Buffer) => (text += part));
             req.on("end", () => {
@@ -289,15 +289,10 @@ export default defineConfig(({ mode }) => {
             res.end(JSON.stringify({ error: "The fixtures do not save this change." }));
             return;
           }
-          const list = laterGet(url);
-          if (list) {
-            res.statusCode = list[0];
-            res.setHeader("content-type", "application/json");
-            res.end(JSON.stringify(list[1]));
-            return;
-          }
-          const body = answer(url);
-          res.statusCode = body === undefined ? 404 : 200;
+          const given = laterGet(url) ?? answer(url);
+          // An answer with a status of its own is a pair, such as [400, { error }].
+          const [status, body] = Array.isArray(given) && typeof given[0] === "number" ? (given as [number, unknown]) : [given === undefined ? 404 : 200, given];
+          res.statusCode = status;
           res.setHeader("content-type", "application/json");
           res.end(JSON.stringify(body ?? { error: "Not found." }));
         });

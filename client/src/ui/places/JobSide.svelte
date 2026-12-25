@@ -2,17 +2,22 @@
 <script lang="ts">
   import type { JobDetail } from "../../api";
   import { clock } from "../activity.svelte.ts";
+  import { allowed } from "../job-edit";
   import { question, refMails, refName, spent } from "../job";
   import { live } from "../load.svelte.ts";
   import { open } from "../nav.svelte.ts";
   import Facts, { type Fact } from "../parts/Facts.svelte";
   import Near from "../parts/Near.svelte";
+  import Way from "../parts/Way.svelte";
   import { agoAt, fullDay } from "../say";
+  import { source } from "../sources";
 
   let { job, who, facts = [], full = false }: { job: string; who: string; facts?: Fact[]; full?: boolean } = $props();
   const time = clock(() => 30_000);
   // svelte-ignore state_referenced_locally
   const now = live<JobDetail>(`jobs/${job}`);
+  // svelte-ignore state_referenced_locally
+  const policy = full ? source("policy") : undefined;
   const d = $derived(now.data);
   const it = $derived(d?.job);
   const over = $derived(it?.state === "done");
@@ -26,6 +31,7 @@
     return [
       ...(due.length ? due : [{ name: "Due", value: "No date" }]), { name: "Started", value: agoAt(it.created) }, ...by, ...(cost ? [{ name: "Spent", value: cost }] : []),
       ...(question(d) ? [{ name: "Job", value: it.goal }] : []),
+      ...(!over && policy?.data ? [{ name: "May do without asking", value: allowed(policy.data, job), act: () => open(`edit/${job}`) }] : []),
     ];
   });
   const reads = $derived((d?.scope ?? []).map((r, i) => {
@@ -36,4 +42,11 @@
 </script>
 
 <Facts facts={all} />
-{#if full && reads.length}<Near title={over ? "Mail that it read" : "Mail that it reads"} rows={reads} />{/if}
+{#if full && reads.length}<Near title={over ? "Mail that it read" : "Mail that it reads"} rows={reads} />
+{:else if full && d && !over}
+  <section>
+    <h2 class="voice">Mail that it reads</h2>
+    <p class="note">None yet.</p>
+    <Way label="Choose the mail" act={() => open(`reads/${job}`)} />
+  </section>
+{/if}

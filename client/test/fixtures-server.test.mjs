@@ -279,7 +279,7 @@ test("Decisions: a restore is refused while 100 watches wait (R6-41)", async () 
   const closed = async () => (await get("decisions")).decisions.find((d) => d.id === "w-2");
   const { undo } = await closed();
   let last;
-  while ((await get("watches")).filter((w) => w.state === "waits").length < 100) last = (await post("watches", { text: "more" }))[1];
+  while ((await get("watches")).filter((w) => w.state === "waits").length < 100) last = (await post("watches", { text: `more ${last?.id}` }))[1];
   assert.equal((await post("watches", { text: "more" }))[0], 409);
   assert.equal((await closed()).undo, null);
   assert.equal((await post("watches/w-2/restore"))[0], 409);

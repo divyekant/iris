@@ -212,6 +212,21 @@ test("before the answer, the page shows the new value of a change and what Iris 
   await end(page);
 });
 
+test("a request that is gone says so in words of Iris, and a page that gets no answer has one way on", async () => {
+  let code = 404;
+  const { page } = await start(DESKTOP, { fail: ({ path }) => (path === "changesets/cs-90" ? code : 0) });
+  await says(page, "Iris does not have this request.");
+  await says(page, "It is not here any more, or its address is wrong.");
+  await end(page);
+  code = 500;
+  const lost = await start(PHONE, { fail: ({ path }) => (path === "changesets/cs-90" ? code : 0) });
+  await says(lost.page, "Iris cannot show this request now.");
+  code = 0;
+  await button(lost.page, "Try again").click();
+  await button(lost.page, "Approve both").waitFor();
+  await end(lost.page);
+});
+
 test("the engine is down: the person cannot decide, and the page works again when it is back", async () => {
   let down = false;
   const { page, sent } = await start(DESKTOP, { fail: () => (down ? "down" : 0) });
