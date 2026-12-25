@@ -13,11 +13,11 @@
 
   let { places }: { places: Snippet } = $props();
   let box = $state<HTMLElement>();
-  let days = $state(false);
   const bar = $derived(dock.bar);
   const words = $derived(bar?.words);
+  const days = $derived(dock.open === "days");
   $effect(() => {
-    if (!bar?.later || dock.mode !== "steps") days = false;
+    if (days && (!bar?.later || dock.mode !== "steps")) dock.open = "";
   });
   // A question takes the place of the button that asked it. The keyboard goes on at the answer that changes nothing.
   $effect(() => {
@@ -29,7 +29,7 @@
     return say ? { ...step, label: say, icon: "down", act: () => dock.seat?.read(on) } : { ...step, icon: undefined };
   }
   const write = (dock.write = () =>
-    change(() => (dock.writing = true), {
+    change(() => (dock.open = "words"), {
       then() {
         const field = box?.querySelector("textarea");
         field?.focus({ preventScroll: true });
@@ -37,7 +37,7 @@
       },
     }));
   function shut(sent = false) {
-    change(() => (dock.writing = false), {
+    change(() => (dock.open = ""), {
       then() {
         if (sent) return;
         box?.querySelector<HTMLElement>("[data-k='main']")?.focus({ preventScroll: true });
@@ -68,7 +68,7 @@
       {/if}
       {#if !dock.line || dock.typed}{@render tell()}{/if}
       <div class="steps" role="group" aria-label="What you can do">
-        {#if bar.later}<Btn label="Later" icon="clock" tone="slot" open={days} act={() => change(() => (days = !days))} />{/if}
+        {#if bar.later}<Btn label="Later" icon="clock" tone="slot" open={days} act={() => change(() => (dock.open = days ? "" : "days"))} />{/if}
         {#if bar.main && words?.open && !dock.typed}<Btn {...words.open} tone="slot" act={write} />{/if}
         {#each bar.small ?? [] as step (step.label)}<Btn {...step} tone="slot" />{/each}
         {#if bar.no}<Btn {...bar.no} icon={undefined} k="no" />{/if}
@@ -82,7 +82,7 @@
           {@render into("main")}
         {/if}
       </div>
-      {#if bar.later && days}<Later {...bar.later} close={() => change(() => (days = false))} />{/if}
+      {#if bar.later && days}<Later {...bar.later} close={() => change(() => (dock.open = ""))} />{/if}
     {/if}
   </div>
 </div>

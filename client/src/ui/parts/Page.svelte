@@ -4,7 +4,7 @@
 -->
 <script lang="ts">
   import type { Snippet } from "svelte";
-  import { dock, type Seat, type Words } from "../dock.svelte.ts";
+  import { dock, type Words } from "../dock.svelte.ts";
   import { change, moving } from "../motion";
   import { back, backName, called, nav } from "../nav.svelte.ts";
   import { address } from "../route";
@@ -51,7 +51,7 @@
   });
 
   // The phone: the answers are in the bar of the frame, and the words of the person are in the page until they open the field.
-  const draft = $derived(screen.small && bar?.words?.text.trim() && !dock.writing ? bar.words : undefined);
+  const draft = $derived(screen.small && bar?.words?.text.trim() && dock.open !== "words" ? bar.words : undefined);
   // A step says this until the person saw the end of the words that it acts on.
   const say = $derived({ text: bar?.read ?? "", mine: draft ? (draft.by ? "Read the draft" : "Read it") : "" });
   let far = $state({ text: false, mine: false });
@@ -74,11 +74,7 @@
   }
   $effect(() => {
     if (!has) return;
-    const seat: Seat = { get bar() { return bar; }, unread: (words) => (far[words] ? say[words] : ""), read };
-    dock.seat = seat;
-    return () => {
-      if (dock.seat === seat) (dock.seat = null), (dock.writing = false);
-    };
+    return dock.take({ get bar() { return bar; }, unread: (words) => (far[words] ? say[words] : ""), read });
   });
   $effect(() => {
     void [draft, dock.room];

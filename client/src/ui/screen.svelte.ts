@@ -24,6 +24,7 @@ export function fit(match: (query: string) => Pick<MediaQueryList, "matches" | "
     screen.high = Math.round(view.height);
     document.documentElement.style.setProperty("--keys", `${Math.max(0, Math.round(innerHeight - view.height - view.offsetTop))}px`);
   };
+  keys();
   view?.addEventListener("resize", keys);
   view?.addEventListener("scroll", keys);
 }

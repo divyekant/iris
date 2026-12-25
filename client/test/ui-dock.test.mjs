@@ -155,6 +155,21 @@ test("a question and the days of Later step the page back, and a press on the pa
   await page.close();
 });
 
+test("the days of Later close when another page takes the bar", async () => {
+  const page = await start("#/brief/c-2");
+  await page.evaluate(() => (location.hash = "#/brief/c-3"));
+  await button(page, "Approve").waitFor();
+  await button(page, "Later").tap();
+  await page.getByRole("group", { name: /Bring it back/ }).waitFor();
+  await page.goBack();
+  await button(page, "Approve").waitFor({ state: "detached" });
+  await settle(page);
+  assert.ok((await bar(page)).includes("Later"), "This page can wait too.");
+  assert.equal(await page.getByRole("group", { name: /Bring it back/ }).count(), 0);
+  assert.equal(await button(page, "Later").getAttribute("aria-expanded"), "false");
+  await page.close();
+});
+
 test("the bar stands above the keyboard of the phone", async () => {
   const page = await start("#/brief/c-2");
   const bottom = () => dock(page).evaluate((e) => e.getBoundingClientRect().bottom);
@@ -165,6 +180,11 @@ test("the bar stands above the keyboard of the phone", async () => {
   assert.equal(await bottom(), 492);
   await keys(844);
   assert.equal(await bottom(), 836);
+  // The keyboard can be open when Iris starts.
+  await page.addInitScript(() => Object.defineProperty(visualViewport, "height", { value: 500, configurable: true }));
+  await page.reload();
+  await dock(page).waitFor();
+  assert.equal(await bottom(), 492);
   await page.close();
 });
 

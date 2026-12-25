@@ -14,8 +14,17 @@ export type Seat = {
 
 class Dock {
   seat = $state.raw<Seat | null>(null);
-  /** The field for the words of the person is open. */
-  writing = $state(false);
+  /** What the person opened in the bar: the field for their words, or the days of Later. It belongs to the page that has the seat. */
+  open = $state<"" | "words" | "days">("");
+
+  /** A page takes the seat. The result gives it back, but only while this page still has it. */
+  take(seat: Seat): () => void {
+    const set = (to: Seat | null) => ((this.seat = to), (this.open = ""));
+    set(seat);
+    return () => {
+      if (this.seat === seat) set(null);
+    };
+  }
 
   /** Opens the field. The bar sets it, because the keyboard of a phone opens only when the field gets the focus in the press itself. */
   write: () => void = () => {};
@@ -26,7 +35,7 @@ class Dock {
   mode: "places" | "steps" | "field" | "ask" = $derived.by(() => {
     const { ask, words, later, small, no, main } = this.bar ?? {};
     if (ask) return "ask";
-    if (words) return this.writing ? "field" : "steps";
+    if (words) return this.open === "words" ? "field" : "steps";
     return later || small?.length || no || main ? "steps" : "places";
   });
   /** The words of the person have a line of their own above the answers: the way into the field, or the step that sends the words. */
