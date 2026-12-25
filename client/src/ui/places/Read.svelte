@@ -8,7 +8,7 @@
   import { shop } from "../brief";
   import { live } from "../load.svelte.ts";
   import { open } from "../nav.svelte.ts";
-  import { by, distrusted, opened, reader, type Origin as Mail } from "../origin";
+  import { by, opened, reader, unsure, type Origin as Mail } from "../origin";
   import Facts from "../parts/Facts.svelte";
   import Lost from "../parts/Lost.svelte";
   import Near from "../parts/Near.svelte";
@@ -46,7 +46,7 @@
   const entry = $derived(did.made ? did.made.entry : it?.undo);
   const undo = (entry: string) => takeBack(id, doc, () => undecide(id, entry));
 
-  const bad = $derived(!!it && distrusted(it.from));
+  const bad = $derived(!!it && unsure(it.from));
   const who = $derived(it && by(it.item.publisher, bad));
   const line = $derived([party(who), ago(item?.published)].filter(Boolean).join(", "));
   const facts = $derived([

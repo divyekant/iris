@@ -187,6 +187,11 @@ test("something to read from a dangerous mail: the page has the address of the s
   await page.getByRole("heading", { name: "Something to read", exact: true }).waitFor();
   assert.deepEqual((await text(page)).split("\n").filter((line) => line.includes("Mail Weekly") && !line.includes("Calls itself")), []);
   await page.close();
+  // The page cannot know that a mail is dangerous when it does not load.
+  const lost = await at(DESKTOP, { "items/f-5001": (i) => ({ ...i, title: "Mail Weekly, issue 12", publisher: { ...i.publisher, ...from } }), "messages/m-55100": 503 }, MAIL);
+  await lost.getByRole("heading", { name: "Something to read", exact: true }).waitFor();
+  assert.doesNotMatch(await text(lost), /Mail Weekly/);
+  await lost.close();
 });
 
 test("a rule puts an older thing in the bundle after the page: Done leaves it, and the page shows it", async () => {
