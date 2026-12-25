@@ -21,9 +21,12 @@ export async function serve(name) {
   after(() => vite.close());
   await vite.listen();
   const base = vite.resolvedUrls.local[0];
+  // Vite builds each file at its first request. On a busy computer, that alone can take more than 5 seconds.
+  let warm = false;
   async function start(options, hash = "", path = "?look=new") {
     const page = await browser.newPage(options);
-    page.setDefaultTimeout(5000);
+    page.setDefaultTimeout(warm ? 5000 : 30_000);
+    warm = true;
     page.errors = [];
     page.on("pageerror", (e) => page.errors.push(String(e)));
     await page.goto(base + path + hash);
