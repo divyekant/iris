@@ -62,6 +62,8 @@
     intent?: string;
     /** The draft that the next press changes in place, with its account. */
     draft?: Changing | null;
+    /** What the draft said when it came into this form (`says`). */
+    base?: string;
   };
   function storage(): Storage | undefined {
     try {
@@ -153,6 +155,21 @@
   // The Gmail draft that the next press changes in place, after "Change and send".
   // It holds only for its own account: a press from another account makes a new draft.
   let changing = $state<Changing | null>(saved?.draft && typeof saved.draft === "object" ? saved.draft : null);
+  /** The mail as text, to know if the person changed the draft that came into the form. */
+  const words = (m: Saved) => JSON.stringify([unique(m.to), unique(m.cc), unique(m.bcc ?? []), (m.files ?? []).map((f) => [f.sha256, f.name, f.type]), m.subject, m.body, m.toText ?? "", m.ccText ?? "", m.bccText ?? ""]);
+  const says = () => words({ account, to, cc, bcc, files, subject, body, key, sig, flags, toText, ccText, bccText });
+  // A form that an older Iris saved has no `base`. If it says what the draft says, that is its base.
+  // Else Iris cannot know which words are of the person.
+  const drafted = opened ? words(fromDraft(opened)) : undefined;
+  let base = form?.base ?? (!form || says() === drafted ? drafted : undefined);
+  /** The words of the draft go into the form. */
+  function fill(d: DraftContent) {
+    [to, cc, bcc, files, body, toText, ccText, bccText] = [unique(d.to), unique(d.cc), unique(d.bcc), d.attachments, d.body, "", "", ""];
+    if (!thread) [account, subject] = [d.account, d.subject];
+    copy = cc.length > 0;
+    blind = bcc.length > 0;
+    base = says();
+  }
   const target_ = () => (changing && (thread || account === changing.account) ? changing.draft : null);
 
   // The parent is part of the content: a reply to a new parent is a new mail.
@@ -175,7 +192,7 @@
   // Save each part of the form that a reload must keep: the text of an address
   // not yet a chip, and the warnings that the next press sends, too.
   $effect(() => {
-    const form: Saved = { account, to, cc, bcc, files, subject, body, key, sig, flags, toText, ccText, bccText, intent, draft: changing };
+    const form: Saved = { account, to, cc, bcc, files, subject, body, key, sig, flags, toText, ccText, bccText, intent, draft: changing, base };
     if (write) return;
     try {
       storage()?.setItem(place, JSON.stringify(form));
@@ -382,8 +399,12 @@
           const locked = read && changing === stale && !!shutBy(d);
           if (locked) lock(stale.draft, d);
           else if (answer?.stale && d && changing === stale) {
-            changing = { ...stale, version: d.version };
-            problem = "This draft has other words in another place. If you press Send again, your words here take their place.";
+            // Only words that are of the person for sure can go over the newer ones.
+            const mine = says() !== base;
+            changing = base === undefined ? null : { ...stale, version: d.version };
+            if (!mine) fill(d);
+            problem = base === undefined ? "This draft changed in another place, and Iris does not know which words here are yours. The draft stays as it is. If you press Send again, your words here go as a new mail."
+              : mine ? "This draft has other words in another place. If you press Send again, your words here take their place." : "This draft changed in another place. Here are its words of now. Read them, then press Send again.";
           }
         }
       }
@@ -485,10 +506,7 @@
       if (!alive || write !== id) return;
       keep(null, write);
       clearTimeout(timer);
-      [to, cc, bcc, files, body, toText, ccText, bccText] = [unique(d.to), unique(d.cc), unique(d.bcc), d.attachments, d.body, "", "", ""];
-      if (!thread) [account, subject] = [d.account, d.subject];
-      copy = cc.length > 0;
-      blind = bcc.length > 0;
+      fill(d);
       changing = update ? { draft, account: d.account, version: d.version } : null;
       // A new write: a new key, also when the content is the same as the stopped one.
       sig = "";

@@ -4,24 +4,28 @@
 -->
 <script lang="ts">
   import { NO_ANSWER } from "../../api";
-  import { fileLine, PROVIDER } from "../../format";
+  import { fileLine } from "../../format";
+  import { halted, wait } from "../leaving.svelte";
   import { go } from "../nav.svelte.ts";
-  import type { Reply } from "../reply.svelte.ts";
+  import type { Mailed } from "../sending.svelte.ts";
   import { screen } from "../screen.svelte.ts";
   import Command from "./Command.svelte";
   import Mine from "./Mine.svelte";
   import Track from "./Track.svelte";
   import Way from "./Way.svelte";
 
-  let { reply }: { reply: Reply } = $props();
-  /** The hold of the Outbox. */
-  const HOLD = 60;
+  let { reply }: { reply: Mailed } = $props();
   let now = $state(Date.now());
   const { out, state: way } = $derived(reply);
-  const leaves = $derived(way.state === "waiting" && way.sending && !way.bcc_check ? way.leaves_at : null);
-  const left = $derived(leaves ? Math.max(0, Math.ceil((Date.parse(leaves) - now) / 1000)) : HOLD);
+  const halt = halted();
+  const held = $derived.by(() => {
+    if (way.state === "waiting" && !reply.gone) return wait({ ...way, leaves: way.leaves_at }, now, halt.why);
+    // Iris saves nothing either while it makes no change at all.
+    return way.state === "saving" && halt.why ? wait({ sending: true, leaves: null }, now, halt.why) : undefined;
+  });
+  const counts = $derived(held?.part !== undefined);
   $effect(() => {
-    if (!leaves) return;
+    if (!counts) return;
     now = Date.now();
     const clock = setInterval(() => (now = Date.now()), 1000);
     return () => clearInterval(clock);
@@ -40,13 +44,10 @@
     if (way.state === "stopped") return `This mail did not leave. ${way.reason}`;
     if (way.state === "review") return "Waits for your yes";
     if (reply.gone) return "Leaves now";
-    if (way.state === "saving") return "Iris saves it";
-    if (!way.sending) return "Waits, because sending is off";
-    if (way.bcc_check) return `Waits, because Iris did not check yet that ${PROVIDER[way.bcc_check] ?? way.bcc_check} hides Bcc`;
-    return left ? `Leaves in ${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}` : "Leaves now";
+    return held?.note ?? "Iris saves it";
   });
   const on = $derived(reply.going && way.state !== "stopped");
-  const stop = $derived(on && !reply.gone ? { label: "Stop it", act: () => void reply.stop(), busy: reply.stopping ? "Stopping" : undefined } : undefined);
+  const stop = $derived(on && reply.canStop ? { label: "Stop it", act: () => void reply.stop(), busy: reply.stopping ? "Stopping" : undefined } : undefined);
 </script>
 
 {#if out}
@@ -55,10 +56,12 @@
       {#if out.form?.cc.length}<small class="fine muted">Cc {out.form.cc.join(", ")}</small>{/if}
       {#if out.form?.bcc?.length}<small class="fine muted">Bcc {out.form.bcc.join(", ")}</small>{/if}
       {#if out.form?.files?.length}<small class="fine muted">{fileLine(out.form.files)}</small>{/if}
-      {#if leaves && !reply.gone}<Track part={1 - left / HOLD} label="The time until it leaves" />{/if}
+      {#if held?.part !== undefined}<Track part={held.part} label="The time until it leaves" />{/if}
     </Mine>
     {#if way.state === "stopped" && way.left}
       <p class="note" role="status">{way.left === "yes" ? way.reason : NO_ANSWER}</p>
+    {:else if halt.why && held}
+      <p class="note" role="status">{way.state === "saving" ? "Iris did not save your mail yet." : "Your mail waits in the Outbox."} You can still stop it.</p>
     {:else if way.state === "waiting" && !way.sending}
       <p class="note" role="status">Your mail waits in the Outbox. To turn sending on, run this on the machine that runs Iris:</p>
       <Command text="iris sending on" />

@@ -612,12 +612,12 @@ test("a draft of a reply shows its words when Iris cannot read the conversation,
 
 /** What the engine says of a draft that no press can change now, and what the page says and offers. */
 const SHUT = [
-  [{ send: { state: "saving" } }, "Iris saves this draft now, from another place.", ""],
-  [{ send: { state: "waiting", draft: "d-7", sending: true, leaves_at: null } }, "This draft is on its way, from another place.", "Open Activity"],
-  [{ send: { state: "review", draft: "d-7", reason: null } }, "This draft waits for your yes.", "Open your brief"],
-  [{ send: { state: "sent", draft: "d-7" } }, "This draft left already, from another place.", "Open Activity"],
-  [{ send: { state: "stopped", reason: "No answer.", draft: "d-7", left: "maybe" } }, "Iris does not know if this draft left.", undefined],
-  [{ send: { state: "stopped", reason: "The mail went out from Gmail.", draft: "d-7", left: "yes" } }, "This draft left already. Look for it in your sent mail.", undefined],
+  [{ send: { state: "saving" } }, "Iris saves this draft now, from another place.", "See the mail"],
+  [{ send: { state: "waiting", draft: "d-7", sending: true, leaves_at: null } }, "This draft is on its way, from another place.", "See the mail"],
+  [{ send: { state: "review", draft: "d-7", reason: null } }, "This draft waits for your yes.", "See the mail"],
+  [{ send: { state: "sent", draft: "d-7" } }, "This draft left already, from another place.", "See the mail"],
+  [{ send: { state: "stopped", reason: "No answer.", draft: "d-7", left: "maybe" } }, "Iris does not know if this draft left.", "See the mail"],
+  [{ send: { state: "stopped", reason: "The mail went out from Gmail.", draft: "d-7", left: "yes" } }, "This draft left already. Look for it in your sent mail.", "See the mail"],
   [{ send: null }, "Iris cannot change this draft now.", "Make a new mail"],
   [undefined, "Iris does not have this draft any more.", "Make a new mail"],
 ];
@@ -647,15 +647,8 @@ for (const [now, says, next] of SHUT)
         const later = await open(`write/${place}`);
         await later.says(says);
         assert.ok(!later.button("Send") && later.target.textContent.includes("My own words") && later.button("Discard"));
-        if (next) await later.press(next);
-        if (next === undefined) assert.ok(!later.button("Open Activity") && !later.button("Make a new mail"));
-        else if (!next) {
-          // No other place has the mail yet, so this page follows it.
-          assert.ok(!later.button("Open Activity"));
-          engine.drafts[place][1].send = { state: "waiting", draft: place, sending: true, leaves_at: null };
-          await later.says("This draft is on its way, from another place.");
-          assert.ok(later.button("Open Activity"));
-        } else if (next.startsWith("Open")) assert.equal(nav.place, next === "Open Activity" ? "activity" : "brief");
+        await later.press(next);
+        if (next === "See the mail") assert.equal(nav.page, place);
         else await until(() => (later.flushSync(), later.field("body")?.value === "My own words"));
         if (next === "Make a new mail") {
           engine.write = () => [201, { write: "cs-5" }];
@@ -857,6 +850,7 @@ test("a stop of a draft that became another draft opens that one, with the words
   await page.press("Stop it");
   await until(() => nav.page === "write/d-3");
   assert.equal(nav.deep, deep);
+  assert.equal(window.sessionStorage.getItem("iris.write.d-17.next"), "d-3");
   assert.deepEqual([store("d-17"), store("d-17.taken"), store("d-3").body], [null, null, "Hi Sam, one more thing."]);
   page.destroy();
   const next = await open("write/d-3");

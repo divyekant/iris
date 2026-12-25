@@ -12,7 +12,7 @@ const SMALL = { ...PHONE, viewport: { width: 320, height: 480 } };
 for (const [name, options] of [["desktop", DESKTOP], ["phone", PHONE], ["small phone", SMALL]]) {
   const small = options !== DESKTOP;
   test(`${name}: a new mail, from the first letter to Stop it`, async () => {
-    const page = await start(options, "#/brief/write");
+    const page = await start(options, "#/brief/write", undefined, "apply");
     const mails = [];
     page.on("request", (r) => r.url().endsWith("/api/write") && mails.push(r.postDataJSON()));
     await button(page, "Attach").waitFor();

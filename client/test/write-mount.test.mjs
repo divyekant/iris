@@ -1200,6 +1200,69 @@ test("#/write/d-N: a draft that changed in another window is replaced only after
   }
 });
 
+test("#/write/d-N: a form that nobody changed takes the words of the other window, also after a reload (R6-28)", async () => {
+  const DRAFT = { draft: "d-7", account: "a-1", thread: null, to: ["sam@okafor.example"], cc: [], bcc: [], subject: "Dinner", body: "Hi Sam,\n", attachments: [], change: "update", version: "1" };
+  for (const reload of [false, true, "a form of an older Iris"]) {
+    window.sessionStorage.clear();
+    const now = { ...DRAFT, to: ["sam@okafor.example", "kim@example.com"], body: "Newer words.\n", version: "2" };
+    const net = serve((path, method, body) => {
+      if (method === "POST" && path === "write") return body.version === "2" ? [201, { write: "cs-1" }] : [409, { error: "This draft changed in another place.", stale: true }];
+      if (path === "write/cs-1") return [200, { state: "saving" }];
+      return path === "drafts/d-7" ? [200, now] : [404, { error: "Not found." }];
+    });
+    let app = await mount("/src/views/Write.svelte", { start: { accounts: ACCOUNTS, change: DRAFT }, every: 20 });
+    try {
+      app.flushSync();
+      if (reload) {
+        app.destroy();
+        const { base, ...older } = JSON.parse(window.sessionStorage.getItem("iris.write.d-7"));
+        assert.ok(base);
+        if (reload !== true) window.sessionStorage.setItem("iris.write.d-7", JSON.stringify(older));
+        app = await mount("/src/views/Write.svelte", { start: { accounts: ACCOUNTS, change: reload === true ? now : DRAFT }, every: 20 });
+        app.flushSync();
+      }
+      press(app);
+      await until(() => (app.flushSync(), text(app.target).includes("Here are its words of now. Read them, then press Send again.")));
+      assert.equal(app.target.querySelector("textarea").value, "Newer words.\n");
+      press(app);
+      await until(() => net.posts().length === 2);
+      const { body } = net.posts()[1];
+      assert.deepEqual([body.version, body.body, body.to], ["2", "Newer words.\n", now.to]);
+    } finally {
+      app.destroy();
+      net.restore();
+    }
+  }
+});
+
+test("#/write/d-N: a form of an older Iris that does not say what the draft says never goes over the draft (R6-28)", async () => {
+  const DRAFT = { draft: "d-7", account: "a-1", thread: null, to: ["sam@okafor.example"], cc: [], bcc: [], subject: "Dinner", body: "Newer words.\n", attachments: [], change: "update", version: "2" };
+  for (const version of ["1", undefined]) {
+    window.sessionStorage.clear();
+    window.sessionStorage.setItem("iris.write.d-7", JSON.stringify({ account: "a-1", to: DRAFT.to, cc: [], subject: "Dinner", body: "Older words.\n", key: "k-1", sig: "", flags: [], draft: { draft: "d-7", account: "a-1", version } }));
+    const net = serve((path, method, body) => {
+      if (method === "POST" && path === "write") return body.draft ? [409, { error: "This draft changed in another place.", stale: true }] : [201, { write: "cs-1" }];
+      if (path === "write/cs-1") return [200, { state: "saving" }];
+      return path === "drafts/d-7" ? [200, DRAFT] : [404, { error: "Not found." }];
+    });
+    const app = await mount("/src/views/Write.svelte", { start: { accounts: ACCOUNTS, change: DRAFT }, every: 20 });
+    try {
+      app.flushSync();
+      press(app);
+      await until(() => (app.flushSync(), text(app.target).includes("The draft stays as it is. If you press Send again, your words here go as a new mail.")));
+      assert.equal(app.target.querySelector("textarea").value, "Older words.\n");
+      press(app);
+      await until(() => net.posts().length === 2);
+      const [before, now] = net.posts().map((p) => p.body);
+      assert.deepEqual([now.draft, now.version, now.account, now.body], [undefined, undefined, "a-1", "Older words.\n"]);
+      assert.ok(now.key !== before.key);
+    } finally {
+      app.destroy();
+      net.restore();
+    }
+  }
+});
+
 test("#/write/d-N: when another window sends the draft, the words stay and Send goes away (R6-28)", async () => {
   const DRAFT = { draft: "d-7", account: "a-1", thread: null, to: ["sam@okafor.example"], cc: [], bcc: [], subject: "Dinner", body: "Hi Sam,\n", attachments: [], change: "update", version: "1" };
   for (const [refuse, now, says, next] of [
