@@ -139,6 +139,11 @@ topic, the reason of the change, the goal of the job, the name or the address of
 the text of the watch, or the name of the rule. `since` is `null` for a commitment with no
 `defer` entry in the ledger. The list has the deferred commitments too.
 
+**Hostile mail**: an item whose mail is hostile is not in Later, not in `count` and not in
+`away`, as for each read of an item (issue 112). For a commitment, set aside and remove give
+404. The status and the row do not change, so if the mail is not hostile again, the thing is
+in Later or in the brief as before.
+
 ### The brief
 
 - `conversations`, `gate` and `review` leave out what is away: their lists, counts and pages
@@ -170,7 +175,7 @@ that takes the decision back now.
 |---|---|---|---|
 | `item` | the state verb | `ledger.at` of an applied or undone entry that the person decided | `/api/ledger/{id}/undo`, while `ledger_can_undo` has the entry |
 | `sender` | `accept`, `decline`, `trust`, `reopen` | the new table `sender_decision` | `/api/senders/{id}/reopen`, for the newest decision of a sender if it is not `reopen` |
-| `change` | `deny` | `changeset_action.decided_at` of the denied actions, by change and time | `null` |
+| `change` | `deny` | `changeset_action.decided_at` of the actions in `denied` with `decided_by = 'person'`, by change and time. An action that the engine denied is not in the list and not in `count` | `null` |
 | `topic` | `accept`, `decline` | `matter.decided_at` of a matter that Iris proposed | `null` |
 | `rule` | `accept`, `dismiss` | `rule_proposal.updated_at` | `/api/policy/remove` for an accepted rule that the active policy has |
 | `watch` | `close` | the new column `watch.removed_at` | `/api/watches/{id}/restore` |
@@ -181,13 +186,17 @@ that takes the decision back now.
   deletes the rows with the sender. The migration copies each accept, trust and decline
   that `sender` holds, with its stored time. An older reopen has no time, so it is not in
   the list.
-- `POST /api/watches/{id}/remove` sets `removed_at` in place of the delete. Each read of a
-  watch leaves a removed watch out. `POST /api/watches/{id}/restore` sets it to NULL, and
-  refuses (409) when 100 watches wait already. A watch that the person removed before the
-  migration has no record. The tool `watch_remove` and `iris watch remove` delete the row, as
-  now: an agent can call them, and Iris cannot know who did. So the list has only the
-  removals of the web client, and nobody can restore the others. A restored watch is not a
-  closed watch, so it leaves the list.
+- `POST /api/watches/{id}/remove` sets `removed_at` in place of the delete. Each read of
+  a watch, the check for new mail and the limit of 100 leave a removed watch out. So a
+  removed watch gets no match, and its place is free. `POST /api/watches/{id}/restore`
+  sets it to NULL, and refuses (409) when 100 watches wait already and this one would
+  wait too. The list then gives `undo: null`. A watch that waited finds the mail that
+  came while it was removed, at the next check, because it searches from its start. A
+  watch that the person removed before the migration has no record. The tool
+  `watch_remove` and `iris watch remove` delete the row, as now: an agent can call them,
+  and Iris cannot know who did. So the list has only the removals of the web client, and
+  nobody can restore the others. A restored watch is not a closed watch, so it leaves
+  the list.
 - An item whose mail is hostile has the title `null` (issue 112), as in the ledger.
 - A decision that the person took back stays in the list with `undone: true`, except a
   watch.
@@ -286,11 +295,16 @@ scripts/local-ci/run.sh
 The migrations run at the first start. An older program refuses the newer store, as for each
 migration.
 
+To roll back, use the steps of `docs/DEPLOYMENT.md`: restore the backup that you made with
+`iris backup` before the update, then start the older program. The decisions, days and
+ledger entries after that backup are lost, and the next sync gets the mail again. If there
+is no backup, go forward: a new version can stop the use of the tables, and they can stay.
+
 ## Risks
 
 A thing that stays hidden by mistake is the main risk. The mark, the day and the condition
-"waits" each show the thing when in doubt, and "Later" lists it all the time. To roll back,
-revert the PR: the tables have no other reader.
+"waits" each show the thing when in doubt, and "Later" lists it all the time. "Rollout" has
+the steps to roll back.
 
 ## Plan
 
