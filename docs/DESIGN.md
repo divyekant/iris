@@ -4,7 +4,7 @@ This file is the source of truth for each visual decision: colors, type, spacing
 and the shared parts of the user interface (UI). Read it before you change a
 screen. If the product has no UI, write "No UI." below and keep the file.
 
-A new look replaces this one (decision D15, `docs/specs/2026-12-25-new-look.md`).
+A new look replaces this one (decision D39, `docs/specs/2026-12-25-new-look.md`).
 It is in `client/src/ui/`, and `?look=new` in the address starts it. The rules of the
 new look are in the section "The new look" at the end. The other sections describe the
 look that is on now.

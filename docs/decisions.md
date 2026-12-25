@@ -15,7 +15,7 @@ edit an old entry. If a decision changes, add a new entry that names the old one
 - Links: <card, spec, PR, before/after page>
 ```
 
-## D15 (2026-12-25): Four places, one list of what needs you, and a phone design
+## D39 (2026-12-25): Four places, one list of what needs you, and a phone design
 
 - Decided by: dk ("Build it.", after 20 rated versions of a prototype)
 - Why: Each release added a view, so a person had to know which of 13 views
@@ -27,6 +27,7 @@ edit an old entry. If a decision changes, add a new entry that names the old one
   one (`?look=new`) until each function has its place. Then the old one goes.
 - Options not chosen: a change of the old views in place, one large PR, the View
   Transitions API and a component library. The spec gives the reasons.
+- Number: the table of D12 has the choices D1 to D38, so the next free number is D39.
 - Links: cards R6-20 to R6-28 and R6-38 to R6-44, `docs/specs/2026-12-25-new-look.md`
 
 ## D14 (2026-12-22): Iris runs a job itself, through the model API
