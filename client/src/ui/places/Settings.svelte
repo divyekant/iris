@@ -6,6 +6,7 @@
   import { stopState } from "../../stop.svelte.ts";
   import type { IconName } from "../icons";
   import { live, type Live } from "../load.svelte.ts";
+  import { refused } from "../model.svelte.ts";
   import { nav, pick } from "../nav.svelte.ts";
   import Group from "../parts/Group.svelte";
   import Head from "../parts/Head.svelte";
@@ -40,7 +41,7 @@
 <Group title="Iris">
   <Row {...row("mode", "toggle", "What Iris may do", offline ? { sub: "Nothing, until Iris answers" } : said(policy, (p) => modeRow(p, stop)))} />
   <Row {...row("rules", "rules", "Your rules", said(policy, rulesRow), /^(rules|rule\/.*|suggested\/.*)$/.test(nav.page))} />
-  <Row {...row("model", "spark", "What reads your mail", said(model, modelRow))} />
+  <Row {...row("model", "spark", "What reads your mail", said(model, (m) => modelRow(m, refused())))} />
   <Row {...row("measures", "bars", "How much Iris helps", said(measures, measuresRow))} />
 </Group>
 <Group title="Your mail">
