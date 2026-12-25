@@ -51,10 +51,7 @@ fn inverse(verb: &str) -> Option<Verb> {
 /// Gives [`Error::Undo`] if the entry has no undo now: it is in `writing`,
 /// final or undone, it changed no message, or an open undo has each message.
 pub fn undo(store: &Store, ledger: i64, now_ms: i64) -> Result<Vec<i64>> {
-    start(store, ledger, |c| {
-        let rest = rest(c, ledger)?;
-        make(c, ledger, &rest, now_ms)
-    })
+    start(store, ledger, |c| make(c, ledger, None, now_ms))
 }
 
 /// [`undo`] for the messages `messages` (row IDs) of a mailbox entry only: a
@@ -84,7 +81,7 @@ pub fn undo_messages(
         if part.is_empty() {
             return Ok(Vec::new());
         }
-        make(c, ledger, &part, now_ms)
+        make(c, ledger, Some(&part), now_ms)
     })
 }
 
@@ -130,27 +127,12 @@ fn part(c: &Connection, ledger: i64, messages: &[i64]) -> iris_changeset::Result
     Ok(part)
 }
 
-/// The messages of the entry that no open undo has and that are not back, if
-/// an undo of the entry is open. Else an empty list: the whole entry.
-fn rest(c: &Connection, ledger: i64) -> rusqlite::Result<Vec<i64>> {
-    let mut st = c.prepare(
-        "SELECT lm.message_id FROM ledger_message_back lm
-         JOIN message m ON m.id = lm.message_id AND m.gone_at IS NULL
-         WHERE lm.ledger_id = ?1 AND lm.done = 1 AND lm.back = 0 AND lm.open = 0
-           AND EXISTS (SELECT 1 FROM ledger_undo u JOIN changeset_action a ON a.id = u.action_id
-                       WHERE u.ledger_id = ?1
-                         AND coalesce(a.state, 'proposed') IN ('proposed', 'in_review', 'approved'))",
-    )?;
-    let rows = st.query_map([ledger], |r| r.get(0))?;
-    rows.collect()
-}
-
-/// Make the undo of the entry, or of the messages `part` of it. An empty
-/// `part` is the whole entry.
+/// Make the undo of the messages `part` of the entry ([`part`]), or of the
+/// entry: each message, or the messages that no open undo has.
 fn make(
     c: &Connection,
     ledger: i64,
-    part: &[i64],
+    part: Option<&[i64]>,
     now_ms: i64,
 ) -> iris_changeset::Result<Vec<i64>> {
     let author = &Author {
@@ -166,12 +148,9 @@ fn make(
                     EXISTS (SELECT 1 FROM ledger_undo u JOIN changeset_action o ON o.id = u.action_id
                             WHERE u.ledger_id = l.id
                               AND coalesce(o.state, 'proposed')
-                                  IN ('proposed', 'in_review', 'approved')
-                              -- Two part undos can be open together.
-                              AND (?2 OR NOT EXISTS (
-                                SELECT 1 FROM ledger_undo_part p WHERE p.action_id = o.id)))
+                                  IN ('proposed', 'in_review', 'approved'))
              FROM ledger l JOIN changeset_action a ON a.id = l.action_id WHERE l.id = ?1",
-            params![ledger, part.is_empty()],
+            [ledger],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
         )
         .optional()?;
@@ -179,7 +158,9 @@ fn make(
     if !matches!(state.as_str(), "applied" | "failed") || undo != "inverse" {
         return Err(refused(format!("l-{ledger} has no undo: it is {state}")));
     }
-    if open {
+    // While part undos are open, only a message that is free can start one. An
+    // entry with no messages has none, so one undo of it is open at a time.
+    if open && !free(c, ledger)? {
         return Err(refused(format!("an undo of l-{ledger} is open")));
     }
     let verb_back = inverse(&verb).ok_or_else(|| refused(format!("{verb} has no undo")))?;
@@ -189,7 +170,7 @@ fn make(
     let args = if verb == "draft" {
         change_args(c, ledger)?
     } else {
-        if !restore && !done(c, ledger, part, false)? {
+        if !restore && !free(c, ledger)? {
             return Err(refused(format!(
                 "l-{ledger} changed no message that is in the mirror and not back"
             )));
@@ -203,9 +184,37 @@ fn make(
     };
     let why = format!("Undo of l-{ledger}");
     let cs = iris_changeset::create_in(c, author, now_ms)?;
-    add(c, cs, 1, verb_back, &args, &why, ledger, part)?;
-    if verb == "trash" && done(c, ledger, part, true)? {
-        add(c, cs, 2, Verb::Archive, "{}", &why, ledger, part)?;
+    let first = add(c, cs, 1, verb_back, &args, &why, ledger)?;
+    match part {
+        Some(part) => {
+            for m in part {
+                c.execute(
+                    "INSERT INTO ledger_undo_part(action_id, message_id) VALUES (?1, ?2)",
+                    [first, *m],
+                )?;
+            }
+        }
+        // The rest can have many messages: their IDs stay in SQLite.
+        None if open => {
+            c.execute(
+                "INSERT INTO ledger_undo_part(action_id, message_id)
+                 SELECT ?2, lm.message_id FROM ledger_message_back lm
+                 JOIN message m ON m.id = lm.message_id AND m.gone_at IS NULL
+                 WHERE lm.ledger_id = ?1 AND lm.done = 1 AND lm.back = 0 AND lm.open = 0",
+                [ledger, first],
+            )?;
+        }
+        None => {}
+    }
+    link(c, first, ledger, 1)?;
+    if verb == "trash" && no_inbox(c, ledger, first)? {
+        let second = add(c, cs, 2, Verb::Archive, "{}", &why, ledger)?;
+        c.execute(
+            "INSERT INTO ledger_undo_part(action_id, message_id)
+             SELECT ?2, message_id FROM ledger_undo_part WHERE action_id = ?1",
+            [first, second],
+        )?;
+        link(c, second, ledger, 2)?;
     }
     iris_changeset::submit_in(c, cs, author, &why, now_ms)?;
     #[allow(clippy::type_complexity)]
@@ -278,34 +287,39 @@ fn change_args(c: &Connection, ledger: i64) -> iris_changeset::Result<String> {
     }
 }
 
-/// True if the undo has a message to change: with `done`, not gone and not
-/// back, and in `part` if that is not empty. With `no_inbox`, a message
-/// whose `pre` has no `INBOX`.
-fn done(c: &Connection, ledger: i64, part: &[i64], no_inbox: bool) -> rusqlite::Result<bool> {
-    let mut st = c.prepare(
+/// True if an undo of a message of the entry can start now: with `done`, not
+/// gone, not back, and in no open undo.
+fn free(c: &Connection, ledger: i64) -> rusqlite::Result<bool> {
+    c.query_row(
+        "SELECT EXISTS (SELECT 1 FROM ledger_message_back lm
+           JOIN message m ON m.id = lm.message_id AND m.gone_at IS NULL
+           WHERE lm.ledger_id = ?1 AND lm.done = 1 AND lm.back = 0 AND lm.open = 0)",
+        [ledger],
+        |r| r.get(0),
+    )
+}
+
+/// True if step 1 (`first`) of the undo of a `trash` has a message with no
+/// `INBOX` before the trash, so the undo needs step 2.
+fn no_inbox(c: &Connection, ledger: i64, first: i64) -> rusqlite::Result<bool> {
+    c.query_row(
         "SELECT EXISTS (SELECT 1 FROM ledger_message_back lm
            JOIN message m ON m.id = lm.message_id AND m.gone_at IS NULL
            WHERE lm.ledger_id = ?1 AND lm.done = 1 AND lm.back = 0
-             AND (?3 IS NULL OR lm.message_id = ?3)
-             AND (NOT ?2 OR NOT EXISTS (SELECT 1 FROM json_each(lm.pre) WHERE value = 'INBOX')))",
-    )?;
-    let mut any = |m: Option<i64>| st.query_row(params![ledger, no_inbox, m], |r| r.get(0));
-    if part.is_empty() {
-        return any(None);
-    }
-    for &m in part {
-        if any(Some(m))? {
-            return Ok(true);
-        }
-    }
-    Ok(false)
+             AND NOT EXISTS (SELECT 1 FROM json_each(lm.pre) WHERE value = 'INBOX')
+             AND (NOT EXISTS (SELECT 1 FROM ledger_undo_part WHERE action_id = ?2)
+                  OR EXISTS (SELECT 1 FROM ledger_undo_part p
+                             WHERE p.action_id = ?2 AND p.message_id = lm.message_id)))",
+        [ledger, first],
+        |r| r.get(0),
+    )
 }
 
-/// Add action `n` of the undo to the draft `cs`, with its link to the entry
-/// (migration 23). The target is the entry: submit takes its messages from
-/// the ledger, so no list of message IDs is in memory (section 9). The rows
-/// of `part` limit it to these messages (migration 75).
-#[allow(clippy::too_many_arguments)]
+/// Add action `n` of the undo to the draft `cs`, and give its row ID. The
+/// target is the entry `ledger`: submit takes its messages from the ledger, so
+/// no list of message IDs is in memory (section 9). The rows of
+/// `ledger_undo_part` limit it to a part (migration 75). They come before the
+/// link ([`link`]).
 fn add(
     c: &Connection,
     cs: i64,
@@ -314,24 +328,21 @@ fn add(
     args: &str,
     why: &str,
     ledger: i64,
-    part: &[i64],
-) -> iris_changeset::Result<()> {
+) -> rusqlite::Result<i64> {
     let targets = serde_json::json!({ "ledger": [format!("l-{ledger}")] }).to_string();
     c.execute(
         "INSERT INTO changeset_action(changeset_id, revision, n, verb, targets, args, why)
          VALUES (?1, 1, ?2, ?3, ?4, ?5, ?6)",
         params![cs, n, verb.as_str(), targets, args, why],
     )?;
-    let action = c.last_insert_rowid();
-    for m in part {
-        c.execute(
-            "INSERT INTO ledger_undo_part(action_id, message_id) VALUES (?1, ?2)",
-            [action, *m],
-        )?;
-    }
+    Ok(c.last_insert_rowid())
+}
+
+/// Link the action to the entry that it undoes (migration 23).
+fn link(c: &Connection, action: i64, ledger: i64, step: i64) -> rusqlite::Result<()> {
     c.execute(
         "INSERT INTO ledger_undo(action_id, ledger_id, step) VALUES (?1, ?2, ?3)",
-        params![action, ledger, n],
+        params![action, ledger, step],
     )?;
     Ok(())
 }
