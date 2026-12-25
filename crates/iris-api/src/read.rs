@@ -1005,7 +1005,8 @@ fn bundle_sql(now: i64, rule: u32) -> (String, String) {
 
 /// The IDs of the feed items of the bundle of `rule` from the
 /// item row `newest` on, in the order of the bundle. What stands above
-/// `newest` is new for the person. Nothing when `newest` is not in the bundle
+/// `newest` is new for the person. A possible duplicate shows in the row of its
+/// original, so it comes with it. Nothing when `newest` is not in the bundle
 /// any more: then the person saw another list.
 pub(crate) fn unread_of_bundle(
     c: &rusqlite::Connection,
@@ -1014,11 +1015,17 @@ pub(crate) fn unread_of_bundle(
     now: i64,
 ) -> iris_store::Result<Vec<String>> {
     let (filter, order) = bundle_sql(now, rule);
+    let tails = tails(now);
     let mut st = c.prepare(&format!(
-        "WITH b AS (SELECT id, form, doc ->> '$.id' AS name, row_number() OVER (ORDER BY {order}) AS place
-                      FROM item WHERE {filter})
-         SELECT name FROM b WHERE form = 'feed' AND place >= (SELECT place FROM b WHERE id = ?1)
-          ORDER BY place"
+        "WITH RECURSIVE
+           b AS (SELECT id, form, row_number() OVER (ORDER BY {order}) AS place FROM item WHERE {filter}),
+           done(id, place) AS (
+             SELECT id, place FROM b WHERE form = 'feed' AND place >= (SELECT place FROM b WHERE id = ?1)
+             UNION
+             SELECT d.id, done.place FROM done JOIN item d ON d.duplicate_of = done.id
+              WHERE d.form = 'feed' AND d.id IN (SELECT id FROM item WHERE {tails}))
+         SELECT item.doc ->> '$.id' FROM done JOIN item ON item.id = done.id
+          ORDER BY done.place, done.id"
     ))?;
     let ids = st.query_map([newest], |r| r.get(0))?;
     Ok(ids.collect::<rusqlite::Result<_>>()?)

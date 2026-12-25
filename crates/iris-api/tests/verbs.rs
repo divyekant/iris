@@ -571,6 +571,23 @@ async fn a_bundle_is_done_and_comes_back_as_one() {
     }
 }
 
+/// The page of a bundle shows a possible duplicate in the row of its original. So
+/// Done and its undo take both, and what stands above the person's row stays.
+#[tokio::test]
+async fn done_on_a_bundle_takes_the_possible_duplicates_of_its_rows() {
+    let s = bundled("bundle-twice");
+    // f-6 shows with f-2, f-3 with f-6, and the pair of f-5 is new.
+    exec(&s, "UPDATE item SET duplicate_of = 2 WHERE id = 6");
+    exec(&s, "UPDATE item SET duplicate_of = 6 WHERE id = 3");
+    exec(&s, "UPDATE item SET duplicate_of = 5 WHERE id = 1");
+    let seen = r#"{"newest":"s-4"}"#;
+    let (code, made) = post(&s, "/api/brief/bundle-3/skip", seen).await;
+    assert_eq!((code, &made["changeset"]), (StatusCode::OK, &json!("cs-1")));
+    assert_eq!(statuses(&s), "new skipped skipped active new skipped");
+    post(&s, "/api/changesets/cs-1/unskip", "").await;
+    assert_eq!(statuses(&s), "new new new active new new");
+}
+
 /// The page of a bundle says what can go back, also for a new visit: the
 /// newest "Done" on the bundle of which a skip stands.
 #[tokio::test]
