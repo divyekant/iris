@@ -52,7 +52,7 @@ pub use export::{export, Exported};
 pub use files::{mail_file, mail_files, MailFile, MailFiles};
 pub use jobs::*;
 pub use later::{
-    later, remove_later, set_later, settle_later, Later, LaterPage, Thing, LATER_IN_BRIEF,
+    later, remove_later, rest, set_later, settle_later, Later, LaterPage, Thing, LATER_IN_BRIEF,
 };
 pub use ledger::{
     dismiss_unconfirmed, entry_messages, ledger, ledger_entry, undo_entry, unknown_messages,
@@ -175,6 +175,7 @@ fn routes(
         .route("/api/status", get(get_status))
         .route("/api/brief", get(get_brief))
         .route("/api/brief/{section}", get(get_brief_section))
+        .route("/api/brief/{section}/skip", post(post_skip))
         .route("/api/handled", get(get_handled))
         .route("/api/ledger", get(get_ledger))
         .route("/api/ledger/{id}", get(get_ledger_entry))
@@ -190,6 +191,7 @@ fn routes(
         .route("/api/later/remove", post(post_later_remove))
         .route("/api/gate", get(get_gate))
         .route("/api/gate/declined", get(get_declined))
+        .route("/api/senders/{id}", get(get_sender))
         .route("/api/senders/{id}/{answer}", post(post_answer))
         .route("/api/records", get(get_records))
         .route("/api/items", get(get_items))
@@ -201,6 +203,7 @@ fn routes(
             "/api/items/{id}/undo",
             get(get_item_undo).post(post_item_undo),
         )
+        .route("/api/items/{id}/done", post(post_done))
         .route("/api/items/{id}/{verb}", post(post_verb))
         .route("/api/search", get(get_search))
         .route("/api/people", get(get_people))
@@ -212,6 +215,7 @@ fn routes(
         .route("/api/changesets/{id}/would", get(get_would))
         .route("/api/changesets/{id}/decide", post(post_decide))
         .route("/api/changesets/{id}/withdraw", post(post_withdraw))
+        .route("/api/changesets/{id}/unskip", post(post_unskip))
         .route(
             "/api/changesets/{id}/comments",
             get(get_comments).post(post_comment),
@@ -833,7 +837,7 @@ async fn post_verb(
 /// The ledger entry of the last decision on the item, if the person can take
 /// it back now.
 async fn get_item_undo(State(s): State<Arc<Store>>, Path(id): Path<String>) -> Result<Response> {
-    Ok(last_decision(&s, &id)?.map_or_else(not_found, |u| Json(u).into_response()))
+    Ok(last_decision(&s, &id, now_ms())?.map_or_else(not_found, |u| Json(u).into_response()))
 }
 
 /// The person takes back a decision on the item. The answer is the item after it.
@@ -844,6 +848,32 @@ async fn post_item_undo(
 ) -> Result<Response> {
     let b = body(b)?;
     Ok(undo_decision(&s, &id, &b, now_ms())?.map_or_else(not_found, |d| Json(d).into_response()))
+}
+
+/// The person read a bundle: skip its feed items, from the newest one that the person saw on.
+async fn post_skip(
+    State(s): State<Arc<Store>>,
+    Path(section): Path<String>,
+    b: std::result::Result<Json<SkipBody>, JsonRejection>,
+) -> Result<Response> {
+    let b = body(b)?;
+    Ok(
+        skip_bundle(&s, &section, &b, now_ms())?
+            .map_or_else(not_found, |u| Json(u).into_response()),
+    )
+}
+
+/// The person takes back each skip of their changeset. The answer is `{}`.
+async fn post_unskip(
+    State(s): State<Arc<Store>>,
+    Path(id): Path<String>,
+    _: NoBody,
+) -> Result<Response> {
+    let Some(row) = changeset_row(&s, &id)? else {
+        return Ok(not_found());
+    };
+    undo_skips(&s, row, now_ms())?;
+    Ok(Json(serde_json::json!({})).into_response())
 }
 
 /// The senders that wait at the stranger gate.
@@ -876,6 +906,10 @@ async fn get_declined(
         q.after.as_deref(),
     )?;
     Ok(Json(page).into_response())
+}
+
+async fn get_sender(State(s): State<Arc<Store>>, Path(id): Path<String>) -> Result<Response> {
+    Ok(gate::one(&s, &id, now_ms())?.map_or_else(not_found, |d| Json(d).into_response()))
 }
 
 /// The answer of the person at the stranger gate: `accept`, `decline` or
@@ -1518,6 +1552,25 @@ async fn post_later(
     let b = body(b)?;
     let done = set_later(&s, &b.id, &b.until, now_ms())?;
     Ok(done.map_or_else(not_found, |t| Json(t).into_response()))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DoneBody {
+    seen: Vec<String>,
+}
+
+/// The person is done with a conversation until a new mail comes.
+async fn post_done(
+    State(s): State<Arc<Store>>,
+    Path(id): Path<String>,
+    b: std::result::Result<Json<DoneBody>, JsonRejection>,
+) -> Result<Response> {
+    let b = body(b)?;
+    let Some(done) = rest(&s, &id, &b.seen, now_ms())? else {
+        return Ok(not_found());
+    };
+    Ok(Json(serde_json::json!({ "id": id, "done": done })).into_response())
 }
 
 #[derive(Deserialize)]

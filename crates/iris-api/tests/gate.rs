@@ -913,6 +913,138 @@ async fn a_gate_sender_with_the_name_of_a_known_person_says_so() {
     assert_eq!(of(&s.bo), Value::Null);
 }
 
+/// The page of a letter shows the others of its sender: also those that a rule
+/// bundles, and also when newer items of another form fill `items`.
+#[tokio::test]
+async fn one_sender_has_its_letters_also_from_a_bundle() {
+    let g = Gate::new("letters");
+    let s = sample(&g);
+    let put = |status: &str, state: Option<&str>| {
+        let doc = match state {
+            Some(state) => json!({"attention": {"state": state, "rule": 3, "reason": "r"}}),
+            None => json!({}),
+        };
+        g.item("feed", status, 1, doc).replace("v-", "f-")
+    };
+    let mut want: Vec<String> = [
+        ("new", Some("bundled")),
+        ("skipped", Some("bundled")),
+        ("new", None),
+        ("new", Some("bundled")),
+        ("new", Some("shown")),
+    ]
+    .into_iter()
+    .map(|(status, state)| put(status, state))
+    .collect();
+    put("new", Some("hidden"));
+    put("gone", None);
+    // Newest first, and only the newest 4.
+    want.reverse();
+    want.truncate(4);
+    for _ in 0..3 {
+        g.item("conversation", "active", 2, json!({}));
+    }
+    let ana = g.get(&format!("/api/senders/{}", s.ana)).await;
+    assert_eq!(ids(&ana["letters"]), want);
+    assert!(!ids(&ana["items"]).iter().any(|id| id.starts_with("f-")));
+    // No letter is from hostile mail.
+    g.exec(
+        r#"UPDATE message SET hostile = '["spam"]' WHERE id = 1"#,
+        [],
+    );
+    let ana = g.get(&format!("/api/senders/{}", s.ana)).await;
+    assert_eq!(ana["letters"], json!([]));
+}
+
+#[tokio::test]
+async fn one_sender_has_its_answer_and_its_mail_also_on_no_list() {
+    let g = Gate::new("one");
+    let s = sample(&g);
+    let page = |id: &str| format!("/api/senders/{id}");
+    let ana = g.get(&page(&s.ana)).await;
+    assert_eq!(ana["address"], "ana@paypal.com");
+    assert_eq!(
+        (&ana["answer"], &ana["count"], &ana["first"]),
+        (&json!("waiting"), &json!(2), &json!("1970-01-01T00:00:01Z"))
+    );
+    // Oldest first, as the page shows them.
+    assert_eq!(ana["mails"], json!(["m-1", "m-2"]));
+    assert_eq!(ids(&ana["items"]), [s.group.clone(), s.ask.clone()]);
+    // The first sync can read a newer mail first: the order is of the mail.
+    let at = "UPDATE message SET internal_date = ?1 WHERE id = 1";
+    let was: i64 = g
+        .store
+        .read(|c| {
+            Ok(
+                c.query_row("SELECT internal_date FROM message WHERE id = 1", [], |r| {
+                    r.get(0)
+                })?,
+            )
+        })
+        .unwrap();
+    g.exec(at, [60_000]);
+    let late = g.get(&page(&s.ana)).await;
+    assert_eq!(ids(&late["items"]), [s.ask.clone(), s.group.clone()]);
+    g.exec(at, [was]);
+
+    // The page stays after each answer, and says which one it is.
+    for (verb, answer) in [
+        ("accept", json!("accepted")),
+        ("reopen", json!("waiting")),
+        ("decline", json!("declined")),
+        ("accept", json!("accepted")),
+    ] {
+        assert_eq!(g.answer(&s.ana, verb).await.0, StatusCode::OK);
+        let now = g.get(&page(&s.ana)).await;
+        assert_eq!(now["answer"], answer, "after {verb}");
+        assert_eq!(now["mails"], ana["mails"]);
+    }
+
+    // A person that the engine knows needs no answer, and has the name by right.
+    g.exec(
+        "UPDATE sender SET name = 'Dee Ray' WHERE kind = 'person'",
+        [],
+    );
+    let dee = g.get(&page(&s.dee)).await;
+    assert_eq!(
+        (&dee["answer"], &dee["known_as"]),
+        (&Value::Null, &Value::Null)
+    );
+    g.exec("UPDATE sender SET name = 'dee ray' WHERE kind IS NULL", []);
+    let bo = g.get(&page(&s.bo)).await;
+    assert_eq!(bo["known_as"], "ana@paypal.com");
+
+    // Hostile mail stays in the list of the mails, and gives no item.
+    let mark = "UPDATE message SET hostile = ?1 WHERE id IN (1, 2)";
+    g.exec(mark, [Some(r#"["spam"]"#)]);
+    let spam = g.get(&page(&s.ana)).await;
+    assert_eq!(
+        (&spam["items"], &spam["mails"]),
+        (&json!([]), &ana["mails"])
+    );
+    g.exec(mark, [None::<&str>]);
+
+    // A rule that hides its items takes a sender off the gate. Mail that is gone does not count.
+    g.exec(
+        "UPDATE item SET doc = json_set(doc, '$.attention.state', 'hidden')",
+        [],
+    );
+    g.exec("UPDATE message SET gone_at = 1 WHERE id = 3", []);
+    let bo = g.get(&page(&s.bo)).await;
+    assert_eq!(bo["answer"], Value::Null);
+    assert_eq!((&bo["count"], &bo["first"]), (&json!(0), &Value::Null));
+    assert_eq!((&bo["mails"], &bo["items"]), (&json!([]), &json!([])));
+
+    assert_eq!(
+        g.call("GET", "/api/senders/p-999").await.0,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        g.call("GET", "/api/senders/c-1").await.0,
+        StatusCode::BAD_REQUEST
+    );
+}
+
 #[tokio::test]
 async fn trust_takes_a_near_copy_out_of_quarantine_and_reopen_undoes_it() {
     // Issue #49.
@@ -945,7 +1077,10 @@ async fn trust_takes_a_near_copy_out_of_quarantine_and_reopen_undoes_it() {
     );
     assert_eq!(g.get("/api/messages/m-1").await["near_copy"], Value::Null);
 
+    let answer = || async { g.get(&format!("/api/senders/{look}")).await["answer"].clone() };
+    assert_eq!(answer().await, Value::Null);
     let (code, v) = g.answer(&look, "trust").await;
+    assert_eq!(answer().await, "trusted");
     assert_eq!(code, StatusCode::OK, "{v}");
     assert_eq!(
         (v["kind"].as_str(), v["decided_by"].as_str()),

@@ -19,7 +19,7 @@ pub struct Decided {
     /// `item`, `sender`, `change`, `topic`, `rule`, `watch` or `later`.
     pub kind: &'static str,
     /// The state verb of an item, or `accept`, `decline`, `trust`,
-    /// `reopen`, `deny`, `dismiss`, `close` or `later`.
+    /// `reopen`, `deny`, `dismiss`, `close`, `later` or `done`.
     pub decision: String,
     /// The thing, or `None` for an item or a topic that is gone.
     pub id: Option<String>,
@@ -303,10 +303,12 @@ fn one(
                 |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
             )?;
             let id = crate::later::id_of(&kind, thing);
+            // A conversation that is done waits for a new mail, not for a day.
+            let day = (until != crate::later::NO_DAY).then_some(until);
             Decided {
-                decision: "later".into(),
+                decision: if day.is_some() { "later" } else { "done" }.into(),
                 title: crate::later::title(c, &kind, thing)?,
-                until: Some(until),
+                until: day,
                 undone: back,
                 undo: crate::later::is_away(c, now, row)?.then(|| WayBack {
                     path: "/api/later/remove".into(),

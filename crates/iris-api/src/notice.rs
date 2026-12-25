@@ -21,6 +21,10 @@ pub struct Notice {
     pub title: String,
     pub text: String,
     pub created: String,
+    /// The model read the mail, or no model is set. When false, `title` and
+    /// `text` are words of Iris, and the mail can still be phishing. Always
+    /// true for a job notice.
+    pub checked: bool,
     /// The mail. `None` for a job notice, and after the sync marked it gone.
     /// For a mail that is not checked yet (issue #1045), the sender and the
     /// subject are empty: the notice shows no words of such a mail.
@@ -105,6 +109,7 @@ fn shape(
             title: n.title,
             text: n.text,
             created: rfc3339(n.created_at),
+            checked: n.checked,
             message: match n.message_id {
                 Some(m) => summaries(c, &[m])?.pop().map(|mut s| {
                     if !n.checked {
