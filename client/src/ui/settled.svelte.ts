@@ -12,6 +12,8 @@ type Answer = {
   said: string;
   /** The notices and the watches that end with it. */
   told: string[];
+  /** The question or the request that it answers. */
+  version?: string;
   /** The `moment` when the engine had the answer, after all lists had the time to read again. A list from before it is old. */
   at?: number;
   /** The person set it aside. Only the brief says that, so a brief from before the answer is old too. */
@@ -20,13 +22,13 @@ type Answer = {
 export const answers: Record<string, Answer> = $state({});
 
 /**
- * The person answered the thing of `page`. `work` ends when the engine has the answer. If it fails,
+ * The person answered the thing of `page`. `version`: the question or the request that the page shows, because the lists can come later. `work` ends when the engine has the answer. If it fails,
  * the thing comes back, and the page says why.
  */
-export function settle(page: string, said: string, side: "done" | "later", work: Promise<unknown>): void {
-  const told = find(known(), [page])?.told ?? [];
+export function settle(page: string, said: string, side: "done" | "later", work: Promise<unknown>, version?: string): void {
+  const { told = [] } = find(known(), [page]) ?? {};
   leaves(page, side);
-  change(() => (answers[page] = { said, told, aside: side === "later" }));
+  change(() => (answers[page] = { said, told, version, aside: side === "later" }));
   const mine = answers[page];
   const still = () => answers[page] === mine;
   work.then(
@@ -70,13 +72,18 @@ export function unsettle(page: string, work: Promise<unknown>): void {
 export const reopen = (page: string): void => void (answers[page] && change(() => delete answers[page]));
 
 // Forget an answer when no old list has the thing any more. As long as one has it, only this answer knows better:
-// a list that did not load tries again by its own clock. The open page keeps its row.
+// a list that did not load tries again by its own clock. The open page keeps its row, until the thing asks something new.
 $effect.root(() => {
   $effect(() => {
-    for (const [page, { told, at, aside }] of Object.entries(answers)) {
-      if (!at || nav.page === page) continue;
+    for (const [page, { told, at, version, aside }] of Object.entries(answers)) {
+      if (!at) continue;
       const old = known(at);
-      if (!(aside && old.brief) && !find(old, [page, ...told])) delete answers[page];
+      // Only a list from after the answer can have a new question. An old list can have an older one than the page had.
+      const fresh = Object.fromEntries(Object.entries(known()).filter(([name]) => !old[name as keyof typeof old]));
+      // A notice of a job has no version. The engine closes it with the answer, so one that is still there is about a new question.
+      const next = version ? find(fresh, [page]) : undefined;
+      const over = nav.page !== page && !(aside && old.brief) && !find(old, [page, ...told]);
+      if ((next && next.version !== version) || over) delete answers[page];
     }
   });
 });

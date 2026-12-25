@@ -64,3 +64,8 @@ export function unhold(key: string): void {
   now.stop();
   change(() => void delete steps[key]);
 }
+
+/** The end of a hold as `settle` needs it: Undo and a failure bring the thing back. */
+export const sure = (end: Promise<boolean>): Promise<void> => end.then((gone) => {
+  if (!gone) throw new Error("The step did not go out.");
+});

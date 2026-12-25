@@ -616,6 +616,9 @@ export type DraftContent = {
 /** A message summary, or only the ID of a message that is not in the mirror any more. */
 export type Target = (Summary & { gone?: false }) | { id: string; gone: true };
 
+/** The mail of a wait: the newest one that the agent of the job can read. `subject` is null when it can read none of the conversation: then `id` is the thread, and there is nothing to open. */
+export type WaitMail = Target | { id: string; gone: false; subject: null };
+
 /** A job of an agent (card R4-01, docs/spec/schema/job.schema.json). */
 export type JobState = "working" | "waiting" | "needs_you" | "done";
 export type JobWait = { thread?: string; until: string };
@@ -625,6 +628,8 @@ export type JobEvent = {
   by: "person" | "agent" | "engine";
   wait?: JobWait;
   question?: string;
+  /** The short answers that the agent offers with its question. */
+  options?: string[];
   answer?: string;
   end?: "complete" | "cancel";
   why?: string;
@@ -646,7 +651,7 @@ export type Job = {
  */
 export type JobPage = { jobs: Job[]; next: string | null; sessions?: Record<string, JobSession | null> };
 /** A submitted changeset of a job: `actions` counts the actions of its newest revision in each state. */
-export type JobChangeset = { id: string; at: string; state: string; why: string | null; actions: Record<string, number> };
+export type JobChangeset = { id: string; at: string; /** The agent that wrote it. */ agent?: string | null; state: string; why: string | null; actions: Record<string, number> };
 /** One job (GET /api/jobs/{id}): the job with its events, its changesets, and the newest mail of each wait thread. */
 /** The newest session of a job (issue #742). */
 export type JobSession = {
@@ -658,8 +663,28 @@ export type JobSession = {
   ended: string | null;
 };
 /** One thread or item in the scope of a job (decision D25): the mail that the agent reads. `id` is null for a row that the page cannot name. */
-export type ScopeRef = { id: string | null; kind: "thread" | "item"; label: string | null; messages: number };
-export type JobDetail = { job: Job & { events: JobEvent[] }; changesets: JobChangeset[]; threads: Record<string, Target>; scope?: ScopeRef[]; session?: JobSession | null };
+export type ScopeRef = {
+  id: string | null;
+  kind: "thread" | "item";
+  label: string | null;
+  messages: number;
+  /** The newest mail of it that the job can read now. `messages` counts these. */
+  newest?: string | null;
+};
+/** What the sessions of the agent `iris` on a job cost, in USD as text. */
+export type JobCost = { limit_usd: string; cost_usd: string; unknown_usd: string; left_usd: string; calls: number; sessions: number };
+export type JobDetail = {
+  job: Job & { events: JobEvent[] };
+  changesets: JobChangeset[];
+  threads: Record<string, WaitMail>;
+  scope?: ScopeRef[];
+  session?: JobSession | null;
+  /** Which agent took each step of an agent: `at` is the time of the step in `job.events`, and no two of them have one time. */
+  agents?: { at: string; agent: string }[];
+  cost?: JobCost;
+};
+/** What reads the mail (GET /api/model), and what the jobs of Iris use. */
+export type ModelSetting = { model: { provider: "anthropic" | "local"; has_key: boolean } | null; jobs: { model: string; limit_usd: string } };
 
 export const SIGN_IN = "Sign in: run iris open in Terminal.";
 export const SIGN_IN_FAILED = "This sign-in address was used, ended or is not valid. Run iris open in Terminal for a new address.";
@@ -669,6 +694,8 @@ export const UNREACHABLE = "Iris cannot reach its engine. Start it with iris ser
 
 /** The text that a view shows for an error: "" when App.svelte shows it already as the access state. */
 export function own(error: unknown): string {
+  // A fault of the page itself, such as an answer with a part missing. Its words are for a programmer.
+  if (error instanceof TypeError || error instanceof SyntaxError || error instanceof RangeError || error instanceof ReferenceError) return "Iris got an answer that this page cannot read.";
   const text = error instanceof Error ? error.message : String(error);
   return text === access.problem ? "" : text;
 }

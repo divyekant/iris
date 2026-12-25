@@ -200,7 +200,17 @@ async fn pages_the_jobs_of_a_state_newest_first() {
 async fn one_job_with_its_changesets_and_the_mail_of_its_waits() {
     let dir = temp("one");
     let s = store(&dir);
+    // The newest mail of the thread is dangerous.
+    s.write(|tx| {
+        tx.execute_batch(
+            "UPDATE message SET understood_at = 1;
+             UPDATE message SET hostile = '[\"dmarc\"]' WHERE id = 2;",
+        )?;
+        Ok(())
+    })
+    .unwrap();
     let job = iris_job::create(&s, "Get the contract.", None, NOW).unwrap();
+    iris_job::add_scope(&s, job, iris_job::Ref::Thread(1), By::Person, NOW).unwrap();
     let id = iris_job::format_job_id(job);
     let other = iris_job::create(&s, "Another goal.", None, NOW).unwrap();
     let until = |d| Wait {
@@ -264,11 +274,30 @@ async fn one_job_with_its_changesets_and_the_mail_of_its_waits() {
 
     let threads = v["threads"].as_object().unwrap();
     assert_eq!(threads.len(), 2, "{threads:?}");
-    // The newest message of the thread.
-    assert_eq!(threads["t-1"]["id"], "m-2");
-    assert_eq!(threads["t-1"]["subject"], "Re: The contract");
+    // The newest message that the agent can read, with the name of the thread:
+    // the page never says the words of dangerous mail, and opens none.
+    assert_eq!(threads["t-1"]["id"], "m-1");
+    assert_eq!(threads["t-1"]["subject"], "The contract");
     assert_eq!(threads["t-1"]["gone"], false);
     assert_eq!(threads["t-99"], json!({ "id": "t-99", "gone": true }));
+
+    let sql = "UPDATE message SET hostile = '[\"dmarc\"]' WHERE id = 1";
+    s.write(|tx| Ok(tx.execute(sql, [])?)).unwrap();
+    let (_, v) = get(&s, &format!("/api/jobs/{id}")).await;
+    // The agent can read none of them, so the entry names no message.
+    assert_eq!(
+        v["threads"]["t-1"],
+        json!({ "id": "t-1", "gone": false, "subject": null })
+    );
+    let sql = "UPDATE message SET hostile = NULL WHERE id = 1";
+    s.write(|tx| Ok(tx.execute(sql, [])?)).unwrap();
+
+    // Sync moved the first message to another thread. The job keeps it.
+    let sql = "UPDATE message SET thread_id = (SELECT thread_id FROM message WHERE id = 3)
+               WHERE id = 1";
+    s.write(|tx| Ok(tx.execute(sql, [])?)).unwrap();
+    let (_, v) = get(&s, &format!("/api/jobs/{id}")).await;
+    assert_eq!(v["threads"]["t-1"]["subject"], "The contract");
 
     // The other job has its own changeset and no wait.
     let (_, v) = get(&s, &format!("/api/jobs/j-{other}")).await;
@@ -336,11 +365,14 @@ impl<F: FnMut()> std::io::Write for OnFirst<F> {
 async fn one_job_is_one_read_of_the_store() {
     let dir = temp("snapshot");
     let s = store(&dir);
+    s.write(|tx| Ok(tx.execute("UPDATE message SET understood_at = 1", [])?))
+        .unwrap();
     let job = iris_job::create(&s, "Get the contract.", None, NOW).unwrap();
     let until = Wait {
         thread: Some(1),
         until_ms: NOW + DAY,
     };
+    iris_job::add_scope(&s, job, iris_job::Ref::Thread(1), By::Person, NOW).unwrap();
     wait(&s, job, until, None, NOW + 1).unwrap();
     let id = iris_job::format_job_id(job);
     let s2 = s.clone();
