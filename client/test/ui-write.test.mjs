@@ -532,6 +532,34 @@ test("your own words stay when the draft changes in another window, and Send say
   assert.equal(sent[0].body.body, "Hi Sam, my words.");
 });
 
+test("a read that began before the press on Send brings a change of the draft: this press sends nothing", async () => {
+  for (const [n, mine] of [["65", undefined], ["66", "Hi Sam, my words."]]) {
+    engine.drafts[`d-${n}`] = [200, { ...DRAFT, draft: `d-${n}` }];
+    let [reads, bring] = [0, undefined];
+    // The draft changes right after the page read it. The next read has the change, and it is slow.
+    engine.late = (path) => {
+      if (path !== `drafts/d-${n}`) return;
+      if (++reads === 1) elsewhere(`d-${n}`, "Hi Sam, from the phone.");
+      if (reads === 2) return new Promise((done) => (bring = done));
+    };
+    const page = await open(`write/d-${n}`);
+    await until(() => bring);
+    if (mine) page.type("body", mine);
+    await page.press("Send");
+    bring();
+    if (mine) await page.says("This draft has other words in another place.");
+    else await until(() => (page.flushSync(), page.field("body")?.value === "Hi Sam, from the phone."));
+    await until(() => (page.flushSync(), reads > 2 && page.button("Send")));
+    await new Promise((r) => setTimeout(r, 30));
+    assert.deepEqual(sent, []);
+    await page.press("Send");
+    await until(() => sent.length);
+    assert.equal(sent[0].body.body, mine ?? "Hi Sam, from the phone.");
+    sent = [];
+    page.destroy();
+  }
+});
+
 test("a late answer does not put back older words of the draft", async () => {
   engine.drafts["d-63"] = [200, { ...DRAFT, draft: "d-63" }];
   // The first read opens the page. The second one, of the open form, is slow.

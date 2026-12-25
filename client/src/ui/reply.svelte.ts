@@ -501,11 +501,14 @@ export class Reply implements Mailed {
     if (stop) return change(() => ([this.wide, this.miss] = [true, stop]));
     this.#busy = true;
     this.#wrong = this.#note = "";
-    // The person sees each change of the draft before their words go over it.
+    // The person sees each change of the draft before their words go over it. A read that began before this press can
+    // bring the change too, so what counts is what the page showed at the press.
     const turn = this.#turn;
+    const [words, theirs] = [this.#says(this.#form()), this.#theirs];
     let look = false;
     try {
-      look = await this.#renew();
+      await this.#renew();
+      look = words !== this.#says(this.#form()) || (!!this.#theirs && theirs !== this.#theirs);
     } catch (e) {
       [look, this.#wrong] = [true, `${own(e)} Your mail did not leave.`.trim()];
     }
@@ -705,39 +708,38 @@ export class Reply implements Mailed {
   }
   /**
    * Read the draft of this form again. Another window, or the mail program, can change it. With no change of the person
-   * here, its words come into the form. Else the words here stay, and `check` says it. True when the person must look.
+   * here, its words come into the form. Else the words here stay, and `check` says it.
    * It throws when the engine does not answer: then nobody knows what the draft says. The reads run one after the other, so
    * a late answer never puts back older words.
    */
-  #renew(): Promise<boolean> {
+  #renew(): Promise<void> {
     const step = this.#reads.then(() => this.#compare());
     this.#reads = step.catch(() => {});
     return step;
   }
   #reads: Promise<unknown> = Promise.resolve();
-  async #compare(): Promise<boolean> {
+  async #compare(): Promise<void> {
     const id = this.opened?.draft ?? this.#draft?.draft;
     const { out } = this;
     const turn = this.#turn;
-    if (!id || out) return false;
+    if (!id || out) return;
     // With no draft, or with one that cannot change now, the engine says what is wrong when the person sends.
     const draft = await get<DraftContent>(`drafts/${id}`).catch((e: Failed) => {
       if (e.status !== 404) throw e;
     });
-    if (!draft?.change || this.out || turn !== this.#turn) return false;
+    if (!draft?.change || this.out || turn !== this.#turn) return;
     const next = formOf(draft);
     const [form, now] = [this.#form(), this.#says(next)];
     const mine = this.#says(form);
     if (now === mine) this.#base = now;
     if (now === this.#base) this.#theirs = "";
-    if (now === this.#base || now === this.#theirs) return false;
+    if (now === this.#base || now === this.#theirs) return;
     change(() => {
       if (mine !== this.#base || form.toText || form.ccText || form.bccText) return void (this.#theirs = now);
       this.#apply({ ...next, base: now });
       this.#changed();
       if (this.start) this.begin(this.start);
     });
-    return true;
   }
   /** The page has a newer answer about the draft of this form. */
   renew(draft?: DraftContent): void {
