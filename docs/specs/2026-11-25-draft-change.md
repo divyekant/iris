@@ -272,7 +272,8 @@ A ledger row of a change in `writing` after a crash or a lost answer:
 - The optional field `version` is the `version` of `GET /api/drafts/{d-N}`
   that the person saw. If the draft has another version, the transaction
   ends with no write, and the answer is 409 with `stale: true`. So words of
-  one window never go over newer words of another one. The check runs after
+  one window never go over newer words of another one. The write views of both
+  looks send it with each `draft`. The check runs after
   the key check: a second try of the same press still finds its write. The
   request hash does not include `version`.
 

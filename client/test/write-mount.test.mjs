@@ -1168,6 +1168,38 @@ test("Write another waits while the draft loads, and a draft holds only for its 
   }
 });
 
+test("#/write/d-N: a draft that changed in another window is replaced only after the page says so (R6-28)", async () => {
+  const DRAFT = { draft: "d-7", account: "a-1", thread: null, to: ["sam@okafor.example"], cc: [], bcc: [], subject: "Dinner", body: "Hi Sam,\n", attachments: [], change: "update" };
+  window.sessionStorage.clear();
+  const net = serve((path, method, body) => {
+    if (method === "POST" && path === "write") return body.version === "2" ? [201, { write: "cs-1" }] : [409, { error: "This draft changed in another place.", stale: true }];
+    if (path === "write/cs-1") return [200, { state: "saving" }];
+    if (path === "drafts/d-7") return [200, { ...DRAFT, body: "Newer words.\n", version: "2" }];
+    return [404, { error: "Not found." }];
+  });
+  let app = await mount("/src/views/Write.svelte", { start: { accounts: ACCOUNTS, change: { ...DRAFT, version: "1" } }, every: 20 });
+  try {
+    app.flushSync();
+    // A reload reads the draft of now. The form that it keeps still has the words of version 1.
+    const words = app.target.querySelector("textarea");
+    words.value = "My words.\n";
+    words.dispatchEvent(new window.Event("input", { bubbles: true }));
+    app.flushSync();
+    app.destroy();
+    app = await mount("/src/views/Write.svelte", { start: { accounts: ACCOUNTS, change: { ...DRAFT, version: "2" } }, every: 20 });
+    app.flushSync();
+    press(app);
+    await until(() => (app.flushSync(), text(app.target).includes("This draft has other words in another place.")));
+    assert.equal(app.target.querySelector("textarea").value, "My words.\n");
+    press(app);
+    await until(() => net.posts().length === 2);
+    assert.deepEqual(net.posts().map((p) => p.body.version), ["1", "2"]);
+  } finally {
+    app.destroy();
+    net.restore();
+  }
+});
+
 test("#/write/d-N opens the form with the draft; update sends the draft, new does not (issue 941)", async () => {
   const DRAFT = { draft: "d-7", account: "a-1", thread: null, to: ["sam@okafor.example"], cc: ["kim@example.com"], bcc: [],
                   subject: "Dinner on Saturday?", body: "Hi Sam,\n\nAre you free?\n", attachments: [] };

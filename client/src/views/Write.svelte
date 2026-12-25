@@ -41,7 +41,8 @@
   // replaces the unfinished form of a new mail or of a reply.
   const place = writePlace(opened?.draft ?? thread ?? "new");
 
-  type Changing = { draft: string; account: string };
+  /** `version`: the words of the draft that this form saw. The engine refuses a press with another version. */
+  type Changing = { draft: string; account: string; version?: string };
   type Saved = {
     account: string;
     to: string[];
@@ -111,13 +112,15 @@
   // the same draft. A reload keeps the form of this place.
   const fromDraft = (d: DraftContent): Saved => ({
     account: d.account, to: d.to, cc: d.cc, bcc: d.bcc, files: d.attachments, subject: d.subject, body: d.body,
-    key: "", sig: "", flags: [], draft: d.change === "update" ? { draft: d.draft, account: d.account } : null,
+    key: "", sig: "", flags: [], draft: d.change === "update" ? { draft: d.draft, account: d.account, version: d.version } : null,
   });
   let changeNote = $state(opened ? "This is the draft that you cancelled. Change it, then press Send." : "");
   // A draft link (only for a draft that can change now) opens its own saved
   // form after a reload, else the draft. The next press changes the draft
-  // only as the engine allows now.
-  const saved = opened ? { ...(restore() ?? fromDraft(opened)), draft: fromDraft(opened).draft } : restore();
+  // only as the engine allows now. A saved form keeps the version that it saw.
+  const form = restore();
+  const draftNow = opened && fromDraft(opened).draft;
+  const saved = !opened ? form : form ? { ...form, draft: draftNow && { ...draftNow, version: form.draft?.version } } : fromDraft(opened);
   let account = $state(saved?.account ?? reply?.account ?? (accounts[0] ? `a-${accounts[0].id}` : ""));
   let to = $state<string[]>(unique(saved?.to ?? reply?.to ?? []));
   const startCc = unique(saved?.cc ?? reply?.cc ?? []);
@@ -301,7 +304,7 @@
     const extra = {
       ...(bcc.length ? { bcc: [...bcc] } : {}),
       ...(files.length ? { attachments: files.map((f) => ({ ...f })) } : {}),
-      ...(target_() ? { draft: target_() } : {}),
+      ...(target_() ? { draft: target_(), version: changing?.version ?? "" } : {}),
     };
     const mail = { ...target, to: [...to], cc: [...cc], ...extra, body, key, flags: [...flags] };
     try {
@@ -320,13 +323,22 @@
       follow();
     } catch (e) {
       const status = (e as { status?: number }).status;
-      const answer = (e as { body?: { flags?: string[] } }).body;
+      const answer = (e as { body?: { flags?: string[]; stale?: boolean } }).body;
+      const stale = changing;
       if (!status || status >= 500) {
         // No answer: the engine may have the mail. The next press uses the same key.
         unknown = true;
       } else {
         problem = own(e);
         if (status === 409 && answer?.flags?.length) flags = answer.flags;
+        // The person knows it now, so the next press can replace the newer words of the draft.
+        if (answer?.stale && stale) {
+          const d = await get<DraftContent>(`drafts/${encodeURIComponent(stale.draft)}`).catch(() => undefined);
+          if (d && changing === stale) {
+            changing = { ...stale, version: d.version };
+            problem = "This draft has other words in another place. If you press Send again, your words here take their place.";
+          }
+        }
       }
     }
     busy = false;
@@ -430,7 +442,7 @@
       if (!thread) [account, subject] = [d.account, d.subject];
       copy = cc.length > 0;
       blind = bcc.length > 0;
-      changing = update ? { draft, account: d.account } : null;
+      changing = update ? { draft, account: d.account, version: d.version } : null;
       // A new write: a new key, also when the content is the same as the stopped one.
       sig = "";
       rekey();
