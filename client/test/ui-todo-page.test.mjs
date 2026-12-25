@@ -487,6 +487,20 @@ test("the conversation knows first that the mail is dangerous: no link opens, an
   await end(page);
 });
 
+test("the mail of a task does not load: its name, title and summary stand there only when the conversation says that it is safe", async () => {
+  for (const [hostile, listed] of [[false, true], [true, true], [false, false]]) {
+    const answers = engine(things());
+    const reply = answers["threads/t-10/reply"];
+    const mails = () => reply().conversation.filter((m) => listed || m.id !== "m-103").map((m) => ({ ...m, hostile: hostile && m.id === "m-103" }));
+    const page = await at(DESKTOP, { ...answers, "messages/m-103": 503, "threads/t-10/reply": () => ({ ...reply(), conversation: mails() }) }, "#/brief/c-311");
+    const safe = !hostile && listed;
+    await page.getByRole("heading", { name: safe ? "Review contract section 4" : "Something to do", exact: true }).waitFor();
+    assert.match(await text(page), safe ? /Dana Whitfield waits for this/ : /dana@northwind\.example waits for this/);
+    assert.equal(await page.getByText(/^Iris wrote this summary/).count(), safe ? 1 : 0);
+    await end(page);
+  }
+});
+
 test("each mail of a conversation is in the bin: the page counts them, and Done still ends it", async () => {
   // The engine gives no start of a reply then (409), so it gives no mails of the conversation.
   const world = things();

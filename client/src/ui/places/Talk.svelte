@@ -139,8 +139,8 @@
   live(`threads/${thread}/reply`, 60_000);
   const mail = $derived(it.from.mail);
   const service = $derived(mail?.sender_kind === "service");
-  /** Iris does not trust the mail that made the thing, so it never repeats its words. The conversation can know it later than the mail. */
-  const fake = $derived(!!mail && (distrusted(it.from) || !!reply.start?.conversation.some((m) => m.id === mail.id && m.hostile)));
+  /** Iris does not trust the mail that made the thing, so it never repeats its words. The conversation can know it later than the mail, or without it. */
+  const fake = $derived(distrusted(it.from) || !!reply.start?.conversation.some((m) => m.id === origin(item) && m.hostile));
   /** The newest mail, which a reply answers. */
   const newest = $derived(reply.start?.conversation.at(-1));
   /** That mail is all that there is to see, and it says itself why Iris does not trust it. */
