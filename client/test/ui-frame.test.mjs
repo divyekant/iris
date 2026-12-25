@@ -217,23 +217,19 @@ test("an address that the Mac app or a link sets opens its page, and a sign-in a
 });
 
 test("a part that is not built yet leads to the address of the old look that opened it", async () => {
-  const page = await start(DESKTOP, "#/item/c-1/job");
+  const page = await start(DESKTOP, "#/item/n-1");
   const door = page.locator("main").getByRole("link", { name: "Open it in the old look" });
+  const leads = (to) => page.waitForFunction((to) => document.querySelector("main .door a")?.getAttribute("href") === `?look=old${to}`, to);
   // By a link in an open tab, and after a page load.
-  for (const hash of ["#/item/c-1/job", "#/item/c-3/job"]) {
-    await page.evaluate((hash) => (location.hash = hash), hash);
-    await page.waitForFunction((hash) => document.querySelector("main a")?.getAttribute("href") === `?look=old${hash}`, hash);
-  }
+  await page.evaluate(() => (location.hash = "#/setup"));
+  await leads("#/setup");
   await page.reload();
-  assert.equal(await door.getAttribute("href"), "?look=old#/item/c-3/job");
-  await page.goto(base + "?look=new#/item/c-1/job");
-  await page.reload();
-  assert.equal(await door.getAttribute("href"), "?look=old#/item/c-1/job");
+  assert.equal(await door.getAttribute("href"), "?look=old#/setup");
   // The next step in the new look has its own address.
-  await nav(page, "open", "give/c-3");
-  await page.waitForFunction(() => document.querySelector("main a")?.getAttribute("href") === "?look=old#/item/c-3/job");
+  await nav(page, "open", "rule/new");
+  await leads("#/rules");
   await page.goBack();
-  await page.waitForFunction(() => document.querySelector("main a")?.getAttribute("href") === "?look=old#/item/c-1/job");
+  await leads("#/setup");
   await page.close();
 });
 
@@ -265,6 +261,138 @@ test("each control is at least 44 px and nothing scrolls sideways, from 320 px o
     assert.deepEqual([await misfits(page), cut], [[], []], `${width} px`);
     await page.close();
   }
+});
+
+test("on the smallest phone, each name and each button still reads well", async () => {
+  const open = (hash) => start({ ...PHONE, viewport: { width: 320, height: 560 } }, hash);
+  const [person, rules, table] = await Promise.all([open("#/brief/p-73"), open("#/brief/rules"), open("#/find/records/type/receipt")]);
+  // The name of the way back is there with its first letters, or not at all.
+  const way = (page) => page.locator(".strip .back").evaluate((e) => {
+    const [all, name] = [e, e.querySelector("span")].map((x) => x.getBoundingClientRect());
+    return name.top >= all.bottom - 1 ? 0 : Math.min(name.right, all.right) - name.left;
+  });
+  await person.locator(".strip").getByRole("button", { name: "More", exact: true }).waitFor();
+  assert.equal(await way(person), 0);
+  assert.equal(await person.locator(".strip").getByRole("button", { name: "Brief", exact: true }).count(), 1, "A screen reader still has the name.");
+  await rules.getByRole("button", { name: "Use the new rules" }).waitFor();
+  assert.ok((await way(rules)) >= 36);
+  // A long name ends with three dots.
+  await table.getByRole("heading", { name: "Receipts", exact: true }).waitFor();
+  assert.ok((await way(table)) > 60);
+  assert.ok(await table.locator(".strip .back span").evaluate((e) => e.scrollWidth > e.clientWidth));
+  // Each of the two lines of a button stands in its middle.
+  const off = await rules.getByRole("button", { name: "Use the new rules" }).evaluate((e) => {
+    const text = document.createRange();
+    text.selectNodeContents(e);
+    const box = e.getBoundingClientRect();
+    return [...text.getClientRects()].map((r) => Math.round(r.left + r.width / 2 - box.left - box.width / 2));
+  });
+  assert.equal(off.length, 2);
+  assert.ok(off.every((n) => Math.abs(n) <= 1), String(off));
+  // A long address breaks after its "@": in the title, and above the mail.
+  for (const part of ["main h1", "main article article header b"]) {
+    const lines = await person.locator(part).first().evaluate((e) => {
+      const range = document.createRange();
+      range.selectNodeContents([...e.childNodes].filter((n) => n.nodeType === Node.TEXT_NODE && n.data).at(-1));
+      return [e.textContent, range.toString(), Math.round(range.getBoundingClientRect().left - e.getBoundingClientRect().left)];
+    });
+    assert.deepEqual(lines, ["billing@vendorhub.example", "vendorhub.example", 0], part);
+  }
+  await Promise.all([person.close(), rules.close(), table.close()]);
+});
+
+test("the list shows the row of the open page, until the first press of the person", async () => {
+  const page = await start({ ...DESKTOP, viewport: { width: 1280, height: 720 } }, "#/brief/p-73");
+  const row = page.locator(".roll [aria-current]");
+  const inView = () => row.evaluate((e) => { const r = e.getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight; });
+  await row.waitFor();
+  await page.getByRole("heading", { name: "billing@vendorhub.example" }).waitFor();
+  await page.waitForFunction(() => document.querySelector(".roll").scrollTop > 0);
+  assert.ok(await inView());
+  // Another page that opens from a page has its row in view too, at once, in a list that stands lower and does not change its size.
+  const seen = await page.evaluate(async () => {
+    const box = document.querySelector(".roll");
+    const { pick } = await import("/src/ui/nav.svelte.ts");
+    const { flushSync } = await import("/@id/svelte");
+    const from = box.scrollTop;
+    flushSync(() => pick("rules"));
+    const now = box.querySelector("[aria-current]");
+    return [from > 0, now.textContent.includes("Your rules"), now.getBoundingClientRect().top >= 0];
+  });
+  assert.deepEqual(seen, [true, true, true]);
+  // After a press, the list stands still, also when it gets longer.
+  await page.mouse.move(200, 400);
+  await page.mouse.wheel(0, 600);
+  await page.waitForFunction(() => document.querySelector(".roll").scrollTop > 300);
+  const top = () => page.locator(".roll").evaluate((e) => e.scrollTop);
+  await page.waitForTimeout(100);
+  const before = await top();
+  await page.locator(".roll > div").evaluate((e) => (e.append(document.createElement("p")), (e.lastElementChild.style.height = "300px")));
+  await page.waitForTimeout(100);
+  assert.equal(await top(), before);
+  assert.ok(!(await inView()));
+  // The list stands there again after another place, and the same page is open.
+  await place(page, "Find").click();
+  await list(page, "Find").waitFor();
+  await place(page, "Brief").click();
+  await row.waitFor();
+  await page.waitForFunction((top) => document.querySelector(".roll").scrollTop === top, before);
+  await page.waitForTimeout(100);
+  assert.equal(await top(), before);
+  await page.close();
+});
+
+test("with the keyboard, no control stops under the answers of its page", async () => {
+  for (const hash of ["#/brief/cs-77", "#/settings/model"]) {
+    const page = await start({ ...DESKTOP, viewport: { width: 1280, height: 720 } }, hash);
+    await page.locator(".answers .btn").first().waitFor();
+    await page.locator("main article").focus();
+    let stops = 0;
+    for (; stops < 40; stops++) {
+      await page.keyboard.press("Tab");
+      const [where, under] = await page.evaluate(() => {
+        const [now, bar] = [document.activeElement, document.querySelector(".answers")];
+        if (!now.closest("main")) return ["out"];
+        if (bar.contains(now)) return ["bar"];
+        const box = (now.closest("label") ?? now).getBoundingClientRect();
+        // The bar begins with 24px where the words fade out.
+        return [`${now.innerText || now.type} (${Math.round(box.bottom)}px)`, box.bottom > bar.getBoundingClientRect().top + 24];
+      });
+      if (where === "out" || where === "bar") break;
+      assert.ok(!under, `${hash}: ${where}`);
+    }
+    assert.ok(stops > 4, `${hash} has ${stops} stops`);
+    // The answers are always in view, so the page stands still when they get the keyboard.
+    const moved = await page.locator(".scroll").evaluate((box) => {
+      box.scrollTo(0, 0);
+      for (const step of box.querySelectorAll(".answers button")) step.focus();
+      return [box.scrollTop, box.scrollHeight > box.clientHeight];
+    });
+    assert.deepEqual(moved, [0, true], hash);
+    await page.close();
+  }
+});
+
+test("in a conversation, an open mail stands apart from the next one", async () => {
+  for (const device of [DESKTOP, PHONE]) {
+    const page = await start(device, "#/brief/c-311");
+    const mail = page.locator("[data-mail]").filter({ hasText: "Could you review section 4" });
+    await mail.waitFor();
+    // Its last words, its line, and then the next mail.
+    const [space, line] = await mail.evaluate((e) => [e.nextElementSibling.getBoundingClientRect().top - e.querySelector(".body").getBoundingClientRect().bottom, getComputedStyle(e.firstElementChild).borderBottomWidth]);
+    assert.deepEqual([space, line], [17, "1px"]);
+    await page.close();
+  }
+});
+
+test("a screen reader finds one main part on each screen, and the answers of the phone have a name", async () => {
+  const page = await start(PHONE, "#/brief");
+  await list(page, "Brief").waitFor();
+  assert.equal(await page.getByRole("main").count(), 1);
+  await nav(page, "pick", "p-73");
+  await page.getByRole("region", { name: "What you can do" }).getByRole("button", { name: "Accept" }).waitFor();
+  assert.equal(await page.getByRole("main").count(), 1);
+  await page.close();
 });
 
 test("the Mac app has room for its window buttons", async () => {

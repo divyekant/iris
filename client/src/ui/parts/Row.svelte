@@ -7,6 +7,7 @@
   import { screen } from "../screen.svelte.ts";
   import Chip from "./Chip.svelte";
   import Face from "./Face.svelte";
+  import Name from "./Name.svelte";
   import type { ChipLook, FaceLook, Push } from "./types";
 
   let {
@@ -79,7 +80,7 @@
   <button type="button" class="row" class:on class:calm style:transform={at} bind:this={row} aria-current={on ? "true" : undefined} onclick={() => change(act)}>
     <Face {...face} />
     <span class="words">
-      <!-- A long address breaks after its "@". --><strong>{#each title.split(/(?<=@)/) as part, i (i)}{#if i}<wbr />{/if}{part}{/each}</strong>
+      <strong><Name text={title} /></strong>
       {#if sub}<small class="fine" class:said>{#if typeof sub === "string"}{sub}{:else}{@render sub()}{/if}</small>{/if}
     </span>
     {#if quick}<span class="room"></span>{:else if chip && !calm}<Chip {...chip} />{/if}
@@ -99,6 +100,8 @@
     gap: 12px;
     width: 100%;
     min-height: 52px;
+    /* The open row comes into view with a part of the row beside it. */
+    scroll-margin-block: 32px;
     padding: 8px 16px;
     border-radius: var(--radius-lg) 0 0 var(--radius-lg);
     transition: background var(--time-fast) var(--ease);

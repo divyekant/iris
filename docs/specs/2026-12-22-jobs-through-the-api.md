@@ -525,7 +525,8 @@ and 5.
 4. R6-35: the local API: the job settings in `/api/model`, the limit and the cost
    in the job document, and `POST /api/jobs/{id}/run` for the agent `iris`. Its
    optional `limit_usd` sets the limit in the transaction that registers the
-   session, so a refused start does not change the limit (R6-27).
+   session, so a refused start does not change the limit (R6-27). Its optional
+   `unstarted` refuses a job that had a session, in the same transaction.
 5. R6-36: the script of the measurement (`scripts/probes/job-agents.py`).
 6. R6-37: the result of the measurement and the default agent. The measurement
    needs a real key, so the owner runs the script of R6-36 first.

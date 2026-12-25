@@ -147,8 +147,10 @@ pub fn router_with_model(store: Arc<Store>, auth: Arc<Auth>, connect: Connect) -
 
 /// Starts a session of the agent `iris` on a job, and gives the session. The
 /// second value is the new limit of the job in millionths of a USD, if there is
-/// one. A start that fails does not change the limit.
-pub type RunJob = Arc<dyn Fn(i64, Option<i64>) -> std::result::Result<i64, String> + Send + Sync>;
+/// one. A start that fails does not change the limit. The third value is true
+/// if the start must fail for a job that an agent had already.
+pub type RunJob =
+    Arc<dyn Fn(i64, Option<i64>, bool) -> std::result::Result<i64, String> + Send + Sync>;
 
 /// [`router_with_model`] of the engine: `run` starts the sessions of
 /// `POST /api/jobs/{id}/run`. With the other routers, it answers 503.
@@ -1286,38 +1288,41 @@ fn field<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
     Option::<T>::deserialize(d).map(Some)
 }
 
-/// Start a job. With `item` and `messages`: from one item ("Handle this").
+/// Start a job. With `item` and `messages`: from one item ("Handle this"),
+/// also with `request`.
 /// With `request` and no item: from a typed goal, with no mail (decision
 /// D25). The answer is 201 with the job document. If an open job has the
-/// item, or the request ID has a job, 409 names that job.
+/// item, or the request ID has a job, 409 names that job. `same` is true for
+/// the request ID: only then this form made the job.
 async fn post_job(
     State(s): State<Arc<Store>>,
     b: std::result::Result<Json<StartBody>, JsonRejection>,
 ) -> Result<Response> {
     let b = body(b)?;
-    let (started, open) = match (&b.item, &b.messages, &b.request) {
-        (Some(Some(item)), Some(Some(messages)), None) => (
-            start_job(&s, item, &b.goal, b.due.as_deref(), messages, now_ms())?,
-            "A job that is not done has this item already.",
-        ),
-        (None, None, Some(Some(request))) => (
-            start_typed_job(&s, &b.goal, b.due.as_deref(), request, now_ms())?,
-            "This start made a job already.",
-        ),
+    let due = b.due.as_deref();
+    let started = match (&b.item, &b.messages, &b.request) {
+        (Some(Some(item)), Some(Some(messages)), None) => {
+            start_job(&s, item, &b.goal, due, messages, None, now_ms())?
+        }
+        (Some(Some(item)), Some(Some(messages)), Some(Some(request))) => {
+            start_job(&s, item, &b.goal, due, messages, Some(request), now_ms())?
+        }
+        (None, None, Some(Some(request))) => start_typed_job(&s, &b.goal, due, request, now_ms())?,
         _ => {
             return Err(Error::Query(
                 "give item and messages, or request with no item".into(),
             ))
         }
     };
+    let taken = |error: &str, job: String, same: bool| {
+        let answer = serde_json::json!({ "error": error, "job": job, "same": same });
+        (StatusCode::CONFLICT, Json(answer)).into_response()
+    };
     Ok(match started {
         Started::Created(doc) => (StatusCode::CREATED, Json(doc)).into_response(),
         Started::NotFound => not_found(),
-        Started::Open(job) => (
-            StatusCode::CONFLICT,
-            Json(serde_json::json!({ "error": open, "job": job })),
-        )
-            .into_response(),
+        Started::Open(job) => taken("A job that is not done has this item already.", job, false),
+        Started::Same(job) => taken("This start made a job already.", job, true),
     })
 }
 
@@ -1338,7 +1343,8 @@ async fn post_job_edit(
     b: std::result::Result<Json<EditBody>, JsonRejection>,
 ) -> Result<Response> {
     let b = body(b)?;
-    Ok(edit_job(&s, &id, &b.goal, b.due.as_deref(), now_ms())?
+    let due = b.due.as_deref();
+    Ok(edit_job(&s, &id, &b.goal, due, now_ms())?
         .map_or_else(not_found, |d| Json(d).into_response()))
 }
 
@@ -1485,6 +1491,9 @@ struct JobWakeBody {
 struct RunBody {
     agent: String,
     limit_usd: Option<String>,
+    /// Refuse a job that is not `working` or had a session.
+    #[serde(default)]
+    unstarted: bool,
 }
 
 /// Start a session of the agent `iris` on a job, with the key and the limit of
@@ -1506,7 +1515,7 @@ async fn post_job_run(
         return Ok(not_found());
     };
     let run = run.ok_or_else(|| Error::Unavailable("The engine starts no session here.".into()))?;
-    run(row, limit).map_err(Error::Conflict)?;
+    run(row, limit, b.unstarted).map_err(Error::Conflict)?;
     get_job(State(s), Path(id)).await
 }
 

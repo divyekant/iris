@@ -21,6 +21,7 @@ import Change from "./places/Change.svelte";
 import Job from "./places/Job.svelte";
 import JobEdit from "./places/JobEdit.svelte";
 import JobMail from "./places/JobMail.svelte";
+import JobStart from "./places/JobStart.svelte";
 import Check from "./places/Check.svelte";
 import Did from "./places/Did.svelte";
 import Outgoing from "./places/Outgoing.svelte";
@@ -81,6 +82,7 @@ export const PAGES: [RegExp, Component<{ id: string }> | Component][] = [
   [/^j-/, Job],
   [/^edit\/j-/, JobEdit],
   [/^reads\/j-/, JobMail],
+  [/^(?:job\/new|give\/)/, JobStart],
   [/^l-/, Did],
   [/^slow$/, Slow],
   [/^w-/, Watch],

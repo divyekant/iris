@@ -251,7 +251,7 @@ export function endJob(id: string, end: "complete" | "cancel"): Promise<JobDetai
 }
 
 /** Iris works on the job from now on. `usd` is the most that the page said, so it is the limit also when the usual limit changed since then. */
-export const startIris = (id: string, usd: string): Promise<JobDetail | null> => post(`jobs/${id}/run`, { agent: "iris", limit_usd: usd });
+export const startIris = (id: string, usd: string, unstarted?: true): Promise<JobDetail | null> => post(`jobs/${id}/run`, { agent: "iris", limit_usd: usd, unstarted });
 
 /** End the wait of job `id` early (issue 959), for the job that the person saw: `events` is the number of its events then. The answer is the job, as `loadJob` gives it. */
 export function wakeJob(id: string, events: number): Promise<JobDetail> {

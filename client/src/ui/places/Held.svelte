@@ -59,7 +59,7 @@
 {#if mails}
   <Page
     title={mails.count ? `${capital(count(mails.count, "dangerous mail", "dangerous mails"))}.` : "No dangerous mail."} voice
-    line={mails.count ? `Iris keeps ${one ? "it" : "them"} out of your brief` : "Iris keeps such a mail out of your brief, and shows it here"}
+    line={mails.count ? `Iris keeps ${one ? "it" : "them"} out of your brief.` : "Iris keeps such a mail out of your brief, and shows it here."}
   >
     {#if thing.error}
       <div class="box look"><span>Iris could not read this list again, so it can be old. {thing.error}</span><div class="two"><Btn label="Try again" tiny act={() => void thing.again()} /></div></div>

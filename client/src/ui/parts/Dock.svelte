@@ -81,7 +81,7 @@
 {#snippet tell()}{#if bar?.tell}<p class="tell fine muted" data-k="tell">{bar.tell}</p>{/if}{/snippet}
 
 <div class="foot" class:veil={days || dock.mode === "ask"}>
-  <div class="dock" data-mode={dock.mode} class:days class:line={dock.line} bind:this={box}>
+  <div class="dock" role={dock.mode === "places" ? undefined : "region"} aria-label={dock.mode === "places" ? undefined : "What you can do"} data-mode={dock.mode} class:days class:line={dock.line} bind:this={box}>
     {#if dock.mode === "places"}
       <nav aria-label="Places">{@render places()}</nav>
     {:else if dock.mode === "field" && words}
@@ -96,7 +96,7 @@
         {#if dock.typed}{@render send()}{:else}{@render tell()}{@render into("into")}{/if}
       {/if}
       {#if !dock.line || dock.typed}{@render tell()}{/if}
-      <div class="steps" role="group" aria-label="What you can do">
+      <div class="steps">
         {#if bar.later}<Btn label="Later" icon="clock" tone="slot" open={days} act={() => change(() => (dock.open = days ? "" : "days"))} />{/if}
         {#if bar.main && words?.open && !dock.typed}<Btn {...words.open} tone="slot" act={write} />{/if}
         {#each bar.small ?? [] as step (step.label)}<Btn {...step} tone="slot" />{/each}
@@ -180,6 +180,7 @@
     height: 56px;
     padding: 0 16px;
     line-height: 1.25rem;
+    text-align: center;
     white-space: normal;
   }
   .dock :global([data-k="main"]),

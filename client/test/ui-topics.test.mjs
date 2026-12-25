@@ -551,6 +551,9 @@ test("no topic, and no answer of the engine, have their own words", async () => 
   await empty.route("**/api/matters", (r) => r.fulfill(json({ proposed: [], confirmed: [] })));
   await empty.evaluate(() => (location.hash = "#/find/topics"));
   await empty.getByText("You have no topics yet.").waitFor();
+  // The words have the edge of the title.
+  const edge = (e) => e.boundingBox().then((b) => b.x);
+  assert.equal(await edge(empty.getByText("You have no topics yet.")), await edge(empty.getByRole("heading", { name: "Topics" })));
   await empty.close();
   const broken = await opens(PHONE);
   await broken.route("**/api/matters", (r) => r.fulfill(json({ error: "The disk is full." }, 500)));

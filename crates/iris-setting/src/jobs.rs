@@ -43,9 +43,14 @@ pub fn change(store: &Store, model: Option<&str>, usd: Option<&str>) -> Result<O
     Ok(unchecked)
 }
 
-/// Sets the limit of one job.
-pub fn set_limit(store: &Store, job: i64, usd: &str) -> Result<()> {
-    cost::set_limit(store, job, limit(usd)?).map_err(job_error)
+/// Sets the limit of one job. `unstarted`: only if no agent had the job yet.
+pub fn set_limit(store: &Store, job: i64, usd: &str, unstarted: bool) -> Result<()> {
+    let set = if unstarted {
+        cost::set_first_limit
+    } else {
+        cost::set_limit
+    };
+    set(store, job, limit(usd)?).map_err(job_error)
 }
 
 fn job_error(e: iris_job::Error) -> Error {

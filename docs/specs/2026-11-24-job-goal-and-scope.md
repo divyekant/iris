@@ -112,8 +112,56 @@ a second job on purpose is a second form.
   `messages` field is a 400, and a missing or empty `request` is a 400. The
   goal and the due date have the checks of the start with an item. A retry
   with the same request ID (after a lost answer, a time-out or a reload of
-  the form with its draft) gets 409 and `job`, the same answer as a second
-  start from an item, and the client opens that job.
+  the form with its draft) gets 409 with `job` and `same: true`, and the
+  client opens that job. A start from an item can have `request` too.
+- In the new look (R6-27) a 409 with `same: true`, for a typed goal and for
+  an item, proves that the job is the one of this form, because only this
+  form has the request ID. So "Try again" ends the start that did not end. The person can change the
+  program and the limit first. The client reads the job, then:
+
+  | The job now | What the client does |
+  |---|---|
+  | It has a session, or it is not `working` | It changes nothing, starts nobody and opens the job. The form stays, if the job is not as the form says or its session could not launch. Then a goal or a day that is not the one of the job, and not the one that the form sent first, makes a new request ID |
+  | It is `working` with no session, and its goal or its day is not as in the form | The same. The page of the job can change its words. So the form never changes a job that is there |
+  | It is `working` with no session, and the same | The start below |
+  | The read fails | It changes nothing. The form stays |
+
+  A copy of a browser tab has the same request ID. A form that sent nothing
+  before, and gets `same: true` for a job with other words, is a copy. It
+  takes a new request ID and sends its start one more time. From an item, the
+  copy does not know which mails that job reads, so it shows the job and
+  starts nobody.
+
+  From an item, each try sends the message IDs of the first one, until the
+  engine says no. So the form knows which mails the job reads. If the page
+  shows other mails now (a new mail came after a lost answer), the client
+  shows the job, says so and starts nobody.
+
+  The start for a program of the person is no call: the job page shows the
+  command. The start for Iris is `run` with the limit of the form. While
+  Iris is stopped, the client sends only the limit.
+
+  `run` and `limit` of this start have `"unstarted": true`: the engine
+  refuses them with a 409 if the job is not `working` or had a session, in
+  the transaction of the write. So the form changes nothing for an agent
+  that another client started since the read.
+
+  The engine answers the web calls on one thread, and the launch in `run`
+  has no wait before it wrote the session row. So no other web call reads
+  the job between the claim of the launch and its row. `iris job run` in a
+  Terminal has its own thread. If it comes at that moment, the `run` of the
+  form is a 409, and the job page that opens shows the session. The limit of
+  the form holds or is refused, because a register keeps the limit that the
+  job has.
+
+  The browser keeps the program that the person chose, not the engine. If
+  the browser does not know it (another browser, or an old job), the job
+  page shows one command for each program. It never picks one.
+
+  | Call | Success | A definite no (4xx) | No sure answer | Retry |
+  |---|---|---|---|---|
+  | `run` | The job opens | The client uses the answer as below | It reads the job one time. A session of Iris with this limit says that the start worked, also when the session ended already. A session that could not launch does not | The engine refuses a job that had a session, also when that session ended already. So a second `run` starts no second one |
+  | `limit`, after a `run` that made no session | The job opens and says that it did not start | The form stays and says so | The client reads the job one time | It writes the same limit |
 - `edit`: the same checks of the goal and the due date as the start. A job
   in `done` is a 409.
 - The preview of an add lists each message of the thread now, in the order

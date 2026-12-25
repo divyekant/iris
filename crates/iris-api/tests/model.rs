@@ -432,12 +432,39 @@ async fn a_job_shows_its_cost_and_starts_only_the_agent_iris() {
     let (code, _) = call(&s, "/api/jobs/j-9/limit", limit("3")).await;
     assert_eq!(code, StatusCode::NOT_FOUND);
 
+    // The end of a start (`unstarted`) changes nothing after an agent had the
+    // job. Without it, the person can change the limit.
+    let own = iris_job::create(&s, "another goal", None, 1).unwrap();
+    let id = iris_job::format_job_id(own);
+    let limit_of = format!("/api/jobs/{id}/limit");
+    let first = |t: &str| Some(json!({ "limit_usd": t, "unstarted": true }));
+    assert_eq!(call(&s, &limit_of, first("3")).await.0, StatusCode::OK);
+    let bad = json!({ "limit_usd": "3", "unstarted": "yes" });
+    assert_eq!(
+        call(&s, &limit_of, Some(bad)).await.0,
+        StatusCode::BAD_REQUEST
+    );
+    let session = iris_job::register(&s, own, "codex", 2).unwrap();
+    for ended in [false, true] {
+        if ended {
+            iris_job::end(&s, session, iris_job::EndReason::Exit, None, 3).unwrap();
+            iris_job::reap(&s, session, 4).unwrap();
+        }
+        assert_eq!(
+            call(&s, &limit_of, first("4")).await.0,
+            StatusCode::CONFLICT
+        );
+        let (_, v) = call(&s, &format!("/api/jobs/{id}"), None).await;
+        assert_eq!(v["cost"]["limit_usd"], "3");
+    }
+    assert_eq!(call(&s, &limit_of, limit("4")).await.0, StatusCode::OK);
+
     let agent = |a: &str| Some(json!({ "agent": a }));
     let (code, _) = call(&s, "/api/jobs/j-1/run", agent("iris")).await;
     assert_eq!(code, StatusCode::SERVICE_UNAVAILABLE, "no engine");
     let store = s.clone();
-    let run: iris_api::RunJob = Arc::new(move |job, limit| {
-        iris_job::cost::register_api_limit(&store, job, "iris", limit, 2)
+    let run: iris_api::RunJob = Arc::new(move |job, limit, unstarted| {
+        iris_job::cost::register_api_limit(&store, job, "iris", limit, unstarted, 2)
             .map(|r| r.0)
             .map_err(|e| e.to_string())
     });
@@ -463,6 +490,26 @@ async fn a_job_shows_its_cost_and_starts_only_the_agent_iris() {
     let cost = iris_job::cost::job_cost(&s, job).unwrap();
     assert_eq!(cost.limit_micro_usd, 4_500_000);
     assert_eq!(iris_job::live_sessions(&s).unwrap()[0].job_id, job);
+
+    // The run of a start form (`unstarted`): one session for each new job. The
+    // second tab reads a job with no session, and that session ends before the
+    // run of the second tab comes.
+    let new = iris_job::create(&s, "a new goal", None, 1).unwrap();
+    let uri = format!("/api/jobs/{}/run", iris_job::format_job_id(new));
+    let begin = |usd: &str| Some(json!({ "agent": "iris", "limit_usd": usd, "unstarted": true }));
+    let (code, v) = call_with(&s, &uri, begin("2"), run()).await;
+    assert_eq!((code, &v["cost"]["sessions"]), (StatusCode::OK, &json!(1)));
+    let live = iris_job::live_sessions(&s).unwrap();
+    let session = live.iter().find(|l| l.job_id == new).unwrap().id;
+    iris_job::end(&s, session, iris_job::EndReason::Exit, None, 3).unwrap();
+    iris_job::reap(&s, session, 4).unwrap();
+    let (code, _) = call_with(&s, &uri, begin("5"), run()).await;
+    assert_eq!(code, StatusCode::CONFLICT);
+    let cost = iris_job::cost::job_cost(&s, new).unwrap();
+    assert_eq!((cost.sessions, cost.limit_micro_usd), (1, 2_000_000));
+    // The person can start it again from the page of the job.
+    let (code, v) = call_with(&s, &uri, agent("iris"), run()).await;
+    assert_eq!((code, &v["cost"]["sessions"]), (StatusCode::OK, &json!(2)));
 }
 
 /// Property: a body with a defect (an unknown field, a value that is not a
@@ -591,7 +638,7 @@ async fn a_random_body_starts_no_session_and_changes_no_limit() {
     let started = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let count = started.clone();
     let store = s.clone();
-    let run: iris_api::RunJob = Arc::new(move |job, limit| {
+    let run: iris_api::RunJob = Arc::new(move |job, limit, _| {
         if let Some(limit) = limit {
             iris_job::cost::set_limit(&store, job, limit).unwrap();
         }
