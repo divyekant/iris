@@ -1,6 +1,6 @@
 // Answers of the local API, made from the examples of docs/spec/schema/examples.
 // The dev server (`pnpm dev --mode fixtures`) and the tests use them. They are not in the build.
-import type { Outbox, Action, AskAnswer, DraftView, Brief, GateAnswer, GatePage, Changeset, HandledPage, Item, ItemSummary, LedgerEntry, LedgerMessage, LedgerPage, Job, JobDetail, Matter, MatterList, MatterView, Message, Policy, ReplyStart, Rule, Status, Summary, Target } from "../src/api";
+import type { Outbox, Action, AskAnswer, DraftView, Brief, GateAnswer, GatePage, Changeset, HandledPage, Item, ItemSummary, LedgerEntry, LedgerMessage, LedgerPage, LaterPage, LaterThing, Decided, DecisionPage, Job, JobDetail, Matter, MatterList, MatterView, Message, Policy, ReplyStart, Rule, Status, Summary, Target } from "../src/api";
 import type { Measures } from "../src/measures";
 import youOwe from "../../docs/spec/schema/examples/commitment-you-owe.json" with { type: "json" };
 import owedToYou from "../../docs/spec/schema/examples/commitment-owed-to-you.json" with { type: "json" };
@@ -522,6 +522,8 @@ export function act(id: string, verb: string, body: { date?: string }): Item | u
   if (!item) return undefined;
   item.status = verb === "close" ? "done" : verb === "decline" ? "declined" : "deferred";
   item.deferred_until = verb === "defer" ? body.date : undefined;
+  // The engine gives the undo of the ledger entry. Here the way back of a day is the same call as Later.
+  remember("item", verb, id, item.title ?? null, verb === "defer" ? { path: "/api/later/remove", body: { id } } : null, item.deferred_until ?? null);
   return item;
 }
 
@@ -569,13 +571,27 @@ export const watches = [
 ];
 
 let lastWatch = 10;
+/** The watches that the person closed (R6-41): a restore brings one back. */
+const closed: typeof watches = [];
 
 export function watchPost(path: string, body: { text?: string }): [number, unknown] {
+  const restore = path.match(/^\/watches\/([^/?]+)\/restore$/);
+  if (restore) {
+    const i = closed.findIndex((w) => w.id === decodeURIComponent(restore[1]));
+    if (i >= 0) {
+      watches.push(...closed.splice(i, 1));
+      watches.sort((a, b) => Number(b.id.slice(2)) - Number(a.id.slice(2)));
+      decisions.splice(decisions.findIndex((d) => d.kind === "watch" && d.id === restore[1]), 1);
+    }
+    return watches.some((w) => w.id === restore[1]) ? [200, { restored: restore[1] }] : [404, { error: "not found" }];
+  }
   const remove = path.match(/^\/watches\/([^/?]+)\/remove$/);
   if (remove) {
     const i = watches.findIndex((w) => w.id === decodeURIComponent(remove[1]));
     if (i < 0) return [404, { error: "not found" }];
-    watches.splice(i, 1);
+    const [w] = watches.splice(i, 1);
+    closed.push(w);
+    remember("watch", "close", w.id, w.text, { path: `/api/watches/${w.id}/restore`, body: null });
     return [200, { removed: remove[1] }];
   }
   const text = (body.text ?? "").trim();
@@ -685,7 +701,7 @@ export function answer(path: string): unknown {
   if (name === "ledger" && !id) return ledger;
   if (name === "ledger" && url.pathname.endsWith("/messages")) return ledger.entries.some((e) => e.id === id) ? { messages: entryMails(id) ?? [], next: null } : undefined;
   if (name === "outbox") return outbox();
-  if (name === "gate") return page(id === "declined" ? "declined" : "waiting");
+  if (name === "gate") return id === "declined" ? page("declined") : gateNow();
   if (name === "brief" && id) {
     const section = briefNow()[id as "you_owe"];
     return section && "items" in section ? { items: section.items, next: null, duplicates: section.duplicates } : undefined;
@@ -715,6 +731,8 @@ export function answer(path: string): unknown {
   if (name === "matters") return matters;
   if (name === "jobs" && id) return jobDetails[id];
   if (name === "jobs") return jobPage(q.get("state"));
+  if (name === "later") return laterPage();
+  if (name === "decisions") return { decisions, next: null } satisfies DecisionPage;
   if (name === "notices") return { count: notices.length, notices, next: null };
   if (name === "measures") return measures;
   if (name === "threads" && id === "t-8841" && url.pathname.endsWith("/reply")) return replyStart;
@@ -774,19 +792,95 @@ const page = (want: string): GatePage => {
   const list = senders.filter((s) => state.get(s.id) === want);
   return { count: list.length, senders: list, next: null };
 };
+/** What the person decided (R6-41), newest first. Each answer of this session comes on top. */
+const decisions: Decided[] = [
+  { kind: "item", decision: "close", id: "c-300", title: "Send the Q4 numbers to Priya", at: "2026-11-16T17:05:00Z", count: 1, until: null, undone: false, undo: null },
+  { kind: "change", decision: "deny", id: "cs-71", title: "Archive 12 newsletters", at: "2026-11-16T09:30:00Z", count: 12, until: null, undone: false, undo: null },
+  { kind: "sender", decision: "decline", id: "p-77", title: "Growth Partners", at: "2026-11-15T17:12:00Z", count: 1, until: null, undone: true, undo: null },
+  { kind: "topic", decision: "accept", id: "g-4", title: "Kitchen renovation", at: "2026-11-15T08:40:00Z", count: 1, until: null, undone: false, undo: null },
+  { kind: "rule", decision: "dismiss", id: "rp-2", title: "Archive mail from news@shop.example", at: "2026-11-14T19:00:00Z", count: 1, until: null, undone: false, undo: null },
+];
+function remember(kind: Decided["kind"], decision: string, id: string, title: string | null, undo: Decided["undo"], until: string | null = null) {
+  for (const d of decisions) if (d.kind === kind && d.id === id) d.undo = null;
+  decisions.unshift({ kind, decision, id, title, at: new Date().toISOString(), count: 1, until, undone: false, undo });
+}
+function takenBack(kind: Decided["kind"], id: string) {
+  const d = decisions.find((x) => x.kind === kind && x.id === id && x.undo);
+  if (d) Object.assign(d, { undone: true, undo: null });
+}
+
+/** What the person set aside in the fixture state (R6-41), by ID: the list of GET /api/later. */
+const later = new Map<string, LaterThing>();
+const laterPage = (): LaterPage => {
+  const deferred = items.filter((i) => i.form === "commitment" && i.status === "deferred");
+  const things = [...later.values(), ...deferred.map((i): LaterThing => ({ id: i.id, title: i.title, until: i.deferred_until ?? "", since: null }))].sort((a, b) => (a.until < b.until ? -1 : a.until > b.until ? 1 : 0));
+  return { count: things.length, things, next: null };
+};
+/** A commitment is away while it is deferred (the engine has one state for `defer` and Later). */
+const isAway = (id: string) => later.has(id) || items.some((i) => i.id === id && i.form === "commitment" && i.status === "deferred");
+/** The things that can go to Later, with their titles. The engine also checks that each one waits now. */
+function laterTitle(id: string): string | undefined {
+  const sender = gate.senders.find((x) => x.id === id);
+  if (sender) return sender.name ?? sender.address;
+  const rule = policy.proposals?.find((x) => `rp-${x.id}` === id);
+  return (
+    rule?.rule.name ??
+    changesets.find((x) => x.id === id)?.why ??
+    (jobs[id]?.state === "needs_you" ? jobs[id].goal : undefined) ??
+    matters.proposed.find((x) => x.id === id)?.title ??
+    watches.find((x) => x.id === id && x.state === "arrived")?.text ??
+    items.find((x) => x.id === id && ["conversation", "commitment"].includes(x.form))?.title ??
+    undefined
+  );
+}
+/** POST /api/later and /api/later/remove, as the engine answers (R6-41). */
+export function laterPost(path: string, body: { id?: unknown; until?: unknown }): [number, unknown] {
+  const id = String(body.id ?? "");
+  if (!/^(v|c|p|g|cs|j|rp|w)-[1-9]\d*$/.test(id)) return [400, { error: `"${id}" is not a thing that can go to Later` }];
+  const commitment = items.find((x) => x.id === id && x.form === "commitment");
+  if (path === "/later/remove") {
+    if (commitment?.status === "deferred") Object.assign(commitment, { status: "open", deferred_until: undefined });
+    later.delete(id);
+    takenBack(commitment ? "item" : "later", id);
+    return [200, { id }];
+  }
+  const until = String(body.until ?? "");
+  if (!/^\d{4}-\d\d-\d\d$/.test(until) || until <= new Date().toISOString().slice(0, 10)) return [400, { error: "until must be a day after today" }];
+  const title = laterTitle(id);
+  if (title === undefined) return [404, { error: "Not found." }];
+  if (commitment) {
+    if (!["open", "deferred"].includes(commitment.status)) return [409, { error: `This commitment is ${commitment.status}.` }];
+    act(id, "defer", { date: until });
+    return [200, laterPage().things.find((x) => x.id === id)];
+  }
+  later.set(id, { id, title, until, since: new Date().toISOString() });
+  remember("later", "later", id, title, { path: "/api/later/remove", body: { id } }, until);
+  return [200, later.get(id)];
+}
+
 /** The brief after the answers: an accepted sender's items go to their sections. */
 function briefNow(): Brief {
   const moved = senders.filter((s) => state.get(s.id) === "accepted").flatMap((s) => s.items);
   const waiting = senders.filter((s) => state.get(s.id) === "waiting").flatMap((s) => s.items);
   const add = (section: Brief["you_owe"], more: Item[]) => ({ ...section, ...of([...section.items, ...more.filter((i) => !section.items.includes(i))]) });
+  const here = (section: Brief["you_owe"]) => ({ ...section, ...of(section.items.filter((i) => !isAway(i.id))) });
+  const away = Object.fromEntries([...later.values()].filter((x) => /^(cs|j|g|rp|w)-/.test(x.id)).map((x) => [x.id, x.until]));
   return {
     ...brief,
-    you_owe: add(brief.you_owe, moved.filter((i) => i.form === "commitment")),
-    conversations: add(brief.conversations, moved.filter((i) => i.form === "conversation")),
+    you_owe: here(add(brief.you_owe, moved.filter((i) => i.form === "commitment"))),
+    owed_to_you: here(brief.owed_to_you),
+    conversations: here(add(brief.conversations, moved.filter((i) => i.form === "conversation"))),
     strangers: of(strangers.filter((i) => waiting.includes(i))),
-    gate: page("waiting"),
+    gate: gateNow(),
+    later: { ...laterPage(), away },
     declined: page("declined").count,
   };
+}
+
+/** The gate with no sender that the person set aside (R6-41). */
+function gateNow(): GatePage {
+  const open = page("waiting").senders.filter((x) => !later.has(x.id));
+  return { count: open.length, senders: open, next: null };
 }
 
 /** Accept, decline or reopen a sender of the gate, as the engine does. */
@@ -795,6 +889,8 @@ export function answerSender(id: string, answer: string): GateAnswer | undefined
   if (!sender || !["accept", "decline", "reopen"].includes(answer)) return undefined;
   state.set(id, answer === "accept" ? "accepted" : answer === "decline" ? "declined" : "waiting");
   const accepted = answer === "accept";
+  if (answer === "reopen") takenBack("sender", id);
+  remember("sender", answer, id, sender.name ?? sender.address, answer === "reopen" ? null : { path: `/api/senders/${id}/reopen`, body: null });
   return { id, address: sender.address, name: sender.name, kind: accepted ? "person" : "stranger", decided_by: accepted ? "person" : "engine", declined: answer === "decline" };
 }
 
