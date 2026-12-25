@@ -96,8 +96,8 @@
     tell({ text: "Iris runs again", about: `${n ? `${leave(n)[0].toUpperCase()}${leave(n).slice(1)} in one minute. ` : ""}Start a job again if the stop ended it.` });
   }
   const FIX: Record<Fix, () => { label: string; act: () => void }> = {
-    stop: () => ({ label: "Stop again", act: () => void act("stop") }),
-    resume: () => ({ label: shown?.fixes.length === 1 && !stopState.known ? "Resume again" : "Resume", act: () => void resume() }),
+    stop: () => ({ label: pending() === "stop" || (stopState.stopped && stopState.known) ? "Stop again" : "Stop Iris", act: () => void act("stop") }),
+    resume: () => ({ label: !stopState.known ? "Resume again" : "Resume", act: () => void resume() }),
     check: () => ({ label: "Check again", act: () => void check() }),
     copy: () => ({ label: copied ? "Copied" : "Copy the command", act: () => void copy() }),
     reload: () => ({ label: "Load again", act: () => location.reload() }),

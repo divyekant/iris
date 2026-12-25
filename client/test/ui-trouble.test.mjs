@@ -21,13 +21,17 @@ test("each state has its words and its way out", () => {
     [{ known: false, busyAction: "stop", wanted: "stop" }, /^Iris stops now\.$/, []],
     [{ known: false, wanted: "stop" }, /^Iris did not confirm the stop\.$/, ["stop"]],
     [{ known: false, wanted: "stop", problem: UNREACHABLE }, /^Iris did not confirm the stop\.$/, ["stop"]],
-    [{ known: false, wanted: "resume" }, /^Iris did not confirm that it runs again\.$/, ["resume"]],
-    [{ ...stopped, known: false, wanted: "resume" }, /^Iris did not confirm that it runs again\.$/, ["resume"]],
-    [{ ...stopped, known: false, wanted: "resume", problem: UNREACHABLE }, /^Iris did not confirm that it runs again\.$/, ["resume"]],
-    [{ ...stopped, known: false, busyAction: "resume", wanted: "resume" }, /^Iris starts again now\.$/, []],
+    [{ known: false, wanted: "resume" }, /^Iris did not confirm that it runs again\.$/, ["stop", "resume"]],
+    [{ ...stopped, known: false, wanted: "resume" }, /^Iris did not confirm that it runs again\.$/, ["stop", "resume"]],
+    [{ ...stopped, known: false, wanted: "resume", problem: UNREACHABLE }, /^Iris did not confirm that it runs again\.$/, ["stop", "resume"]],
+    [{ ...stopped, known: false, busyAction: "resume", wanted: "resume" }, /^Iris starts again now\.$/, ["stop"]],
+    // With no sign-in, each new Stop gets the same refusal, so the way out is the sign-in.
+    [{ known: false, wanted: "stop", problem: SIGN_IN }, /^Iris did not confirm the stop\.$/, ["copy"]],
+    [{ ...stopped, known: false, wanted: "resume", problem: SIGN_IN }, /^Iris did not confirm that it runs again\.$/, ["copy"]],
+    [{ known: false, wanted: "stop", problem: SIGN_IN_RETRY }, /^Iris did not confirm the stop\.$/, ["reload"]],
     [{ known: false }, undefined, undefined],
-    [{ ...stopped, known: false }, /^Iris does not know if it is stopped\.$/, ["check"]],
-    [{ known: false, lost: true }, /^Iris does not know if it is stopped\.$/, ["check"]],
+    [{ ...stopped, known: false }, /^Iris does not know if it is stopped\.$/, ["stop", "check"]],
+    [{ known: false, lost: true }, /^Iris does not know if it is stopped\.$/, ["stop", "check"]],
     [{ known: false, lost: true, problem: UNREACHABLE }, /^Iris does not answer\.$/, ["copy"]],
     [{ ...stopped, problem: UNREACHABLE }, /^Iris does not answer\.$/, ["copy"]],
   ]) {
@@ -40,7 +44,7 @@ test("each state has its words and its way out", () => {
 test("the band says that nothing runs only for a complete stop that a read showed", () => {
   // Property: each state of the engine and of the request, together.
   const each = (options) => Object.entries(options).reduce((all, [name, values]) => all.flatMap((a) => values.map((v) => ({ ...a, [name]: v }))), [{}]);
-  for (const s of each({ stopped: [true, false], live: [0, 1], busy: [false, true], known: [true, false], busyAction: ["", "stop", "resume"], wanted: ["", "stop", "resume"], lost: [false, true], problem: ["", UNREACHABLE, SIGN_IN], mails: [undefined, 0, 1, 3] })) {
+  for (const s of each({ stopped: [true, false], live: [0, 1], busy: [false, true], known: [true, false], busyAction: ["", "stop", "resume"], wanted: ["", "stop", "resume"], lost: [false, true], problem: ["", UNREACHABLE, SIGN_IN, SIGN_IN_FAILED, SIGN_IN_RETRY, "Something new."], mails: [undefined, 0, 1, 3] })) {
     if (s.known && (s.busyAction || s.wanted)) continue;
     const t = say(s);
     if (/No job runs|After Resume/.test(all(t) + (t?.short ?? ""))) assert.ok(s.known && s.stopped && !s.live && !s.busy && !s.problem, JSON.stringify(s));
@@ -48,6 +52,10 @@ test("the band says that nothing runs only for a complete stop that a read showe
     if (!s.known && s.wanted === "stop") assert.match(t.title, /confirm the stop|stops now|starts again now/);
     if (!s.known && s.wanted === "resume") assert.match(t.title, /confirm that it runs|stops now|starts again now/);
     if (s.problem) assert.ok(t);
+    // Without a sign-in nothing else works: the words and the button of the sign-in are there, whatever else is open.
+    if (s.problem && s.problem !== UNREACHABLE && !s.busyAction) assert.ok(all(t).trim().endsWith(all(say({ problem: s.problem })).trim()) && String(t.fixes) === String(say({ problem: s.problem }).fixes) && !t.short, JSON.stringify(s));
+    // A stop is always possible: each band about work that can run has it, but not while a Stop is on its way.
+    if (t && !s.problem && s.busyAction !== "stop" && !(s.known && s.stopped && !s.live && !s.busy)) assert.ok(t.fixes.includes("stop"), JSON.stringify(s));
   }
 });
 

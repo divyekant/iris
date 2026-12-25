@@ -3,6 +3,7 @@
   import { nav } from "../nav.svelte.ts";
   import Head from "../parts/Head.svelte";
   import Page from "../parts/Page.svelte";
+  import StopIris from "../parts/StopIris.svelte";
   import { former, NAMES } from "../route";
   import { screen } from "../screen.svelte.ts";
 
@@ -13,7 +14,7 @@
 {#snippet door()}<p class="door"><a class="btn go" href="?look=old{nav.old || former(nav)}">Open it in the old look</a></p>{/snippet}
 
 {#if list}
-  <Head {title} />
+  <Head {title}>{#if nav.place === "activity" && !nav.list}<StopIris />{/if}</Head>
   {#if screen.small}<div class="foot">This part is not ready yet.{@render door()}</div>{/if}
 {:else}
   <Page title="This part is not ready yet." voice line="The old look of Iris has it.">{@render door()}</Page>

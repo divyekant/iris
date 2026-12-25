@@ -119,6 +119,42 @@ test("a Resume with no answer: the band says neither that Iris is stopped, nor t
   await end(page);
 });
 
+for (const [name, size] of [["phone", PHONE], ["desktop", DESKTOP]])
+  test(`${name}: Stop is at the top of Activity, also while a Resume waits for its answer`, async () => {
+    const page = await start(size, "#/activity");
+    const button = page.locator(".list").getByRole("button", { name: "Stop Iris" });
+    await button.click();
+    await says(page, "Iris is stopped");
+    assert.deepEqual([page.at.posts, await button.count()], [["stop"], 0]);
+    let answer;
+    page.at.slow = new Promise((done) => (answer = done));
+    await press(page, "Resume");
+    await says(page, "Iris starts again now.");
+    await button.waitFor();
+    assert.deepEqual(await misfits(page), []);
+    // The band has it too, for each other page.
+    await press(page, "Stop Iris");
+    await says(page, "Iris stops now.");
+    assert.equal(await button.count(), 0);
+    answer();
+    await says(page, "Iris is stopped");
+    assert.deepEqual(page.at.posts, ["stop", "resume", "stop"]);
+    await end(page);
+  });
+
+test("the sign-in ends during a Stop or a Resume: the band says both, and has the way to sign in", async () => {
+  for (const [kind, title] of [["stop", "Iris did not confirm the stop."], ["resume", "Iris did not confirm that it runs again."]]) {
+    const page = await start(DESKTOP, "#/activity", { stopped: kind === "resume" });
+    if (kind === "resume") await says(page, "Iris is stopped");
+    page.at.fails = { stop: 401, resume: 401 };
+    await page.getByRole("button", { name: kind === "stop" ? "Stop Iris" : "Resume" }).click();
+    await says(page, title);
+    assert.match(await words(page), /type iris open and press Enter/);
+    assert.deepEqual(await band(page).getByRole("button").allInnerTexts(), ["Copy the command"]);
+    await end(page);
+  }
+});
+
 test("Iris is there again and still stopped: no other band comes in between", async () => {
   const page = await start(DESKTOP, "#/brief", { stopped: true });
   await says(page, "Iris is stopped");

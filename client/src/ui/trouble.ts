@@ -42,24 +42,31 @@ export const leave = (n: number): string => count(n, "mail leaves", "mails leave
 
 /**
  * The band of now, or null. A Stop or a Resume with no confirmed answer comes first: the engine can have done it, or
- * not. What follows from a stop ("no mail leaves") is said only at the end, when a read showed a complete stop.
+ * not. A band about work that can run has Stop, because a stop must always be possible. What follows from a stop ("no mail leaves") is said only at the end, when a read showed a complete stop.
  */
 export function trouble({ problem, stop, wanted, lost, mails }: Now, now = new Date()): Trouble | null {
-  const also = (command: string) => (problem === UNREACHABLE ? ` You can also type \`${command}\` in Terminal on the machine that runs Iris.` : "");
+  // The step has no confirmed answer. With no sign-in, a second press gets the same refusal, so the sign-in is the way out.
+  const open = (title: string, still: string, command: string, fixes: Fix[]): Trouble => {
+    if (problem && problem !== UNREACHABLE) {
+      const why = PROBLEM[problem] ?? { title: problem, text: "", fixes: [] };
+      return { title, text: [still, why.title, why.text].filter(Boolean).join(" "), fixes: why.fixes };
+    }
+    const also = problem ? ` You can also type \`${command}\` in Terminal on the machine that runs Iris.` : "";
+    return { title, text: still + also, short: still, fixes };
+  };
   if (stop.busyAction === "stop") return { title: "Iris stops now.", text: "This can take 20 seconds.", fixes: [] };
-  if (stop.busyAction === "resume") return { title: "Iris starts again now.", text: "", fixes: [] };
+  if (stop.busyAction === "resume") return { title: "Iris starts again now.", text: "", fixes: ["stop"] };
   if (!stop.known && wanted === "stop") {
     const still = `A job can still run, and ${mails ? count(mails, "mail", "mails") : "a mail"} can leave.`;
-    return { title: "Iris did not confirm the stop.", text: still + also("iris stop"), short: still, fixes: ["stop"] };
+    return open("Iris did not confirm the stop.", still, "iris stop", ["stop"]);
   }
   if (!stop.known && wanted === "resume") {
-    const still = "Mails can leave now, or they can still wait.";
-    return { title: "Iris did not confirm that it runs again.", text: still + also("iris resume"), short: still, fixes: ["resume"] };
+    return open("Iris did not confirm that it runs again.", "Mails can leave now, or they can still wait.", "iris resume", ["stop", "resume"]);
   }
   if (problem) return PROBLEM[problem] ?? { title: problem, text: "", fixes: [] };
   // One read can fail. But after a stop, the old answer is not enough to say that nothing leaves.
   if (!stop.known && !lost && !stop.stopped) return null;
-  if (!stop.known) return { title: "Iris does not know if it is stopped.", text: "A job can run, and a mail can leave.", fixes: ["check"] };
+  if (!stop.known) return { title: "Iris does not know if it is stopped.", text: "A job can run, and a mail can leave.", fixes: ["stop", "check"] };
   if (!stop.stopped) return null;
   if (stop.live || stop.busy) {
     const jobs = stop.live ? `${count(stop.live, "job still runs", "jobs still run")}.` : "";
