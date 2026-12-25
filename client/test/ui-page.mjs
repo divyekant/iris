@@ -21,6 +21,11 @@ export async function serve(name) {
   after(() => vite.close());
   await vite.listen();
   const base = vite.resolvedUrls.local[0];
+  // Vite builds each module at its first request. On a busy machine that takes longer than a test waits, so load the client one time first.
+  const first = await browser.newPage();
+  await first.goto(`${base}?look=new`, { timeout: 60_000 });
+  await first.locator("main").first().waitFor({ timeout: 60_000 });
+  await first.close();
   async function start(options, hash = "", path = "?look=new") {
     const page = await browser.newPage(options);
     page.setDefaultTimeout(5000);

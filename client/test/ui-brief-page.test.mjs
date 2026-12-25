@@ -17,6 +17,8 @@ async function start(options, answers = {}, hash = "#/brief") {
   await page.clock.install({ time: new Date(NOW) });
   page.answers = answers;
   page.asked = {};
+  page.came = new Set();
+  page.on("requestfinished", (r) => page.came.add(new URL(r.url()).pathname.replace(/^\/api\//, "")));
   await page.route("**/api/**", async (route) => {
     const name = new URL(route.request().url()).pathname.replace(/^\/api\//, "");
     page.asked[name] = (page.asked[name] ?? 0) + 1;
@@ -398,6 +400,8 @@ test("when the brief itself is slow, the other sources show, and the brief does 
     const brief = new Promise((ok) => (come = ok));
     const page = await start(PHONE, { ...none, gate, brief: () => brief });
     await page.getByText("Your brief comes now.").waitFor();
+    // On a busy computer the people can come after the 5 seconds that the page waits. Then they are new, and wait for a press.
+    for (let n = 0; n < 200 && !page.came.has("gate"); n++) await new Promise((ok) => setTimeout(ok, 25));
     await page.clock.runFor(6000);
     if (gate === people) await page.locator("[data-k='r:p-1']").waitFor();
     assert.deepEqual([await rows(page), await title(page), await misfits(page)], [gate.senders.map((s) => s.id), "Your brief comes now.", []]);

@@ -217,6 +217,17 @@ const TRIED: &str = "(SELECT (SELECT count(*) FROM ledger_message lm
                       ELSE 0 END
          FROM ledger_undo u WHERE u.action_id = a.id)";
 
+/// The title of the first item of the action `a`, or NULL. The title of an
+/// item of hostile mail is not shown (issue 112).
+pub(crate) fn title_sql() -> String {
+    format!(
+        "(SELECT CASE WHEN json_type(i.doc, '$.title') = 'text' THEN substr(json_extract(i.doc, '$.title'), 1, 2000) END
+         FROM action_item ai JOIN item i ON i.id = ai.item_id
+         WHERE ai.action_id = a.id AND NOT {} ORDER BY ai.item_id LIMIT 1)",
+        iris_store::from_hostile_mail!("i")
+    )
+}
+
 /// The entry query. `{args}` is [`ARGS`]. Each text has at most 2,000
 /// characters (`substr(x, 1, 2000)`), so a page of 200 entries stays small
 /// also when an action has a large text (the body of a draft has up to
@@ -226,9 +237,7 @@ const ENTRY: &str = "SELECT l.id, a.verb, {args}, l.state, l.at, substr(l.error,
         (SELECT count(*) FROM ledger_message lm WHERE lm.ledger_id = l.id AND lm.done = 1),
         (SELECT count(*) FROM ledger_message lm WHERE lm.ledger_id = l.id AND lm.listed = 'unknown'),
         (SELECT count(*) FROM action_item ai WHERE ai.action_id = a.id),
-        (SELECT CASE WHEN json_type(i.doc, '$.title') = 'text' THEN substr(json_extract(i.doc, '$.title'), 1, 2000) END
-         FROM action_item ai JOIN item i ON i.id = ai.item_id
-         WHERE ai.action_id = a.id AND NOT {hostile} ORDER BY ai.item_id LIMIT 1),
+        {title},
         a.changeset_id, c.author_kind, substr(c.author_name, 1, 2000), substr(c.author_job, 1, 2000),
         substr(j.goal, 1, 2000), a.decided_by, a.rule, a.policy, substr(a.reason, 1, 2000),
         substr(coalesce(a.why, (SELECT r.why FROM changeset_revision r
@@ -259,12 +268,11 @@ const ENTRY: &str = "SELECT l.id, a.verb, {args}, l.state, l.at, substr(l.error,
      LEFT JOIN job j ON c.author_job = 'j-' || j.id";
 
 fn entry_sql(tail: &str) -> String {
-    // The title of an item of hostile mail is not shown (issue 112).
     let entry = ENTRY
         .replace("{tried}", TRIED)
         .replace("{undone}", UNDONE)
         .replace("{args}", ARGS)
-        .replace("{hostile}", iris_store::from_hostile_mail!("i"));
+        .replace("{title}", &title_sql());
     format!("{entry} {tail}")
 }
 
@@ -453,7 +461,9 @@ pub fn dismiss_unconfirmed(store: &Store, ids: &[String], now: i64) -> Result<us
 /// each one in the mailbox. Each message has the form of `GET
 /// /api/messages`. `after` is the `next` value of the page before (an
 /// `m-<n>` ID): a keyset on the message row ID, so a page does not repeat
-/// or skip a message. Gives `None` when no entry has the ID.
+/// or skip a message. `gmail` is the account and the Gmail ID of the
+/// thread, because Gmail opens a mail in its thread. It is null for another
+/// provider. Gives `None` when no entry has the ID.
 pub fn unknown_messages(
     store: &Store,
     id: &str,
@@ -504,11 +514,30 @@ pub fn unknown_messages(
         .map(|&r| iris_store::format_id(iris_store::Kind::Message, r))
         .collect::<Vec<_>>()
         .join(",");
-    let messages = if ids.is_empty() {
+    let mut messages = if ids.is_empty() {
         Vec::new()
     } else {
         crate::review::messages_by_id(store, &ids)?
     };
+    store.read(|c| {
+        let mut st = c.prepare(
+            "SELECT a.address, t.provider_id FROM message m
+             JOIN account a ON a.id = m.account_id JOIN thread t ON t.id = m.thread_id
+             WHERE m.id = ?1 AND a.provider = 'gmail'",
+        )?;
+        for (message, row) in messages.iter_mut().zip(&rows) {
+            message["gmail"] = st
+                .query_row([row], |r| {
+                    Ok(serde_json::json!({
+                        "account": r.get::<_, String>(0)?,
+                        "thread": r.get::<_, String>(1)?,
+                    }))
+                })
+                .optional()?
+                .into();
+        }
+        Ok(())
+    })?;
     Ok(Some(
         serde_json::json!({ "messages": messages, "next": next }),
     ))
