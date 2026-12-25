@@ -1,6 +1,6 @@
 // What the page of a request reads from the engine: the request, what its changes touch, and what Iris did with them.
 import { get, type Action, type Changeset, type Item, type LedgerEntry, type LedgerPage, type Target, type Would } from "../api";
-import { key, targets } from "../review";
+import { key, shown, targets } from "../review";
 import { asked, mailLine, thingLine, type Asked, type Lined } from "./change";
 
 export type Read = Asked & {
@@ -28,15 +28,19 @@ export async function lines(list: string[], things: boolean): Promise<Lined[]> {
 }
 
 /** How many mails of a change show before you ask for more. */
-export const few = (c: Changeset): number => (asked(c).length > 1 ? 2 : 3);
+const FEW = 2;
 
-/** The first mails of each change. A request with very many changes shows them for the first ones only: each other one opens its own. */
+/** The first mails of each change, also of a request with very many changes: you decide each one of them. */
 async function first(c: Changeset): Promise<Record<string, Lined[]>> {
-  const some = asked(c).slice(0, Math.floor(PAGE / few(c)));
-  const of = (a: Action) => targets(a).slice(0, few(c));
-  const read = async (list: Action[], things: boolean) => new Map((await lines([...new Set(list.flatMap(of))], things)).map((l) => [l.id, l]));
-  const [mails, items] = await Promise.all([read(some.filter((a) => !a.targets.items?.length), false), read(some.filter((a) => !!a.targets.items?.length), true)]);
-  return Object.fromEntries(some.map((a) => [key(a), of(a).flatMap((id) => mails.get(id) ?? items.get(id) ?? [])]));
+  const of = (a: Action) => targets(a).slice(0, FEW);
+  const all = shown(c);
+  const by = new Map<string, Lined>();
+  for (const things of [false, true]) {
+    const wanted = new Set(all.filter((a) => !!a.targets.items?.length === things).flatMap(of));
+    // One thing is one call, so only some go out at a time.
+    for (const some of batches([...wanted], things ? 20 : PAGE)) for (const l of await lines(some, things)) by.set(l.id, l);
+  }
+  return Object.fromEntries(all.map((a) => [key(a), of(a).flatMap((id) => by.get(id) ?? [])]));
 }
 
 /** The entries of the history with these IDs. `after` is the row ID that the page of the engine starts below. */

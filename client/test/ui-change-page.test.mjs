@@ -136,6 +136,34 @@ test("a refused or a lost answer: the page says so and shows the request as the 
   await end(second.page);
 });
 
+test("a very large answer that fails in the middle: each change shows what the engine took, and the rest still waits", async () => {
+  let race = true;
+  const actions = Array.from({ length: 501 }, (_, i) => action(i + 1, "archive", 3000 + i, 1));
+  const { page, at, sent } = await start(DESKTOP, { actions, fail: ({ body, path }) => (path.endsWith("/decide") && body.actions.length === 1 && race ? ((race = false), 409) : 0) });
+  // Each change shows its mail before the person answers.
+  await page.waitForFunction(() => document.querySelectorAll("main li .line").length === 501);
+  await button(page, "Approve all 501").click();
+  await comes(page, "Iris took a part of your answer. The changes with a tick still wait for you.");
+  await button(page, "Approve").waitFor();
+  await page.waitForFunction(() => [...document.querySelectorAll("main li")].filter((li) => li.innerText.includes("Iris did this")).length === 500);
+  assert.equal(await page.getByRole("checkbox").count(), 1);
+  await button(page, "Approve").click();
+  await comes(page, "You approved all 501");
+  assert.deepEqual(sent("/decide").map(([, { actions }]) => actions.length), [500, 1]);
+  assert.ok(at.doc.actions.every((a) => a.decision.state === "applied"));
+  await end(page);
+});
+
+test("before the answer, the page shows the new value of a change and what Iris refused", async () => {
+  const actions = [action(1, "correct", 1, 0, { targets: { items: ["c-1"] }, args: { field: "due.date", value: "2031-02-03" } }), action(2, "archive", 3000, 1), action(3, "trash", 3001, 1, { decision: { state: "denied", by: "limit", reason: "Iris never does this." } })];
+  const { page } = await start(PHONE, { ...AGENT, actions });
+  await says(page, "New value: 2031-02-03");
+  await says(page, "Decided without you");
+  await says(page, "Iris refused this: Iris never does this");
+  await button(page, "Approve both").waitFor();
+  await end(page);
+});
+
 test("the engine is down: the person cannot decide, and the page works again when it is back", async () => {
   let down = false;
   const { page, sent } = await start(DESKTOP, { fail: () => (down ? "down" : 0) });

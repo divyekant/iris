@@ -76,10 +76,38 @@ export function title(c: Changeset): string {
   return c.author.kind === "triage" ? `Tidy ${size(all)} in your inbox` : `Change ${size(all)}`;
 }
 
-/** What a rule of you did not decide: the part of the request that is for you. */
-export const asked = (c: Changeset): Action[] => ((mine) => (mine.length ? mine : shown(c)))(shown(c).filter((a) => a.decision?.by !== "rule" || waits(a)));
-/** What your rules decided without a question. */
+// Your rules (`policy` is their default) and Iris itself (`limit`, `engine`) decide without you.
+const RULES = ["rule", "policy"];
+const REFUSES = ["limit", "engine"];
+const alone = (a: Action): boolean => !waits(a) && [...RULES, ...REFUSES].includes(a.decision?.by ?? "");
+
+/** The part of the request that is for you. With nothing for you, it is the full request. */
+export const asked = (c: Changeset): Action[] => ((mine) => (mine.length ? mine : shown(c)))(shown(c).filter((a) => !alone(a)));
+/** What was decided without a question, beside the part for you. */
 export const ruled = (c: Changeset): Action[] => ((mine) => shown(c).filter((a) => !mine.has(a)))(new Set(asked(c)));
+
+const end = (text?: string | null) => (text ? `: ${text.replace(/[.\s]*$/, "")}` : "");
+/** What became of a change, who decided it and why. Empty while it waits. */
+export function fate(a: Action): string {
+  const { state, by = "", reason } = a.decision ?? {};
+  const rules = RULES.includes(by);
+  switch (state) {
+    case "denied": return by === "person" ? "You said no to this" : `${rules ? "Your rules said no to this" : "Iris refused this"}${end(reason)}`;
+    case "approved": case "held": return rules ? "Your rules allow this" : "You approved this";
+    case "applied": return rules ? "Your rules allowed this" : "Iris did this";
+    case "failed": return `It did not work${end(reason)}`;
+    case "undone": return "Undone";
+    case "cancelled": return "Taken back";
+    case "expired": return "It had no answer for 14 days";
+    default: return "";
+  }
+}
+
+// The arguments that `words` says. Each other one is in `effect`.
+const TOLD: Record<string, string[]> = { label: ["label"], unlabel: ["label"], defer: ["until", "date"], correct: ["field"] };
+/** The rest of what a change does, so that you approve nothing that you did not see: a new value, a reason. */
+export const effect = (a: Action): string[] =>
+  Object.entries(a.args).filter(([name]) => !TOLD[a.verb]?.includes(name)).map(([name, value]) => `${name === "value" ? "New value" : capital(name)}: ${typeof value === "string" ? value : JSON.stringify(value)}`);
 
 /** Why you must look at a change (spec 2 section 5.3). The flags of the words of a mail are on the page of that mail. */
 export const LOOK: Record<string, string> = {
@@ -122,7 +150,10 @@ export function answer({ c, entries }: Asked, halt: Halt, now = new Date()): Ans
   if (all.some(waits)) return null;
   if (!yes.length && !no.length) {
     if (all.some((a) => a.decision?.state === "expired")) return { title: "This request is over", text: `It had no answer for 14 days. ${nothing}`, ...parts };
-    return { title: "Your rules answered this", text: "", ...parts };
+    const refused = all.filter((a) => REFUSES.includes(a.decision?.by ?? ""));
+    const changed = all.some((a) => YES.includes(a.decision?.state ?? ""));
+    const title = refused.length === all.length ? "Iris refused this" : !all.every(alone) ? "This request is over" : refused.length ? "This needed no answer from you" : "Your rules answered this";
+    return { title, text: changed ? "" : nothing, ...parts };
   }
   const refused = no.length > 2 ? `You said no to ${no.length.toLocaleString("en-US")} changes.` : no.map((a) => `You said no to “${asks(a)}”.`).join(" ");
   if (!yes.length) return { title: "You said no", text: nothing, ...parts };
@@ -145,7 +176,7 @@ export function answer({ c, entries }: Asked, halt: Halt, now = new Date()): Ans
   for (const a of failed.slice(0, 2)) {
     const e = of(a);
     const some = e && e.changed > 0 ? ` Iris changed ${e.changed.toLocaleString("en-US")} of ${count(e.messages, "mail")}.` : "";
-    text.push(`“${asks(a)}” did not work${e?.error || a.decision?.reason ? `: ${(e?.error ?? a.decision?.reason ?? "").replace(/[.\s]*$/, "")}` : ""}.${some}`);
+    text.push(`“${asks(a)}” did not work${end(e?.error ?? a.decision?.reason)}.${some}`);
   }
   if (failed.length > 2) text.push(`${count(failed.length - 2, "more change")} did not work.`);
   if (refused) text.push(refused);

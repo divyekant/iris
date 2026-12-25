@@ -7,7 +7,7 @@
   import { held, hold, unhold } from "../hold.svelte.ts";
 
   // What the person does with a request stays when its page closes: the answer that goes out now, and what is not ticked.
-  type Step = { key: string; yes: string[]; no: string[]; words: string; unsure?: boolean };
+  type Step = { key: string; yes: string[]; no: string[]; words: string; unsure?: boolean; part?: boolean };
   const steps: Record<string, Step> = $state({});
   const off: Record<string, boolean> = $state({});
   // One key for one text on one version: the engine keeps a text that goes out twice only once.
@@ -21,7 +21,7 @@
   import { HOLD } from "../../act";
   import { own, post, UNREACHABLE, type Action, type Changeset, type Status } from "../../api";
   import { key, mail, shown, waits } from "../../review";
-  import { answer, approve, asked, asks, did, listens, looks, replied, ruled, some, title, wanted, who, type Answer, type Halt } from "../change";
+  import { answer, approve, asked, asks, did, fate, listens, looks, replied, ruled, some, title, wanted, who, type Answer, type Halt } from "../change";
   import { batches, load, type Read } from "../change-read";
   import { live, type Live } from "../load.svelte.ts";
   import { change } from "../motion";
@@ -107,8 +107,9 @@
   }
   function why(e: unknown): string {
     const code = (e as { status?: number }).status;
-    if (code === 409) return "The request changed, so Iris did not do it. Here is the request as it is now.";
     steps[id].unsure = code === undefined || code >= 500 || (e as Error).message === UNREACHABLE;
+    if (steps[id].part) return "Iris took a part of your answer. The changes with a tick still wait for you.";
+    if (code === 409) return "The request changed, so Iris did not do it. Here is the request as it is now.";
     if (steps[id].unsure) return "Iris got no answer from its engine. Here is the request as it is now.";
     return own(e) || "This did not work.";
   }
@@ -120,7 +121,11 @@
     const no = waiting.filter((a) => !yes.includes(a));
     // A no is final, so it waits for 5 seconds. An approval has a way back after it.
     void run({ yes: yes.map(key), no: no.map(key) }, () => doc.write(async () => {
-      for (const actions of batches(list)) await post(`${path}/decide`, { actions });
+      // Each batch is final by itself, so a failure after the first one leaves a part.
+      for (const actions of batches(list)) {
+        await post(`${path}/decide`, { actions });
+        steps[id].part = true;
+      }
     }), no.length ? HOLD : 0);
   }
   /** End the request: no change of it starts any more. */
@@ -191,6 +196,9 @@
   const headline = $derived(!result ? "" : !acted ? "This was the request" : goes?.state === "waits" ? "Iris starts with this" : result.undo === "stop" && halt ? "Iris waits with this" : result.yes.every((a) => a.decision?.state === "undone") ? "The changes" : result.yes.some((a) => a.decision?.state === "approved") ? "Iris does this now" : "Iris did this");
   const hint = (a: Action) => ({ approved: "Your rules allow this. Iris does it without a question when it follows them.", denied: "Your rules say no to this.", in_review: "" })[it?.would[key(a)]?.outcome ?? "in_review"];
   const rules = $derived(c ? ruled(c) : []);
+  const rest = $derived(result ? all.filter((a) => ![...result.yes, ...result.no].some((b) => key(b) === key(a))) : []);
+  /** A change that waits no more: what became of it. */
+  const decided = (a: Action) => ({ quiet: true, sign: ["denied", "cancelled", "expired"].includes(a.decision?.state ?? "") ? "no" as const : "yes" as const, note: result?.no.some((b) => key(b) === key(a)) ? "" : fate(a) });
   const lead = $derived(c && replied(c) && !result ? replied(c) : "");
   const accounts = $derived([...new Set(all.flatMap((a) => a.targets.accounts ?? []))].map((a) => access.accounts[a]).filter(Boolean));
   const facts = $derived([
@@ -240,23 +248,28 @@
       <h2 class="voice">{headline}</h2>
       {#if acted}
         <div class="steps">{#each result.yes as a (key(a))}{@render step(a)}{/each}</div>
-      {/if}
-      {#if !acted}<ul>{#each all as a (key(a))}{@render part(a, { quiet: true, sign: all.length > 1 && result.no.some((b) => key(b) === key(a)) ? "no" : undefined })}{/each}</ul>
-      {:else if result.no.length}
-        <h2 class="voice">You said no to this</h2>
-        <ul>{#each result.no as a (key(a))}{@render part(a, { quiet: true, sign: "no" })}{/each}</ul>
+        {#if result.no.length}
+          <h2 class="voice">You said no to this</h2>
+          <ul>{#each result.no as a (key(a))}{@render part(a, { quiet: true, sign: "no" })}{/each}</ul>
+        {/if}
+        {#if rest.length}
+          <h2 class="voice">The other changes</h2>
+          <ul>{#each rest as a (key(a))}{@render part(a, decided(a))}{/each}</ul>
+        {/if}
+      {:else}
+        <ul>{#each all as a (key(a))}{@render part(a, all.length > 1 || !result.no.length ? decided(a) : { quiet: true })}{/each}</ul>
       {/if}
     {:else}
       <ul>
         {#each all as a (key(a))}
-          {@const free = waits(a) && all.length > 1 && !asking && !fresh && c.state === "open"}
-          {@render part(a, { note: hint(a), on: !off[tick(a)], flip: free ? () => (off[tick(a)] = !off[tick(a)]) : undefined })}
+          {@const free = all.length > 1 && !asking && !fresh && c.state === "open"}
+          {@render part(a, !waits(a) ? decided(a) : { note: hint(a), on: !off[tick(a)], flip: free ? () => (off[tick(a)] = !off[tick(a)]) : undefined })}
         {/each}
       </ul>
     {/if}
     {#if rules.length}
-      <h2 class="voice">Your rules decided this</h2>
-      <div class="steps">{#each rules as a (key(a))}{@render step(a)}{/each}</div>
+      <h2 class="voice">Decided without you</h2>
+      <ul>{#each rules as a (key(a))}{@render part(a, decided(a))}{/each}</ul>
     {/if}
   </Page>
 {:else if doc.ready}

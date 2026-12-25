@@ -40,6 +40,7 @@ export async function engine(page, { mode = "apply", stopped = false, author = {
   const post = (path, body) => {
     const refuse = (error) => [409, { error }];
     if (path === "changesets/cs-90/decide") {
+      if (!(body.actions.length >= 1 && body.actions.length <= 500)) return [400, { error: "1 to 500 actions" }];
       const list = body.actions.map((d) => [d, doc.actions.find((a) => a.n === d.n && a.revision === d.revision)]);
       if (doc.state !== "open" || list.some(([d, a]) => !["proposed", "in_review"].includes(a?.decision?.state) || (d.approve && d.hash !== a.hash))) return refuse("the action changed");
       for (const [d, a] of list) a.decision = d.approve ? by("approved") : by("denied");

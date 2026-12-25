@@ -3,7 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { load } from "./render.mjs";
 
-const { answer, approve, asked, asks, did, looks, mailLine, replied, ruled, some, thingLine, title, wanted, who } = await load("/src/ui/change.ts");
+const { answer, approve, asked, asks, did, effect, fate, looks, mailLine, replied, ruled, some, thingLine, title, wanted, who } = await load("/src/ui/change.ts");
 const { batches, load: read } = await load("/src/ui/change-read.ts");
 (await load("/src/access.svelte.ts")).access.zone = "UTC";
 
@@ -108,6 +108,35 @@ test("what a rule decided stands apart, and your words belong to their version",
   assert.equal(answer({ c: request([rule]), entries: {} }, "").title, "Your rules answered this");
 });
 
+test("each decided change says who decided it and why, also when Iris refused it", () => {
+  const no = (by, reason) => act(1, "archive", 1, "denied", { decision: { state: "denied", by, reason } });
+  assert.equal(fate(no("person")), "You said no to this");
+  assert.equal(fate(no("rule")), "Your rules said no to this");
+  assert.equal(fate(no("policy", "No rule allows it.")), "Your rules said no to this: No rule allows it");
+  for (const by of ["limit", "engine"]) {
+    const c = request([no(by, "The account is gone.")]);
+    assert.equal(fate(c.actions[0]), "Iris refused this: The account is gone");
+    assert.deepEqual([answer({ c, entries: {} }, "").title, answer({ c, entries: {} }, "").text], ["Iris refused this", "Nothing changes in your mailbox."]);
+    // Beside a change that waits for the person, it is not a part of the answer.
+    const both = request([act(2, "read", 1), no(by, "")]);
+    assert.deepEqual([asked(both), ruled(both)].map((l) => l.map((a) => a.n)), [[2], [1]]);
+  }
+  assert.equal(answer({ c: request([no("limit"), no("rule")]), entries: {} }, "").title, "This needed no answer from you");
+  // Each state but the two that wait has its words, whoever decided.
+  for (const state of ["approved", "held", "applied", "failed", "denied", "expired", "cancelled", "undone"])
+    for (const by of ["rule", "person", "policy", "limit", "engine", "author", "expiry"]) assert.ok(fate(act(1, "archive", 1, state, { decision: { state, by } })), `${state} by ${by}`);
+});
+
+test("each argument of a change is in its words", () => {
+  const cases = [["correct", { field: "due.date", value: "2026-12-01" }], ["correct", { field: "amount", value: { value: 12, currency: "EUR" } }], ["close", { reason: "paid by card" }], ["label", { label: "Receipts" }], ["defer", { until: "2026-12-01" }], ["other", { colour: "red" }]];
+  for (const [verb, args] of cases) {
+    const a = act(1, verb, 0, "in_review", { targets: { items: ["c-1"] }, args });
+    const all = [asks(a), ...effect(a)].join(" ");
+    for (const value of Object.values(args)) assert.ok(all.includes(verb === "defer" ? "Dec 1" : typeof value === "string" ? value : JSON.stringify(value)), all);
+  }
+  assert.deepEqual(effect(act(1, "correct", 0, "in_review", { args: cases[0][1] })), ["New value: 2026-12-01"]);
+});
+
 test("a line of a mail names its sender, and a mail that is gone opens nothing", () => {
   const mail = { id: "m-1", thread: "t-1", date: null, from: { name: "Dana Whitfield", address: "dana@northwind.example" }, subject: null, labels: [] };
   assert.deepEqual([mailLine(mail).title, mailLine(mail).sub, mailLine(mail).face.text], ["Dana Whitfield", "No subject", "DW"]);
@@ -140,7 +169,9 @@ test("the page reads at most 200 mails and 200 entries at a time, and finds each
   try {
     const got = await read("cs-1");
     assert.deepEqual(Object.keys(got.entries).length, 300);
-    assert.equal(Object.keys(got.lines).length, 100);
+    // You decide each change, so each one shows its first mails.
+    assert.deepEqual([...new Set(Object.values(got.lines).map((l) => l.length))], [2]);
+    assert.equal(Object.keys(got.lines).length, 300);
     const count = asks.length;
     // The next read of the same version does not read the mails again.
     await read("cs-1", got);

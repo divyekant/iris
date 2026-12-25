@@ -5,7 +5,7 @@
 <script lang="ts">
   import type { Action } from "../../api";
   import { key, targets } from "../../review";
-  import { asks, LOOK, type Lined } from "../change";
+  import { asks, effect, LOOK, type Lined } from "../change";
   import { change } from "../motion";
   import { open } from "../nav.svelte.ts";
   import Btn from "../parts/Btn.svelte";
@@ -24,7 +24,7 @@
     on?: boolean;
     /** The answer of the person, when the changes got different ones. */
     sign?: "yes" | "no";
-    /** What your rules say about it. */
+    /** What your rules say about it, or what became of it. */
     note?: string;
     /** The mails stay closed until the person asks for them. */
     quiet?: boolean;
@@ -51,6 +51,7 @@
     </div>
   {/if}
   <div class="under">
+    {#each effect(a) as line, i (i)}<p class="look">{line}</p>{/each}
     {#if on !== false}
       {#each a.flags as flag (flag)}{#if LOOK[flag]}<p class="look fine">{LOOK[flag]}</p>{/if}{/each}
       {#if note}<p class="look fine muted">{note}</p>{/if}
@@ -105,6 +106,7 @@
     padding-left: 36px;
   }
   .look {
+    overflow-wrap: anywhere;
     padding-bottom: 8px;
   }
   .mails {
