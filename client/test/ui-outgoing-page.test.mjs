@@ -12,6 +12,9 @@ for (const [name, options, draft] of [["desktop", DESKTOP, "d-15"], ["phone", PH
     const page = await start(options, `#/activity/${draft}`, undefined, "apply");
     await page.getByText("This mail leaves soon").waitFor();
     assert.deepEqual(await misfits(page), []);
+    // The words of the mail stand apart from the line about it, as in each other mail.
+    const [line, words] = await Promise.all(["small", "p"].map((part) => page.locator(`.mine > ${part}`).first().boundingBox()));
+    assert.equal(Math.round(words.y - line.y - line.height), 8);
     await button(page, "Stop it").click();
     await page.getByText("Stopped. It does not leave.").waitFor();
     assert.deepEqual(await misfits(page), []);

@@ -4,6 +4,7 @@
 -->
 <script lang="ts">
   import type { Live } from "../load.svelte.ts";
+  import { next } from "../walk.svelte.ts";
   import Btn from "./Btn.svelte";
   import Page from "./Page.svelte";
 
@@ -30,7 +31,7 @@
 </script>
 
 {#if from.status === 404}
-  <Page title="Iris does not have this {name}." voice line="It is not here any more, or its address is wrong." />
+  <Page title="Iris does not have this {name}." voice line="It is not here any more, or its address is wrong." bar={next()} />
 {:else if from.ready}
   <Page title="Iris cannot show this {name} now." voice line={from.error || "The line at the top says why."}>
     <p class="note"><Btn label="Try again" busy={reads ? "Trying again" : ""} act={again} /></p>

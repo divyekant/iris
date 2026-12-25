@@ -4,7 +4,8 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { load } from "./render.mjs";
 
-const { day, did, headline, history, hold, jobs, leaving, outbox, step, who } = await load("/src/ui/activity.ts");
+const { below, day, did, headline, history, hold, jobs, leaving, outbox, reason, step, who } = await load("/src/ui/activity.ts");
+const { HELD, left } = await load("/src/ui/leaving.svelte.ts");
 const { access } = await load("/src/access.svelte.ts");
 const fixtures = await load("/dev/fixtures.ts");
 access.zone = "Europe/London";
@@ -75,13 +76,51 @@ test("a mail that leaves counts down, and a mail that waits says why", () => {
   const groups = (b) => outbox(b, NOW).map((g) => [g.name, ...g.things.map(text)]);
   assert.deepEqual(groups(box(sends)), [
     ["Leaves soon", "Mail 1 | To sam@ortiz.example | 0:42", "(no subject) | To sam@ortiz.example | Leaves now", "A mail | Iris cannot read this draft | 0:42"],
-    ["Waits, because Iris must test Bcc with Gmail", "Mail 2 | To sam@ortiz.example and 1 more"],
+    ["Waits, because Iris did not check yet that Gmail hides Bcc", "Mail 2 | To sam@ortiz.example and 1 more"],
   ]);
   // With the switch off, no mail leaves, whatever its time says.
   assert.deepEqual(outbox(box(sends, false), NOW).map((g) => [g.name, g.things.length, g.things.some((t) => t.chip)]), [["Waits, because sending is off", 4, false]]);
-  assert.equal(text(leaving(box(sends), NOW)[3]), "Mail 2 | To sam@ortiz.example and 1 more. Waits, because Iris must test Bcc with Gmail");
-  assert.equal(leaving(box([mail(5, { flags: ["money"] })], false), NOW)[0].sub, "To sam@ortiz.example. Names an amount of money. Waits, because sending is off");
   assert.deepEqual(outbox(box([]), NOW), []);
+});
+
+test("one reason for all mails of a list stands above them, and else each mail that waits says its own", () => {
+  const BCC = "Waits, because Iris did not check yet that Gmail hides Bcc";
+  /** The words above the rows of the first page of Activity, and the second line of each row. */
+  const seen = (rows) => [reason(rows), ...below(rows, reason(rows)).map((t) => t.sub)];
+  const mails = [mail(5, { flags: ["money"] }), mail(2, { bcc_check: "gmail" }), mail(1)];
+  assert.deepEqual(seen(leaving(box(mails), NOW)), ["", "To sam@ortiz.example. Names an amount of money", "To sam@ortiz.example", `To sam@ortiz.example. ${BCC}`]);
+  assert.deepEqual(seen(leaving(box(mails, false), NOW)), ["Waits, because sending is off", "To sam@ortiz.example. Names an amount of money", "To sam@ortiz.example", "To sam@ortiz.example"]);
+  assert.deepEqual([seen(leaving(box([mail(1)]), NOW)), seen([])], [["", "To sam@ortiz.example"], [""]]);
+  // Only the mails that stand there count: not a new one that waits for a press, and not one that is gone.
+  const list = (sends) => [{ name: "outbox", things: leaving(box(sends), NOW) }];
+  const held = (was, now) => hold(list(was), list(now)).groups[0].things;
+  assert.deepEqual(seen(held([mail(1)], [mail(2, { bcc_check: "gmail" })])), ["", "It does not wait any more"]);
+  assert.deepEqual(seen(held([mail(1), mail(2, { bcc_check: "gmail" })], [mail(2, { bcc_check: "gmail" })])), [BCC, "It does not wait any more", "To sam@ortiz.example"]);
+  assert.deepEqual(seen(held([mail(1), mail(2, { bcc_check: "gmail" })], [mail(1)])), ["", "To sam@ortiz.example", "It does not wait any more"]);
+  // In the full list, a mail with another reason than its title says so until the press that brings it to its group.
+  const [soon] = hold(outbox(box([mail(1), mail(3)]), NOW), outbox(box([mail(1, { bcc_check: "gmail" }), mail(3)]), NOW)).groups;
+  assert.deepEqual([soon.name, ...below(soon.things, soon.name).map(text)], ["Leaves soon", `Mail 1 | To sam@ortiz.example. ${BCC}`, "Mail 3 | To sam@ortiz.example | 0:42"]);
+});
+
+test("while Iris makes no change at all, no mail counts down, and the list says the same as the page of the mail", () => {
+  const sends = [mail(1), mail(2, { bcc_check: "gmail" }), mail(3, { leaves: "2026-11-17T09:59:59Z" })];
+  for (const [halt, why] of [["stopped", "Waits until you press Resume"], ["looks", "Waits until you choose “Follow my rules”"]])
+    for (const on of [true, false]) {
+      const rows = leaving(box(sends, on), NOW, halt);
+      assert.deepEqual([HELD[halt], reason(rows), below(rows, why).map(text)], [why, why, (on ? [1, 3, 2] : [1, 2, 3]).map((n) => `Mail ${n} | To sam@ortiz.example`)]);
+      // Each mail keeps its group: the one title above all of them moves no row.
+      assert.deepEqual(outbox(box(sends, on), NOW, halt).map((g) => g.name), outbox(box(sends, on), NOW).map((g) => g.name));
+      assert.equal(headline([], rows), "No mail leaves now.");
+      assert.equal(left(box(sends, on), "d-1", NOW.getTime(), halt).note, why);
+    }
+});
+
+test("after Resume, a mail leaves soon and has no time until its new one is there", () => {
+  const sends = box([mail(1, { leaves: "2026-11-17T09:59:59Z" }), mail(2, { bcc_check: "gmail" }), mail(3, { leaves: null })]);
+  assert.deepEqual(outbox(sends, NOW, "again").map((g) => [g.name, g.things.map((t) => t.chip?.text)]), [["Leaves soon", ["Soon", "Soon"]], ["Waits, because Iris did not check yet that Gmail hides Bcc", [undefined]]]);
+  assert.equal(headline([], leaving(sends, NOW, "again")), "Two mails leave soon.");
+  assert.deepEqual([left(sends, "d-1", NOW.getTime(), "again"), reason(leaving(box([mail(1)]), NOW, "again"))], [{ note: "Leaves soon" }, ""]);
+  assert.deepEqual(outbox(box([mail(1)], false), NOW, "again").map((g) => g.name), ["Waits, because sending is off"]);
 });
 
 test("the title counts what waits and what leaves", () => {

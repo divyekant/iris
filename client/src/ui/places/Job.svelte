@@ -29,6 +29,7 @@
   import { open } from "../nav.svelte.ts";
   import Btn from "../parts/Btn.svelte";
   import Command from "../parts/Command.svelte";
+  import Lost from "../parts/Lost.svelte";
   import Page from "../parts/Page.svelte";
   import Result from "../parts/Result.svelte";
   import Steps from "../parts/Steps.svelte";
@@ -228,11 +229,8 @@
     {#if at === "done" || end}<h2 class="voice">What happened</h2>{:else}<h2 class="voice">What happened so far</h2>{/if}
     <Steps steps={list} />
   </Page>
-{:else if doc.ready}
-  <Page
-    title={doc.status === 404 ? "Iris does not have this job any more." : "Iris could not get this job."} voice line={doc.error}
-    bar={doc.status === 404 ? go : { main: { label: "Try again", act: () => void doc.again() } }}
-  />
+{:else}
+  <Lost from={doc} name="job" />
 {/if}
 
 <style>
