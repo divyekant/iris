@@ -89,7 +89,7 @@ test("an edit changes the name and takes items out in one request, and Cancel ch
   const undo = status(page, "You changed this topic").getByRole("button", { name: "Undo" });
   await page.route("**/api/matters/g-4/edit", (r) => r.fulfill(json({ error: "The disk is full." }, 500)), { times: 1 });
   await undo.click();
-  await page.locator(".notice", { hasText: "The disk is full." }).getByRole("button", { name: "Close" }).click();
+  await status(page, "The disk is full.").getByRole("button", { name: "Undo" }).waitFor();
   // Another window gives a new name before the Undo: that one stays, and nothing goes out.
   await page.evaluate(() => fetch("/api/matters/g-4/edit", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ title: "Japan 2027" }) }));
   await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
@@ -99,6 +99,22 @@ test("an edit changes the name and takes items out in one request, and Cancel ch
   await undo.click();
   await undo.waitFor({ state: "detached" });
   assert.equal(sent.length, before);
+
+  // The item that went out is not there any more. The engine refuses the Undo: the card says why and has no Undo now.
+  await button(page, "More").click();
+  await page.getByRole("button", { name: /^Edit/ }).click();
+  await page.getByRole("button", { name: /^Remove Flight/ }).click();
+  await button(page, "Save").click();
+  await undo.waitFor();
+  let answer;
+  await page.route("**/api/matters/g-4/edit", (r) => void (answer = r), { times: 1 });
+  await undo.click();
+  const card = status(page, "You changed this topic");
+  await card.getByRole("button", { name: "One moment" }).waitFor();
+  while (!answer) await page.evaluate(() => 0);
+  await answer.fulfill(json({ error: "An item to add is not live now." }, 409));
+  await card.getByText("An item to add is not live now.").waitFor();
+  assert.equal(await card.getByRole("button").count(), 0);
   await button(page, "Topics").click();
   await page.locator(".row", { hasText: "Japan" }).waitFor();
   assert.deepEqual(page.errors, []);

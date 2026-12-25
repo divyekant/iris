@@ -86,16 +86,21 @@
     // An answer can get lost after the engine saved. The topic then shows the change.
     const saved = () => thing.data?.matter.title === title && !away.some(has);
     const work = () => send("edit", { ...(title !== old && { title }), ...(away.length && { remove: away }) }).catch((e) => (saved() ? undefined : Promise.reject(e)));
+    const undo = { label: "Undo", act: () => void back() };
     // The engine takes both back with an edit the other way. What somebody changed after the save stays.
     async function back() {
       const add = away.filter((item) => !has(item));
       const name = title !== old && thing.data?.matter.title === title;
-      change(() => delete backs[topic]);
+      backs[topic] = { undo: { ...undo, busy: "One moment" } };
       try {
         if (name || add.length) await send("edit", { ...(name && { title: old }), ...(add.length && { add }) });
+        change(() => delete backs[topic]);
       } catch (e) {
-        backs[topic] = back;
-        tell({ text: failed(e, "took the change back"), about: title, bad: true });
+        const { status = 500 } = e as { status?: number };
+        const why = failed(e, "took the change back");
+        // A refusal stays one, so Undo goes away. After other trouble, one more press can work.
+        change(() => (backs[topic] = { why, undo: status < 500 ? undefined : undo }));
+        if (nav.page !== topic) tell({ text: why, about: title, bad: true });
       }
       void refresh();
     }
@@ -103,7 +108,7 @@
       await mine.send(work, (e) => failed(e, "saved the change"));
       change(() => {
         mine.drop();
-        backs[topic] = back;
+        backs[topic] = { undo };
       });
     } catch {
       if (nav.page !== topic) tell({ text: mine.why, about: title, bad: true });
@@ -156,7 +161,7 @@
     {#if thing.error}
       <div class="box look"><span>Iris could not read this topic again, so it can be old. {thing.error}</span><div class="two"><Btn label="Try again" tiny act={() => void thing.again()} /></div></div>
     {/if}
-    {#if back && yours && !edits}<Result title="You changed this topic" undo={{ label: "Undo", act: back }} />{/if}
+    {#if back && yours && !edits}<Result title="You changed this topic" text={back.why} undo={back.undo} />{/if}
     {#if mine.why}<p class="box look" role="alert">{mine.why}</p>{/if}
     {#if edits}<fieldset disabled={mine.sent}><Input label="Name" bind:value={mine.name} why={asked || clean(mine.name).length > 80 ? why : ""} /></fieldset>{/if}
 
