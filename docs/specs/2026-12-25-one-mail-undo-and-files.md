@@ -64,13 +64,17 @@ apply, `ledger_can_undo`, the end of an undo, and the API.
 | An undo never changes a mail that is back. The apply counts it as unchanged. | The page query of `iris_apply::apply` |
 | Two open undos of one entry have no mail in common. A whole undo has each mail, so it is alone. | The trigger `ledger_undo_insert` |
 | A part names only mails that the entry changed (`done`), and only for an entry of a mailbox verb. Its rows exist before the link, and do not change after it. | The triggers `ledger_undo_insert` and `ledger_undo_part_*` |
-| An entry becomes `undone` after a whole undo as today. After a part undo, it becomes `undone` when each mail that it changed, and that is not gone, is back, and no other undo of it is open. `undone_by` is then the entry of step 1 of the last part. | The end of an undo in `iris-apply` |
-| `can_undo` is true only if one or more mails are not back. | The view `ledger_can_undo` |
+| An entry that never had a part undo becomes `undone` after a whole undo as today. An entry that had a part undo becomes `undone` after a part undo or a whole undo only when each mail that it changed, and that is not gone, is back, and no other undo of it is open. So a mail that the whole undo skipped keeps its undo. `undone_by` is then the entry of step 1 of the last undo. | The end of an undo in `iris-apply` |
+| For an entry of a mailbox verb, `can_undo` is true only if one or more mails are not back. The rules of a state entry and of a draft change do not change: they have no mail in the ledger. | The view `ledger_can_undo` |
 
 An `undone` entry stays `undone`, as today. If the person undoes the last part undo,
 its mail is not back, and the page shows it as `changed` with `can_undo` false. The
 way back is the undo of the newest entry (the undo of the part undo), which is an
 ordinary entry with its own undo. No row leaves the state `undone`.
+
+An entry with no part undo keeps the rule of today, because the state `undone` also
+feeds the measures and the refusal of a proposed rule. A strict rule for each entry
+would leave an entry open forever after the person moved one of its mails in Gmail.
 
 All other rules of section 7.4 stay: the mails that changed after the entry stay
 as they are, the mode `observe` does not hold an undo, an undo does not expire,
@@ -115,14 +119,15 @@ at a time: `{"messages": [...], "next"}`. Each one is a message summary with
 ### 3. The files of a mail
 
 `GET /api/messages/{id}/files` gives
-`{"files": [{"index", "name", "type", "size"}], "cut", "blocked"}`.
+`{"version", "files": [{"index", "name", "type", "size"}], "cut", "blocked"}`.
 
 - The files come from the raw message in the content folder of the store. The
   mirror keeps each raw message there. If the file is not there (the first sync
   did not fetch it yet, or the cleanup deleted it), the answer is a 409 that
   says so. Iris does not call the provider for a file.
-- `index` is the place of the part in the list, from 0. The raw message of a mail
-  does not change, except for a draft.
+- `index` is the place of the part in the list, from 0. It has a meaning only for
+  the content that the list comes from, because the content of a draft can change.
+- `version` is the SHA-256 of that content (`message.content_sha256`).
 - A part is a file when it has a file name, when its disposition is `attachment`,
   or when it is an attached message. Each other leaf part is a file if it is not
   text, not a picture and not a calendar version of the body. So a picture of
@@ -135,8 +140,12 @@ at a time: `{"messages": [...], "next"}`. Each one is a message summary with
   levels, 1 MiB of MIME fields, 8 MiB of outline).
 - `blocked` is the reason why Iris does not give the files, or null.
 
-`GET /api/messages/{id}/files/{index}` gives the bytes of one file.
+`GET /api/messages/{id}/files/{index}?version=<version>` gives the bytes of one file.
 
+- `version` is necessary. No `version`, or a text that is not a SHA-256, is a 400.
+  If the mail has other content now, the answer is a 409, and the client reads the
+  list again. The engine reads the content hash one time, and opens the file of that
+  hash. So the person never gets another file than the one in the list.
 - The headers are always `Content-Disposition: attachment`,
   `Content-Type: application/octet-stream`, `X-Content-Type-Options: nosniff` and
   `Content-Length`. The type that the mail names is only in the list.
@@ -212,6 +221,7 @@ For all other input, the safe result is a 4xx answer with no write, or a list wi
 | Part undos of two mails at the same time | Both apply. The entry becomes `undone` after the last one | `open_parts_have_no_mail_in_common` |
 | A whole undo while a part is open, or a part while a whole undo is open | The whole undo is a 409. The part has nothing to do for a mail of the whole undo | The same test |
 | The person archives a mail again after it came back, then undoes the rest | The mail stays archived | `a_whole_undo_leaves_a_mail_that_is_back` |
+| A part undo gives back A. A later action changes B. A whole undo gives back C and skips B. Then the person undoes the later action | The entry stays `applied`, and B can come back | `a_whole_undo_after_a_part_keeps_a_skipped_mail_undoable` |
 | The undo of a part undo (the mail is archived again) | The mail is not back, and the person can take it back again | `the_undo_of_a_part_makes_the_mail_undoable` |
 | Step 2 of a part undo of a `trash` fails after some of its mails | A mail with `done` in step 2 is back. Each other mail is not back, and a new part undo archives it | `a_failed_second_step_keeps_the_mail_undoable` |
 | The undo of the last part undo of an `undone` entry | The entry stays `undone`. The new entry has the undo | `an_undone_entry_stays_undone` |
@@ -219,6 +229,7 @@ For all other input, the safe result is a 4xx answer with no write, or a list wi
 | Broken MIME: no end boundary, wrong base64, cut bytes, deep nesting | A list with `cut` or a shorter file. No panic, and the size in the list is the number of bytes of the download | A property test on changed messages |
 | A file name with a path, control characters, text direction marks, quotes or 10,000 characters | The clean name of section 3 | A property test on the name and on the header |
 | An index that is not in the list | 404 | `files.rs` |
+| The draft changes in another tab between the list and the download | 409, and no byte of a file | `files.rs` |
 | The raw file is not there | 409 with the reason | `files.rs` |
 | A mail with 25 MB of base64, on many lines or on one line | The outline is smaller than 64 KiB, and the list is the list of the full parse | A property test: the parts of the outline are the parts of the full message, for generated and changed messages |
 | A mail with more than 8 MiB that is not base64 | `cut` is true, and the files before the limit are in the list | `files.rs` |
