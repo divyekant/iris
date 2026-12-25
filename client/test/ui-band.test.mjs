@@ -21,7 +21,8 @@ async function start(options = DESKTOP, hash = "#/brief", at = {}) {
     at.asked[name] = (at.asked[name] ?? 0) + 1;
     if (at.away) return route.abort();
     if (route.request().method() === "POST") {
-      at.posts.push(name);
+      // The form of the AI asks for the names of the models. It changes nothing.
+      if (name !== "model/list") at.posts.push(name);
       if (at.slow) await at.slow;
       if (at.fails[name]) return route.fulfill({ status: at.fails[name], json: { error: "The store is busy." } });
       if (name === "stop") at.stopped = true;

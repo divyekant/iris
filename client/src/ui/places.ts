@@ -34,6 +34,7 @@ import Person from "./places/Person.svelte";
 import Signal from "./places/Signal.svelte";
 import Settings from "./places/Settings.svelte";
 import Mode from "./places/settings/Mode.svelte";
+import Model from "./places/settings/Model.svelte";
 import Rule from "./places/settings/Rule.svelte";
 import Rules from "./places/settings/Rules.svelte";
 import Suggested from "./places/settings/Suggested.svelte";
@@ -96,4 +97,5 @@ export const PAGES: [RegExp, Component<{ id: string }> | Component][] = [
   [/^accounts$/, Accounts],
   [/^account\/new$/, AddAccount],
   [/^account\/\d+$/, Account],
+  [/^model$/, Model],
 ];

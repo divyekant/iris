@@ -279,7 +279,8 @@ test("the Mac app has room for its window buttons", async () => {
 test("another page of Iris does not stop the hold of a final step, and a reload sends nothing", async () => {
   const page = await start(DESKTOP, "#/brief/c-1");
   const sent = [];
-  page.on("request", (r) => r.method() === "POST" && sent.push(new URL(r.url()).pathname));
+  // The settings test the saved key of the AI, which changes nothing.
+  page.on("request", (r) => r.method() === "POST" && !r.url().endsWith("/api/model/list") && sent.push(new URL(r.url()).pathname));
   const hold = (key) =>
     page.evaluate(async (key) => {
       const { hold } = await import("/src/ui/hold.svelte.ts");
