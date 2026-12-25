@@ -172,6 +172,21 @@ test("a part that Iris cannot read says so, the others stay, and Try again reads
   await page.close();
 });
 
+test("the hidden things have their row also when Iris cannot read what happened", async () => {
+  const answers = { ledger: { error: "The store is locked." }, "brief/hidden": { count: 3, items: [], next: null } };
+  const page = await start(PHONE, "#/activity", answers);
+  await page.getByRole("alert").filter({ hasText: "Iris could not read what happened. The store is locked." }).waitFor();
+  await row(page, "hidden").getByText("3 things hidden from your brief").waitFor();
+  assert.equal(await page.getByText("Nothing yet today.").count(), 0);
+  answers["brief/hidden"] = { count: 0, items: [], next: null };
+  await page.close();
+  // With nothing hidden, the group stays away: Iris does not know what happened.
+  const none = await start(PHONE, "#/activity", answers);
+  await none.getByRole("alert").waitFor();
+  assert.equal((await groups(none)).includes("What happened"), false);
+  await none.close();
+});
+
 test("with nothing to show, Activity says what stands here", async () => {
   const none = { jobs: { jobs: [], next: null }, ledger: { entries: [], next: null }, changesets: { changesets: [] }, outbox: box(), "brief/hidden": { count: 0, items: [], next: null } };
   const page = await start(PHONE, "#/activity", none);

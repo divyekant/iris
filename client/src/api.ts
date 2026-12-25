@@ -201,6 +201,9 @@ export type Summary = {
   labels: string[];
 };
 
+/** A mail in the list of a change. `hostile`: its name and its subject can mislead the person. */
+export type ListedMail = (Summary & { gone: false; hostile?: boolean }) | { id: string; gone: true };
+
 /** POST /api/ask (card R5-09). `answer` has a mark `[n]` after each fact: the source with that `n`. */
 /** `stranger`: the sender is a stranger, so the text can try to mislead the answer (issue 255). */
 export type AskSource = { n: number; quote: string | null; message: Summary; stranger: boolean };
@@ -376,7 +379,7 @@ export type LedgerPage = { entries: LedgerEntry[]; next: string | null };
  * GET /api/ledger/{id}/messages: the mails of one entry (card R6-42). `can_undo` is true when
  * `POST /api/ledger/{id}/undo` with `{"messages": [id]}` can take this mail back now.
  */
-export type LedgerMessage = (Summary & { gone: false } | { id: string; gone: true }) & {
+export type LedgerMessage = ListedMail & {
   state: "changed" | "returning" | "back" | "unchanged" | "unknown";
   can_undo: boolean;
 };

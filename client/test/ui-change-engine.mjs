@@ -127,8 +127,9 @@ export async function engine(page, { mode = "apply", stopped = false, author = {
       return at.tick();
     }
     if (path === "status") {
-      const answer = await route.fetch();
-      return route.fulfill({ json: { ...(await answer.json()), mode: at.mode } });
+      // Not `route.fetch`: its answer goes away with the page, when a test ends while it is on its way.
+      const answer = await (await fetch(url)).json();
+      return route.fulfill({ json: { ...answer, mode: at.mode } });
     }
     return route.fallback();
   });

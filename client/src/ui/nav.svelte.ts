@@ -88,6 +88,9 @@ export function open(page: string, spot: Partial<Spot> = {}): void {
   enter({ ...now(), ...spot, page }, "pushState", { trail, below: !!nav.page, deep: nav.deep + 1 }, { from: "right" });
 }
 
+/** Put another page in the place of the open one, with the same way back. */
+export const swap = (page: string): void => enter({ ...now(), page }, "replaceState", { trail: [...nav.trail], below: nav.below, deep: nav.deep });
+
 /** Go back from a page: to the page under it, or to the list. */
 export function back(): void {
   const last = nav.trail.at(-1);

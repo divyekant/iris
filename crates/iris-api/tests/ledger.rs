@@ -1199,6 +1199,27 @@ async fn an_undone_entry_keeps_its_line() {
     assert_eq!(brief["unconfirmed"]["entries"], json!([]));
 }
 
+/// Card R6-39: the page of one entry reads it by its ID, also when newer
+/// entries are before it. It is the same entry as in the list.
+#[tokio::test]
+async fn one_entry_is_the_entry_of_the_list() {
+    let dir = temp("one-entry");
+    let s = store(&dir);
+    let old = archived(&s, "agent", &[1, 2], PERSON);
+    let new = archived(&s, "person", &[3], PERSON);
+    let (_, list) = call(&s, false, "/api/ledger").await;
+    for (n, l) in [new, old].into_iter().enumerate() {
+        let (code, e) = call(&s, false, &format!("/api/ledger/l-{l}")).await;
+        assert_eq!(code, StatusCode::OK);
+        assert_eq!(e, list["entries"][n]);
+        assert_eq!(e["id"], format!("l-{l}"));
+    }
+    for id in ["l-999", "l-0", "l-01", "l-+1", "m-1", "1", "unconfirmed"] {
+        let (code, _) = call(&s, false, &format!("/api/ledger/{id}")).await;
+        assert_eq!(code, StatusCode::NOT_FOUND, "{id}");
+    }
+}
+
 /// Issue #216: the person can read which messages of an entry the
 /// recovery cannot confirm, a page at a time. A confirmed message of the
 /// same entry is not in the list.
@@ -1381,4 +1402,28 @@ async fn a_wrong_part_never_undoes_the_entry() {
     }
     let (code, _) = call_body(&s, true, &undo, "{}").await;
     assert_eq!(code, StatusCode::OK);
+}
+
+/// Each way in which a mail is hostile shows in the list of the entry, so
+/// the page does not repeat the name that the mail gives itself.
+#[tokio::test]
+async fn the_mails_of_an_entry_say_which_ones_are_hostile() {
+    let dir = temp("hostile-mails");
+    let s = store(&dir);
+    let l = archived(&s, "person", &[1, 2], PERSON);
+    s.put_labels(1, &[("SPAM", "SPAM", "system")]).unwrap();
+    let hostile = || async {
+        let (_, p) = call(&s, false, &format!("/api/ledger/l-{l}/messages")).await;
+        [
+            p["messages"][0]["hostile"].clone(),
+            p["messages"][1]["hostile"].clone(),
+        ]
+    };
+    assert_eq!(hostile().await, [json!(false), json!(false)]);
+    for (set, clear) in HOSTILE {
+        s.write(|tx| Ok(tx.execute_batch(set)?)).unwrap();
+        assert_eq!(hostile().await, [json!(true), json!(false)], "{set}");
+        s.write(|tx| Ok(tx.execute_batch(clear)?)).unwrap();
+        assert_eq!(hostile().await, [json!(false), json!(false)], "{clear}");
+    }
 }
