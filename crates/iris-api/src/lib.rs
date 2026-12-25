@@ -52,7 +52,8 @@ pub use export::{export, Exported};
 pub use files::{mail_file, mail_files, MailFile, MailFiles};
 pub use jobs::*;
 pub use later::{
-    later, remove_later, rest, set_later, settle_later, Later, LaterPage, Thing, LATER_IN_BRIEF,
+    later, remove_later, rest, set_later, settle_later, take_back, Later, LaterPage, SetAside,
+    Thing, LATER_IN_BRIEF,
 };
 pub use ledger::{
     dismiss_unconfirmed, entry_messages, ledger, ledger_entry, undo_entry, unknown_messages,
@@ -1570,13 +1571,18 @@ async fn post_done(
     let Some(done) = rest(&s, &id, &b.seen, now_ms())? else {
         return Ok(not_found());
     };
-    Ok(Json(serde_json::json!({ "id": id, "done": done })).into_response())
+    Ok(
+        Json(serde_json::json!({ "id": id, "done": done.is_some(), "record": done }))
+            .into_response(),
+    )
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct LaterRemoveBody {
     id: String,
+    /// Take back only this step.
+    record: Option<i64>,
 }
 
 /// Bring a thing back now.
@@ -1585,7 +1591,11 @@ async fn post_later_remove(
     b: std::result::Result<Json<LaterRemoveBody>, JsonRejection>,
 ) -> Result<Response> {
     let b = body(b)?;
-    if !remove_later(&s, &b.id, now_ms())? {
+    let back = match b.record {
+        Some(record) => take_back(&s, &b.id, record, now_ms())?,
+        None => remove_later(&s, &b.id, now_ms())?,
+    };
+    if !back {
         return Ok(not_found());
     }
     Ok(Json(serde_json::json!({ "id": b.id })).into_response())

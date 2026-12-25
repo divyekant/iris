@@ -48,6 +48,20 @@ pub struct Thing {
     /// When it was set aside. `None` for a commitment with no `defer` entry
     /// in the ledger.
     pub since: Option<String>,
+    /// For a commitment: `you_owe` or `owed_to_you`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub direction: Option<String>,
+}
+
+/// The answer of [`set_later`].
+#[derive(Debug, Serialize, PartialEq)]
+pub struct SetAside {
+    #[serde(flatten)]
+    pub thing: Thing,
+    /// The record that this request made, for [`take_back`]. `None`: the thing was
+    /// away until this day already, so this request has nothing to take back. A
+    /// commitment has none too: its decision is in the ledger.
+    pub record: Option<i64>,
 }
 
 /// One page of Later: the first day first.
@@ -277,6 +291,15 @@ pub(crate) fn title(c: &Connection, kind: &str, row: i64) -> iris_store::Result<
     Ok(t.flatten().map(|t| t.chars().take(2000).collect()))
 }
 
+/// Who owes the commitment `row`. `None` for each other kind.
+fn direction(c: &Connection, kind: &str, row: i64) -> iris_store::Result<Option<String>> {
+    if kind != "c" {
+        return Ok(None);
+    }
+    let sql = "SELECT doc ->> '$.direction' FROM item WHERE id = ?1";
+    Ok(c.query_row(sql, [row], |r| r.get(0)).optional()?.flatten())
+}
+
 /// The ID of the thing `row` of `kind`.
 pub(crate) fn id_of(kind: &str, row: i64) -> String {
     format!("{kind}-{row}")
@@ -351,6 +374,7 @@ fn read_later(
             title: title(c, &kind, row)?,
             until,
             since: since.map(rfc3339),
+            direction: direction(c, &kind, row)?,
         });
     }
     Ok(LaterPage {
@@ -397,8 +421,8 @@ fn bad_id(id: &str) -> Error {
 /// thing, or `None` when no such thing exists. A day that is not after
 /// today, or an ID of another kind, is [`Error::Query`]. A thing that does
 /// not wait now is [`Error::Conflict`]. A second request with the same day
-/// changes nothing.
-pub fn set_later(store: &Store, id: &str, until: &str, now: i64) -> Result<Option<Thing>> {
+/// changes nothing, and the answer says so.
+pub fn set_later(store: &Store, id: &str, until: &str, now: i64) -> Result<Option<SetAside>> {
     let (kind, row) = parse(id).ok_or_else(|| bad_id(id))?;
     if !iris_changeset::is_date(until) {
         return Err(Error::Query("until must be a day (YYYY-MM-DD)".into()));
@@ -435,20 +459,25 @@ pub fn set_later(store: &Store, id: &str, until: &str, now: i64) -> Result<Optio
                 |r| r.get(0),
             )
             .optional()?;
-        if same.is_none() {
-            put(tx, kind, row, until, None, now)?;
-        }
-        Ok(Ok(Some(Thing {
-            id: id.into(),
-            title: title(tx, kind, row)?,
-            until: until.into(),
-            since: Some(rfc3339(same.unwrap_or(now))),
+        let record = match same {
+            Some(_) => None,
+            None => Some(put(tx, kind, row, until, None, now)?),
+        };
+        Ok(Ok(Some(SetAside {
+            thing: Thing {
+                id: id.into(),
+                title: title(tx, kind, row)?,
+                until: until.into(),
+                since: Some(rfc3339(same.unwrap_or(now))),
+                direction: None,
+            },
+            record,
         })))
     })?
 }
 
 /// A new row for the thing, in place of the one that is not ended. `entry`: the
-/// ledger entry of the answer that it is a part of.
+/// ledger entry of the answer that it is a part of. Gives the ID of the row.
 fn put(
     tx: &Connection,
     kind: &str,
@@ -456,7 +485,7 @@ fn put(
     until: &str,
     entry: Option<i64>,
     now: i64,
-) -> iris_store::Result<()> {
+) -> iris_store::Result<i64> {
     end(tx, kind, row, now)?;
     tx.execute(
         &format!(
@@ -465,16 +494,15 @@ fn put(
         ),
         params![kind, row, until, now, entry],
     )?;
-    Ok(())
+    Ok(tx.last_insert_rowid())
 }
 
 /// The person is done with the conversation `id` (`v-88`): it is away until
 /// a new mail comes. `seen` has each mail of it that the person saw (`m-103`).
-/// Another mail of another person is [`Error::Conflict`]. Gives true when this
-/// request set it aside, and false when nothing changed: it is done already, or
-/// it does not wait now. `None`: no such conversation exists. [`remove_later`]
-/// takes it back.
-pub fn rest(store: &Store, id: &str, seen: &[String], now: i64) -> Result<Option<bool>> {
+/// Another mail of another person is [`Error::Conflict`]. Gives the record of
+/// this request, for [`take_back`], and `Some(None)` when nothing changed: it is
+/// done already, or it does not wait now. `None`: no such conversation exists.
+pub fn rest(store: &Store, id: &str, seen: &[String], now: i64) -> Result<Option<Option<i64>>> {
     let Some((Kind::Conversation, row)) = parse_id(id) else {
         return Err(Error::Query(format!("{id:?} is not a conversation")));
     };
@@ -484,10 +512,10 @@ pub fn rest(store: &Store, id: &str, seen: &[String], now: i64) -> Result<Option
             return Ok(None);
         }
         match away_day(tx, "v", row, now)? {
-            Some(day) if day == NO_DAY => return Ok(Some(false)),
+            Some(day) if day == NO_DAY => return Ok(Some(None)),
             Some(_) => {}
             // It is not in the brief, so there is nothing to end.
-            None if !waits_now(tx, "v", row, now)? => return Ok(Some(false)),
+            None if !waits_now(tx, "v", row, now)? => return Ok(Some(None)),
             None => {}
         }
         // A mail that the person did not see never goes away with the conversation.
@@ -496,8 +524,7 @@ pub fn rest(store: &Store, id: &str, seen: &[String], now: i64) -> Result<Option
                 "This conversation has a mail that you did not see. Look at it first.".into(),
             ));
         }
-        put(tx, "v", row, NO_DAY, None, now)?;
-        Ok(Some(true))
+        Ok(Some(Some(put(tx, "v", row, NO_DAY, None, now)?)))
     })
 }
 
@@ -566,7 +593,46 @@ pub(crate) fn away_now(
     }))
 }
 
-/// The person brings the thing `id` back now. Gives false when no such
+/// The person takes back one step: the thing `id` comes back only when `record`
+/// hides it. The person, or another window, can have set it aside again since
+/// then: that is [`Error::Conflict`]. The same step again changes nothing, and
+/// so does a thing that came back by itself. Gives false when no such thing
+/// exists.
+pub fn take_back(store: &Store, id: &str, record: i64, now: i64) -> Result<bool> {
+    let (kind, row) = parse(id).ok_or_else(|| bad_id(id))?;
+    one_write(store, |tx| {
+        let ours: Option<bool> = tx
+            .query_row(
+                "SELECT back = 1 FROM later WHERE id = ?1 AND kind = ?2 AND row_id = ?3",
+                params![record, kind, row],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(iris_store::Error::from)?;
+        let Some(back) = ours else {
+            return Err(Error::Query("record is not a record of this thing".into()));
+        };
+        let away = away_row(tx, kind, row, now)?;
+        if !back && away.is_some_and(|l| l != record) {
+            return Err(Error::Conflict(
+                "You set this aside again since then. Look at it again.".into(),
+            ));
+        }
+        if away == Some(record) {
+            end_by_person(tx, record, now)?;
+        }
+        Ok(exists(tx, kind, row)?)
+    })
+}
+
+/// The person brought back what the row `later` hid.
+fn end_by_person(tx: &Connection, later: i64, now: i64) -> iris_store::Result<()> {
+    let sql = "UPDATE later SET ended_at = ?2, back = 1 WHERE id = ?1";
+    tx.execute(sql, [later, now])?;
+    Ok(())
+}
+
+/// The person brings the thing `id` back now, whatever set it aside. Gives false when no such
 /// thing exists. A thing that is not away is a success with no change. An
 /// undo of `defer` that the ledger refuses is [`Error::Conflict`].
 pub fn remove_later(store: &Store, id: &str, now: i64) -> Result<bool> {
@@ -584,10 +650,7 @@ pub fn remove_later(store: &Store, id: &str, now: i64) -> Result<bool> {
         // A thing that came back by itself was not brought back by the
         // person: its record does not change.
         if let Some(l) = away_row(tx, kind, row, now)? {
-            tx.execute(
-                "UPDATE later SET ended_at = ?2, back = 1 WHERE id = ?1",
-                [l, now],
-            )?;
+            end_by_person(tx, l, now)?;
         }
         exists(tx, kind, row)
     })?)
@@ -692,7 +755,7 @@ fn defer_in(
     row: i64,
     until: &str,
     now: i64,
-) -> Result<Option<Thing>> {
+) -> Result<Option<SetAside>> {
     if until
         <= iris_store::today(tx, now)
             .map_err(iris_store::Error::from)?
@@ -733,11 +796,15 @@ fn defer_in(
         )
         .optional()
         .map_err(iris_store::Error::from)?;
-    Ok(Some(Thing {
-        id: id.into(),
-        title: title(tx, "c", row)?,
-        until: until.into(),
-        since: since.flatten().map(rfc3339),
+    Ok(Some(SetAside {
+        thing: Thing {
+            id: id.into(),
+            title: title(tx, "c", row)?,
+            until: until.into(),
+            since: since.flatten().map(rfc3339),
+            direction: direction(tx, "c", row)?,
+        },
+        record: None,
     }))
 }
 

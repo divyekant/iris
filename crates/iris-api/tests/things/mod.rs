@@ -180,7 +180,7 @@ impl Later {
         brief(&self.store, now).unwrap()
     }
 
-    pub fn set(&self, id: &str, until: &str) -> iris_api::Result<Option<iris_api::Thing>> {
+    pub fn set(&self, id: &str, until: &str) -> iris_api::Result<Option<iris_api::SetAside>> {
         set_later(&self.store, id, until, NOW)
     }
 }

@@ -2,7 +2,7 @@
 //! the person sets a thing of the brief aside until a day.
 
 use iris_api::gate::{answer, gate_page};
-use iris_api::{brief_section, later, remove_later, rest, set_later, Brief, Error};
+use iris_api::{brief_section, later, remove_later, rest, set_later, take_back, Brief, Error};
 use iris_changeset::{ActionId, Verb};
 use serde_json::{json, Map, Value};
 
@@ -35,7 +35,7 @@ fn shown(b: &Brief) -> Vec<&'static str> {
 /// "Done" on the conversation `id`, for a person who saw the mails `seen`.
 fn done(l: &Later, id: &str, seen: &[&str]) -> iris_api::Result<Option<bool>> {
     let seen: Vec<String> = seen.iter().map(|m| m.to_string()).collect();
-    rest(&l.store, id, &seen, NOW)
+    Ok(rest(&l.store, id, &seen, NOW)?.map(|record| record.is_some()))
 }
 
 fn things(b: &Brief) -> Vec<&str> {
@@ -50,7 +50,9 @@ fn each_thing_goes_away_until_its_day() {
     assert_eq!(shown(&l.brief(NOW)), ALL);
     assert_eq!(l.brief(NOW).review.changesets, 1);
     for (n, id) in ALL.iter().enumerate() {
-        let t = l.set(id, TOMORROW).unwrap().unwrap();
+        let t = l.set(id, TOMORROW).unwrap().unwrap().thing;
+        let owes = (*id == C).then_some("you_owe");
+        assert_eq!(t.direction.as_deref(), owes, "{id}");
         assert_eq!((t.id.as_str(), t.until.as_str()), (*id, TOMORROW));
         assert!(t.title.is_some_and(|t| !t.is_empty()), "{id}");
         // The ledger entry of `defer` has the time of the computer.
@@ -178,13 +180,21 @@ fn a_job_with_no_agent_can_go_away() {
 fn later_twice_keeps_one_row() {
     let l = Later::new("twice");
     for id in ALL {
-        let first = l.set(id, TOMORROW).unwrap();
-        let again = set_later(&l.store, id, TOMORROW, NOW + HOUR).unwrap();
-        assert_eq!(first, again, "{id}");
+        let first = l.set(id, TOMORROW).unwrap().unwrap();
+        let again = set_later(&l.store, id, TOMORROW, NOW + HOUR)
+            .unwrap()
+            .unwrap();
+        assert_eq!(first.thing, again.thing, "{id}");
+        assert_eq!(
+            (first.record.is_some(), again.record),
+            (id != C, None),
+            "{id}"
+        );
         let other = set_later(&l.store, id, "2099-11-20", NOW + HOUR)
             .unwrap()
             .unwrap();
-        assert_eq!(other.until, "2099-11-20", "{id}");
+        assert_eq!(other.thing.until, "2099-11-20", "{id}");
+        assert_eq!(other.record.is_some(), id != C, "{id}");
     }
     assert_eq!(things(&l.brief(NOW + HOUR)).len(), ALL.len());
     assert_eq!(l.one::<i64>("SELECT count(*) FROM later"), 14);
@@ -192,6 +202,39 @@ fn later_twice_keeps_one_row() {
         l.one::<i64>("SELECT count(*) FROM later WHERE ended_at IS NULL"),
         7
     );
+}
+
+/// Two windows: the undo of the first never takes back what the second did.
+#[test]
+fn a_step_is_taken_back_only_while_it_stands() {
+    let l = Later::new("step");
+    let back = |id: &str, record| take_back(&l.store, id, record, NOW);
+    let set = |id: &str, day: &str| l.set(id, day).unwrap().unwrap().record.unwrap();
+    for id in ALL.into_iter().filter(|id| *id != C) {
+        let one = set(id, TOMORROW);
+        let two = set(id, "2099-11-20");
+        assert!(matches!(back(id, one), Err(Error::Conflict(_))), "{id}");
+        assert_eq!(things(&l.brief(NOW)), [id]);
+        for _ in 0..2 {
+            assert!(back(id, two).unwrap(), "{id}");
+            assert!(things(&l.brief(NOW)).is_empty(), "{id}");
+        }
+        // The first one ended before, so there is nothing to do.
+        assert!(back(id, one).unwrap(), "{id}");
+        // Another decision after the undo stays, also when the undo runs again.
+        set(id, TOMORROW);
+        assert!(back(id, two).unwrap(), "{id}");
+        assert_eq!(things(&l.brief(NOW)), [id]);
+        remove_later(&l.store, id, NOW).unwrap();
+    }
+    // The same for "done" and a day after it.
+    let done = rest(&l.store, V, &["m-1".into()], NOW).unwrap().unwrap();
+    set(V, TOMORROW);
+    assert!(matches!(back(V, done.unwrap()), Err(Error::Conflict(_))));
+    // A record of another thing, or none.
+    for (id, record) in [(P, done.unwrap()), (V, 999), (C, 1), ("v-99", 1)] {
+        assert!(matches!(back(id, record), Err(Error::Query(_))), "{id}");
+    }
 }
 
 #[test]
@@ -795,6 +838,22 @@ fn done_needs_no_look_at_what_the_conversation_does_not_show() {
     l.mail(1, "dee@contoso.example");
     l.exec("UPDATE message SET understood_at = NULL, tries = 3 WHERE id = 4");
     assert_eq!(done(&l, V, &["m-1"]).unwrap(), Some(true));
+    // The person threw it away. One that Iris did not read says nothing in the
+    // brief. The words of a mail of the conversation are still there.
+    let b = Later::new("done-bin");
+    b.mail(1, "dee@contoso.example");
+    b.exec("UPDATE message SET understood_at = NULL, tries = 0 WHERE id = 4");
+    b.exec("INSERT INTO label(id, account_id, provider_id, name, kind) VALUES (98, 1, 'TRASH', 'TRASH', 'system')");
+    b.exec("INSERT INTO message_label(message_id, label_id) VALUES (4, 98)");
+    let source = "INSERT INTO item_source(item_id, message_id, role) VALUES (1, 4, 'update')";
+    let waits = |seen: &[&str]| matches!(done(&b, V, seen), Err(Error::Conflict(_)));
+    b.exec(source);
+    assert!(waits(&["m-1"]));
+    b.exec("DELETE FROM item_source WHERE message_id = 4");
+    assert_eq!(done(&b, V, &["m-1"]).unwrap(), Some(true));
+    b.exec("DELETE FROM later");
+    b.exec(source);
+    assert_eq!(done(&b, V, &["m-1", "m-4"]).unwrap(), Some(true));
     // The person knows their own mail.
     let o = Later::new("done-own");
     o.mail(1, "owner@example.com");
@@ -847,10 +906,17 @@ fn the_page_of_a_sender_says_that_it_is_away() {
 async fn done_over_http() {
     let l = Later::new("done-http");
     let s = &l.store;
-    for done in [true, false] {
+    for (done, record) in [(true, Some(1)), (false, None)] {
         let (code, b) = call(s, "POST", "/api/items/v-1/done", r#"{"seen":["m-1"]}"#).await;
-        assert_eq!((code, b), (200, json!({ "id": "v-1", "done": done })));
+        let answer = json!({ "id": "v-1", "done": done, "record": record });
+        assert_eq!((code, b), (200, answer));
     }
+    for (record, code) in [("2", 400), ("1", 200), ("1", 200), ("null", 200)] {
+        let body = format!(r#"{{"id":"v-1","record":{record}}}"#);
+        let (got, _) = call(s, "POST", "/api/later/remove", &body).await;
+        assert_eq!(got, code, "{record}");
+    }
+    call(s, "POST", "/api/items/v-1/done", r#"{"seen":["m-1"]}"#).await;
     let (code, b) = call(s, "GET", "/api/items/v-1/undo", "").await;
     assert_eq!(
         (code, b),

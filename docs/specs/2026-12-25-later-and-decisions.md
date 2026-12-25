@@ -152,7 +152,10 @@ source, as now.
 `POST /api/later {"id", "until"}`. `until` is a day (`YYYY-MM-DD`) after today in the time
 zone of the owner. In one write transaction, the engine checks that the thing waits, reads
 "newest" as the mark, ends the row that is not ended, and adds the new row. If the thing is
-away already with the same day, nothing changes. The answer is the entry of the list below.
+away already with the same day, nothing changes. The answer is the entry of the list below,
+with `record`: the ID of the new row, or `null` when nothing changed. A client gives it to
+`POST /api/later/remove`, so its undo takes back its own decision, and never a later one from
+another window (409).
 
 For `c-`, one write transaction holds the check of the day, the approval and the apply of
 `defer`. If the commitment is deferred to the same day already, the engine adds no changeset
@@ -178,7 +181,8 @@ The answer is `{"id"}`.
 | Remove: the undo of a `defer` is refused | 409 |
 
 `GET /api/later?limit=&after=` gives `{"count", "things", "next"}`, the first day first.
-A thing is `{"id", "title", "until", "since"}`. The title is the title of the item or the
+A thing is `{"id", "title", "until", "since"}`, and a commitment also has `direction`
+(`you_owe` or `owed_to_you`). The title is the title of the item or the
 topic, the reason of the change, the goal of the job, the name or the address of the sender,
 the text of the watch, or the name of the rule. `since` is `null` for a commitment with no
 `defer` entry in the ledger. The list has the deferred commitments too.
@@ -289,6 +293,7 @@ or 409, and nothing changes.
 | Understanding makes the item again with a new ID | The old ID does not wait. The new item shows in the brief | `a_gone_thing_is_not_in_later` |
 | The person decides a thing that is away | It does not wait, so it leaves Later | `a_decided_thing_leaves_later` |
 | A crash | Each POST is one transaction, also for a commitment: all of it stays, or nothing | `an_undo_of_defer_is_full_or_nothing` |
+| An undo with `record` after another window set the thing aside again | 409, and the later decision stays | `a_step_is_taken_back_only_while_it_stands` |
 | The undo of `defer` after the item changed | 409, and the commitment stays deferred until its day | `an_undo_of_defer_is_full_or_nothing` |
 | Two decisions with the same time at the end of a page | The keys have the source and the row ID, so no decision is lost | `decisions_page_with_equal_times` |
 
