@@ -27,8 +27,9 @@
   const top = PLACES.filter((name) => name !== "settings");
   const list = $derived([nav.place, nav.list].filter(Boolean).join("/"));
   const List = $derived(LISTS[list]);
-  // Each page needs the zone and the accounts of the owner (`access`), which come with the status. The brief reads it itself.
-  waitForZone(source("status", () => (list === "brief" ? undefined : 60_000)));
+  // Each page needs the zone and the accounts of the owner (`access`), which come with the status. After the first
+  // answer, the brief reads it itself.
+  waitForZone(source("status", () => (list === "brief" && zoned() ? undefined : 60_000)));
   const View = $derived(PAGES.find(([pattern]) => pattern.test(nav.page))?.[1] as Component<{ id: string }> | undefined);
   // Write is a page over the place, not a place. A reply and a draft have their own addresses.
   const writing = $derived(/^write(\/|$)/.test(nav.page));
