@@ -1142,6 +1142,7 @@ dependencies = [
  "iris-spec",
  "iris-store",
  "iris-talk",
+ "regex",
  "rusqlite",
  "serde_json",
 ]

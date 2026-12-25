@@ -1,6 +1,6 @@
 # Specification 4: the versions of the open model
 
-- Status: version 1.4
+- Status: version 1.5
 - Design: `docs/specs/2026-11-17-open-model-v1.md` (card R6-07)
 
 ## 1. Purpose
@@ -110,7 +110,7 @@ action from it.
 ## 6. The conformance kit
 
 The kit checks the documents of a producer with no Iris code. Its version
-is in [`VERSION`](VERSION) (`1.4`), and it names the newest minor version
+is in [`VERSION`](VERSION) (`1.5`), and it names the newest minor version
 that it knows.
 
 | Path | Content |
@@ -147,3 +147,4 @@ exits 0. [`conformance/README.md`](conformance/README.md) gives the steps.
 | 1.2 | Matters: signal members (`s-` IDs, the optional field `counts.signal`), `derived.by` `agent` and `person`, and the optional field `additions`. Changesets: the optional fields `withdrawn_by` (`author` or `person`, decision D16) and `comments` (the review comments of the person, decision D15). | P8 (`docs/specs/2026-11-24-matters-edit.md`), P7 (issues #221, #538) |
 | 1.3 | Changesets: a `draft` action can target one draft (`{"drafts": ["d-N"]}`), a change of that draft in place (decision D6). | P4 (`docs/specs/2026-11-25-draft-change.md`) |
 | 1.4 | Items: the value `summary` of the optional field `ready` (the thread of the origin message has a summary that is not stale, issue 478). | `docs/specs/2026-11-25-thread-summary.md` |
+| 1.5 | Jobs: the optional field `options` of an event with a question of an agent (one or two short answers that the person can press). | R6-27 (`docs/specs/2026-11-16-job-store.md`) |

@@ -275,6 +275,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("schema_76.sql"),
     include_str!("schema_77.sql"),
     include_str!("schema_78.sql"),
+    include_str!("schema_79.sql"),
 ];
 
 /// The SQLite settings of specification 1, section 5.2, for each connection,
@@ -361,7 +362,7 @@ pub type Result<T> = std::result::Result<T, Error>;
 /// document. Same value as `iris_clean::TEXT_LIMIT`.
 /// The `model` value of each open model document that Iris writes
 /// (spec 4, rule 2.1).
-pub const MODEL: &str = "iris/1.4";
+pub const MODEL: &str = "iris/1.5";
 
 /// The `$id` of the common definitions of the open model.
 pub const COMMON_SCHEMA_ID: &str = "urn:iris:model:1:common";

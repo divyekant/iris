@@ -2,8 +2,8 @@
 //! (docs/specs/2026-12-22-jobs-through-the-api.md).
 
 use iris_job::cost::{
-    api_model, change_setting, job_cost, register_api, reserve, set_limit, setting, settle,
-    Reserve, Spent, Used,
+    api_model, change_setting, job_cost, register_api, register_api_limit, reserve, set_limit,
+    setting, settle, Reserve, Spent, Used,
 };
 use iris_job::{end, reap, start, EndReason, Error};
 use iris_store::Store;
@@ -52,6 +52,9 @@ fn a_job_keeps_the_limit_of_its_first_api_session() {
         api_model(&store, se).unwrap().as_deref(),
         Some("claude-opus-5-6")
     );
+    // A start that is refused does not change the limit.
+    assert!(register_api_limit(&store, job, "iris", Some(20_000), 2).is_err());
+    assert_eq!(job_cost(&store, job).unwrap().limit_micro_usd, 1_000_000);
     // One live session for each job, also through the API. No row is left.
     assert!(matches!(
         register_api(&store, job, "iris", 2),
@@ -87,6 +90,15 @@ fn a_job_keeps_the_limit_of_its_first_api_session() {
     set_limit(&store, early, 20_000).unwrap();
     register_api(&store, early, "iris", 6).unwrap();
     assert_eq!(job_cost(&store, early).unwrap().limit_micro_usd, 20_000);
+    // A start can bring its limit. A bad one starts nothing.
+    let own = iris_job::create(&store, "a third goal", None, 1).unwrap();
+    assert!(register_api_limit(&store, own, "iris", Some(0), 6).is_err());
+    assert_eq!(
+        iris_job::open_session(&store, own).unwrap().map(|s| s.id),
+        None
+    );
+    register_api_limit(&store, own, "iris", Some(30_000), 6).unwrap();
+    assert_eq!(job_cost(&store, own).unwrap().limit_micro_usd, 30_000);
     // A session with a process has no model here.
     let p = iris_job::register(&store, job, "claude-code", 6).unwrap();
     assert_eq!(api_model(&store, p).unwrap(), None);
