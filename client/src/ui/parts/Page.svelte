@@ -10,6 +10,7 @@
   import { address } from "../route";
   import { keep } from "../scroll";
   import { screen } from "../screen.svelte.ts";
+  import { near, spot, walk } from "../walk.svelte.ts";
   import Answers from "./Answers.svelte";
   import Btn from "./Btn.svelte";
   import Chip from "./Chip.svelte";
@@ -38,6 +39,7 @@
   } = $props();
 
   let open = $state(false);
+  const place = $derived(screen.small ? spot() : null);
   let article = $state<HTMLElement>();
   $effect(() => called(title));
   // A question of Iris is the only thing on its page that you can press.
@@ -112,6 +114,13 @@
 {#if screen.small}
   <div class="strip" inert={asks}>
     <button type="button" class="back" onclick={back}><Icon name="back" line={2} /><span>{backName()}</span></button>
+    {#if place}
+      <div class="spot fine muted">
+        <button type="button" disabled={!near(-1)} onclick={() => walk(-1)}><Icon name="back" line={2} /><span class="unseen">The one before</span></button>
+        <p>{#if place.done}<Icon name="tick" size={16} line={2.4} />{:else if place.name}<span class="name">{place.name},</span>{/if} {place.text}</p>
+        <button type="button" disabled={!near(1)} onclick={() => walk(1)}><Icon name="ahead" line={2} /><span class="unseen">The next one</span></button>
+      </div>
+    {/if}
     {#if more.length}{@render seldom()}{/if}
   </div>
 {/if}
@@ -248,6 +257,8 @@
       flex: 1;
       height: auto;
       overscroll-behavior: contain;
+      background: var(--color-page);
+      touch-action: pan-y pinch-zoom;
     }
     .page {
       padding: 20px 20px var(--room);
@@ -255,16 +266,65 @@
     .strip {
       position: relative;
       z-index: 3;
-      display: flex;
+      display: grid;
       flex: none;
+      grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
       align-items: center;
-      gap: 8px;
       height: 48px;
       padding: 0 4px 0 8px;
       background: var(--color-list);
     }
     .strip .back {
-      flex: 0 1 auto;
+      justify-self: start;
+      max-width: 100%;
+    }
+    .strip .more {
+      grid-column: 3;
+      margin: 0;
+      justify-self: end;
+    }
+    /* No place on a way: the name of the way back has the room. */
+    .strip:not(:has(.spot)) {
+      grid-template-columns: minmax(0, 1fr) 0 auto;
+    }
+    /* The round corners of the sheet. They are a part of the strip, so they stand still while a page moves below them. */
+    .strip::before {
+      content: "";
+      position: absolute;
+      z-index: -1;
+      top: 100%;
+      right: 0;
+      left: 0;
+      height: 16px;
+      pointer-events: none;
+      background:
+        radial-gradient(circle at 16px 16px, transparent 15.5px, var(--color-list) 16px) 0 0 / 16px 16px no-repeat,
+        radial-gradient(circle at 0 16px, transparent 15.5px, var(--color-list) 16px) 100% 0 / 16px 16px no-repeat;
+    }
+    .spot {
+      display: flex;
+      align-items: center;
+      white-space: nowrap;
+      font-variant-numeric: tabular-nums;
+    }
+    .spot p {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 4px;
+      min-width: 72px;
+      margin: 0 -4px;
+    }
+    .spot button {
+      display: grid;
+      place-items: center;
+      width: 44px;
+      height: 44px;
+      border-radius: var(--radius-full);
+      color: var(--color-text);
+    }
+    .spot button:disabled {
+      opacity: 0.3;
     }
     .strip[inert] > :global(*) {
       opacity: 0.4;
@@ -297,6 +357,11 @@
       margin-top: 32px;
       padding: 0;
       border: 0;
+    }
+  }
+  @media (max-width: 384px) {
+    .name {
+      display: none;
     }
   }
 </style>

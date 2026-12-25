@@ -44,7 +44,7 @@ export function leave(node: HTMLElement, at: Spot | null, box: Element | null, t
   ghost.style.cssText = `left:${at.left - over.left + box.scrollLeft}px;${y};width:${at.width}px;height:${at.height}px`;
   // A second element with the same key, ID or group of radio buttons changes the real one.
   for (const el of [node, ...node.querySelectorAll("[id], [name], [data-k], [role]")]) for (const name of ["id", "name", "data-k", "role"]) el.removeAttribute(name);
-  Object.assign(node.style, { position: "relative", inset: "auto", width: "100%", maxWidth: "none", height: "100%", margin: "0" });
+  Object.assign(node.style, { position: "relative", inset: "auto", width: "100%", maxWidth: "none", height: "100%", margin: "0", transform: "none" });
   ghost.append(node);
   pass(ghost, box, from, to, ms);
 }

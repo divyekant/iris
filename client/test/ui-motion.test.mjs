@@ -213,7 +213,7 @@ test("the side of a row that leaves ends with the row, also when nothing moves",
 test("the second press of a double press does not reach the new words of the main button", async () => {
   const page = await start(DESKTOP, "#/brief/c-3");
   await button(page, "Approve").dblclick();
-  await page.getByText("You approved it").waitFor();
+  await page.locator("main").getByText("You approved it").waitFor();
   assert.equal(await page.evaluate(() => location.hash), "#/brief/c-3", "The press did not go on to the next thing.");
   await page.evaluate(() => window.end());
   await button(page, "Next").click();
@@ -234,7 +234,7 @@ test("a fault in the motion does not stop the change", async () => {
   const page = await start(DESKTOP, "#/brief/c-3");
   await page.evaluate(() => (Element.prototype.animate = () => { throw new Error("no motion"); }));
   await press(page, "Approve");
-  await page.getByText("You approved it").waitFor();
+  await page.locator("main").getByText("You approved it").waitFor();
   assert.equal(await count(page, ".ghost"), 0, "No old word stays on the button.");
   await press(page, "Next");
   assert.equal(await page.evaluate(() => location.hash), "#/brief/c-4");

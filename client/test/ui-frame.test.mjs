@@ -131,7 +131,7 @@ test("the way back opens what its name says, after each walk", async () => {
         else if (nav.page) {
           const to = nav.trail.at(-1) ?? address({ ...nav, page: "" });
           const trail = nav.trail.slice(0, -1);
-          const gone = nav.below && new Promise((done) => addEventListener("popstate", done, { once: true }));
+          const gone = (nav.trail.length ? nav.below : nav.deep) && new Promise((done) => addEventListener("popstate", done, { once: true }));
           back();
           await gone;
           if (address(nav) !== to || location.hash !== to || String(nav.trail) !== String(trail)) wrong.push([from, to, location.hash, String(nav.trail), steps.slice(-6).join(" ")]);
