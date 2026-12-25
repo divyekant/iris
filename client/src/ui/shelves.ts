@@ -71,7 +71,7 @@ export const LISTS: Record<string, List> = {
 type Bundles = NonNullable<Brief["bundles"]>;
 /** A shelf with all things that Iris read for it, in their order. The first `most` of them are the rows, and one more says that there are more. */
 export type Shown = { title: string; items: Item[]; most: number; fold: boolean; /** Rows that are no items. */ things?: Thing[] };
-/** `mailed`: the day when the mail of each thing arrived. `bundles`: what the rules put together when Iris read the list, and `together`: the IDs of the letters of them that Iris read. `moving`: a thing can be missing, because it moved while Iris read. `many`: there are more things than `MOST`. */
+/** `mailed`: the day when the mail of each thing arrived. `bundles`: what the rules put together when Iris read the list, and `together`: the IDs of the letters of them that Iris read. `moving`: a thing can be missing, because it moved while Iris read. `many`: the rows need more things than `MOST`. */
 export type Answer = { shelves: Shown[]; mailed: Mailed; bundles: Bundles; together: string[]; moving?: boolean; many?: boolean };
 
 /** Reads one page of the engine, or the groups of the brief. */
@@ -79,22 +79,23 @@ type Ask = <T = Page>(path: string) => Promise<T>;
 const BRIEF = "brief";
 const look = async (path: string): Promise<unknown> => (path === BRIEF ? ((await get<Brief>(path)).bundles ?? []) : get(path));
 
-/** The things of one status, the newest mail first, page after page until `enough` or `MOST`. `many`: there are more than that. The dates go to `mailed`. */
+/** The things of one status, the newest mail first, page after page until `enough` or `MOST`. `many`: the rows need more than that. The dates go to `mailed`. */
 async function pull(ask: Ask, form: string, status: string, mailed: Mailed, enough: (all: Item[]) => boolean, many: () => void): Promise<Item[]> {
   const all = new Map<string, Item>();
   const path = `items?form=${form}&status=${status}&limit=${PAGE}${form === "conversation" ? "&sort=latest" : ""}`;
   let next: string | null = "";
-  do {
+  for (;;) {
     const page: Page = await ask(path + (next && `&before=${encodeURIComponent(next)}`));
     for (const item of page.items) all.set(item.id, item);
     Object.assign(mailed, page.mailed);
     next = page.next;
-    if (next !== null && all.size >= MOST) {
+    const items = [...all.values()];
+    if (next === null || enough(items)) return items;
+    if (all.size >= MOST) {
       many();
-      break;
+      return items;
     }
-  } while (next !== null && !enough([...all.values()]));
-  return [...all.values()];
+  }
 }
 
 /**
@@ -201,7 +202,9 @@ const letters = ({ shelves }: Answer): Item[] => shelves.flatMap((s) => s.items.
  * that somebody read since is no reason.
  */
 function regrouped(old: Answer, fresh: Answer): boolean {
-  if (JSON.stringify(old.bundles) !== JSON.stringify(fresh.bundles)) return true;
+  // The words of a thing can change, and the group is still the same.
+  const same = ({ bundles }: Answer) => JSON.stringify(bundles.map((b) => [b.rule, b.count, b.items.map((i) => i.id).sort()]));
+  if (same(old) !== same(fresh)) return true;
   if (!old.bundles.length) return false;
   const free = fresh.shelves.flatMap((s) => s.items).filter((i) => i.status === "new");
   return letters(old).some((i) => fresh.together.includes(i.id)) || free.some((i) => old.together.includes(i.id));

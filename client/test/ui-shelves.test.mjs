@@ -340,6 +340,12 @@ test("a mailbox of many years opens with few requests, and the list says what it
   // Also when nearly nothing of a state belongs to a group.
   const { close } = engine(Array.from({ length: 3000 }, (_, i) => todo(i + 1)));
   assert.equal((await read("todo", { "You wait for": 48 }, NOW).finally(close)).many, true);
+  // The 1,000 things that Iris reads have all rows, so nothing is missing. With one row less, the list says so.
+  for (const [turns, said] of [[13, false], [12, true]]) {
+    const talk = (n) => base(n, "conversation", "active", { your_turn: n > 1000 - turns && n <= 1000, participants: [dana], latest: { ...src(n)[0], at: new Date(Date.parse("2026-11-16T00:00:00Z") - n * 60_000).toISOString() } });
+    const { close } = engine(Array.from({ length: 1001 }, (_, i) => talk(i + 1)));
+    assert.equal((await read("conversations", {}, NOW).finally(close)).many, said, `${turns} rows`);
+  }
   // Mail comes in all the time too. The list says both.
   const items = Array.from({ length: 3000 }, (_, i) => todo(i + 1));
   const { close: end } = engine(items, {}, {}, () => (items[0] = { ...items[0], title: `${items[0].title}!` }));
@@ -399,6 +405,10 @@ test("a letter that a rule takes while the list is open is in one group, and nev
   const gone = here.map((i, n) => (n === 3 ? { ...i, status: "read" } : i));
   const kept = grown(start, await take(gone, one, { New: 48 }), "New", NOW);
   assert.deepEqual(groups(kept, NOW)[0].things.slice(0, 12), groups(start, NOW)[0].things);
+  // Iris wrote a summary of a letter in the group. That is the same group.
+  const told = { bundles: [{ ...one.bundles[0], items: one.bundles[0].items.map((i) => ({ ...i, title: "Another title" })) }] };
+  const wrote = grown(start, await take([letter(9, "new"), ...here], told, { New: 48 }), "New", NOW);
+  assert.deepEqual(groups(wrote, NOW)[0].things.slice(0, 12), groups(start, NOW)[0].things);
   // With the same groups, a press on "Read before" moves nothing above it.
   const same = grown(old, await take(before, brief, { "Read before": 48 }), "Read before", NOW);
   assert.deepEqual(count(same), { ...count(old), "Read before": 30 });
