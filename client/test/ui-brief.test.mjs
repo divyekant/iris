@@ -16,6 +16,8 @@ const dana = { kind: "sender", sender: "p-42", name: "Dana Whitfield", address: 
 const you = { kind: "self" };
 const src = (thread) => [{ message: `m-${thread}`, thread: `t-${thread}`, role: "origin", quote: "q" }];
 const todo = (n, more = {}) => ({ id: `c-${n}`, form: "commitment", status: "open", title: `Task ${n}`, direction: "you_owe", counterparty: dana, sources: src(n), created: "2026-11-10T09:00:00Z", ...more });
+/** What the person set aside, as the brief gives it: the first day is first. */
+const setAside = (...things) => ({ count: things.length, things: things.map(([id, until, title = `Task ${id.slice(2)}`]) => ({ id, title, until, since: null })).sort((a, b) => (a.until < b.until ? -1 : 1)), next: null, away: {} });
 const talk = (n, more = {}) => ({ id: `v-${n}`, form: "conversation", status: "active", title: `Talk ${n}`, thread: `t-${n}`, participants: [you, dana], latest: { at: "2026-11-15T09:00:00Z", from: dana, snippet: "Are you there?" }, sources: src(n), created: "2026-11-15T09:00:00Z", ...more });
 const alert = (n, more = {}) => ({ id: `s-${n}`, form: "signal", status: "active", title: `Alert ${n}`, kind: "security", issuer: { kind: "sender", sender: "p-9", name: "Example Bank" }, sources: src(n), created: "2026-11-16T08:00:00Z", ...more });
 const mail = (n, more = {}) => ({ id: `m-${n}`, thread: `t-${n}`, date: "2026-11-16T08:12:00Z", from: { name: "Harbor Clinic", address: "desk@clinic.example" }, subject: `Subject ${n}`, labels: [], ...more });
@@ -151,8 +153,10 @@ test("trouble is first, and says what stops", () => {
     "Iris needs you: account/2: Sign in to Gmail again | you@example.com gets no new mail", "Iris needs you: model: Choose what reads your mail | Without it, Iris cannot read 412 mails",
   ]);
   assert.deepEqual(rows({ status: { accounts: [], model: true, waits_model: 1 } }), ["Iris needs you: model: Say how much Iris may spend | 1 new mail waits for your answer"]);
-  // The model did not answer, and Iris tries it again: the person has nothing to say.
-  assert.deepEqual(rows({ status: { accounts: [], model: true, waits_model: 1, model_retry_at: "2026-11-16T09:10:00Z" } }), []);
+  // Property: a mail that waits for money always has its row. Only the person can end that, whatever the model does.
+  // A mail that waits only for the next try of the model is not in the count, so it makes no row.
+  for (const model_retry_at of [undefined, "2026-11-16T09:10:00Z"]) for (const model_fails of [undefined, true])
+    for (const waits_model of [0, 1]) assert.deepEqual(rows({ status: { accounts: [], model: true, waits_model, model_retry_at, model_fails } }).length, waits_model);
   assert.deepEqual(rows({ status: { accounts: [], model: false, waits_model: 0 }, policy: file("same") }), []);
   assert.deepEqual(rows({ policy: file("invalid", { error: { line: 14, message: "x" } }) }), ["Iris needs you: rules: The file with your rules has a mistake | Line 14. Iris uses the old rules"]);
   assert.deepEqual(rows({ policy: file("changed") }), ["Iris needs you: rules: Your rules changed outside Iris | Say yes or no to the change"]);
@@ -195,17 +199,33 @@ test("no source hides a thing: the count has the others too, and a line says whe
   }
 });
 
-/** An engine for `READ`, with `owe` in the order of their dates. It gives the requests that came. */
-function engine(t, owe) {
+/**
+ * An engine for `READ`, with the commitments `every` in the order of their dates. Gives the requests that came. `change`
+ * runs before the answer of each request, with its number and its path.
+ */
+function engine(t, every, change = () => {}) {
   const fetch = globalThis.fetch;
   t.after(() => (globalThis.fetch = fetch));
   const asked = [];
+  // As in the engine, a page starts after a thing and not at a number, and the cursor is good when the thing is gone.
+  const page = (all, params, size) => {
+    const from = params.has("after") ? all.findIndex((i) => every.indexOf(i.whole ?? i) > every.findIndex((e) => e.id === params.get("after"))) : 0;
+    const part = from < 0 ? [] : all.slice(from, from + size);
+    return { part, next: part.length && all.at(-1) !== part.at(-1) ? part.at(-1).id : null };
+  };
   globalThis.fetch = async (url) => {
     const { pathname, searchParams } = new URL(url, "http://iris");
     asked.push(pathname.slice(5));
-    const from = Number(searchParams.get("after") ?? 0);
-    const part = owe.slice(from, from + 200);
-    return Response.json(pathname === "/api/brief" ? { ...empty, you_owe: { count: owe.length, items: part } } : { items: part, next: from + 200 < owe.length ? String(from + 200) : null });
+    change(asked.length, asked.at(-1));
+    const owe = every.filter((i) => i.status === "open");
+    const all = every.filter((i) => i.status === "deferred").map((whole) => ({ id: whole.id, title: whole.title, until: whole.deferred_until ?? "2026-11-19", since: null, whole }));
+    const later = (size) => {
+      const { part, next } = page(all, searchParams, size);
+      return { count: all.length, things: part.map(({ whole: _, ...thing }) => thing), next };
+    };
+    const { part, next } = page(owe, searchParams, 200);
+    if (pathname === "/api/later") return Response.json(later(200));
+    return Response.json(pathname === "/api/brief" ? { ...empty, later: { ...later(20), away: {} }, you_owe: { count: owe.length, items: part } } : { items: part, next });
   };
   return asked;
 }
@@ -219,9 +239,54 @@ test("the brief reads on while the commitments are late or due soon, so the othe
     return [got.map((g) => [g.name, g.count, g.things.length]), asked.length];
   };
   assert.deepEqual(await read(3, 300), [[["Now", 3, 3], ["Can wait", 300, 197]], 1]);
-  assert.deepEqual(await read(200, 1), [[["Now", 200, 200], ["Can wait", 1, 1]], 3]);
-  assert.deepEqual(await read(450, 400), [[["Now", 450, 450], ["Can wait", 400, 150]], 4]);
-  assert.deepEqual(await read(400, 0), [[["Now", 400, 400]], 3]);
+  assert.deepEqual(await read(200, 1), [[["Now", 200, 200], ["Can wait", 1, 1]], 6]);
+  assert.deepEqual(await read(450, 400), [[["Now", 450, 450], ["Can wait", 400, 150]], 8]);
+  assert.deepEqual(await read(400, 0), [[["Now", 400, 400]], 6]);
+});
+
+test("the brief has all that the person set aside, and the engine gives only the first 20 with it", async (t) => {
+  const { READ } = await load("/src/ui/read.ts");
+  for (const [n, requests] of [[20, 1], [21, 4], [450, 8]]) {
+    const things = Array.from({ length: n }, (_, i) => todo(i, { status: "deferred" }));
+    const asked = engine(t, things);
+    const [later] = groups({ brief: await READ.brief() }, NOW);
+    assert.deepEqual([later.name, later.count, later.things.map((i) => i.id), later.rest, asked.length], ["Later", n, things.map((i) => i.id), [], requests]);
+  }
+});
+
+test("what another window decides while the brief reads its pages: the list is one state of the engine", async (t) => {
+  const { READ } = await load("/src/ui/read.ts");
+  t.mock.timers.enable({ apis: ["Date"], now: NOW });
+  let seed = 7;
+  const any = (n) => (seed = (seed * 48271) % 2147483647) % n;
+  let again = 0;
+  for (let i = 0; i < 200; i++) {
+    const every = Array.from({ length: 180 + any(400) }, (_, n) => todo(n, { due: { date: "2026-11-10", strict: false } }));
+    // Done, Later until a day, another day for Later, or back in the brief: of any thing, also far down in its list.
+    const decide = () => {
+      const it = every[any(every.length)];
+      if (it.status === "deferred" && any(2)) Object.assign(it, { status: "open", deferred_until: undefined });
+      else if (any(3)) Object.assign(it, { status: "deferred", deferred_until: `2026-11-${17 + any(10)}` });
+      else Object.assign(it, { status: "done", deferred_until: undefined });
+    };
+    for (let n = any(120); n > 0; n--) decide();
+    // Two decisions or fewer, each at any request. The engine gives the state of now to each request.
+    const at = [1 + any(12), 1 + any(12)];
+    let last;
+    const asked = engine(t, every, (n, name) => {
+      at.filter((x) => x === n).forEach(decide);
+      if (name === "brief") last = structuredClone(every);
+    });
+    const { you_owe, later } = await READ.brief();
+    // The state at the last answer of the brief. What comes after its own page is for the next read.
+    const has = (is) => last.filter((x) => x.status === is);
+    const run = `run ${i}, decisions at ${at}: ${asked}`;
+    assert.deepEqual(you_owe.items.map((x) => x.id), has("open").map((x) => x.id), run);
+    assert.deepEqual(later.things.map((x) => [x.id, x.until]), has("deferred").map((x) => [x.id, x.deferred_until]), run);
+    assert.deepEqual([you_owe.count, later.count], [you_owe.items.length, later.things.length], run);
+    if (asked.filter((x) => x === "brief").length > 2) again++;
+  }
+  assert.ok(again > 20, `The brief read again ${again} times.`);
 });
 
 test("in each time zone, a commitment that the brief did not read can wait", async (t) => {
@@ -382,16 +447,17 @@ test("no row moves, no number grows and nothing is lost, for each way that the m
       const tasks = Array.from({ length: 9 }, (_, n) => [n, any(5)]).sort((a, b) => b[1] - a[1]);
       const news = [1, 2, 3, 11, 12, 13, 14, 15].filter(() => any(3) === 0).map((n) => told(n));
       return {
-        brief: { ...empty, you_owe: cut(tasks.filter(([, k]) => k > 1).map(([n, k]) => todo(n, k > 3 ? soon : {}))), feed: cut([1, 2, 3, 4, 5, 6].filter(() => any(3)).map(letter)) },
-        later: tasks.filter(([, k]) => k === 1).map(([n]) => todo(n, { status: "deferred", deferred_until: "2026-11-19" })),
-        notices: cut(news),
+        brief: { ...empty, you_owe: cut(tasks.filter(([, k]) => k > 1).map(([n, k]) => todo(n, k > 3 ? soon : {}))), feed: cut([1, 2, 3, 4, 5, 6].filter(() => any(3)).map(letter)), later: setAside(...tasks.filter(([, k]) => k === 1).map(([n]) => [`c-${n}`, "2026-11-19"])) },
+        notices: { count: news.length, notices: news.slice(0, PAGE) },
       };
     };
     let now = state();
     let answers = {};
     let page = "";
     let board = arrange(groups(now, NOW), { page, answers, all: true }).board;
-    const saw = new Set(board.places.map((p) => p.thing.id));
+    // A task and its notices are one row, so one of them can take the place of the other.
+    const names = (t) => [t.id, ...(t.told ?? [])];
+    const saw = new Set(board.places.flatMap((p) => names(p.thing)));
     let was = arrange(groups(now, NOW), { board, page, answers });
     for (let step = 0; step < 12; step++) {
       const kind = any(4);
@@ -415,16 +481,18 @@ test("no row moves, no number grows and nothing is lost, for each way that the m
       assert.deepEqual(a.filter((x) => b.includes(x)), b.filter((x) => a.includes(x)), name);
       for (const g of next.groups) for (const t of g.things) {
         const old = was.groups.find((x) => x.things.some((y) => y.id === t.id));
-        if (old && !(own.has(t.id) && !(needs(old) && needs(g)))) assert.equal(old.name, g.name, `${name}: ${t.id}`);
+        // What another window set aside can go to its old place in a quiet group.
+        if (old && needs(old) === needs(g) && (needs(g) || !own.has(t.id))) assert.equal(old.name, g.name, `${name}: ${t.id}`);
       }
       // Only a thing that the person saw before can come back.
       const count = (list) => need(list).flatMap((g) => g.things.filter((t) => !t.calm).map((t) => t.id));
-      const back = count(next.groups).filter((id) => !count(was.groups).includes(id) && saw.has(id)).length;
+      const known = (t) => names(t).some((id) => saw.has(id));
+      const back = need(next.groups).flatMap((g) => g.things).filter((t) => !t.calm && !count(was.groups).includes(t.id) && known(t)).length;
       assert.ok(sum(next.groups) <= sum(was.groups) + back, `${name}: from ${sum(was.groups)} to ${sum(next.groups)}`);
       // A new row comes only by its page, by an answer, at its old place, or from the number of its own source.
       const rests = (list) => Object.fromEntries(list.flatMap((g) => g.rest).map((r) => [r.of, r.n]));
       const from = {};
-      for (const t of next.groups.flatMap((g) => g.things)) if (!rows.some((r) => r.id === t.id || t.told?.includes(r.id)) && !saw.has(t.id) && t.id !== page && !own.has(t.id)) from[t.of] = (from[t.of] ?? 0) + 1;
+      for (const t of next.groups.flatMap((g) => g.things)) if (!rows.some((r) => r.id === t.id || t.told?.includes(r.id)) && !known(t) && t.id !== page && !own.has(t.id)) from[t.of] = (from[t.of] ?? 0) + 1;
       for (const [of, n] of Object.entries(from)) assert.ok(n <= (rests(was.groups)[of] ?? 0) - (rests(all)[of] ?? 0), `${name}: ${n} new rows of ${of}`);
       // Each thing that needs the person is in the list or behind the line.
       const waits = need(all).flatMap((g) => g.things).filter((t) => !(t.id in answers)).length + need(all).flatMap((g) => g.rest).reduce((n, r) => n + r.n, 0);
@@ -443,24 +511,68 @@ test("no row moves, no number grows and nothing is lost, for each way that the m
       assert.deepEqual([twice.groups, twice.news], [next.groups, next.news], name);
       // The place of a thing ends with its answer.
       before.filter((id) => !(id in answers)).forEach((id) => saw.delete(id));
-      ids.forEach((id) => saw.add(id));
+      next.groups.flatMap((g) => g.things).forEach((t) => names(t).forEach((id) => saw.add(id)));
       was = next;
     }
   }
 });
 
-test("what the person set aside is the last group, with its day, and the first day is first", () => {
-  const aside = (n, day, more = {}) => todo(n, { status: "deferred", deferred_until: day, due: { date: "2026-11-12", strict: false }, ...more });
-  const sources = { brief: { ...empty, you_owe: section(todo(1)), feed: section({ id: "f-1", form: "feed", title: "Letter", sources: src(9) }) }, later: [aside(4, "2026-12-24"), aside(2, "2026-11-17"), aside(3, "2026-11-19", { direction: "owed_to_you" }), aside(5, "2026-11-16"), aside(1, "2026-11-20")] };
-  // c-1 is in the brief again, so it is not set aside. The engine opens c-5 in a moment.
+test("what the person set aside is the last group, with its day", () => {
+  const sources = { brief: { ...empty, you_owe: section(todo(1)), feed: section({ id: "f-1", form: "feed", title: "Letter", sources: src(9) }), later: setAside(["c-4", "2026-12-24"], ["c-2", "2026-11-17"], ["c-3", "2026-11-19"], ["c-5", "2026-11-16"]) } };
+  // The engine opens c-5 in a moment.
   assert.deepEqual(seen(sources), { "Can wait": "c-1", "To read": "f-1", Later: "c-5 c-2 c-3 c-4" });
   assert.deepEqual(["c-5", "c-2", "c-3", "c-4"].map((id) => row(id, sources).chip), [{ text: "Today" }, { text: "Tomorrow" }, { text: "Thursday" }, { text: "Dec 24" }]);
-  const last = (more) => groups({ brief: empty, ...more }, NOW).at(-1);
-  assert.deepEqual([needs(last(sources)), sum(last(sources)), sum(last({ later: [aside(2, "2026-11-17")] }))], [false, "4 things come back", "Task 2"]);
+  const last = (brief) => groups({ brief: { ...empty, ...brief } }, NOW).at(-1);
+  assert.deepEqual([needs(last(sources.brief)), sum(last(sources.brief)), sum(last({ later: setAside(["c-2", "2026-11-17"]) }))], [false, "4 things come back", "Task 2"]);
+});
+
+test("each kind that the person set aside has its own row, opens its own page, and stands in no other group", () => {
+  const until = "2026-11-19";
+  const job = (n) => ({ id: `j-${n}`, goal: `Goal ${n}`, created: "2026-11-16T08:00:00Z", updated: "2026-11-16T08:00:00Z", state: "needs_you" });
+  const change = (n) => ({ id: `cs-${n}`, revision: 1, author: { kind: "agent", name: "Claude Code" }, why: null, created: "", submitted: "", state: "open", actions: [{ n: 1, revision: 1, verb: "archive", args: {}, targets: {}, resolved: { messages: ["m-1"] }, decision: { state: "in_review" } }] });
+  const matter = (n) => ({ id: `g-${n}`, title: `Topic ${n}`, state: "proposed", items: ["c-7"], additions: [], created: "2026-11-16T08:00:00Z" });
+  const watch = (n) => ({ id: `w-${n}`, text: "visa", created: "2026-11-10T09:00:00Z", state: "arrived", arrived: "2026-11-16T08:30:00Z", message: { id: "m-8", thread: "t-8", from: { name: "Dana", address: "dana@example.com" }, date: "2026-11-16T08:29:00Z", subject: "Visa" } });
+  const proposal = (n) => ({ id: n, kind: "choices", approvals: 4, rule: { name: `Rule ${n}` } });
+  const notice = (n, job) => ({ id: `n-${n}`, job, title: "Iris", text: `Job ${job} asks`, created: "2026-11-16T08:00:00Z", message: null });
+  const notices = { count: 1, notices: [notice(1, "j-8")] };
+  const all = (later) => ({ brief: { ...empty, later }, changes: [change(3)], questions: [job(4)], matters: { proposed: [matter(5)], confirmed: [] }, watches: [watch(6)], policy: { file: { state: "ok" }, proposals: [proposal(7)] }, notices });
+  const before = Object.values(seen(all(setAside()))).join(" ");
+  const ids = ["cs-3", "j-4", "g-5", "w-6", "j-8"];
+  [...ids, "suggested/7"].forEach((id) => assert.ok(before.includes(id), `${id} is in ${before}`));
+  // The brief has each kind that another list still gives: also the job that only its notice brings.
+  const things = [...ids, "rp-7", "v-8", "p-9"].map((id) => [id, until, `Title ${id}`]);
+  const later = { ...setAside(...things), away: Object.fromEntries([...ids, "rp-7"].map((id) => [id, until])) };
+  assert.deepEqual(seen(all(later)), { Later: "cs-3 j-4 g-5 w-6 j-8 suggested/7 v-8 p-9" });
+  // The engine has no title for a thing that is gone: the row still says what it is.
+  const plain = setAside(["p-9", until, null]);
+  assert.ok(row("p-9", { brief: { ...empty, later: plain } }).title);
+});
+
+test("an older answer of the gate: a new person that the person set aside stands in Later only, and counts one time", () => {
+  const sender = (n) => ({ id: `p-${n}`, name: `Person ${n}`, address: `p${n}@example.com`, count: 1, latest: "2026-11-14T09:00:00Z", items: [] });
+  const gate = { count: 30, senders: [1, 2, 3].map(sender), next: "x" };
+  const later = { ...setAside(["p-1", "2026-11-19"], ["p-2", "2026-12-24"]), away: { "p-1": "2026-11-19", "p-2": "2026-12-24" } };
+  const list = groups({ brief: { ...empty, later }, gate }, NOW);
+  assert.deepEqual(list.map((g) => [g.name, g.things.map((t) => t.id).join(" "), g.count]), [["Can wait", "p-3", 28], ["Later", "p-1 p-2", 2]]);
+});
+
+test("a watch that is in Later leaves the notice of a rule for the same mail, and what another person owes is no task", () => {
+  const until = "2026-11-19";
+  const m = mail(8);
+  const watches = [{ id: "w-6", text: "visa", created: "2026-11-10T09:00:00Z", state: "arrived", arrived: m.date, message: m }];
+  const notice = (n, message) => ({ id: `n-${n}`, title: "Iris", text: `Notice ${n}`, created: m.date, message });
+  const notices = { count: 30, notices: [notice(1, m), notice(2, mail(9))] };
+  const list = (later) => groups({ brief: { ...empty, later }, watches, notices }, NOW).map((g) => [g.name, g.things.map((t) => t.id).join(" "), g.count]);
+  assert.deepEqual(list(setAside()), [["Just in", "w-6 n-2", 30]]);
+  assert.deepEqual(list({ ...setAside(["w-6", until]), away: { "w-6": until } }), [["Just in", "n-1 n-2", 30], ["Later", "w-6", 1]]);
+  const later = setAside(["c-1", until], ["c-2", until]);
+  later.things[0].direction = "you_owe";
+  later.things[1].direction = "owed_to_you";
+  assert.deepEqual(["c-1", "c-2"].map((id) => row(id, { brief: { ...empty, later } }).sub), ["To do", "You wait for this"]);
 });
 
 test("a new quiet thing waits in silence, and a thing that comes back from Later is new", () => {
-  const at = (open, aside, ...letters) => ({ brief: { ...empty, you_owe: section(...open.map((n) => todo(n))), feed: section(...letters.map(letter)) }, later: aside.map((n) => todo(n, { status: "deferred", deferred_until: "2026-11-17" })) });
+  const at = (open, aside, ...letters) => ({ brief: { ...empty, you_owe: section(...open.map((n) => todo(n))), feed: section(...letters.map(letter)), later: setAside(...aside.map((n) => [`c-${n}`, "2026-11-17"])) } });
   const list = screen(at([1, 2], [3], 7));
   const start = ["Can wait 2: c-1 c-2, To read 1: f-7, Later 1: c-3", 0];
   assert.deepEqual(list.start, start);
@@ -483,7 +595,7 @@ test("a new quiet thing waits in silence, and a thing that comes back from Later
 
 test("what another person owes goes to Later when the person sets it aside, and back at once when the person takes it back", () => {
   const owed = (n, more = {}) => todo(n, { direction: "owed_to_you", owner: dana, counterparty: you, ...more });
-  const at = (open, aside) => ({ brief: { ...empty, owed_to_you: section(...open.map((n) => owed(n))) }, later: aside.map((n) => owed(n, { status: "deferred", deferred_until: "2026-11-17" })) });
+  const at = (open, aside) => ({ brief: { ...empty, owed_to_you: section(...open.map((n) => owed(n))), later: setAside(...aside.map((n) => [`c-${n}`, "2026-11-17"])) } });
   const list = screen(at([1, 2], []));
   assert.deepEqual(list.see(at([1, 2], []), "c-1", { "c-1": { said: "Back tomorrow" } }), ["You wait for 1: (c-1 Back tomorrow) c-2", 0]);
   assert.deepEqual(list.see(at([2], [1])), ["You wait for 1: c-2, Later 1: c-1", 0]);

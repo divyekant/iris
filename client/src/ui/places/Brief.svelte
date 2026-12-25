@@ -6,7 +6,7 @@
   import { nav, open, pick, show } from "../nav.svelte.ts";
   import { across, copying } from "../../format";
   import { briefNow } from "../brief.svelte.ts";
-  import { beyond, headline, needs, sum, type Group as Rows } from "../brief";
+  import { beyond, headline, needs, silent, sum, type Group as Rows } from "../brief";
   import { change } from "../motion";
   import Btn from "../parts/Btn.svelte";
   import Code from "../parts/Code.svelte";
@@ -55,6 +55,7 @@
   const handled = $derived(brief?.handled?.today ?? 0);
   // Say it only when the engine says it now. An old status can be wrong.
   const sure = $derived(list.status.error ? undefined : status);
+  const quiet = $derived(!!sure && silent(sure));
   const looks = $derived(!!brief && sure?.mode === "observe" && !Object.keys(brief?.handled?.verbs ?? {}).length);
 </script>
 
@@ -91,11 +92,11 @@
   {/if}
 {/if}
 
-{#if brief || list.brief.error || list.groups.length}
+{#if brief || list.brief.error || list.groups.length || quiet}
   {#if list.news}
     <Hint icon="down" fresh k="news" act={() => list.accept()}>{list.news === 1 ? "1 new thing came in. Show it" : `${n(list.news)} new things came in. Show them`}</Hint>
   {/if}
-  {#if sure?.model_retry_at}
+  {#if quiet}
     <Hint icon="wake" k="slow" on={nav.page === "slow"} act={() => pick("slow")}>The AI does not answer</Hint>
   {/if}
 
