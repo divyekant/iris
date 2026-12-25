@@ -320,7 +320,7 @@ fn entry(r: &rusqlite::Row) -> rusqlite::Result<LedgerEntry> {
 /// The ledger entries, newest first. `after` is the `next` value of the
 /// page before. Keyset on the row ID: a row ID never changes, so a page
 /// does not repeat or skip an entry. With `rule`, only the entries that this
-/// rule decided with the text that it has now ([`iris_policy::rule_since`]),
+/// rule decided with what it does now ([`iris_policy::rule_since`]),
 /// in each state: the entry says if it failed or was undone.
 pub fn ledger(
     store: &Store,
