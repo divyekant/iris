@@ -37,7 +37,7 @@
       await status.write(async () => {
         const now = await postZone(zone || null);
         return status.data && { ...status.data, ...now };
-      });
+      }, (now) => (now.time_zone_set ? now.time_zone : "") === zone);
     } catch (e) {
       problem = wrote(e, "saved the time zone", "Iris could not save it. Try again.");
     }

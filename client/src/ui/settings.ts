@@ -2,6 +2,7 @@
 // of the rules. No component and no request, so a test reads each case.
 import type { Account, Policy } from "../api";
 import { lead, type Measures } from "../measures";
+import { runs } from "./trouble";
 
 /** GET /api/model. An amount is text in USD. The answer never holds the key. */
 export type Model = {
@@ -56,11 +57,15 @@ function does(policy: Policy): Does {
   return policy.rules.some((r) => r.effect === "allow") ? "follows" : "asks";
 }
 
-/** `known` is false while Iris does not know if a Stop or a Resume worked. */
-export type Stop = { stopped: boolean; known: boolean };
+/** `known` is false while Iris does not know if a Stop or a Resume worked. `busyAction`: the one that waits for its answer. */
+export type Stop = { stopped: boolean; known: boolean; live: number; busy: boolean; busyAction?: "" | "stop" | "resume" };
 
-export function modeRow(policy: Policy, { stopped, known }: Stop): Said {
+export function modeRow(policy: Policy, stop: Stop): Said {
+  const { stopped, known, busyAction } = stop;
+  // The engine can have done it already, so no word of before is sure now.
+  if (busyAction) return { sub: busyAction === "stop" ? "Iris stops now" : "Iris goes on now" };
   if (!known) return { sub: "Iris does not know if it is stopped" };
+  if (stopped && runs(stop)) return { sub: "The stop is not complete", needs: true };
   if (stopped) return { sub: "Nothing, until you press Resume" };
   if (policy.error) return { sub: "Nothing, until you correct your rules" };
   return { sub: { nothing: "It only looks", asks: "Only what you say yes to", follows: "It follows your rules" }[does(policy)] };
@@ -72,7 +77,7 @@ export function headline(policy: Policy | undefined, { stopped, known }: Stop): 
   return {
     nothing: "Iris only looks. It changes nothing.",
     asks: "Iris changes nothing without your yes.",
-    follows: "Iris follows your rules, and asks about the rest.",
+    follows: "Iris follows your rules, and asks about each other change.",
   }[does(policy)];
 }
 
@@ -100,16 +105,19 @@ export function measuresRow(measures: Measures, now = new Date()): Said {
   return { sub: opens ? `You opened ${some(opens, "mail")} today` : "You opened no mail today" };
 }
 
+/** How the copy of a mailbox goes. `unchecked`: the copy is here, but its check failed. `part`: the last run could not get each mail. `first`: Iris does not have all of it yet. `again`: a full copy of a mailbox that is here already (`iris mirror resync`). */
+export function copies({ last_sync: last, mirror_ready_at, sync }: Account): "failed" | "unchecked" | "first" | "again" | "part" | "good" {
+  // "error: …" of a sync, "3 differences, then error: …" of a check, "stopped: …" of a run that did not end.
+  if (last?.result?.includes("error:") || last?.result?.startsWith("stopped:") || (last && !last.ended && !last.result && last.after_failure)) return last.kind === "verify" ? "unchecked" : "failed";
+  if (!mirror_ready_at) return "first";
+  if (sync) return "again";
+  // "ok: …, failed 2" of a sync, and "message …: bad content file, the new fetch failed" of a check.
+  return /^ok:.*\bfailed [1-9]|the new fetch failed$/m.test(last?.result ?? "") ? "part" : "good";
+}
+
 export function accountRow(a: Account): Said {
   if (a.state === "removing") return { sub: "Iris removes it now" };
   if (a.state === "needs_sign_in") return { sub: "No new mail until you sign in", needs: true };
-  const { last_sync: last } = a;
-  // "error: …" of a sync, "3 differences, then error: …" of a check, "stopped: …" of a run that did not end.
-  if (last?.result?.includes("error:") || last?.result?.startsWith("stopped:") || (last && !last.ended && !last.result && last.after_failure))
-    return { sub: "The last copy failed. Iris tries again" };
-  if (!a.mirror_ready_at) return { sub: "Iris copies it now" };
-  // A full copy of a mailbox that is here already (`iris mirror resync`).
-  if (a.sync) return { sub: "Iris copies it again now" };
   // Not yellow: an account that Iris can only read can be your choice.
-  return { sub: a.state === "read_only" ? "Iris can only read it" : "Up to date" };
+  return { sub: { failed: "The last copy failed. Iris tries again", unchecked: "The last check failed. Iris tries again", first: "Iris copies it now", again: "Iris copies it again now", part: "Some mail is missing", good: a.state === "read_only" ? "Iris can only read it" : "Up to date" }[copies(a)] };
 }

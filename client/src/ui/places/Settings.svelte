@@ -23,8 +23,6 @@
     if (!screen.small && nav.place === "settings" && !nav.page) queueMicrotask(() => nav.place === "settings" && !nav.page && pick("mode"));
   });
 
-  // During a press on Stop or Resume, the list keeps its words until the answer is there.
-  const stop = $derived({ stopped: stopState.stopped, known: stopState.known || !!stopState.busyAction });
   const offline = $derived(!!access.problem);
   /** The words of a row. The line keeps its place while the first answer is on its way. */
   function said<T>(thing: Live<T>, words: (data: T) => Said): Said {
@@ -36,9 +34,9 @@
   });
 </script>
 
-<Head title={offline ? "Settings" : headline(policy.data, stop)} />
+<Head title={offline ? "Settings" : headline(policy.data, stopState)} />
 <Group title="Iris">
-  <Row {...row("mode", "toggle", "What Iris may do", offline ? { sub: "Nothing, until Iris answers" } : said(policy, (p) => modeRow(p, stop)))} />
+  <Row {...row("mode", "toggle", "What Iris may do", offline ? { sub: "Not known, until Iris answers" } : said(policy, (p) => modeRow(p, stopState)))} />
   <Row {...row("rules", "rules", "Your rules", said(policy, rulesRow), /^(rules|rule\/.*|p-\d+)$/.test(nav.page))} />
   <Row {...row("model", "spark", "What reads your mail", said(model, modelRow))} />
   <Row {...row("measures", "bars", "How much Iris helps", said(measures, measuresRow))} />
@@ -46,6 +44,9 @@
 <Group title="Your mail">
   {#each status.data?.accounts ?? [] as a (a.id)}
     <Row {...row(`account/${a.id}`, "mail", a.address, accountRow(a))} />
+  {:else}
+    <!-- With no answer, an empty list would say that you have no account. -->
+    {#if !status.data && status.ready}<Row {...row("accounts", "mail", "Your accounts", said(status, () => ({ sub: "" })))} />{/if}
   {/each}
   <Row {...row("account/new", "plus", "Add an account", { sub: "Gmail, Outlook or another one" })} />
   <Row {...row("zone", "clock", "Time zone", said(status, (s) => ({ sub: s.time_zone?.replaceAll("_", " ") ?? "As this device" })))} />

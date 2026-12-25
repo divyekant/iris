@@ -1,7 +1,7 @@
 // What a view reads from the engine. A page shows at once what it showed the last time, then the
 // answer of now. The reads and the writes of one thing run in one queue, so a late answer never
 // puts back an older state (docs/specs/2026-12-25-new-look.md, "Side by side until the switch").
-import { get, own } from "../api";
+import { get, own, silence } from "../api";
 import { change } from "./motion";
 
 let moments = 0;
@@ -77,17 +77,23 @@ export class Live<T> {
   /**
    * Change this thing. `work` sends the change, and gives the new state if the engine answers with it.
    * With no new state, a read follows. A failed change reads too, because the engine can have it, and
-   * then throws: use `wrote` of `api.ts` for the words.
+   * then throws: use `wrote` of `api.ts` for the words. `did` looks for the change in that read: when only
+   * the answer got lost and the change is there, nothing failed.
    */
-  async write(work: () => Promise<T | void>): Promise<void> {
+  async write(work: () => Promise<T | void>, did?: (now: T) => boolean): Promise<void> {
     const sent = this.#step(async (from) => {
       const next = await work();
       // The new state is an answer of now, so an old failure is over.
       if (next !== undefined) this.#good(next, from);
       return next;
     });
-    await sent.then((next) => (next === undefined ? this.again() : undefined), () => this.again());
-    await sent;
+    try {
+      if ((await sent) === undefined) await this.again();
+    } catch (e) {
+      const from = moment();
+      await this.again();
+      if (!(silence(e) && this.since > from && did?.(this.data as T))) throw e;
+    }
   }
 }
 

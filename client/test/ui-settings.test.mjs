@@ -9,7 +9,7 @@ const words = await load("/src/ui/settings.ts");
 const { start: open } = await serve("ui-settings");
 
 const policy = (more = {}) => ({ ...fixtures.policy, mode: "apply", file: { state: "same" }, ...more });
-const RUNS = { stopped: false, known: true };
+const RUNS = { stopped: false, known: true, live: 0, busy: false };
 
 /**
  * Open the new look at `hash`. `api` answers for the engine: a path such as "policy" or "POST policy/mode", and
@@ -54,8 +54,10 @@ test("the row of the rules says how many there are, or what needs you", () => {
 
 test("the title and the first row never say more than Iris does", () => {
   const says = (more, stop = RUNS) => [words.headline(policy(more), stop), words.modeRow(policy(more), stop).sub];
-  assert.deepEqual(says({}), ["Iris follows your rules, and asks about the rest.", "It follows your rules"]);
+  assert.deepEqual(says({}), ["Iris follows your rules, and asks about each other change.", "It follows your rules"]);
   assert.deepEqual(says({ mode: "observe" }), ["Iris only looks. It changes nothing.", "It only looks"]);
+  // One rule allows and one forbids: "each other change" is a change that no rule decides.
+  assert.deepEqual(says({ rules: [{ ...fixtures.policy.rules[0], effect: "allow" }, { ...fixtures.policy.rules[0], id: 90, effect: "deny" }] })[0], "Iris follows your rules, and asks about each other change.");
   // Rules that only hide or forbid let Iris do nothing by itself.
   const quiet = fixtures.policy.rules.filter((r) => r.effect !== "allow");
   assert.ok(quiet.length);
@@ -63,8 +65,14 @@ test("the title and the first row never say more than Iris does", () => {
   for (const rules of [[], quiet, [{ ...quiet[0], effect: "deny" }]]) assert.deepEqual(says({ rules }), ["Iris changes nothing without your yes.", "Only what you say yes to"]);
   assert.deepEqual(says({ error: { line: 1, message: "no" } }), ["Settings", "Nothing, until you correct your rules"]);
   assert.deepEqual(says({}, { stopped: true, known: true }), ["Settings", "Nothing, until you press Resume"]);
+  // A job or a change that still runs after a Stop: "nothing" is not true yet.
+  for (const more of [{ live: 1 }, { busy: true }])
+    assert.deepEqual(words.modeRow(policy(), { ...RUNS, stopped: true, ...more }), { sub: "The stop is not complete", needs: true });
   assert.deepEqual(says({}, { stopped: false, known: false }), ["Settings", "Iris does not know if it is stopped"]);
   assert.equal(words.headline(undefined, RUNS), "Settings");
+  // While a Stop or a Resume waits for its answer, the engine can have done it already.
+  assert.deepEqual(says({}, { ...RUNS, known: false, busyAction: "stop" }), ["Settings", "Iris stops now"]);
+  assert.deepEqual(says({}, { ...RUNS, stopped: true, known: false, busyAction: "resume" }), ["Settings", "Iris goes on now"]);
 });
 
 test("the row of the model says what stops it, and never more money than there is", () => {
@@ -92,6 +100,11 @@ test("the row of an account is yellow only when you must act", () => {
   // `iris mirror resync` copies all of it again.
   assert.deepEqual(said({ sync: { kind: "resync", step: 1 } }), { sub: "Iris copies it again now" });
   assert.deepEqual(said({ state: "needs_sign_in" }), { sub: "No new mail until you sign in", needs: true });
+  const run = (result, kind = "incremental") => said({ last_sync: { ...account.last_sync, kind, result } });
+  assert.deepEqual(run("ok: history 9120, fetched 3, gone 0, failed 1"), { sub: "Some mail is missing" });
+  assert.deepEqual(run("ok: history 9120, fetched 30, gone 0, failed 10"), { sub: "Some mail is missing" });
+  assert.deepEqual(run("1 differences, 0 skipped\nmessage 18: bad content file, the new fetch failed", "verify"), { sub: "Some mail is missing" });
+  assert.deepEqual(run("1 differences, 0 skipped\nmessage 18: bad content file, fetched again", "verify"), { sub: "Up to date" });
   const failed = { sub: "The last copy failed. Iris tries again" };
   for (const last of [{ result: "error: 503" }, { result: "3 differences, 0 skipped, then error: 503" }, { result: "stopped: the process ended" }, { ended: null, result: null, after_failure: true }])
     assert.deepEqual(said({ last_sync: { ...account.last_sync, ...last } }), failed);
@@ -160,7 +173,8 @@ test("while the rules need you, the mode sends nothing and shows the way to the 
 
 test("one button stops Iris, and the same place resumes it", async () => {
   let stopped = false;
-  const state = () => ({ stopped, since: stopped ? "2026-11-17T10:00:00Z" : null, live: stopped ? 2 : 0, busy: false });
+  let live = 2;
+  const state = () => ({ stopped, since: stopped ? "2026-11-17T10:00:00Z" : null, live: stopped ? live : 0, busy: stopped && live > 0 });
   const page = await start(DESKTOP, "#/settings/mode", {
     stop: state,
     "POST stop": () => ((stopped = true), state()),
@@ -170,12 +184,19 @@ test("one button stops Iris, and the same place resumes it", async () => {
   await button("Stop Iris").focus();
   await page.keyboard.press("Enter");
   await button("Resume").waitFor();
-  await page.getByText("2 jobs still end. Press “Stop again” in a moment.").waitFor();
-  await row(page, /^What Iris may do Nothing, until you press Resume$/).waitFor();
+  await page.getByText("The stop is not complete. 2 jobs still run. A change of your mailbox still runs. Press “Stop again” in a moment.").waitFor();
+  await row(page, /^What Iris may do The stop is not complete Needs you$/).waitFor();
   assert.equal(await page.evaluate(() => document.activeElement.textContent), "Resume", "The keyboard stays on the button.");
   await page.keyboard.press("Enter");
   await button("Stop Iris").waitFor();
-  assert.deepEqual(page.sent.map(([path]) => path), ["stop", "resume"]);
+  // Stop again: now each job ended.
+  await page.keyboard.press("Enter");
+  await button("Stop again").waitFor();
+  live = 0;
+  await button("Stop again").click();
+  await row(page, /^What Iris may do Nothing, until you press Resume$/).waitFor();
+  assert.equal(await button("Stop again").count(), 0);
+  assert.deepEqual(page.sent.map(([path]) => path), ["stop", "resume", "stop", "stop"]);
   await page.close();
 });
 
@@ -194,6 +215,15 @@ test("when Iris does not know if it is stopped, the page says so and looks again
   await page.waitForFunction(() => document.activeElement.textContent === "Resume");
   assert.equal(await button("Check again").count(), 0);
   await page.close();
+});
+
+test("with no answer of the engine, the list does not say that Iris does nothing", async () => {
+  // Iris can still work: only this browser cannot ask it.
+  for (const lost of ["lost", [401, { error: "Sign in." }]]) {
+    const page = await start(DESKTOP, "#/settings/mode", { policy: lost, status: lost, stop: lost, model: lost, measures: lost });
+    await row(page, /^What Iris may do Not known, until Iris answers$/).waitFor();
+    await page.close();
+  }
 });
 
 test("a new time zone counts at once, and a lost answer is not called saved", async () => {
@@ -242,4 +272,44 @@ test("the settings fit a small phone", async () => {
       assert.deepEqual(await misfits(page), [], `${viewport.width} ${hash}`);
       await page.close();
     }
+});
+
+test("the words about the “Never” rules stand only beside the mode that uses the rules", async () => {
+  const page = await start(DESKTOP, "#/settings/mode", { policy: policy({ mode: "observe" }) });
+  const never = page.locator(".pane").getByText("What your “Never” rules forbid does not happen.");
+  await never.waitFor();
+  assert.equal(await never.count(), 1);
+  assert.match(await never.innerText(), /Iris makes the changes that your rules allow/);
+  await page.close();
+});
+
+test("a change whose answer got lost is saved when the next read shows it", async () => {
+  let zone = "Europe/London";
+  let mode = "observe";
+  for (const [hash, press, end] of [
+    ["zone", (page) => page.getByRole("combobox", { name: "Your time zone" }).selectOption("Asia/Tokyo"), (page) => page.getByText("Saved. It counts from now on.").waitFor()],
+    ["mode", (page) => page.locator(".pane").getByText("Follow my rules", { exact: true }).click(), (page) => row(page, /^What Iris may do It follows your rules$/).waitFor()],
+  ]) {
+    const page = await start(DESKTOP, `#/settings/${hash}`, {
+      status: () => ({ ...fixtures.status, time_zone: zone, time_zone_set: true }),
+      policy: () => policy({ mode }),
+      "POST zone": (body) => ((zone = body.zone), "lost"),
+      "POST policy/mode": (body) => ((mode = body.mode), "lost"),
+    });
+    await press(page);
+    await end(page);
+    assert.equal(await page.locator(".pane").getByRole("alert").count(), 0, hash);
+    await page.close();
+  }
+});
+
+test("a list of accounts that Iris could not read is not an empty list", async () => {
+  let good = false;
+  const page = await start(DESKTOP, "#/settings/mode", { status: () => (good ? fixtures.status : [500, { error: "The store is busy." }]) });
+  await row(page, /^Your accounts Iris could not read this$/).waitFor();
+  good = true;
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  await row(page, /^you@example\.com/).waitFor();
+  assert.equal(await row(page, /^Your accounts/).count(), 0);
+  await page.close();
 });
