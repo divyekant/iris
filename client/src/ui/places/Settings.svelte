@@ -26,7 +26,11 @@
   const offline = $derived(!!access.problem);
   /** The words of a row. The line keeps its place while the first answer is on its way. */
   function said<T>(thing: Live<T>, words: (data: T) => Said): Said {
-    if (thing.data !== undefined) return words(thing.data);
+    if (thing.data !== undefined) {
+      const now = words(thing.data);
+      // The last read failed, so nobody knows if this is still true.
+      return thing.error ? { ...now, sub: `Last known: ${now.sub}` } : now;
+    }
     return { sub: thing.ready && !offline ? "Iris could not read this" : "\u00a0" };
   }
   const row = (page: string, icon: IconName, title: string, { sub, needs }: Said, on = nav.page === page) => ({
@@ -34,7 +38,7 @@
   });
 </script>
 
-<Head title={offline ? "Settings" : headline(policy.data, stopState)} />
+<Head title={offline ? "Settings" : headline(policy.error ? undefined : policy.data, stopState)} />
 <Group title="Iris">
   <Row {...row("mode", "toggle", "What Iris may do", offline ? { sub: "Not known, until Iris answers" } : said(policy, (p) => modeRow(p, stopState)))} />
   <Row {...row("rules", "rules", "Your rules", said(policy, rulesRow), /^(rules|rule\/.*|p-\d+)$/.test(nav.page))} />
@@ -43,11 +47,11 @@
 </Group>
 <Group title="Your mail">
   {#each status.data?.accounts ?? [] as a (a.id)}
-    <Row {...row(`account/${a.id}`, "mail", a.address, accountRow(a))} />
+    <Row {...row(`account/${a.id}`, "mail", a.address, said(status, () => accountRow(a)))} />
   {:else}
     <!-- With no answer, an empty list would say that you have no account. -->
     {#if !status.data && status.ready}<Row {...row("accounts", "mail", "Your accounts", said(status, () => ({ sub: "" })))} />{/if}
   {/each}
   <Row {...row("account/new", "plus", "Add an account", { sub: "Gmail, Outlook or another one" })} />
-  <Row {...row("zone", "clock", "Time zone", said(status, (s) => ({ sub: s.time_zone?.replaceAll("_", " ") ?? "As this device" })))} />
+  <Row {...row("zone", "clock", "Time zone", said(status, (s) => ({ sub: s.time_zone?.replaceAll("_", " ") ?? "The one of the machine that runs Iris" })))} />
 </Group>

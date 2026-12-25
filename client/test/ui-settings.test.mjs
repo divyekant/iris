@@ -54,10 +54,10 @@ test("the row of the rules says how many there are, or what needs you", () => {
 
 test("the title and the first row never say more than Iris does", () => {
   const says = (more, stop = RUNS) => [words.headline(policy(more), stop), words.modeRow(policy(more), stop).sub];
-  assert.deepEqual(says({}), ["Iris follows your rules, and asks about each other change.", "It follows your rules"]);
+  assert.deepEqual(says({}), ["Iris follows your rules, and asks where they do not decide.", "It follows your rules"]);
   assert.deepEqual(says({ mode: "observe" }), ["Iris only looks. It changes nothing.", "It only looks"]);
-  // One rule allows and one forbids: "each other change" is a change that no rule decides.
-  assert.deepEqual(says({ rules: [{ ...fixtures.policy.rules[0], effect: "allow" }, { ...fixtures.policy.rules[0], id: 90, effect: "deny" }] })[0], "Iris follows your rules, and asks about each other change.");
+  // One rule allows and one forbids: Iris asks about neither of the two.
+  assert.deepEqual(says({ rules: [{ ...fixtures.policy.rules[0], effect: "allow" }, { ...fixtures.policy.rules[0], id: 90, effect: "deny" }] })[0], "Iris follows your rules, and asks where they do not decide.");
   // Rules that only hide or forbid let Iris do nothing by itself.
   const quiet = fixtures.policy.rules.filter((r) => r.effect !== "allow");
   assert.ok(quiet.length);
@@ -300,10 +300,33 @@ test("the settings fit a small phone", async () => {
 
 test("the words about the “Never” rules stand only beside the mode that uses the rules", async () => {
   const page = await start(DESKTOP, "#/settings/mode", { policy: policy({ mode: "observe" }) });
-  const never = page.locator(".pane").getByText("What your “Never” rules forbid does not happen.");
+  const never = page.locator(".pane").getByText("and none that they forbid");
   await never.waitFor();
   assert.equal(await never.count(), 1);
   assert.match(await never.innerText(), /Iris makes the changes that your rules allow/);
+  await page.close();
+});
+
+test("after a failed read, the list and the page say that they can be old", async () => {
+  let bad = false;
+  const answer = (good) => () => (bad ? [500, { error: "The store is busy." }] : good);
+  const page = await start(DESKTOP, "#/settings/mode", { policy: answer(policy({ mode: "observe" })), status: answer({ ...fixtures.status, time_zone: null, time_zone_set: false }) });
+  await row(page, /^What Iris may do It only looks$/).waitFor();
+  // The engine has no name for the zone of its machine, and this browser can be on another one.
+  await row(page, /^Time zone The one of the machine that runs Iris$/).waitFor();
+  bad = true;
+  await row(page, /^Time zone/).click();
+  await page.getByText("This page can be old").waitFor();
+  await page.getByText("Iris could not read your time zone again. The store is busy.").waitFor();
+  await row(page, /^Time zone Last known: The one of the machine that runs Iris$/).waitFor();
+  await row(page, /^What Iris may do/).click();
+  await page.getByText("Iris could not read what it may do again. The store is busy.").waitFor();
+  await row(page, /^What Iris may do Last known: It only looks$/).waitFor();
+  assert.equal(await page.locator(".list h1").textContent(), "Settings");
+  bad = false;
+  await page.locator(".pane").getByRole("button", { name: "Try again" }).click();
+  await page.getByText("This page can be old").waitFor({ state: "detached" });
+  await row(page, /^What Iris may do It only looks$/).waitFor();
   await page.close();
 });
 

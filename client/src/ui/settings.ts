@@ -77,7 +77,7 @@ export function headline(policy: Policy | undefined, { stopped, known }: Stop): 
   return {
     nothing: "Iris only looks. It changes nothing.",
     asks: "Iris changes nothing without your yes.",
-    follows: "Iris follows your rules, and asks about each other change.",
+    follows: "Iris follows your rules, and asks where they do not decide.",
   }[does(policy)];
 }
 

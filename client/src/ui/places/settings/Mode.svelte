@@ -24,7 +24,7 @@
   };
   const OPTIONS = [
     { value: "observe", title: "Only look", text: "Iris changes nothing. It shows what it would do." },
-    { value: "apply", title: "Follow my rules", text: "Iris makes the changes that your rules allow. What your “Never” rules forbid does not happen. Iris asks you about each other change." },
+    { value: "apply", title: "Follow my rules", text: "Iris makes the changes that your rules allow, and none that they forbid. It asks you about a change when no rule decides it." },
   ];
 
   // What you pressed, until the engine has it. The newest press counts.
