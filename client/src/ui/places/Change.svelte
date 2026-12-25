@@ -32,6 +32,7 @@
   import Facts from "../parts/Facts.svelte";
   import Leaving from "../parts/Leaving.svelte";
   import Line from "../parts/Line.svelte";
+  import Lost from "../parts/Lost.svelte";
   import Page from "../parts/Page.svelte";
   import Result from "../parts/Result.svelte";
   import Way from "../parts/Way.svelte";
@@ -344,11 +345,8 @@
       <ul>{#each rules as a (key(a))}{@render part(a, decided(a))}{/each}</ul>
     {/if}
   </Page>
-{:else if doc.ready}
-  <Page
-    title={doc.status === 404 ? "Iris does not have this request any more." : "Iris could not get this request."} voice line={doc.error}
-    bar={doc.status === 404 ? go : { main: { label: "Try again", act: () => void doc.again() } }}
-  />
+{:else}
+  <Lost from={doc} name="request" />
 {/if}
 
 <style>
