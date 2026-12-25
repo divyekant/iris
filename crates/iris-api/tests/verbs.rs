@@ -571,8 +571,8 @@ async fn a_bundle_is_done_and_comes_back_as_one() {
     }
 }
 
-/// The page of a bundle says what can go back, also for a new visit: only the
-/// last "Done" on the bundle, and only while a skip of it stands.
+/// The page of a bundle says what can go back, also for a new visit: the
+/// newest "Done" on the bundle of which a skip stands.
 #[tokio::test]
 async fn the_page_of_a_bundle_has_its_way_back() {
     let s = bundled("bundle-back");
@@ -612,6 +612,36 @@ async fn the_page_of_a_bundle_has_its_way_back() {
         made["changeset"].as_str().unwrap()
     );
     assert_eq!(post(&s, &back, "").await.0, StatusCode::CONFLICT);
+}
+
+/// The person says Done two times on a bundle. Each undo leaves the next one,
+/// in each order of the undos.
+#[tokio::test]
+async fn an_undone_bundle_hides_no_older_way_back() {
+    for newest_first in [true, false] {
+        let s = bundled(&format!("bundle-twice-{newest_first}"));
+        exec(&s, "UPDATE item SET created_at = 10 - id");
+        let undo = || {
+            let page = iris_api::brief_section(&s, 0, "bundle-3", 1, None);
+            page.unwrap().unwrap().bundle.unwrap().undo
+        };
+        let mut made = Vec::new();
+        // The item 5 stands at the end of the bundle, and the item 1 at its top.
+        for newest in ["f-5", "f-1"] {
+            let body = json!({ "newest": newest }).to_string();
+            let (_, m) = post(&s, "/api/brief/bundle-3/skip", &body).await;
+            made.push(m["changeset"].as_str().unwrap().to_string());
+        }
+        assert_ne!(made[0], made[1]);
+        assert_eq!(undo().as_ref(), Some(&made[1]));
+        let (first, left) = if newest_first { (1, 0) } else { (0, 1) };
+        for (cs, then) in [(&made[first], Some(&made[left])), (&made[left], None)] {
+            let back = format!("/api/changesets/{cs}/unskip");
+            assert_eq!(post(&s, &back, "").await.0, StatusCode::OK);
+            assert_eq!(undo().as_ref(), then, "{newest_first}");
+        }
+        assert_eq!(statuses(&s), "new new new active new new");
+    }
 }
 
 /// What stands above `newest` in the bundle stays, in each order of the
