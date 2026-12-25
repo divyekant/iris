@@ -42,8 +42,8 @@ export function job(state = "needs_you", { goal = GOAL, due = time(Date.now() + 
 }
 
 /** Answer the calls of the page. `at` is the state that the test reads and changes. `fail(call)` can give a status, "down", "lost" for no answer after the write, "late" for a 500 after it, or "cut" for an answer that nobody can read. */
-export async function engine(page, { doc = job(), stopped = false, model = { provider: "anthropic", has_key: true }, fail = () => 0, slow = 0 } = {}) {
-  const at = { doc, stopped, model, calls: [], mail: structuredClone(MAIL), policy: { mode: "apply", version: 7, next_id: 30, rules: [], error: null, file: { state: "same" } } };
+export async function engine(page, { doc = job(), stopped = false, model = { provider: "anthropic", has_key: true }, fail = () => 0, slow = 0, mail = MAIL } = {}) {
+  const at = { doc, stopped, model, calls: [], mail: structuredClone(mail), policy: { mode: "apply", version: 7, next_id: 30, rules: [], error: null, file: { state: "same" } } };
   const move = (event) => {
     const j = at.doc.job;
     const { wait: _w, question: _q, end: _e, ...rest } = j;
@@ -139,7 +139,7 @@ export async function engine(page, { doc = job(), stopped = false, model = { pro
       // Each word is a full word. With `open=true`, the last one can be the start of a word.
       const has = (m) => q.every((w, i) => `${m.subject} ${m.from.name}`.toLowerCase().split(/\W+/).some((x) => x === w || (ask.get("open") === "true" && i === q.length - 1 && x.startsWith(w))));
       const hit = at.mail.filter((m) => ask.get("q") === "label:INBOX" || has(m));
-      return route.fulfill({ json: { messages: hit.sort((a, b) => Date.parse(b.date) - Date.parse(a.date)).map(({ hidden: _, hostile: __, ...m }) => ({ received: m.date, ...m })), hostile: hit.filter((m) => m.hostile).map((m) => m.id) } });
+      return route.fulfill({ json: { messages: hit.sort((a, b) => Date.parse(b.date) - Date.parse(a.date)).slice(0, Number(ask.get("limit"))).map(({ hidden: _, hostile: __, ...m }) => ({ received: m.date, ...m })), hostile: hit.filter((m) => m.hostile).map((m) => m.id) } });
     }
     const thread = path.match(/^jobs\/j-150\/scope\/(t-\d+)$/)?.[1];
     if (thread) return route.fulfill({ json: { messages: preview(thread) } });

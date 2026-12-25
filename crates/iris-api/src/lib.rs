@@ -52,8 +52,8 @@ pub use export::{export, Exported};
 pub use files::{mail_file, mail_files, MailFile, MailFiles};
 pub use jobs::*;
 pub use later::{
-    later, remove_later, rest, set_later, settle_later, take_back, Later, LaterPage, SetAside,
-    Thing, LATER_IN_BRIEF,
+    later, remove_later, rest, set_later, set_later_if, settle_later, take_back, Later, LaterPage,
+    SetAside, Thing, LATER_IN_BRIEF,
 };
 pub use ledger::{
     dismiss_unconfirmed, entry_messages, ledger, ledger_entry, undo_entry, unknown_messages,
@@ -863,7 +863,7 @@ async fn post_item_undo(
     Ok(undo_decision(&s, &id, &b, now_ms())?.map_or_else(not_found, |d| Json(d).into_response()))
 }
 
-/// The person read a bundle: skip its feed items, from the newest one that the person saw on.
+/// The person read a bundle: skip the letters that it had when the person saw it.
 async fn post_skip(
     State(s): State<Arc<Store>>,
     Path(section): Path<String>,
@@ -927,13 +927,22 @@ async fn get_sender(State(s): State<Arc<Store>>, Path(id): Path<String>) -> Resu
 
 /// The answer of the person at the stranger gate: `accept`, `decline` or
 /// `reopen` (specification 1, section 6.7). The answer is the sender row.
+/// `was`: the answer that the person saw ([`gate::answer_if`]).
 async fn post_answer(
     State(s): State<Arc<Store>>,
     Path((id, answer)): Path<(String, String)>,
+    q: std::result::Result<Query<AnswerQuery>, QueryRejection>,
     _: NoBody,
 ) -> Result<Response> {
-    Ok(gate::answer(&s, &id, &answer, now_ms())?
+    let was = query(q)?.was;
+    Ok(gate::answer_if(&s, &id, &answer, was.as_deref(), now_ms())?
         .map_or_else(not_found, |d| Json(d).into_response()))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AnswerQuery {
+    was: Option<String>,
 }
 
 async fn post_release(
@@ -1581,6 +1590,7 @@ async fn get_later(
 struct LaterBody {
     id: String,
     until: String,
+    seen: Option<Vec<String>>,
 }
 
 /// Set a thing aside until a day. The answer is the thing.
@@ -1589,7 +1599,7 @@ async fn post_later(
     b: std::result::Result<Json<LaterBody>, JsonRejection>,
 ) -> Result<Response> {
     let b = body(b)?;
-    let done = set_later(&s, &b.id, &b.until, now_ms())?;
+    let done = set_later_if(&s, &b.id, &b.until, b.seen.as_deref(), now_ms())?;
     Ok(done.map_or_else(not_found, |t| Json(t).into_response()))
 }
 

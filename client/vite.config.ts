@@ -1,6 +1,6 @@
 import { defineConfig } from "vite";
 import { svelte } from "@sveltejs/vite-plugin-svelte";
-import { act, answer, answerJob, answerSender, jobPost, laterGet, laterPost, askAnswer, replyDraft, decide, noticePost, undoPost, outboxPost, zonePost, policyPost, raw, startJob, stopPost, watchPost, withdraw, writePost, writeStop, file, undoDecision } from "./dev/fixtures.ts";
+import { act, answer, answerJob, answerSender, jobPost, laterGet, laterPost, laterDone, askAnswer, replyDraft, decide, noticePost, undoPost, outboxPost, zonePost, policyPost, raw, startJob, stopPost, watchPost, withdraw, writePost, writeStop, file, undoDecision, modelPost } from "./dev/fixtures.ts";
 import { releasePost } from "./dev/mails.ts";
 import { topicPost } from "./dev/topics.ts";
 import { engineProxy } from "./dev/proxy.ts";
@@ -118,12 +118,12 @@ export default defineConfig(({ mode }) => {
             });
             return;
           }
-          const gate = url.match(/^\/senders\/([^/?]+)\/([a-z]+)$/);
+          const gate = url.match(/^\/senders\/([^/?]+)\/([a-z]+)(?:\?(.*))?$/);
           if (gate && req.method === "POST") {
-            const done = answerSender(decodeURIComponent(gate[1]), gate[2]);
-            res.statusCode = done ? 200 : 404;
+            const [code, done] = answerSender(decodeURIComponent(gate[1]), gate[2], new URLSearchParams(gate[3]).get("was")) ?? [404, { error: "Not found." }];
+            res.statusCode = code;
             res.setHeader("content-type", "application/json");
-            res.end(JSON.stringify(done ?? { error: "Not found." }));
+            res.end(JSON.stringify(done));
             return;
           }
           const release = url.match(/^\/messages\/([^/?]+)\/(release|unrelease)$/);
@@ -163,6 +163,18 @@ export default defineConfig(({ mode }) => {
             req.on("data", (part: Buffer) => (text += part));
             req.on("end", () => {
               const [code, out] = act(decodeURIComponent(verb[1]), verb[2], JSON.parse(text || "{}"));
+              res.statusCode = code;
+              res.setHeader("content-type", "application/json");
+              res.end(JSON.stringify(out));
+            });
+            return;
+          }
+          const over = req.method === "POST" && url.match(/^\/items\/([^/?]+)\/done$/);
+          if (over) {
+            let text = "";
+            req.on("data", (part: Buffer) => (text += part));
+            req.on("end", () => {
+              const [code, out] = laterDone(decodeURIComponent(over[1]), text);
               res.statusCode = code;
               res.setHeader("content-type", "application/json");
               res.end(JSON.stringify(out));
@@ -217,6 +229,17 @@ export default defineConfig(({ mode }) => {
             req.on("data", (part: Buffer) => (text += part));
             req.on("end", () => {
               const [code, out] = policyPost(url, JSON.parse(text || "{}"));
+              res.statusCode = code;
+              res.setHeader("content-type", "application/json");
+              res.end(JSON.stringify(out));
+            });
+            return;
+          }
+          if (/^\/model(\/|$)/.test(url) && req.method === "POST") {
+            let text = "";
+            req.on("data", (part: Buffer) => (text += part));
+            req.on("end", () => {
+              const [code, out] = modelPost(url, JSON.parse(text || "{}")) ?? [404, { error: "Not found." }];
               res.statusCode = code;
               res.setHeader("content-type", "application/json");
               res.end(JSON.stringify(out));

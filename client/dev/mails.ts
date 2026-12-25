@@ -40,8 +40,9 @@ export function trust(sender: string, answer: string): GateAnswer {
   const on = answer === "trust";
   const id = `m-${sender.slice(2)}`;
   const m = SPECIAL[id];
+  const changed = on !== !!m.trusted_sender;
   SPECIAL[id] = holding({ ...m, sender_kind: on ? "person" : "hostile", near_copy: on ? null : { sender, of: "northwind.example" }, trusted_sender: on ? sender : null });
-  return { id: sender, address: m.from.address ?? "", name: "Northwind Finance", kind: on ? "person" : "hostile", decided_by: on ? "person" : "engine", declined: false };
+  return { id: sender, address: m.from.address ?? "", name: "Northwind Finance", kind: on ? "person" : "hostile", decided_by: on ? "person" : "engine", declined: false, changed };
 }
 /** GET /api/held: the mails that Iris keeps out now, newest first. */
 export function held(query: URLSearchParams): { count: number; messages: DatedMail[]; next: string | null } {

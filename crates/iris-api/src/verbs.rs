@@ -170,12 +170,12 @@ pub fn undo_decision(
     item(store, id)
 }
 
-/// The body of `POST /api/brief/bundle-<rule>/skip`: the item at the top of the
-/// bundle that the person saw.
+/// The body of `POST /api/brief/bundle-<rule>/skip`: `takes` of the bundle that the
+/// person saw.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SkipBody {
-    pub newest: String,
+    pub takes: String,
 }
 
 /// The answer of a skip of a bundle: the changeset (`cs-<n>`) with one `skip`
@@ -210,20 +210,18 @@ pub(crate) fn bundle_done(c: &rusqlite::Connection, rule: u32) -> rusqlite::Resu
     .optional()
 }
 
-/// Skip each feed item of the bundle `name` from the item `newest` on, in one
-/// changeset and one transaction. An item of another form stays: it needs an
-/// answer of its own. Gives the changeset (`null` when no item was there to
-/// skip, or when `newest` left the bundle), or `None` when `name` is no bundle.
+/// Skip each letter of `takes` that is in the bundle `name` now, in one changeset and
+/// one transaction. What came into the bundle since the person saw it stays, and so
+/// does an item of another form: it needs an answer of its own. Gives the changeset
+/// (`null` when no item was there to skip), or `None` when `name` is no bundle.
 pub fn skip_bundle(
     store: &iris_store::Store,
     name: &str,
     b: &SkipBody,
     now_ms: i64,
 ) -> Result<Option<Skipped>> {
-    use iris_store::Kind::{Commitment, Conversation, Feed, Record, Signal};
-    let newest = match iris_store::parse_id(&b.newest) {
-        Some((Commitment | Conversation | Feed | Record | Signal, row)) => row,
-        _ => return Err(Error::Query("newest is not an item ID".into())),
+    let Some(saw) = crate::read::taken(&b.takes) else {
+        return Err(Error::Query("takes is not the takes of a bundle".into()));
     };
     let Some(rule) = crate::read::bundle_rule(name) else {
         return Ok(None);
@@ -235,10 +233,14 @@ pub fn skip_bundle(
     let (verb, args, why) = parse("skip", &reason)?;
     let mut refused = None;
     let done = store.write(|tx| {
-        let ids = crate::read::unread_of_bundle(tx, rule, newest, now_ms)?;
+        let ids = crate::read::letters_of_bundle(tx, rule, Some(&saw), now_ms)?;
         if ids.is_empty() {
             return Ok(Skipped { changeset: None });
         }
+        let ids: Vec<String> = ids
+            .into_iter()
+            .map(|id| iris_store::format_id(iris_store::Kind::Feed, id))
+            .collect();
         let ids: Vec<&str> = ids.iter().map(String::as_str).collect();
         // An `Err` rolls back what each step wrote.
         let no = || iris_store::Error::Query(String::new());

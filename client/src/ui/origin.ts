@@ -49,6 +49,8 @@ export const quotes = (item: Item, mail: string = origin(item)): string[] => ite
 
 /** If Iris does not trust the mail. */
 export const distrusted = ({ mail }: Origin): boolean => !!mail && danger(mail).held;
+/** If the page cannot tell who the mail is really from: Iris does not trust it, or its read failed. Then no name and no title of the mail stands there. */
+export const unsure = (from: Origin): boolean => from.lost === "fails" || distrusted(from);
 /** Who a thing is from, for the words and the face of its page. The name in a mail that Iris does not trust can be false, so there it is only the address. */
 export const by = (who: Party | undefined, bad: boolean): Party | undefined => (bad && who?.kind === "sender" ? { kind: "sender", address: who.address } : who);
 

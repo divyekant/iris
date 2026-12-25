@@ -217,23 +217,23 @@ test("an address that the Mac app or a link sets opens its page, and a sign-in a
 });
 
 test("a part that is not built yet leads to the address of the old look that opened it", async () => {
-  const page = await start(DESKTOP, "#/brief/declined");
+  const page = await start(DESKTOP, "#/item/c-1/job");
   const door = page.locator("main").getByRole("link", { name: "Open it in the old look" });
   // By a link in an open tab, and after a page load.
-  for (const hash of ["#/brief/declined", "#/item/c-3"]) {
+  for (const hash of ["#/item/c-1/job", "#/item/c-3/job"]) {
     await page.evaluate((hash) => (location.hash = hash), hash);
     await page.waitForFunction((hash) => document.querySelector("main a")?.getAttribute("href") === `?look=old${hash}`, hash);
   }
   await page.reload();
-  assert.equal(await door.getAttribute("href"), "?look=old#/item/c-3");
-  await page.goto(base + "?look=new#/brief/declined");
+  assert.equal(await door.getAttribute("href"), "?look=old#/item/c-3/job");
+  await page.goto(base + "?look=new#/item/c-1/job");
   await page.reload();
-  assert.equal(await door.getAttribute("href"), "?look=old#/brief/declined");
+  assert.equal(await door.getAttribute("href"), "?look=old#/item/c-1/job");
   // The next step in the new look has its own address.
-  await nav(page, "open", "c-3");
-  await page.waitForFunction(() => document.querySelector("main a")?.getAttribute("href") === "?look=old#/item/c-3");
+  await nav(page, "open", "give/c-3");
+  await page.waitForFunction(() => document.querySelector("main a")?.getAttribute("href") === "?look=old#/item/c-3/job");
   await page.goBack();
-  await page.waitForFunction(() => document.querySelector("main a")?.getAttribute("href") === "?look=old#/brief/declined");
+  await page.waitForFunction(() => document.querySelector("main a")?.getAttribute("href") === "?look=old#/item/c-1/job");
   await page.close();
 });
 
@@ -279,7 +279,8 @@ test("the Mac app has room for its window buttons", async () => {
 test("another page of Iris does not stop the hold of a final step, and a reload sends nothing", async () => {
   const page = await start(DESKTOP, "#/brief/c-1");
   const sent = [];
-  page.on("request", (r) => r.method() === "POST" && sent.push(new URL(r.url()).pathname));
+  // The settings test the saved key of the AI, which changes nothing.
+  page.on("request", (r) => r.method() === "POST" && !r.url().endsWith("/api/model/list") && sent.push(new URL(r.url()).pathname));
   const hold = (key) =>
     page.evaluate(async (key) => {
       const { hold } = await import("/src/ui/hold.svelte.ts");

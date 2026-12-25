@@ -369,6 +369,8 @@ pub struct Bundle {
     pub rule: u32,
     /// The name of the rule in the active policy.
     pub name: String,
+    /// What "Done" takes: the `takes` of [`crate::SkipBody`].
+    pub takes: String,
     #[serde(flatten)]
     pub section: Section,
 }
@@ -1071,32 +1073,63 @@ fn bundle_sql(now: i64, rule: u32) -> (String, String) {
     )
 }
 
-/// The IDs of the feed items of the bundle of `rule` from the
-/// item row `newest` on, in the order of the bundle. What stands above
-/// `newest` is new for the person. A possible duplicate shows in the row of its
-/// original, so it comes with it. Nothing when `newest` is not in the bundle
-/// any more: then the person saw another list.
-pub(crate) fn unread_of_bundle(
+/// The most letters that one "Done" on a bundle takes. The text of [`takes`] is then
+/// at most about 10 KB.
+pub const BUNDLE_DONE: usize = 1000;
+
+/// The rows of the letters (`feed`) of the bundle of `rule`, in the order of the
+/// bundle, at most [`BUNDLE_DONE`]. A possible duplicate shows in the row of its
+/// original, so it comes with it. `only`: no letter that is not one of these.
+pub(crate) fn letters_of_bundle(
     c: &rusqlite::Connection,
     rule: u32,
-    newest: i64,
+    only: Option<&[i64]>,
     now: i64,
-) -> iris_store::Result<Vec<String>> {
+) -> iris_store::Result<Vec<i64>> {
     let (filter, order) = bundle_sql(now, rule);
     let twins = twins_of("done", &tails(now));
     let mut st = c.prepare(&format!(
         "WITH RECURSIVE
-           b AS (SELECT id, form, row_number() OVER (ORDER BY {order}) AS place FROM item WHERE {filter}),
            done(id, place) AS (
-             SELECT id, place FROM b WHERE form = 'feed' AND place >= (SELECT place FROM b WHERE id = ?1)
+             SELECT id, place FROM
+               (SELECT id, form, row_number() OVER (ORDER BY {order}) AS place FROM item WHERE {filter})
+              WHERE form = 'feed'
              UNION
              SELECT d.id, done.place FROM done {twins})
-         SELECT item.doc ->> '$.id' FROM done JOIN item ON item.id = done.id
-          WHERE item.form = 'feed'
-          ORDER BY done.place, done.id"
+         SELECT item.id FROM done JOIN item ON item.id = done.id
+          WHERE item.form = 'feed' AND (?1 IS NULL OR item.id IN (SELECT value FROM json_each(?1)))
+          ORDER BY done.place, done.id LIMIT {BUNDLE_DONE}"
     ))?;
-    let ids = st.query_map([newest], |r| r.get(0))?;
+    let only = only.map(|ids| serde_json::json!(ids).to_string());
+    let ids = st.query_map([only], |r| r.get(0))?;
     Ok(ids.collect::<rusqlite::Result<_>>()?)
+}
+
+/// What "Done" takes of the bundle as it is now: a text that the client gives back
+/// to [`crate::skip_bundle`]. So "Done" never takes a letter that came into the
+/// bundle after the read, also not an older one that a change of the rules moved.
+fn takes(c: &rusqlite::Connection, rule: u32, now: i64) -> iris_store::Result<String> {
+    Ok(rows_text(&letters_of_bundle(c, rule, None, now)?))
+}
+
+/// Rows as the text of [`takes`]: `14,13,9`. No row is an empty text.
+fn rows_text(ids: &[i64]) -> String {
+    ids.iter().map(i64::to_string).collect::<Vec<_>>().join(",")
+}
+
+/// The rows of a text of [`takes`], or `None` when it is no such text: it has a
+/// number that is no row, more than [`BUNDLE_DONE`] rows, or other writing (`+1`,
+/// `01`, a space). So each text that this takes is one that [`rows_text`] gives.
+pub(crate) fn taken(text: &str) -> Option<Vec<i64>> {
+    let ids: Vec<i64> = match text {
+        "" => Vec::new(),
+        _ => text
+            .split(',')
+            .take(BUNDLE_DONE + 1)
+            .map(|n| n.parse().ok().filter(|id: &i64| *id > 0))
+            .collect::<Option<_>>()?,
+    };
+    (ids.len() <= BUNDLE_DONE && rows_text(&ids) == text).then_some(ids)
 }
 
 /// The section name of the items that a `hide` rule leaves out of the brief.
@@ -1467,6 +1500,7 @@ pub fn brief(store: &Store, now: i64) -> Result<Brief> {
             bundles.push(Bundle {
                 rule,
                 name: rule_name(&policy, rule),
+                takes: takes(c, rule, now)?,
                 section,
             });
         }
@@ -1541,6 +1575,8 @@ pub struct BundleState {
     /// The changeset of the last `skip` of the bundle, while the person can
     /// take it back.
     pub undo: Option<String>,
+    /// As in [`Bundle`].
+    pub takes: String,
 }
 
 /// The name of the rule `rule`, or `Rule <id>` when the policy has no such rule.
@@ -1599,6 +1635,7 @@ pub fn brief_section(
         let state = BundleState {
             name: rule_name(&policy, r),
             undo: crate::verbs::bundle_done(c, r)?,
+            takes: takes(c, r, now)?,
         };
         Ok(Some((page, Some(state))))
     })?;
@@ -2139,6 +2176,76 @@ mod tests {
         assert_eq!(run.result.as_deref(), Some("ok: done"));
         assert!(run.ended.is_some());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The body of "Done" on a bundle can hold any text. Only a text that the engine
+    /// gives is one: rows with a comma between them, at most `BUNDLE_DONE`.
+    #[test]
+    fn what_done_takes_is_a_text_of_rows_or_nothing() {
+        let mut seed = 7_u64;
+        let mut any = |n: usize| {
+            seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+            usize::try_from(seed >> 33).unwrap() % n
+        };
+        // The grammar in other words than `taken`: digits with no zero before them.
+        let high = i64::MAX.to_string();
+        let row = |n: &str| {
+            !n.is_empty()
+                && !n.starts_with('0')
+                && n.chars().all(|c| c.is_ascii_digit())
+                && (n.len(), n) <= (high.len(), high.as_str())
+        };
+        let parts = [
+            "1",
+            "12",
+            "9007",
+            "+1",
+            "-1",
+            "0",
+            "01",
+            "",
+            " 1",
+            "1 ",
+            "1.5",
+            "1e3",
+            "f-1",
+            "\u{661}",
+            "\0",
+            "9223372036854775807",
+            "9223372036854775808",
+            "99999999999999999999",
+        ];
+        let (mut yes, mut no) = (0, 0);
+        for turn in 0..20_000 {
+            let text = if turn % 2 == 0 {
+                // Rows, and at times one part that is no row.
+                let many = [any(6), BUNDLE_DONE, BUNDLE_DONE + 1]
+                    [if any(200) == 0 { 1 + any(2) } else { 0 }];
+                let mut list: Vec<String> =
+                    (0..many).map(|_| (any(5000) + 1).to_string()).collect();
+                if many > 0 && any(2) == 0 {
+                    let at = any(many);
+                    list[at] = parts[any(parts.len())].to_string();
+                }
+                list.join(",")
+            } else {
+                // Any characters, most of them near the grammar.
+                let near: Vec<char> = "0123456789,,,+- \n\u{e9}\u{ff11}".chars().collect();
+                (0..any(8)).map(|_| near[any(near.len())]).collect()
+            };
+            let list: Vec<&str> = text.split(',').collect();
+            let good =
+                text.is_empty() || (list.len() <= BUNDLE_DONE && list.iter().all(|n| row(n)));
+            let got = taken(&text);
+            assert_eq!(got.is_some(), good, "{text:?}");
+            if let Some(ids) = got {
+                assert_eq!(rows_text(&ids), text);
+                yes += 1;
+            } else {
+                no += 1;
+            }
+        }
+        assert!(yes > 2000 && no > 2000, "{yes} {no}");
     }
 
     #[test]

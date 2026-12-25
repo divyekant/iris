@@ -10,7 +10,7 @@
   import { live } from "../load.svelte.ts";
   import { change } from "../motion";
   import { open } from "../nav.svelte.ts";
-  import { by, distrusted, opened, reader, type Origin as Mail } from "../origin";
+  import { by, opened, reader, unsure, type Origin as Mail } from "../origin";
   import Facts from "../parts/Facts.svelte";
   import Lost from "../parts/Lost.svelte";
   import Origin from "../parts/Origin.svelte";
@@ -49,8 +49,10 @@
   const entry = $derived(did.made ? did.made.entry : it?.undo);
   const undo = (entry: string) => takeBack(id, doc, () => undecide(id, entry));
 
-  const who = $derived(it && by(it.item.issuer, distrusted(it.from)));
-  const name = $derived(item?.code && who?.name ? `${who.name} code` : (item?.title ?? ""));
+  const bad = $derived(!!it && unsure(it.from));
+  const who = $derived(it && by(it.item.issuer, bad));
+  // A dangerous mail can put a false name in the title. A mail that did not load can be one.
+  const name = $derived(bad ? (item?.code ? "A login code" : "An alert") : item?.code && who?.name ? `${who.name} code` : (item?.title ?? ""));
   const when = $derived(it?.from.mail?.received ?? it?.from.mail?.date ?? item?.created);
   const line = $derived([party(who), agoAt(when, now)].filter(Boolean).join(", "));
   const facts = $derived([

@@ -29,6 +29,7 @@
   import { tell } from "../notice.svelte.ts";
   import Btn from "../parts/Btn.svelte";
   import Input from "../parts/Input.svelte";
+  import Lost from "../parts/Lost.svelte";
   import Page from "../parts/Page.svelte";
   import Switch from "../parts/Switch.svelte";
   import Way from "../parts/Way.svelte";
@@ -180,8 +181,8 @@
       <p class="further"><Btn label={d.scope?.length ? "Add more mail" : "Choose the mail"} tiny act={() => open(`reads/${job}`)} /></p>
     {/if}
   </Page>
-{:else if doc.ready}
-  <Page title={doc.status === 404 ? "Iris does not have this job any more." : "Iris could not get this job."} voice line={doc.error} bar={doc.status === 404 ? undefined : { main: { label: "Try again", act: () => void doc.again() } }} />
+{:else}
+  <Lost from={doc} name="job" />
 {/if}
 
 <style>

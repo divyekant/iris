@@ -243,6 +243,7 @@ test("a mail that waits to leave keeps its time and Stop it, also when another c
       await comes(page, /^Leaves in 0:/);
       // The author sends a new version in that minute, with another change.
       at.revise([action(2, "label", 5002, 35, { args: { label: "Receipts" } })], "And a label.");
+      await comes(page, "And a label.");
     }
     await comes(page, /^Leaves in 0:/);
     await button(page, "Approve").waitFor();
@@ -327,8 +328,8 @@ test("observe mode holds a mail also when only a step waits that Iris does in ea
   await comes(page, "Waits until you choose “Follow my rules”");
   at.revise([action(2, "close", 1, 0, { targets: { items: ["c-1"] } })], "And close it.");
   at.skip = 90_000;
-  await button(page, "Approve").waitFor();
   await comes(page, "And close it.");
+  await button(page, "Approve").waitFor();
   await page.clock.runFor(3000);
   await said(page, "Waits until you choose “Follow my rules”").waitFor();
   assert.equal(await said(page, /^Leaves/).count(), 0);

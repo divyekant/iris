@@ -29,6 +29,13 @@ export const months = (days: string[]): string => [...new Set(days.map(month))].
 export const shortDay = (value: string): string => words(value, { weekday: "short", month: "short", day: "numeric" });
 /** "Friday, November 20". */
 export const fullDay = (value: string): string => words(value, { weekday: "long", month: "long", day: "numeric" });
+/** What the person set aside until this day: "Back tomorrow", "Back on Friday, November 20". */
+export const backOn = (day: string, now = new Date(), zone: Zone = access.zone): string => (day === first(now, zone) ? "Back tomorrow" : `Back on ${fullDay(day)}`);
+/** How Iris calls a sender in a sentence: the first name, when it looks like one. The sender chose these words, so nothing else of them goes into a sentence of Iris. */
+export function calls(name: string | null | undefined): string {
+  const first = name?.trim().split(/\s+/)[0] ?? "";
+  return /^\p{L}[\p{L}\p{M}'’-]{0,23}$/u.test(first) ? first : "";
+}
 /** "November 12", or "November 12, 2025" for another year: a day in the facts of a page. */
 export function factDay(value: string, now = new Date(), zone: Zone = access.zone): string {
   const year = (at: string) => words(at, { year: "numeric" }, zone);
