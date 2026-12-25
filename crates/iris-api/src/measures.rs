@@ -374,15 +374,17 @@ pub struct Counter {
 struct Days {
     last: String,
     counting: std::collections::HashSet<String>,
-    /// The day of the header and the start of each change.
-    changes: std::collections::VecDeque<(String, i64)>,
+    /// The start of a change, for each quarter of an hour and each day of
+    /// the header. No day of any time zone starts inside such a quarter, so
+    /// one count is enough for all its changes, and no other day is lost.
+    changes: std::collections::BTreeMap<(i64, String), i64>,
     /// True while a thread counts `changes`.
     runs: bool,
 }
 
-/// The most changes that wait for their count. One count is enough for a
-/// day, so a later change is not necessary.
-const MAX_CHANGES: usize = 64;
+/// A quarter of an hour in milliseconds: the offset of each time zone is a
+/// multiple of it.
+const QUARTER: i64 = 15 * 60_000;
 
 impl Counter {
     pub fn new(store: Arc<Store>) -> Self {
@@ -419,9 +421,9 @@ impl Counter {
     fn count_later(&self, sent: String, now: i64) {
         {
             let mut d = self.days();
-            if d.changes.len() < MAX_CHANGES {
-                d.changes.push_back((sent, now));
-            }
+            d.changes
+                .entry((now.div_euclid(QUARTER), sent))
+                .or_insert(now);
             if std::mem::replace(&mut d.runs, true) {
                 return;
             }
@@ -429,10 +431,10 @@ impl Counter {
         let counter = self.clone();
         let next = move || {
             let mut d = counter.days();
-            let change = d.changes.pop_front();
+            let change = d.changes.pop_first();
             d.runs = change.is_some();
             drop(d);
-            let (sent, now) = change?;
+            let ((_, sent), now) = change?;
             counter.count_request(&sent, now, false);
             Some(())
         };

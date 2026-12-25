@@ -240,15 +240,19 @@ async fn a_change_with_no_read_after_it_is_a_use() {
 
 /// Invariant: no change waits for the measures. Other threads hold each
 /// reader and the writer of the store, and many changes that use no
-/// connection still get their answer. The use counts after they are free.
+/// connection still get their answer. After they are free, each day of the
+/// changes counts, also a day with only one change after many others.
 #[tokio::test]
 async fn a_change_does_not_wait_for_its_count() {
+    use std::sync::atomic::{AtomicI64, Ordering};
+    // NOON is on 2026-11-16. 200 seconds before the midnight after it.
+    static CLOCK: AtomicI64 = AtomicI64::new(NOON + 12 * 3_600_000 - 200_000);
     let s = store("busy");
     s.set_time_zone(Some("UTC")).unwrap();
     let router = axum::Router::new()
         .route("/change", axum::routing::post(|| async {}))
         .layer(axum::middleware::from_fn_with_state(
-            iris_api::measures::Counter::new(s.clone()),
+            iris_api::measures::Counter::with_clock(s.clone(), || CLOCK.load(Ordering::SeqCst)),
             iris_api::measures::count,
         ));
     let (held, wait) = std::sync::mpsc::channel();
@@ -274,13 +278,15 @@ async fn a_change_does_not_wait_for_its_count() {
         wait.recv().unwrap();
     }
     let start = std::time::Instant::now();
-    for _ in 0..200 {
+    // One change each second: 200 on the first day, and one on the next day.
+    for _ in 0..=200 {
         let req = Request::post("/change")
-            .header(iris_api::measures::DAY, today())
+            .header(iris_api::measures::DAY, "2026-11-16")
             .body(Body::empty())
             .unwrap();
         let res = router.clone().oneshot(req).await.unwrap();
         assert_eq!(res.status(), StatusCode::OK);
+        CLOCK.fetch_add(1000, Ordering::SeqCst);
     }
     let took = start.elapsed();
     for (free, thread) in holders {
@@ -291,7 +297,7 @@ async fn a_change_does_not_wait_for_its_count() {
         took.as_secs() < 10,
         "a change waited for its count: {took:?}"
     );
-    assert_eq!(wait_for_days(&s, 1), vec![today()]);
+    assert_eq!(wait_for_days(&s, 2), vec!["2026-11-16", "2026-11-17"]);
 }
 
 /// Invariant: a use counts on the day on which the person acted. A change
