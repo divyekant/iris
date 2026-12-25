@@ -40,13 +40,15 @@ export function may(policy: Policy | undefined, job: string): May[] {
   const mine = grantsOf(policy.rules, job);
   return GRANTS.map((g) => ({ key: g.key, label: g.title, note: g.note, verbs: g.verbs, rules: mine.filter((r) => isSwitch(r, g)) }));
 }
+/** A rule for another author, such as the person, decides nothing for the agent of a job. */
+const forAgent = (r: Rule): boolean => r.when?.author == null || r.when.author === "agent";
 /** What the other rules of the person allow this job: rules for each agent, and rules for this job that the person wrote. No switch can write such a rule again, so only the page of the rules changes them. */
 export const general = (policy: Policy, job: string): { label: string; note: string }[] =>
-  (({ others, general }) => [...others.filter((r) => !GRANTS.some((g) => isSwitch(r, g))), ...general])(grantView(policy.rules, job)).map((rule) => ({ label: verbs(rule), note: conditions(rule).filter((c) => c !== "By agent" && c !== `Job ${job}`).join(". ") }));
+  (({ others, general }) => [...others.filter((r) => !GRANTS.some((g) => isSwitch(r, g))), ...general])(grantView(policy.rules, job)).filter(forAgent).map((rule) => ({ label: verbs(rule), note: conditions(rule).filter((c) => c !== "By agent" && c !== `Job ${job}`).join(". ") }));
 /** Some other rules of the person ask first, or say never, for a step that a rule lets this job do. The engine reads those first. */
 export function stricter(policy: Policy, job: string): boolean {
-  const mine = [...grantsOf(policy.rules, job), ...grantView(policy.rules, job).general];
-  const first = policy.rules.filter((r) => (r.effect === "deny" || r.effect === "review") && (!r.job || r.job === job) && (r.when?.author == null || r.when.author === "agent"));
+  const mine = [...grantsOf(policy.rules, job), ...grantView(policy.rules, job).general].filter(forAgent);
+  const first = policy.rules.filter((r) => (r.effect === "deny" || r.effect === "review") && (!r.job || r.job === job) && forAgent(r));
   return first.some((r) => r.verbs.some((v) => mine.some((m) => m.verbs.includes(v))));
 }
 /** What the job may do without a question, for a line of facts. A rule with a condition is not named as if it had none. While Iris only looks (observe mode), no rule lets a step go out. */

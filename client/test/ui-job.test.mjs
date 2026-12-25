@@ -141,6 +141,9 @@ test("the calls of an edit end when the engine has each of them, and a wrong fie
   // A rule with a condition is not a right without one.
   assert.equal(e.allowed(policy, "j-150"), "What your own rules allow");
   assert.equal(e.allowed(policy, "j-1"), "Nothing");
+  // A rule for what the person does lets no agent act.
+  const own = { version: 1, rules: [{ id: 1, effect: "allow", verbs: ["trash"], when: { author: "person" }, job: "j-150" }, { id: 2, effect: "deny", verbs: ["trash"], job: "j-150" }] };
+  assert.deepEqual([e.allowed(own, "j-150"), e.general(own, "j-150"), e.stricter(own, "j-150")], ["Nothing", [], false]);
   // Two copies of one rule are one switch. Off takes both away, so off is off.
   const tidy = e.may(policy, "j-150")[0];
   const two = { version: 1, rules: [...policy.rules, ...[8, 9].map((id) => ({ id, effect: "allow", verbs: [...tidy.verbs], when: { author: "agent" }, job: "j-150" }))] };
