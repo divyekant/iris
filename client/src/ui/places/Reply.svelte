@@ -5,6 +5,7 @@
   import { dock } from "../dock.svelte.ts";
   import { back, open } from "../nav.svelte.ts";
   import Leaves from "../parts/Leaves.svelte";
+  import Mine from "../parts/Mine.svelte";
   import Page from "../parts/Page.svelte";
   import Thread from "../parts/Thread.svelte";
   import type { Bar } from "../parts/types";
@@ -38,8 +39,9 @@
 
 <Page
   {title} voice={!start} face={who && { text: initials({ kind: "sender", name: who.name ?? undefined, address: who.address ?? undefined }) }}
-  line={start ? reply.who : reply.tell} bar={start && bar}
+  line={start ? reply.who : reply.tell} bar={start ? bar : reply.retry && { main: reply.retry }}
 >
   {#if mails.length}<Thread {mails} before={start?.earlier} />{/if}
+  {#if reply.retry && reply.body}<Mine title="Your {reply.kind} to {reply.who}" text={reply.body} />{/if}
   <Leaves {reply} />
 </Page>

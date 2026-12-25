@@ -211,6 +211,10 @@ export class Reply implements Mailed {
   readonly canStop = $derived(this.going && !this.gone);
   /** The field for the words, for `words` of the answers of a page. Nothing while the mail is on its way, or when Iris cannot send. */
   readonly words = $derived(this.start && !this.going && !this.over && !this.#blocked ? this.#words() : undefined);
+  /** The way out when Iris cannot read what the form needs. `tell` says why. */
+  readonly retry = $derived(!this.start && this.tell ? { label: "Try again", tone: "go" as const, act: () => void (this.at?.start ?? this.at?.status)?.again() } : undefined);
+  /** The words, also when the person cannot change them now. */
+  readonly body = $derived.by(() => this.#body);
   /** The names of the people that get it: "Dana Whitfield and 2 others". */
   readonly who = $derived(this.names(this.people.to.list));
   /** The other people of the mail that this one leaves out. */

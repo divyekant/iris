@@ -26,6 +26,7 @@ beforeEach(() => {
       : path === "write" ? engine.write(sent.at(-1).body)
       : path === "write/cs-5" ? [200, engine.way]
       : path === `drafts/${engine.id}` ? (engine.draft ? [200, { ...engine.draft, draft: engine.id, change: engine.change, send: engine.send }] : [404, { error: "Not found." }])
+      : path === "threads/t-1/reply" ? engine.start
       : path === "status" ? [200, { accounts: [{ id: 1, address: "you@example.com", provider: "gmail", state: null }], messages: {}, mode: engine.mode }]
       : path.startsWith("outbox") ? [200, { sending: { on: true, since: null }, count: 0, sends: engine.box?.() ?? [], next: null }]
       : [404, { error: "Not found." }];
@@ -82,6 +83,20 @@ test("a stopped mail that changes in another window shows its new words, and Sen
   await page.press("Send");
   await until(() => sent.length);
   assert.deepEqual([sent[0].body.body, sent[0].body.to], ["Hello Lena", ["lena@acme.example"]]);
+});
+
+test("a stopped reply shows its words when Iris cannot read its conversation, and Try again opens it", async () => {
+  engine.id = "d-76";
+  engine.draft = { ...DRAFT, thread: "t-1" };
+  [engine.send, engine.change] = [stopped({ draft: "d-76" }), "update"];
+  engine.start = [409, { error: "Iris has not read the newest mail of this thread yet. Try again in a moment." }];
+  await open();
+  await page.says("You stopped this mail", "Your reply to sam@acme.example", "Hi Sam", "Cc lena@acme.example", "Bcc dana@acme.example", "quote.pdf", "Iris has not read the newest mail of this thread yet.");
+  assert.ok(!page.button("Send") && !page.button("Edit"));
+  engine.start = [200, { account: "a-1", topic: "The quote", parent: { id: "m-1", from: { name: "Sam", address: "sam@acme.example" } }, to: ["sam@acme.example"], all: [], conversation: [], earlier: 0 }];
+  await page.press("Try again");
+  await until(() => (page.flushSync(), page.button("Send") && page.button("Edit")));
+  assert.ok(page.text().includes("Hi Sam") && !page.text().includes("has not read"));
 });
 
 test("a warning of the engine stands in the page, and the next press sends the mail", async () => {

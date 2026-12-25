@@ -41,6 +41,7 @@ beforeEach(() => {
       : path.startsWith("people?q=") ? [200, { people: await known(new URLSearchParams(path.slice(7))) }]
       : path === "outbox" ? [200, { sending: { on: true, since: null }, count: 0, sends: [], next: null }]
       : path === "threads/t-1/reply" ? [200, START]
+      : path === "threads/t-2/reply" ? engine.second
       : path.startsWith("write/") ? [200, engine.way]
       : path.startsWith("drafts/") ? (engine.drafts[path.slice(7)] ?? [404, { error: "Not found." }])
       : [404, { error: "Not found." }];
@@ -546,6 +547,20 @@ test("a late answer does not put back older words of the draft", async () => {
   await new Promise((r) => setTimeout(r, 30));
   page.flushSync();
   assert.deepEqual([page.field("body").value, sent], ["Hi Sam, from the phone.", []]);
+});
+
+test("a draft of a reply shows its words when Iris cannot read the conversation, and Try again opens the field", async () => {
+  engine.accounts[0].state = null;
+  engine.drafts["d-64"] = [200, { ...DRAFT, draft: "d-64", thread: "t-2" }];
+  engine.second = [409, { error: "Iris has not read the newest mail yet." }];
+  const app = await mount("/src/ui/places/Write.svelte", { id: "write/d-64", every: 5 });
+  const text = () => (app.flushSync(), app.target.textContent.replace(/\s+/g, " "));
+  await until(() => ["Iris cannot open this conversation.", "has not read the newest mail yet", "Your reply to sam@new.example", "Hi Sam"].every((w) => text().includes(w)));
+  engine.second = [200, START];
+  [...app.target.querySelectorAll("button")].find((b) => b.textContent.trim() === "Try again").click();
+  await until(() => (app.flushSync(), app.target.querySelector("textarea")?.value === "Hi Sam"));
+  assert.ok(!text().includes("cannot open"));
+  app.destroy();
 });
 
 test("a draft that Iris cannot read again is not sent, and the words stay", async () => {

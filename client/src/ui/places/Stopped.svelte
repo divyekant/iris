@@ -24,6 +24,8 @@
   const edit = () => open(`write/${draft.draft}`);
   $effect(() => {
     line = out ? whereabouts(reply, halt.why) : "";
+    // Without the conversation there is no form. The words show, and the reason stands beside the way out.
+    if (!out && !reply.start) return void (bar = reply.retry && { main: reply.retry, tell: reply.tell });
     // Where each send makes a new mail, this one stays as it was, also for another tab. So its Send stands only in the form.
     bar = words && !out && draft.change === "update" ? { main: { ...words.send, tone: words.send.off ? undefined : "go" }, tell: reply.tell } : out ? undefined : { main: { label: "Edit", act: edit }, tell: reply.tell };
   });
@@ -44,8 +46,8 @@
 
 {#if out}
   <Leaves {reply} />
-{:else if reply.start}
-  <Mine title="Your {reply.kind} to {reply.who}" {note} text={words?.text ?? draft.body} step={{ label: "Edit", icon: "pen", act: edit }}>
+{:else}
+  <Mine title="Your {reply.kind} to {reply.who}" {note} text={reply.body} step={reply.start ? { label: "Edit", icon: "pen", act: edit } : undefined}>
     {#each ["cc", "bcc"] as const as f (f)}{#if people[f].list.length}<small class="fine muted">{f === "cc" ? "Cc" : "Bcc"} {people[f].list.join(", ")}</small>{/if}{/each}
     {#if reply.files.length}<small class="fine muted">{fileLine(reply.files)}</small>{/if}
   </Mine>
