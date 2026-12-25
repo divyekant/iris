@@ -490,7 +490,12 @@ the same list. Another `after` is a 400.
 | `POST /api/senders/{id}/reopen` | Removes the accept or the decline. The engine decides the kind again from the mail of now. |
 
 There is no body. The answer is the sender row: `{"id", "address", "name",
-"kind", "decided_by", "declined"}`. Accept and decline apply only to a
+"kind", "decided_by", "declined", "changed"}`. `changed` is false when the
+sender had this answer already, for example from another window. The query
+`?was=` is optional: the `answer` that the person saw (`waiting`, `accepted`,
+`declined` or `trusted`). If the sender has another answer now, the answer is
+a 409 and nothing is written, but not if the sender has the wanted answer
+already. Accept and decline apply only to a
 sender whose kind is `stranger` (or no kind yet) and whose mail of now gives
 `stranger` too. For another sender, the answer is a 409 and nothing is
 written. A `p-` ID that no sender has, or another answer, is a 404.
