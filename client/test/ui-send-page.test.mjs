@@ -304,3 +304,17 @@ test("the person goes to another page while the no goes out: the draft does not 
   assert.match(await page.evaluate(() => location.hash), /m-55210$/);
   await end(page);
 });
+
+test("observe mode holds a mail also when only a step waits that Iris does in each mode", async () => {
+  const { page, at } = await start(DESKTOP, one({ mode: "observe" }));
+  await button(page, "Approve").click();
+  await comes(page, "Waits until you choose “Follow my rules”");
+  at.revise([action(2, "close", 1, 0, { targets: { items: ["c-1"] } })], "And close it.");
+  at.skip = 90_000;
+  await button(page, "Approve").waitFor();
+  await comes(page, "And close it.");
+  await page.clock.runFor(3000);
+  await said(page, "Waits until you choose “Follow my rules”").waitFor();
+  assert.equal(await said(page, /^Leaves/).count(), 0);
+  await end(page);
+});
