@@ -492,9 +492,11 @@ test("the rest of Later does not come: the brief shows what it has, and says tha
   await page.getByRole("button", { name: "Show 8 more" }).click();
   await page.getByText("3 more things did not load.").waitFor();
   // The rest comes at the next read.
-  page.answers = { ...page.answers, later: { count: 23, things: [...things, { id: "v-950", title: "Away 20", until: "2026-11-21", since: null }], next: null } };
+  page.answers = { ...page.answers, later: { count: 23, things: [...things, ...[20, 21, 22].map((i) => ({ id: `v-${900 + i}`, title: `Away ${i}`, until: "2026-11-21", since: null }))], next: null } };
   await page.clock.runFor(MINUTE);
   await page.getByText("A part of your brief did not load.").waitFor({ state: "detached" });
+  for (const i of [0, 19, 20, 21, 22]) await page.getByText(`Away ${i}`, { exact: true }).waitFor();
+  assert.equal(await page.getByText(/did not load/).count(), 0);
   assert.deepEqual(page.errors, []);
   await page.close();
 });

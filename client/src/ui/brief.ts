@@ -175,7 +175,7 @@ function aside({ id, title, until, direction }: LaterThing, now: Date): Thing {
   const [sub, icon] = (direction === "owed_to_you" ? ["You wait for this", "clock"] as const : ASIDE[kind]) ?? ["", "clock"];
   // The engine opens a commitment a moment after its day starts, so the day can be over here.
   const chip = daysFrom(until, now) > 0 ? dueChip({ date: until }, now) : { text: "Today" };
-  return { id: kind === "rp" ? `suggested/${n}` : id, title: title || sub, sub: title ? sub : "", face: { icon, square: true }, chip };
+  return { id: kind === "rp" ? `suggested/${n}` : id, title: title || sub, sub: title ? sub : "", face: { icon, square: true }, chip, of: "later" };
 }
 
 /** The sources without what the person set aside. The engine leaves it out of the brief. The other lists still give it, or their answer is older than the brief. */
