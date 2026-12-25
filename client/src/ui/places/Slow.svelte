@@ -42,7 +42,8 @@
     if (!now) return status.error ? ["Iris could not load this.", "", "It tries again each minute."] : ["", "", ""];
     if (until) return ["The AI does not answer", "Iris waits", `Iris tries again by itself at ${agoAt(until)}. Until then, your brief shows the mail that Iris read before.`];
     if (pays) return ["Iris waits for your answer", "The next try costs money", "The AI did not answer the last time. Say how much Iris may spend, and Iris tries it again."];
-    if (silent(now)) return ["Iris tries the AI again now", "This can take a minute", "You can close this page. When the AI answers, the new mail comes to your brief."];
+    // The status does not say if a call runs now, or if a mail is there for one.
+    if (silent(now)) return ["The AI did not answer the last time", "Iris does not wait any more", "Iris tries it again by itself with the next mail that it reads. When the AI answers, the new mail comes to your brief. This can take a minute."];
     // The end of the trouble does not prove an answer: a new key ends it too.
     return ["Iris does not wait for the AI now", "", "New mail comes to your brief when Iris has read it."];
   });

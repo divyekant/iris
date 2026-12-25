@@ -45,7 +45,7 @@ test("the quiet line opens the page, and the page says when Iris tries again", a
 test("Try now does not say that it works before the AI answered", async () => {
   const page = await start(DESKTOP, { say: { model_retry_at: LATER, model_fails: true } });
   await page.getByRole("button", { name: "Try now" }).click();
-  await heading(page, "Iris tries the AI again now").waitFor();
+  await heading(page, "The AI did not answer the last time").waitFor();
   assert.deepEqual([page.tries, await page.getByRole("button", { name: "Try now" }).count(), await hint(page).count()], [1, 0, 1]);
   // The call fails again: a longer wait starts, and the step is there again.
   page.at.say = { model_retry_at: "2026-11-16T10:05:00Z", model_fails: true };
@@ -53,7 +53,7 @@ test("Try now does not say that it works before the AI answered", async () => {
   await heading(page, "The AI does not answer").waitFor();
   assert.match(await page.locator("main .lead").innerText(), /at 10:05 AM/);
   await page.getByRole("button", { name: "Try now" }).click();
-  await heading(page, "Iris tries the AI again now").waitFor();
+  await heading(page, "The AI did not answer the last time").waitFor();
   page.at.say = { model_fails: false };
   await page.clock.runFor(3000);
   await heading(page, "Iris does not wait for the AI now").waitFor();
@@ -65,9 +65,11 @@ test("Try now does not say that it works before the AI answered", async () => {
 test("at the end of the wait the page goes on by itself", async () => {
   const page = await start(DESKTOP, { say: { model_retry_at: "2026-11-16T09:05:40Z", model_fails: true } });
   await heading(page, "The AI does not answer").waitFor();
-  page.at.say = { model_fails: true };
+  page.at.say = { model_fails: true, waits_model: 0 };
   await page.clock.runFor(41_000);
-  await heading(page, "Iris tries the AI again now").waitFor();
+  await heading(page, "The AI did not answer the last time").waitFor();
+  // Perhaps no mail is there for a call, and then no call runs. So the page does not say that one runs.
+  assert.match(await page.locator("main .lead").innerText(), /with the next mail that it reads/);
   assert.deepEqual(page.errors, []);
   await page.close();
 });
