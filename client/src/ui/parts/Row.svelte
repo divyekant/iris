@@ -79,7 +79,7 @@
   <button type="button" class="row" class:on class:calm style:transform={at} bind:this={row} aria-current={on ? "true" : undefined} onclick={() => change(act)}>
     <Face {...face} />
     <span class="words">
-      <strong>{title}</strong>
+      <!-- A long address breaks after its "@". --><strong>{#each title.split(/(?<=@)/) as part, i (i)}{#if i}<wbr />{/if}{part}{/each}</strong>
       {#if sub}<small class="fine" class:said>{#if typeof sub === "string"}{sub}{:else}{@render sub()}{/if}</small>{/if}
     </span>
     {#if quick}<span class="room"></span>{:else if chip && !calm}<Chip {...chip} />{/if}
