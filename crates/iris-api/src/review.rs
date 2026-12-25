@@ -435,7 +435,7 @@ pub fn handled(store: &Store, limit: u32, after: Option<&str>) -> Result<Handled
         Some(t) => parse_after(t)
             .ok_or_else(|| Error::Query(format!("after {t} is not the next value of a page")))?,
     };
-    let (count, mut rows): (i64, Vec<(i64, HandledAction)>) = store.read(|c| {
+    let (count, mut rows): (i64, Vec<(i64, HandledAction)>) = store.read_snapshot(|c| {
         let count = c.query_row(
             &format!(
                 "SELECT count(*) FROM changeset_action a WHERE {}",

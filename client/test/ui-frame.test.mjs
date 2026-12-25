@@ -243,7 +243,7 @@ test("phone: one part at a time, and the bar with the places", async () => {
   assert.equal(await page.locator("main").count(), 0);
   await nav(page, "pick", "c-1");
   await page.locator("main").waitFor();
-  assert.equal(await page.getByRole("region").count(), 0, "The open page covers the list.");
+  assert.equal(await page.locator(".list").evaluate((e) => e.inert), true, "The list is under the open page: nobody can press it, and a screen reader does not read it.");
   // The next page takes the place of this one. One step back then shows the list.
   await nav(page, "pick", "c-2");
   assert.equal(await at(page), "#/find/todo/c-2");

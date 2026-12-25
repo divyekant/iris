@@ -1,6 +1,7 @@
 <!-- A menu over the page. Escape, a press outside and a press on its button close it. -->
 <script lang="ts">
   import { tick, type Snippet } from "svelte";
+  import { change } from "../motion";
   import Chip from "./Chip.svelte";
   import type { Item } from "./types";
 
@@ -51,7 +52,7 @@
 <div class="menu" class:up role="group" aria-label={label} data-k="menu" bind:this={menu}>
   {#if up}<p class="fine muted">{label}</p>{/if}
   {#each items as item (item.label)}
-    <button type="button" onclick={() => (close(), item.act())}>{item.label}<span class="fine">{item.note ?? ""}{#if item.chip}<Chip {...item.chip} />{/if}</span></button>
+    <button type="button" onclick={() => change(() => (close(), item.act()))}>{item.label}<span class="fine">{item.note ?? ""}{#if item.chip}<Chip {...item.chip} />{/if}</span></button>
   {/each}
   {@render children?.()}
 </div>

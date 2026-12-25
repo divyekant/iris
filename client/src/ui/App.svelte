@@ -4,6 +4,7 @@
   page as a sheet, and one bar at the bottom.
 -->
 <script lang="ts">
+  import type { Component } from "svelte";
   import { access } from "../access.svelte.ts";
   import type { IconName } from "./icons";
   import { go, nav, open } from "./nav.svelte.ts";
@@ -17,7 +18,7 @@
   const top = PLACES.filter((name) => name !== "settings");
   const list = $derived([nav.place, nav.list].filter(Boolean).join("/"));
   const List = $derived(LISTS[list]);
-  const View = $derived(PAGES.find(([pattern]) => pattern.test(nav.page))?.[1]);
+  const View = $derived(PAGES.find(([pattern]) => pattern.test(nav.page))?.[1] as Component<{ id: string }> | undefined);
   // Write is a page over the place, not a place. A reply and a draft have their own addresses.
   const writing = $derived(/^write(\/|$)/.test(nav.page));
   const write = () => writing || open("write");
@@ -54,11 +55,10 @@
       {@render place("settings", "place")}
     </nav>
   {/if}
-  {#if !(screen.small && nav.page)}
-    <section class="list" aria-label={NAMES[nav.list || nav.place]}>
-      {#key list}<div class="roll" {@attach keep(address({ ...nav, page: "" }))}><div>{#if List}<List />{:else}<NotYet list />{/if}</div></div>{/key}
-    </section>
-  {/if}
+  <!-- On the phone, a page is a sheet over the list. The list stays under it, so the way back is there at once. -->
+  <section class="list" aria-label={NAMES[nav.list || nav.place]} inert={screen.small && !!nav.page}>
+    {#key list}<div class="roll" {@attach keep(address({ ...nav, page: "" }))}><div>{#if List}<List />{:else}<NotYet list />{/if}</div></div>{/key}
+  </section>
   {#if nav.page || !screen.small}
     <!-- Each page starts new. What must stay, such as the words of the person, is not in the component. -->
     <main class="pane">{#key address(nav)}{#if View}<View id={nav.page} />{:else}<NotYet />{/if}{/key}</main>
@@ -74,6 +74,7 @@
 
 <style>
   .app {
+    position: relative;
     display: grid;
     grid-template: auto minmax(0, 1fr) / 88px clamp(376px, 31vw, 480px) minmax(0, 1fr);
     height: 100%;
@@ -165,18 +166,22 @@
   }
 
   .list {
+    position: relative;
     grid-row: 2;
     grid-column: 2;
     overflow: hidden;
     background: var(--color-list);
   }
   .roll {
+    /* The light behind the open row stands under the words of all rows. */
+    isolation: isolate;
     height: 100%;
     padding-bottom: 32px;
     overflow: hidden auto;
     scrollbar-width: none;
   }
   .pane {
+    position: relative;
     grid-row: 2;
     grid-column: 3;
     overflow: hidden;
@@ -185,15 +190,14 @@
 
   @media (max-width: 880px) {
     .app {
-      display: flex;
-      flex-direction: column;
+      grid-template: auto minmax(0, 1fr) / minmax(0, 1fr);
+      overflow: hidden;
       padding-top: env(safe-area-inset-top);
       background: var(--color-list);
     }
     .list,
     .pane {
-      flex: 1;
-      min-height: 0;
+      grid-column: 1;
     }
     .roll {
       padding-bottom: calc(112px + env(safe-area-inset-bottom));

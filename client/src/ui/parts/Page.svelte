@@ -50,7 +50,7 @@
 </script>
 
 {#snippet seldom()}
-  <div class="more" inert={asks}>
+  <div class="more">
     <Btn label="More" icon="more" tone="word" tiny={!screen.small} {open} act={() => change(() => (open = !open))} />
     {#if open}<Menu label="More" items={more} close={() => change(() => (open = false))} />{/if}
   </div>
@@ -60,7 +60,7 @@
 {#snippet around()}{#if aside}<aside aria-label="Around this" inert={asks}>{@render aside()}</aside>{/if}{/snippet}
 
 {#if screen.small}
-  <div class="strip">
+  <div class="strip" inert={asks}>
     <button type="button" class="back" onclick={back}><Icon name="back" line={2} /><span>{backName()}</span></button>
     {#if more.length}{@render seldom()}{/if}
   </div>
@@ -112,6 +112,9 @@
     flex-direction: column;
     width: 100%;
     max-width: 680px;
+  }
+  .text {
+    position: relative;
   }
   .text:last-child {
     padding-bottom: 48px;
@@ -209,7 +212,7 @@
     .strip .back {
       flex: 0 1 auto;
     }
-    .strip .more[inert] {
+    .strip[inert] > :global(*) {
       opacity: 0.4;
     }
     h1 {

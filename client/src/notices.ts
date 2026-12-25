@@ -19,10 +19,13 @@ export type Notice = {
   message: Summary | null;
 };
 
-/** The notices that are not done, newest first. An engine from before R5-08 has no route (404): no notices. */
+/** One page of the notices. `count` is the count of all open notices. `next` is the `after` value of the next page. */
+export type NoticePage = { count: number; notices: Notice[]; next: string | null };
+
+/** The newest notices that are not done, newest first. An engine from before R5-08 has no route (404): no notices. */
 export async function loadNotices(): Promise<Notice[]> {
   try {
-    return await get<Notice[]>("notices");
+    return (await get<NoticePage>("notices")).notices;
   } catch (e) {
     if ((e as { status?: number }).status === 404) return [];
     throw e;

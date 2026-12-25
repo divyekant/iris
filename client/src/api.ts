@@ -117,8 +117,8 @@ export type Brief = {
 export type Bundle = Section & { rule: number; name: string };
 
 /** One sender at the stranger gate (spec 1 section 6.7): its count of items, and the newest 3. */
-/** A sender at the gate. `known_as`: the address of a person you know with the same name (issue #370). */
-export type GateSender = { id: string; address: string; name: string | null; known_as?: string | null; count: number; items: Item[] };
+/** A sender at the gate. `known_as`: the address of a person you know with the same name (issue #370). `latest`: the date of its newest mail (R6-41). */
+export type GateSender = { id: string; address: string; name: string | null; known_as?: string | null; count: number; latest?: string | null; items: Item[] };
 export type GatePage = { count: number; senders: GateSender[]; next: string | null };
 /** The sender row after an answer at the gate. */
 export type GateAnswer = { id: string; address: string; name: string | null; kind: string; decided_by: string | null; declined: boolean };

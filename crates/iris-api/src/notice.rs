@@ -4,7 +4,7 @@
 use iris_store::{format_id, parse_id, Kind, Store};
 use serde::Serialize;
 
-use crate::read::{rfc3339, summaries};
+use crate::read::{check_limit, rfc3339, summaries};
 use crate::{Error, MessageSummary, Result};
 
 #[derive(Debug, Serialize, PartialEq)]
@@ -27,9 +27,40 @@ pub struct Notice {
     pub message: Option<MessageSummary>,
 }
 
-/// The notices that are not done, newest first, at most 50.
-pub fn notices(store: &Store) -> Result<Vec<Notice>> {
-    Ok(store.read(|c| shape(c, iris_policy::notice::list(c)?))?)
+/// One page of [`notices`].
+#[derive(Debug, Serialize, PartialEq)]
+pub struct NoticeList {
+    /// The count of all notices that are open.
+    pub count: i64,
+    pub notices: Vec<Notice>,
+    /// The `after` value of the next page (an `n-` ID), or `None` on the last
+    /// page.
+    pub next: Option<String>,
+}
+
+/// The notices that are not done, newest first. `after` is the `next` value
+/// of the page before. Keyset on the row ID: a row ID never changes, so a new
+/// notice, or a notice that is done, does not repeat or skip another one.
+pub fn notices(store: &Store, limit: u32, after: Option<&str>) -> Result<NoticeList> {
+    check_limit(limit)?;
+    let before = match after.map(parse_id) {
+        None => i64::MAX,
+        Some(Some((Kind::Notice, row))) => row,
+        Some(_) => return Err(Error::Query("after is not the next value of a page".into())),
+    };
+    Ok(store.read_snapshot(|c| {
+        let mut page = iris_policy::notice::before(c, before, i64::from(limit) + 1)?;
+        let more = page.len() > limit as usize;
+        page.truncate(limit as usize);
+        let next = more
+            .then(|| page.last().map(|n| format_id(Kind::Notice, n.id)))
+            .flatten();
+        Ok(NoticeList {
+            count: iris_policy::notice::counts(c)?.0,
+            notices: shape(c, page)?,
+            next,
+        })
+    })?)
 }
 
 /// One page of [`notices_after`].
@@ -48,7 +79,7 @@ pub struct NoticePage {
 /// notices, and
 /// the largest row ID of all notices. One snapshot.
 pub fn notices_after(store: &Store, after: i64, limit: i64) -> Result<NoticePage> {
-    Ok(store.read(|c| {
+    Ok(store.read_snapshot(|c| {
         let page = iris_policy::notice::after(c, after, limit)?;
         let rows: Vec<i64> = page.iter().map(|n| n.id).collect();
         let (open, max) = iris_policy::notice::counts(c)?;
