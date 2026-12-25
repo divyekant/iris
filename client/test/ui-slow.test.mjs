@@ -1,0 +1,87 @@
+// The page "The AI does not answer" (client/src/ui/places/Slow.svelte) in a browser.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { DESKTOP, misfits, PHONE, serve } from "./ui-page.mjs";
+
+const { browser, base } = await serve("slow");
+const NOW = "2026-11-16T09:05:00Z";
+const LATER = "2026-11-16T09:20:00Z";
+
+/** The page with an engine that says `at` in its status. `at.answers` are the answers to "Try now". */
+async function start(options, at, hash = "#/brief/slow") {
+  const page = await browser.newPage({ ...options, timezoneId: "Europe/London" });
+  page.setDefaultTimeout(5000);
+  page.errors = [];
+  page.on("pageerror", (e) => page.errors.push(String(e)));
+  await page.clock.install({ time: new Date(NOW) });
+  page.at = at;
+  page.tries = 0;
+  await page.route("**/api/status", async (route) => (at.status ? route.fulfill({ status: at.status, json: { error: "The store is busy." } }) : route.fulfill({ json: { ...(await (await route.fetch()).json()), ...at.say } })));
+  await page.route("**/api/model/try", async (route) => {
+    page.tries++;
+    if (at.fail) return route.fulfill({ status: 500, json: { error: "The store is busy." } });
+    at.say = { model_fails: true };
+    return route.fulfill({ json: { ...(await (await route.fetch({ url: `${base}api/status`, method: "GET", postData: undefined })).json()), ...at.say } });
+  });
+  await page.goto(`${base}?look=new${hash}`);
+  return page;
+}
+const heading = (page, name) => page.locator("main").getByRole("heading", { name, exact: true });
+const hint = (page) => page.locator(".list").getByRole("button", { name: "The AI does not answer" });
+
+test("the quiet line opens the page, and the page says when Iris tries again", async () => {
+  const page = await start(PHONE, { say: { model_retry_at: LATER, model_fails: true } }, "#/brief");
+  await hint(page).click();
+  await heading(page, "The AI does not answer").waitFor();
+  assert.match(await page.locator("main .lead").innerText(), /tries again by itself at 9:20 AM\. Until then, your brief shows/);
+  // One step, and it is not violet: Iris does it by itself too.
+  assert.deepEqual(await page.locator(".dock .btn").allInnerTexts(), ["Try now"]);
+  assert.equal(await page.locator(".btn.go").count(), 0);
+  assert.deepEqual(await misfits(page), []);
+  assert.deepEqual(page.errors, []);
+  await page.close();
+});
+
+test("Try now does not say that it works before the AI answered", async () => {
+  const page = await start(DESKTOP, { say: { model_retry_at: LATER, model_fails: true } });
+  await page.getByRole("button", { name: "Try now" }).click();
+  await heading(page, "Iris tries the AI again now").waitFor();
+  assert.deepEqual([page.tries, await page.getByRole("button", { name: "Try now" }).count(), await hint(page).count()], [1, 0, 1]);
+  // The call fails again: a longer wait starts, and the step is there again.
+  page.at.say = { model_retry_at: "2026-11-16T10:05:00Z", model_fails: true };
+  await page.clock.runFor(3000);
+  await heading(page, "The AI does not answer").waitFor();
+  assert.match(await page.locator("main .lead").innerText(), /at 10:05 AM/);
+  await page.getByRole("button", { name: "Try now" }).click();
+  await heading(page, "Iris tries the AI again now").waitFor();
+  page.at.say = { model_fails: false };
+  await page.clock.runFor(3000);
+  await heading(page, "The AI answers").waitFor();
+  await hint(page).waitFor({ state: "detached" });
+  assert.deepEqual(page.errors, []);
+  await page.close();
+});
+
+test("at the end of the wait the page goes on by itself", async () => {
+  const page = await start(DESKTOP, { say: { model_retry_at: "2026-11-16T09:05:40Z", model_fails: true } });
+  await heading(page, "The AI does not answer").waitFor();
+  page.at.say = { model_fails: true };
+  await page.clock.runFor(41_000);
+  await heading(page, "Iris tries the AI again now").waitFor();
+  assert.deepEqual(page.errors, []);
+  await page.close();
+});
+
+test("a try that did not reach the engine says so and keeps the button", async () => {
+  const page = await start(DESKTOP, { say: { model_retry_at: LATER, model_fails: true }, fail: true });
+  await page.getByRole("button", { name: "Try now" }).click();
+  await page.getByText("Iris could not try now. The store is busy.").waitFor();
+  assert.equal(await page.getByRole("button", { name: "Try now" }).count(), 1);
+  await page.close();
+});
+
+test("with no answer of the engine the page is not empty", async () => {
+  const page = await start(DESKTOP, { status: 500 });
+  await heading(page, "Iris could not load this.").waitFor();
+  await page.close();
+});

@@ -150,6 +150,8 @@ export type Status = {
   time_zone_set?: boolean;
   /** After model errors: the time of the next model call (RFC 3339), while it is later than now. An older engine leaves it out. */
   model_retry_at?: string;
+  /** True from a failed call of the model until a call works, also after the wait. */
+  model_fails?: boolean;
 };
 
 /** A rule of policy.toml (spec 2 section 6.2). `when` holds only the conditions that the rule sets. */

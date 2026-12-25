@@ -6,7 +6,7 @@
   import { nav, open, pick, show } from "../nav.svelte.ts";
   import { across, copying } from "../../format";
   import { briefNow } from "../brief.svelte.ts";
-  import { beyond, headline, needs, sum, type Group as Rows } from "../brief";
+  import { beyond, headline, needs, silent, sum, type Group as Rows } from "../brief";
   import { change } from "../motion";
   import Btn from "../parts/Btn.svelte";
   import Code from "../parts/Code.svelte";
@@ -95,7 +95,7 @@
   {#if list.news}
     <Hint icon="down" fresh k="news" act={() => list.accept()}>{list.news === 1 ? "1 new thing came in. Show it" : `${n(list.news)} new things came in. Show them`}</Hint>
   {/if}
-  {#if sure?.model_retry_at}
+  {#if sure && silent(sure)}
     <Hint icon="wake" k="slow" on={nav.page === "slow"} act={() => pick("slow")}>The AI does not answer</Hint>
   {/if}
 

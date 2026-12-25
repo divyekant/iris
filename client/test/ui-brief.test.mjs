@@ -153,6 +153,8 @@ test("trouble is first, and says what stops", () => {
   assert.deepEqual(rows({ status: { accounts: [], model: true, waits_model: 1 } }), ["Iris needs you: model: Say how much Iris may spend | 1 new mail waits for your answer"]);
   // The model did not answer, and Iris tries it again: the person has nothing to say.
   assert.deepEqual(rows({ status: { accounts: [], model: true, waits_model: 1, model_retry_at: "2026-11-16T09:10:00Z" } }), []);
+  // The wait is over and the next call did not answer yet: that is not a question about money.
+  assert.deepEqual(rows({ status: { accounts: [], model: true, waits_model: 1, model_fails: true } }), []);
   assert.deepEqual(rows({ status: { accounts: [], model: false, waits_model: 0 }, policy: file("same") }), []);
   assert.deepEqual(rows({ policy: file("invalid", { error: { line: 14, message: "x" } }) }), ["Iris needs you: rules: The file with your rules has a mistake | Line 14. Iris uses the old rules"]);
   assert.deepEqual(rows({ policy: file("changed") }), ["Iris needs you: rules: Your rules changed outside Iris | Say yes or no to the change"]);

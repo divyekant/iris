@@ -1,0 +1,54 @@
+<!-- The AI that reads the mail does not answer. Iris tries again by itself, so the page says when, and what works until then. -->
+<script lang="ts">
+  import { own, postStatus } from "../../api";
+  import { silent } from "../brief";
+  import { change } from "../motion";
+  import { open } from "../nav.svelte.ts";
+  import Page from "../parts/Page.svelte";
+  import Way from "../parts/Way.svelte";
+  import { source } from "../sources";
+  import { agoAt } from "../say";
+
+  let waits = $state(false);
+  // While Iris calls the AI, the page looks more often. The first try comes in 10 seconds.
+  const status = source("status", () => (waits ? 60_000 : 3000));
+  const now = $derived(status.data);
+  const until = $derived(now?.model_retry_at);
+  $effect(() => void (waits = !!until || (!!now && !silent(now))));
+  // At that time the wait is over.
+  $effect(() => {
+    if (!until) return;
+    const timer = setTimeout(() => void status.again(), Math.max(0, Date.parse(until) - Date.now()) + 500);
+    return () => clearTimeout(timer);
+  });
+
+  let busy = $state(false);
+  let wrong = $state("");
+  async function tryNow() {
+    busy = true;
+    wrong = "";
+    try {
+      await status.write(async () => void (await postStatus("model/try", {})));
+    } catch (e) {
+      const why = own(e);
+      change(() => (wrong = why ? `Iris could not try now. ${why}` : "Iris could not try now."));
+    }
+    change(() => (busy = false));
+  }
+
+  const [title, line, text] = $derived.by(() => {
+    if (!now) return status.error ? ["Iris could not load this.", "", "It tries again each minute."] : ["", "", ""];
+    if (until) return ["The AI does not answer", "Iris waits", `Iris tries again by itself at ${agoAt(until)}. Until then, your brief shows the mail that Iris read before.`];
+    if (silent(now)) return ["Iris tries the AI again now", "This can take a minute", "You can close this page. When the AI answers, the new mail comes to your brief."];
+    return ["The AI answers", "Iris reads your mail", "New mail comes to your brief again."];
+  });
+</script>
+
+{#if title}
+  <Page {title} {line} face={{ icon: "clock", square: true }} bar={until ? { main: { label: "Try now", busy: busy ? "Trying" : "", act: () => void tryNow() }, tell: wrong } : undefined}>
+    <p class="lead">{text}</p>
+    {#if now && silent(now)}
+      <p class="note">If this takes hours, check how you set it up. <Way label="What reads your mail" act={() => open("model", { place: "settings", list: "" })} /></p>
+    {/if}
+  </Page>
+{/if}

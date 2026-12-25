@@ -174,6 +174,26 @@ test("an answered thing keeps its place until the person goes on, and comes back
   await page.close();
 });
 
+test("an answer that failed after its page closed gives a notice with the way back", async () => {
+  const page = await start(PHONE, owe(1, 2, 3), "#/brief/c-2");
+  await page.locator("[data-k='r:c-2']").waitFor({ state: "attached" });
+  const fail = (name, ...more) => page.evaluate(async ([name, more]) => (await import("/src/ui/settled.svelte.ts"))[name]("c-2", ...more, new Promise((_, bad) => setTimeout(() => bad(new Error("no")), 1000))), [name, more]);
+  await fail("settle", "Done", "done");
+  await page.evaluate(() => (location.hash = "#/settings"));
+  await page.clock.runFor(1000);
+  const notice = page.locator(".notice");
+  await notice.waitFor();
+  assert.match(await notice.innerText(), /^Not saved\s+Look at “Task 2” again\.\s+Open/);
+  await notice.getByRole("button", { name: "Open" }).click();
+  await page.waitForFunction(() => location.hash === "#/brief/c-2");
+  // The page is open now, so it says the reason itself.
+  await fail("unsettle");
+  await page.clock.runFor(1000);
+  assert.equal(await notice.count(), 0);
+  assert.deepEqual(page.errors, []);
+  await page.close();
+});
+
 test("what the person set aside is in Later at once, and Undo puts it back at its place", async () => {
   const page = await start(DESKTOP, owe(1, 2, 3), "#/brief/c-2");
   await page.locator("[data-k='r:c-2']").waitFor();
