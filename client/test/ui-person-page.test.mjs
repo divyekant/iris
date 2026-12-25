@@ -206,6 +206,23 @@ test("a mail came after the page: Later does not hide it, and the page says why"
   await page.close();
 });
 
+test("a mail that came during a read is not in the answer: Later names what the page showed at the press", async () => {
+  let open;
+  const shut = new Promise((next) => (open = next));
+  let [reads, came] = [0, false];
+  const page = await at(DESKTOP, { "senders/p-71": async (p) => (reads++ && (await shut), { ...p, newest: came ? p.newest : "m-60100" }) }, MARIA);
+  await button(page, "Later").waitFor();
+  await page.clock.runFor(61_000);
+  for (let i = 0; i < 100 && reads < 2; i++) await new Promise((next) => setTimeout(next, 20));
+  await button(page, "Later").click();
+  await page.getByRole("button", { name: /^Tomorrow/ }).click();
+  came = true;
+  open();
+  await page.getByRole("alert").getByText("This has a mail that you did not see. Look at it first.").waitFor();
+  assert.deepEqual(writes(page), ["later p-71 2026-11-17 m-60100"]);
+  await page.close();
+});
+
 test("another window set the person aside until the same day: the page still brings them back", async () => {
   const page = await at(DESKTOP, {}, MARIA);
   await button(page, "Later").click();
