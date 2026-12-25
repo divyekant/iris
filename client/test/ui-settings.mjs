@@ -13,7 +13,8 @@ export async function settings(name) {
   const { start: open } = await serve(name);
   /**
    * Open the new look at `hash`. `api` answers for the engine: a path such as "policy" or "POST policy/mode", and
-   * its answer, a pair of a status and an answer, or a function of the body and the address that gives one. Each POST is in `page.sent`.
+   * its answer, a pair of a status and an answer, or a function of the body and the address that gives one. Each POST is in `page.sent`,
+   * but not the test of the saved key that Settings starts by itself, except when the test answers it.
    */
   return async function start(options, hash, api = {}) {
     const page = await open(options, "", "dev/blank");
@@ -22,7 +23,7 @@ export async function settings(name) {
       const request = route.request();
       const post = request.method() === "POST";
       const path = new URL(request.url()).pathname.slice(5);
-      if (post) page.sent.push([path, request.postDataJSON()]);
+      if (post && (path !== "model/list" || api["POST model/list"])) page.sent.push([path, request.postDataJSON()]);
       const own = { policy: () => policy(), ...api }[post ? `POST ${path}` : path];
       if (!own) return route.continue();
       const answer = await (typeof own === "function" ? own(request.postDataJSON(), new URL(request.url())) : own);
