@@ -11,9 +11,10 @@ import { chips, named, unique } from "../chips";
 import { FLAGS } from "../review";
 import { newDays } from "./days";
 import { dock } from "./dock.svelte.ts";
+import { leftOf, type Mailed } from "./sending.svelte.ts";
 import { again, live, Live } from "./load.svelte";
 import { change } from "./motion";
-import { go, nav, swap } from "./nav.svelte.ts";
+import { nav, open, swap } from "./nav.svelte.ts";
 import { tell } from "./notice.svelte.ts";
 import type { Words } from "./parts/types";
 
@@ -94,6 +95,25 @@ export function keptOf(id: string): { thread: string } | undefined {
   }
 }
 
+/**
+ * The draft that the engine made of the words of the draft `id`, when it could not change that one. The engine does not
+ * link the two, so only this window knows it.
+ */
+export function nextOf(id: string): string {
+  try {
+    return sessionStorage.getItem(`${writePlace(id)}.next`) ?? "";
+  } catch {
+    return ""; // As `read`.
+  }
+}
+function follow(id: string, next: string): void {
+  try {
+    sessionStorage.setItem(`${writePlace(id)}.next`, next);
+  } catch {
+    // As `keep`.
+  }
+}
+
 /** The place of the words. A reply has the place of the old look. A reminder is another mail to the same conversation. */
 const placeOf = (thread: string, remind: boolean) => writePlace(remind ? `${thread}.remind` : thread || "new");
 
@@ -105,7 +125,7 @@ const formOf = ({ draft, account, to, cc, bcc, subject, body, attachments, chang
 /** The accounts that Iris has. The engine still names an account while it deletes its mail, but nothing leaves from it any more. */
 const having = (status?: Status) => (status?.accounts ?? []).filter((a) => a.state !== "removing");
 
-export class Reply {
+export class Reply implements Mailed {
   /** The mail that this reply answers, from the engine. */
   start = $state.raw<ReplyStart>();
   people = $state<Record<Field, { list: string[]; text: string }>>({ to: { list: [], text: "" }, cc: { list: [], text: "" }, bcc: { list: [], text: "" } });
@@ -206,20 +226,16 @@ export class Reply {
   });
   readonly state = $derived<WriteState>(this.out?.live.data ?? { state: "saving" });
   /** The mail left, or nobody knows: the person sent the draft from Gmail, or a send has no answer. It never comes back as words to send. */
-  readonly left = $derived(this.state.state === "sent" ? "yes" : this.state.state === "stopped" ? this.state.left : undefined);
+  readonly left = $derived(leftOf(this.state));
   /** The mail is on its way, and the field for words is not there. */
   readonly going = $derived(!!this.out && !this.left && !this.over);
+  readonly canStop = $derived(this.going && !this.gone);
   /** The draft of this form cannot change now: `why`, and the step that goes on. */
   readonly shut = $derived.by(() => {
     const [shut, id] = [this.#shut, this.opened?.draft ?? this.#draft?.draft];
     if (!shut || !id || this.out) return undefined;
-    const way = (label: string, act: () => unknown) => ({ label, tone: "go" as const, act: () => void act() });
-    // Each step leads to a place that shows this mail. While Iris saves it, no other place does: this page follows it (`#watch`).
-    // For a mail that stopped and can have left, only the sent mail of the person says more.
-    const step = !shut.see ? way(`Make a new ${this.thread ? "reply" : "mail"}`, this.#anew)
-      : shut.see === "saving" || shut.see === "stopped" ? undefined
-      : shut.see === "review" ? way("Open your brief", () => go("brief")) : way("Open Activity", () => go("activity"));
-    return { why: shut.why, step };
+    // The page of the mail in the Outbox says where it is, also while Iris saves it.
+    return { why: shut.why, step: shut.see ? { label: "See the mail", tone: "go" as const, act: () => open(id) } : { label: `Make a new ${this.thread ? "reply" : "mail"}`, tone: "go" as const, act: this.#anew } };
   });
   /** The field for the words, for `words` of the answers of a page. Nothing while the mail is on its way, or when Iris cannot send. */
   readonly words = $derived(this.start && !this.going && !this.over && !this.shut && !this.#blocked ? this.#words() : undefined);
@@ -632,6 +648,7 @@ export class Reply {
     const { out, state } = this;
     if (!out || this.moved || this.over || (state.state !== "sent" && state.state !== "stopped")) return;
     const mine = this.#mine;
+    if (this.opened && state.draft && state.draft !== this.opened.draft) follow(this.opened.draft, state.draft);
     if (state.state === "sent" || state.left) {
       keep(`${this.#place}.taken`);
       return change(() => {
@@ -862,7 +879,7 @@ function seat(place: string, every: number, at: At, make: () => Reply, start: ()
   return reply;
 }
 /** A stop changed the Outbox. The lists that show it read it now, and not at the next beat of their clock. */
-const boxes = (): void => void again("outbox", "outbox?", "outbox/all");
+export const boxes = (): void => void again("outbox", "outbox?", "outbox/all");
 /** What says if a mail can leave. Another window or the command can change it while the page is open. */
 const around = () => ({ outbox: live<Outbox>("outbox", 30_000), status: live<Status>("status", 30_000) });
 
