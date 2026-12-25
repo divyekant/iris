@@ -2610,11 +2610,11 @@ pub fn app(store: Arc<Store>, auth: Arc<iris_api::Auth>) -> axum::Router {
     let model_store = store.clone();
     let connect: iris_api::Connect = Arc::new(move |row| cost::connect(&model_store, row));
     // The API routes come before the fallback of the web client.
-    let run: iris_api::RunJob = Arc::new(|job| {
+    let run: iris_api::RunJob = Arc::new(|job, limit| {
         sessions::SESSIONS
             .get()
             .ok_or("the sessions of the engine did not start")?
-            .run(job, iris_agent::AGENT)
+            .run_api(job, limit)
     });
     iris_api::router_with_engine(store, auth, connect, run).merge(iris_web::router())
 }
