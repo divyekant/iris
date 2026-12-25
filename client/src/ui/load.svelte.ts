@@ -105,7 +105,7 @@ export class Live<T> {
 }
 
 // The last things that the person saw. A small number, because memory comes first.
-const KEEP = 24;
+export const KEEP = 24;
 const kept = new Map<string, Live<unknown>>();
 
 /**

@@ -359,6 +359,36 @@ test("another window did it before: the page does not say that it was you, and o
   }
 });
 
+test("Undo brings back only the notices that ended with this answer, and not one that another window did", async () => {
+  // Three notices of one mail are one row.
+  const one = (all) => ({ ...all, notices: all.notices.filter((n) => n.id !== "n-2").map((n) => ({ ...n, message: { ...n.message, id: "m-1", thread: "t-1" } })) });
+  const page = await at(DESKTOP, { notices: one, "POST notices/n-1/done": 500 }, NOTICE);
+  await button(page, "Done").waitFor();
+  assert.equal(await row(page, "n-3").count(), 0);
+  // The page reads the notice again after the last write of a step.
+  const doneThenUndo = async () => {
+    page.sent.length = 0;
+    await button(page, "Done").click();
+    await button(page, "Undo").waitFor();
+    const [read] = await Promise.all([page.waitForResponse((r) => r.url().endsWith("/api/notices/n-4")), button(page, "Undo").click()]);
+    await read.finished();
+    await button(page, "Done").waitFor();
+  };
+  const other = await page.evaluate(async () => (await fetch("/api/notices/n-3/done", { method: "POST", body: "{}" })).json());
+  assert.equal(other.changed, true);
+  await doneThenUndo();
+  assert.deepEqual(writes(page), ["notices/n-4/done", "notices/n-3/done", "notices/n-1/done", "notices/n-4/reopen"]);
+  // With no other window and no failure, each of them comes back.
+  page.answers = { notices: one };
+  await page.evaluate(() => fetch("/api/notices/n-3/reopen", { method: "POST", body: "{}" }));
+  await page.reload();
+  await button(page, "Done").waitFor();
+  await doneThenUndo();
+  assert.deepEqual(writes(page), ["notices/n-4/done", "notices/n-3/done", "notices/n-1/done", "notices/n-4/reopen", "notices/n-3/reopen", "notices/n-1/reopen"]);
+  assert.deepEqual(page.errors, []);
+  await page.close();
+});
+
 test("the engine refuses Undo: it goes away until the engine says it again", async () => {
   const page = await at(DESKTOP, { "POST items/s-901/undo": 409 }, CODE);
   await button(page, "Done").click();

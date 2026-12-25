@@ -1,12 +1,13 @@
 // The answer of the person to one thing of the brief, and the way back. The page and the row show an answer at once.
 // The engine says when there is a way back, so a page offers Undo only then. A step goes on when its page closes.
 import { onDestroy } from "svelte";
+import { SvelteMap } from "svelte/reactivity";
 import { get, own, post, silence, type Item } from "../api";
 import type { Verb } from "../act";
 import { doneNotice, type Notice } from "../notices";
 import { removeWatch, restoreWatch } from "../watches";
 import { find } from "./brief";
-import { moment, type Live } from "./load.svelte.ts";
+import { KEEP, moment, type Live } from "./load.svelte.ts";
 import { change } from "./motion";
 import { nav, open } from "./nav.svelte.ts";
 import { tell } from "./notice.svelte.ts";
@@ -28,11 +29,12 @@ type Step = {
   wrong: string;
   /** What the engine said about the last answer. */
   made?: Made;
-  /** What brought the thing to the brief, and ended with the answer: notices and watches. */
+  /** What brought the thing to the brief, and ended with this answer: notices and watches. The way back brings back only these. */
   told: string[];
 };
-const steps: Record<string, Step> = $state({});
-/** The end of the last step of each page. */
+/** The steps of the last pages, the newest at the end. */
+export const steps = new SvelteMap<string, Step>();
+/** The end of the step of each page, while it runs. */
 const runs = new Map<string, Promise<unknown>>();
 /** What the page of the thing reads. */
 type Doc = Pick<Live<unknown>, "since" | "write">;
@@ -52,23 +54,24 @@ type Doc = Pick<Live<unknown>, "since" | "write">;
  */
 export function step(page: string, doc: Doc): Pick<Step, "now" | "shows" | "wrong" | "made"> & { late: boolean; yours: boolean; back: boolean } {
   const shows = () => {
-    const it = steps[page];
+    const it = steps.get(page);
     return it && doc.since < it.at ? it.shows : "";
   };
   onDestroy(() => {
-    if (steps[page] && !steps[page].now) steps[page].wrong = "";
+    const it = steps.get(page);
+    if (it && !it.now) it.wrong = "";
   });
   return {
-    get now() { return steps[page]?.now ?? ""; },
+    get now() { return steps.get(page)?.now ?? ""; },
     get shows() { return shows(); },
-    get made() { return shows() === "goes" ? steps[page].made : undefined; },
-    get yours() { return steps[page]?.now === "goes" || !!steps[page]?.yours; },
+    get made() { return shows() === "goes" ? steps.get(page)?.made : undefined; },
+    get yours() { return steps.get(page)?.now === "goes" || !!steps.get(page)?.yours; },
     get back() {
-      const it = steps[page];
+      const it = steps.get(page);
       return !it || (!it.now && shows() !== "back" && it.yours !== false && doc.since >= it.refused);
     },
-    get late() { return !!shows() && !steps[page].now; },
-    get wrong() { return steps[page]?.wrong || (this.late ? `Iris ${shows() === "goes" ? "has your answer" : "took your answer back"}, but it could not read this again. It tries again in a minute.` : ""); },
+    get late() { return !!shows() && !steps.get(page)?.now; },
+    get wrong() { return steps.get(page)?.wrong || (this.late ? `Iris ${shows() === "goes" ? "has your answer" : "took your answer back"}, but it could not read this again. It tries again in a minute.` : ""); },
   };
 }
 
@@ -85,9 +88,14 @@ export function why(error: unknown, otherwise: string, read = false): string {
 function run(page: string, now: "goes" | "back", told: string[], doc: Doc, work: () => Promise<unknown>, ends: (id: string) => Promise<unknown>, otherwise: string): Promise<unknown> {
   // Its name of now: when the step fails, the lists can be without it.
   const about = find(known(), [page])?.title;
-  const was = steps[page];
-  change(() => (steps[page] = { now, shows: now, at: Infinity, yours: steps[page]?.yours, refused: 0, wrong: "", told }));
-  const mine = steps[page];
+  const was = steps.get(page);
+  const mine: Step = $state({ now, shows: now, at: Infinity, yours: was?.yours, refused: 0, wrong: "", told });
+  change(() => {
+    steps.delete(page);
+    steps.set(page, mine);
+    // An old one goes away. A step that runs stays, and so does the one of the open page.
+    for (const [old, { now }] of steps) if (steps.size > KEEP && !now && old !== page && old !== nav.page) steps.delete(old);
+  });
   const from = moment();
   const end = doc.write(async () => {
     const made = (await work().catch((e: { status?: number }) => {
@@ -99,14 +107,21 @@ function run(page: string, now: "goes" | "back", told: string[], doc: Doc, work:
     mine.made = now === "goes" ? made : undefined;
     mine.at = moment();
     // What brought the thing goes with it. If that fails, it is a row of its own again, so nothing is lost.
-    await Promise.allSettled(told.map(ends));
+    const ended = await Promise.allSettled(told.map(ends));
+    // One that was done already belongs to another window, so the way back does not touch it.
+    if (now === "goes") mine.told = told.filter((_, i) => ended[i].status === "fulfilled" && (ended[i].value as Made)?.changed !== false);
   });
+  const over = () => runs.get(page) === end && runs.delete(page);
   end.then(
-    () => change(() => (mine.now = "")),
+    () => {
+      over();
+      change(() => (mine.now = ""));
+    },
     (e: unknown) => {
+      over();
       const wrong = why(e, otherwise, doc.since > from);
       // The page shows what it had before this step. That can be an earlier step, which `doc` does not have yet.
-      change(() => Object.assign(mine, { now: "", wrong, shows: was?.shows ?? "", at: was?.at ?? 0, made: was?.made }));
+      change(() => Object.assign(mine, { now: "", wrong, shows: was?.shows ?? "", at: was?.at ?? 0, made: was?.made, told: was?.told ?? [] }));
       // The person is on another page, so this one cannot say it. When it opens again, it says it too.
       if (nav.page !== page) tell({ text: wrong, about, step: { label: "Open", act: () => open(page, { place: "brief" }) }, bad: true });
     },
@@ -118,16 +133,16 @@ function run(page: string, now: "goes" | "back", told: string[], doc: Doc, work:
 /** The person answered the thing of `page`. `said`: what its row says now. `work` gives the answer to the engine. `side`: where the row goes. */
 export function answer(page: string, said: string, doc: Doc, work: () => Promise<unknown>, side: "done" | "later" = "done"): void {
   // The thing comes back now, so this press counts a moment later. If it did not come back, there is nothing to answer.
-  if (steps[page]?.now === "back") return void runs.get(page)?.then(() => answer(page, said, doc, work, side), () => {});
-  if (steps[page]?.now) return;
+  if (steps.get(page)?.now === "back") return void runs.get(page)?.then(() => answer(page, said, doc, work, side), () => {});
+  if (steps.get(page)?.now) return;
   const told = (find(known(), [page])?.told ?? []).filter((id) => id !== page);
   settle(page, said, side, run(page, "goes", told, doc, work, (id) => (id.startsWith("n-") ? doneNotice(id) : removeWatch(id)), "Iris could not save your answer. Try again."));
 }
 
 /** The person takes the answer back. Its notices and its watches come back with it. */
 export function takeBack(page: string, doc: Doc, work: () => Promise<unknown>): void {
-  if (steps[page]?.now) return;
-  const told = steps[page]?.told ?? [];
+  if (steps.get(page)?.now) return;
+  const told = steps.get(page)?.told ?? [];
   unsettle(page, run(page, "back", told, doc, work, (id) => (id.startsWith("n-") ? reopenNotice(id) : restoreWatch(id)), "Iris could not take this back. Try again."));
 }
 
