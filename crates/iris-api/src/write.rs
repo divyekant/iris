@@ -205,16 +205,31 @@ fn state_in(
         Some(d) => change(store, c, d, 0, now_ms)?,
         None => (None, false),
     };
+    let draft_row = draft;
     let draft = draft.map(|d| format_id(Kind::Draft, d));
     // A stopped write with a draft says how the next press of Send writes
     // it (draft change spec, section 5).
     // `newer_mail` says why a reply has no change: a newer mail came into
     // its thread (issue #1077).
-    let stopped = |why: &str| match &draft {
-        Some(_) if newer_mail => json!({"state": "stopped", "reason": why, "draft": draft,
-                                         "change": change, "newer_mail": true}),
-        Some(_) => json!({"state": "stopped", "reason": why, "draft": draft, "change": change}),
-        None => json!({"state": "stopped", "reason": why, "draft": draft}),
+    // `left` keeps the client from a second mail: "yes" when the draft went
+    // out, and "maybe" while the claim of a send has no definite end.
+    let left = match draft_row {
+        _ if sent => Some("yes"),
+        Some(d) if claimed(c, d)? => Some("maybe"),
+        _ => None,
+    };
+    let stopped = |why: &str| {
+        let mut v = json!({"state": "stopped", "reason": why, "draft": draft});
+        if draft.is_some() {
+            v["change"] = json!(change);
+        }
+        if newer_mail {
+            v["newer_mail"] = json!(true);
+        }
+        if let Some(left) = left {
+            v["left"] = json!(left);
+        }
+        v
     };
     if let Some(send) = send {
         let (s, why, decided_at): (String, Option<String>, Option<i64>) = c.query_row(
@@ -259,6 +274,15 @@ fn state_in(
         "approved" | "applied" => json!({"state": "saving"}),
         _ => stopped(reason.as_deref().unwrap_or("Iris could not save the mail.")),
     }))
+}
+
+/// True if a send claimed the draft and no answer proves that it did not run.
+fn claimed(c: &Connection, draft: i64) -> rusqlite::Result<bool> {
+    c.query_row(
+        "SELECT EXISTS (SELECT 1 FROM ledger_send WHERE draft_id = ?1)",
+        [draft],
+        |r| r.get(0),
+    )
 }
 
 /// How the next press of Send writes the draft `draft` of a stopped write

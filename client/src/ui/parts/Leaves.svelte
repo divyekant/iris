@@ -35,11 +35,11 @@
     box.scrollIntoView({ block: box.offsetHeight > screen.high / 2 ? "start" : "nearest" });
   });
   const note = $derived.by(() => {
-    if (way.state === "sent") return "Sent";
+    if (reply.left || way.state === "sent") return reply.left !== "maybe" ? "Sent" : "Iris does not know if this mail left";
     if (way.state === "stopped") return `This mail did not leave. ${way.reason}`;
     if (way.state === "review") return "Waits for your yes";
     if (reply.gone) return "Leaves now";
-    if (way.state === "saving") return "Leaves in one minute";
+    if (way.state === "saving") return "Iris saves it";
     if (!way.sending) return "Waits, because sending is off";
     if (way.bcc_check) return `Waits, because Iris did not check yet that ${PROVIDER[way.bcc_check] ?? way.bcc_check} hides Bcc`;
     return left ? `Leaves in ${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}` : "Leaves now";
@@ -56,7 +56,9 @@
       {#if out.form?.files?.length}<small class="fine muted">{fileLine(out.form.files)}</small>{/if}
       {#if leaves && !reply.gone}<Track part={1 - left / HOLD} label="The time until it leaves" />{/if}
     </Mine>
-    {#if way.state === "waiting" && !way.sending}
+    {#if way.state === "stopped" && way.left}
+      <p class="note" role="status">{way.left === "yes" ? way.reason : "Iris began to send it and got no answer. Look for it in your sent mail before you write it again."}</p>
+    {:else if way.state === "waiting" && !way.sending}
       <p class="note" role="status">Your mail waits in the Outbox. To turn sending on, run this on the machine that runs Iris:</p>
       <Command text="iris sending on" />
     {:else if way.state === "waiting" && way.bcc_check}
@@ -65,6 +67,8 @@
     {:else if way.state === "review"}
       <p class="note" role="status">{way.reason ?? "Iris wants you to look at this mail before it leaves."}</p>
       <Way label="Open your brief" act={() => go("brief")} />
+    {:else if on && way.state === "saving"}
+      <p class="note" role="status">Iris saves your mail. Then it waits one minute, so that you can stop it.</p>
     {:else if on}
       <!-- These words do not change with the clock, so a screen reader says them once. -->
       <p class="note" role="status">{reply.gone ? "The mail leaves now. Nobody can stop it any more." : "Your mail leaves in one minute. Until then, you can stop it."}</p>

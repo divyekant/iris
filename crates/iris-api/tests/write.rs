@@ -1134,6 +1134,54 @@ async fn stopped_write(s: &Arc<Store>) -> String {
     cs
 }
 
+/// A stopped write says if its mail left all the same, so that no form
+/// offers it a second time: the person sent the draft from Gmail, or a
+/// claimed send has no definite end.
+#[tokio::test]
+async fn a_stopped_write_says_if_its_mail_left() {
+    let dir = temp("left");
+    let s = store(&dir);
+    let (_, v) = call(
+        &s,
+        "POST",
+        "/api/write",
+        Some(new_mail(KEY, json!(["new_recipient"]))),
+    )
+    .await;
+    let path = format!("/api/write/{}", v["write"].as_str().unwrap());
+    made(&s);
+    let (_, st) = call(&s, "GET", &path, None).await;
+    assert_eq!(st, json!({"state": "saving"}));
+    s.write(|tx| Ok(tx.execute("UPDATE draft SET sent_at = 1, sent_message = 'g-9'", [])?))
+        .unwrap();
+    let (_, st) = call(&s, "GET", &path, None).await;
+    assert_eq!(
+        st,
+        json!({"state": "stopped", "reason": "The mail went out from Gmail.", "draft": "d-1",
+               "change": null, "left": "yes"})
+    );
+    // The claim of a send stays after 24 hours with no sent copy.
+    s.write(|tx| {
+        tx.execute("UPDATE draft SET sent_at = NULL, sent_message = NULL", [])?;
+        tx.execute(
+            "INSERT INTO ledger_send (draft_id, ledger_id) SELECT 1, min(id) FROM ledger",
+            [],
+        )?;
+        tx.execute_batch(
+            "DROP TRIGGER write_send_update;
+             UPDATE write_send SET created_at = created_at - 86400000;",
+        )?;
+        Ok(())
+    })
+    .unwrap();
+    let (_, st) = call(&s, "GET", &path, None).await;
+    assert_eq!(
+        (&st["state"], &st["left"]),
+        (&json!("stopped"), &json!("maybe")),
+        "{st}"
+    );
+}
+
 /// A stopped write with a Gmail draft offers a change in place, and the
 /// form reads the content of the draft (draft change spec, section 5).
 /// A press with the draft targets the draft, not the account.

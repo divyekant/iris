@@ -19,6 +19,8 @@ const NEXT = { ...START, parent: { ...START.parent, id: "m-12" } };
 const saved = () => JSON.parse(window.sessionStorage.getItem(`iris.write.t-${count}`) ?? "null");
 const taken = () => JSON.parse(window.sessionStorage.getItem(`iris.write.t-${count}.taken`) ?? "null");
 
+const WAITS = () => ({ state: "waiting", draft: "d-3", sending: true, leaves_at: new Date(Date.now() + 60_000).toISOString() });
+
 /** A fake engine. A test changes its answers. An answer is [status, body], a promise of it, or "lost". */
 let engine, asked, count = 0;
 const posts = (path) => asked.filter((a) => a.method === "POST" && (!path || a.path === path));
@@ -29,7 +31,7 @@ beforeEach(() => {
   count++;
   asked = [];
   engine = {
-    start: START, draft: [404, { error: "Not found." }], on: true, account: null, way: { state: "saving" },
+    start: START, draft: [404, { error: "Not found." }], on: true, account: null, way: WAITS(),
     write: () => [201, { write: "cs-5" }], stop: () => ((engine.way = { state: "stopped", reason: "Cancelled in the outbox.", draft: "d-3", change: "update" }), [200, {}]),
     intent: () => [200, { body: "Hi Dana, I sign on Wednesday.", based_on: "m-9" }],
   };
@@ -73,14 +75,18 @@ async function open(props = {}) {
 test("Send gives the mail to the engine once, and Stop it gives the words back with a new key", async () => {
   const page = await open();
   page.words("Hi Dana, yes.");
+  engine.way = { state: "saving" };
   await page.press("Send");
-  await page.says("Your mail leaves in one minute. Until then, you can stop it.");
+  await page.says("Iris saves your mail. Then it waits one minute, so that you can stop it.");
+  assert.ok(!page.target.textContent.includes("Leaves in"), "Nobody knows yet when it leaves.");
+  assert.ok(page.button("Stop it"));
   assert.equal(page.field(), null, "One mail: the field is gone.");
   assert.equal(saved(), null);
   const [first] = posts("write");
   assert.deepEqual({ ...first.body, key: "" }, { thread: `t-${count}`, parent: "m-9", to: ["dana@acme.example"], cc: [], body: "Hi Dana, yes.", key: "", flags: [] });
   engine.way = { state: "waiting", draft: "d-3", sending: true, leaves_at: new Date(Date.now() + 42_500).toISOString() };
   await page.says("Leaves in 0:4");
+  await page.says("Your mail leaves in one minute. Until then, you can stop it.");
   await page.press("Stop it");
   await page.says("Stopped. It does not leave.");
   assert.equal(posts().at(-1).path, "outbox/d-3/cancel");
@@ -503,6 +509,24 @@ test("a mail of the old look that stops before it has a draft says what can be m
   page = await open();
   await page.says("Iris has only To and the words of this mail.");
   page.destroy();
+});
+
+test("a mail that left all the same, or perhaps, never comes back as words to send", async () => {
+  for (const [left, says] of [["yes", "The mail went out from Gmail."], ["maybe", "Look for it in your sent mail before you write it again."]]) {
+    count++;
+    engine.way = WAITS();
+    let page = await open();
+    page.words("Hi Dana, yes.");
+    await page.press("Send");
+    await page.says("Your mail leaves in one minute.");
+    engine.way = { state: "stopped", reason: left === "yes" ? "The mail went out from Gmail." : "unknown: Gmail shows no sent message", draft: "d-3", change: null, left };
+    await page.says(says);
+    assert.equal(page.field().value, "", "The field is for the next mail.");
+    assert.ok(!page.button("Stop it"));
+    assert.ok(!page.target.textContent.includes("did not leave"));
+    assert.deepEqual([saved()?.body ?? "", taken()], ["", null]);
+    page.destroy();
+  }
 });
 
 test("with no storage in the browser, a mail on its way and its words stay in the window", async () => {

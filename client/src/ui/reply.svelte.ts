@@ -142,8 +142,10 @@ export class Reply {
     return this.at?.outbox.data?.sending.on === false ? "Sending is off, so your mail waits in the Outbox. To turn it on, run iris sending on." : "";
   });
   readonly state = $derived<WriteState>(this.out?.live.data ?? { state: "saving" });
+  /** The mail left, or nobody knows: the person sent the draft from Gmail, or a send has no answer. It never comes back as words to send. */
+  readonly left = $derived(this.state.state === "sent" ? "yes" : this.state.state === "stopped" ? this.state.left : undefined);
   /** The mail is on its way, and the field for words is not there. */
-  readonly going = $derived(!!this.out && this.state.state !== "sent");
+  readonly going = $derived(!!this.out && !this.left);
   /** The field for the words, for `words` of the answers of a page. Nothing while the mail is on its way, or when Iris cannot send. */
   readonly words = $derived(this.start && !this.going && !this.#blocked ? this.#words() : undefined);
   /** The names of the people that get it: "Dana Whitfield and 2 others". */
@@ -469,12 +471,12 @@ export class Reply {
     if (this.users && this.going) this.#timer = setTimeout(() => void this.#look(), this.every);
     else this.#rest();
   }
-  /** The mail left, or it does not leave: the words of the person come back with a new key. */
+  /** The mail left (`left`), or it does not leave: the words of the person come back with a new key. */
   async #ended(): Promise<void> {
     const { out, state } = this;
     if (!out || (state.state !== "sent" && state.state !== "stopped")) return;
     const mine = this.#mine;
-    if (state.state === "sent") {
+    if (state.state === "sent" || state.left) {
       keep(`${this.#place}.taken`);
       return change(() => {
         // The next words are a new reply.
