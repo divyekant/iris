@@ -159,15 +159,15 @@ test("a mail that the engine can have keeps its key and its parent when a newer 
   page.destroy();
 });
 
-test("a warning about a new address marks each address that you did not write to in this conversation", async () => {
-  engine.start = { ...START, cc: ["lena@acme.example"], conversation: [{ ...START.conversation[0], id: "m-8", you: true, to: "Lena <lena@acme.example>" }, ...START.conversation] };
+test("a warning about a new address marks each address, also one that is a name in an old header", async () => {
+  engine.start = { ...START, cc: ["lena@acme.example"], conversation: [{ ...START.conversation[0], id: "m-8", you: true, to: '"dana@acme.example" <lena@acme.example>' }, ...START.conversation] };
   const page = await open();
   page.words("Hi Dana");
   engine.write = () => [409, { error: "Look at the warnings.", flags: ["new_recipient"] }];
   await page.press("Send");
   await page.says("You never wrote to one of these addresses.");
   await page.press("Add people");
-  assert.deepEqual([...page.target.querySelectorAll(".look")].map((x) => x.title), ["dana@acme.example"]);
+  assert.deepEqual([...page.target.querySelectorAll(".look")].map((x) => x.title), ["dana@acme.example", "lena@acme.example"]);
   page.destroy();
 });
 

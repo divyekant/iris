@@ -158,8 +158,6 @@ export class Reply {
   /** The person wrote to an older mail than the newest one. */
   readonly #newer = $derived(this.touched && !!this.start && !!this.#from?.parent && this.#from.parent !== this.start.parent.id);
   readonly #known = $derived(new Set([...(this.start?.to ?? []), ...(this.start?.cc ?? []), ...(this.start?.all ?? []), ...(this.start?.conversation ?? []).map((m) => m.from.address ?? "")].map((a) => a.toLowerCase())));
-  /** The people that the person wrote to in this conversation. */
-  readonly #met = $derived(new Set((this.start?.conversation ?? []).flatMap((m) => (m.you ? (m.to ?? "").toLowerCase().split(/[\s,;<>"]+/) : []))));
   /** What to check before Send: a warning of the engine, a newer mail, or a day that Iris chose. */
   readonly #check = $derived.by(() => {
     if (this.#flags.length) return this.#warning();
@@ -181,11 +179,11 @@ export class Reply {
     const [first, ...rest] = list.map((a) => this.name(a));
     return !rest.length ? (first ?? "") : rest.length === 1 ? `${first} and ${rest[0]}` : `${first} and ${rest.length} others`;
   }
-  /** The engine warns about people, and this address can be the one. The engine does not say which one it is. */
-  strange = (address: string): boolean => {
-    const a = address.toLowerCase();
-    return (this.#flags.includes("new_recipient") && !this.#met.has(a)) || (this.#flags.includes("outside_thread") && !this.#known.has(a));
-  };
+  /**
+   * The engine warns about people, and this address can be the one. The engine does not say which one it is, and the
+   * header of an old mail is no proof that you wrote to an address. So a warning about a new address marks each one.
+   */
+  strange = (address: string): boolean => this.#flags.includes("new_recipient") || (this.#flags.includes("outside_thread") && !this.#known.has(address.toLowerCase()));
   /** The first address of a line that is not complete. */
   bad = (field: Field): string | undefined => this.people[field].list.find((a) => !valid(a));
 

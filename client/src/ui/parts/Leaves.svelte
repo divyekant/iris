@@ -3,6 +3,7 @@
   in the page after the mails. It shows nothing before Send, and after a stop the words are back in the field.
 -->
 <script lang="ts">
+  import { NO_ANSWER } from "../../api";
   import { fileLine, PROVIDER } from "../../format";
   import { go } from "../nav.svelte.ts";
   import type { Reply } from "../reply.svelte.ts";
@@ -57,7 +58,7 @@
       {#if leaves && !reply.gone}<Track part={1 - left / HOLD} label="The time until it leaves" />{/if}
     </Mine>
     {#if way.state === "stopped" && way.left}
-      <p class="note" role="status">{way.left === "yes" ? way.reason : "Iris began to send it and got no answer. Look for it in your sent mail before you write it again."}</p>
+      <p class="note" role="status">{way.left === "yes" ? way.reason : NO_ANSWER}</p>
     {:else if way.state === "waiting" && !way.sending}
       <p class="note" role="status">Your mail waits in the Outbox. To turn sending on, run this on the machine that runs Iris:</p>
       <Command text="iris sending on" />
@@ -80,7 +81,13 @@
 <style>
   /* Above it stands the strip of the phone, and below it the answers. */
   .leaves {
-    scroll-margin: 72px 0 max(112px, var(--room));
+    scroll-margin: 72px 0 112px;
+  }
+  /* The bar of the phone. More than its room moves the whole window. */
+  @media (max-width: 880px) {
+    .leaves {
+      scroll-margin-bottom: var(--room);
+    }
   }
   small {
     margin-top: 4px;
