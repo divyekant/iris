@@ -23,6 +23,8 @@ function go(question: string): void {
  * the page shows the new one at once, and it goes to the engine after the other one.
  */
 export function begin(question: string): void {
+  // A question that failed came back to the field of its own talk. Words that the person wrote there stay.
+  if (thread.turns.some((turn) => turn.error && turn.question === thread.draft.trim())) thread.draft = "";
   if (!thread.busy) {
     thread.turns = [];
     return go(question);

@@ -263,8 +263,9 @@ test("a topic that Iris suggests is in the results, and Enter opens it before Ir
   await page.close();
 });
 
-test("a question that fails after the person asked another one does not come back in the new talk", async () => {
+test("a question that fails before or after the next one does not come back in the new talk", async () => {
   const page = await start(DESKTOP, "#/find");
+  const main = page.locator("main");
   let fail = () => {};
   const wait = new Promise((done) => (fail = done));
   await page.route(/api\/ask$/, async (route) => {
@@ -273,14 +274,29 @@ test("a question that fails after the person asked another one does not come bac
     await wait;
     await route.fulfill({ status: 500, json: { error: "The model did not answer." } });
   });
-  for (const text of ["What is the first thing?", "What is the second thing?"]) {
+  const ask = async (text) => {
     await field(page).fill(text);
     await field(page).press("Enter");
-    await page.locator("main").getByText(text).waitFor();
-  }
+    await main.getByRole("heading", { level: 1, name: text }).waitFor();
+  };
+  // It fails after the next one.
+  await ask("What is the first thing?");
+  await ask("What is the second thing?");
   fail();
-  await page.locator("main").getByText("Here it is.").waitFor();
-  assert.equal(await page.locator("main").getByRole("textbox").inputValue(), "");
+  await main.getByText("Here it is.").waitFor();
+  assert.equal(await main.getByRole("textbox").inputValue(), "");
+  // It fails before the next one: its own page has it in the field, and the next page does not.
+  await ask("What is the first word?");
+  await main.getByText("The model did not answer.").waitFor();
+  assert.equal(await main.getByRole("textbox").inputValue(), "What is the first word?");
+  await ask("What is the third thing?");
+  await main.getByText("Here it is.").waitFor();
+  assert.equal(await main.getByRole("textbox").inputValue(), "");
+  // Words that the person wrote stay.
+  await main.getByRole("textbox").fill("And the hotel?");
+  await ask("What is the fourth thing?");
+  await main.getByText("Here it is.").waitFor();
+  assert.equal(await main.getByRole("textbox").inputValue(), "And the hotel?");
   await page.close();
 });
 
