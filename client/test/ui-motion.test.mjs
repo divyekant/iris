@@ -41,7 +41,7 @@ const tops = (page, words) => page.evaluate((words) => words.map((w) => {
 
 test("the first frame of a change shows each part where it stood, and the last frame where it belongs", async () => {
   const page = await start(DESKTOP, "#/brief/c-3");
-  const words = ["Four things", "Sign in to Gmail", "Topics", "Northwind contract", "The thing c-3", "Legal changed", "Check this first", "Line 3"];
+  const words = ["Four things", "Sign in to Gmail", "Topics", "Northwind contract", "The thing c-3", "Legal changed", "Check this first", "Line 2"];
   const old = await tops(page, words);
   await press(page, "Approve");
   assert.deepEqual(await tops(page, words), old, "Nothing jumps when the answer opens.");
@@ -148,7 +148,7 @@ test("Next goes through all things of the sample list, and each row leaves when 
 
 test("a day of the calendar and an older mail open in one move too, and words that you type show at once", async () => {
   const page = await start(DESKTOP, "#/brief/c-3");
-  const words = ["Legal changed", "Check this first", "Line 3"];
+  const words = ["Legal changed", "Check this first", "Line 2"];
   const old = await tops(page, words);
   for (const name of ["Later", "Pick a date"]) {
     await press(page, name);
