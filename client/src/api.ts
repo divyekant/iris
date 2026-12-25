@@ -95,14 +95,14 @@ export type Brief = {
   strangers: Section;
   hostile: number;
   not_understood: number;
-  /** The changes that Iris could not confirm (spec 2 section 7.3): the count of their messages, and their entries, until you dismiss the line. */
-  unconfirmed?: { messages: number; entries: string[]; more?: number; waiting?: number };
+  /** The changes that Iris could not confirm (spec 2 section 7.3): the count of their messages, and their entries, until you dismiss the line. `older` counts the messages of the `more` entries that `entries` does not name. */
+  unconfirmed?: { messages: number; entries: string[]; more?: number; older?: number; waiting?: number };
   /** While the first sync runs: the brief covers the mail from this date (spec 1 section 4.2). */
   oldest_fetched?: string | null;
   /** The stored triage proposal: the messages of the triage actions that wait for your review, for each verb. */
   proposal?: { count: number; verbs: Record<string, number> } | null;
-  /** What Iris did without you: `count` is `hidden` and the messages of the actions that a rule approved (`verbs`). */
-  handled?: { count: number; verbs: Record<string, number> };
+  /** What Iris did without you: `count` is `hidden` and the messages of the actions that a rule decided (`verbs`), also of the ones that wait. `today` is the mails that a rule changed today. */
+  handled?: { count: number; verbs: Record<string, number>; today?: number };
   /** One entry for each `bundle` rule that bundles items (spec 2 section 6.4): the newest items, at most 20. */
   bundles?: Bundle[];
   /** The count of items that a `hide` rule leaves out of the brief. */

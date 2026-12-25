@@ -1,8 +1,9 @@
 // Fixtures: the changes of a topic (POST /api/matters…), as the engine answers.
 import { items, lease, matters, matterViews, members } from "./fixtures.ts";
+import { kept } from "./records.ts";
 import type { Item, Matter, MatterView } from "../src/api";
 
-const ALL = [...items, lease];
+const ALL = [...items, ...kept, lease];
 const LIVE = (id: string) => ALL.find((i) => i.id === id);
 const inside = (view: MatterView) => [...view.items.commitment, ...view.items.conversation, ...view.items.record, ...(view.items.signal ?? [])];
 /** Each thing names the topic of the person that has it, so the answer about the thing and the answer about the topic agree. */

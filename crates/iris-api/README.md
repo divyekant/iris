@@ -88,7 +88,7 @@ The text of a message is data. Show it as text, never as markup.
 | `hostile` | The count of hostile mail of the last 7 days. |
 | `not_understood` | The count of messages that the model failed 3 times. |
 | `proposal` | The triage proposal: `{"count", "verbs": {"archive": 412}}`, the count of messages of the actions of the open triage changesets that are `proposed` or `in_review` (specification 2, section 5.4). A changeset that the person set aside does not count. The engine stores these changesets (`iris-triage`), and `/api/changesets` lists them. |
-| `handled` | What Iris did without the person: `{"count", "verbs"}`. `verbs` counts the messages of the actions that a rule decided, for each verb (`/api/handled` lists them). `count` is `hidden` and these messages together. |
+| `handled` | What Iris did without the person: `{"count", "verbs", "today"}`. `verbs` counts the messages of the actions that a rule decided, for each verb (`/api/handled` lists them). `count` is `hidden` and these messages together. Both also count the actions that wait, that a rule refused and that failed. `today` is the count of the mails that the changes of today changed. A change belongs to the day of its `at` in `/api/ledger`, in the time zone of the owner, so a change that starts before midnight and ends after it is of the day before. Each mail counts one time, and only while no undo brought it back. |
 | `later` | What the person set aside: `{"count", "things", "next", "away"}`. The first 20 things of `/api/later`. `away` holds the day of each change, job, sender, matter, rule proposal and watch that is away, by ID. See [Later](#later). |
 | `review` | `{"changesets", "actions"}`: the count of the actions that wait for a person (`proposed` or `in_review`, specification 2, section 5.5) in the open changesets of `/api/changesets`, and of those changesets. A changeset whose new revision is a draft is not open, so it is not counted. A changeset that the person set aside is not counted. |
 | `oldest_fetched` | The date of the oldest fetched message that is not gone, or `null`. While the first sync continues, the brief covers only the mail from this date (specification 1, section 4.2). |
@@ -102,8 +102,9 @@ for an item in `items`, the IDs of the newer items whose `duplicate_of` is that
 item (specification 1, section 7.5). The brief shows such a pair once, so the
 newer item is not in `items` and not in `count`. A list with signals has `mailed`:
 for each signal in `items`, the date of the mail that made it (`{"s-4": "2026-11-16T09:00:00Z"}`),
-or the time when Iris made it if the mail is gone. The `created` time of a signal does not
-give the order of the mails, because Iris reads the newest thread first.
+also when the mail left the mailbox, or the time when Iris made the signal if Iris does not
+have the mail any more. The `created` time of a signal does not give the order of the mails,
+because Iris reads the newest thread first.
 
 An item of a list field, of a bundle or of a page of `/api/brief/{section}`
 has `"ready": ["draft"]` when Iris prepared a reply for it (card R3-09): the

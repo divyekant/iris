@@ -7,6 +7,9 @@ import ActivityOutbox from "./places/ActivityOutbox.svelte";
 import Held from "./places/Held.svelte";
 import TopicPage from "./places/TopicPage.svelte";
 import Topics from "./places/Topics.svelte";
+import RecordPage from "./places/RecordPage.svelte";
+import Records from "./places/Records.svelte";
+import TypePage from "./places/TypePage.svelte";
 import MailPage from "./places/MailPage.svelte";
 import Brief from "./places/Brief.svelte";
 import Ask from "./places/Ask.svelte";
@@ -25,12 +28,15 @@ export const LISTS: Record<string, Component | undefined> = {
   "activity/outbox": ActivityOutbox,
   "activity/history": ActivityHistory,
   "find/topics": Topics,
+  "find/records": Records,
 };
 
 /** The pages: the first pattern that fits the page word of the address wins. A component gets that word as `id`, if it asks for it. */
 export const PAGES: [RegExp, Component<{ id: string }> | Component][] = [
   [/^held$/, Held],
   [/^g-/, TopicPage],
+  [/^type\//, TypePage],
+  [/^r-/, RecordPage],
   [/^m-/, MailPage],
   [/^ask$/, Ask],
   [/^cs-/, Change],
