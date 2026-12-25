@@ -321,7 +321,8 @@ person in the last 5 minutes) has the header `x-iris-day: YYYY-MM-DD`, the
 date of the browser. A poll of a tab that nobody uses has no header. The
 header says only that the person is active. The API counts on the day of the
 owner (`today`), because the browser can have another date. A `POST` counts
-apart from its answer, so that no change waits for the measures:
+apart from its answer, so that no change waits for the measures. A change of
+the time zone counts in the new zone, so its use is on `today` too:
 
 - The first request of a day counts a use of that day. A `GET` counts before
   it runs, so a read of the measures already has the day.

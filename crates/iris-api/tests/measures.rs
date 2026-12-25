@@ -238,6 +238,29 @@ async fn a_change_with_no_read_after_it_is_a_use() {
     }
 }
 
+/// Invariant: a use is on `today`, also the change of the time zone itself.
+/// The owner says with it which zone is correct, so its use counts there.
+#[tokio::test]
+async fn a_change_of_the_zone_counts_in_the_new_zone() {
+    // These two zones never have the same date.
+    for (name, from, to) in [
+        ("to-east", "Etc/GMT+12", "Pacific/Kiritimati"),
+        ("to-west", "Pacific/Kiritimati", "Etc/GMT+12"),
+    ] {
+        let s = store(name);
+        s.set_time_zone(Some(from)).unwrap();
+        let req = Request::post("/api/zone")
+            .header(iris_api::measures::DAY, today())
+            .header("content-type", "application/json")
+            .body(Body::from(json!({ "zone": to }).to_string()))
+            .unwrap();
+        let (code, answer) = call(&s, req).await;
+        assert_eq!(code, StatusCode::OK, "{answer}");
+        let counted = wait_for_days(&s, 1);
+        assert_eq!(json!(counted), json!([get(&s).await["today"]]), "{to}");
+    }
+}
+
 /// Invariant: no change waits for the measures. Other threads hold each
 /// reader and the writer of the store, and many changes that use no
 /// connection still get their answer. After they are free, each day of the

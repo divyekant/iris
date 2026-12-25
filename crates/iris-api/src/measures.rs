@@ -483,7 +483,9 @@ impl Counter {
 /// A read (`GET`) counts before it runs, so a read of the measures includes
 /// its own use. A change must not wait for the measures: the count needs a
 /// connection of the store, and other requests can hold each one. So a
-/// change counts apart from its answer ([`Counter::count_later`]). When the
+/// change counts apart from its answer ([`Counter::count_later`]). A change
+/// of the time zone counts in the new zone, the one that the owner calls
+/// correct: so its use is on [`Measures::today`], as each other use. When the
 /// engine stops in the moment before that count, the count is lost, and the
 /// next request of the day makes it.
 pub async fn count(State(c): State<Counter>, req: Request, next: Next) -> Response {
