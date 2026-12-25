@@ -18,6 +18,7 @@
   import Icon from "./Icon.svelte";
   import Menu from "./Menu.svelte";
   import Mine from "./Mine.svelte";
+  import Name from "./Name.svelte";
   import type { Bar, ChipLook, FaceLook, Item } from "./types";
 
   let {
@@ -47,6 +48,8 @@
   const shut = () => change(() => ((open = false), (inner = undefined)));
   const place = $derived(screen.small ? spot() : null);
   let article = $state<HTMLElement>();
+  /** The height of the answers, which stand over the end of the page. What gets the keyboard comes into view above them. */
+  let high = $state(0);
   $effect(() => called(title));
   // A question of Iris is the only thing on its page that you can press.
   const asks = $derived(!!bar?.ask);
@@ -130,7 +133,7 @@
     {#if more.length}{@render seldom()}{/if}
   </div>
 {/if}
-<div class="scroll" onscroll={check} {@attach keep(address(nav))}>
+<div class="scroll" style:scroll-padding-bottom={bar && !screen.small ? `${high}px` : undefined} onscroll={check} {@attach keep(address(nav))}>
   <article class="page" class:wide={!aside} tabindex="-1" bind:this={article}>
     <div class="col">
       <div class="text" inert={asks}>
@@ -144,7 +147,7 @@
             {#if more.length && !screen.small}{@render seldom()}{/if}
           </div>
         {/if}
-        <h1 class={voice ? "voice" : "theirs"}>{title}</h1>
+        <h1 class={voice ? "voice" : "theirs"}><Name text={title} /></h1>
         {#if !face && line}<p class="about muted">{line}</p>{/if}
         {@render children?.()}
         {#if draft?.check}<div class="box look">{draft.check}</div>{/if}
@@ -153,7 +156,7 @@
         {#if screen.small && bar?.tell && dock.mode === "places"}<p class="box look">{bar.tell}</p>{/if}
       </div>
       {#if !screen.wide}{@render around()}{/if}
-      {#if bar && !screen.small}<Answers {...bar} />{/if}
+      {#if bar && !screen.small}<Answers {...bar} bind:high />{/if}
     </div>
     {#if screen.wide}{@render around()}{/if}
   </article>
@@ -267,6 +270,7 @@
       flex: 1;
       height: auto;
       overscroll-behavior: contain;
+      scroll-padding-bottom: var(--room);
       background: var(--color-page);
       touch-action: pan-y pinch-zoom;
     }
@@ -287,8 +291,19 @@
       background: var(--color-list);
     }
     .strip .back {
+      flex-wrap: wrap;
+      align-content: flex-start;
       justify-self: start;
       max-width: calc(100vw - 164px);
+      overflow: hidden;
+    }
+    .strip .back > :global(svg) {
+      height: 44px;
+    }
+    /* A name with no room for its first letters goes under the line, where nobody sees it. The arrow says it alone. */
+    .strip .back span {
+      flex: 1 0 40px;
+      line-height: 44px;
     }
     .strip .more {
       grid-column: 3;

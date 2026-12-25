@@ -9,12 +9,15 @@
   import Say from "./Say.svelte";
   import type { Bar } from "./types";
 
-  let { later, small = [], words, no, main, tell = "", ask }: Bar = $props();
+  let { later, small = [], words, no, main, tell = "", ask, high = $bindable(0) }: Bar & {
+    /** The height of the bar, for the page under it. */
+    high?: number;
+  } = $props();
   let days = $state(false);
   const steps = $derived(!!later || small.length > 0 || !!no || !!main);
 </script>
 
-<footer class="answers">
+<footer class="answers" bind:offsetHeight={high}>
   {#if ask}
     <div class="verbs asks" role="group" aria-label={ask.title} data-k="asks">
       <p><b>{ask.title}</b>{#if ask.text}<span>{ask.text}</span>{/if}</p>

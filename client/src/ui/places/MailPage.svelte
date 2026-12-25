@@ -217,8 +217,6 @@
   }
   .end {
     outline: 0;
-    /* The answers of the page stand over its lower end. */
-    scroll-margin-bottom: max(120px, var(--room, 0px));
   }
   /* The step comes after the words of the mail: the person sees the reason and the mail first. */
   .ways {

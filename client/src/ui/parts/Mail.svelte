@@ -9,6 +9,7 @@
   import Btn from "./Btn.svelte";
   import Face from "./Face.svelte";
   import Icon from "./Icon.svelte";
+  import Name from "./Name.svelte";
 
   let {
     from, you = false, date, text, quotes = [], square = false, address = false, to = "", bad = false, plain = false, shut = false, still = false, end,
@@ -51,7 +52,7 @@
 <article class="mail">
   <Face text={who.face} {square} />
   <header class="muted">
-    <b>{who.name}</b>
+    <b><Name text={who.name} /></b>
     {#if date}<time class="fine" datetime={date}>{agoAt(date)}</time>{/if}
     {#if who.note && (address || bad)}<span class="fine">{who.note}</span>{/if}
     {#if to}<span class="fine">{to}</span>{/if}

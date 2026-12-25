@@ -163,7 +163,7 @@ test("one mail, no mail and no answer have their own words", async () => {
   const total = { n: 1 };
   const page = await start(DESKTOP, (p) => engine(p, total));
   await page.getByRole("heading", { name: "One dangerous mail." }).waitFor();
-  await page.getByText("Iris keeps it out of your brief").waitFor();
+  await page.getByText("Iris keeps it out of your brief.", { exact: true }).waitFor();
   await page.close();
   const none = await start(PHONE, (p) => engine(p, { n: 0 }));
   await none.getByRole("heading", { name: "No dangerous mail." }).waitFor();
