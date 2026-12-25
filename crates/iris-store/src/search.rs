@@ -44,11 +44,14 @@ impl Query {
         })
     }
 
-    /// [`Query::parse`] for a text that the person still types: a word at the
-    /// end of the text also finds the longer words that start with it. A
-    /// space after the word, or quotes, ends the word. A filter value is
-    /// never open.
+    /// [`Query::parse`] for a text that the person still types: a text that
+    /// ends with a letter or a digit of a word also finds the longer words
+    /// that start with it. All other text at the end, such as a space or a
+    /// quote, ends the word. A phrase in quotes and a filter value are never
+    /// open.
     pub fn parse_open(text: &str) -> Result<Query> {
+        // SQLite ends the text of an FTS5 query at a NUL. Here it is a space.
+        let text = text.replace('\0', " ");
         let mut q = Query::default();
         let mut rest = text.trim_start();
         while !rest.is_empty() {
@@ -59,7 +62,7 @@ impl Query {
             let Some((name, tail)) = filter else {
                 // A word, a phrase, or a word with an unknown filter name.
                 let (token, quoted, tail) = next_token(rest);
-                q.open = !quoted && tail.is_empty();
+                q.open = !quoted && tail.is_empty() && token.ends_with(in_word);
                 rest = tail.trim_start();
                 q.terms.push(token);
                 continue;
@@ -263,6 +266,12 @@ fn like(v: &str) -> Value {
         .replace('%', "\\%")
         .replace('_', "\\_");
     format!("%{esc}%").into()
+}
+
+/// A character of a word: a letter, a digit, or an accent that stands after
+/// its letter (`e` and U+0301).
+fn in_word(c: char) -> bool {
+    c.is_alphanumeric() || ('\u{300}'..='\u{36f}').contains(&c)
 }
 
 /// Take one token: a string in quotes (the quotes removed), or the text up
