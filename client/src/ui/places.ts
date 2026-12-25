@@ -7,6 +7,7 @@ import ActivityOutbox from "./places/ActivityOutbox.svelte";
 import Find from "./places/Find.svelte";
 import Held from "./places/Held.svelte";
 import Seek from "./places/Seek.svelte";
+import Shelves from "./places/Shelves.svelte";
 import TopicPage from "./places/TopicPage.svelte";
 import Topics from "./places/Topics.svelte";
 import RecordPage from "./places/RecordPage.svelte";
@@ -31,6 +32,7 @@ import NoticePage from "./places/NoticePage.svelte";
 import Signal from "./places/Signal.svelte";
 import Settings from "./places/Settings.svelte";
 import Mode from "./places/settings/Mode.svelte";
+import Model from "./places/settings/Model.svelte";
 import Rule from "./places/settings/Rule.svelte";
 import Rules from "./places/settings/Rules.svelte";
 import Suggested from "./places/settings/Suggested.svelte";
@@ -43,6 +45,10 @@ import AddAccount from "./places/settings/AddAccount.svelte";
 export const LISTS: Record<string, Component | undefined> = {
   brief: Brief,
   find: Find,
+  "find/todo": Shelves,
+  "find/conversations": Shelves,
+  "find/alerts": Shelves,
+  "find/reading": Shelves,
   activity: Activity,
   "activity/jobs": ActivityJobs,
   "activity/outbox": ActivityOutbox,
@@ -87,4 +93,5 @@ export const PAGES: [RegExp, Component<{ id: string }> | Component][] = [
   [/^accounts$/, Accounts],
   [/^account\/new$/, AddAccount],
   [/^account\/\d+$/, Account],
+  [/^model$/, Model],
 ];
