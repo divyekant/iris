@@ -68,7 +68,11 @@
   let mine = $state("");
   const done = $derived(did.shows === "goes" || (did.shows !== "back" && !!it?.bundle.undo && (it.bundle.undo === mine || !takes)));
 
-  const finish = () => answer(id, "Done", doc, async () => ({ changeset: (mine = await skip(rule, it!.bundle.takes)) }));
+  function finish() {
+    // A read can end before the engine gets this. The answer is about the bundle of now, at the press.
+    const { takes } = it!.bundle;
+    answer(id, "Done", doc, async () => ({ changeset: (mine = await skip(rule, takes)) }));
+  }
   /** The way back of the last Done of this bundle. */
   const changeset = $derived(did.made ? did.made.changeset : it?.bundle.undo);
   const undo = (changeset: string) => takeBack(id, doc, () => unskip(changeset));

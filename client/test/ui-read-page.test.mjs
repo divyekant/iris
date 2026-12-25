@@ -204,6 +204,26 @@ test("a rule puts an older thing in the bundle after the page: Done leaves it, a
   await page.close();
 });
 
+test("a letter that came during a read stays: Done takes what the bundle had at the press", async () => {
+  let open;
+  const shut = new Promise((next) => (open = next));
+  const items = letters(3);
+  const answers = engine(items);
+  let reads = 0;
+  const page = await at(DESKTOP, { ...answers, "brief/bundle-3": async (...a) => (reads++ && (await shut), answers["brief/bundle-3"](...a)) }, BUNDLE);
+  await button(page, "Done with all").waitFor();
+  await page.clock.runFor(61_000);
+  for (let i = 0; i < 100 && reads < 2; i++) await new Promise((next) => setTimeout(next, 20));
+  await button(page, "Done with all").click();
+  items.unshift(letter(2000));
+  open();
+  await page.getByText("What is below still waits for you.").waitFor();
+  await page.getByText("Letter 2000").waitFor();
+  assert.deepEqual([page.sent[0][1], items[0].status], [{ takes: "1003,1002,1001" }, "new"]);
+  assert.deepEqual(page.errors, []);
+  await page.close();
+});
+
 test("a bundle with more than 1,000 letters: the button does not say all, and the others stay with a Done of their own", async () => {
   const items = letters(1003);
   const page = await at(PHONE, engine(items), BUNDLE);
