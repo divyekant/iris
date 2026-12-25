@@ -141,7 +141,7 @@
   <!-- The title has the name of a program, and only the fixed words of Iris have its voice. -->
   <Page title={over ? "This job ended, so it reads no mail." : `Which mail can ${d.session ? doer(d) : "it"} read?`} face={{ icon: doer(d) === "Iris" ? "iris" : "agent", square: true }} line="For the job “{d.job.goal}”" {bar}>
     {#if !over}
-      <Input label="Search your mail" hint="A name or a word" bind:value={() => mine.text, (v) => ((mine.text = v), (limit = STEP))} />
+      <Input label="Search your mail" hint="A name or a word" still={busy} bind:value={() => mine.text, (v) => ((mine.text = v), (limit = STEP))} />
       {#if trouble}<div class="box bad" role="alert"><b>That did not work</b><span>{trouble}</span></div>{/if}
       {#if hits && !hits.q && !old}<p class="note">These are your newest mails.</p>
       {:else if hits && !old && !threads.length}<p class="note">No mail has these words.</p>{/if}

@@ -10,7 +10,7 @@
   const edits: Record<string, Edit> = $state({});
   // The jobs whose edit goes out now. Nobody can change it then, also on a page that opened again.
   const saving: Record<string, boolean> = $state({});
-  // The holds of the edits that take a thing away for good. Another page does not stop them.
+  // The holds of the edits that take mail away. Another page does not stop them.
   const holds: Record<string, string> = $state({});
   let count = 0;
 </script>
@@ -105,7 +105,9 @@
   }
   function press() {
     if (!todo.length || Object.keys(bad).length) return;
+    // The person can add a conversation again, so that is no question. But it can stop an agent, so it has the same Undo.
     if (gone.length) asks = true;
+    else if (cuts) later();
     else void save();
   }
   function later() {

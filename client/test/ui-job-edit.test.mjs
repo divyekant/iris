@@ -37,7 +37,7 @@ async function end(page) {
 }
 
 test("save sends only what changed, less rights and less mail first, and goes back to the job", async () => {
-  const { page, at } = await start(DESKTOP, { doc: job("working", { session: session({ agent: "iris" }), agents: [] }) });
+  const { page, at } = await start(DESKTOP, { doc: job("working", { session: session({ agent: "iris", state: "running", end: null, ended: null }), agents: [] }) });
   at.policy.rules.push({ id: 12, effect: "allow", verbs: ["trash"], when: { author: "agent" }, job: "j-150", name: "x" }, { id: 13, effect: "allow", verbs: ["archive"], when: { author: "agent", label: "News" }, job: "j-150", name: "y" });
   await page.reload();
   await page.getByRole("switch", { name: /Move mail to the trash/, checked: true }).click();
@@ -51,8 +51,15 @@ test("save sends only what changed, less rights and less mail first, and goes ba
   await says(page, "You take this away when you save");
   assert.equal(await page.getByText("does not read").count(), 0, "Another line can have the same mail.");
   assert.equal(at.calls.length, 0, "Nothing goes out before Save.");
+  await says(page, "Iris stops when you take mail away.");
+  // The person can add the conversation again, so there is no question. But Iris stops, so there is Undo first.
   await button(page, "Save").click();
-  await page.getByText("Saved").waitFor();
+  await says(page, "Iris saves this in 5 seconds.");
+  await button(page, "Undo").click();
+  await page.waitForTimeout(5500);
+  assert.deepEqual([at.calls.length, at.doc.scope.length, at.doc.session.end], [0, 1, null]);
+  await button(page, "Save").click();
+  await page.getByText("Saved", { exact: true }).waitFor({ timeout: 8000 });
   await page.getByRole("heading", { level: 1, name: "Get the contract signed." }).waitFor();
   assert.deepEqual(at.calls.map(([path]) => path), ["scope/remove", "policy/remove", "edit", "limit", "policy/grant"]);
   assert.deepEqual(at.calls[2][1], { goal: "Get the contract signed.", due: at.doc.job.due });
@@ -421,6 +428,8 @@ test("while the edit or the mail saves, nobody can change it, also on a page tha
   await button(page, "Add this mail").click();
   await tick.click({ force: true });
   assert.equal(await tick.getAttribute("aria-checked"), "true");
+  // The end of the add empties the field, so nobody can type words that would get lost.
+  assert.equal(await page.getByLabel("Search your mail").isEditable(), false);
   await page.getByText("The job can read it now").waitFor();
   await end(page);
 });
