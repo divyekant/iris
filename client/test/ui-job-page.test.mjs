@@ -332,6 +332,26 @@ test("a lost answer of the engine to a step that it did: the page goes on as if 
   }
 });
 
+test("a step with no answer, and another tab did something else: the page does not say that its step worked", async () => {
+  const other = {
+    // The other tab says that the job is done, and this one wants to end it.
+    finish: (at) => at.move({ state: "done", by: "person", end: "complete" }),
+    // The other tab started Iris at another price.
+    run: (at) => (at.start("iris"), (at.doc = { ...at.doc, cost: { ...at.doc.cost, limit_usd: "9" } })),
+  };
+  for (const [path, act] of Object.entries(other)) {
+    const { page, at } = await start(DESKTOP, { doc: job("working", { session: session({ end: "exit", exit: 1 }) }), fail: (call) => (call.path.endsWith(`/${path}`) ? (act(call.at), "down") : 0) });
+    if (path === "run") await button(page, "Let Iris do it").click();
+    else {
+      await more(page, /End the job/);
+      await button(page, "End it").click();
+    }
+    await comes(page, "That did not work");
+    assert.equal(at.calls.length, 0);
+    await end(page);
+  }
+});
+
 test("a thing that Iris dropped opens the mail that the job reads, and a mail that is gone opens nothing", async () => {
   const scope = [{ id: "c-7", kind: "item", label: "Sign the contract", messages: 2, newest: "m-3000" }, { id: "c-8", kind: "item", label: null, messages: 1, newest: "m-3000" }, { id: "c-9", kind: "item", label: null, messages: 0, newest: null }, { id: "t-3000", kind: "thread", label: "Renewal", messages: 6, newest: "m-3001" }];
   const { page } = await start(DESKTOP, { doc: job("needs_you", { scope }) });

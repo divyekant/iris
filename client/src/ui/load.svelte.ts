@@ -83,8 +83,9 @@ export class Live<T> {
    * Change this thing. `work` sends the change, and gives the new state if the engine answers with it.
    * With no new state, a read follows. A failed change, or an answer that nobody can read (null), reads too,
    * because the engine can have it, and then throws: use `wrote` of `api.ts` for the words. `did` looks for
-   * the change in that read: when only the answer got lost and the change is there, nothing failed. That read
-   * belongs to the step of the change, so the change after it starts from the state that the engine has.
+   * the change in that read: when no sure answer came and the change is there, nothing failed. Only a 4xx is a
+   * sure "no", because the engine keeps a change before it writes its answer. That read belongs to the step of
+   * the change, so the change after it starts from the state that the engine has.
    */
   write(work: () => Promise<T | void | null>, did?: (now: T) => boolean): Promise<void> {
     return this.#step(async (from) => {
@@ -98,7 +99,8 @@ export class Live<T> {
       }
       const then = moment();
       await this.#load(then);
-      if (failed && !(silence(failed.why) && this.since >= then && did?.(this.data as T))) throw failed.why;
+      const { status = 500 } = (failed?.why ?? {}) as { status?: number };
+      if (failed && !((status >= 500 || silence(failed.why)) && this.since >= then && did?.(this.data as T))) throw failed.why;
     });
   }
 }

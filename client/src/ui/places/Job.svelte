@@ -17,7 +17,7 @@
 <script lang="ts">
   import { onDestroy, untrack } from "svelte";
   import { access } from "../../access.svelte.ts";
-  import { get, own, UNREACHABLE, type JobDetail, type ModelSetting } from "../../api";
+  import { own, UNREACHABLE, type JobDetail, type ModelSetting } from "../../api";
   import { answerJob, endJob, startIris, wakeJob } from "../../jobs";
   import { stopState } from "../../stop.svelte.ts";
   import { clock } from "../activity.svelte.ts";
@@ -74,28 +74,13 @@
   });
   const other = $derived(at === "asks" && !!mine.text.trim() && about[job] !== d?.job.updated);
 
-  /** Send a step. A "no" of the engine (4xx) is sure. After each other failure, the job itself says if the engine did it: it keeps a step before it writes its answer. */
-  async function send(work: () => Promise<JobDetail | null>, done: (d: JobDetail) => boolean): Promise<JobDetail> {
-    let why: unknown = new Error(UNREACHABLE);
-    try {
-      const next = await work();
-      if (next) return next;
-    } catch (e) {
-      const { status } = e as { status?: number };
-      if (status !== undefined && status < 500) throw e;
-      why = e;
-    }
-    const next = await get<JobDetail>(`jobs/${job}`);
-    if (next && done(next)) return next;
-    throw why;
-  }
-  /** Do a step of the person once. Its key is new each time, because a job can come back to the person. `done`: the job shows that the engine did it. */
+  /** Do a step of the person once. Its key is new each time, because a job can come back to the person. `done`: the job shows that the engine did exactly this step, and not a step of another tab. It decides when no sure answer came. */
   function run(kind: Kind, work: () => Promise<JobDetail | null>, done: (d: JobDetail) => boolean, words = ""): Promise<boolean> {
     if (busy) return Promise.resolve(false);
     const key = `${job}:${++count}`;
     const was = jobVersion(d!.job, d!.session?.id);
     change(() => void (steps[job] = { key, kind, words, done }));
-    const end = hold(key, () => doc.write(() => send(work, done)), why);
+    const end = hold(key, () => doc.write(work, done), why);
     settle(job, SAID[kind], "done", sure(end), was);
     return end;
   }
@@ -110,16 +95,21 @@
   async function answer(text: string, typed = false) {
     const { question, updated, events } = d!.job;
     if (typed) mine.text = "";
-    const gone = await run("answer", () => answerJob({ id: job, question, updated }, text), (d) => d.job.events.slice(events.length).some((e) => e.answer === text), text);
+    const gone = await run("answer", () => answerJob({ id: job, question, updated }, text), (d) => d.job.events[events.length]?.answer === text, text);
     // The words come back with their question, so they do not answer one that came in these 5 seconds.
     if (!gone && typed && !mine.text) (mine.text = text), (about[job] = updated);
   }
-  /** Iris has a new session on the job. */
-  const started = (before?: string) => (d: JobDetail) => d.session?.agent === "iris" && d.session.id !== before;
+  /** Iris has a new session on the job, at the price that the page said. */
+  const started = (usd: string, before?: string) => (d: JobDetail) => d.session?.agent === "iris" && d.session.id !== before && Number(d.cost?.limit_usd) === Number(usd);
+  /** The person ended the job, and in this way. */
+  const ended = (kind: "cancel" | "complete") => (d: JobDetail) => d.job.state === "done" && d.job.end === kind && d.job.events.at(-1)?.by === "person";
   /** End the wait. The engine starts no agent then, and this page starts none: a start that cannot come would leave the job with no wait and no agent. */
   function wake() {
     const events = d!.job.events.length;
-    void run("wake", () => wakeJob(job, events), (d) => d.job.events.slice(events).some((e) => e.by === "person" && e.state === "working"));
+    void run("wake", () => wakeJob(job, events), (d) => {
+      const next = d.job.events[events];
+      return next?.by === "person" && next.state === "working";
+    });
   }
   function undo() {
     unhold(now.key);
@@ -162,7 +152,7 @@
         title: kind === "cancel" ? "End this job?" : "Mark this job as done?",
         text: "The job stops, and Iris deletes its copy of the mail. You cannot start this job again. The steps stay in Activity.",
         no: { label: "Keep it", act: () => (asks = "") },
-        yes: { label: kind === "cancel" ? "End it" : "It is done", tone: kind === "cancel" ? "danger" : "go", act: () => { asks = ""; void run(kind, () => endJob(job, kind), (d) => d.job.state === "done"); } },
+        yes: { label: kind === "cancel" ? "End it" : "It is done", tone: kind === "cancel" ? "danger" : "go", act: () => { asks = ""; void run(kind, () => endJob(job, kind), ended(kind)); } },
       } };
     }
     if (at === "asks" && q) {
@@ -185,7 +175,7 @@
     if (idle && halt) return { ...go, tell: "Iris is stopped, so no job can start. Press Resume first." };
     if (idle && can) {
       const usd = limit(d, model.data!);
-      return { tell: `If Iris does it, the AI costs you at most ${dollars(usd)} USD.`, main: { label: "Let Iris do it", tone: "go", act: () => void run("run", () => startIris(job, usd), started(d!.session?.id)) } };
+      return { tell: `If Iris does it, the AI costs you at most ${dollars(usd)} USD.`, main: { label: "Let Iris do it", tone: "go", act: () => void run("run", () => startIris(job, usd), started(usd, d!.session?.id)) } };
     }
     if (at === "waits") {
       const label = d.job.wait?.thread ? "Go on without the reply" : "Go on now";
