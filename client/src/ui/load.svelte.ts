@@ -1,7 +1,7 @@
 // What a view reads from the engine. A page shows at once what it showed the last time, then the
 // answer of now. The reads and the writes of one thing run in one queue, so a late answer never
 // puts back an older state (docs/specs/2026-12-25-new-look.md, "Side by side until the switch").
-import { get, own } from "../api";
+import { get, own, silence } from "../api";
 import { change } from "./motion";
 
 let moments = 0;
@@ -55,17 +55,19 @@ export class Live<T> {
 
   /** Read again. It never throws: `error` says what is wrong. */
   again(): Promise<void> {
-    return this.#step(async (from) => {
-      try {
-        this.#good(await this.read(), from);
-      } catch (e) {
-        this.status = (e as { status?: number }).status ?? 0;
-        this.error = own(e);
-        this.failed = true;
-        this.ready = true;
-      }
-      this.reads++;
-    });
+    return this.#step((from) => this.#load(from));
+  }
+
+  async #load(from: number): Promise<void> {
+    try {
+      this.#good(await this.read(), from);
+    } catch (e) {
+      this.status = (e as { status?: number }).status ?? 0;
+      this.error = own(e);
+      this.failed = true;
+      this.ready = true;
+    }
+    this.reads++;
   }
 
   /** The end of each step that waits now. */
@@ -81,17 +83,24 @@ export class Live<T> {
   /**
    * Change this thing. `work` sends the change, and gives the new state if the engine answers with it.
    * With no new state, a read follows. A failed change reads too, because the engine can have it, and
-   * then throws: use `wrote` of `api.ts` for the words.
+   * then throws: use `wrote` of `api.ts` for the words. `did` looks for the change in that read: when only
+   * the answer got lost and the change is there, nothing failed. That read belongs to the step of the change,
+   * so the change after it starts from the state that the engine has.
    */
-  async write(work: () => Promise<T | void>): Promise<void> {
-    const sent = this.#step(async (from) => {
-      const next = await work();
-      // The new state is an answer of now, so an old failure is over.
-      if (next !== undefined) this.#good(next, from);
-      return next;
+  write(work: () => Promise<T | void>, did?: (now: T) => boolean): Promise<void> {
+    return this.#step(async (from) => {
+      let failed: { why: unknown } | undefined;
+      try {
+        const next = await work();
+        // The new state is an answer of now, so an old failure is over.
+        if (next !== undefined) return this.#good(next, from);
+      } catch (why) {
+        failed = { why };
+      }
+      const then = moment();
+      await this.#load(then);
+      if (failed && !(silence(failed.why) && this.since >= then && did?.(this.data as T))) throw failed.why;
     });
-    await sent.then((next) => (next === undefined ? this.again() : undefined), () => this.again());
-    await sent;
   }
 }
 

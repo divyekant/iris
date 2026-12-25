@@ -1,6 +1,6 @@
 // What the person answered. The row of the thing gets quiet, says the answer, and keeps its place as
 // long as the page is open. Then it goes away, to the side of the answer.
-import { UNREACHABLE } from "../api";
+import { silence } from "../api";
 import { find } from "./brief";
 import { moment } from "./load.svelte.ts";
 import { change, leaves } from "./motion";
@@ -18,8 +18,6 @@ type Answer = {
   aside: boolean;
 };
 export const answers: Record<string, Answer> = $state({});
-/** The engine gave no answer. It can have done the work, so only a read says what is true. */
-export const lost = (error: unknown): boolean => (error as Error | undefined)?.message === UNREACHABLE;
 
 /**
  * The person answered the thing of `page`. `work` ends when the engine has the answer. If it fails,
@@ -39,7 +37,7 @@ export function settle(page: string, said: string, side: "done" | "later", work:
     },
     async (e: unknown) => {
       // If the engine has the answer, the lists know it before the row says the thing again.
-      if (lost(e)) await patient(refresh());
+      if (silence(e)) await patient(refresh());
       if (still()) change(() => delete answers[page]);
     },
   );
@@ -61,9 +59,9 @@ export function unsettle(page: string, work: Promise<unknown>): void {
       end();
     },
     async (e: unknown) => {
-      if (lost(e)) await patient(refresh());
+      if (silence(e)) await patient(refresh());
       // A list that has the thing again says that the engine took the answer back.
-      if (!had || (lost(e) && find(known(), [page]))) end();
+      if (!had || (silence(e) && find(known(), [page]))) end();
     },
   );
 }

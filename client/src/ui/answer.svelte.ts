@@ -1,7 +1,7 @@
 // The answer of the person to one thing of the brief, and the way back. The page and the row show an answer at once.
 // The engine says when there is a way back, so a page offers Undo only then. A step goes on when its page closes.
 import { onDestroy } from "svelte";
-import { get, own, post, type Item } from "../api";
+import { get, own, post, silence, type Item } from "../api";
 import type { Verb } from "../act";
 import { doneNotice, type Notice } from "../notices";
 import { removeWatch, restoreWatch } from "../watches";
@@ -10,7 +10,7 @@ import { moment, type Live } from "./load.svelte.ts";
 import { change } from "./motion";
 import { nav, open } from "./nav.svelte.ts";
 import { tell } from "./notice.svelte.ts";
-import { lost, settle, unsettle } from "./settled.svelte.ts";
+import { settle, unsettle } from "./settled.svelte.ts";
 import { known } from "./sources";
 
 type Step = {
@@ -77,7 +77,7 @@ type Made = { changed?: boolean; entry?: string; record?: number | null } | null
 
 /** Why a step did not work, for the person. `read`: the page has a newer answer of the engine, so it shows what is true. */
 export function why(error: unknown, otherwise: string, read = false): string {
-  if (lost(error)) return `Iris got no answer from its engine. ${read ? "This is what Iris has now." : "Look at this again before you go on."}`;
+  if (silence(error)) return `Iris got no answer from its engine. ${read ? "This is what Iris has now." : "Look at this again before you go on."}`;
   return own(error) || otherwise;
 }
 
