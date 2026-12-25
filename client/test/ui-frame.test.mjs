@@ -221,12 +221,12 @@ test("a part that is not built yet leads to the address of the old look that ope
   const door = page.locator("main").getByRole("link", { name: "Open it in the old look" });
   const sections = ["you_owe", "owed_to_you", "conversations", "signals", "feed", "declined"].map((s) => `#/brief/${s}`);
   // By a link in an open tab, and after a page load.
-  for (const hash of [...sections, "#/item/c-3", "#/jobs/j-1"]) {
+  for (const hash of [...sections, "#/item/c-3"]) {
     await page.evaluate((hash) => (location.hash = hash), hash);
     await page.waitForFunction((hash) => document.querySelector("main a")?.getAttribute("href") === `?look=old${hash}`, hash);
   }
   await page.reload();
-  assert.equal(await door.getAttribute("href"), "?look=old#/jobs/j-1");
+  assert.equal(await door.getAttribute("href"), "?look=old#/item/c-3");
   await page.goto(base + "?look=new#/brief/declined");
   await page.reload();
   assert.equal(await door.getAttribute("href"), "?look=old#/brief/declined");

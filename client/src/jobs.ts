@@ -1,7 +1,7 @@
 // Words for the jobs of the agents (card R4-09): the state of a job and each
 // step of its timeline, as plain sentences. Pure functions, so the tests need
 // no DOM. Text from an agent or from mail is data: the view shows it as text.
-import { get, post, type Job, type JobChangeset, type JobDetail, type JobEvent, type JobPage, type JobSession, type Target } from "./api";
+import { get, post, type Job, type JobChangeset, type JobDetail, type JobEvent, type JobPage, type JobSession, type WaitMail } from "./api";
 import { access } from "./access.svelte.ts";
 import { daysFrom } from "./format";
 import { href } from "./route";
@@ -42,12 +42,12 @@ export function due(job: Job, now = new Date()): { text: string; tone: "late" | 
 }
 
 /**
- * The mail of a wait: the subject of the newest message of its thread and a link to it, or null.
+ * The mail of a wait: the name of its thread and a link to the newest message that the agent can read, or null.
  * The job does not say who must reply, and the newest message can be your own, so no sender is named.
  */
-export function waitMail(threads: Record<string, Target>, thread: string | undefined): { subject: string; link: string } | null {
+export function waitMail(threads: Record<string, WaitMail>, thread: string | undefined): { subject: string; link: string } | null {
   const t = thread ? threads[thread] : undefined;
-  if (!t || t.gone) return null;
+  if (!t || t.gone || t.subject === null) return null;
   return { subject: t.subject || "(no subject)", link: href.mail(t.id) };
 }
 
@@ -109,7 +109,8 @@ export function idle(page: Pick<JobPage, "sessions">, job: Job): { said: string;
 }
 
 /** A working job that no agent works on now, with the words of `idle`. */
-export type Idle = { job: Job; said: string; ended?: string };
+/** `session`: the last one of the job. */
+export type Idle = { job: Job; said: string; ended?: string; session?: string };
 
 /** The working jobs that no agent works on now (issue 791), for the brief: each page of working jobs. */
 export async function loadIdle(): Promise<Idle[]> {
@@ -119,7 +120,7 @@ export async function loadIdle(): Promise<Idle[]> {
     const page: JobPage = await get<JobPage>(`jobs?state=working&limit=200${next ? `&after=${encodeURIComponent(next)}` : ""}`);
     for (const job of page.jobs) {
       const i = job.state === "working" ? idle(page, job) : null;
-      if (i) out.push({ job, ...i });
+      if (i) out.push({ job, ...i, session: page.sessions?.[job.id]?.id });
     }
     next = page.next;
   } while (next);
@@ -161,7 +162,7 @@ export function actions(c: JobChangeset): string {
     .join(", ");
 }
 
-function eventStep(e: JobEvent, before: JobEvent | undefined, i: number, threads: Record<string, Target>): Step {
+function eventStep(e: JobEvent, before: JobEvent | undefined, i: number, threads: Record<string, WaitMail>): Step {
   const at = e.at;
   const key = `e${i}`;
   const why = e.why;
@@ -170,7 +171,8 @@ function eventStep(e: JobEvent, before: JobEvent | undefined, i: number, threads
     case "waiting": {
       const until = e.wait ? ` until ${day(e.wait.until)}` : "";
       const mail = waitMail(threads, e.wait?.thread);
-      const text = mail ? `The agent waits for a reply${until}.` : e.wait?.thread ? `The agent waits for a reply${until}. The mail is gone.` : `The agent waits${until}.`;
+      const here = e.wait?.thread ? threads[e.wait.thread]?.gone === false : false;
+      const text = mail || here ? `The agent waits for a reply${until}.` : e.wait?.thread ? `The agent waits for a reply${until}. The mail is gone.` : `The agent waits${until}.`;
       return { at, key, who: "agent", text, quote: why, mail: mail ?? undefined };
     }
     case "needs_you":
@@ -247,6 +249,9 @@ async function detailOf(answer: Promise<JobDetail | null>): Promise<JobDetail> {
 export function endJob(id: string, end: "complete" | "cancel"): Promise<JobDetail> {
   return detailOf(post<JobDetail>(`jobs/${encodeURIComponent(id)}/finish`, { end }));
 }
+
+/** Iris works on the job from now on. `usd` is the most that the page said, so it is the limit also when the usual limit changed since then. */
+export const startIris = (id: string, usd: string): Promise<JobDetail | null> => post(`jobs/${id}/run`, { agent: "iris", limit_usd: usd });
 
 /** End the wait of job `id` early (issue 959), for the job that the person saw: `events` is the number of its events then. The answer is the job, as `loadJob` gives it. */
 export function wakeJob(id: string, events: number): Promise<JobDetail> {

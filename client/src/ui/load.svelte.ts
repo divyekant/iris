@@ -42,7 +42,10 @@ export class Live<T> {
   }
 
   /** `next` is the answer of a step that started at `from`. */
-  #good(next: T, from: number): void {
+  #good(next: T | null, from: number): void {
+    // `post` and `get` give null for an answer that nobody can read, such as one that was cut. It says nothing about the
+    // thing, so it is a failure and never the state.
+    if (next === null) throw new Error("Iris got an answer that it cannot read. Try again.");
     const put = () => ((this.data = next), (this.since = from));
     // The same answer moves nothing and draws nothing.
     if (JSON.stringify(next) === JSON.stringify(this.data)) this.since = from;
@@ -82,12 +85,13 @@ export class Live<T> {
 
   /**
    * Change this thing. `work` sends the change, and gives the new state if the engine answers with it.
-   * With no new state, a read follows. A failed change reads too, because the engine can have it, and
-   * then throws: use `wrote` of `api.ts` for the words. `did` looks for the change in that read: when only
-   * the answer got lost and the change is there, nothing failed. That read belongs to the step of the change,
-   * so the change after it starts from the state that the engine has.
+   * With no new state, a read follows. A failed change, or an answer that nobody can read (null), reads too,
+   * because the engine can have it, and then throws: use `wrote` of `api.ts` for the words. `did` looks for
+   * the change in that read: when no sure answer came and the change is there, nothing failed. Only a 4xx is a
+   * sure "no", because the engine keeps a change before it writes its answer. That read belongs to the step of
+   * the change, so the change after it starts from the state that the engine has.
    */
-  write(work: () => Promise<T | void>, did?: (now: T) => boolean): Promise<void> {
+  write(work: () => Promise<T | void | null>, did?: (now: T) => boolean): Promise<void> {
     return this.#step(async (from) => {
       let failed: { why: unknown } | undefined;
       try {
@@ -99,7 +103,8 @@ export class Live<T> {
       }
       const then = moment();
       await this.#load(then);
-      if (failed && !(silence(failed.why) && this.since >= then && did?.(this.data as T))) throw failed.why;
+      const { status = 500 } = (failed?.why ?? {}) as { status?: number };
+      if (failed && !((status >= 500 || silence(failed.why)) && this.since >= then && did?.(this.data as T))) throw failed.why;
     });
   }
 }

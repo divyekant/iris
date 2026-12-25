@@ -172,7 +172,8 @@ fn io(e: std::io::Error) -> Error {
 ///   `at` is the first submit, and `actions` counts the actions of the newest
 ///   revision in each state.
 /// - `threads`: for each thread of a wait of the job, the summary of its
-///   newest message that is not gone, or `{"id", "gone": true}`.
+///   newest message that the agent can read, or an entry that names no
+///   message ([`wait_threads`]).
 /// - `session`: the newest session of the job, or null (see
 ///   [`newest_session`]).
 ///
@@ -327,23 +328,31 @@ fn summary(r: &rusqlite::Row) -> rusqlite::Result<Value> {
     }))
 }
 
+/// For each thread of a wait: the summary of its newest message that the agent
+/// can read, with the name of the thread as `subject`. If the agent can read
+/// none, the entry names no message: `{"id": "t-1", "gone": false, "subject": null}`,
+/// or `{"id": "t-1", "gone": true}` if the thread has no message any more. So no page can
+/// open or name mail that the agent cannot read.
 fn wait_threads(c: &Connection, job: i64) -> rusqlite::Result<Value> {
     let mut q = c.prepare_cached(
         "SELECT DISTINCT e.wait_thread,
-           (SELECT m.id FROM message m WHERE m.thread_id = e.wait_thread AND m.gone_at IS NULL
-            ORDER BY m.internal_date DESC, m.id DESC LIMIT 1)
+           EXISTS (SELECT 1 FROM message m WHERE m.thread_id = e.wait_thread AND m.gone_at IS NULL)
          FROM job_event e WHERE e.job_id = ?1 AND e.wait_thread IS NOT NULL",
     )?;
     let rows = q
-        .query_map([job], |r| {
-            Ok((r.get::<_, i64>(0)?, r.get::<_, Option<i64>>(1)?))
-        })?
+        .query_map([job], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, bool>(1)?)))?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     let mut out = Map::new();
-    for (thread, newest) in rows {
+    for (thread, here) in rows {
         let id = format_id(Kind::Thread, thread);
+        let (mut name, mut read) = (None, None);
+        granted(c, job, &Part::Thread(thread), |m| {
+            name.get_or_insert(m.subject.unwrap_or_default());
+            read = Some(m.id);
+            true
+        })?;
         // The gone state of the same read as the summary.
-        let summary = match newest {
+        let summary = match read {
             Some(m) => message_row(c, m)?.filter(|(_, more)| !more.gone),
             None => None,
         };
@@ -351,8 +360,10 @@ fn wait_threads(c: &Connection, job: i64) -> rusqlite::Result<Value> {
             Some((s, _)) => {
                 let mut v = serde_json::to_value(s).unwrap_or(Value::Null);
                 v["gone"] = false.into();
+                v["subject"] = name.into();
                 v
             }
+            None if here => json!({ "id": id, "gone": false, "subject": null }),
             None => json!({ "id": id, "gone": true }),
         };
         out.insert(id, v);
@@ -702,6 +713,72 @@ fn thread_list(c: &Connection, row: i64) -> rusqlite::Result<Vec<i64>> {
     ids
 }
 
+/// The mail of `job` that a page of the job names.
+enum Part {
+    /// The mail of this active ref of the scope.
+    Ref(i64),
+    /// The mail of the job in this thread, also the mail that sync moved out
+    /// of it: the ref of the thread keeps it.
+    Thread(i64),
+}
+
+/// A message that the agent of a job can read.
+struct Granted {
+    id: i64,
+    subject: Option<String>,
+    /// The item of the ref comes from this message.
+    origin: bool,
+}
+
+/// Gives `each` the messages of `part` that the agent of `job` can read now,
+/// in the order of the workspace (the time when the mail came), until `each` says `false`. The rules are the rules of
+/// `iris_workspace::grant_in`: a message of the list of an active ref, not of
+/// a gone item, not of a removed account, and `iris_workspace::readable`. So
+/// a page of a job counts, names and opens no mail that the agent cannot
+/// read. A done job grants nothing any more. Its page shows the mail by the
+/// same rules, as if the job was open. One message is in memory at a time.
+fn granted(
+    c: &Connection,
+    job: i64,
+    part: &Part,
+    mut each: impl FnMut(Granted) -> bool,
+) -> rusqlite::Result<()> {
+    let (scope, thread) = match *part {
+        Part::Ref(s) => (Some(s), None),
+        Part::Thread(t) => (None, Some(t)),
+    };
+    let mut q = c.prepare_cached(concat!(
+        "SELECT m.id, h.subject, EXISTS (SELECT 1 FROM item_source o
+             WHERE o.item_id = s.item_id AND o.message_id = m.id AND o.role = 'origin')
+         FROM job_scope s
+         JOIN job_scope_message l ON l.scope_id = s.id
+         JOIN message m ON m.id = l.message_id
+         LEFT JOIN header h ON h.message_id = m.id
+         WHERE s.job_id = ?1 AND s.revoked_at IS NULL
+           AND (?2 IS NULL OR s.id = ?2) AND (?3 IS NULL OR m.thread_id = ?3 OR s.thread_id = ?3)
+           AND (s.item_id IS NULL OR EXISTS
+                (SELECT 1 FROM item i WHERE i.id = s.item_id AND i.status != 'gone'))
+           AND NOT ",
+        iris_store::removed_account!("m"),
+        " ORDER BY coalesce(m.internal_date, h.date, 0), m.id"
+    ))?;
+    let mut rows = q.query(rusqlite::params![job, scope, thread])?;
+    while let Some(r) = rows.next()? {
+        let id = r.get(0)?;
+        if iris_workspace::readable(c, id)? {
+            let (subject, origin) = (r.get(1)?, r.get(2)?);
+            if !each(Granted {
+                id,
+                subject,
+                origin,
+            }) {
+                break;
+            }
+        }
+    }
+    Ok(())
+}
+
 /// The state of `job`, or `None` when no job has the row.
 fn job_state(c: &Connection, job: i64) -> rusqlite::Result<Option<String>> {
     c.query_row("SELECT state FROM job WHERE id = ?1", [job], |r| r.get(0))
@@ -846,20 +923,14 @@ pub fn remove_ref(store: &Store, id: &str, what: &str, now_ms: i64) -> Result<bo
 }
 
 /// The active refs of the scope of `job`, for the job page: the ID, the
-/// kind, a label (the subject of the first message of a thread, the title
-/// of an item) and the count of the granted messages.
+/// kind, a label, and the count and the newest one of the messages that the
+/// agent can read ([`granted`]). The label is the subject of the first of
+/// these messages of a thread, or the title of an item that came from one of
+/// them.
 fn scope_list(c: &Connection, job: i64) -> rusqlite::Result<Value> {
     let mut q = c.prepare_cached(
         "SELECT s.thread_id, coalesce(i.form, sf.form), s.item_id,
-           CASE WHEN s.thread_id IS NOT NULL THEN
-             (SELECT h.subject FROM message m LEFT JOIN header h ON h.message_id = m.id
-              WHERE m.thread_id = s.thread_id
-              ORDER BY coalesce(h.date, m.internal_date, 0), m.id LIMIT 1)
-           ELSE json_extract(i.doc, '$.title') END,
-           (SELECT count(*) FROM job_scope_message sm WHERE sm.scope_id = s.id),
-           (SELECT m.id FROM job_scope_message sm JOIN message m ON m.id = sm.message_id
-            WHERE sm.scope_id = s.id AND m.gone_at IS NULL
-            ORDER BY m.internal_date DESC, m.id DESC LIMIT 1)
+           json_extract(i.doc, '$.title'), s.id
          FROM job_scope s LEFT JOIN item i ON i.id = s.item_id
            LEFT JOIN job_scope_form sf ON sf.scope_id = s.id
          WHERE s.job_id = ?1 AND s.revoked_at IS NULL ORDER BY s.id",
@@ -877,12 +948,24 @@ fn scope_list(c: &Connection, job: i64) -> rusqlite::Result<Value> {
             (None, None, Some(i)) => Some(format_id(Kind::Record, i)),
             _ => None,
         };
+        let title: Option<String> = r.get(3)?;
+        let (mut label, mut count, mut newest) = (None, 0i64, None);
+        granted(c, job, &Part::Ref(r.get(4)?), |m| {
+            if thread.is_some() && label.is_none() {
+                label = Some(m.subject.unwrap_or_default());
+            } else if thread.is_none() && m.origin {
+                label.clone_from(&title);
+            }
+            count += 1;
+            newest = Some(m.id);
+            true
+        })?;
         Ok(json!({
             "id": id,
             "kind": if thread.is_some() { "thread" } else { "item" },
-            "label": r.get::<_, Option<String>>(3)?,
-            "messages": r.get::<_, i64>(4)?,
-            "newest": r.get::<_, Option<i64>>(5)?.map(|m| format_id(Kind::Message, m)),
+            "label": label,
+            "messages": count,
+            "newest": newest.map(|m| format_id(Kind::Message, m)),
         }))
     })?;
     Ok(Value::Array(rows.collect::<rusqlite::Result<_>>()?))
