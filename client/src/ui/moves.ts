@@ -5,8 +5,9 @@ import type { Way } from "./motion";
 import { screen } from "./screen.svelte.ts";
 
 type Part = { e: HTMLElement; r: Spot };
-const one = (query: string) => document.querySelector<HTMLElement>(query);
+// A part that leaves (`.ghost`) is not a part of the screen any more.
 const all = (query: string) => [...document.querySelectorAll<HTMLElement>(query)].filter((e) => !e.closest(".ghost"));
+const one = (query: string): HTMLElement | null => all(query)[0] ?? null;
 const parts = (query: string): Part[] => all(query).map((e) => ({ e, r: spot(e) as Spot }));
 const key = (e: Element) => e.getAttribute("data-k") ?? "";
 const part = (query: string): Part | null => parts(query)[0] ?? null;

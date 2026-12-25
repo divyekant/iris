@@ -108,6 +108,42 @@ test("phone: a page is a sheet that comes from below and goes back there, and th
   await page.close();
 });
 
+test("phone: a sheet that still goes down is not the open page, so each next sheet comes from below and goes back there", async () => {
+  const page = await start(PHONE, "#/brief");
+  const back = () => page.evaluate(() => new Promise((done) => (addEventListener("popstate", () => setTimeout(done, 20), { once: true }), history.back())));
+  const down = () => page.evaluate(() => [...document.querySelectorAll(".app > .ghost")].map((e) => [e.querySelectorAll("main.pane").length, e.getAnimations()[0].effect.getKeyframes().at(-1).transform]));
+  await press(page, "Review contract section 4");
+  await page.evaluate(() => window.end());
+  await back();
+  assert.deepEqual(await down(), [[1, "translateY(100%)"]]);
+  await press(page, "Dinner on Thursday");
+  assert.equal(await page.locator("main.pane:not(.ghost *)").evaluate((e) => getComputedStyle(e).transform), "matrix(1, 0, 0, 1, 0, 844)");
+  await back();
+  assert.deepEqual(await down(), [[1, "translateY(100%)"], [1, "translateY(100%)"]]);
+  await page.evaluate(() => window.end());
+  assert.deepEqual([await count(page, ".ghost"), await count(page, "main.pane")], [0, 0]);
+  assert.deepEqual(page.errors, []);
+  await page.close();
+});
+
+test("Next goes through all things of the sample list, and each row leaves when its thing is done", async () => {
+  const page = await start(DESKTOP, "#/brief/c-4");
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  const list = () => page.evaluate(() => [location.hash.slice(8), document.querySelectorAll(".roll .row").length]);
+  const [, rows] = await list();
+  const seen = [];
+  for (let at = "c-4"; at; [at] = await list()) {
+    seen.push(at);
+    if (at === "c-2" || at === "c-4") await press(page, "Done");
+    else await press(page, "Approve");
+    await press(page, "Next");
+    assert.deepEqual((await list())[1], rows - seen.length, `The row of ${at} is gone.`);
+  }
+  assert.deepEqual(seen, ["c-4", "g-1", "s-1", "c-1", "c-2", "v-1", "c-3"]);
+  assert.deepEqual(page.errors, []);
+  await page.close();
+});
+
 test("the second press of a double press does not reach the new words of the main button", async () => {
   const page = await start(DESKTOP, "#/brief/c-3");
   await button(page, "Approve").dblclick();

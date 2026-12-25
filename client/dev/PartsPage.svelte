@@ -23,7 +23,7 @@
     asks
       ? { ask: { title: "End this job?", text: "The job stops, and its copy of the mail is gone.", no: { label: "Keep it", act: () => (asks = false) }, yes: { label: "End the job", tone: "danger", act: () => ((asks = false), (said = "You ended the job")) } } }
       : said
-        ? { main: { label: "Next", tone: "go", act: () => goOn(id, "c-4") } }
+        ? { main: { label: "Next", tone: "go", act: () => goOn(id) } }
         : id === "c-2" || id === "c-4"
           ? {
               later: { act: (day) => (said = `Back on ${day}`), due: "2026-11-17" },
