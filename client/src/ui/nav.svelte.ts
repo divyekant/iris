@@ -104,6 +104,7 @@ let goal: Spot | null = null;
 /**
  * Open `list`, with no closed page behind it: the browser goes back to the entry before them, and `arrive` puts the list there.
  * The closed pages are now ahead. Forward opens them again, one at a time, as in each browser.
+ * With no entry before them (a notice, or a row on the desktop) the list takes the entry of the page.
  */
 function leave(list: Spot): void {
   if (!nav.deep) return enter(list, "replaceState", {}, { from: "left" });

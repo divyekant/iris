@@ -8,6 +8,12 @@ const button = (page, name) => page.getByRole("button", { name, exact: true });
 const row = (page, id) => page.locator(`[data-k="r:${id}"]`);
 const title = (page) => page.locator("main h1").innerText();
 const notice = (page) => page.locator(".notice:not(.ghost *)");
+/** The page does not move any more. While it still rolls after a push, the browser keeps the finger for itself. */
+const still = (part) => part.evaluate((e) => new Promise((done) => {
+  let [top, n] = [e.scrollTop, 0];
+  const look = () => ((n = e.scrollTop === top ? n + 1 : 0), (top = e.scrollTop), n > 12 ? done() : requestAnimationFrame(look));
+  look();
+}));
 const says = (page, text) => notice(page).filter({ hasText: text }).waitFor();
 
 async function start(hash, options = {}) {
@@ -43,6 +49,22 @@ test("a push of a row to the right is Done, to the left is Later, and Undo bring
     assert.equal(await notice(page).count(), 0);
   }
   assert.deepEqual(page.errors, []);
+  await page.close();
+});
+
+test("with less motion, a row and a page go with the finger, and nothing moves by itself", async () => {
+  const page = await start("#/brief");
+  const place = (part) => part.evaluate((e) => [getComputedStyle(e).transform, document.getAnimations().length]);
+  const c2 = row(page, "c-2").locator(".row");
+  await page.push(c2, 60, 0, { hold: true });
+  assert.deepEqual(await place(c2), ["matrix(1, 0, 0, 1, 60, 0)", 0]);
+  await page.lift();
+  assert.deepEqual(await place(c2), ["none", 0]);
+  await c2.tap();
+  await page.push(page.locator("main .scroll"), 0, 60, { hold: true });
+  assert.deepEqual(await place(page.locator("main")), ["matrix(1, 0, 0, 1, 0, 60)", 0]);
+  await page.lift();
+  assert.deepEqual(await place(page.locator("main")), ["none", 0]);
   await page.close();
 });
 
@@ -191,7 +213,9 @@ test("a pull at the top of a page closes the sheet, and further down the page sc
   await page.waitForFunction(() => document.querySelector("main .scroll").scrollTop > 100);
   await page.push(scroll, 0, 60);
   assert.equal(await page.locator("main").count(), 1);
+  await still(scroll);
   await scroll.evaluate((e) => (e.scrollTop = 0));
+  await still(scroll);
   await page.push(scroll, 0, 160);
   await page.locator("main").waitFor({ state: "detached" });
   assert.equal(await page.evaluate(() => location.hash), "#/brief");
