@@ -10,7 +10,7 @@
 
   const [steps, kept] = [ledger(), hidden()];
   const time = clock(() => 30_000);
-  const board = new Steady([steps, kept], () => history(steps.data?.entries ?? [], kept.data?.count, time.now), () => true);
+  const board = new Steady([steps, kept], time, () => history(steps.data?.entries ?? [], kept.data?.count, time.now), () => true);
   walks(() => board.lane());
 </script>
 

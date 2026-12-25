@@ -58,6 +58,14 @@ test("each thing has one row, also when a job ends while Iris reads, or the cloc
     }
 });
 
+test("a job with two requests is one job in the title", () => {
+  const two = fixtures.changesets.filter((c) => ["cs-77", "cs-79"].includes(c.id)).map((c) => ({ ...c, author: { kind: "agent", name: "codex", job: "j-6" } }));
+  const asks = jobs(page([job(6), job(1, { state: "needs_you", question: "Go on?" })]), undefined, two, NOW).needs_you;
+  assert.equal(asks.length, 3);
+  assert.equal(headline(asks, []), "Two jobs wait for you.");
+  assert.equal(headline(asks.slice(1), []), "One job waits for you.");
+});
+
 test("a change that no job asked for is not in Activity: the brief has it", () => {
   assert.deepEqual(jobs(undefined, undefined, [{ ...fixtures.changesets[0], author: { kind: "triage", name: null, job: null } }], NOW).needs_you, []);
 });
@@ -153,6 +161,9 @@ test("a day has one name, in the zone of the owner", () => {
 
 test("the list does not move: a row keeps its place, and a new thing waits", () => {
   // Property: for any two states of the engine, the list has the same rows in the same groups, and `news` counts the others.
+  const was = [{ name: "Today", things: [{ id: "hidden", title: "4 things hidden from your brief", sub: "By your rules" }] }];
+  const [now] = hold(was, [], () => true).groups[0].things;
+  assert.deepEqual([now.title, now.calm], ["Nothing is hidden from your brief now", true]);
   let seed = 7;
   const any = (n) => (seed = (seed * 48271) % 2147483647) % n;
   const state = () => {

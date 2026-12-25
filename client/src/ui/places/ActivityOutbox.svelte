@@ -10,7 +10,7 @@
 
   const sends = box();
   const time = clock(() => (sends.data?.sends.length ? 1000 : 30_000));
-  const board = new Steady([sends], () => (sends.data ? outbox(sends.data, time.now) : []));
+  const board = new Steady([sends], time, () => (sends.data ? outbox(sends.data, time.now) : []));
   walks(() => board.lane());
 </script>
 

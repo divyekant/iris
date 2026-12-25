@@ -7,6 +7,7 @@ import { live, type Live } from "./load.svelte.ts";
 import { change } from "./motion";
 import { nav } from "./nav.svelte.ts";
 import { READ } from "./read";
+import { shortDay } from "./say";
 import type { Lane } from "./walk.svelte.ts";
 
 const SECOND = 1000;
@@ -62,6 +63,7 @@ const AWAY = 300 * SECOND;
 /**
  * The groups that the person sees. They are the newest ones until the first answer of each of `lists` is there, and then each
  * row keeps its place (`hold`). A press on the button, or a person who comes back after 5 minutes, brings the new things in.
+ * A new day does it too, because each title of a day has other words then.
  */
 export class Steady {
   #now: () => Group[];
@@ -71,11 +73,17 @@ export class Steady {
   #shown = $state.raw<Group[] | null>(null);
   #seen = $derived.by(() => (this.#shown ? hold(this.#shown, this.#now(), this.#cut) : { groups: this.#now(), news: 0 }));
 
-  constructor(lists: Live<unknown>[], now: () => Group[], cut: (id: string, group: string) => boolean = () => false) {
+  constructor(lists: Live<unknown>[], time: { readonly now: Date }, now: () => Group[], cut: (id: string, group: string) => boolean = () => false) {
     this.#lists = lists;
     this.#now = now;
     this.#cut = cut;
     untrack(() => this.#wait());
+    const today = $derived(shortDay(time.now.toISOString()));
+    let was = untrack(() => today);
+    $effect(() => {
+      if (today !== was) untrack(() => this.#wait());
+      was = today;
+    });
     $effect(() => {
       if (!this.#shown && lists.every((list, n) => list.reads > this.#from[n])) this.#shown = this.#now();
     });

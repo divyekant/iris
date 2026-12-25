@@ -15,6 +15,7 @@
   const all = $derived(jobs(now.data, past.data, changes.data, time.now));
   const board = new Steady(
     lists,
+    time,
     () => [
       { name: "Waits for you", things: all.needs_you },
       { name: "Stands still", things: all.still },

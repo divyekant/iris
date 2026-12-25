@@ -21,13 +21,14 @@
   const past = $derived(history(steps.data?.entries ?? [], kept.data?.count, time.now));
   const board = new Steady(
     lists,
+    time,
     () => [
       { name: "asks", things: job.needs_you },
       { name: "outbox", things: sends.data ? leaving(sends.data, time.now) : [] },
       { name: "jobs", things: [...job.still, ...job.working, ...job.waiting] },
       ...past,
     ],
-    (id) => /^(l-|hidden$)/.test(id),
+    (id) => /^l-/.test(id),
   );
 
   const known = $derived(!!(work.data && changes.data && sends.data));

@@ -227,3 +227,17 @@ test("each job that goes on is in the list, and a job that ended says so also wh
   assert.deepEqual(page.errors, []);
   await page.close();
 });
+
+test("at midnight of the owner each day has its new title, and nothing else moved before", async () => {
+  const page = await start(DESKTOP, "#/activity/history", { ledger: { entries: [step(3, { at: "2026-11-17T09:00:00Z" }), step(2, { at: "2026-11-16T09:00:00Z" })], next: null }, "brief/hidden": { count: 0, items: [], next: null } });
+  await row(page, "l-3").waitFor();
+  assert.deepEqual(await groups(page), ["Today", "Yesterday"]);
+  const zone = await page.evaluate(async () => (await (await fetch("/api/status")).json()).zone ?? Intl.DateTimeFormat().resolvedOptions().timeZone);
+  const left = 24 * 60 - new Date(NOW.toLocaleString("en-US", { timeZone: zone })).getHours() * 60 - NOW.getMinutes();
+  await page.clock.fastForward((left - 2) * 60_000);
+  assert.deepEqual(await groups(page), ["Today", "Yesterday"]);
+  await later(page, 4 * 60_000);
+  await page.getByRole("heading", { name: "Mon, Nov 16" }).waitFor();
+  assert.deepEqual(await groups(page), ["Yesterday", "Mon, Nov 16"]);
+  await page.close();
+});
