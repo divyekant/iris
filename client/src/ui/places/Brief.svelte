@@ -58,7 +58,7 @@
   const looks = $derived(!!brief && sure?.mode === "observe" && !Object.keys(brief?.handled?.verbs ?? {}).length);
 </script>
 
-{#snippet did()}<Way label={handled ? `Iris handled ${n(handled)} ${handled === 1 ? "mail" : "mails"} for you today` : "See what Iris did"} act={() => open("handled")} />{/snippet}
+{#snippet did()}<Way label={handled ? `Iris handled ${n(handled)} ${handled === 1 ? "mail" : "mails"} today` : "See what Iris did"} act={() => open("handled")} />{/snippet}
 
 {#if !brief}
   {#if list.brief.error}
