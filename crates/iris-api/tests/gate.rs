@@ -546,6 +546,27 @@ async fn the_gate_pages_by_sender() {
     let page = g.get("/api/gate").await;
     let last = page["senders"].as_array().unwrap().last().unwrap();
     assert_eq!((&last["id"], &last["latest"]), (&json!(shop), &Value::Null));
+    // The `Date` header gives the date of a mail with no internal date.
+    g.exec(
+        "INSERT INTO header(message_id, date) VALUES (9, 5000)
+         ON CONFLICT(message_id) DO UPDATE SET date = 5000",
+        [],
+    );
+    let page = g.get("/api/gate").await;
+    let last = page["senders"].as_array().unwrap().last().unwrap();
+    assert_eq!(last["id"], shop, "the date does not move the sender");
+    assert_eq!(last["latest"], "1970-01-01T00:00:05Z");
+    // A conversation whose mail has no date holds the year 1970 (`iris-talk`).
+    g.exec(
+        "UPDATE item SET doc = json_set(doc, '$.latest.at', '1970-01-01T00:00:00Z')
+          WHERE form = 'conversation'",
+        [],
+    );
+    g.exec("UPDATE message SET internal_date = NULL", []);
+    let page = g.get("/api/gate").await;
+    let talk = page["senders"].as_array().unwrap();
+    let ana = talk.iter().find(|s| s["id"] == "p-1").unwrap();
+    assert_eq!(ana["latest"], Value::Null);
     // Cy has four asks: the page gives the count and the newest three.
     assert_eq!(seen[3].1, 4);
     assert_eq!(seen[3].2.len(), 3);

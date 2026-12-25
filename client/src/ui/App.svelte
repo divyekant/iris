@@ -16,6 +16,7 @@
   import Notice from "./parts/Notice.svelte";
   import { LISTS, PAGES } from "./places";
   import NotYet from "./places/NotYet.svelte";
+  import Rest from "./places/Rest.svelte";
   import { address, NAMES, PLACES, type Place } from "./route";
   import { screen } from "./screen.svelte.ts";
   import { keep } from "./scroll";
@@ -83,7 +84,7 @@
   </section>
   {#if nav.page || !screen.small}
     <!-- Each page starts new. What must stay, such as the words of the person, is not in the component. -->
-    <main class="pane" bind:this={pane} {@attach screen.small && swipe}>{#key address(nav)}{#if View}<View id={nav.page} />{:else}<NotYet />{/if}{/key}</main>
+    <main class="pane" bind:this={pane} {@attach screen.small && swipe}>{#key address(nav)}{#if View}<View id={nav.page} />{:else if List && !nav.page}<Rest />{:else}<NotYet />{/if}{/key}</main>
   {/if}
   <Notice />
 </div>

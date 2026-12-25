@@ -88,6 +88,20 @@ test("a sender that looks like a known one says the letter, and trust has a way 
   await page.close();
 });
 
+test("the brief reads again after a step, because the things of the mail come or go", async () => {
+  const page = await opens(DESKTOP);
+  await page.locator(".row").first().waitFor();
+  await page.evaluate(() => (location.hash = "#/find/m-9101"));
+  await button(page, "Let it in").waitFor();
+  for (const step of ["Let it in", "Undo"]) {
+    const read = page.waitForRequest((r) => new URL(r.url()).pathname === "/api/brief");
+    await button(page, step).click();
+    await read;
+  }
+  await button(page, "Let it in").waitFor();
+  await page.close();
+});
+
 test("spam and a mail that left the mailbox have no step that cannot work", async () => {
   const spam = await start(DESKTOP, "m-9106");
   await spam.getByText("move it out of spam in your mailbox").waitFor();

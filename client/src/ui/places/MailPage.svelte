@@ -19,6 +19,7 @@
   import Page from "../parts/Page.svelte";
   import Result from "../parts/Result.svelte";
   import Thread from "../parts/Thread.svelte";
+  import { refresh } from "../sources";
 
   let { id }: { id: string } = $props();
   type Whole = Message & { found: NearRow[] };
@@ -74,6 +75,8 @@
       else if (here) problem = words;
       else tell({ text: words, about: mail?.subject ?? undefined, bad: true });
     }
+    // What the mail holds comes to the brief, or leaves it.
+    void refresh();
     busy = "";
     // The button of this step is gone. The keyboard goes on at what took its place.
     await tick();
