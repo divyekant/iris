@@ -119,9 +119,9 @@ test("a Resume with no answer: the band says neither that Iris is stopped, nor t
   await end(page);
 });
 
-for (const [name, size] of [["phone", PHONE], ["desktop", DESKTOP]])
-  test(`${name}: Stop is at the top of Activity, also while a Resume waits for its answer`, async () => {
-    const page = await start(size, "#/activity");
+for (const [name, size, place] of [["phone", PHONE, "activity"], ["desktop", DESKTOP, "activity"], ["phone", PHONE, "settings"], ["desktop", DESKTOP, "settings"]])
+  test(`${name}: Stop is in ${place}, also while a Resume waits for its answer`, async () => {
+    const page = await start(size, `#/${place}`);
     const button = page.locator(".list").getByRole("button", { name: "Stop Iris" });
     await button.click();
     await says(page, "Iris is stopped");
