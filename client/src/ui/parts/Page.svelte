@@ -21,7 +21,7 @@
   import type { Bar, ChipLook, FaceLook, Item } from "./types";
 
   let {
-    title, face, line = "", chip, voice = false, more = [], bar, aside, children,
+    title, face, line = "", chip, voice = false, more = [], bar, before, aside, children,
   }: {
     title: string;
     face?: FaceLook;
@@ -33,6 +33,8 @@
     /** What the person does seldom. */
     more?: Item[];
     bar?: Bar;
+    /** What came before this, above the title, such as older questions. */
+    before?: Snippet;
     /** The facts and what is near this thing. */
     aside?: Snippet;
     children?: Snippet;
@@ -131,6 +133,7 @@
         {#if !screen.small && nav.trail.length}
           <button type="button" class="back up" onclick={back}><Icon name="back" line={2} /><span>{backName()}</span></button>
         {/if}
+        {@render before?.()}
         {#if face || (more.length && !screen.small)}
           <div class="who">
             {#if face}<Face {...face} /><span class="line">{line}</span>{#if chip}<Chip {...chip} />{/if}{/if}
