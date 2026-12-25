@@ -185,6 +185,10 @@ fn routes(
         .route("/api/items/{id}/job", get(get_start))
         .route("/api/items/{id}/summary", get(get_summary))
         .route("/api/items/{id}/joinable", get(get_joinable))
+        .route(
+            "/api/items/{id}/undo",
+            get(get_item_undo).post(post_item_undo),
+        )
         .route("/api/items/{id}/{verb}", post(post_verb))
         .route("/api/search", get(get_search))
         .route("/api/changesets", get(get_changesets))
@@ -223,7 +227,9 @@ fn routes(
         .route("/api/policy/accept", post(post_accept))
         .route("/api/policy/dismiss", post(post_dismiss))
         .route("/api/notices", get(get_notices))
+        .route("/api/notices/{id}", get(get_notice))
         .route("/api/notices/{id}/done", post(post_notice_done))
+        .route("/api/notices/{id}/reopen", post(post_notice_reopen))
         .route("/api/watches", get(get_watches).post(post_watch))
         .route("/api/watches/{id}/remove", post(post_watch_remove))
         .route("/api/accounts/{id}/remove", post(post_account_remove))
@@ -795,6 +801,22 @@ async fn post_verb(
     let b = body(b)?;
     Ok(apply_verb(&s, &id, &verb, &b, now_ms())?
         .map_or_else(not_found, |d| Json(d).into_response()))
+}
+
+/// The ledger entry of the last decision on the item, if the person can take
+/// it back now.
+async fn get_item_undo(State(s): State<Arc<Store>>, Path(id): Path<String>) -> Result<Response> {
+    Ok(last_decision(&s, &id)?.map_or_else(not_found, |u| Json(u).into_response()))
+}
+
+/// The person takes back a decision on the item. The answer is the item after it.
+async fn post_item_undo(
+    State(s): State<Arc<Store>>,
+    Path(id): Path<String>,
+    b: std::result::Result<Json<Undo>, JsonRejection>,
+) -> Result<Response> {
+    let b = body(b)?;
+    Ok(undo_decision(&s, &id, &b, now_ms())?.map_or_else(not_found, |d| Json(d).into_response()))
 }
 
 /// The senders that wait at the stranger gate.
@@ -1372,6 +1394,19 @@ async fn get_notices(
 ) -> Result<Response> {
     let q = query(q)?;
     Ok(Json(notices(&s, q.limit.unwrap_or(50), q.after.as_deref())?).into_response())
+}
+
+async fn get_notice(State(s): State<Arc<Store>>, Path(id): Path<String>) -> Result<Response> {
+    Ok(notice(&s, &id)?.map_or_else(not_found, |n| Json(n).into_response()))
+}
+
+/// The person takes back "done". The answer is the notice after it.
+async fn post_notice_reopen(
+    State(s): State<Arc<Store>>,
+    Path(id): Path<String>,
+    _: NoBody,
+) -> Result<Response> {
+    Ok(notice_reopen(&s, &id)?.map_or_else(not_found, |n| Json(n).into_response()))
 }
 
 async fn post_notice_done(

@@ -8,7 +8,7 @@
 
 use iris_changeset::{ActionId, Author, AuthorKind, Verb};
 use rusqlite::OptionalExtension;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 use crate::{item, Error, Result};
@@ -82,6 +82,67 @@ pub fn apply_verb(
             ))
         }
     }
+}
+
+/// The row of the item `id`, or `None` when [`item`] does not show it.
+fn row(store: &iris_store::Store, id: &str) -> Result<Option<i64>> {
+    Ok(item(store, id)?
+        .and(iris_store::parse_id(id))
+        .map(|(_, row)| row))
+}
+
+/// The ledger entry (`l-<n>`) of the last decision on the item `id`, if the
+/// person can take it back now (`iris_apply::last_decision`), in `entry`. The
+/// outer `None`: no item has the ID.
+pub fn last_decision(store: &iris_store::Store, id: &str) -> Result<Option<Undo>> {
+    let Some(row) = row(store, id)? else {
+        return Ok(None);
+    };
+    let entry = store.read(|c| iris_apply::last_decision(c, row))?;
+    Ok(Some(Undo {
+        entry: entry.map(|n| format!("l-{n}")),
+    }))
+}
+
+/// The answer of `GET /api/items/{id}/undo`, and the body of the POST.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Undo {
+    pub entry: Option<String>,
+}
+
+/// Take back the decision `entry` on the item `id`, in one transaction. Gives
+/// the item after it, or `None` when no item has the ID. An entry that is
+/// undone changes nothing. An entry that is not the last decision is
+/// [`Error::Conflict`], and nothing is written.
+pub fn undo_decision(
+    store: &iris_store::Store,
+    id: &str,
+    undo: &Undo,
+    now_ms: i64,
+) -> Result<Option<Value>> {
+    let entry = undo
+        .entry
+        .as_deref()
+        .and_then(crate::ledger::parse_id)
+        .ok_or_else(|| Error::Query("entry is not a ledger ID".into()))?;
+    let Some(row) = row(store, id)? else {
+        return Ok(None);
+    };
+    let mut refused = false;
+    let done = store.write(|tx| {
+        refused = !iris_apply::undo_last_in(tx, row, entry, now_ms)?;
+        if refused {
+            // An `Err` rolls back what the undo wrote.
+            return Err(iris_store::Error::Query(String::new()));
+        }
+        Ok(())
+    });
+    if refused {
+        return Err(Error::Conflict("Iris cannot take this back now.".into()));
+    }
+    done?;
+    item(store, id)
 }
 
 /// Make a changeset of the person with the one action `verb` on the item
