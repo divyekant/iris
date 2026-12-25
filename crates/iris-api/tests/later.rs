@@ -337,7 +337,7 @@ fn a_decision_that_is_taken_back_shows_the_thing() {
     iris_api::apply_verb(s, V, "mute", &mute, NOW).unwrap();
     assert!(!shown(&l.brief(NOW)).contains(&V));
     let entry: i64 = l.one("SELECT max(id) FROM ledger");
-    iris_api::undo_entry(s, &format!("l-{entry}"), NOW)
+    iris_api::undo_entry(s, &format!("l-{entry}"), None, NOW)
         .unwrap()
         .unwrap();
     iris_apply::apply_states(s).unwrap();
