@@ -35,10 +35,9 @@ fn day(days: i64) -> String {
 }
 
 /// A write route waits for the writer connection, which another thread
-/// holds. The write request comes first, so it also counts the day of the
-/// web client and holds the day lock (#700). On the one runtime thread of
-/// the test, a later read request with the same day still gets its answer
-/// before the writer is free.
+/// holds. On the one runtime thread of the test, a later read request still
+/// gets its answer before the writer is free (#700). The day of the web
+/// client is counted before, because the first read of a day writes it.
 #[tokio::test(flavor = "current_thread")]
 async fn a_store_wait_does_not_stop_other_requests() {
     let dir = std::env::temp_dir().join(format!("iris-api-runtime-{}", std::process::id()));
@@ -46,6 +45,12 @@ async fn a_store_wait_does_not_stop_other_requests() {
     let s = Arc::new(Store::open(&dir).unwrap());
     let auth = Arc::new(Auth::new("127.0.0.1:4800".parse().unwrap()).unwrap());
     let router = iris_api::router(s.clone(), auth.clone());
+    let res = router
+        .clone()
+        .oneshot(request(&auth, Method::GET, "/api/status"))
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
 
     // Another thread holds the writer for 6 seconds.
     let (held, wait) = mpsc::channel();
@@ -67,8 +72,8 @@ async fn a_store_wait_does_not_stop_other_requests() {
         Method::POST,
         "/api/notices/n-1/done",
     )));
-    // The write request has its blocking thread, the day lock and the wait
-    // for the writer before the read starts.
+    // The write request has its blocking thread and the wait for the writer
+    // before the read starts.
     tokio::task::spawn_blocking(|| std::thread::sleep(Duration::from_secs(1)))
         .await
         .unwrap();
@@ -90,6 +95,57 @@ async fn a_store_wait_does_not_stop_other_requests() {
     );
     assert!(write.await.unwrap().is_ok());
     holder.join().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Invariant: Stop never waits for the measures. Two long reads hold each
+/// reader connection, and a Stop of an active person takes effect before one
+/// of them ends. Its answer comes after them, because it says what still runs.
+#[tokio::test(flavor = "current_thread")]
+async fn stop_takes_effect_while_each_reader_is_busy() {
+    let dir = std::env::temp_dir().join(format!("iris-api-runtime-stop-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let s = Arc::new(Store::open(&dir).unwrap());
+    let auth = Arc::new(Auth::new("127.0.0.1:4800".parse().unwrap()).unwrap());
+    let router = iris_api::router(s.clone(), auth.clone());
+    let (held, wait) = mpsc::channel();
+    let holders = [0, 1].map(|_| {
+        let (s, held) = (s.clone(), held.clone());
+        let (free, until) = mpsc::channel::<()>();
+        let holder = std::thread::spawn(move || {
+            s.read(|_| {
+                held.send(()).unwrap();
+                let _ = until.recv_timeout(Duration::from_secs(20));
+                Ok(())
+            })
+            .unwrap();
+        });
+        (free, holder)
+    });
+    wait.recv().unwrap();
+    wait.recv().unwrap();
+    let mut stop = request(&auth, Method::POST, "/api/stop");
+    *stop.body_mut() = Body::empty();
+    let stop = tokio::spawn(router.oneshot(stop));
+    // The writer is free, so the test reads the switch there.
+    let start = Instant::now();
+    let mut stopped = false;
+    while !stopped && start.elapsed() < Duration::from_secs(10) {
+        let s = s.clone();
+        stopped = tokio::task::spawn_blocking(move || {
+            std::thread::sleep(Duration::from_millis(20));
+            s.write(|tx| Ok(iris_store::stopped(tx)?.is_some()))
+                .unwrap()
+        })
+        .await
+        .unwrap();
+    }
+    for (free, holder) in holders {
+        drop(free);
+        holder.join().unwrap();
+    }
+    assert!(stopped, "Stop waited for a reader");
+    assert_eq!(stop.await.unwrap().unwrap().status(), StatusCode::OK);
     let _ = std::fs::remove_dir_all(&dir);
 }
 

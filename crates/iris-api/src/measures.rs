@@ -15,8 +15,8 @@ use serde::Serialize;
 use crate::{rfc3339, Error, Result};
 
 /// The header of each request of the web client while the person is active:
-/// the date of the client, `YYYY-MM-DD`. The day that counts is the one of
-/// the owner ([`day_of_use`]).
+/// the date of the browser, `YYYY-MM-DD`. It says that the person is active.
+/// The day that counts is the one of the owner ([`day_of_use`]).
 pub const DAY: &str = "x-iris-day";
 
 /// The number of the newest days of use that [`measures`] gives.
@@ -24,6 +24,9 @@ pub const DAYS: u32 = 28;
 
 #[derive(Debug, Serialize, PartialEq)]
 pub struct Measures {
+    /// Today in the time zone of the owner, `YYYY-MM-DD`. The client counts
+    /// its days back from it, so it never needs the zone or its own clock.
+    pub today: String,
     /// The newest days of use, the newest first. A day with no row is a
     /// day on which the person did not use the web client.
     pub days: Vec<Day>,
@@ -214,6 +217,7 @@ pub fn measures(store: &Store, rss_kib: Option<i64>) -> Result<Measures> {
             },
         )?;
         Ok(Measures {
+            today: iris_store::today(c, crate::now_ms())?,
             days,
             first_brief,
             mirror,
@@ -310,21 +314,17 @@ fn near(c: &rusqlite::Connection, day: &str, now_ms: i64) -> rusqlite::Result<bo
 }
 
 /// The day that a request with the day `sent` counts: the day of `now_ms` in
-/// the time zone of the owner, which the status gives to the client too. The
-/// client does not know that zone before its first status, so its own date
-/// can be another one. It counts only when the computer has no name for its
-/// time zone, because then the client shows the zone of the browser. `None`
-/// when `sent` is no day near `now_ms`.
+/// the time zone of the owner ([`iris_store::today`]), as in
+/// [`Measures::today`]. The browser can have another date, and it does not
+/// know the zone of the owner before its first status. `None` when `sent` is
+/// no day near `now_ms`.
 pub fn day_of_use(store: &Store, sent: &str, now_ms: i64) -> Result<Option<String>> {
     Ok(store.read(|c| {
-        if !near(c, sent, now_ms)? {
-            return Ok(None);
-        }
-        let zone = iris_store::time_zone(c)?;
-        Ok(Some(match zone.iana_name() {
-            Some(_) => iris_store::day_in(&zone, now_ms),
-            None => sent.to_owned(),
-        }))
+        Ok(if near(c, sent, now_ms)? {
+            Some(iris_store::today(c, now_ms)?)
+        } else {
+            None
+        })
     })?)
 }
 
@@ -411,21 +411,29 @@ impl Counter {
     }
 }
 
-/// Count the measures of each request of the web client that has the
-/// header [`DAY`]: a use of its day ([`day_of_use`]) before the request runs (so a read of
-/// the measures includes it), and an open when `GET /api/messages/{id}`
-/// (the mail view) answers with success. A day that is not near today
-/// counts nothing, and the request runs as usual: the measures never stop
-/// the web client.
+/// Count the measures of each read (`GET`) of the web client that has the
+/// header [`DAY`]: a use of its day ([`day_of_use`]) before the request runs
+/// (so a read of the measures includes it), and an open when
+/// `GET /api/messages/{id}` (the mail view) answers with success. A day that
+/// is not near today counts nothing, and the request runs as usual: the
+/// measures never stop the web client.
+///
+/// A change (`POST`) counts nothing, because it must not wait for the
+/// measures: Stop answers also when long reads hold each reader. The client
+/// reads before and after each change, so no day of use gets lost.
 pub async fn count(State(c): State<Counter>, req: Request, next: Next) -> Response {
+    if req.method() != Method::GET {
+        return next.run(req).await;
+    }
     let day = req
         .headers()
         .get(DAY)
         .and_then(|v| v.to_str().ok())
         .and_then(|sent| day_of_use(&c.store, sent, crate::now_ms()).ok().flatten());
-    let open = (req.method() == Method::GET)
-        .then(|| req.uri().path().strip_prefix("/api/messages/"))
-        .flatten()
+    let open = req
+        .uri()
+        .path()
+        .strip_prefix("/api/messages/")
         .filter(|id| !id.contains('/'))
         .map(str::to_owned);
     let reads_measures = req.uri().path() == "/api/measures";

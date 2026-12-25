@@ -1,10 +1,9 @@
 // The measures of the manifesto, "How we measure Iris" (card R5-12). The engine
 // computes them on this machine (GET /api/measures). Nothing leaves the machine.
-// Each request of the web client while the person is active sends its day (header
-// x-iris-day, in api.ts): the engine counts the day as a day of use, and a mail view as an
-// open. A poll of a tab that nobody uses sends no day, so it is not a day of use.
-import { access } from "./access.svelte.ts";
-import { today } from "./act";
+// Each request of the web client while the person is active sends a day (header
+// x-iris-day, in api.ts): the engine counts a day of use, and a mail view as an open. A poll
+// of a tab that nobody uses sends no day, so it is not a day of use. The engine counts on the
+// day of the owner, and gives that day as `today`. The date of the browser can be another one.
 
 /** The time after the last input of the person in which a request counts as use. */
 export const ACTIVE_MS = 5 * 60_000;
@@ -27,6 +26,8 @@ if (typeof addEventListener === "function" && typeof document !== "undefined") {
 }
 
 export type Measures = {
+  /** Today in the time zone of the owner. */
+  today: string;
   days: { day: string; opens: number }[];
   /** `null` before the first brief. Each field is `null` when the store is older than the measure. */
   first_brief: { connect: string | null; brief: string | null; seconds: number | null } | null;
@@ -58,14 +59,17 @@ const MAX_RSS_KIB = 50 * 1024;
 const MAX_FIRST_BRIEF = 600;
 const TARGET_MESSAGES = 100_000;
 
-/** The date of `now`, YYYY-MM-DD, in the time zone of the owner. The engine counts under it, and each view asks for it. */
-export const localDay = (now = new Date(), zone: string | null | undefined = access.zone): string => today(now, zone);
+/** The date of the browser, YYYY-MM-DD, for the header. A view uses `today` of the measures. */
+export function localDay(now = new Date()): string {
+  const p = (n: number) => String(n).padStart(2, "0");
+  return `${now.getFullYear()}-${p(now.getMonth() + 1)}-${p(now.getDate())}`;
+}
 
-/** The last SPAN days of the owner, the oldest first. A day with no use has `opens: null`. */
-export function bars(m: Measures, now = new Date()): Bar[] {
+/** The last SPAN days, the oldest first. A day with no use has `opens: null`. */
+export function bars(m: Measures): Bar[] {
   const opens = new Map(m.days.map((d) => [d.day, d.opens]));
   // A date has no zone, so UTC counts the days back: no change of the clock makes a day longer there.
-  const last = Date.parse(localDay(now));
+  const last = Date.parse(m.today);
   return Array.from({ length: SPAN }, (_, i) => {
     const day = new Date(last - (SPAN - 1 - i) * 86_400_000).toISOString().slice(0, 10);
     return { day, opens: opens.get(day) ?? null };
@@ -88,8 +92,8 @@ export function shortDay(value: string): string {
 }
 
 /** One row for each measure other than the opens, in the order of the manifesto. `day` writes a date. */
-export function rows(m: Measures, now = new Date(), day = shortDay): Row[] {
-  const window = since(m, bars(m, now));
+export function rows(m: Measures, day = shortDay): Row[] {
+  const window = since(m, bars(m));
   const used = window.filter((b) => b.opens !== null).length;
   const brief = m.first_brief;
   // The target is met only when each account has a complete check with no difference.
@@ -154,9 +158,9 @@ export function rows(m: Measures, now = new Date(), day = shortDay): Row[] {
 }
 
 /** The opening sentence: the opens of today, then the measures that have a target. */
-export function lead(m: Measures, now = new Date()): { opens: number; text: string } {
-  const opens = m.days.find((d) => d.day === localDay(now))?.opens ?? 0;
-  const all = rows(m, now);
+export function lead(m: Measures): { opens: number; text: string } {
+  const opens = m.days.find((d) => d.day === m.today)?.opens ?? 0;
+  const all = rows(m);
   const missed = all.filter((r) => r.tone === "missed");
   const targets = all.filter((r) => r.tone === "met" || r.tone === "missed").length;
   const text =
@@ -171,8 +175,8 @@ export function lead(m: Measures, now = new Date()): { opens: number; text: stri
 }
 
 /** The opens of the days of use in the window, as "1.6 a day". */
-export function average(m: Measures, now = new Date()): { perDay: string; days: number } {
-  const used = bars(m, now).filter((b) => b.opens !== null) as { day: string; opens: number }[];
+export function average(m: Measures): { perDay: string; days: number } {
+  const used = bars(m).filter((b) => b.opens !== null) as { day: string; opens: number }[];
   const sum = used.reduce((a, b) => a + b.opens, 0);
   return { perDay: used.length ? (sum / used.length).toLocaleString("en-US", { maximumFractionDigits: 1 }) : "0", days: used.length };
 }

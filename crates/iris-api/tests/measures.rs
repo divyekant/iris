@@ -202,6 +202,7 @@ async fn a_use_counts_on_the_day_of_the_owner_and_not_of_the_browser() {
             }
         }
         let owner = iris_api::rfc3339(now() + hours * 3_600_000)[..10].to_string();
+        assert_eq!(get(&s).await["today"], owner, "{zone}");
         assert_eq!(days(&s), vec![(owner, 1)], "{zone}");
     }
 }

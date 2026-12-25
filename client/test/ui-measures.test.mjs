@@ -7,35 +7,34 @@ import { settings } from "./ui-settings.mjs";
 import * as fixtures from "../dev/fixtures.ts";
 
 const words = await load("/src/ui/measures.ts");
-const { localDay } = await load("/src/measures.ts");
 const start = await settings("ui-measures");
-const NOW = new Date(2026, 10, 17, 9, 5);
-/** The day `n` days before `now`. */
-const ago = (n, now = NOW) => localDay(new Date(now.getFullYear(), now.getMonth(), now.getDate() - n));
+const TODAY = "2026-11-17";
+/** The day `n` days before today. */
+const ago = (n) => new Date(Date.parse(TODAY) - n * 86_400_000).toISOString().slice(0, 10);
 /** Measures with these opens. The last is today, and null is a day with no use. */
-const used = (opens, now = NOW, more = {}) => ({ ...fixtures.measures, days: opens.map((n, i) => ({ day: ago(opens.length - 1 - i, now), opens: n })).filter((d) => d.opens !== null).reverse(), ...more });
+const used = (opens, more = {}) => ({ ...fixtures.measures, today: TODAY, days: opens.map((n, i) => ({ day: ago(opens.length - 1 - i), opens: n })).filter((d) => d.opens !== null).reverse(), ...more });
 const WEEKS = [9, 7, 8, null, 6, 5, 7, 4, 5, 3, 4, 2, 3, 2];
 
 test("the sentence compares today with the first day of the bars on which you used Iris", () => {
   const good = " A low number is good: with a good brief, you seldom need the mail itself.";
-  assert.equal(words.opening(used(WEEKS), NOW), `You opened 2 mails today. On November 4 it was 9.${good}`);
-  assert.equal(words.opening(used([4, null, 1]), NOW), `You opened 1 mail today. On November 15 it was 4.${good}`);
-  assert.equal(words.opening(used([3, null]), NOW), `You opened no mail today. On November 16 it was 3.${good}`);
+  assert.equal(words.opening(used(WEEKS)), `You opened 2 mails today. On November 4 it was 9.${good}`);
+  assert.equal(words.opening(used([4, null, 1])), `You opened 1 mail today. On November 15 it was 4.${good}`);
+  assert.equal(words.opening(used([3, null])), `You opened no mail today. On November 16 it was 3.${good}`);
   // The first day has nothing to compare with, and a day before these bars does not count.
-  assert.equal(words.opening(used([2]), NOW), `You opened 2 mails today.${good}`);
-  assert.equal(words.opening(used([8, ...Array(13).fill(null), 2]), NOW), `You opened 2 mails today.${good}`);
+  assert.equal(words.opening(used([2])), `You opened 2 mails today.${good}`);
+  assert.equal(words.opening(used([8, ...Array(13).fill(null), 2])), `You opened 2 mails today.${good}`);
 });
 
 test("the days with no use start after your first day, and today is not one of them", () => {
-  assert.equal(words.away(used(WEEKS), NOW), "On November 7 you did not open Iris.");
-  assert.equal(words.away(used([1, null, null, 2]), NOW), "On November 15 and November 16 you did not open Iris.");
-  assert.equal(words.away(used([1, null, null, null, null]), NOW), "On November 14, November 15 and November 16 you did not open Iris.");
-  assert.equal(words.away(used([1, null, null, null, null, 2]), NOW), "On 4 of these days you did not open Iris.");
-  for (const opens of [[1, 2, 3], [2], [], [5, null]]) assert.equal(words.away(used(opens), NOW), "");
+  assert.equal(words.away(used(WEEKS)), "On November 7 you did not open Iris.");
+  assert.equal(words.away(used([1, null, null, 2])), "On November 15 and November 16 you did not open Iris.");
+  assert.equal(words.away(used([1, null, null, null, null])), "On November 14, November 15 and November 16 you did not open Iris.");
+  assert.equal(words.away(used([1, null, null, null, null, 2])), "On 4 of these days you did not open Iris.");
+  for (const opens of [[1, 2, 3], [2], [], [5, null]]) assert.equal(words.away(used(opens)), "");
 });
 
 test("each measure is in one of the two lists, and each one says that it misses its target", () => {
-  const { you, technical } = words.split(used(WEEKS, NOW, { memory: { rss_kib: 90_000, messages: 100 } }), NOW);
+  const { you, technical } = words.split(used(WEEKS, { memory: { rss_kib: 90_000, messages: 100 } }));
   assert.deepEqual(you.map((r) => [r.name, r.value, r.detail]), [
     ["Days you used Iris", "13 of 14", "In the last 14 days. Target: each day. It misses the target."],
     ["Changes you approved as proposed", "47 of 50", "94%. Higher is better."],
@@ -47,15 +46,14 @@ test("each measure is in one of the two lists, and each one says that it misses 
   assert.ok(!JSON.stringify([you, technical]).includes("hostile"));
   // An account can be at Outlook or at another server. With and without a check, no row names Gmail.
   for (const mirror of [[], [{ account: "me@outlook.example", checked: null, differences: null, complete: false, skipped: null, stopped: false }], fixtures.measures.mirror]) {
-    const all = words.split(used(WEEKS, NOW, { mirror }), NOW);
+    const all = words.split(used(WEEKS, { mirror }));
     assert.ok(!JSON.stringify(all).includes("Gmail"));
     if (!mirror.some((m) => m.checked)) assert.equal(all.technical[1].detail, "Run iris mirror verify to compare the mirror with your mail server. Target: zero.");
   }
 });
 
 test("the page shows a bar for each day, and the technical measures come with a press", async () => {
-  const now = new Date();
-  const page = await start(DESKTOP, "#/settings/measures", { measures: used(WEEKS, now, { memory: { rss_kib: 90_000, messages: 100 } }) });
+  const page = await start(DESKTOP, "#/settings/measures", { measures: used(WEEKS, { memory: { rss_kib: 90_000, messages: 100 } }) });
   await page.getByText("You opened 2 mails today.").waitFor();
   const bars = page.getByRole("img", { name: /^Mails that you opened on each day\./ });
   const label = await bars.getAttribute("aria-label");
@@ -92,29 +90,30 @@ test("the page shows a bar for each day, and the technical measures come with a 
   await page.close();
 });
 
-test("each day is the day of the owner, also when the browser has another date", async () => {
-  // It is November 17 in Tokyo, and November 16 in New York.
-  const now = new Date("2026-11-16T20:00:00Z");
-  const measures = { ...fixtures.measures, days: [{ day: "2026-11-17", opens: 2 }, { day: "2026-11-16", opens: 5 }, { day: "2026-11-14", opens: 7 }] };
+test("today is the day that the engine gives, also when the browser has another date", async () => {
+  // It is November 17 for the owner, and November 16 in this browser.
+  const measures = { ...fixtures.measures, today: "2026-11-17", days: [{ day: "2026-11-17", opens: 2 }, { day: "2026-11-16", opens: 5 }, { day: "2026-11-14", opens: 7 }] };
   const page = await start({ ...DESKTOP, timezoneId: "America/New_York" }, "", {});
-  await page.clock.setFixedTime(now);
-  await page.route("**/api/status", (route) => route.fulfill({ json: { ...fixtures.status, time_zone: "Asia/Tokyo" } }));
+  await page.clock.setFixedTime(new Date("2026-11-16T20:00:00Z"));
   await page.route("**/api/measures", (route) => route.fulfill({ json: measures }));
-  await page.goto(new URL("/?look=new#/settings/measures", page.url()).href);
-  await page.getByText("You opened 2 mails today. On November 14 it was 7.").waitFor();
-  await page.getByText("On November 15 you did not open Iris.").waitFor();
-  assert.match(await page.getByRole("img", { name: /^Mails that you opened/ }).getAttribute("aria-label"), /November 4: no use.*November 14: 7, November 15: no use, November 16: 5, November 17: 2\.$/);
+  for (const look of ["new", "old"]) {
+    await page.goto(new URL(`/?look=${look}#/measures`, page.url()).href);
+    await page.getByText(look === "new" ? "You opened 2 mails today. On November 14 it was 7." : "You opened 2 source mails today.").waitFor();
+    if (look === "new") await page.getByText("On November 15 you did not open Iris.").waitFor();
+    const label = await page.getByRole("img", { name: look === "new" ? /^Mails that you opened/ : /^Source mail opened/ }).getAttribute("aria-label");
+    assert.match(label, look === "new" ? /November 4: no use.*November 14: 7, November 15: no use, November 16: 5, November 17: 2\.$/ : /: 4 Nov, no use;.*14 Nov, 7; 15 Nov, no use; 16 Nov, 5; 17 Nov, 2\.$/);
+  }
   await page.close();
 });
 
 test("before the first brief, the page does not say that a brief is there", () => {
-  const text = words.opening(used([null], NOW, { first_brief: null }), NOW);
+  const text = words.opening(used([null], { first_brief: null }));
   assert.equal(text, "You opened no mail today. A low number is good: with a good brief, you seldom need the mail itself.");
 });
 
 test("measures that Iris cannot read have a way to try again", async () => {
   let bad = true;
-  const page = await start(DESKTOP, "#/settings/measures", { measures: () => (bad ? [500, { error: "The store is busy." }] : used([1, 2], new Date())) });
+  const page = await start(DESKTOP, "#/settings/measures", { measures: () => (bad ? [500, { error: "The store is busy." }] : used([1, 2])) });
   await page.getByText("Iris could not read its measures").waitFor();
   bad = false;
   await page.locator(".pane").getByRole("button", { name: "Try again" }).click();
@@ -123,8 +122,7 @@ test("measures that Iris cannot read have a way to try again", async () => {
 });
 
 test("the page fits a small phone, also with large numbers and with no use before today", async () => {
-  const now = new Date();
-  const cases = [used(WEEKS.map((n) => n && n * 12_345), now), used([], now, { undo: { applied: 1_234_567, undone: 1_234_566 } })];
+  const cases = [used(WEEKS.map((n) => n && n * 12_345)), used([], { undo: { applied: 1_234_567, undone: 1_234_566 } })];
   for (const viewport of [{ width: 390, height: 844 }, { width: 320, height: 568 }])
     for (const measures of cases) {
       const page = await start({ ...PHONE, viewport }, "#/settings/measures", { measures });
