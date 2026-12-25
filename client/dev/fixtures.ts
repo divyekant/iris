@@ -962,8 +962,33 @@ export function writeStop(path: string): [number, unknown] | undefined {
 /** GET /api/model: what reads the mail. No answer holds a key. */
 export const model: ModelSetting = {
   model: { provider: "anthropic", base_url: null, model: "claude-haiku-4-5", version: 2, has_key: true, price_in: "1", price_out: "5", budget_left: "2.864512", retry_at: null },
-  jobs: { model: "claude-sonnet-5", limit_usd: "1" },
+  jobs: { model: "claude-sonnet-5-6", limit_usd: "1" },
 };
+
+/** The models of POST /api/model/list. The last one has no price that Iris knows. */
+export const models = [
+  { id: "claude-sonnet-5-6", name: "Claude Sonnet 5.6", price_in: "2", price_out: "10" },
+  { id: "claude-haiku-5-5", name: "Claude Haiku 5.5", price_in: "0.1", price_out: "0.5" },
+  { id: "claude-haiku-4-5", name: "Claude Haiku 4.5", price_in: "1", price_out: "5" },
+  { id: "claude-next", name: "Claude Next", price_in: null, price_out: null },
+];
+
+/** POST /api/model and the paths below it. It checks no key: each key is good here. */
+export function modelPost(path: string, body: { provider?: "anthropic" | "local"; model?: string; base_url?: string; price_in?: string; price_out?: string; limit_usd?: string; budget?: string }): [number, unknown] | undefined {
+  const now = model.model;
+  if (path === "/model/list") return [200, { models: body.provider === "local" ? [{ id: "llama-local", name: "llama-local", price_in: null, price_out: null }] : models, prices_from: "2026-12-22" }];
+  if (path === "/model/estimate") return [200, { messages: 412, recent: 120, input_tokens: 900000, output_tokens: 180000, cost: now?.price_in ? "1.8" : null, code: now?.price_in ? "code-1" : null }];
+  if (path === "/model" && body.provider && body.model) {
+    const listed = models.find((m) => m.id === body.model);
+    const local = body.provider === "local";
+    const prices = local ? { price_in: null, price_out: null } : { price_in: body.price_in ?? listed?.price_in ?? null, price_out: body.price_out ?? listed?.price_out ?? null };
+    model.model = { provider: body.provider, base_url: body.base_url ?? null, model: body.model, version: (now?.version ?? 0) + 1, has_key: !local, ...prices, budget_left: null, retry_at: null };
+  } else if (path === "/model/budget" && now) now.budget_left = body.budget ?? null;
+  else if (path === "/model/jobs") model.jobs = { model: body.model ?? model.jobs.model, limit_usd: body.limit_usd ?? model.jobs.limit_usd };
+  else if (path === "/model/try" && now) now.retry_at = null;
+  else if (path !== "/model/key") return undefined;
+  return [200, path === "/model/budget" ? model : { ...model, unchecked: null }];
+}
 
 /** GET /api/measures in the fixture state: two weeks of use, with two days off. */
 export const measures: Measures = {
