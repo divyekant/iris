@@ -927,6 +927,22 @@ async fn one_sender_has_its_answer_and_its_mail_also_on_no_list() {
     // Oldest first, as the page shows them.
     assert_eq!(ana["mails"], json!(["m-1", "m-2"]));
     assert_eq!(ids(&ana["items"]), [s.group.clone(), s.ask.clone()]);
+    // The first sync can read a newer mail first: the order is of the mail.
+    let at = "UPDATE message SET internal_date = ?1 WHERE id = 1";
+    let was: i64 = g
+        .store
+        .read(|c| {
+            Ok(
+                c.query_row("SELECT internal_date FROM message WHERE id = 1", [], |r| {
+                    r.get(0)
+                })?,
+            )
+        })
+        .unwrap();
+    g.exec(at, [60_000]);
+    let late = g.get(&page(&s.ana)).await;
+    assert_eq!(ids(&late["items"]), [s.ask.clone(), s.group.clone()]);
+    g.exec(at, [was]);
 
     // The page stays after each answer, and says which one it is.
     for (verb, answer) in [

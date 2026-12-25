@@ -456,16 +456,23 @@ const ANSWERABLE: &str = concat!(
     iris_store::draft_or_copy!("m")
 );
 
+/// The date of the mail `m`, as the conversation has it (`iris-talk`): a mail
+/// with no internal date has the date of its header.
+const DATED: &str = "coalesce(m.internal_date,
+    (SELECT h.date FROM header h WHERE h.message_id = m.id), 0)";
+
 /// If the thread of the conversation `item` has a mail of another person that
-/// the reply form shows below the mail `last`. The person knows their own
-/// mail. `None`: `last` is not a mail of that thread.
+/// is newer than the mail `last`, in the order of the conversation. The person
+/// knows their own mail. `None`: `last` is not a mail of that thread.
 pub(crate) fn mail_after(c: &Connection, item: i64, last: i64) -> iris_store::Result<Option<bool>> {
-    let seen: Option<(i64, Option<i64>)> = c
+    let seen: Option<(i64, i64)> = c
         .query_row(
-            "SELECT l.thread_id, l.internal_date
-               FROM item_source os JOIN message om ON om.id = os.message_id
-               JOIN message l ON l.thread_id = om.thread_id
-              WHERE os.item_id = ?1 AND os.role = 'origin' AND l.id = ?2",
+            &format!(
+                "SELECT m.thread_id, {DATED}
+                   FROM item_source os JOIN message om ON om.id = os.message_id
+                   JOIN message m ON m.thread_id = om.thread_id
+                  WHERE os.item_id = ?1 AND os.role = 'origin' AND m.id = ?2"
+            ),
             [item, last],
             |r| Ok((r.get(0)?, r.get(1)?)),
         )
@@ -478,7 +485,7 @@ pub(crate) fn mail_after(c: &Connection, item: i64, last: i64) -> iris_store::Re
             "SELECT EXISTS (SELECT 1 {ANSWERABLE}
                AND NOT EXISTS (SELECT 1 FROM message_label ml JOIN label l ON l.id = ml.label_id
                                 WHERE ml.message_id = m.id AND l.provider_id = 'SENT')
-               AND (coalesce(m.internal_date, 0), m.id) > (coalesce(?2, 0), ?3))"
+               AND ({DATED}, m.id) > (?2, ?3))"
         ),
         rusqlite::params![thread, at, last],
         |r| r.get(0),

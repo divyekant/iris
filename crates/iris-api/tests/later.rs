@@ -734,6 +734,19 @@ fn done_refuses_what_the_person_did_not_see() {
         assert!(matches!(e(id, last), Err(Error::Query(_))), "{id} {last}");
     }
     assert!(!e("v-99", "m-1").unwrap());
+    // A mail with no internal date has the date of its header, on each side.
+    let dated = |id: i64, date: i64| {
+        l.exec(&format!(
+            "UPDATE message SET internal_date = NULL WHERE id = {id}"
+        ));
+        l.exec(&format!(
+            "UPDATE header SET date = {date} WHERE message_id = {id}"
+        ));
+    };
+    dated(4, NOW);
+    assert!(matches!(e(V, "m-1"), Err(Error::Conflict(_))));
+    dated(1, NOW - 1);
+    assert!(matches!(e(V, "m-1"), Err(Error::Conflict(_))));
     assert!(e(V, "m-4").unwrap());
     // The day that says "no day" is not a day of the person.
     for day in ["9999-12-31", "9999-12-30"] {

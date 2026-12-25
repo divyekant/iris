@@ -294,7 +294,7 @@ pub const SENDER_MAILS: usize = 5;
 ///   came from the address. `mails`: the IDs of the newest [`SENDER_MAILS`],
 ///   oldest first.
 /// - `items`: the newest [`GATE_ITEMS`] items that this mail made, that no
-///   rule hides and that are not from hostile mail.
+///   rule hides and that are not from hostile mail, in the order of the gate.
 ///
 /// `None` when no sender has the ID.
 pub fn one(store: &Store, id: &str, now: i64) -> Result<Option<Value>> {
@@ -346,7 +346,7 @@ pub fn one(store: &Store, id: &str, now: i64) -> Result<Option<Value>> {
                 "SELECT id, form, status, doc, {MATTER}, {} FROM item
                   WHERE id IN (SELECT i.item_id FROM item_source i JOIN ({mail}) x ON x.id = i.message_id)
                     AND status != 'gone' AND {SHOWN} AND NOT {FROM_HOSTILE}
-                  ORDER BY created_at DESC, id DESC LIMIT {GATE_ITEMS}",
+                  ORDER BY coalesce({MAILED}, created_at) DESC, id DESC LIMIT {GATE_ITEMS}",
                 ready_columns(c)?
             ))?
             .query_map([row], ready_doc_of)?

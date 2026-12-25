@@ -317,7 +317,7 @@ async fn can_undo(store: &Arc<Store>, id: &str) -> (StatusCode, Value) {
 }
 
 fn entry(id: Option<&str>) -> (StatusCode, Value) {
-    (StatusCode::OK, json!({ "entry": id }))
+    (StatusCode::OK, json!({ "entry": id, "away": null }))
 }
 
 /// Each verb has a way back in one request: the item is as before, and the
