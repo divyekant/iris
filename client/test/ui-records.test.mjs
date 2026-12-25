@@ -122,7 +122,6 @@ test("each type has a row, its table shows more on a press, and the way back kee
   await button(page, "Show more").focus();
   await page.keyboard.press("Enter");
   await page.waitForFunction(() => document.querySelectorAll("main tbody tr").length === 35);
-  await page.locator("main").getByText("35 from your mail, newest first").waitFor();
   // The button is gone, and the keyboard goes on at the first new thing.
   assert.ok(await lines.nth(12).getByRole("button").evaluate((el) => el === document.activeElement));
   await page.keyboard.press("Enter");
@@ -130,6 +129,7 @@ test("each type has a row, its table shows more on a press, and the way back kee
   assert.equal(await page.locator(".row[aria-current]").innerText().then((t) => t.split("\n")[0]), "Receipts", "The row of the table stays lit.");
   await button(page, "Receipts").click();
   await page.waitForFunction(() => document.querySelectorAll("main tbody tr").length === 35);
+  await page.locator("main").getByText("35 from your mail, newest first").waitFor();
   assert.deepEqual(page.errors, []);
   await page.close();
 });
@@ -153,12 +153,48 @@ test("Show more shows older things, also when many new ones came in", async () =
   await page.keyboard.press("Enter");
   await page.waitForFunction(() => document.querySelectorAll("main tbody tr").length === 62);
   await page.locator("main tbody tr").nth(12).locator("button:focus").waitFor();
+  // The end of the list: a part of it is from before the new ones came, so the page gives no total.
+  await button(page, "Show more").click();
+  await page.waitForFunction(() => document.querySelectorAll("main tbody tr").length === 80);
+  await page.locator("main").getByText("From your mail, newest first", { exact: true }).waitFor();
   // The old ones are gone, so nobody knows the place of the last one: the list starts again at the newest thing.
   await page.reload();
   await page.waitForFunction(() => document.querySelectorAll("main tbody tr").length === 12);
   ids = Array.from({ length: 2000 }, (_, i) => `r-8${i}`);
   await button(page, "Show more").click();
   await page.waitForFunction(() => document.querySelectorAll("main tbody tr").length === 62);
+  assert.deepEqual(page.errors, []);
+  await page.close();
+});
+
+test("a list from two answers gives no total, because a new thing can come between them", async () => {
+  const page = await start(DESKTOP);
+  const [one] = (await page.evaluate(() => fetch("/api/items?form=record&type=receipt&limit=1").then((r) => r.json()))).items;
+  let ids = Array.from({ length: 210 }, (_, i) => `r-2${i}`);
+  let grows = false;
+  await page.route("**/api/items?form=record&type=receipt*", (r) => {
+    const q = new URL(r.request().url()).searchParams;
+    const from = q.get("before") ? ids.indexOf(q.get("before")) + 1 : 0;
+    const some = ids.slice(from, from + Number(q.get("limit")));
+    const next = from + some.length < ids.length ? some.at(-1) : null;
+    if (grows && !from) ids = ["r-9000", ...ids];
+    return r.fulfill(json({ items: some.map((id) => ({ ...one, id })), next }));
+  });
+  const lines = (n) => page.waitForFunction((n) => document.querySelectorAll("main tbody tr").length === n, n);
+  await page.evaluate(() => (location.hash = "#/find/records/type/receipt"));
+  for (const n of [12, 62, 112, 162, 210]) {
+    await lines(n);
+    if (n < 210) await button(page, "Show more").click();
+  }
+  // The way back reads all of them in two answers, and one comes in between.
+  await page.evaluate(() => (location.hash = "#/find/records"));
+  await page.locator("article h1", { hasText: "Receipts" }).waitFor({ state: "detached" });
+  grows = true;
+  const last = page.waitForResponse((r) => r.url().includes("before="));
+  await page.evaluate(() => (location.hash = "#/find/records/type/receipt"));
+  await last;
+  await lines(210);
+  await page.locator("main").getByText("From your mail, newest first", { exact: true }).waitFor();
   assert.deepEqual(page.errors, []);
   await page.close();
 });
@@ -445,11 +481,12 @@ test("no second change goes out while nobody knows the end of the first, also fr
     assert.deepEqual([await button(page, "More").count(), await unknown.count(), sent.length], [0, topic ? 0 : 1, 1]);
     // The page looks by itself, also with no notice.
     down = false;
-    await page.clock.runFor(10_000);
+    // In small steps: the new notice stays for 4 seconds, and one long step can go past its end.
+    for (let i = 0; i < 12 && !(await notice(page, "Added to").count()); i++) await page.clock.runFor(1000);
+    await notice(page, "Added to").waitFor();
     await page.locator("aside").getByRole("button", { name: topic ?? "Mine" }).waitFor();
     assert.equal(sent.length, 1);
     // The old notice does not come back behind the new one.
-    await notice(page, "Added to").waitFor();
     assert.equal(await notice(page, "Added to").getByRole("button", { name: "Undo" }).count(), 0);
     await notice(page, "Added to").getByRole("button", { name: "Close" }).click();
     await notice(page, "Added to").waitFor({ state: "detached" });

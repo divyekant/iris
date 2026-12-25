@@ -132,7 +132,7 @@ conversation is away.
 its mail as one row. So one answer ends both. `close`, `decline` and `defer` of a commitment
 take the optional field `seen`: each mail of the conversation that the person saw. In the
 transaction of the answer, the engine adds the row of "Done" for each conversation of a mail
-of the commitment, with the ledger entry of the answer in `entry` (migration 79). The answer
+of the commitment, with the ledger entry of the answer in `entry` (migration 80). The answer
 of the verb has this ledger entry too. The rules are:
 
 - The answer to the task never fails because of the conversation. A conversation stays in the

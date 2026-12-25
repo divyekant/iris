@@ -155,6 +155,7 @@
     font-weight: 500;
     line-height: 1.25rem;
     overflow-wrap: anywhere;
+    text-wrap: pretty;
   }
   small {
     color: var(--color-text-muted);

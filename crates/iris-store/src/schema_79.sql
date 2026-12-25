@@ -1,27 +1,14 @@
--- Migration 79: an answer to a thing to do also ends the conversation of its
--- mail (card R6-26, docs/specs/2026-12-25-later-and-decisions.md, "Done with a
--- conversation").
+-- Migration 79: the short answers that an agent offers with its question
+-- (docs/specs/2026-11-16-job-store.md, card R6-27).
 --
--- `entry` is the ledger entry of that answer. NULL: the person set the thing
--- aside itself. No foreign key, as for the other columns.
-ALTER TABLE later ADD COLUMN entry INTEGER
-  CHECK (entry IS NULL OR (typeof(entry) = 'integer' AND entry > 0));
-CREATE INDEX later_entry ON later(entry) WHERE entry IS NOT NULL;
-
-DROP TRIGGER later_update;
-CREATE TRIGGER later_update BEFORE UPDATE ON later
-WHEN new.id IS NOT old.id OR new.kind IS NOT old.kind OR new.row_id IS NOT old.row_id
-  OR new.until IS NOT old.until OR new.mark IS NOT old.mark OR new.since IS NOT old.since
-  OR new.entry IS NOT old.entry OR old.ended_at IS NOT NULL
-BEGIN
-  SELECT RAISE(ABORT, 'iris: a decision of Later does not change');
-END;
-
--- What ended with the answer comes back with it. The trigger covers each way
--- to undo an entry: the page of the thing, Activity, and an agent.
-CREATE TRIGGER later_entry_undone AFTER UPDATE OF state ON ledger
-WHEN new.state = 'undone' AND old.state IS NOT 'undone'
-BEGIN
-  UPDATE later SET ended_at = CAST(unixepoch('subsec') * 1000 AS INTEGER), back = 1
-   WHERE entry = new.id AND ended_at IS NULL;
-END;
+-- A JSON array of 1 or 2 texts, or NULL. The question of an event of an
+-- agent only. Each text has 1 to 24 characters, as the open model says
+-- (instr: length stops at a NUL). iris_job::check_options has the other rules.
+ALTER TABLE job_event ADD COLUMN options TEXT CHECK (options IS NULL OR (
+  question IS NOT NULL AND by = 'agent' AND typeof(options) = 'text'
+  AND instr(options, char(0)) = 0 AND json_valid(options)
+  AND json_type(options) = 'array' AND json_array_length(options) BETWEEN 1 AND 2
+  AND json_type(options, '$[0]') = 'text' AND coalesce(json_type(options, '$[1]'), 'text') = 'text'
+  AND instr(options, '\u0000') = 0
+  AND length(json_extract(options, '$[0]')) BETWEEN 1 AND 24
+  AND length(coalesce(json_extract(options, '$[1]'), 'none')) BETWEEN 1 AND 24));

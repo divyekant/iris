@@ -541,7 +541,7 @@ pub(crate) fn seen_mails(seen: &[String]) -> Result<Vec<i64>> {
 /// The person answered the commitment `item` with the ledger entry `entry`.
 /// The brief shows a commitment that you owe and the conversation of its mail
 /// as one row, so [`rest`] of this conversation is a part of the answer, and
-/// the undo of the entry brings it back (migration 79). A conversation with a
+/// the undo of the entry brings it back (migration 80). A conversation with a
 /// mail that is not in `seen` stays: it is a row of its own now. One that is
 /// away, or that does not wait, stays as it is.
 pub(crate) fn rest_with(
@@ -653,7 +653,7 @@ fn end_by_person(tx: &rusqlite::Transaction, later: i64, now: i64) -> Result<()>
             ));
         }
     }
-    // The undo of the answer ended the row already (migration 79).
+    // The undo of the answer ended the row already (migration 80).
     let sql = "UPDATE later SET ended_at = ?2, back = 1 WHERE id = ?1 AND ended_at IS NULL";
     tx.execute(sql, [later, now])
         .map_err(iris_store::Error::from)?;

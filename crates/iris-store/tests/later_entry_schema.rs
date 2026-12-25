@@ -1,4 +1,4 @@
-//! Migration 79: an answer to a thing to do also ends the conversation of its
+//! Migration 80: an answer to a thing to do also ends the conversation of its
 //! mail (card R6-26, docs/specs/2026-12-25-later-and-decisions.md).
 
 use std::fs;
@@ -19,11 +19,11 @@ fn an_old_store_keeps_what_the_person_set_aside() {
     {
         let c = Connection::open(&db).unwrap();
         let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-        for n in 1..=78 {
+        for n in 1..=79 {
             let sql = fs::read_to_string(src.join(format!("schema_{n}.sql"))).unwrap();
             c.execute_batch(&sql).unwrap();
         }
-        c.pragma_update(None, "user_version", 78).unwrap();
+        c.pragma_update(None, "user_version", 79).unwrap();
         c.execute_batch(
             "INSERT INTO later(kind, row_id, until, mark, since) VALUES
                ('v', 7, '2026-01-02', 5, 1), ('g', 8, '2026-01-03', 6, 2);

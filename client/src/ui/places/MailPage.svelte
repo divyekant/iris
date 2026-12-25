@@ -13,6 +13,7 @@
   import { open } from "../nav.svelte.ts";
   import { tell } from "../notice.svelte.ts";
   import Btn from "../parts/Btn.svelte";
+  import Came, { came } from "../parts/Came.svelte";
   import Facts from "../parts/Facts.svelte";
   import Lost from "../parts/Lost.svelte";
   import Near, { type NearRow } from "../parts/Near.svelte";
@@ -48,6 +49,8 @@
   }
   // svelte-ignore state_referenced_locally (each page starts new)
   const thing = live<Whole>(`whole/${id}`, 0, async () => whole(await get<Message>(`messages/${id}`)));
+  // svelte-ignore state_referenced_locally
+  const files = live(`messages/${id}/files`, 0, came(id));
   const mail = $derived(thing.status === 404 ? undefined : thing.data);
 
   const alarm = $derived(mail && danger(mail));
@@ -82,6 +85,8 @@
     }
     // What the mail holds comes to the brief, or leaves it.
     void refresh();
+    // Iris gives no file of a mail that it keeps out.
+    void files.again();
     busy = "";
     await follow();
   }
@@ -104,7 +109,7 @@
   async function look() {
     if (busy) return;
     [busy, pressed] = ["in", "look"];
-    await thing.again();
+    await Promise.all([thing.again(), files.again()]);
     busy = "";
     await follow();
   }
@@ -178,6 +183,7 @@
       <div class="box">This mail has no text that Iris can show. The original can have more.</div>
     {/if}
     {#if mail.gone && mail.text !== null}<p class="note">This mail is not in your mailbox any more. Iris keeps its text for 30 days after it left.</p>{/if}
+    <Came {id} from={files} held={alarm.held} unread={mail.text === null} />
 
     <div class="end" tabindex="-1" bind:this={end}>
       {#if did && result}<Result {...result} undo={did.undo && { label: "Undo", act: did.undo, busy: busy === "out" ? "One moment" : "" }} />{/if}

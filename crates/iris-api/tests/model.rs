@@ -436,8 +436,8 @@ async fn a_job_shows_its_cost_and_starts_only_the_agent_iris() {
     let (code, _) = call(&s, "/api/jobs/j-1/run", agent("iris")).await;
     assert_eq!(code, StatusCode::SERVICE_UNAVAILABLE, "no engine");
     let store = s.clone();
-    let run: iris_api::RunJob = Arc::new(move |job| {
-        iris_job::cost::register_api(&store, job, "iris", 2)
+    let run: iris_api::RunJob = Arc::new(move |job, limit| {
+        iris_job::cost::register_api_limit(&store, job, "iris", limit, 2)
             .map(|r| r.0)
             .map_err(|e| e.to_string())
     });
@@ -447,14 +447,21 @@ async fn a_job_shows_its_cost_and_starts_only_the_agent_iris() {
     let (code, _) = call_with(&s, "/api/jobs/j-1/run", agent("codex"), run()).await;
     assert_eq!(code, StatusCode::BAD_REQUEST);
     assert!(iris_job::live_sessions(&s).unwrap().is_empty());
-    let (code, v) = call_with(&s, "/api/jobs/j-1/run", agent("iris"), run()).await;
+    let with = |limit: &str| Some(json!({ "agent": "iris", "limit_usd": limit }));
+    let (code, _) = call_with(&s, "/api/jobs/j-1/run", with("0.001"), run()).await;
+    assert_eq!(code, StatusCode::BAD_REQUEST);
+    let (code, v) = call_with(&s, "/api/jobs/j-1/run", with("4.5"), run()).await;
     assert_eq!(code, StatusCode::OK, "{v}");
+    assert_eq!(v["cost"]["limit_usd"], "4.5");
     assert_eq!(
         (&v["session"]["agent"], &v["cost"]["sessions"]),
         (&json!("iris"), &json!(1))
     );
-    let (code, _) = call_with(&s, "/api/jobs/j-1/run", agent("iris"), run()).await;
+    // Another tab started it: the old limit of this page changes nothing.
+    let (code, _) = call_with(&s, "/api/jobs/j-1/run", with("0.02"), run()).await;
     assert_eq!(code, StatusCode::CONFLICT);
+    let cost = iris_job::cost::job_cost(&s, job).unwrap();
+    assert_eq!(cost.limit_micro_usd, 4_500_000);
     assert_eq!(iris_job::live_sessions(&s).unwrap()[0].job_id, job);
 }
 
@@ -575,15 +582,19 @@ async fn a_random_body_is_read_or_refused_by_field() {
     assert!(good > 100 && bad > 100, "{good} good, {bad} bad");
 }
 
-/// Property: only `{"agent":"iris"}` starts a session, and only a body with one
-/// good limit changes the limit of a job. Each other body is refused with 4xx.
+/// Property: only `{"agent":"iris"}` starts a session, also with one good limit,
+/// and only a body with one good limit changes the limit of a job. Each other body is refused with 4xx.
 #[tokio::test]
 async fn a_random_body_starts_no_session_and_changes_no_limit() {
     let (s, _dir) = store("random-job");
     iris_job::create(&s, "a goal", None, 1).unwrap();
     let started = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let count = started.clone();
-    let run: iris_api::RunJob = Arc::new(move |_| {
+    let store = s.clone();
+    let run: iris_api::RunJob = Arc::new(move |job, limit| {
+        if let Some(limit) = limit {
+            iris_job::cost::set_limit(&store, job, limit).unwrap();
+        }
         count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         Ok(1)
     });
@@ -628,7 +639,13 @@ async fn a_random_body_starts_no_session_and_changes_no_limit() {
         }
         let body = Value::Object(body);
         let mut text = body.to_string();
-        let mut ok = body == want;
+        // The start takes the same limit, or none.
+        let limits = i % 2 == 0 && body.get("limit_usd").is_some_and(|l| l == "2");
+        let mut plain = body.clone();
+        if i % 2 == 0 && (limits || body.get("limit_usd").is_some_and(Value::is_null)) {
+            plain.as_object_mut().unwrap().remove("limit_usd");
+        }
+        let mut ok = plain == want;
         match random(6) {
             // A part of the text is not JSON.
             0 => {
@@ -653,7 +670,7 @@ async fn a_random_body_starts_no_session_and_changes_no_limit() {
         } else {
             assert!(code.is_client_error(), "{uri} {text}: {code} {v}");
         }
-        let (run_ok, limit_ok) = (ok && i % 2 == 0, ok && i % 2 == 1);
+        let (run_ok, limit_ok) = (ok && i % 2 == 0, ok && (i % 2 == 1 || limits));
         assert_eq!(runs, usize::from(run_ok), "{uri} {text}");
         assert_eq!(limit == 2_000_000, limit_ok, "{uri} {text}");
         assert!(limit_ok || limit == 3_000_000, "{uri} {text}");

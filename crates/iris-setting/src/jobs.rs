@@ -6,8 +6,8 @@ use iris_store::Store;
 
 use crate::{check_access, hosted_row, input, no_key, parse_usd, stored_key, Error, Field, Result};
 
-/// A limit from its text in USD, 0.01 to 100.
-fn limit(text: &str) -> Result<i64> {
+/// A limit from its text in USD, 0.01 to 100, in millionths of a USD.
+pub fn limit(text: &str) -> Result<i64> {
     let micro =
         parse_usd(text, LIMIT_MAX as u64 / 1_000_000).or_else(|e| input(Field::Limit, e))? as i64;
     match micro >= LIMIT_MIN {
