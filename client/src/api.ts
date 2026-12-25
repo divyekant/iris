@@ -848,6 +848,21 @@ function save(blob: Blob, name: string) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
+/**
+ * GET /api/messages/{id}/files: the files of a mail (card R6-42). The bytes of one file are at
+ * `messages/{id}/files/{index}?version={version}`: fetch them with the token, as `download` does.
+ */
+export type MailFiles = {
+  /** The content that the list comes from. The download needs it, and answers 409 after a change. */
+  version: string;
+  /** `name` is safe to show and to save. `type` is only what the mail says. `size` is in bytes. */
+  files: { index: number; name: string; type: string; size: number }[];
+  /** True when a limit stopped the list: the mail can have more files. */
+  cut: boolean;
+  /** Why Iris does not give the files (hostile mail, or a link check that waits), or null. */
+  blocked: string | null;
+};
+
 /** Download the original (RFC 5322) of a message. A link cannot send the token, so fetch it and save the blob. */
 export async function download(id: string, keep: (blob: Blob, name: string) => void = save): Promise<void> {
   const response = await call(`messages/${encodeURIComponent(id)}/raw`, "message/rfc822");
