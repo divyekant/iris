@@ -219,6 +219,12 @@ pub struct Section {
     /// brief shows the pair once, so the newer items are not in `items`.
     #[serde(skip_serializing_if = "serde_json::Map::is_empty")]
     pub duplicates: serde_json::Map<String, Value>,
+    /// For each signal of `items`, the date of the mail that made it (when the
+    /// mail is gone: the time when Iris made the signal). The document of a
+    /// signal has only the time when Iris made it, and Iris does not read the
+    /// mails of different threads in the order of their dates.
+    #[serde(skip_serializing_if = "serde_json::Map::is_empty")]
+    pub mailed: serde_json::Map<String, Value>,
 }
 
 /// A count of messages, in total and for each verb of their actions.
@@ -654,14 +660,10 @@ pub fn items(store: &Store, filter: &Filter, limit: u32) -> Result<Page> {
     // first, so the row order is not the mail order.
     let date = |t: &str| {
         if filter.latest {
-            return format!(
-                "coalesce(unixepoch(json_extract({t}.doc, '$.latest.at'), 'subsec'), 0)"
-            );
+            format!("coalesce(unixepoch(json_extract({t}.doc, '$.latest.at'), 'subsec'), 0)")
+        } else {
+            mailed_sql(t)
         }
-        format!(
-            "coalesce((SELECT m.internal_date FROM item_source s JOIN message m ON m.id = s.message_id
-               WHERE s.item_id = {t}.id AND s.role = 'origin'), {t}.created_at)"
-        )
     };
     let (outer, inner) = (date("item"), date("i"));
     let items = store.read(|c| {
@@ -692,6 +694,15 @@ pub fn items(store: &Store, filter: &Filter, limit: u32) -> Result<Page> {
         None
     };
     Ok(Page { items, next })
+}
+
+/// The date of the origin message of the item row `t`, or the time when Iris
+/// made the item when the message is gone (milliseconds since the Unix epoch).
+fn mailed_sql(t: &str) -> String {
+    format!(
+        "coalesce((SELECT m.internal_date FROM item_source s JOIN message m ON m.id = s.message_id
+           WHERE s.item_id = {t}.id AND s.role = 'origin'), {t}.created_at)"
+    )
 }
 
 /// The kind of the sender row of the `p-` ID at the JSON path `path` of the
@@ -1079,6 +1090,19 @@ fn read_section(
         .collect::<rusqlite::Result<Vec<_>>>()?
         .into_iter()
         .unzip();
+    let mut mailed = serde_json::Map::new();
+    let mut st = c.prepare(&format!(
+        "SELECT {} FROM item WHERE id = ?1 AND form = 'signal'",
+        mailed_sql("item")
+    ))?;
+    for id in items.iter().filter_map(|doc| doc["id"].as_str()) {
+        let Some((_, row)) = parse_id(id) else {
+            continue;
+        };
+        if let Some(at) = st.query_row([row], |r| r.get(0)).optional()? {
+            mailed.insert(id.to_string(), rfc3339(at).into());
+        }
+    }
     let mut duplicates = serde_json::Map::new();
     // A possible duplicate whose original is in the same place shows with
     // the original, not as a line of its own.
@@ -1106,6 +1130,7 @@ fn read_section(
             count,
             items,
             duplicates,
+            mailed,
         },
         page_keys,
     ))

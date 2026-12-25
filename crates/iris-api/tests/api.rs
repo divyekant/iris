@@ -975,6 +975,21 @@ async fn brief_follows_the_queries_of_section_8() {
         [f(f_first), f(f_newer), f(f_new), f(f_other)]
     );
     assert_eq!(ids(&b["signals"]["items"]), [format!("s-{s_live}")]);
+    // The date of its mail, not the time when Iris made the signal. Only signals have it.
+    let date: i64 = store
+        .read(|c| {
+            Ok(
+                c.query_row("SELECT internal_date FROM message WHERE id = 14", [], |r| {
+                    r.get(0)
+                })?,
+            )
+        })
+        .unwrap();
+    assert_eq!(
+        b["signals"]["mailed"],
+        json!({ format!("s-{s_live}"): iris_api::rfc3339(date) })
+    );
+    assert_eq!(b["you_owe"].get("mailed"), None);
     assert_eq!(
         ids(&b["strangers"]["items"]),
         [
