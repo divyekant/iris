@@ -231,3 +231,46 @@ test("a yes to a draft waits for 5 seconds, because Iris deletes no draft", asyn
   assert.deepEqual(sent("/decide").map(([, { actions }]) => actions.map((a) => a.approve)), [[true]]);
   await end(page);
 });
+
+test("a mail that waits to leave keeps its time and Stop it, also when another change waits for you or a rule approved it", async () => {
+  for (const by of ["person", "rule"]) {
+    const { page, at } = await start(DESKTOP, one({ actions: [send(), ...(by === "rule" ? [action(2, "label", 5002, 35, { args: { label: "Receipts" } })] : [])] }));
+    if (by === "rule") at.doc.actions[0].decision = { state: "approved", by, rule: "r-1", at: new Date(Date.now()).toISOString() };
+    else {
+      await button(page, "Approve").click();
+      await comes(page, /^Leaves in 0:/);
+      // The author sends a new version in that minute, with another change.
+      at.revise([action(2, "label", 5002, 35, { args: { label: "Receipts" } })], "And a label.");
+    }
+    await comes(page, /^Leaves in 0:/);
+    await button(page, "Approve").waitFor();
+    assert.equal(await page.getByText(/The mail to/).count(), 1);
+    assert.equal(await said(page, "The signed copy is enough.").count(), 1);
+    // The minute of the mail runs on while a no to the other change waits.
+    await button(page, "No").click();
+    await page.clock.runFor(1000);
+    await said(page, /^Leaves in 0:/).waitFor();
+    await button(page, "Undo").click();
+    await button(page, "Stop it").click();
+    await comes(page, "You stopped it, so it did not leave");
+    await button(page, "Approve").waitFor();
+    assert.equal(await said(page, "The signed copy is enough.").count(), 1);
+    assert.equal(at.doc.actions[0].decision.state, "denied");
+    await end(page);
+  }
+});
+
+test("each mail of the conversation can be read before the yes", async () => {
+  const mails = Array.from({ length: 52 }, (_, i) => `m-${3014 + i}`);
+  const { page } = await start(DESKTOP, one({ actions: [send(1, { resolved: { messages: mails } })] }));
+  await button(page, /^Show 40 of the 52 mails of the conversation/).click();
+  await page.waitForFunction(() => document.querySelectorAll(".mails > *").length === 40);
+  await button(page, /^Show all 52/).click();
+  await page.waitForFunction(() => document.querySelectorAll(".mails > *").length === 52);
+  await end(page);
+  const few = await start(DESKTOP, one({ actions: [send(1, { resolved: { messages: mails.slice(0, 3) } })] }));
+  await button(few.page, /^Show the conversation: 3 mails/).click();
+  await few.page.waitForFunction(() => document.querySelectorAll(".mails > *").length === 3);
+  assert.equal(await button(few.page, /^Show/).count(), 0);
+  await end(few.page);
+});

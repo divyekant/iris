@@ -144,7 +144,8 @@ const YES = ["approved", "held", "applied", "failed", "undone"];
 const both = (n: number) => (n === 1 ? "this" : n === 2 ? "both" : `all ${n.toLocaleString("en-US")}`);
 const at = (value: string, now: Date) => (daysFrom(value, now) === 0 ? `at ${clockTime(value)}` : `on ${shortDay(value)}`);
 
-const waited = (a: Action): boolean => ["approved", "held"].includes(a.decision?.state ?? "");
+/** Approved, and Iris did not do it yet. */
+export const waited = (a: Action): boolean => ["approved", "held"].includes(a.decision?.state ?? "");
 /** You approved this mail and stopped it in its minute. The store takes a no to an approved mail only with this reason. */
 const stopped = (a: Action): boolean => a.verb === "send" && a.decision?.state === "denied" && a.decision.by === "person" && !!a.decision.reason?.startsWith("Cancelled in the outbox");
 /** What became of a mail that you approved. Empty while it waits to leave. */

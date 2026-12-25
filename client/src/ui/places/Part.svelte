@@ -48,7 +48,9 @@
   let pages = $state(0);
   const seen = $derived(Math.min(all.length, first.length + pages * MORE));
   const next = $derived(Math.min(MORE, all.length - seen));
-  const label = $derived(all.length === 1 ? "Show it" : next === all.length - seen ? `Show all ${all.length.toLocaleString("en-US")}` : `Show ${MORE}${seen ? " more" : ""} of ${all.length.toLocaleString("en-US")}`);
+  /** A mail that answers a conversation has the way to its newest mail. The others come with a press. */
+  const more = $derived(all.length > 0 && !(mail(a) && all.length === 1 && letter?.about));
+  const label = $derived(mail(a) && !seen ? (next === all.length ? `Show the conversation: ${all.length === 1 ? "1 mail" : `${all.length} mails`}` : `Show ${MORE} of the ${all.length.toLocaleString("en-US")} mails of the conversation`) : all.length === 1 ? "Show it" : next === all.length - seen ? `Show all ${all.length.toLocaleString("en-US")}` : `Show ${MORE}${seen ? " more" : ""} of ${all.length.toLocaleString("en-US")}`);
   const why = $derived(on === false ? "Iris leaves this out" : (a.why ?? ""));
 </script>
 
@@ -77,6 +79,10 @@
         {#each a.flags as flag (flag)}{#if LOOK[flag]}<p class="look fine">{LOOK[flag]}</p>{/if}{/each}
         {#if note}<p class="look fine muted">{note}</p>{/if}
       {/if}
+    </div>
+  {/if}
+  {#if more}
+    <div class="under">
       {#if first.length || pages}
         <div class="mails">
           {#each first as { id, gone, ...line } (id)}<Line {...line} act={gone ? undefined : () => open(id)} />{/each}

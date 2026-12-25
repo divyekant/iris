@@ -72,7 +72,7 @@ const FIXED = ["approved", "held", "applied"];
  */
 async function letters(c: Changeset, shows: Record<string, Lined[]>, had: Letters = {}): Promise<Letters> {
   const all = shown(c).filter(mail);
-  if (!all.length) return {};
+  if (!all.length) return had;
   const { drafts } = all.some(waits) ? await get<{ drafts: DraftView[] }>(`changesets/${encodeURIComponent(c.id)}/drafts`) : { drafts: [] };
   const views = new Map(drafts.map((d) => [`${d.revision}.${d.n}`, fromView(d)]));
   const read = async (a: Action): Promise<Letter | undefined> => {
@@ -84,7 +84,8 @@ async function letters(c: Changeset, shows: Record<string, Lined[]>, had: Letter
     if (!draft || !FIXED.includes(a.decision?.state ?? "")) return undefined;
     return get<DraftContent>(`drafts/${encodeURIComponent(draft)}`).then((d) => fromDraft(d), (e) => ((e as { status?: number }).status === 404 ? undefined : Promise.reject(e)));
   };
-  const out: Letters = {};
+  // A mail of an older version is gone from the request after it left. Its card on the page still has its words.
+  const out: Letters = Object.fromEntries(Object.entries(had).filter(([k]) => !all.some((a) => key(a) === k)));
   for (const a of all) {
     const letter = await read(a);
     if (!letter) continue;

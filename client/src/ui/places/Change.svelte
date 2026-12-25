@@ -20,8 +20,8 @@
   import { access } from "../../access.svelte.ts";
   import { HOLD } from "../../act";
   import { own, post, UNREACHABLE, type Action, type Changeset, type Status } from "../../api";
-  import { key, mail, waits } from "../../review";
-  import { answer, approve, asked, asks, became, did, detail, ended, fate, listens, looks, nothing, replied, ruled, some, title, wanted, who, type Answer, type Halt } from "../change";
+  import { key, mail, shown, waits } from "../../review";
+  import { answer, approve, asked, asks, became, did, detail, ended, fate, listens, looks, nothing, replied, ruled, some, title, waited, wanted, who, type Answer, type Halt } from "../change";
   import { batches, load, type Read } from "../change-read";
   import { outbox } from "../leaving.svelte.ts";
   import { plain, whom } from "../letter";
@@ -79,6 +79,7 @@
   const stays = $derived(waiting.filter((a) => looks("observe", [a])));
   const by = $derived(c ? who(c) : "");
   const face: FaceLook = $derived({ icon: by === "Iris" ? "iris" : "agent", square: true });
+  const same = (list: Action[], a: Action) => list.some((b) => key(b) === key(a));
   const tick = (a: Action) => `${id}:${key(a)}`;
   const letters = $derived(it?.letters ?? {});
   /** An approval needs the words of the mail (spec 2, section 5.5). */
@@ -232,12 +233,25 @@
   const headline = $derived(!result ? "" : !acted ? "This was the request" : goes?.state === "waits" ? "Iris starts with this" : (result.undo === "stop" || result.undo === "all") && halt ? (result.yes.some((a) => a.decision?.state === "applied") ? "What you approved" : "Iris waits with this") : result.yes.every((a) => a.decision?.state === "undone") ? "The changes" : result.yes.some((a) => a.decision?.state === "approved") ? "Iris does this now" : "Iris did this");
   /** What Iris did, or does, beside the mails that leave: each mail has its own card. */
   const others = $derived(result ? result.yes.filter((a) => a.verb !== "send") : []);
-  const mails = $derived(result ? result.yes.filter((a) => a.verb === "send") : []);
+  // A mail that waits to leave has its card with "Stop it" in each state of the request: a rule can approve it, and the
+  // author can send a new version in its minute. The card stays until the page closes, to say what became of the mail.
+  let went = $state.raw<string[]>([]);
+  $effect(() => {
+    const now = (c ? shown(c) : []).filter((a) => a.verb === "send" && waited(a)).map(key);
+    untrack(() => now.some((k) => !went.includes(k)) && (went = [...new Set([...went, ...now])]));
+  });
+  const mails = $derived.by((): Action[] => {
+    const mine = result ? result.yes.filter((a) => a.verb === "send") : [];
+    // The minute runs on while your answer waits for its 5 seconds, so this is the mail as the engine has it.
+    return [...(c?.actions ?? []).filter((a) => a.verb === "send" && !same(mine, a) && !waits(a) && (went.includes(key(a)) || waited(a))), ...mine];
+  });
   const hint = (a: Action) => ({ approved: "Your rules allow this. Iris does it without a question when it follows them.", denied: "Your rules say no to this.", in_review: "" })[it?.would[key(a)]?.outcome ?? "in_review"];
-  const rules = $derived(seen ? ruled(seen) : []);
-  const rest = $derived(result ? all.filter((a) => ![...result.yes, ...result.no].some((b) => key(b) === key(a))) : []);
+  const rules = $derived(seen ? ruled(seen).filter((a) => !same(mails, a)) : []);
+  /** The changes that have no card of a mail that leaves. */
+  const list = $derived(all.filter((a) => !same(mails, a)));
+  const rest = $derived(result ? list.filter((a) => !same([...result.yes, ...result.no], a)) : []);
   /** A change that waits no more: what became of it. */
-  const decided = (a: Action) => ({ quiet: true, sign: ["denied", "cancelled", "expired"].includes(a.decision?.state ?? "") ? "no" as const : "yes" as const, note: result?.no.some((b) => key(b) === key(a)) ? "" : fate(a) });
+  const decided = (a: Action) => ({ quiet: true, sign: ["denied", "cancelled", "expired"].includes(a.decision?.state ?? "") ? "no" as const : "yes" as const, note: result && same(result.no, a) ? "" : fate(a) });
   const lead = $derived(c && replied(c) && !result ? replied(c) : "");
   const accounts = $derived([...new Set(all.flatMap((a) => a.targets.accounts ?? []))].map((a) => access.accounts[a]).filter(Boolean));
   const facts = $derived([
@@ -265,7 +279,7 @@
   <Page title={title(c, letters)} {face} {line} {bar} {aside} {more}>
     {#if asking}
       <Result title="You asked for a change" undo={press} text="“{says}” {halt === 'stopped' ? `Iris is stopped, so ${by} writes the new version after you press Resume.` : 'The new version comes back to your brief.'}" />
-    {:else if result && !(sole && mails.length)}
+    {:else if result && !(sole && result.yes.length && mails.length)}
       <Result title={result.title} text={result.settings ? "" : result.text} undo={press}>
         {#snippet children()}{#if result.settings}{result.text} <Way label="Open Settings" act={settings} />{/if}{/snippet}
       </Result>
@@ -281,15 +295,16 @@
       </div>
     {/if}
 
+    {#each mails as a (key(a))}
+      {@const letter = letters[key(a)]}
+      <Leaving
+        draft={a.targets.drafts?.[0] ?? ""} title={`The mail to ${(letter && whom(letter)) || "its receiver"}`} text={letter ? plain(letter.body) : "Iris does not have the words of this mail any more."}
+        end={goes?.state === "waits" && c.actions.some((b) => key(b) === key(a) && waits(b)) ? "Leaves one minute after these 5 seconds" : became(a, a.ledger ? it.entries[a.ledger] : undefined)} {halt} ended={() => doc.again()}
+      />
+    {/each}
+
     {#if result}
-      {#each mails as a (key(a))}
-        {@const letter = letters[key(a)]}
-        <Leaving
-          draft={a.targets.drafts?.[0] ?? ""} title={`The mail to ${(letter && whom(letter)) || "its receiver"}`} text={letter ? plain(letter.body) : "Iris does not have the words of this mail any more."}
-          end={goes?.state === "waits" ? "Leaves one minute after these 5 seconds" : became(a, a.ledger ? it.entries[a.ledger] : undefined)} {halt} ended={() => doc.again()}
-        />
-      {/each}
-      {#if others.length || !acted}<h2 class="voice">{headline}</h2>{/if}
+      {#if others.length || (!acted && list.length)}<h2 class="voice">{headline}</h2>{/if}
       {#if acted}
         <div class="steps">{#each others as a (key(a))}{@render step(a)}{/each}</div>
         {#if result.no.length}
@@ -301,11 +316,11 @@
           <ul>{#each rest as a (key(a))}{@render part(a, decided(a))}{/each}</ul>
         {/if}
       {:else}
-        <ul>{#each all as a (key(a))}{@render part(a, all.length > 1 || !result.no.length ? decided(a) : { quiet: true })}{/each}</ul>
+        <ul>{#each list as a (key(a))}{@render part(a, all.length > 1 || !result.no.length ? decided(a) : { quiet: true })}{/each}</ul>
       {/if}
     {:else}
       <ul>
-        {#each all as a (key(a))}
+        {#each list as a (key(a))}
           {@const free = fits(a) && all.length > 1 && !asking && !fresh && c.state === "open"}
           {@render part(a, !waits(a) ? decided(a) : { quiet: asking && mail(a), note: hint(a), on: fits(a) ? !off[tick(a)] : undefined, flip: free ? () => (off[tick(a)] = !off[tick(a)]) : undefined })}
         {/each}
