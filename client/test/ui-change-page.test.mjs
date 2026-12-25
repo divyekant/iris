@@ -31,6 +31,8 @@ async function comes(page, text) {
 }
 async function end(page) {
   assert.deepEqual(page.errors, []);
+  // An answer that is on its way ends with the page, and is no failure.
+  await page.unrouteAll({ behavior: "ignoreErrors" });
   await page.close();
 }
 
