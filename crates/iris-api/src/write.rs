@@ -460,9 +460,10 @@ const ANSWERABLE: &str = concat!(
 /// is not in `seen`, the mails that the person saw. It counts the mails of the
 /// conversation, and the mails that Iris did not read yet. It looks at no date
 /// and no order: the sender chooses the date of a mail, and an old mail can
-/// come late. The person knows their own mail. The conversation shows no
-/// dangerous mail, and the brief itself counts the mail that Iris cannot read
-/// after its 3 tries.
+/// come late. The person knows their own mail. Dangerous mail
+/// ([`iris_store::hostile_mail!`]) does not count in any state: no list shows
+/// its items. The brief itself counts the mail that Iris cannot read after its
+/// 3 tries.
 pub(crate) fn unseen_mail(c: &Connection, item: i64, seen: &[i64]) -> iris_store::Result<bool> {
     let thread: i64 = c.query_row(
         "SELECT m.thread_id FROM item_source s JOIN message m ON m.id = s.message_id
@@ -476,9 +477,11 @@ pub(crate) fn unseen_mail(c: &Connection, item: i64, seen: &[i64]) -> iris_store
                AND m.id NOT IN (SELECT value FROM json_each(?3))
                AND NOT EXISTS (SELECT 1 FROM message_label ml JOIN label l ON l.id = ml.label_id
                                 WHERE ml.message_id = m.id AND l.provider_id = 'SENT')
+               AND NOT {}
                AND ((m.understood_at IS NULL AND m.tries < 3)
                  OR EXISTS (SELECT 1 FROM item_source s
-                             WHERE s.item_id = ?2 AND s.message_id = m.id)))"
+                             WHERE s.item_id = ?2 AND s.message_id = m.id)))",
+            iris_store::hostile_mail!()
         ),
         rusqlite::params![thread, item, json!(seen).to_string()],
         |r| r.get(0),

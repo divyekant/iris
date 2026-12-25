@@ -771,6 +771,22 @@ fn done_needs_no_look_at_what_the_conversation_does_not_show() {
     l.mail(1, "dee@contoso.example");
     l.exec("UPDATE message SET understood_at = 1, hostile = '[\"phishing\"]' WHERE id = 4");
     assert_eq!(done(&l, V, &["m-1"]).unwrap(), Some(true));
+    // Dangerous mail that waits for understanding, by each sign of it.
+    for (n, sign) in [
+        "UPDATE message SET hostile = '[\"phishing\"]' WHERE id = 4",
+        "INSERT INTO sender(address, kind) VALUES ('mallory@contoso.example', 'hostile')
+           ON CONFLICT(address) DO UPDATE SET kind = 'hostile'",
+    ]
+    .iter()
+    .enumerate()
+    {
+        let l = Later::new(&format!("done-hostile-waits-{n}"));
+        l.mail(1, "mallory@contoso.example");
+        l.exec("UPDATE message SET understood_at = NULL, tries = 1 WHERE id = 4");
+        assert!(matches!(done(&l, V, &["m-1"]), Err(Error::Conflict(_))));
+        l.exec(sign);
+        assert_eq!(done(&l, V, &["m-1"]).unwrap(), Some(true), "{sign}");
+    }
     // Iris could not read it: the brief says that in its own line.
     let l = Later::new("done-tries");
     l.mail(1, "dee@contoso.example");
