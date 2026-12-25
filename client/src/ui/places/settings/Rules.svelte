@@ -16,7 +16,7 @@
   import Page from "../../parts/Page.svelte";
   import Result from "../../parts/Result.svelte";
   import type { Bar } from "../../parts/types";
-  import { counts, because, KINDS, kindOf, noteOf, runsNow, sentence } from "../../rules";
+  import { counts, because, KINDS, kindOf, none, noteOf, runsNow, sentence } from "../../rules";
   import { stopState } from "../../../stop.svelte.ts";
   import { block } from "../../settings";
   import Lost from "./Lost.svelte";
@@ -94,7 +94,7 @@
     {#each groups as { kind, title, note, rules } (kind)}
       <div class="group"><Near {title} note={noteOf({ kind, note }, runs)} rows={rules.map((r) => ({ id: `${r.id}`, title: r.name, sub: sentence(r), act: () => open(`rule/${r.id}`) }))} /></div>
     {:else}
-      {#if why !== "broken"}<p class="lead">You have no rules yet{now.mode === "observe" ? ", and Iris only looks now, so it changes nothing. After you let it follow your rules, a rule lets it make a change by itself, or never." : ", so Iris asks you before each change. With a rule, it makes the change by itself, or never."}</p>{/if}
+      {#if why !== "broken"}<p class="lead">{none(runs)}</p>{/if}
     {/each}
     <div class="file">
       <Btn label="Change them in a file" icon={byFile ? "up" : "down"} tone="word" tiny open={byFile} act={() => change(() => (byFile = !byFile))} />

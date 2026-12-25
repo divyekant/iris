@@ -330,6 +330,42 @@ async fn lists_the_entries_of_one_rule() {
     assert_eq!(ids(&p), Vec::<String>::new());
 }
 
+/// The list never mixes two texts of a rule, also while the policy changes.
+#[tokio::test]
+async fn the_entries_of_a_rule_are_of_one_text() {
+    let dir = temp("rule-race");
+    let s = store(&dir);
+    s.write(|tx| {
+        tx.execute(
+            "INSERT INTO job(goal, created_at, state, updated_at) VALUES ('Tidy', 0, 'working', 0)",
+            [],
+        )?;
+        Ok(())
+    })
+    .unwrap();
+    let writer = {
+        let s = s.clone();
+        std::thread::spawn(move || {
+            // Each version has another text, so each one starts a new list.
+            for version in 2..60 {
+                let verb = ["\"archive\"", "\"read\""][version % 2];
+                policy(&s, &[verb], "");
+                let by = RULE.replace("policy = 1", &format!("policy = {version}"));
+                archived(&s, "agent", &[1], &by);
+            }
+        })
+    };
+    while !writer.is_finished() {
+        let (_, p) = call(&s, false, "/api/ledger?rule=2").await;
+        let entries = p["entries"].as_array().unwrap();
+        assert!(
+            entries.iter().all(|e| e["policy"] == entries[0]["policy"]),
+            "{p}"
+        );
+    }
+    writer.join().unwrap();
+}
+
 /// Confirm a policy: the rule 2 with the first of `verbs`, the rule 3 with
 /// the second one, and so on. `name` is the name of each rule.
 fn policy(s: &Store, verbs: &[&str], name: &str) {

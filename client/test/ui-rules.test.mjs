@@ -49,7 +49,7 @@ test("the group of a rule and what changes without it agree with the engine", ()
   assert.deepEqual(says({ job: "j-1" }), ["job", "Without this rule, and with no other rule that covers this, the job asks you before each of these changes."]);
   assert.deepEqual(says({ effect: "hide" }), ["brief", "Without this rule, and with no other rule that covers this, it comes to your brief."]);
   // While Iris only looks, a change waits also with the rule. The brief follows its rules already.
-  assert.equal(words.without(rule(), "observe"), "Iris only looks now. After you let it follow your rules: without this rule, and with no other rule that covers this, Iris asks you first.");
+  assert.equal(words.without(rule(), "observe"), "Iris only looks now. After you let Iris follow your rules: without this rule, and with no other rule that covers this, Iris asks you first.");
   assert.equal(words.without(rule({ effect: "hide" }), "observe"), words.without(rule({ effect: "hide" }), "apply"));
   // A rule that forbids in one job still forbids.
   assert.equal(words.kindOf(rule({ effect: "deny", job: "j-1" })), "never");
@@ -156,8 +156,20 @@ test("no text says that a rule does more than the engine lets it do", () => {
 
   const why = (kind, mode) => words.because({ id: 1, kind, approvals: 14, rule: rule() }, mode);
   assert.equal(why("approvals", "apply"), "You said yes to all 14 changes like this. With this rule, Iris does it by itself. It still asks about large or risky changes.");
-  assert.equal(why("approvals", "observe"), "You said yes to all 14 changes like this. After you let Iris follow your rules, it does this by itself. It still asks about large or risky changes.");
+  assert.equal(why("approvals", "observe"), "You said yes to all 14 changes like this. With this rule, Iris does it by itself after you let Iris follow your rules. It still asks about large or risky changes.");
   assert.equal(why("choices", "apply"), "You hid all 14 things like this. With this rule, they do not come to your brief. You still find them in Activity.");
+});
+
+test("each text about what a rule does now has its condition while Iris only looks, is stopped, or nobody knows it", () => {
+  const says = { observe: /only looks|let Iris follow your rules/i, stopped: /Iris is stopped|after you press Resume/i, unknown: /does not know if it is stopped|while Iris is not stopped/i };
+  for (const [now, condition] of Object.entries(says)) {
+    for (const more of [{}, { job: "j-1" }, { effect: "review" }, { effect: "deny" }]) {
+      const one = rule(more);
+      for (const text of [words.without(one, now), words.starts(one, now), ...(one.effect === "deny" ? [] : [words.lineOf(one, now)])]) assert.match(text, condition);
+    }
+    assert.match(words.because({ kind: "approvals", approvals: 14 }, now), condition);
+    assert.match(words.none(now), condition);
+  }
 });
 
 test("a rule that forbids is not like one that allows the same", () => {
@@ -191,6 +203,7 @@ test("while Iris is stopped, or nobody knows it, no page says that it follows a 
     await page.getByRole("heading", { name: "Mine" }).waitFor();
     assert.equal(await page.locator(".pane").getByText(/Iris does this by itself/).count(), 0);
     await page.evaluate(() => (location.hash = "#/settings/suggested/1"));
+    await page.getByText(/by itself (after you press Resume|while Iris is not stopped)\./).waitFor();
     await pane(page, "Add the rule").click();
     await page.getByText("You added this rule").waitFor();
     assert.equal(await page.getByText("Iris follows it from now on.").count(), 0);

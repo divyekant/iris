@@ -339,7 +339,8 @@ pub fn ledger(
         Some(t) => crate::review::parse_after(t)
             .ok_or_else(|| Error::Query(format!("after {t} is not the next value of a page")))?,
     };
-    let mut entries: Vec<LedgerEntry> = store.read(|c| {
+    // One snapshot: the entries are of the text that `since` found.
+    let mut entries: Vec<LedgerEntry> = store.read_snapshot(|c| {
         let since = match rule {
             None => None,
             Some(id) => iris_policy::rule_since(c, id)?,

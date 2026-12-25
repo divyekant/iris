@@ -96,11 +96,18 @@ export function kindOf({ effect, job }: Rule): Kind {
 /** If Iris follows the rules now. "unknown": nobody knows if it is stopped. The brief follows its rules in each case. */
 export type Runs = Policy["mode"] | "stopped" | "unknown";
 export const runsNow = (mode: Policy["mode"], { stopped, known, seen }: Stop): Runs => (mode === "observe" ? mode : !known || !seen ? "unknown" : stopped ? "stopped" : mode);
-const IDLE: Partial<Record<Runs, string>> = { observe: "Not now, because Iris only looks.", stopped: "Not now, because Iris is stopped.", unknown: "Iris does not know if it is stopped now." };
+// Each table has a word for each state, so a new state cannot go without one.
+const IDLE: Record<Runs, string> = { apply: "", observe: "Not now, because Iris only looks.", stopped: "Not now, because Iris is stopped.", unknown: "Iris does not know if it is stopped now." };
+/** When a rule that allows, forbids or asks counts. Nothing: now. */
+const WHEN: Record<Runs, string> = { apply: "", observe: "after you let Iris follow your rules", stopped: "after you press Resume", unknown: "while Iris is not stopped" };
 
 /** What the group says. While Iris only looks or is stopped, it makes no change and asks about none. */
 export const noteOf = ({ kind, note }: { kind: Kind; note: string }, now: Runs): string =>
   (kind !== "never" && kind !== "brief" && IDLE[now]) || note;
+
+/** What it means that you have no rules. */
+export const none = (now: Runs): string =>
+  `You have no rules yet${now === "observe" ? ", and Iris only looks now, so it changes nothing" : ", so Iris makes no change without your yes"}. A rule lets it make a change by itself${WHEN[now] && ` ${WHEN[now]}`}, or forbids it.`;
 
 /** What one rule does. A rule that forbids or asks can be for one job, and then the other jobs do not follow it. */
 export function lineOf(rule: Rule, now: Runs): string {
@@ -113,7 +120,8 @@ export function lineOf(rule: Rule, now: Runs): string {
 export function without(rule: Rule, now: Runs): string {
   const text = goes(rule);
   // While Iris only looks or is stopped, each change waits. Only the rules of the brief count already.
-  const first = { observe: "Iris only looks now. After you let it follow your rules", stopped: "Iris is stopped now. After you press Resume" }[now as string];
+  const why: Record<Runs, string> = { apply: "", observe: "Iris only looks now. ", stopped: "Iris is stopped now. ", unknown: "" };
+  const first = WHEN[now] && why[now] + cap(WHEN[now]);
   return first && kindOf(rule) !== "brief" ? `${first}: ${text.charAt(0).toLowerCase()}${text.slice(1)}` : text;
 }
 function goes(rule: Rule): string {
@@ -131,12 +139,11 @@ function goes(rule: Rule): string {
 export const because = ({ kind, approvals }: Proposal, now: Runs): string =>
   kind === "choices"
     ? `You hid all ${approvals.toLocaleString("en-US")} things like this. With this rule, they do not come to your brief. You still find them in Activity.`
-    : `You said yes to all ${approvals.toLocaleString("en-US")} changes like this. ${now === "observe" ? "After you let Iris follow your rules, it does this by itself" : `With this rule, Iris does it by itself${now === "stopped" ? " after you press Resume" : ""}`}. ${LIMITS}`;
+    : `You said yes to all ${approvals.toLocaleString("en-US")} changes like this. With this rule, Iris does it by itself${WHEN[now] && ` ${WHEN[now]}`}. ${LIMITS}`;
 
 /** When a new rule starts to count. */
 export function starts(rule: Rule, now: Runs): string {
-  const when = { observe: "after you let it follow your rules", stopped: "after you press Resume", unknown: "while it is not stopped" }[now as string];
-  return `Iris follows it ${(kindOf(rule) !== "brief" && when) || "from now on"}.`;
+  return `Iris follows it ${(kindOf(rule) !== "brief" && WHEN[now]) || "from now on"}.`;
 }
 
 /** What the rule did, and how it stands now: "Undone. Nov 12". The page of the entry says the rest. */
