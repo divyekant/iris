@@ -115,6 +115,9 @@ export function former({ place, list, page }: Spot): string {
   if (kind === "ignored") return "#/brief/declined";
   if (kind === "rule" || kind === "suggested") return "#/rules";
   if (kind === "check") return "#/history";
+  if (kind === "hidden") return "#/handled";
+  // A mail that waits to leave: the old Outbox has its Cancel.
+  if (place === "activity" && thing === "d") return "#/outbox";
   if (kind === "account") return "#/accounts";
   if (kind === "job") return "#/jobs";
   if (["handled", "ask", "setup", "rules", "accounts", "measures"].includes(kind)) return `#/${kind}`;

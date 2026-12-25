@@ -88,6 +88,7 @@ test("no: with nothing taken, the only answer is No, and after 5 seconds it has 
   await says(page, "You said no");
   await page.clock.runFor(6000);
   await page.waitForFunction(() => !document.querySelector(".result button"));
+  await until(() => sent("/decide").length);
   assert.deepEqual(sent("/decide").map(([, { actions }]) => actions.map((a) => a.approve)), [[false, false]]);
   await end(page);
 });
@@ -198,8 +199,9 @@ test("a very large answer that fails in the middle: each change shows what the e
   assert.equal(await page.getByRole("checkbox").count(), 1);
   await button(page, "Approve").click();
   await comes(page, "You approved all 501");
+  // Iris does the last change a moment after the answer.
+  await until(() => at.doc.actions.every((a) => a.decision.state === "applied"));
   assert.deepEqual(sent("/decide").map(([, { actions }]) => actions.length), [500, 1]);
-  assert.ok(at.doc.actions.every((a) => a.decision.state === "applied"));
   await end(page);
 });
 
@@ -249,7 +251,7 @@ test("phone: words to the author keep No and Approve, go out once, and the new v
   // The engine has the words, also when its answer is lost.
   await button(page, "Undo").waitFor({ state: "detached" });
   await says(page, /The new version comes back to your brief/);
-  assert.equal(at.doc.comments?.length, 1);
+  await until(() => at.doc.comments?.length === 1);
   assert.deepEqual(sent("/comments").map(([, b]) => [b.revision, b.text]), [[1, "Keep the receipts."]]);
   assert.match(sent("/comments")[0][1].key, /^[\w-]{16,64}$/);
   // The author takes long: the person can still decide this version.
