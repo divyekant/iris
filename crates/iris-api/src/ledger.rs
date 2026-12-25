@@ -320,12 +320,13 @@ fn entry(r: &rusqlite::Row) -> rusqlite::Result<LedgerEntry> {
 /// The ledger entries, newest first. `after` is the `next` value of the
 /// page before. Keyset on the row ID: a row ID never changes, so a page
 /// does not repeat or skip an entry. With `rule`, only the entries that this
-/// rule decided, in each state: the entry says if it failed or was undone.
+/// rule decided with the text that it has now ([`iris_policy::rule_since`]),
+/// in each state: the entry says if it failed or was undone.
 pub fn ledger(
     store: &Store,
     limit: u32,
     after: Option<&str>,
-    rule: Option<i64>,
+    rule: Option<u32>,
 ) -> Result<LedgerPage> {
     if !(1..=crate::MAX_LIMIT).contains(&limit) {
         return Err(Error::Query(format!(
@@ -339,11 +340,16 @@ pub fn ledger(
             .ok_or_else(|| Error::Query(format!("after {t} is not the next value of a page")))?,
     };
     let mut entries: Vec<LedgerEntry> = store.read(|c| {
+        let since = match rule {
+            None => None,
+            Some(id) => iris_policy::rule_since(c, id)?,
+        };
         let mut st = c.prepare_cached(&entry_sql(
-            "WHERE l.id < ?1 AND (?3 IS NULL OR (a.decided_by = 'rule' AND a.rule = ?3))
+            "WHERE l.id < ?1 AND (?3 IS NULL OR (a.decided_by = 'rule' AND a.rule = ?3 AND a.policy >= ?4))
              ORDER BY l.id DESC LIMIT ?2",
         ))?;
-        let rows = st.query_map(params![before, limit + 1, rule], entry)?;
+        // With no version, no entry matches: `policy >= NULL` is not true.
+        let rows = st.query_map(params![before, limit + 1, rule, since], entry)?;
         let rows: Vec<LedgerEntry> = rows.collect::<rusqlite::Result<_>>()?;
         Ok(rows.into_iter().map(|e| with_mail(c, e)).collect())
     })?;

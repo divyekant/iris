@@ -275,13 +275,15 @@ async fn lists_the_entries_of_one_rule() {
             .map(|e| e["id"].as_str().unwrap().to_string())
             .collect()
     };
-    let old = archived(&s, "agent", &[1], RULE);
-    let undone = archived(&s, "agent", &[2], RULE);
+    let rule = |version: i64| RULE.replace("policy = 1", &format!("policy = {version}"));
+    policy(&s, &["\"archive\""], "");
+    let old = archived(&s, "agent", &[1], &rule(2));
+    let undone = archived(&s, "agent", &[2], &rule(2));
     archived(&s, "person", &[3], PERSON);
     // The undo of the second entry: the person decided it, and not the rule.
     call(&s, true, &format!("/api/ledger/l-{undone}/undo")).await;
     undo_applied(&s, undone, &[(2, true, None)]);
-    let failed = unconfirmed_by(&s, &[1], &[3], &[], true, RULE);
+    let failed = unconfirmed_by(&s, &[1], &[3], &[], true, &rule(2));
     let (_, p) = call(&s, false, "/api/ledger?rule=2").await;
     assert_eq!(
         ids(&p),
@@ -306,6 +308,47 @@ async fn lists_the_entries_of_one_rule() {
     assert_eq!(p2["next"], Value::Null);
     let (_, none) = call(&s, false, "/api/ledger?rule=3").await;
     assert_eq!(ids(&none), Vec::<String>::new());
+
+    // The entries name version 2. A new name and another rule in the file
+    // change nothing for the rule, and an edit of what it does ends the list.
+    policy(&s, &["\"archive\"", "\"read\""], "Another name");
+    let (_, p) = call(&s, false, "/api/ledger?rule=2").await;
+    assert_eq!(ids(&p).len(), 3);
+    policy(&s, &["\"read\"", "\"read\""], "");
+    let (_, p) = call(&s, false, "/api/ledger?rule=2").await;
+    assert_eq!(ids(&p), Vec::<String>::new());
+    let new = archived(&s, "agent", &[1], &rule(4));
+    let (_, p) = call(&s, false, "/api/ledger?rule=2").await;
+    assert_eq!(ids(&p), [format!("l-{new}")]);
+    // The first text again: the entries before the edit do not come back.
+    policy(&s, &["\"archive\""], "");
+    let (_, p) = call(&s, false, "/api/ledger?rule=2").await;
+    assert_eq!(ids(&p), Vec::<String>::new());
+    // A rule that is gone has no entries.
+    policy(&s, &[], "");
+    let (_, p) = call(&s, false, "/api/ledger?rule=2").await;
+    assert_eq!(ids(&p), Vec::<String>::new());
+}
+
+/// Confirm a policy: the rule 2 with the first of `verbs`, the rule 3 with
+/// the second one, and so on. `name` is the name of each rule.
+fn policy(s: &Store, verbs: &[&str], name: &str) {
+    let name = if name.is_empty() { "Tidy" } else { name };
+    let mut text = String::from("version = 0\nmode = \"apply\"\n");
+    for (id, verb) in (2..).zip(verbs) {
+        text += &format!(
+            "[[rule]]\nid = {id}\nname = \"{name}\"\neffect = \"allow\"\nverbs = [{verb}]\nwhen = {{ form = \"feed\" }}\nby = \"person\"\nadded = 2026-11-10\n"
+        );
+    }
+    iris_policy::parse(&text).unwrap();
+    s.write(|tx| {
+        tx.execute(
+            "INSERT INTO policy_version(text, sha256, confirmed_at) VALUES (?1, 'x', 1)",
+            [&text],
+        )?;
+        Ok(())
+    })
+    .unwrap();
 }
 
 /// An undo starts one time: the entry shows the open undo, a second undo

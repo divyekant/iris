@@ -763,7 +763,7 @@ struct PageQuery {
 struct LedgerQuery {
     limit: Option<u32>,
     after: Option<String>,
-    rule: Option<i64>,
+    rule: Option<u32>,
 }
 
 async fn get_brief_section(

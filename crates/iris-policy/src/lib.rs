@@ -16,7 +16,8 @@ pub mod notice;
 pub mod propose;
 
 pub use active::{
-    active, confirm, file_state, next_rule_id, state, version_text, Active, Confirm, FileState,
+    active, confirm, file_state, next_rule_id, rule_since, state, version_text, Active, Confirm,
+    FileState,
 };
 pub use edit::{
     change, discard, edit_text, end_grants, grant_rule, Change, Discarded, Edited, DEFAULT_TEXT,
@@ -209,6 +210,17 @@ pub struct Rule {
     pub job: Option<String>,
     /// The line of the rule in the file, from 1.
     pub line: usize,
+}
+
+impl Rule {
+    /// The two rules decide the same. The name, the author, the date and the
+    /// place in the file do not count.
+    pub fn does_the_same(&self, other: &Rule) -> bool {
+        self.effect == other.effect
+            && self.verbs == other.verbs
+            && self.when == other.when
+            && self.job == other.job
+    }
 }
 
 /// A policy that passed each check. Only this type can be evaluated.

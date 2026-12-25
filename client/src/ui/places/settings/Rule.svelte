@@ -11,7 +11,7 @@
 <script lang="ts">
   import { post, wrote, type LedgerPage, type Policy } from "../../../api";
   import { held, hold, unhold } from "../../hold.svelte.ts";
-  import { live } from "../../load.svelte.ts";
+  import { live, moment } from "../../load.svelte.ts";
   import { open } from "../../nav.svelte.ts";
   import Facts, { type Fact } from "../../parts/Facts.svelte";
   import Near from "../../parts/Near.svelte";
@@ -32,6 +32,9 @@
   // What the rule did last. The engine looks for it, because it can be far back in the history.
   const ledger = live<LedgerPage>(`ledger?rule=${number}&limit=3`);
 
+  // The engine gives the changes of the text that the rule has now. So an answer from before this moment can be of another text.
+  let from = $state(moment());
+
   const step = $derived(removed[number] && held(removed[number].key));
   const there = $derived(policy.data?.rules.find((r) => r.id === number));
   // The file can bring a rule with this number back: then it is a rule again, and not the removed one.
@@ -49,7 +52,17 @@
         ]
       : [],
   );
-  const did = $derived(rule?.effect === "allow" ? (ledger.data?.entries ?? []) : []);
+  const did = $derived(rule?.effect === "allow" && ledger.since > from ? (ledger.data?.entries ?? []) : []);
+  let text = "";
+  $effect(() => {
+    const now = there ? JSON.stringify([there.effect, there.verbs, there.when, there.job]) : text;
+    if (now === text) return;
+    if (text) {
+      from = moment();
+      void ledger.again();
+    }
+    text = now;
+  });
 
   let asks = $state(false);
   function remove(rule: Rule) {

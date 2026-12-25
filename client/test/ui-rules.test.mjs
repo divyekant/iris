@@ -104,6 +104,42 @@ test("the page of a rule asks the engine for the last entries of this rule only"
   await page.close();
 });
 
+test("after an edit of a rule, its page shows no change of the text before the edit", async () => {
+  const did = (id) => ({ ...fixtures.ledger.entries[0], id, rule: 5 });
+  let now = policy({ rules: [rule({ id: 5 })] });
+  let entries = [did("l-3"), did("l-1")];
+  let wait;
+  const page = await start({ ...DESKTOP, clock: true }, "#/settings/rule/5", { policy: () => now, ledger: async () => (await wait, { entries, next: null }) });
+  const rows = page.locator(".pane .did button");
+  await page.getByText("What it did last").waitFor();
+  // A new name is the same rule.
+  now = policy({ rules: [rule({ id: 5, name: "Another name" })] });
+  await page.clock.fastForward(31_000);
+  await page.getByRole("heading", { name: "Another name" }).waitFor();
+  assert.equal(await rows.count(), 2);
+  // The edit comes, and the engine did not answer yet about the new text.
+  let answer;
+  wait = new Promise((done) => (answer = done));
+  now = policy({ rules: [rule({ id: 5, verbs: ["read"] })] });
+  entries = [did("l-4")];
+  await page.clock.fastForward(31_000);
+  await rows.first().waitFor({ state: "detached" });
+  answer();
+  await rows.first().waitFor();
+  assert.equal(await rows.count(), 1);
+  // The page opens again after one more edit: the answer that it still has is of the old text.
+  wait = new Promise((done) => (answer = done));
+  await page.evaluate(() => (location.hash = "#/settings/rules"));
+  await page.getByRole("heading", { name: "Your rules", exact: true }).waitFor();
+  now = policy({ rules: [rule({ id: 5, verbs: ["archive"] })] });
+  entries = [];
+  await page.evaluate(() => (location.hash = "#/settings/rule/5"));
+  await page.locator(".pane .lead").waitFor();
+  assert.equal(await rows.count(), 0);
+  answer();
+  await page.close();
+});
+
 test("no text says that a rule does more than the engine lets it do", () => {
   const says = (more, mode = "apply") => words.lineOf(rule(more), mode);
   // A limit of the engine is stricter than each rule that allows (spec 2 section 6.5).
