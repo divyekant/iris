@@ -122,7 +122,6 @@ test("each type has a row, its table shows more on a press, and the way back kee
   await button(page, "Show more").focus();
   await page.keyboard.press("Enter");
   await page.waitForFunction(() => document.querySelectorAll("main tbody tr").length === 35);
-  await page.locator("main").getByText("35 from your mail, newest first").waitFor();
   // The button is gone, and the keyboard goes on at the first new thing.
   assert.ok(await lines.nth(12).getByRole("button").evaluate((el) => el === document.activeElement));
   await page.keyboard.press("Enter");
@@ -130,6 +129,7 @@ test("each type has a row, its table shows more on a press, and the way back kee
   assert.equal(await page.locator(".row[aria-current]").innerText().then((t) => t.split("\n")[0]), "Receipts", "The row of the table stays lit.");
   await button(page, "Receipts").click();
   await page.waitForFunction(() => document.querySelectorAll("main tbody tr").length === 35);
+  await page.locator("main").getByText("35 from your mail, newest first").waitFor();
   assert.deepEqual(page.errors, []);
   await page.close();
 });
@@ -153,6 +153,10 @@ test("Show more shows older things, also when many new ones came in", async () =
   await page.keyboard.press("Enter");
   await page.waitForFunction(() => document.querySelectorAll("main tbody tr").length === 62);
   await page.locator("main tbody tr").nth(12).locator("button:focus").waitFor();
+  // The end of the list: a part of it is from before the new ones came, so the page gives no total.
+  await button(page, "Show more").click();
+  await page.waitForFunction(() => document.querySelectorAll("main tbody tr").length === 80);
+  await page.locator("main").getByText("From your mail, newest first", { exact: true }).waitFor();
   // The old ones are gone, so nobody knows the place of the last one: the list starts again at the newest thing.
   await page.reload();
   await page.waitForFunction(() => document.querySelectorAll("main tbody tr").length === 12);
