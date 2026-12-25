@@ -1637,7 +1637,8 @@ async fn post_attachment(State(s): State<Arc<Store>>, body: Bytes) -> Result<Res
 
 /// The press of Send in the write view (docs/specs/2026-11-17-write.md,
 /// section 2): 201 for a new write, 200 for an earlier try of the same
-/// press, 409 with `flags` for warnings that the person did not see.
+/// press, 409 with `flags` for warnings that the person did not see, and with
+/// `new_recipients`, the addresses that the person never wrote to.
 async fn post_write(
     State(s): State<Arc<Store>>,
     b: std::result::Result<Json<write::WriteBody>, JsonRejection>,
@@ -1650,9 +1651,9 @@ async fn post_write(
         )
             .into_response(),
         write::Pressed::Again(cs) => Json(serde_json::json!({ "write": cs })).into_response(),
-        write::Pressed::Conflict(text, flags) => (
+        write::Pressed::Conflict(text, flags, new) => (
             StatusCode::CONFLICT,
-            Json(serde_json::json!({ "error": text, "flags": flags })),
+            Json(serde_json::json!({ "error": text, "flags": flags, "new_recipients": new })),
         )
             .into_response(),
     })
