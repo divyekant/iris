@@ -256,7 +256,7 @@ Each entry is `{"id", "verb", "args", "state", "at", "account", "account_removed
 - `args` holds only the short arguments that the words of a verb need: `label`, `until`, `date` and `field`. Each other argument (for example the body of a draft) stays out.
 - Each text has at most 2,000 characters, so a page stays small.
 - `state` is `writing`, `applied`, `failed` or `undone`. `error` is the reason of a failure.
-- `account` is the mailbox that the entry changed (`a-1`). One entry changes one mailbox. It is null for a state verb. `account_removed` is the address of that account if the person removed it from Iris, and null if not. `GET /api/status` does not have a removed account after Iris deleted its mail, and the ledger keeps what Iris changed in it.
+- `account` is the mailbox that the entry changed (`a-1`). One entry changes one mailbox. It is null for a state verb, and for an entry that migration 11 made for a change from before the ledger. Such an entry names no mail and has no undo. No release made one: v2026.11.16.1 has no changesets, and v2026.11.16.2 has the ledger. `account_removed` is the address of that account if the person removed it from Iris, and null if not. `GET /api/status` does not have a removed account after Iris deleted its mail, and the ledger keeps what Iris changed in it.
 - `messages` counts the messages of the entry. `changed` counts the messages that Gmail confirmed. A `failed` entry can have changed some messages.
 - `returned` counts the messages of `changed` that an undo of the entry brought back.
 - `items` counts the items of a state verb (`close`, `decline`, `defer`, `correct`). `title` is the title of the first item.

@@ -21,7 +21,9 @@ pub struct LedgerEntry {
     pub state: String,
     pub at: String,
     /// The mailbox that the entry changed (`a-1`). One entry changes one
-    /// mailbox. `None` for a state verb, which changes no mailbox.
+    /// mailbox. `None` for a state verb, which changes no mailbox, and for
+    /// an entry of migration 11 (a change from before the ledger, which no
+    /// release made).
     pub account: Option<String>,
     /// The address of that account, if the person removed it from Iris, also
     /// while Iris still deletes its mail. The ledger keeps what Iris changed
