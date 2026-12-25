@@ -352,6 +352,9 @@ pub struct Filter<'a> {
     pub kind: Option<&'a str>,
     /// Give only items older than this item ID.
     pub before: Option<&'a str>,
+    /// Order conversations by the date of their latest message. Only for the
+    /// form `conversation`.
+    pub latest: bool,
 }
 
 pub fn status(store: &Store) -> Result<Status> {
@@ -490,6 +493,42 @@ pub fn search(store: &Store, text: &str, limit: u32) -> Result<Vec<MessageSummar
     Ok(store.read(|c| Ok(summaries(c, &ids)?))?)
 }
 
+/// The answer of `GET /api/search`.
+#[derive(Debug, Serialize)]
+pub struct Found {
+    pub messages: Vec<MessageSummary>,
+    /// The IDs of the hits that are hostile mail (`hostile_mail!`). A screen
+    /// must not show the name that such a sender gives itself.
+    pub hostile: Vec<String>,
+}
+
+/// [`search`] for the screen, with the hits that are hostile mail. With
+/// `open`, the person still types: the last word can be the start of a word.
+pub fn find(store: &Store, text: &str, open: bool, limit: u32) -> Result<Found> {
+    check_limit(limit)?;
+    let ids = match open {
+        true => store.search_open(text, limit)?,
+        false => store.search(text, limit)?,
+    };
+    // One snapshot: a hit and its danger are of the same moment.
+    Ok(store.read_snapshot(|c| {
+        let mut st = c.prepare_cached(concat!(
+            "SELECT EXISTS (SELECT 1 FROM message m
+               WHERE m.id = ?1 AND m.gone_at IS NULL AND ",
+            iris_store::hostile_mail!(),
+            ")"
+        ))?;
+        let mut hostile = Vec::new();
+        for id in &ids {
+            if st.query_row([id], |r| r.get(0))? {
+                hostile.push(format!("m-{id}"));
+            }
+        }
+        let messages = summaries(c, &ids)?;
+        Ok(Found { messages, hostile })
+    })?)
+}
+
 /// The summaries of the messages `ids`, in order. A message that the sync
 /// marked gone after the search is left out.
 pub(crate) fn summaries(c: &Connection, ids: &[i64]) -> rusqlite::Result<Vec<MessageSummary>> {
@@ -576,7 +615,7 @@ pub fn item(store: &Store, id: &str) -> Result<Option<Value>> {
 }
 
 /// The items that match `filter`, newest first by the date of the origin
-/// message. Items with the status
+/// message, or of the latest message with `latest`. Items with the status
 /// `gone` are left out, unless the filter asks for that status.
 pub fn items(store: &Store, filter: &Filter, limit: u32) -> Result<Page> {
     if let Some(form) = filter.form {
@@ -601,6 +640,9 @@ pub fn items(store: &Store, filter: &Filter, limit: u32) -> Result<Page> {
             return Err(Error::Query(format!("unknown record type {kind}")));
         }
     }
+    if filter.latest && filter.form != Some("conversation") {
+        return Err(Error::Query("sort needs form=conversation".into()));
+    }
     check_limit(limit)?;
     let before = match filter.before {
         // The cursor is an item ID of the form of the filter.
@@ -618,7 +660,14 @@ pub fn items(store: &Store, filter: &Filter, limit: u32) -> Result<Page> {
     };
     // Newest by the date of the origin message: the first sync fetches newest
     // first, so the row order is not the mail order.
-    let (outer, inner) = (mailed_sql("item"), mailed_sql("i"));
+    let date = |t: &str| {
+        if filter.latest {
+            format!("coalesce(unixepoch(json_extract({t}.doc, '$.latest.at'), 'subsec'), 0)")
+        } else {
+            mailed_sql(t)
+        }
+    };
+    let (outer, inner) = (date("item"), date("i"));
     let items = store.read(|c| {
         let mut st = c.prepare(&format!(
             "SELECT id, form, status, doc, {MATTER}, {ready} FROM item
@@ -1192,7 +1241,13 @@ pub fn brief(store: &Store, now: i64) -> Result<Brief> {
             not_understood,
             unconfirmed: crate::ledger::unconfirmed(c)?,
             oldest_fetched,
-            proposal: Some(verb_counts(c, TRIAGE_OPEN)?),
+            proposal: Some(verb_counts(
+                c,
+                &format!(
+                    "{TRIAGE_OPEN} AND {}",
+                    crate::later::not_away("cs", "c.id", &iris_store::today(c, now)?)
+                ),
+            )?),
             handled: Handled {
                 count: hidden + by_rule.count,
                 verbs: by_rule.verbs,

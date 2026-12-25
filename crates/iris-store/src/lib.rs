@@ -945,6 +945,13 @@ impl Store {
         self.read(|c| q.run(c, limit))
     }
 
+    /// [`Store::search`] for a text that the person still types: the last
+    /// word can be the start of a word. See [`Query::parse_open`].
+    pub fn search_open(&self, text: &str, limit: u32) -> Result<Vec<i64>> {
+        let q = Query::parse_open(text)?;
+        self.read(|c| q.run(c, limit))
+    }
+
     /// A writer for one raw message in the content folder. See [`ContentWriter`].
     pub fn content_writer(&self) -> Result<ContentWriter> {
         ContentWriter::new(&self.dir.join("content"))

@@ -1,0 +1,57 @@
+// What the person answered. The row of the thing gets quiet, says the answer, and keeps its place as
+// long as the page is open. Then it goes away, to the side of the answer.
+import { find } from "./brief";
+import { moment } from "./load.svelte.ts";
+import { change, leaves } from "./motion";
+import { nav } from "./nav.svelte.ts";
+import { known, patient, refresh } from "./sources";
+
+type Answer = {
+  /** What the row says now: "Done", "Back on Friday". */
+  said: string;
+  /** The notices and the watches that end with it. */
+  told: string[];
+  /** The `moment` when the engine had the answer, after all lists had the time to read again. A list from before it is old. */
+  at?: number;
+};
+export const answers: Record<string, Answer> = $state({});
+
+/**
+ * The person answered the thing of `page`. `work` ends when the engine has the answer. If it fails,
+ * the thing comes back, and the page says why.
+ */
+export function settle(page: string, said: string, side: "done" | "later", work: Promise<unknown>): void {
+  const told = find(known(), [page])?.told ?? [];
+  leaves(page, side);
+  change(() => (answers[page] = { said, told }));
+  const mine = answers[page];
+  const still = () => answers[page] === mine;
+  work.then(
+    async () => {
+      const at = moment();
+      await patient(refresh());
+      if (still()) mine.at = at;
+    },
+    () => still() && change(() => delete answers[page]),
+  );
+}
+
+/** The person takes the answer back. `work` ends when the engine did that. The thing is at its place then. If it fails, the answer stays. */
+export function unsettle(page: string, work: Promise<unknown>): void {
+  const mine = answers[page];
+  work.then(
+    async () => {
+      await patient(refresh());
+      if (answers[page] === mine) change(() => delete answers[page]);
+    },
+    () => {},
+  );
+}
+
+// Forget an answer when no old list has the thing any more. As long as one has it, only this answer knows better:
+// a list that did not load tries again by its own clock. The open page keeps its row.
+$effect.root(() => {
+  $effect(() => {
+    for (const [page, { told, at }] of Object.entries(answers)) if (at && nav.page !== page && !find(known(at), [page, ...told])) delete answers[page];
+  });
+});

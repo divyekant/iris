@@ -385,6 +385,29 @@ fn an_action_that_goes_back_to_review_shows_the_change() {
     assert!(!away());
 }
 
+/// The numbers of the brief leave out a change that is away: the proposal of
+/// triage too, while another change waits.
+#[test]
+fn a_triage_change_that_is_away_does_not_count_in_the_brief() {
+    let l = Later::new("triage");
+    let (s, mut a) = (&l.store, agent());
+    a.kind = iris_changeset::AuthorKind::Triage;
+    a.name = None;
+    let cs = iris_changeset::create(s, &a, NOW).unwrap();
+    iris_changeset::add_action(s, cs, &a, Verb::Archive, &["m-2"], &Map::new(), None).unwrap();
+    iris_changeset::submit(s, cs, &a, "Old news.", NOW).unwrap();
+    let counts = || {
+        let b = l.brief(NOW);
+        (b.proposal.unwrap().count, b.review.changesets)
+    };
+    assert_eq!(counts(), (1, 2));
+    let id = format!("cs-{cs}");
+    l.set(&id, TOMORROW).unwrap().unwrap();
+    assert_eq!(counts(), (0, 1));
+    assert!(remove_later(s, &id, NOW).unwrap());
+    assert_eq!(counts(), (1, 2));
+}
+
 /// A row whose thing is gone shows nowhere.
 #[test]
 fn a_gone_thing_is_not_in_later() {
