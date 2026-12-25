@@ -31,10 +31,27 @@ pub struct Query {
     /// Words and phrases, as the person wrote them.
     terms: Vec<String>,
     filters: Vec<Filter>,
+    /// The last term is the start of a word: see [`Query::parse_open`].
+    open: bool,
 }
 
 impl Query {
+    /// Each word finds only the same word.
     pub fn parse(text: &str) -> Result<Query> {
+        Ok(Query {
+            open: false,
+            ..Query::parse_open(text)?
+        })
+    }
+
+    /// [`Query::parse`] for a text that the person still types: a text that
+    /// ends with a letter or a digit of a word also finds the longer words
+    /// that start with it. All other text at the end, such as a space or a
+    /// quote, ends the word. A phrase in quotes and a filter value are never
+    /// open.
+    pub fn parse_open(text: &str) -> Result<Query> {
+        // SQLite ends the text of an FTS5 query at a NUL. Here it is a space.
+        let text = text.replace('\0', " ");
         let mut q = Query::default();
         let mut rest = text.trim_start();
         while !rest.is_empty() {
@@ -44,12 +61,14 @@ impl Query {
             });
             let Some((name, tail)) = filter else {
                 // A word, a phrase, or a word with an unknown filter name.
-                let (token, _, tail) = next_token(rest);
+                let (token, quoted, tail) = next_token(rest);
+                q.open = !quoted && tail.is_empty() && token.ends_with(in_word);
                 rest = tail.trim_start();
                 q.terms.push(token);
                 continue;
             };
             let (value, _, tail) = next_token(tail);
+            q.open = false;
             rest = tail.trim_start();
             if value.is_empty() {
                 return Err(Error::Query(format!("the filter {name}: has no value")));
@@ -76,13 +95,19 @@ impl Query {
     }
 
     /// The FTS5 query: each term as one string in quotes. An FTS5 string ends
-    /// at a `"`, and `""` is a `"` inside the string.
+    /// at a `"`, and `""` is a `"` inside the string. A `*` after the last
+    /// string (outside the quotes) finds each word that starts with it.
     fn fts(&self) -> Option<String> {
-        let parts: Vec<String> = self
+        let mut parts: Vec<String> = self
             .terms
             .iter()
             .map(|t| format!("\"{}\"", t.replace('"', "\"\"")))
             .collect();
+        if self.open {
+            if let Some(last) = parts.last_mut() {
+                last.push('*');
+            }
+        }
         (!parts.is_empty()).then(|| parts.join(" "))
     }
 
@@ -241,6 +266,12 @@ fn like(v: &str) -> Value {
         .replace('%', "\\%")
         .replace('_', "\\_");
     format!("%{esc}%").into()
+}
+
+/// A character of a word: a letter, a digit, or an accent that stands after
+/// its letter (`e` and U+0301).
+fn in_word(c: char) -> bool {
+    c.is_alphanumeric() || ('\u{300}'..='\u{36f}').contains(&c)
 }
 
 /// Take one token: a string in quotes (the quotes removed), or the text up
