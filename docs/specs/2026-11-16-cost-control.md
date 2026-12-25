@@ -151,7 +151,8 @@ pending state that the store gives. Each one has an issue:
   keeps `retry_failures`, and it opens the hourly gate of the matters
   proposal step (matters spec): the next run calls the model, and a new failure
   doubles the wait again. `/api/status` gives the end of a running wait as
-  `model_retry_at`. Only evidence of the
+  `model_retry_at`, and `model_fails` is true from the first failure until
+  a call works, also after the wait. Only evidence of the
   model changes the wait: each run that can call the model updates it in
   its end write, under the run lock. A model failure doubles it, a run with
   a call and no model failure ends it and clears the marks, and a run with no call

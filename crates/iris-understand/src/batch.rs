@@ -829,6 +829,19 @@ pub fn retry_after(c: &Connection) -> rusqlite::Result<Option<i64>> {
     )
 }
 
+/// True while the last call of the current model row failed
+/// (`model_setting.retry_failures`). Only a call that works ends it: the end
+/// of the wait and "Try now" do not.
+pub fn failing(c: &Connection) -> rusqlite::Result<bool> {
+    Ok(
+        c.query_row("SELECT retry_failures > 0 FROM model_setting", [], |r| {
+            r.get(0)
+        })
+        .optional()?
+        .unwrap_or(false),
+    )
+}
+
 /// End the wait after model errors now ("Try now" of the web client,
 /// decision D35, issue #136): the next run calls the model, as at the end
 /// of the wait. The count of errors stays, so a new error doubles the wait
