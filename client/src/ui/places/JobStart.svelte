@@ -1,0 +1,285 @@
+<!--
+  Start a job (`job/new`), or give a thing to Iris (`give/c-`, `give/v-`): what should get done, until when, and who does it.
+  From a thing, the page shows each mail that the job reads, and the engine gives the job exactly these.
+-->
+<script lang="ts" module>
+  import { formOf, keepForm, type Form } from "../job-start";
+
+  // What the person wrote stays when the page closes or loads again, until the job starts.
+  const forms: Record<string, Form> = $state({});
+  // The forms that go out now. Nobody can change one then, also on a page that opened again.
+  const starting: Record<string, boolean> = $state({});
+</script>
+
+<script lang="ts">
+  import { onDestroy, untrack } from "svelte";
+  import { access } from "../../access.svelte.ts";
+  import { get, own, post, type Item, type Job, type JobDetail, type ModelSetting } from "../../api";
+  import { refresh, stopState } from "../../stop.svelte.ts";
+  import { sameDue, startIris } from "../../jobs";
+  import { byThread, dueDate, dueValue, keepDue, type Preview } from "../../start";
+  import { able, dollars, named } from "../job";
+  import { amount, wrong } from "../job-edit";
+  import { inOrder, mailOf, readable } from "../job-mail";
+  import { dayIn, keepProgram, markOf } from "../job-start";
+  import { live } from "../load.svelte.ts";
+  import { change } from "../motion";
+  import { open, pick } from "../nav.svelte.ts";
+  import { tell } from "../notice.svelte.ts";
+  import Btn from "../parts/Btn.svelte";
+  import Choice from "../parts/Choice.svelte";
+  import Input from "../parts/Input.svelte";
+  import Line from "../parts/Line.svelte";
+  import Page from "../parts/Page.svelte";
+  import Way from "../parts/Way.svelte";
+  import type { Bar } from "../parts/types";
+  import { fullDay } from "../say";
+  import { settle } from "../settled.svelte.ts";
+
+  let { id }: { id: string } = $props();
+  const page = untrack(() => id);
+  const thing = page.startsWith("give/") ? page.slice(5) : "";
+  const item = thing ? live<Item>(`items/${thing}`) : undefined;
+  const mails = thing ? live<Preview>(`items/${thing}/job`) : undefined;
+  const model = live<ModelSetting>("model");
+
+  const blank = (): Form => ({ goal: "", request: crypto.randomUUID() });
+  untrack(() => {
+    const old = forms[page] ?? formOf(page);
+    if (old) forms[page] = old;
+  });
+  const f = $derived(forms[page] ?? blank());
+  const set = (change: Partial<Form>) => keepForm(page, (forms[page] = { ...(forms[page] ?? blank()), ...change }));
+  function clear() {
+    delete forms[page];
+    keepForm(page);
+  }
+  const it = $derived(item?.data);
+  const due = $derived(f.due ?? (it ? dueDate(it) : ""));
+  const can = $derived(able(model.data));
+  const who = $derived(f.who ?? (can ? "iris" : "claude-code"));
+  // Who the page showed stays with the words of the person, also when Iris cannot do it any more, or only now can. Only the person changes it.
+  $effect(() => {
+    if (model.ready && forms[page] && !forms[page].who) set({ who });
+  });
+  const off = $derived(model.ready && who === "iris" && !can);
+  const usual = $derived(dollars(model.data?.jobs.limit_usd ?? "0.5"));
+  const limit = $derived(f.limit ?? usual);
+  const halt = $derived(stopState.stopped);
+  let picks = $state(false);
+  const busy = $derived(!!starting[page]);
+  // The person can go to another page while the job starts. Then the new job does not take the place of that page.
+  let here = true;
+  onDestroy(() => (here = false));
+  let trouble = $state("");
+
+  const bad = $derived(wrong({ goal: f.goal.trim() ? f.goal : undefined, due, limit: who === "iris" ? limit : undefined, may: {}, cut: {} }));
+  /** A day in the words is not the date of the job until the person says so. */
+  const day = $derived(due ? undefined : dayIn(f.goal));
+  const list = $derived(mails?.data?.messages ?? []);
+  const groups = $derived(byThread(list).map((g) => ({ ...g, messages: inOrder(g.messages) })));
+  /** The words of the mail that made the thing. A mail that the job cannot read can be dangerous, and Iris never quotes one. */
+  const quote = $derived(it?.sources?.find((s) => s.role === "origin" && s.quote && list.some((m) => m.id === s.message && m.readable))?.quote);
+  // `Live` keeps the last state after a refusal: a thing that closed still has its mails here.
+  const lost = $derived(!!access.problem || !!item?.error || !!mails?.error);
+  // A request with no sure answer can have made the job. The same request finds that job, also after the thing closed, and when Iris cannot work now.
+  const again = $derived(!!f.asked || !!f.made);
+  const ready = $derived(model.ready && (!off || again) && !!f.goal.trim() && !Object.keys(bad).length && (!thing || again || (!!it && !!mails?.data && !lost)));
+  const NONE = "Iris got no answer from its engine. Your words are still here.";
+
+  async function start() {
+    if (busy || !ready) return;
+    starting[page] = true;
+    trouble = "";
+    // What the page says now. The fields stay as they are until the answer, so no word gets lost.
+    const goal = f.goal.trim();
+    const by = who;
+    const most = by === "iris" ? amount(limit) : "";
+    const { due: day, until: old } = f;
+    // A second try sends the same moment as the first one.
+    const until = old !== undefined ? old : it ? dueValue(it, due) : keepDue(undefined, due);
+    try {
+      // One request makes one job. After the person saw that job, only other words or another day ask for a new one.
+      if (f.shown !== undefined && f.shown !== markOf(goal, due)) set({ request: crypto.randomUUID(), made: undefined, shown: undefined });
+      if (f.made) return await goOn(f.made, goal, until, by, most);
+      // From here to the answer, the engine can have the job.
+      const messages = lost && f.asked ? f.asked : list.map((m) => m.id);
+      // What the page chose for the person can change before a second try: the date of the thing, who can do it, the usual limit. Each try sends what the person saw at the first one.
+      set({ due, until, who: by, ...(most ? { limit } : {}), asked: messages });
+      const job = await post<Job | null>("jobs", { goal, due: until, request: f.request, ...(thing ? { item: thing, messages } : {}) });
+      if (!job?.id) throw new Error("The answer has no job.");
+      set({ made: job.id });
+      await begin(job.id, goal, by, most);
+    } catch (e) {
+      const { status = 0, body } = e as { status?: number; body?: { job?: string; same?: boolean } };
+      if (status === 409 && body?.job) return body.same ? await goOn(body.job, goal, until, by, most) : taken(body.job);
+      // The engine looks for the job of this request first, so a sure "no" says that there is none.
+      if (status === 404 || status === 409) set({ asked: undefined, due: day, until: old });
+      trouble = own(e) || NONE;
+      // The thing or its mail can be different now, and the page shows both.
+      if (status) await Promise.all([item?.again(), mails?.again()]);
+    } finally {
+      delete starting[page];
+      if (trouble && !here) tell({ text: "The job did not start", about: trouble, step: { label: "Look at it", act: () => open(page) }, bad: true });
+    }
+  }
+  /**
+   * The person sees the job of this form now, and it is not as they chose. `same`: it has the words and the day of the form, so
+   * the same form never makes a second one.
+   */
+  const seen = (same: boolean) => set({ shown: same ? markOf(f.goal.trim(), due) : "" });
+  /** The job has each choice of this form, also who does it. */
+  const has = (d: JobDetail, goal: string, until: string | null, by: string, most: string) =>
+    d.job.goal === goal && sameDue(d.job.due, until) && d.session?.agent === by && d.session.end !== "launch_failed" && (by !== "iris" || Number(d.cost?.limit_usd) === Number(most));
+  /** This form made the job before, and its start did not end. It goes on, with the words of now. */
+  async function goOn(job: string, goal: string, until: string | null, by: string, most: string) {
+    const d = await get<JobDetail>(`jobs/${job}`).catch(() => null);
+    if (!d) return void (trouble = NONE);
+    if (d.session || d.job.state !== "working") {
+      if (has(d, goal, until, by, most)) clear();
+      else {
+        // Somebody works on the job, or it ended.
+        seen(d.job.goal === goal && sameDue(d.job.due, until));
+        tell({ text: d.session?.end === "launch_failed" ? "The job is here, but it did not start" : "This job started before", about: "What you chose is still in the form", step: here ? undefined : { label: "Open it", act: () => open(job) } });
+        return arrive(job, "");
+      }
+      return arrive(job, goal);
+    }
+    try {
+      if (d.job.goal !== goal || !sameDue(d.job.due, until)) await post(`jobs/${job}/edit`, { goal, due: until, unstarted: true });
+    } catch (e) {
+      return void (trouble = own(e) || NONE);
+    }
+    await begin(job, goal, by, most);
+  }
+  /** Another form or program made a job for the thing. The person sees that job. This form changes nothing in it, and stays, also when the job has the same words: they prove nothing. */
+  function taken(job: string) {
+    set({ asked: undefined });
+    tell({ text: "This job has it already", about: "What you chose is still in the form", step: here ? undefined : { label: "Open it", act: () => open(job) } });
+    arrive(job, "");
+  }
+  /** The job is there. Its limit goes out with its start, so it never costs more than the person said. */
+  async function begin(job: string, goal: string, by: string, most: string) {
+    let bad = false;
+    if (by !== "iris") keepProgram(job, by);
+    else {
+      let fault: unknown;
+      // An answer can be lost, or come with no words. Then the job itself says what the engine did.
+      const sent = async (work: Promise<JobDetail | null>) => (await work.catch((e) => ((fault ??= e), null))) ?? (await get<JobDetail>(`jobs/${job}`).catch(() => null));
+      const priced = (d: JobDetail | null) => !!d && Number(d.cost?.limit_usd) === Number(most);
+      // `unstarted`: the engine refuses it if an agent got the job since the last read.
+      const put = () => sent(post<JobDetail>(`jobs/${job}/limit`, { limit_usd: most, unstarted: true }));
+      // Another tab or the Terminal can stop or resume Iris since the last read.
+      await refresh();
+      const halted = stopState.stopped;
+      const d = await (halted ? put() : sent(startIris(job, most)));
+      const live = !!d?.session && !d.session.end;
+      const over = !!d && d.job.state !== "working";
+      // The job had no session before. A fast one can ask or finish before the answer comes, so its end does not say that it did not start.
+      const ran = d?.session?.agent === "iris" && d.session.end !== "launch_failed" && priced(d);
+      // While Iris is stopped, a job that waits for its start is all that the person asked for.
+      bad = !ran && !(halted && !d?.session && !over);
+      if (bad && (d?.session || over)) {
+        // Another agent has the job, or Iris at another price, or the job ended. This form changes nothing for it, and keeps what the person chose.
+        seen(true);
+        tell({ text: "The job is here, but it did not start", about: `${own(fault) || (live ? "An agent works on it already." : d?.session?.end === "launch_failed" ? "Iris could not start it." : "Something else changed it first.")} What you chose is still in the form.`, step: here ? undefined : { label: "Open it", act: () => open(job) }, bad });
+        return arrive(job, "");
+      }
+      // The job keeps the limit of the person for its next start. If it does not, the form stays: another try goes on with this job.
+      if (!priced(d) && (!bad || !d || !priced(await put()))) return void (trouble = "The job is here, but Iris did not save what it costs you at most. Try it again.");
+      if (bad) tell({ text: "The job is here, but it did not start", about: own(fault) || undefined, step: here ? undefined : { label: "Open it", act: () => open(job) }, bad });
+    }
+    if (thing) settle(thing, `${named(by)} has a job for it`, "done", Promise.resolve());
+    clear();
+    arrive(job, bad ? "" : goal);
+  }
+  /** Show the job. `goal`: what to say when the person is on another page. */
+  function arrive(job: string, goal: string) {
+    if (here) pick(job);
+    else if (goal) tell({ text: "Your new job is ready", about: goal, step: { label: "Open it", act: () => open(job) } });
+  }
+
+  const bar: Bar | undefined = $derived.by(() => {
+    const retry: Bar | undefined = lost ? { main: { label: "Try again", act: () => (again && ready ? void start() : ((trouble = ""), void Promise.all([item?.again(), mails?.again()]))) } } : undefined;
+    if (thing && (retry || !it || !mails?.data)) return retry;
+    return {
+      tell: halt ? "Iris is stopped. The job waits until you press Resume and start it." : undefined,
+      no: f.goal.trim() ? { label: "Discard", off: busy, act: () => busy || clear() } : undefined,
+      main: { label: who === "iris" && !halt ? "Start the job" : "Make the job", tone: "go", off: !ready, busy: busy ? "Starting" : undefined, act: () => void start() },
+    };
+  });
+  const WHO = $derived([
+    ...(can || off ? [{ value: "iris", title: "Iris", text: off ? "Cannot do it now" : "Starts at once" }] : []),
+    { value: "claude-code", title: "Claude Code", text: "From Anthropic. You start it" },
+    { value: "codex", title: "Codex", text: "From OpenAI. You start it" },
+  ]);
+  const gone = $derived(item?.status === 404 || mails?.status === 404);
+</script>
+
+{#if thing && (!it || !mails?.data)}
+  {#if lost}<Page title={gone ? "Iris does not have this any more." : "You cannot start a job from this now."} voice line={item?.error || mails?.error} bar={gone && !again ? undefined : bar} />{/if}
+{:else}
+  <Page title="New job" voice {bar}>
+    {#if it}
+      <p class="muted">From <Way label="“{it.title}”" act={() => open(thing)} /></p>
+      {#if quote}<blockquote>{quote}</blockquote>{/if}
+    {/if}
+    {#if !thing}<Choice label="What you start" bare slim value="job" options={[{ value: "write", title: "Write a mail" }, { value: "job", title: "Give Iris a job" }]} act={() => pick("write")} />{/if}
+    <p class="note">{named(who)} asks you before it sends a mail, and before each change that your rules do not allow.</p>
+    {#if trouble}<div class="box bad" role="alert"><b>The job did not start</b><span>{trouble}</span></div>
+    {:else if thing && lost}<div class="box bad" role="alert"><b>You cannot start a job from this now</b><span>{item?.error || mails?.error || "Iris does not answer."}</span></div>{/if}
+    <Input label="What should get done?" kind="area" hint="For example: Send Dana my comments on section 4." why={bad.goal} still={busy} bind:value={() => f.goal, (v) => set({ goal: v })} />
+    <Input label="Due" kind="date" hint="No date" why={bad.due} still={busy} bind:value={() => due, (v) => set({ due: v, until: undefined })} />
+    {#if day}
+      <p class="day note">“{day.said}” in your words sets no date. <Btn label="Due on {fullDay(day.day)}" tiny act={() => busy || set({ due: day.day, until: undefined })} /></p>
+    {/if}
+    {#if !model.ready}<p class="note">Iris looks at who can do it.</p>
+    {:else if picks || !can || who !== "iris"}
+      <Choice label="Who does it" value={who} options={WHO} still={busy} why={off ? "Iris cannot do it now. Pick another one, or look at the AI in Settings." : ""} act={(v) => set({ who: v })} />
+      {#if who === "iris"}
+        <Input label="The AI costs you at most, in USD" kind="number" why={bad.limit} still={busy} note="This is the cost of the work, not of what you buy. The job stops at this amount and asks you." bind:value={() => limit, (v) => set({ limit: v })} />
+      {:else}
+        <p class="note">You start {named(who)} yourself, with a command. The next page shows it.</p>
+      {/if}
+    {:else}
+      <div class="box who">
+        <span><b>Iris does it</b><small class="fine muted">{halt ? "It starts when you say so" : "It starts at once"}. The AI costs you at most {dollars(amount(limit))} USD. It buys nothing without your yes.</small></span>
+        <Btn label="Edit" tiny more="who does it, and what it costs" act={() => change(() => (picks = true))} />
+      </div>
+    {/if}
+    {#if thing}
+      {#if list.length === 1}<h2 class="voice">It reads this mail, and no other mail</h2>{:else}<h2 class="voice">It reads these {list.length} mails, and no other mail</h2>{/if}
+      {#if readable(list) < list.length}<p class="note">It cannot read {(list.length - readable(list)).toLocaleString("en-US")} of them now.</p>{/if}
+      {#each groups as g (g.thread)}
+        {#if groups.length > 1}<h3 class="fine muted">{g.messages[0].readable ? g.subject : "A mail that the job cannot read now"}</h3>{/if}
+        {#each g.messages as m (m.id)}<Line {...mailOf(m)} act={() => open(m.id)} />{/each}
+      {/each}
+    {/if}
+  </Page>
+{/if}
+
+<style>
+  .who {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .who small {
+    display: block;
+  }
+  .day {
+    margin-top: 8px;
+  }
+  /* The words of a mail, with a mark at the side. A box looks like a field here. */
+  blockquote {
+    margin: 12px 0 16px;
+    padding-left: 12px;
+    box-shadow: inset 2px 0 var(--color-primary);
+    overflow-wrap: anywhere;
+  }
+  h3 {
+    margin: 16px 0 0;
+    font-weight: 500;
+    overflow-wrap: anywhere;
+  }
+</style>

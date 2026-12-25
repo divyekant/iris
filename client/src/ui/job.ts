@@ -229,5 +229,5 @@ export function spent({ cost }: JobDetail): string {
 export const able = (m: ModelSetting | undefined): boolean => m?.model?.provider === "anthropic" && m.model.has_key;
 /** The most that the AI costs when Iris does this job, with what it cost so far. */
 export const limit = (d: JobDetail, m: ModelSetting): string => d.cost?.limit_usd ?? m.jobs.limit_usd;
-/** The command that starts a program on this job, for the Terminal of the computer that runs Iris. */
-export const command = (d: JobDetail): string => `iris job run --agent ${d.session && d.session.agent !== "iris" ? d.session.agent : "claude-code"} ${d.job.id}`;
+/** The command that starts a program on this job, for the Terminal of the computer that runs Iris. It names the last program, and before the first start the one that the person chose. */
+export const command = (d: JobDetail, program = ""): string => `iris job run --agent ${d.session && d.session.agent !== "iris" ? d.session.agent : program || "claude-code"} ${d.job.id}`;

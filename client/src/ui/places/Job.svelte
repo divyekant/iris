@@ -23,6 +23,7 @@
   import { clock } from "../activity.svelte.ts";
   import { jobVersion } from "../brief";
   import { able, asker, chip, command, doer, dollars, heading, limit, line, passed, phase, question, reply, resumes, says, waits } from "../job";
+  import { programOf } from "../job-start";
   import { live } from "../load.svelte.ts";
   import { change } from "../motion";
   import { open } from "../nav.svelte.ts";
@@ -44,6 +45,8 @@
   const doc = live<JobDetail>(`jobs/${job}`, 5000);
   const model = live<ModelSetting>("model");
   const mine = words(job);
+  /** The program that the person chose at the start of the job. */
+  const program = programOf(job);
 
   const d = $derived(doc.data);
   const now = $derived(steps[job]);
@@ -127,7 +130,7 @@
   let shell = $state(false);
   const idle = $derived(at === "stopped" || at === "tries" || at === "new");
   const can = $derived(able(model.data));
-  const shows = $derived(!!d && idle && !end && !busy && (shell || (model.ready && !can)));
+  const shows = $derived(!!d && idle && !end && !busy && (shell || (!!program && d.session?.agent !== "iris") || (model.ready && !can)));
   /** Iris or a program goes on with the job after these 5 seconds. */
   const starts = $derived(busy && (now.kind === "run" || now.kind === "wake") ? now.kind : undefined);
   const card = $derived(said !== undefined || !!end || !!starts);
@@ -135,7 +138,7 @@
   const more = $derived.by((): Item[] => {
     if (!d || busy || lost || at === "done") return [];
     return [
-      ...(idle && can && !shell ? [{ label: "Run it by command", note: "With a program on your computer", act: () => (shell = true) }] : []),
+      ...(idle && can && !shows ? [{ label: "Run it by command", note: "With a program on your computer", act: () => (shell = true) }] : []),
       { label: "Edit the job", note: "Goal, date, mail, and what it may do", act: () => open(`edit/${job}`) },
       { label: "Mark as done", note: "You have what you wanted", act: () => (asks = "complete") },
       { label: "End the job", note: "The steps stay in Activity", act: () => (asks = "cancel") },
@@ -219,7 +222,7 @@
     {#if !card && open1}<p class="on"><Way label="Answer its request" act={() => open(open1.id)} /></p>{/if}
     {#if shows}
       <h2 class="voice">Start it by command</h2>
-      <Command text={command(d)} />
+      <Command text={command(d, program)} />
       <p class="note">Run this in the Terminal of the computer that runs Iris. You can also write <code>codex</code>, or a name from your own list of programs.</p>
     {/if}
     {#if at === "done" || end}<h2 class="voice">What happened</h2>{:else}<h2 class="voice">What happened so far</h2>{/if}

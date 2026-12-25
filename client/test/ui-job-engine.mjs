@@ -68,6 +68,7 @@ export async function engine(page, { doc = job(), stopped = false, model = { pro
   const post = (path, body) => {
     const j = at.doc.job;
     if (j.state === "done") return [409, { error: "the job is done" }];
+    if (body.unstarted && (at.doc.session || j.state !== "working")) return [409, { error: "This job started already." }];
     if (path === "answer") {
       if (j.state !== "needs_you" || body.question !== j.question || body.updated !== j.updated) return [409, { error: "the job asks another question" }];
       move({ state: "working", by: "person", answer: body.answer });
@@ -82,6 +83,8 @@ export async function engine(page, { doc = job(), stopped = false, model = { pro
       if (at.doc.session && !at.doc.session.end) return [409, { error: "a session of this job is live" }];
       if (body.limit_usd) at.doc = { ...at.doc, cost: { ...at.doc.cost, limit_usd: body.limit_usd } };
       at.start(body.agent);
+      // What a fast agent does before the answer.
+      at.fast?.();
     } else if (path === "edit") {
       if (!body.goal.trim() || body.goal.includes("\0")) return [400, { error: "the goal must have 1 to 2000 characters, and no NUL" }];
       const { due: _, ...rest } = j;
@@ -118,9 +121,10 @@ export async function engine(page, { doc = job(), stopped = false, model = { pro
     }
     if (sends && path === "jobs") {
       at.calls.push([path, body]);
-      if (at.taken) return route.fulfill({ status: 409, json: { error: "A job has this item.", job: at.taken } });
+      if (at.taken) return route.fulfill({ status: 409, json: { error: "A job has this item.", job: at.taken, same: at.request === body.request } });
       const now = time(Date.now());
       at.taken = "j-150";
+      at.request = body.request;
       at.doc = job("working", { goal: body.goal, session: null, agents: [], changesets: [], threads: {}, scope: [] });
       at.doc.job = { ...at.doc.job, created: now, updated: now, events: [{ at: now, state: "working", by: "person" }] };
       if (!body.due) delete at.doc.job.due;

@@ -4,7 +4,7 @@
   import Icon from "./Icon.svelte";
 
   let {
-    label, options, value, act, slim = false, bare = false, why = "",
+    label, options, value, act, slim = false, bare = false, why = "", still = false,
   }: {
     /** What the person chooses. It stands above the tiles. */
     label: string;
@@ -17,6 +17,8 @@
     bare?: boolean;
     /** What is missing or wrong. */
     why?: string;
+    /** The choice goes out now, so nobody can change it. */
+    still?: boolean;
   } = $props();
   const id = $props.id();
 </script>
@@ -26,7 +28,7 @@
 <div class="choice" class:slim class:bare class:three={options.length === 3} role="radiogroup" aria-labelledby="{id}-name" aria-describedby={why ? `${id}-why` : undefined}>
   {#each options as o (o.value)}
     <label class:on={o.value === value}>
-      <input class="unseen" type="radio" name={id} value={o.value} checked={o.value === value} onchange={() => change(() => act(o.value))} />
+      <input class="unseen" type="radio" name={id} value={o.value} checked={o.value === value} disabled={still} onchange={() => change(() => act(o.value))} />
       <strong>{o.title}</strong>
       {#if o.text}<span class="fine muted">{o.text}</span>{/if}
       {#if o.value === value}<i><Icon name="tick" size={16} line={2.4} /></i>{/if}
