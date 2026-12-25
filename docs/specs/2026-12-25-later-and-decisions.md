@@ -117,7 +117,8 @@ away already with the same day, nothing changes. The answer is the entry of the 
 For `c-`, one write transaction holds the check of the day, the approval and the apply of
 `defer`. If the commitment is deferred to the same day already, the engine adds no changeset
 and no ledger entry, and gives the same answer. So a retry, and a second request at the same
-time, change nothing.
+time, change nothing. Specification 2, section 4, has this exception to its two steps, with
+the behavior after a crash.
 
 `POST /api/later/remove {"id"}` ends the row if the thing is away. If it is not away, also
 because it came back by itself or because the person decided it, the request is a success
@@ -230,7 +231,7 @@ or 409, and nothing changes.
 | The owner changes the time zone | The day counts in the new zone at the next read | `the_day_is_of_the_owner` |
 | Understanding makes the item again with a new ID | The old ID does not wait. The new item shows in the brief | `a_gone_thing_is_not_in_later` |
 | The person decides a thing that is away | It does not wait, so it leaves Later | `a_decided_thing_leaves_later` |
-| A crash | Each POST for a row of `later` is one transaction. `defer` keeps its own rules | the tests of `defer` |
+| A crash | Each POST is one transaction, also for a commitment: all of it stays, or nothing | `an_undo_of_defer_is_full_or_nothing` |
 | The undo of `defer` after the item changed | 409, and the commitment stays deferred until its day | `an_undo_of_defer_is_full_or_nothing` |
 | Two decisions with the same time at the end of a page | The keys have the source and the row ID, so no decision is lost | `decisions_page_with_equal_times` |
 
@@ -241,6 +242,7 @@ or 409, and nothing changes.
 - `crates/iris-api`: `later.rs` and `decisions.rs` (new), `read.rs`, `gate.rs`, `review.rs`,
   `watch.rs`, the README.
 - `docs/spec/01-mirror-store-forms.md`: the tables and the ID form `rp-`.
+- `docs/spec/02-changeset-policy-ledger.md`, section 4: `defer` in one transaction (in this PR).
 - `client/dev/fixtures.ts`: the new answers. No screen changes.
 
 ## Assumptions
