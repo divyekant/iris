@@ -365,8 +365,13 @@ export class Reply implements Mailed {
     if (this.miss === "body" && value.trim()) this.miss = "";
     this.#changed();
   }
-  /** The words go into a new mail. The draft stays as it is. */
-  #anew = (): void => {
+  /** The words go into a new mail. The draft stays as it is. A new reply answers the newest mail, so the page shows that one first. */
+  #anew = async (): Promise<void> => {
+    const [{ start: now } = {}, turn] = [this.at, this.#turn];
+    await now?.again();
+    if (now?.error) return void tell({ text: now.error });
+    if (turn !== this.#turn || !this.#shut) return;
+    this.start = now?.data ?? this.start;
     change(() => {
       [this.#draft, this.#shut, this.#free, this.#base, this.#theirs] = [null, undefined, true, undefined, ""];
       this.#changed();

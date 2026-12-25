@@ -20,7 +20,7 @@ beforeEach(() => {
   window.sessionStorage.clear();
   forget();
   sent = [];
-  engine = { id: "d-7", change: null, send: waiting(), draft: DRAFT, cancel: () => ((engine.change = "update"), (engine.send = stopped()), [200, {}]), write: () => [201, { write: "cs-5" }], way: { state: "saving" } };
+  engine = { id: "d-7", change: null, send: waiting(), draft: DRAFT, cancel: () => ((engine.change = "update"), (engine.send = stopped()), [200, { cancelled: "d-7" }]), write: () => [201, { write: "cs-5" }], way: { state: "saving" } };
   globalThis.fetch = async (url, init = {}) => {
     const path = String(url).replace(/^\/api\//, "");
     const body = init.body ? JSON.parse(init.body) : undefined;
@@ -47,8 +47,8 @@ afterEach(() => {
   page = undefined;
   assert.deepEqual(warned.splice(0), []);
 });
-async function open() {
-  const app = await mount("/src/ui/places/Outgoing.svelte", { id: engine.id, every: 5 });
+async function open(every = 5) {
+  const app = await mount("/src/ui/places/Outgoing.svelte", { id: engine.id, every });
   const button = (name) => [...app.target.querySelectorAll("button")].find((b) => b.textContent.trim() === name);
   const text = () => (app.flushSync(), app.target.textContent.replace(/\s+/g, " "));
   page = { ...app, button, text, says: (...words) => until(() => words.every((w) => text().includes(w))), press: async (name) => (await until(() => (app.flushSync(), button(name))), button(name).click(), app.flushSync()) };
@@ -76,6 +76,19 @@ test("a mail that leaves soon counts down, and Stop it gives it back with Edit a
   engine.way = engine.send = { state: "sent", draft: "d-7" };
   await page.says("You sent this mail");
   assert.ok(!page.button("Send") && !page.button("Stop it"));
+});
+
+test("right after Stop it, before the next beat of the clock, the page has the whole mail", async () => {
+  for (const way of [waiting(), { state: "saving", write: "cs-4" }]) {
+    [engine.send, engine.change] = [way, null];
+    engine.withdraw = () => ((engine.change = "update"), (engine.send = stopped()), [200, { changeset: "cs-4", state: "withdrawn" }]);
+    await open(100_000);
+    await page.press("Stop it");
+    await page.says("You stopped this mail", "Stopped. It does not leave.", "The quote", "Hi Sam", "quote.pdf");
+    page.destroy();
+    forget();
+  }
+  page = undefined;
 });
 
 test("a stopped mail that changes in another window shows its new words, and Send sends these", async () => {

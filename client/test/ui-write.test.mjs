@@ -634,7 +634,7 @@ for (const [now, says, next] of SHUT)
         assert.ok(!later.button("Send") && later.target.textContent.includes("My own words") && later.button("Discard"));
         await later.press(next);
         if (next === "See the mail") assert.equal(nav.page, place);
-        else assert.equal(later.field("body").value, "My own words");
+        else await until(() => (later.flushSync(), later.field("body")?.value === "My own words"));
         if (next === "Make a new mail") {
           engine.write = () => [201, { write: "cs-5" }];
           await later.press("Send");
@@ -645,11 +645,37 @@ for (const [now, says, next] of SHUT)
         later.destroy();
       } else {
         await page.press(next);
-        assert.equal(page.field("body").value, "My own words");
+        await until(() => (page.flushSync(), page.field("body")?.value === "My own words"));
       }
       engine.late = undefined;
     }
   });
+
+test("a draft of a reply that a newer mail stops goes into a new reply, which answers the newer mail", async () => {
+  engine.accounts[0].state = null;
+  const was = [START.parent, START.conversation];
+  engine.drafts["d-50"] = [200, { ...DRAFT, draft: "d-50", account: "a-1", thread: "t-1", to: [dana.address], cc: [], subject: "Re: Contract", body: "Yes, on Tuesday.", attachments: [] }];
+  const page = await open("write/d-50");
+  try {
+    const newer = { ...START.conversation[0], id: "m-10", text: "Forget it, Friday is fine." };
+    [START.parent, START.conversation] = [{ ...START.parent, id: "m-10", text: newer.text }, [...START.conversation, newer]];
+    engine.write = () => [400, { error: "The draft does not answer this message." }];
+    engine.late = (path) => void (path === "write" && (engine.drafts["d-50"] = [200, { ...engine.drafts["d-50"][1], change: null, newer_mail: true }]));
+    await page.press("Send");
+    await page.says("A new mail came into this conversation, so Iris cannot send this draft. Your words here did not leave.");
+    await page.press("Make a new reply");
+    await page.says("Forget it, Friday is fine.");
+    await page.says("A new mail came into this conversation. Read it before you send.");
+    assert.equal(page.target.querySelector("textarea").value, "Yes, on Tuesday.");
+    engine.write = () => [201, { write: "cs-5" }];
+    await page.press("Send");
+    await page.says("Leaves in");
+    const { body } = sent.filter((x) => x.path === "write").at(-1);
+    assert.deepEqual([body.parent, body.draft, body.body], ["m-10", undefined, "Yes, on Tuesday."]);
+  } finally {
+    [START.parent, START.conversation] = was;
+  }
+});
 
 test("a draft of this window that another window sends has no Send either, and its page gives it back after a stop", async () => {
   engine.accounts[0].state = null;

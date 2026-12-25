@@ -71,7 +71,7 @@ export class Sending implements Mailed {
     this.stopping = true;
     this.stuck = "";
     try {
-      await this.live.write(() => post(path, {}));
+      await this.live.write(async () => void (await post(path, {})));
     } catch (e) {
       // 409: the engine sends the mail now, or it sent it. A press that Iris still saved can be in the Outbox by now.
       const now = state.state === "waiting" ? state : this.state;
