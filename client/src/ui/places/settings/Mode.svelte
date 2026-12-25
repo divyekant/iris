@@ -5,22 +5,15 @@
   import { act, pending, reread, stopState } from "../../../stop.svelte.ts";
   import { live } from "../../load.svelte.ts";
   import { change } from "../../motion";
-  import { open } from "../../nav.svelte.ts";
   import Btn from "../../parts/Btn.svelte";
   import Choice from "../../parts/Choice.svelte";
   import Page from "../../parts/Page.svelte";
-  import Way from "../../parts/Way.svelte";
   import { block, some } from "../../settings";
   import Lost from "./Lost.svelte";
+  import Trouble from "./Trouble.svelte";
 
   const policy = live<Policy>("policy");
   const blocked = $derived(policy.data ? block(policy.data) : "");
-  const BLOCKED = {
-    broken: "Iris cannot use your rules, so it changes nothing",
-    invalid: "The file with your rules has an error",
-    changed: "Your rules changed outside Iris",
-    missing: "The file with your rules is missing",
-  };
   const OPTIONS = [
     { value: "observe", title: "Only look", text: "Iris changes nothing. It shows what it would do." },
     { value: "apply", title: "Follow my rules", text: "Iris makes the changes that your rules allow. It asks you about each other change." },
@@ -65,13 +58,7 @@
 <Page title="What Iris may do" voice>
   <Lost of={policy} what="what it may do" />
   {#if policy.data}
-    {#if blocked}
-      <div class="box look">
-        <b>{BLOCKED[blocked]}</b>
-        <span>Solve that first. Then you can change what Iris may do.</span>
-        <Way label="Look at your rules" act={() => open("rules")} />
-      </div>
-    {/if}
+    <Trouble policy={policy.data} first="change what Iris may do" />
     <Choice label="What Iris may do" bare options={OPTIONS} value={picked ?? policy.data.mode} act={(v) => choose(v as Mode)} {why} />
     <p class="note">{halted ? "Iris is stopped now. After you press Resume, it does this again." : "In both cases, Iris never breaks your “Never” rules."}</p>
   {/if}
