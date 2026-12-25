@@ -1,4 +1,4 @@
-//! Migration 76: the record of the answers to a sender and to a topic, and
+//! Migration 77: the record of the answers to a sender and to a topic, and
 //! of a removed watch (card R6-41, docs/specs/2026-12-25-later-and-decisions.md).
 
 use std::fs;
@@ -19,11 +19,11 @@ fn an_old_store_keeps_its_answers_and_its_watches() {
     {
         let c = Connection::open(&db).unwrap();
         let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-        for n in 1..=75 {
+        for n in 1..=76 {
             let sql = fs::read_to_string(src.join(format!("schema_{n}.sql"))).unwrap();
             c.execute_batch(&sql).unwrap();
         }
-        c.pragma_update(None, "user_version", 75).unwrap();
+        c.pragma_update(None, "user_version", 76).unwrap();
         c.execute_batch(
             "INSERT INTO sender(address, kind, basis, decided_by, decided_at, declined_at) VALUES
                ('a@x.example', 'person', 'accepted at the gate', 'person', 30, NULL),
@@ -44,7 +44,7 @@ fn an_old_store_keeps_its_answers_and_its_watches() {
     }
     let s = Store::open(&dir).unwrap();
     s.write(|tx| {
-        assert_eq!(iris_store::schema_version(tx)?, 76);
+        assert_eq!(iris_store::schema_version(tx)?, 77);
         let rows: Vec<(i64, String, i64)> = tx
             .prepare("SELECT sender_id, decision, at FROM sender_decision ORDER BY id")?
             .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?

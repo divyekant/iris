@@ -106,7 +106,7 @@ fn refuse(conn: &Connection, row: &Row) -> rusqlite::Result<Option<Answer>> {
     Ok((now != Kind::Stranger).then_some(Answer::NotStranger(Some(now))))
 }
 
-/// Keep the record of an answer that changed the sender `id` (migration 76).
+/// Keep the record of an answer that changed the sender `id` (migration 77).
 fn record(conn: &Connection, id: i64, decision: &str, now_ms: i64) -> rusqlite::Result<()> {
     conn.execute(
         "INSERT INTO sender_decision(sender_id, decision, at) VALUES (?1, ?2, ?3)",
