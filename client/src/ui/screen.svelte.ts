@@ -7,6 +7,8 @@ export const screen = $state({
   /** True while the window shows one part at a time: the list, or the open page as a sheet. */
   small: false,
   wide: false,
+  /** The height of what the person sees: the window without the keyboard of a phone. */
+  high: typeof innerHeight === "undefined" ? 800 : innerHeight,
 });
 
 /** Follow the width of the window. */
@@ -15,4 +17,14 @@ export function fit(match: (query: string) => Pick<MediaQueryList, "matches" | "
     screen[name] = query.matches;
     query.addEventListener("change", (e) => (screen[name] = e.matches));
   }
+  // The keyboard of a phone lies over the page and does not make it smaller. The bar at the bottom goes up by its height.
+  const view = typeof visualViewport === "undefined" ? null : visualViewport;
+  const keys = () => {
+    if (!view) return;
+    screen.high = Math.round(view.height);
+    document.documentElement.style.setProperty("--keys", `${Math.max(0, Math.round(innerHeight - view.height - view.offsetTop))}px`);
+  };
+  keys();
+  view?.addEventListener("resize", keys);
+  view?.addEventListener("scroll", keys);
 }

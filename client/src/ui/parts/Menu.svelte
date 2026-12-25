@@ -78,6 +78,10 @@
     right: auto;
     bottom: calc(100% + 8px);
     left: 0;
+    /* `--room` ends 32px above the bar of the phone. */
+    max-height: calc(100dvh - max(var(--room), 160px) + 16px);
+    overflow-y: auto;
+    overscroll-behavior: contain;
     transform-origin: 32px 100%;
   }
   p {
@@ -110,6 +114,7 @@
 
   @media (max-width: 880px) {
     .menu {
+      background: var(--color-dock);
       right: 4px;
       width: min(344px, calc(100vw - 16px));
     }

@@ -6,8 +6,10 @@
 <script lang="ts">
   import type { Component } from "svelte";
   import { access } from "../access.svelte.ts";
+  import { dock } from "./dock.svelte.ts";
   import type { IconName } from "./icons";
   import { go, nav, open } from "./nav.svelte.ts";
+  import Dock from "./parts/Dock.svelte";
   import Icon from "./parts/Icon.svelte";
   import { LISTS, PAGES } from "./places";
   import NotYet from "./places/NotYet.svelte";
@@ -25,13 +27,13 @@
 </script>
 
 {#snippet place(name: Place, look: string)}
-  <button type="button" class={look} class:on={nav.place === name} aria-current={nav.place === name ? (writing ? "true" : "page") : undefined} onclick={() => go(name)}>
+  <button type="button" class={look} data-k="t:{name}" class:on={nav.place === name} aria-current={nav.place === name ? (writing ? "true" : "page") : undefined} onclick={() => go(name)}>
     <Icon name={name as IconName} size={screen.small ? 22 : 20} />
     <span>{NAMES[name]}</span>
   </button>
 {/snippet}
 {#snippet pen(look: string)}
-  <button type="button" class="{look} pen" aria-current={writing ? "page" : undefined} onclick={write}>
+  <button type="button" class="{look} pen" data-k="t:write" aria-current={writing ? "page" : undefined} onclick={write}>
     <Icon name="pen" size={screen.small ? 22 : 20} />
     <span>Write</span>
   </button>
@@ -65,11 +67,13 @@
   {/if}
 </div>
 {#if screen.small}
-  <nav class="dock" aria-label="Places">
-    {#each top as name (name)}{@render place(name, "tab")}{/each}
-    {@render place("settings", "tab")}
-    {@render pen("tab")}
-  </nav>
+  <Dock>
+    {#snippet places()}
+      {#each top as name (name)}{@render place(name, "tab")}{/each}
+      {@render place("settings", "tab")}
+      {@render pen("tab")}
+    {/snippet}
+  </Dock>
 {/if}
 
 <style>
@@ -202,24 +206,29 @@
     .roll {
       padding-bottom: calc(112px + env(safe-area-inset-bottom));
     }
+    /* The words fade out before they reach the bar. */
+    .list::after,
+    .pane::after {
+      content: "";
+      position: absolute;
+      z-index: 2;
+      right: 0;
+      bottom: 0;
+      left: 0;
+      height: calc(112px + env(safe-area-inset-bottom));
+      background: linear-gradient(transparent, color-mix(in srgb, var(--color-list) 56%, transparent) 36px, var(--color-list) 72px);
+      pointer-events: none;
+    }
+    .pane::after {
+      height: var(--room);
+      background: linear-gradient(transparent, color-mix(in srgb, var(--color-page) 56%, transparent) 36px, var(--color-page) 72px);
+    }
     .pane {
       display: flex;
       flex-direction: column;
     }
     .band {
       padding: 8px 16px;
-    }
-    .dock {
-      position: fixed;
-      right: 8px;
-      bottom: max(8px, env(safe-area-inset-bottom));
-      left: 8px;
-      display: flex;
-      gap: 4px;
-      padding: 4px;
-      border-radius: 32px;
-      background: var(--color-dock);
-      box-shadow: 0 0 0 1px var(--tint-line), var(--shadow);
     }
     .tab {
       position: relative;

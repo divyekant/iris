@@ -39,12 +39,24 @@ export function leave(node: HTMLElement, at: Spot | null, box: Element | null, t
   ghost.className = "ghost";
   ghost.inert = true;
   ghost.setAttribute("aria-hidden", "true");
-  ghost.style.cssText = `left:${at.left - over.left + box.scrollLeft}px;top:${at.top - over.top + box.scrollTop}px;width:${at.width}px;height:${at.height}px`;
+  // The bar of the phone grows at its top edge, so its parts hold on to the bottom.
+  const y = box.matches(".dock") ? `bottom:${over.bottom - at.bottom}px` : `top:${at.top - over.top + box.scrollTop}px`;
+  ghost.style.cssText = `left:${at.left - over.left + box.scrollLeft}px;${y};width:${at.width}px;height:${at.height}px`;
   // A second element with the same key, ID or group of radio buttons changes the real one.
   for (const el of [node, ...node.querySelectorAll("[id], [name], [data-k], [role]")]) for (const name of ["id", "name", "data-k", "role"]) el.removeAttribute(name);
   Object.assign(node.style, { position: "relative", inset: "auto", width: "100%", maxWidth: "none", height: "100%", margin: "0" });
   ghost.append(node);
+  pass(ghost, box, from, to, ms);
+}
+
+/** Put `ghost` in `box` until its motion ends. A motion that fails leaves nothing behind. */
+export function pass(ghost: HTMLElement, box: Element, from: Keyframe, to: Keyframe, ms: number): void {
   box.append(ghost);
-  const run = ghost.animate([from, to], { duration: ms, easing: EASE, fill: "forwards" });
-  run.onfinish = run.oncancel = () => ghost.remove();
+  try {
+    const run = ghost.animate([from, to], { duration: ms, easing: EASE, fill: "forwards" });
+    run.onfinish = run.oncancel = () => ghost.remove();
+  } catch (e) {
+    ghost.remove();
+    throw e;
+  }
 }

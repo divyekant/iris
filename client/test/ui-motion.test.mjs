@@ -79,7 +79,8 @@ test("a part that leaves cannot be pressed or read, and it takes no name from a 
   await page.evaluate(async () => (await import("/src/ui/nav.svelte.ts")).open("j-1", { list: "" }));
   await page.evaluate(async () => (await import("/src/ui/nav.svelte.ts")).open("c-1"));
   const ghost = await page.evaluate(() => [...document.querySelectorAll(".ghost")].map((e) => [e.inert, e.getAttribute("aria-hidden"), e.querySelectorAll("[id], [name], [data-k], [role]").length]));
-  assert.deepEqual(ghost, [[true, "true", 0]]);
+  assert.ok(ghost.length > 1);
+  for (const one of ghost) assert.deepEqual(one, [true, "true", 0]);
   await page.evaluate(() => window.end());
   assert.equal(await count(page, ".ghost"), 0);
   await page.close();
@@ -134,8 +135,7 @@ test("Next goes through all things of the sample list, and each row leaves when 
   const seen = [];
   for (let at = "c-4"; at; [at] = await list()) {
     seen.push(at);
-    if (at === "c-2" || at === "c-4") await press(page, "Done");
-    else await press(page, "Approve");
+    await press(page, { "c-2": "Done", "c-4": "Done", "v-1": "Ask Brightline" }[at] ?? "Approve");
     await press(page, "Next");
     assert.deepEqual((await list())[1], rows - seen.length, `The row of ${at} is gone.`);
   }
@@ -235,8 +235,13 @@ test("a fault in the motion does not stop the change", async () => {
   await page.evaluate(() => (Element.prototype.animate = () => { throw new Error("no motion"); }));
   await press(page, "Approve");
   await page.getByText("You approved it").waitFor();
+  assert.equal(await count(page, ".ghost"), 0, "No old word stays on the button.");
   await press(page, "Next");
   assert.equal(await page.evaluate(() => location.hash), "#/brief/c-4");
+  // On the phone, the picture of the closed page must not stay over the list.
+  await page.setViewportSize(PHONE.viewport);
+  await page.evaluate(async () => (await import("/src/ui/nav.svelte.ts")).back());
+  assert.deepEqual([await count(page, "main"), await count(page, ".ghost")], [0, 0]);
   assert.deepEqual(page.errors, []);
   await page.close();
 });

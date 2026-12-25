@@ -5,7 +5,7 @@
   import type { Step } from "./types";
 
   let {
-    title, note = "", text, step, children,
+    title, note = "", text, step, read = false, children,
   }: {
     /** "Your reply to Dana". */
     title: string;
@@ -14,12 +14,14 @@
     text: string;
     /** What you can still do, such as "Stop it". */
     step?: Step;
+    /** Send acts on these words, so the phone brings the person to them first. */
+    read?: boolean;
     /** The files, and the line of the time that is left. */
     children?: Snippet;
   } = $props();
 </script>
 
-<div class="mine" role="group" aria-label={title} data-k="mine">
+<div class="mine" role="group" aria-label={title} data-k="mine" data-read={read ? "mine" : undefined}>
   <b class="fine">{title}</b>
   {#if note}<small class="fine muted">{note}</small>{/if}
   <p>{text}</p>

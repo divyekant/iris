@@ -84,12 +84,6 @@
     margin-top: 4px;
     text-wrap: pretty;
   }
-  /* The bar of the phone stands at the bottom of the window. The answers stand above it. */
-  @media (max-width: 880px) {
-    .answers {
-      bottom: calc(80px + env(safe-area-inset-bottom));
-    }
-  }
   /* A wide window that is very low: the answers stand at the end of the page, so they never cover the words. */
   @media (max-height: 520px) and (width > 880px) {
     .answers {
