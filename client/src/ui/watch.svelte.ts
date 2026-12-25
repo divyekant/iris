@@ -35,7 +35,12 @@ async function begin(all: Watches, text: string): Promise<string> {
   if (watching.starts) return "";
   change(() => (watching.starts = true));
   let id = "";
-  const there = (now: Watch[] = []) => ((id = watchFor(now.filter((w) => !stopped(w.id)), text)?.id ?? ""), !!id);
+  const there = (now: Watch[] = []) => {
+    // A stop that did not go out yet is taken back: the same words are the same watch.
+    for (const w of now) if (stopped(w.id) === "waits" && watchFor([w], text)) keep(w.id);
+    id = watchFor(now.filter((w) => !stopped(w.id)), text)?.id ?? "";
+    return !!id;
+  };
   try {
     // Two watches for the same words give two notices for one mail. So Iris starts one only when the list of now has none.
     const { since } = all;

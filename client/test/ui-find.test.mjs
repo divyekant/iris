@@ -548,6 +548,38 @@ test("the page of a watch shows the mail that came, and its mail opens", async (
   await page.close();
 });
 
+test("another mail takes the place of the one that came: the page has the words of the new one", async () => {
+  const page = await start(DESKTOP, "#/find/w-3");
+  const main = page.locator("main");
+  await main.getByText("Your visa is approved.").waitFor();
+  const [watches, next] = await page.evaluate(async () => Promise.all(["watches", "messages/m-55210"].map(async (path) => (await fetch(`api/${path}`)).json())));
+  const words = next.text.trim().split("\n")[0];
+  await page.route(/api\/watches$/, (route) => route.fulfill({ json: watches.map((w) => (w.id === "w-3" ? { ...w, message: { ...w.message, id: next.id, subject: next.subject, from: next.from } } : w)) }));
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await main.getByRole("heading", { level: 1, name: next.subject }).waitFor();
+  await main.getByText(words).first().waitFor();
+  assert.equal(await main.getByText("Your visa is approved.").count(), 0);
+  await page.close();
+});
+
+test("the same words in the 5 seconds after a stop keep the watch, and start no second one", async () => {
+  const page = await start(DESKTOP, "#/find");
+  await page.clock.install();
+  await page.reload();
+  const sent = [];
+  page.on("request", (r) => r.method() === "POST" && /api\/watches/.test(r.url()) && sent.push(new URL(r.url()).pathname));
+  await field(page).fill("invoice from:dana");
+  await row(page, /Iris watches for these words/).click();
+  await page.locator("main").getByRole("button", { name: "Stop watching" }).click();
+  await row(page, /Tell me when a new mail matches/).click();
+  await row(page, /Iris watches for these words/).waitFor();
+  await page.locator("main").getByRole("button", { name: "Stop watching" }).waitFor();
+  await page.clock.fastForward(6000);
+  await page.waitForLoadState("networkidle");
+  assert.deepEqual(sent, []);
+  await page.close();
+});
+
 test("Done with a mail that came: its row in the brief gets quiet, and Undo brings it back", async () => {
   const page = await start(DESKTOP, "#/brief/w-3");
   await page.clock.install();

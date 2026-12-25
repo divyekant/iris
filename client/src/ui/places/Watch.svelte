@@ -30,7 +30,8 @@
 {#snippet since(w: Watch)}<Facts facts={[{ name: "Watches since", value: factDay(w.created) }]} />{/snippet}
 
 {#if watch?.message}
-  <Came {watch} message={watch.message} done={end("Done", watch)} />
+  <!-- Another mail can take the place of the first one, such as after a mark of danger. -->
+  {#key watch.message.id}<Came {watch} message={watch.message} done={end("Done", watch)} />{/key}
 {:else if watch}
   <Page face={bell} line={watch.state === "waits" ? "Iris watches for this" : "You asked Iris to watch for this"} title={watch.text} bar={{ main: end(watch.state === "waits" ? "Stop watching" : "Done", watch) }}>
     <p class="lead">
