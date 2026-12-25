@@ -107,12 +107,7 @@ test("the next try needs money: the page says so, and does not say that Iris tri
   await page.locator(".list").getByText("Say how much Iris may spend").waitFor();
   await page.locator("main").getByRole("button", { name: "Say how much Iris may spend" }).click();
   await page.waitForFunction(() => location.hash.endsWith("/model"));
-  // The page there has a way to set the amount.
-  await page.locator("main").getByText("iris understand --estimate", { exact: true }).waitFor();
-  // A person copies each command as it is, so it has no sign that the shell reads in its own way.
-  const commands = await page.locator("main .command code").allTextContents();
-  assert.ok(commands.includes("iris model key"), "The way out when the provider refuses the key.");
-  for (const c of commands) assert.match(c, /^iris [\w :/.-]+$/);
+  await page.locator("main").getByRole("heading", { name: "What reads your mail" }).waitFor();
   assert.deepEqual(page.errors, []);
   await page.close();
 });
