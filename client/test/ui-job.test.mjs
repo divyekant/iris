@@ -41,7 +41,9 @@ test("the state in words: a wait names its mail only while the mailbox has it", 
   assert.match(j.says(d), /^It waits for a reply in “Renewal for 2027”, until /);
   assert.equal(j.reply(d), "m-3000");
   // The engine gives no name for a thread that has only mail that the job cannot read.
-  assert.match(j.says({ ...d, threads: { "t-3000": { id: "m-3000", subject: null, gone: false } } }), /^It waits for a reply until /);
+  const unread = { ...d, threads: { "t-3000": { id: "m-3000", subject: null, gone: false } } };
+  assert.match(j.says(unread), /^It waits for a reply until /);
+  assert.equal(j.reply(unread), "");
   assert.deepEqual([null, "", "Renewal"].map((label) => j.refName({ label })), ["Mail that Iris does not name", "(no subject)", "Renewal"]);
   assert.deepEqual([0, 1, 1200].map((messages) => j.refMails({ messages })), ["No mail that it can read", "1 mail", "1,200 mails"]);
   const gone = { ...d, threads: { "t-3000": { id: "m-3000", gone: true } } };

@@ -106,10 +106,10 @@ export const refName = (r: { label: string | null }): string => (r.label === nul
 /** How much of it the job reads: the engine counts only the mails that it can read now. */
 export const refMails = (r: { messages: number }): string => (r.messages ? `${r.messages.toLocaleString("en-US")} ${r.messages === 1 ? "mail" : "mails"}` : "No mail that it can read");
 
-/** The mail that the job waits for. */
+/** The mail to read while the job waits for a reply. Without a name, the job can read none of the conversation, so the page opens none. */
 export function reply(d: JobDetail): string {
   const mail = d.job.wait?.thread ? d.threads[d.job.wait.thread] : undefined;
-  return mail && !mail.gone ? mail.id : "";
+  return mail && !mail.gone && mail.subject !== null ? mail.id : "";
 }
 
 // A title is short. A question with no short sentence that asks stands under the goal.

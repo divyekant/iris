@@ -172,8 +172,8 @@ fn io(e: std::io::Error) -> Error {
 ///   `at` is the first submit, and `actions` counts the actions of the newest
 ///   revision in each state.
 /// - `threads`: for each thread of a wait of the job, the summary of its
-///   newest message that is not gone, with the name of the thread as its
-///   `subject` ([`granted`]), or `{"id", "gone": true}`.
+///   newest message that the agent can read ([`wait_threads`]), or
+///   `{"id", "gone": true}`.
 /// - `session`: the newest session of the job, or null (see
 ///   [`newest_session`]).
 ///
@@ -328,6 +328,10 @@ fn summary(r: &rusqlite::Row) -> rusqlite::Result<Value> {
     }))
 }
 
+/// For each thread of a wait: the summary of its newest message that the agent
+/// can read, with the name of the thread as `subject`. If the agent can read
+/// none, the summary is of the newest message that is not gone, with no
+/// `subject`.
 fn wait_threads(c: &Connection, job: i64) -> rusqlite::Result<Value> {
     let mut q = c.prepare_cached(
         "SELECT DISTINCT e.wait_thread,
@@ -343,8 +347,14 @@ fn wait_threads(c: &Connection, job: i64) -> rusqlite::Result<Value> {
     let mut out = Map::new();
     for (thread, newest) in rows {
         let id = format_id(Kind::Thread, thread);
+        let (mut name, mut read) = (None, None);
+        granted(c, job, &Part::Thread(thread), |m| {
+            name.get_or_insert(m.subject.unwrap_or_default());
+            read = Some(m.id);
+            true
+        })?;
         // The gone state of the same read as the summary.
-        let summary = match newest {
+        let summary = match read.or(newest) {
             Some(m) => message_row(c, m)?.filter(|(_, more)| !more.gone),
             None => None,
         };
@@ -352,11 +362,6 @@ fn wait_threads(c: &Connection, job: i64) -> rusqlite::Result<Value> {
             Some((s, _)) => {
                 let mut v = serde_json::to_value(s).unwrap_or(Value::Null);
                 v["gone"] = false.into();
-                let mut name = None;
-                granted(c, job, &Part::Thread(thread), |m| {
-                    name = Some(m.subject.unwrap_or_default());
-                    false
-                })?;
                 v["subject"] = name.into();
                 v
             }
