@@ -988,6 +988,14 @@ test("the brief and setup say that the copy stopped for an account that needs si
   assert.deepEqual(copying(status), []);
 });
 
+test("an account that Iris removes is no first copy", async () => {
+  const going = { ...fx.status.accounts[0], address: "b@example.com", mirror_ready_at: null, state: "removing" };
+  const status = { accounts: [going], messages: { total: 84212, fetched: 20000, understood: 500, gone: 0 } };
+  const { copying, unfinished } = await load("/src/format.ts");
+  assert.deepEqual([copying(status), unfinished(status)], [[], []]);
+  assert.doesNotMatch(text(await render("/src/views/Brief.svelte", { brief: { ...fx.brief, oldest_fetched: "2026-09-01T00:00:00Z" }, status, now: NOW, poll: 0 })), /still copies|sign-in stopped/);
+});
+
 test("setup and the brief say that the counts of two or more accounts are totals", async () => {
   // The API counts the messages of all accounts together (crates/iris-api/README.md, /api/status).
   const ready = { ...fx.status.accounts[0], id: 1, address: "a@example.com" };

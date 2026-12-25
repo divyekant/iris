@@ -27,6 +27,7 @@ export function split(m: Measures): { you: Row[]; technical: Row[] } {
   const all = rows(m, (day) => monthDay(day)).map((r) => ({ ...r, name: say(r.name), detail: say(r.detail) + miss(r) }));
   const yours = (r: Row) => /^(Days|Changes) /.test(r.name);
   const { perDay, days } = average(m);
-  const mean: Row[] = days ? [{ name: "Mails that you opened a day", value: perDay, detail: `On the ${days === 1 ? "day" : `${days} days`} of the bars on which you used Iris. Lower is better.`, tone: "flat" }] : [];
-  return { you: [...mean, ...all.filter(yours)], technical: all.filter((r) => !yours(r)) };
+  const used = days ? `On the ${days === 1 ? "day" : `${days} days`} of the bars on which you used Iris.` : "No use on the days of the bars.";
+  const mean: Row = { name: "Mails that you opened a day", value: days ? perDay : "Not yet", detail: `${used} Lower is better.`, tone: "flat" };
+  return { you: [mean, ...all.filter(yours)], technical: all.filter((r) => !yours(r)) };
 }

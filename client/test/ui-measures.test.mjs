@@ -57,7 +57,8 @@ test("the usual number of mails counts only the days on which you used Iris", ()
   const mean = (opens) => words.split(used(opens)).you.filter((r) => r.name === "Mails that you opened a day").map((r) => [r.value, r.detail]);
   assert.deepEqual(mean([4, null, 1]), [["2.5", "On the 2 days of the bars on which you used Iris. Lower is better."]]);
   assert.deepEqual(mean([3]), [["3", "On the day of the bars on which you used Iris. Lower is better."]]);
-  assert.deepEqual(mean([]), []);
+  // With no use, the measure stays on the page, and it has no number.
+  assert.deepEqual(mean([]), [["Not yet", "No use on the days of the bars. Lower is better."]]);
 });
 
 test("the page shows a bar for each day, and the technical measures come with a press", async () => {

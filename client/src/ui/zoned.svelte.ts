@@ -10,6 +10,9 @@ let over = $state(false);
 /** False while a time or a day on the screen can be wrong. */
 export const zoned = (): boolean => over || access.zone !== undefined;
 
+/** True when `status` had its time: it is ready, or it did not come in 5 seconds. */
+export const waited = (): boolean => over;
+
 /** The frame calls it one time. A `status` that fails, or that does not come in 5 seconds, holds nothing back. */
 export function waitForZone(status: Live<unknown>): void {
   $effect(() => void (status.ready && (over = true)));

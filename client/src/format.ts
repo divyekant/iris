@@ -214,7 +214,8 @@ export function summary(brief: Brief): string {
 
 /** The accounts whose first sync is not complete (spec 1 section 4.2): the brief then covers only the mail fetched so far. */
 export function unfinished(status: Status | null): Account[] {
-  return status ? status.accounts.filter((a) => !a.mirror_ready_at) : [];
+  // The engine takes the mail of an account in a removal away, so no copy of it runs.
+  return status ? status.accounts.filter((a) => !a.mirror_ready_at && a.state !== "removing") : [];
 }
 
 /** The accounts that still copy in their first sync. A refused sign-in stops the sync (spec 1 section 4.7). */
