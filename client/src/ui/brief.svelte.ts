@@ -9,6 +9,7 @@ import { screen } from "./screen.svelte.ts";
 import { answers } from "./settled.svelte.ts";
 import { patient, source } from "./sources";
 import { walks } from "./walk.svelte.ts";
+import { zoned } from "./zoned.svelte.ts";
 
 /** How many things need the person, with the new ones, for the page beside the list. It is not there while Iris does not know it. */
 export const waits: { count?: number } = $state({});
@@ -33,8 +34,8 @@ export function briefNow() {
   let now = $state.raw(new Date());
   // True while the first answers of a visit come: then nothing is new.
   let first = $state(true);
-  // When the brief itself does not load, or not in time, the others show.
-  const some = $derived(!!brief.data || !!brief.error || !first);
+  // When the brief itself does not load, or not in time, the others show. Each day in a row needs the zone of the owner.
+  const some = $derived(zoned() && (!first || !!brief.data || !!brief.error));
   const fresh = $derived.by(() => {
     if (!some) return [];
     const { policy, gate, watches, notices, questions, idle, changes, matters } = rest;

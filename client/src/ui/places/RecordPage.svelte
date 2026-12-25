@@ -1,6 +1,6 @@
 <!-- One thing that Iris keeps from a mail, such as a receipt: its fields, and the way to the mail that they come from. -->
 <script lang="ts">
-  import { access } from "../../access.svelte.ts";
+  import { accountFact } from "../../access.svelte.ts";
   import type { Item } from "../../api";
   import { origin } from "../../format";
   import { joining } from "../join.svelte.ts";
@@ -24,13 +24,12 @@
   // One mail with no words of its own needs no list.
   const mails = $derived(item && (item.sources.length > 1 || item.sources[0]?.quote) ? item.sources : []);
   const ROLE = { origin: "The mail that it comes from", update: "A later mail changed it", evidence: "Another mail about it" };
-  const account = $derived(Object.keys(access.accounts).length > 1 ? access.accounts[item?.account ?? ""] : undefined);
 </script>
 
 {#snippet topics(close: () => void)}<AddTopic {join} {close} />{/snippet}
 {#snippet aside()}
   {#if item}
-    <Facts facts={[...(mails.length ? [] : [{ name: "The whole mail", value: "Read it", act: () => open(origin(item)) }]), ...join.facts, ...(account ? [{ name: "Account", value: account }] : [])]} />
+    <Facts facts={[...(mails.length ? [] : [{ name: "The whole mail", value: "Read it", act: () => open(origin(item)) }]), ...join.facts, ...accountFact(item.account)]} />
   {/if}
 {/snippet}
 
