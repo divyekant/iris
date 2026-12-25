@@ -29,7 +29,7 @@ export function opened(doc: Pick<Live<unknown>, "since" | "failed">): () => bool
  * thing without it, and the next read has the mail when it came since then.
  */
 export function reader(): (id: string | undefined) => Promise<Origin> {
-  const mails = new Map<string, { mail: Message; is: "gone" | boolean }>();
+  const mails = new Map<string, { mail: Message; is: "gone" | boolean; at: number }>();
   return async (id) => {
     if (!id) return { lost: "gone" };
     const had = mails.get(id);
@@ -38,10 +38,12 @@ export function reader(): (id: string | undefined) => Promise<Origin> {
     const now = list?.messages[0];
     const is = now?.gone ? "gone" : !!now?.held;
     if (had && !danger(had.mail).waits && is === had.is) return { mail: had.mail };
+    const at = moment();
     try {
       const mail = await patient(
         get<Message>(`messages/${id}`).then((mail) => {
-          mails.set(id, { mail, is: had ? is : mail.gone ? "gone" : distrusted({ mail }) });
+          // A slow answer can come after that of a later request, which knows more.
+          if ((mails.get(id)?.at ?? 0) < at) mails.set(id, { mail, is: had ? is : mail.gone ? "gone" : distrusted({ mail }), at });
           return mail;
         }),
       );
