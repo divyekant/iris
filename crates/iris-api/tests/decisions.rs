@@ -116,6 +116,26 @@ async fn the_answers_to_a_sender() {
     assert!(all.contains(&row("sender", "accept", P, true, "")));
 }
 
+/// No decision shows the title of an item whose mail is hostile, also when the
+/// person pinned the item, so it stays: a verb and a thing set aside.
+#[tokio::test]
+async fn hostile_mail_shows_no_title() {
+    let l = Later::new("dec-hostile");
+    l.set(V, TOMORROW).unwrap().unwrap();
+    verb(&l, C, "close", json!({})).await;
+    let titles = || -> Vec<(&str, bool)> {
+        let all = list(&l);
+        all.iter().map(|d| (d.kind, d.title.is_some())).collect()
+    };
+    let mut before = titles();
+    before.sort();
+    assert_eq!(before, [("item", true), ("later", true)]);
+    l.exec("UPDATE message SET hostile = '[\"phishing\"]'");
+    let mut after = titles();
+    after.sort();
+    assert_eq!(after, [("item", false), ("later", false)]);
+}
+
 /// A "no" to more actions of a change is one decision.
 #[tokio::test]
 async fn a_no_to_a_change() {

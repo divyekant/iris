@@ -239,12 +239,16 @@ fn deferred_sql() -> String {
     )
 }
 
-/// The title of the thing `row_id` of `kind`.
+/// The title of the thing `row` of `kind`. An item from hostile mail has none
+/// (issue 112): a decision on it stays in the list of decisions.
 pub(crate) fn title(c: &Connection, kind: &str, row: i64) -> iris_store::Result<Option<String>> {
     let sql = match kind {
         "v" | "c" => {
-            "SELECT CASE WHEN json_type(doc, '$.title') = 'text'
-                         THEN json_extract(doc, '$.title') END FROM item WHERE id = ?1"
+            concat!(
+                "SELECT CASE WHEN json_type(doc, '$.title') = 'text' AND NOT ",
+                iris_store::from_hostile_mail!("item"),
+                " THEN json_extract(doc, '$.title') END FROM item WHERE id = ?1"
+            )
         }
         "cs" => "SELECT why FROM changeset WHERE id = ?1",
         "j" => "SELECT goal FROM job WHERE id = ?1",
