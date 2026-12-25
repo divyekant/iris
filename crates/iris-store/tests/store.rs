@@ -442,6 +442,17 @@ fn search_words_phrases_and_filters() {
     assert_eq!(s("after:2025-01-02"), [c, b]);
     assert_eq!(s("before:2025-01-02"), [a]);
     assert_eq!(s(""), [c, b, a]);
+    for q in [
+        "from:",
+        "inv to: ",
+        "form:zz",
+        "after:2025-13-01",
+        "before:2025",
+    ] {
+        for got in [store.search(q, 10), store.search_open(q, 10)] {
+            assert!(matches!(got, Err(Error::Query(_))), "{q}: {got:?}");
+        }
+    }
     assert_eq!(store.search("invoice", 1).unwrap(), [b]);
     // FTS5 operators are plain words.
     assert_eq!(s("invoice OR lunch"), Vec::<i64>::new());

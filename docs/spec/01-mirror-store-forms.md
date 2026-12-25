@@ -558,6 +558,23 @@ The engine adds indexes for the queries of the brief: `item(form, status)`,
   `label:`, `after:` and `before:` find it. The engine runs understanding
   after each sync (tracker item R1-28, after R1-10).
 
+#### Failure list of a search text
+
+Supported input: each text. The person types it, or an agent gives it, so a
+text can stop at each letter. The search only reads.
+
+| Input | Result | Test |
+|---|---|---|
+| No text, or only spaces | No words and no filters: the newest messages | `search_words_phrases_and_filters` |
+| A filter with no value (`from:`), an unknown form (`form:zz`) or a date that is not `YYYY-MM-DD` | Refused, with the reason (400 or a command error). The client says that the words are not complete, and keeps them | `search_words_phrases_and_filters`, `any_search_text_finds_what_its_words_say` |
+| A name before a `:` that is no filter (`subject:x`) | Words | `any_search_text_finds_what_its_words_say` |
+| An operator of FTS5 (`OR`, `NEAR(`, `*`, `^`, `-`) | A word, or a mark between words | the same |
+| A quote with no end | A phrase to the end of the text | the same |
+| Only marks (`-`, `"`) | No hits | the same |
+| A NUL character | A space, because SQLite ends the query there | the same |
+| With `open=true`, a text that ends with a letter or a digit outside quotes and filters | The last word finds longer words too | the same |
+| With `open=true`, all other text | The same result as without `open` | the same |
+
 ### 5.7 IDs
 
 Iris gives short IDs that a person and an agent can type:
