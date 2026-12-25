@@ -408,10 +408,11 @@ async fn get_handled(
 
 async fn get_ledger(
     State(s): State<Arc<Store>>,
-    q: std::result::Result<Query<PageQuery>, QueryRejection>,
+    q: std::result::Result<Query<LedgerQuery>, QueryRejection>,
 ) -> Result<Response> {
     let q = query(q)?;
-    Ok(Json(ledger(&s, q.limit.unwrap_or(50), q.after.as_deref())?).into_response())
+    let page = ledger(&s, q.limit.unwrap_or(50), q.after.as_deref(), q.rule)?;
+    Ok(Json(page).into_response())
 }
 
 /// The messages of a ledger entry that the recovery cannot confirm
@@ -758,6 +759,13 @@ struct PageQuery {
     after: Option<String>,
 }
 
+#[derive(Deserialize)]
+struct LedgerQuery {
+    limit: Option<u32>,
+    after: Option<String>,
+    rule: Option<u32>,
+}
+
 async fn get_brief_section(
     State(s): State<Arc<Store>>,
     Path(section): Path<String>,
@@ -1094,6 +1102,12 @@ impl<S: Send + Sync> axum::extract::FromRequest<S> for NoBody {
     }
 }
 
+/// `seen` names the file that the person saw.
+#[derive(Deserialize)]
+struct DiscardBody {
+    seen: String,
+}
+
 /// True for zero bytes, and for the empty JSON object.
 fn is_no_body(b: &[u8]) -> bool {
     b.is_empty()
@@ -1138,8 +1152,13 @@ async fn post_confirm(
     Ok(Json(v).into_response())
 }
 
-async fn post_discard(State(s): State<Arc<Store>>, _: NoBody) -> Result<Response> {
-    Ok(Json(blocking(move || policy::discard(&s)).await?).into_response())
+async fn post_discard(
+    State(s): State<Arc<Store>>,
+    b: std::result::Result<Json<DiscardBody>, JsonRejection>,
+) -> Result<Response> {
+    let b = body(b)?;
+    let v = blocking(move || policy::discard(&s, &b.seen)).await?;
+    Ok(Json(v).into_response())
 }
 
 /// A field that must be in the body, also when its value is `null`: with

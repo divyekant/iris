@@ -328,18 +328,88 @@ fn saved(d: Discarded) -> String {
     }
 }
 
+/// Discard the file that is there now.
+fn discard_now(s: &Store) -> Discarded {
+    discard(s, &file_mark(s.dir()).unwrap()).unwrap()
+}
+
+#[test]
+fn a_discard_drops_only_the_file_that_the_person_saw() {
+    let (_d, s) = store("discard-seen");
+    let path = s.dir().join(FILE);
+    let text = format!("version = 0\nmode = \"apply\"\n{}", rule(2));
+    std::fs::write(&path, &text).unwrap();
+    confirm(&s, &sha256_hex(&text), 1).unwrap();
+    // No file, a valid one, one with an error, one that is not text, and two
+    // of the largest size that differ only at the end.
+    let large = [&vec![b'#'; MAX_BYTES - 1][..], b"a"].concat();
+    let other = [&large[..MAX_BYTES - 1], b"b"].concat();
+    let files: [Option<&[u8]>; 6] = [
+        None,
+        Some(b"version = 0\nmode = \"observe\"\n"),
+        Some(b"mode = "),
+        Some(b"\xff\xfe"),
+        Some(&large),
+        Some(&other),
+    ];
+    let put = |f: Option<&[u8]>| {
+        let _ = std::fs::remove_file(&path);
+        if let Some(b) = f {
+            std::fs::write(&path, b).unwrap();
+        }
+        file_mark(s.dir()).unwrap()
+    };
+    for (i, seen) in files.iter().enumerate() {
+        for (j, now) in files.iter().enumerate() {
+            let seen = put(*seen);
+            put(*now);
+            let done = discard(&s, &seen).unwrap();
+            if i == j {
+                assert!(matches!(done, Discarded::Done { .. }), "{i}: {done:?}");
+                assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
+            } else {
+                assert_eq!(done, Discarded::FileChanged, "{i} {j}");
+                assert_eq!(std::fs::read(&path).ok().as_deref(), *now);
+            }
+        }
+    }
+    // Another window put the active file back, or took the first file away.
+    let seen = put(Some(b"mode = "));
+    put(Some(text.as_bytes()));
+    assert_eq!(discard(&s, &seen).unwrap(), Discarded::FileChanged);
+    assert_eq!(discard_now(&s), Discarded::Nothing);
+    let (_e, first) = store("discard-first");
+    assert_eq!(discard(&first, &seen).unwrap(), Discarded::FileChanged);
+    assert_eq!(discard(&first, "missing").unwrap(), Discarded::Nothing);
+    // Nobody can name a file that is too large, or one that Iris cannot
+    // read. So it stays. The size here is 1 TB with no content, so a read of
+    // all of it does not end in time.
+    put(None);
+    let huge = std::fs::File::create(&path).unwrap();
+    huge.set_len(1 << 40).unwrap();
+    assert_eq!(file_mark(s.dir()), None);
+    assert_eq!(discard(&s, "missing").unwrap(), Discarded::FileChanged);
+    std::fs::remove_file(&path).unwrap();
+    std::fs::create_dir(&path).unwrap();
+    assert_eq!(file_mark(s.dir()), None);
+    for seen in ["missing", "", &sha256_hex(&text)] {
+        assert_eq!(discard(&s, seen).unwrap(), Discarded::FileChanged);
+    }
+    assert!(path.is_dir());
+}
+
 #[test]
 fn a_discard_keeps_a_copy_and_writes_the_active_text() {
     let (_d, s) = store("discard");
     let path = s.dir().join(FILE);
     // Nothing to discard at the first start with no file.
-    assert_eq!(discard(&s).unwrap(), Discarded::Nothing);
+    assert_eq!(discard_now(&s), Discarded::Nothing);
     assert!(!path.exists());
 
     // A file at the first start: the discard leaves no file, and keeps a copy.
     let edit = format!("version = 0\nmode = \"apply\"\n{}", rule(1));
     std::fs::write(&path, &edit).unwrap();
-    assert_eq!(saved(discard(&s).unwrap()), edit);
+    assert_eq!(saved(discard_now(&s)), edit);
     assert_eq!(file_state(&s).unwrap(), FileState::Missing);
     assert_eq!(s.read(active).unwrap().version, None);
 
@@ -352,15 +422,15 @@ fn a_discard_keeps_a_copy_and_writes_the_active_text() {
     ));
     for bad in ["mode = ", "version = 0\nmode = \"observe\"\n"] {
         std::fs::write(&path, bad).unwrap();
-        assert_eq!(saved(discard(&s).unwrap()), bad);
+        assert_eq!(saved(discard_now(&s)), bad);
         assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
         assert_eq!(file_state(&s).unwrap(), FileState::Same);
     }
-    assert_eq!(discard(&s).unwrap(), Discarded::Nothing);
+    assert_eq!(discard_now(&s), Discarded::Nothing);
 
     // A missing file comes back.
     std::fs::remove_file(&path).unwrap();
-    assert_eq!(discard(&s).unwrap(), Discarded::Done { saved: None });
+    assert_eq!(discard_now(&s), Discarded::Done { saved: None });
     assert_eq!(file_state(&s).unwrap(), FileState::Same);
 }
 
@@ -395,4 +465,24 @@ fn a_read_during_a_policy_write_does_not_see_a_missing_file() {
     let start = std::time::Instant::now();
     assert_eq!(file_state(&s).unwrap(), FileState::Missing);
     assert!(start.elapsed() < std::time::Duration::from_millis(10));
+}
+
+/// Only what a rule does counts, not how the file writes it.
+#[test]
+fn a_rule_does_the_same_in_each_order_of_its_verbs() {
+    let rule = |effect: &str, verbs: &str| {
+        let text = format!(
+            "version = 0\nmode = \"apply\"\n[[rule]]\nid = 1\nname = \"Tidy\"\neffect = \"{effect}\"\nverbs = [{verbs}]\nwhen = {{ form = \"feed\" }}\nby = \"person\"\nadded = 2026-11-10\n"
+        );
+        parse(&text).unwrap().rules.remove(0)
+    };
+    let both = rule("allow", r#""archive", "read""#);
+    assert!(both.does_the_same(&rule("allow", r#""read", "archive""#)));
+    for other in [
+        rule("allow", r#""read""#),
+        rule("allow", r#""read", "archive", "trash""#),
+        rule("deny", r#""read", "archive""#),
+    ] {
+        assert!(!both.does_the_same(&other) && !other.does_the_same(&both));
+    }
 }

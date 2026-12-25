@@ -350,6 +350,7 @@ const rules: Rule[] = [
 export const policy: Policy = {
   mode: "observe",
   version: 3,
+  sha256: "f".repeat(64),
   next_id: 12,
   rules,
   proposals: [
@@ -861,7 +862,10 @@ export function answer(path: string): unknown {
   if (name === "brief" && id === "hidden") return { count: hidden.length, items: hidden, next: null };
   if (name === "handled") return handled;
   if (name === "held") return held(q);
-  if (name === "ledger" && !id) return ledger;
+  if (name === "ledger" && !id) {
+    const rule = url.searchParams.get("rule");
+    return rule === null ? ledger : { entries: ledger.entries.filter((e) => e.decided_by === "rule" && e.rule === Number(rule)), next: null };
+  }
   if (name === "ledger" && url.pathname.endsWith("/messages")) return ledger.entries.some((e) => e.id === id) ? { messages: entryMails(id) ?? [], next: null } : undefined;
   if (name === "ledger") return ledger.entries.find((e) => e.id === id);
   if (name === "outbox") return outbox();
@@ -1194,7 +1198,10 @@ export function startJob(): [number, unknown] {
   return [201, jobs["j-12"]];
 }
 /** POST /api/policy/grant, /api/policy/remove and /api/policy/mode on the fixture policy. */
-export function policyPost(path: string, body: { job?: string; verbs?: string[]; id?: number; mode?: Mode }): [number, unknown] {
+export function policyPost(path: string, body: { job?: string; verbs?: string[]; id?: number; mode?: Mode; sha256?: string; seen?: string }): [number, unknown] {
+  const { file } = policy;
+  const suggested = policy.proposals?.find((p) => p.id === body.id);
+  let saved: string | null = null;
   if (path === "/policy/grant" && body.job && body.verbs?.length) {
     const r = rule({ id: policy.next_id++, name: `In job ${body.job}, allow ${body.verbs.join(", ")} without review`, effect: "allow", verbs: body.verbs, when: { author: "agent" }, job: body.job, added: "2026-11-17", line: 70 });
     policy.rules = [...policy.rules, r];
@@ -1202,9 +1209,22 @@ export function policyPost(path: string, body: { job?: string; verbs?: string[];
     policy.rules = policy.rules.filter((r) => r.id !== body.id);
   } else if (path === "/policy/mode" && body.mode) {
     policy.mode = body.mode;
+  } else if (path === "/policy/confirm") {
+    if (file.state !== "changed" || file.sha256 !== body.sha256) return [409, { error: "The policy file changed." }];
+    const after = new Map(file.changed.map((c) => [c.before.id, c.after]));
+    policy.rules = [...policy.rules.filter((r) => !file.removed.some((x) => x.id === r.id)).map((r) => after.get(r.id) ?? r), ...file.added];
+    [policy.mode, policy.sha256, policy.file] = [file.mode, file.sha256, { state: "same" }];
+  } else if (path === "/policy/discard") {
+    if (body.seen !== ("sha256" in file ? file.sha256 : file.state)) return [409, { error: "The policy file changed again. Look at the new change." }];
+    if (file.state !== "missing") saved = "policy.toml.saved";
+    policy.file = { state: "same" };
+  } else if ((path === "/policy/accept" || path === "/policy/dismiss") && suggested) {
+    policy.proposals = policy.proposals?.filter((p) => p !== suggested);
+    if (path === "/policy/dismiss") return [200, policy];
+    policy.rules = [...policy.rules, { ...suggested.rule, id: policy.next_id++ }];
   } else return [404, { error: "Not found." }];
   policy.version = (policy.version ?? 0) + 1;
-  return [200, policy];
+  return [200, path === "/policy/discard" ? { ...policy, saved } : policy];
 }
 
 /** The outbox of the fixture state: the holds run from the load of the dev server. */

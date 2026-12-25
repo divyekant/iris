@@ -157,13 +157,13 @@ nothing changed.
 ## Policy
 
 The policy view of the web client (specification 2, section 6.3). Each
-endpoint gives the policy object below. `POST` endpoints take a JSON body. The `mode`, `remove`, `grant` and `accept` endpoints need the field `version`: the active version that the person saw, or `null` for the policy of the first start. A body with no `version` field gets 400, and nothing changes. A route with no body (the sender answers, the withdraw of a changeset, the policy discard, the notice done, the watch remove and restore, and the matter decline) takes zero bytes or the JSON object `{}`, and gives 400 for any other body (a body of only spaces too) before it changes anything. The route keeps at most 64 bytes of the body for the check: a longer body gets 400. The read stops at the first transport frame past the limit, so one received frame can be larger.
+endpoint gives the policy object below. `POST` endpoints take a JSON body. The `mode`, `remove`, `grant` and `accept` endpoints need the field `version`: the active version that the person saw, or `null` for the policy of the first start. A body with no `version` field gets 400, and nothing changes. A route with no body (the sender answers, the withdraw of a changeset, the notice done, the watch remove and restore, and the matter decline) takes zero bytes or the JSON object `{}`, and gives 400 for any other body (a body of only spaces too) before it changes anything. The route keeps at most 64 bytes of the body for the check: a longer body gets 400. The read stops at the first transport frame past the limit, so one received frame can be larger.
 
 | Endpoint | Does |
 |---|---|
 | `GET /api/policy` | Gives the policy object. Changes nothing. |
 | `POST /api/policy/confirm` | Body `{"sha256"}`: the `file.sha256` that the person saw. Makes the file on disk the active policy. |
-| `POST /api/policy/discard` | Body `{}`. Keeps the file on disk as a copy, then writes the text of the active policy to `policy.toml`. With no active version, no new file is written. The answer has `saved`: the name of the copy in the data folder (`policy.toml.saved-<seconds>`), or `null` when there was no file. |
+| `POST /api/policy/discard` | Body `{"seen"}`: the file that the person saw, as its `file.sha256`, or `missing` for no file. For another file on disk it gives 409, and that file stays. Keeps the file on disk as a copy, then writes the text of the active policy to `policy.toml`. With no active version, no new file is written. The answer has `saved`: the name of the copy in the data folder (`policy.toml.saved-<seconds>`), or `null` when there was no file. |
 | `POST /api/policy/mode` | Body `{"version", "mode"}`. Writes the new mode to the file and makes it active. |
 | `POST /api/policy/remove` | Body `{"version", "id"}`. Removes the rule from the file and makes the file active. The ID is never used again. |
 | `POST /api/policy/grant` | Body `{"version", "job", "verbs"}`: a grant inside one job (`docs/specs/2026-11-17-start-job.md`). Adds one rule at the end of the file: `effect = "allow"`, the `verbs`, `when = { author = "agent" }`, `by = "person"`, `job`, the next rule ID and the date of today, and makes the file active. `verbs` has 1 to 11 verb names of spec 2 section 4 (not `draft` or `send`), each one time; else a 400. A job ID that no job has is a 404. A job in the state `done` is a 409. |
@@ -184,11 +184,12 @@ The policy object:
 |---|---|
 | `mode` | The mode of the active policy: `observe` or `apply`. |
 | `version` | The active version, or `null` at the first start. |
+| `sha256` | The hash of the active text, or `null` at the first start. After a confirmation, it is the `file.sha256` of the confirmed file. |
 | `next_id` | One more than the highest rule ID that a rule had. A new rule can use it, because the ID of a removed rule is never used again. |
 | `rules` | The rules of the active policy, in the order of the file. |
 | `proposals` | The open rules that Iris proposes from your approvals (spec 2, section 6.6), the oldest first. Each is `{"id", "approvals", "created_at", "rule"}`. `rule` is the rule that an accept adds, with `next_id` and the date of today; its `line` is 0. |
 | `error` | `{"line", "message"}` when the active text is not valid any more (for example after a program update), else `null`. The active policy then applies nothing. |
-| `file` | The file on disk, compared to the active policy. `state` is `same`, `missing`, `invalid` (with `error`) or `changed`. A `changed` file has `sha256`, `text`, `mode`, and the rules that it `added`, `removed` and `changed` (`{"before", "after"}`). A rule that keeps its ID and changes any field other than `line` is changed. |
+| `file` | The file on disk, compared to the active policy. `state` is `same`, `missing`, `invalid` (with `error` and `sha256`) or `changed`. The `sha256` of an `invalid` file is `null` when Iris cannot read the file, when it is larger than 256 KiB, or when it changed during the read. Then nobody can discard it. A `changed` file has `sha256`, `text`, `mode`, and the rules that it `added`, `removed` and `changed` (`{"before", "after"}`). A rule that keeps its ID and changes any field other than `line` is changed. |
 
 A rule is `{"id", "name", "effect", "verbs", "when", "by", "added", "job",
 "line"}`. `when` holds only the conditions that the rule sets. `line` is the
@@ -233,7 +234,7 @@ section 7).
 
 | Endpoint | Does |
 |---|---|
-| `GET /api/ledger?limit=&after=` | `{"entries": [...], "next"}`: each ledger entry, the newest first. `limit` is 1 to 200, default 50. `after` is the `next` value of the page before. An `after` that is not such a value is a 400. |
+| `GET /api/ledger?limit=&after=&rule=` | `{"entries": [...], "next"}`: each ledger entry, the newest first. With `rule` (the ID of a rule), only the entries that this rule decided with what it does now, in each state. An edit of its effect, verbs, conditions or job starts a new list. A new name, author, date or place in the file does not, and a new order of the verbs does not. A rule that is not in the active policy has no entries. `limit` is 1 to 200, default 50. `after` is the `next` value of the page before. An `after` that is not such a value is a 400. |
 | `GET /api/ledger/{id}` | One ledger entry (`l-12`), in the form of `GET /api/ledger`. An ID that no entry has, or that is not in the form `l-<n>`, is a 404. |
 | `POST /api/ledger/{id}/undo` | No body or `{}`: the undo of the whole entry. `{"messages": ["m-4"]}` (1 to 200 IDs): the undo of these messages only, see below. The person undoes the entry `id` (`l-12`): the engine makes an approved changeset of the person with the inverse action (section 7.4), and applies it at its next step. The answer is the entry after the start, with `undo_open` true. An entry with no undo now (an open undo has each message, the state `writing` or `undone`, the undo `none`, or no changed message that is not gone) is a 409 with the reason, and nothing is written. An ID that no entry has, or that is not in the form `l-<n>`, is a 404. |
 | `GET /api/ledger/{id}/unknown?limit=&after=` | `{"messages": [...], "next"}`: the messages of the entry that Iris could not confirm. Each message has the form of `GET /api/messages?ids=` (with `gone` and `hostile`), and `gmail`: `{"account", "thread"}`, the address of the account and the Gmail ID of the thread (Gmail opens a mail in its thread), or null for another provider. |

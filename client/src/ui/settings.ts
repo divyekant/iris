@@ -57,23 +57,26 @@ function does(policy: Policy): Does {
   return policy.rules.some((r) => r.effect === "allow") ? "follows" : "asks";
 }
 
-/** `known` is false while Iris does not know if a Stop or a Resume worked. `busyAction`: the one that waits for its answer. */
-export type Stop = { stopped: boolean; known: boolean; live: number; busy: boolean; busyAction?: "" | "stop" | "resume" };
+/** `known` is false while Iris does not know if a Stop or a Resume worked. `seen` is false before the first answer. `busyAction`: the one that waits for its answer. */
+export type Stop = { stopped: boolean; known: boolean; seen: boolean; live: number; busy: boolean; busyAction?: "" | "stop" | "resume" };
 
 export function modeRow(policy: Policy, stop: Stop): Said {
-  const { stopped, known, busyAction } = stop;
+  const { stopped, known, seen, busyAction } = stop;
   // The engine can have done it already, so no word of before is sure now.
   if (busyAction) return { sub: busyAction === "stop" ? "Iris stops now" : "Iris goes on now" };
   if (!known) return { sub: "Iris does not know if it is stopped" };
-  if (stopped && runs(stop)) return { sub: "The stop is not complete", needs: true };
+  // The first answer is on its way. The line keeps its place.
+  if (!seen) return { sub: "\u00a0" };
+  // Not "Needs you": what still runs can end by itself.
+  if (stopped && runs(stop)) return { sub: "The stop is not complete" };
   if (stopped) return { sub: "Nothing, until you press Resume" };
   if (policy.error) return { sub: "Nothing, until you correct your rules" };
   return { sub: { nothing: "It only looks", asks: "Only what you say yes to", follows: "It follows your rules" }[does(policy)] };
 }
 
 /** The title of the list: how Iris works now. */
-export function headline(policy: Policy | undefined, { stopped, known }: Stop): string {
-  if (!policy || policy.error || stopped || !known) return "Settings";
+export function headline(policy: Policy | undefined, { stopped, known, seen }: Stop): string {
+  if (!policy || policy.error || stopped || !known || !seen) return "Settings";
   return {
     nothing: "Iris only looks. It changes nothing.",
     asks: "Iris changes nothing without your yes.",

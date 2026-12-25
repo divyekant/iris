@@ -49,6 +49,20 @@ test("Dismiss sends the proposal ID, and a 409 shows the error and loads the pol
   }
 });
 
+test("a discard names the file that the view shows", async () => {
+  for (const [file, name, seen] of [[fx.policy.file, "Discard", fx.policy.file.sha256], [{ state: "invalid", error: { line: 1, message: "x" }, sha256: "2" }, "Discard the file", "2"], [{ state: "missing" }, "Put the file back", "missing"]]) {
+    const asked = serve(() => [200, { ...same, saved: null }]);
+    const view = await mount("/src/views/Rules.svelte", { policy: { ...same, file } });
+    try {
+      [...view.target.querySelectorAll(".notice button")].find((b) => b.textContent.trim() === name).click();
+      await until(() => asked.length);
+      assert.deepEqual(asked[0], ["/api/policy/discard", { seen }]);
+    } finally {
+      view.destroy();
+    }
+  }
+});
+
 test("a poll that blocks the screen closes the open mode choice and the open remove question (#148)", async () => {
   const blocked = { ...fx.policy };
   let block = false;

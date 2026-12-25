@@ -197,6 +197,8 @@ export type Proposal = { id: number; kind?: "approvals" | "choices"; approvals: 
 export type Policy = {
   mode: Mode;
   version: number | null;
+  /** The hash of the active text: the `sha256` of the file that the person confirmed. */
+  sha256?: string | null;
   /** One more than the highest rule ID that a rule had: the ID of a removed rule is never used again. */
   next_id: number;
   rules: Rule[];
@@ -205,7 +207,8 @@ export type Policy = {
   error: { line: number; message: string } | null;
   file:
     | { state: "same" | "missing" }
-    | { state: "invalid"; error: { line: number; message: string } }
+    // `sha256` names the file for a discard. Null: Iris cannot read it, it is too large, or it changed during the read.
+    | { state: "invalid"; error: { line: number; message: string }; sha256: string | null }
     | { state: "changed"; sha256: string; text: string; mode: Mode; added: Rule[]; removed: Rule[]; changed: { before: Rule; after: Rule }[] };
 };
 

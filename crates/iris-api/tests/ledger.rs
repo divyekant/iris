@@ -240,10 +240,151 @@ async fn lists_each_entry_newest_first() {
     assert_eq!(p2["entries"][0]["id"], format!("l-{mine}"));
     assert_eq!(p2["next"], Value::Null);
 
-    for bad in ["after=0", "after=01", "after=x", "limit=0", "limit=201"] {
+    for bad in [
+        "after=0",
+        "after=01",
+        "after=x",
+        "limit=0",
+        "limit=201",
+        "rule=x",
+    ] {
         let (code, _) = call(&s, false, &format!("/api/ledger?{bad}")).await;
         assert_eq!(code, StatusCode::BAD_REQUEST, "{bad}");
     }
+}
+
+/// The entries of one rule in each state, and not those of the person or of
+/// another rule. The pages work the same.
+#[tokio::test]
+async fn lists_the_entries_of_one_rule() {
+    let dir = temp("rule");
+    let s = store(&dir);
+    s.write(|tx| {
+        tx.execute(
+            "INSERT INTO job(goal, created_at, state, updated_at) VALUES ('Tidy', 0, 'working', 0)",
+            [],
+        )?;
+        Ok(())
+    })
+    .unwrap();
+    let ids = |p: &Value| -> Vec<String> {
+        p["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|e| e["id"].as_str().unwrap().to_string())
+            .collect()
+    };
+    let rule = |version: i64| RULE.replace("policy = 1", &format!("policy = {version}"));
+    policy(&s, &["\"archive\""], "");
+    let old = archived(&s, "agent", &[1], &rule(2));
+    let undone = archived(&s, "agent", &[2], &rule(2));
+    archived(&s, "person", &[3], PERSON);
+    // The undo of the second entry: the person decided it, and not the rule.
+    call(&s, true, &format!("/api/ledger/l-{undone}/undo")).await;
+    undo_applied(&s, undone, &[(2, true, None)]);
+    let failed = unconfirmed_by(&s, &[1], &[3], &[], true, &rule(2));
+    let (_, p) = call(&s, false, "/api/ledger?rule=2").await;
+    assert_eq!(
+        ids(&p),
+        [
+            format!("l-{failed}"),
+            format!("l-{undone}"),
+            format!("l-{old}")
+        ]
+    );
+    assert_eq!(p["entries"][0]["state"], "failed");
+    assert_eq!(p["entries"][1]["returned"], 1);
+    let (_, p1) = call(&s, false, "/api/ledger?rule=2&limit=2").await;
+    assert_eq!(ids(&p1), [format!("l-{failed}"), format!("l-{undone}")]);
+    let next = p1["next"].as_str().unwrap();
+    let (_, p2) = call(
+        &s,
+        false,
+        &format!("/api/ledger?rule=2&limit=2&after={next}"),
+    )
+    .await;
+    assert_eq!(ids(&p2), [format!("l-{old}")]);
+    assert_eq!(p2["next"], Value::Null);
+    let (_, none) = call(&s, false, "/api/ledger?rule=3").await;
+    assert_eq!(ids(&none), Vec::<String>::new());
+
+    // The entries name version 2. A new name and another rule in the file
+    // change nothing for the rule, and an edit of what it does ends the list.
+    policy(&s, &["\"archive\"", "\"read\""], "Another name");
+    let (_, p) = call(&s, false, "/api/ledger?rule=2").await;
+    assert_eq!(ids(&p).len(), 3);
+    policy(&s, &["\"read\"", "\"read\""], "");
+    let (_, p) = call(&s, false, "/api/ledger?rule=2").await;
+    assert_eq!(ids(&p), Vec::<String>::new());
+    let new = archived(&s, "agent", &[1], &rule(4));
+    let (_, p) = call(&s, false, "/api/ledger?rule=2").await;
+    assert_eq!(ids(&p), [format!("l-{new}")]);
+    // The first text again: the entries before the edit do not come back.
+    policy(&s, &["\"archive\""], "");
+    let (_, p) = call(&s, false, "/api/ledger?rule=2").await;
+    assert_eq!(ids(&p), Vec::<String>::new());
+    // A rule that is gone has no entries.
+    policy(&s, &[], "");
+    let (_, p) = call(&s, false, "/api/ledger?rule=2").await;
+    assert_eq!(ids(&p), Vec::<String>::new());
+}
+
+/// The list never mixes two texts of a rule, also while the policy changes.
+#[tokio::test]
+async fn the_entries_of_a_rule_are_of_one_text() {
+    let dir = temp("rule-race");
+    let s = store(&dir);
+    s.write(|tx| {
+        tx.execute(
+            "INSERT INTO job(goal, created_at, state, updated_at) VALUES ('Tidy', 0, 'working', 0)",
+            [],
+        )?;
+        Ok(())
+    })
+    .unwrap();
+    let writer = {
+        let s = s.clone();
+        std::thread::spawn(move || {
+            // Each version has another text, so each one starts a new list.
+            for version in 2..60 {
+                let verb = ["\"archive\"", "\"read\""][version % 2];
+                policy(&s, &[verb], "");
+                let by = RULE.replace("policy = 1", &format!("policy = {version}"));
+                archived(&s, "agent", &[1], &by);
+            }
+        })
+    };
+    while !writer.is_finished() {
+        let (_, p) = call(&s, false, "/api/ledger?rule=2").await;
+        let entries = p["entries"].as_array().unwrap();
+        assert!(
+            entries.iter().all(|e| e["policy"] == entries[0]["policy"]),
+            "{p}"
+        );
+    }
+    writer.join().unwrap();
+}
+
+/// Confirm a policy: the rule 2 with the first of `verbs`, the rule 3 with
+/// the second one, and so on. `name` is the name of each rule.
+fn policy(s: &Store, verbs: &[&str], name: &str) {
+    let name = if name.is_empty() { "Tidy" } else { name };
+    let mut text = String::from("version = 0\nmode = \"apply\"\n");
+    for (id, verb) in (2..).zip(verbs) {
+        text += &format!(
+            "[[rule]]\nid = {id}\nname = \"{name}\"\neffect = \"allow\"\nverbs = [{verb}]\nwhen = {{ form = \"feed\" }}\nby = \"person\"\nadded = 2026-11-10\n"
+        );
+    }
+    iris_policy::parse(&text).unwrap();
+    s.write(|tx| {
+        tx.execute(
+            "INSERT INTO policy_version(text, sha256, confirmed_at) VALUES (?1, 'x', 1)",
+            [&text],
+        )?;
+        Ok(())
+    })
+    .unwrap();
 }
 
 /// An entry names the mailbox that it changed, so the page of the change can say
@@ -987,6 +1128,18 @@ fn unconfirmed(s: &Store, unknown: &[i64], done: &[i64]) -> i64 {
 /// check yet. With `end` false, the entry stays in `writing`: its recovery
 /// did not end.
 fn unconfirmed_in(s: &Store, unknown: &[i64], done: &[i64], pending: &[i64], end: bool) -> i64 {
+    unconfirmed_by(s, unknown, done, pending, end, PERSON)
+}
+
+/// As `unconfirmed_in`, with the decision `by` ([`PERSON`] or [`RULE`]).
+fn unconfirmed_by(
+    s: &Store,
+    unknown: &[i64],
+    done: &[i64],
+    pending: &[i64],
+    end: bool,
+    by: &str,
+) -> i64 {
     let all: Vec<i64> = unknown.iter().chain(done).chain(pending).copied().collect();
     s.write(|tx| {
         tx.execute("INSERT INTO changeset(author_kind, created_at) VALUES ('person', 0)", [])?;
@@ -1010,7 +1163,7 @@ fn unconfirmed_in(s: &Store, unknown: &[i64], done: &[i64], pending: &[i64], end
             params![cs, NOW],
         )?;
         tx.execute(
-            &format!("UPDATE changeset_action SET state = 'approved', {PERSON} WHERE id = ?1"),
+            &format!("UPDATE changeset_action SET state = 'approved', {by} WHERE id = ?1"),
             [a],
         )?;
         tx.execute(

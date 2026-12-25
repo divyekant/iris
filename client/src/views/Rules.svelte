@@ -68,7 +68,7 @@
   }
 
   const confirm = () => file.state === "changed" && send("confirm", { sha256: file.sha256 });
-  const discard = () => send("discard", {});
+  const discard = () => send("discard", { seen: file.state === "missing" ? "missing" : "sha256" in file ? file.sha256 : null });
   const setMode = () => send("mode", { version: policy.version, mode: choice });
   const remove = (id: number) => send("remove", { version: policy.version, id });
   const accept = (id: number) => send("accept", { version: policy.version, id });
@@ -120,9 +120,11 @@
     <h2 id="file-error">Your policy file has an error</h2>
     <p>{file.error.line ? `Line ${file.error.line}: ` : ""}{file.error.message}</p>
     <p class="muted">Iris uses the rules below until you correct the file.</p>
-    <div class="actions">
-      <button type="button" class="quiet" onclick={discard} disabled={busy}>Discard the file</button>
-    </div>
+    {#if file.sha256}
+      <div class="actions">
+        <button type="button" class="quiet" onclick={discard} disabled={busy}>Discard the file</button>
+      </div>
+    {/if}
   </section>
 {:else if file.state === "changed"}
   <section class="notice change" aria-labelledby="file-change">

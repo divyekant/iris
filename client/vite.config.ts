@@ -212,7 +212,7 @@ export default defineConfig(({ mode }) => {
             });
             return;
           }
-          if (/^\/policy\/(grant|remove|mode)$/.test(url) && req.method === "POST") {
+          if (/^\/policy\/(grant|remove|mode|confirm|discard|accept|dismiss)$/.test(url) && req.method === "POST") {
             let text = "";
             req.on("data", (part: Buffer) => (text += part));
             req.on("end", () => {
