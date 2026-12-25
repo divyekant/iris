@@ -29,6 +29,7 @@ mod drafts;
 mod export;
 pub mod gate;
 mod jobs;
+mod later;
 mod ledger;
 mod matters;
 pub mod measures;
@@ -46,6 +47,9 @@ pub use auth::{Auth, CODE_LIFE, SIGN_IN};
 pub use drafts::write_drafts;
 pub use export::{export, Exported};
 pub use jobs::*;
+pub use later::{
+    later, remove_later, set_later, settle_later, Later, LaterPage, Thing, LATER_IN_BRIEF,
+};
 pub use ledger::{
     dismiss_unconfirmed, entry_messages, ledger, undo_entry, unknown_messages, LedgerEntry,
     LedgerPage, Unconfirmed,
@@ -176,6 +180,8 @@ fn routes(
             "/api/ledger/unconfirmed/dismiss",
             post(post_dismiss_unconfirmed),
         )
+        .route("/api/later", get(get_later).post(post_later))
+        .route("/api/later/remove", post(post_later_remove))
         .route("/api/gate", get(get_gate))
         .route("/api/gate/declined", get(get_declined))
         .route("/api/senders/{id}/{answer}", post(post_answer))
@@ -1402,6 +1408,51 @@ async fn post_dismiss(
 ) -> Result<Response> {
     let b = body(b)?;
     Ok(Json(blocking(move || policy::dismiss(&s, b.id, now_s())).await?).into_response())
+}
+
+/// The things that the person set aside (card R6-41).
+async fn get_later(
+    State(s): State<Arc<Store>>,
+    q: std::result::Result<Query<PageQuery>, QueryRejection>,
+) -> Result<Response> {
+    let q = query(q)?;
+    let page = later(&s, now_ms(), q.limit.unwrap_or(50), q.after.as_deref())?;
+    Ok(Json(page).into_response())
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LaterBody {
+    id: String,
+    until: String,
+}
+
+/// Set a thing aside until a day. The answer is the thing.
+async fn post_later(
+    State(s): State<Arc<Store>>,
+    b: std::result::Result<Json<LaterBody>, JsonRejection>,
+) -> Result<Response> {
+    let b = body(b)?;
+    let done = set_later(&s, &b.id, &b.until, now_ms())?;
+    Ok(done.map_or_else(not_found, |t| Json(t).into_response()))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LaterRemoveBody {
+    id: String,
+}
+
+/// Bring a thing back now.
+async fn post_later_remove(
+    State(s): State<Arc<Store>>,
+    b: std::result::Result<Json<LaterRemoveBody>, JsonRejection>,
+) -> Result<Response> {
+    let b = body(b)?;
+    if !remove_later(&s, &b.id, now_ms())? {
+        return Ok(not_found());
+    }
+    Ok(Json(serde_json::json!({ "id": b.id })).into_response())
 }
 
 async fn get_notices(
