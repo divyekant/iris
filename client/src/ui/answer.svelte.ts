@@ -114,7 +114,9 @@ function run(page: string, now: "goes" | "back", told: string[], doc: Doc, work:
     mine.yours = now === "goes" ? made?.changed !== false && made?.record !== null : undefined;
     mine.made = now === "goes" ? made : undefined;
     mine.at = moment();
-    // What brought the thing goes with it. If that fails, it is a row of its own again, so nothing is lost.
+    // What brought the thing goes with it. If that fails, it is a row of its own again, so nothing is lost. An answer that
+    // changed nothing has no way back, so it ends nothing.
+    if (mine.yours === false) return void (mine.told = []);
     const ended = await Promise.allSettled(told.map(ends));
     // One that was done already belongs to another window, so the way back does not touch it.
     if (now === "goes") mine.told = told.filter((_, i) => ended[i].status === "fulfilled" && (ended[i].value as Made)?.changed !== false);
