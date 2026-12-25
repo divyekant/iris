@@ -362,7 +362,8 @@ export class Reply implements Mailed {
   }
   /** The person chose a known person from the list. It takes the place of what is in the field. */
   add(field: Field, { address, name }: Known): void {
-    if (name) this.#names = { ...this.#names, [address.toLowerCase()]: name };
+    // Without a name, the address is what the person chose. A name that a mail gives never takes its place.
+    this.#names = { ...this.#names, [address.toLowerCase()]: name || address };
     this.typed(field, `${address} `);
   }
   /** Take an address out of its line. `fix`: it goes back into the field, so that the person can correct it. */

@@ -32,12 +32,13 @@ beforeEach(() => {
     drafts: { "d-7": [200, DRAFT], "d-18": [200, { ...DRAFT, draft: "d-18" }] }, write: () => [201, { write: "cs-5" }],
     way: { state: "waiting", draft: "d-3", sending: true, leaves_at: new Date(Date.now() + 60_000).toISOString() },
   };
+  const known = async (q) => (await engine.people(q.get("q"))).filter((p) => !q.get("without").toLowerCase().split(",").includes(p.address)).slice(0, 6);
   globalThis.fetch = async (url, init = {}) => {
     const path = String(url).replace(/^\/api\//, "");
     if (init.method === "POST") sent.push({ path, body: typeof init.body === "string" ? JSON.parse(init.body) : undefined });
     const answer = path === "attachments" ? await engine.file : init.method === "POST" ? (path === "write" ? engine.write(sent.at(-1).body) : ((engine.way = { state: "stopped", reason: "Cancelled in the outbox.", draft: engine.into ?? "d-3", change: engine.stopped ?? "update" }), [200, {}]))
       : path === "status" ? [200, { accounts: engine.accounts, messages: {} }]
-      : path.startsWith("people?q=") ? [200, { people: await engine.people(decodeURIComponent(path.slice(9))) }]
+      : path.startsWith("people?q=") ? [200, { people: await known(new URLSearchParams(path.slice(7))) }]
       : path === "outbox" ? [200, { sending: { on: true, since: null }, count: 0, sends: [], next: null }]
       : path === "threads/t-1/reply" ? [200, START]
       : path.startsWith("write/") ? [200, engine.way]
@@ -229,6 +230,30 @@ test("a name in the line To shows the people that you know, and a key or a press
   await page.press("Send");
   await until(() => sent.length);
   assert.deepEqual(sent[0].body.to, ["daniel@acme.example", "dana@acme.example"]);
+});
+
+test("six people of the mail do not hide the next one, and a person with no name shows the address, not a name of a mail", async () => {
+  engine.accounts[0].state = null;
+  const many = [..."abcdefg"].map((c) => ({ name: null, address: `da.${c}@acme.example` }));
+  engine.people = () => many;
+  const page = await open();
+  page.type("to", many.slice(0, 6).map((p) => p.address + " ").join(""));
+  page.type("to", "da");
+  await until(() => (page.flushSync(), listed(page).length));
+  assert.deepEqual(listed(page), [">da.g@acme.example"]);
+  // The conversation gives this address a name. The person chose the address.
+  engine.people = () => [{ name: null, address: dana.address }];
+  const reply = await open("write/t-1");
+  const field = reply.target.querySelector("textarea");
+  field.dispatchEvent(new window.Event("focusin", { bubbles: true }));
+  field.value = "Yes.";
+  field.dispatchEvent(new window.Event("input", { bubbles: true }));
+  await reply.press("Add people");
+  await reply.press(`Remove ${dana.address}`);
+  reply.type("to", "da");
+  await until(() => (reply.flushSync(), listed(reply).length));
+  KEY(reply, "to", "Enter");
+  assert.deepEqual(picked(reply), [`${dana.address} ${dana.address}`]);
 });
 
 test("a press on a person takes that person, also when the field loses the focus before the press ends", async () => {

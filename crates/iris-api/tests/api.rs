@@ -404,6 +404,12 @@ async fn search_message_and_raw_source() {
     assert_eq!(code, StatusCode::OK);
     let ana = json!({"address": "ana@acme.example", "name": "Ana Alves"});
     assert_eq!(v, json!({ "people": [ana] }));
+    let (_, v) = get(
+        &store,
+        "/api/people?q=al&without=x@y.example,Ana@acme.example",
+    )
+    .await;
+    assert_eq!(v, json!({ "people": [] }));
 
     // A search text that is not valid is a 400, with the reason.
     let (code, _) = get(&store, "/api/search?q=from:&open=true").await;

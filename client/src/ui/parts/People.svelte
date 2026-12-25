@@ -54,9 +54,9 @@
     const word = new RegExp(`(^|[^\\p{L}\\p{N}])${q.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&")}`, "iu");
     [found, at] = [line === field ? found.filter((p) => word.test(p.name ?? "") || word.test(p.address)) : [], 0];
     line = field;
-    const have = new Set(FIELDS.flatMap((f) => people[f].list).map((a) => a.toLowerCase()));
-    const known = await get<{ people: Known[] }>(`people?q=${encodeURIComponent(q)}`).then((r) => r.people, () => []);
-    if (now === asked) [found, at] = [known.filter((p) => !have.has(p.address.toLowerCase())), 0];
+    const have = FIELDS.flatMap((f) => people[f].list).join(",");
+    const known = await get<{ people: Known[] }>(`people?q=${encodeURIComponent(q)}&without=${encodeURIComponent(have)}`).then((r) => r.people, () => []);
+    if (now === asked) [found, at] = [known, 0];
   }
   /** The last press began in the list. Some browsers take the focus from the field before that press ends, and the list must be there until then. */
   let held = false;
