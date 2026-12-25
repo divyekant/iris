@@ -1502,6 +1502,7 @@ async fn the_brief_counts_the_mails_that_the_rules_changed_today() {
     archived(&s, "agent", &[1], RULE);
     assert_eq!(today(NOW), 2);
     // Kyiv is at UTC+2: its day is from 22:00 to 22:00 UTC. NOW is 00:00 UTC.
+    // Each change is of the day in which it started, also when it ends after midnight.
     sql("INSERT OR REPLACE INTO owner_setting(id, time_zone) VALUES (1, 'Europe/Kyiv')");
     let hour = 3_600_000;
     assert_eq!(today(NOW + 22 * hour - 1), 2);

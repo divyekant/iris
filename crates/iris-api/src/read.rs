@@ -254,12 +254,15 @@ pub struct Handled {
     pub count: i64,
     /// The count of messages of each verb.
     pub verbs: serde_json::Map<String, Value>,
-    /// The mails that these actions changed today ([`changed_today`]).
+    /// The mails of the changes of today ([`changed_today`]).
     pub today: i64,
 }
 
-/// The count of the mails that an action of a rule changed since the start of
-/// the day of `now` in the time zone of the owner. `verbs` also counts the
+/// The count of the mails that an action of a rule changed, for each change that
+/// started since the start of the day of `now` in the time zone of the owner. A
+/// change belongs to the day of its entry (`ledger.at`), as in the ledger list,
+/// so the count agrees with the group "Today" of Activity. A change that starts
+/// before midnight and ends after it belongs to the day before. `verbs` also counts the
 /// actions that wait, that a rule refused and that failed (issue #1315). Here
 /// a mail counts one time, only when the provider confirmed its change, and
 /// only while no undo brought it back.
