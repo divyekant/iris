@@ -1,5 +1,6 @@
 <!-- The changes that Iris could not confirm: the mails to look at, the way to them at Gmail, and "I looked at it". -->
 <script lang="ts">
+  import { untrack } from "svelte";
   import { SvelteSet } from "svelte/reactivity";
   import { get, own, post, type LedgerEntry, type LedgerUnknown } from "../../api";
   import { things } from "../activity";
@@ -12,7 +13,7 @@
   import Page from "../parts/Page.svelte";
   import Result from "../parts/Result.svelte";
   import Way from "../parts/Way.svelte";
-  import { settle } from "../settled.svelte.ts";
+  import { reopen, settle } from "../settled.svelte.ts";
   import { near, walk } from "../walk.svelte.ts";
 
   /** The page shows this many changes, and this many mails of each one, before a press. */
@@ -91,6 +92,10 @@
     }
     busy = false;
   }
+  // The answer is only for what the person saw. When another change waits, also one that came during the answer, the row asks again.
+  $effect(() => {
+    if (count && !busy) untrack(() => reopen("check"));
+  });
   // The answer is for each mail of the changes on the page, and the button names them. Other changes can wait behind them, and
   // a change can have more mails than the page shows.
   const part = $derived(ids.slice(0, most).flatMap((id) => parts[id] ?? []));
