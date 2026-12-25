@@ -1,8 +1,10 @@
 // The measures of the manifesto, "How we measure Iris" (card R5-12). The engine
 // computes them on this machine (GET /api/measures). Nothing leaves the machine.
-// Each request of the web client while the person is active sends the local day (header
+// Each request of the web client while the person is active sends the day of the owner (header
 // x-iris-day, in api.ts): the engine counts the day as a day of use, and a mail view as an
 // open. A poll of a tab that nobody uses sends no day, so it is not a day of use.
+import { access } from "./access.svelte.ts";
+import { today } from "./act";
 
 /** The time after the last input of the person in which a request counts as use. */
 export const ACTIVE_MS = 5 * 60_000;
@@ -56,17 +58,16 @@ const MAX_RSS_KIB = 50 * 1024;
 const MAX_FIRST_BRIEF = 600;
 const TARGET_MESSAGES = 100_000;
 
-/** The local date of `now`, YYYY-MM-DD. */
-export function localDay(now = new Date()): string {
-  const p = (n: number) => String(n).padStart(2, "0");
-  return `${now.getFullYear()}-${p(now.getMonth() + 1)}-${p(now.getDate())}`;
-}
+/** The date of `now`, YYYY-MM-DD, in the time zone of the owner. The engine counts under it, and each view asks for it. */
+export const localDay = (now = new Date(), zone: string | null | undefined = access.zone): string => today(now, zone);
 
-/** The last SPAN local days, the oldest first. A day with no use has `opens: null`. */
+/** The last SPAN days of the owner, the oldest first. A day with no use has `opens: null`. */
 export function bars(m: Measures, now = new Date()): Bar[] {
   const opens = new Map(m.days.map((d) => [d.day, d.opens]));
+  // A date has no zone, so UTC counts the days back: no change of the clock makes a day longer there.
+  const last = Date.parse(localDay(now));
   return Array.from({ length: SPAN }, (_, i) => {
-    const day = localDay(new Date(now.getFullYear(), now.getMonth(), now.getDate() - (SPAN - 1 - i)));
+    const day = new Date(last - (SPAN - 1 - i) * 86_400_000).toISOString().slice(0, 10);
     return { day, opens: opens.get(day) ?? null };
   });
 }

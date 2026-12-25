@@ -756,6 +756,13 @@ function quiet<T>(fn: () => T): T | undefined {
   }
 }
 
+const ZONE = "iris.zone";
+/** The zone of the owner came from the engine. The browser keeps it, because the first requests of a page load come before the status. */
+function zoned(zone: string | null | undefined): void {
+  access.zone = zone ?? null;
+  quiet(() => localStorage.setItem(ZONE, zone ?? ""));
+}
+
 /**
  * Trade the code in the address (`#code=...`) for the token. Does nothing with no code.
  * The code stays in the storage of this origin until the engine answers, so a
@@ -832,8 +839,9 @@ async function call(path: string, accept: string, body?: unknown): Promise<Respo
   // A failed sign-in does not stop a token that this page has from an earlier sign-in.
   const signInError = await ready.then(() => null, (e: Error) => e);
   const headers: Record<string, string> = { accept };
-  // While the person is active, the local day: the engine counts it as a day of use, and a mail view as an open.
-  if (active()) headers["x-iris-day"] = localDay();
+  // While the person is active, the day of the owner: the engine counts it as a day of use, and a mail view as an open.
+  // Before the first status, it is the day in the zone that this browser saw the last time.
+  if (active()) headers["x-iris-day"] = localDay(new Date(), access.zone === undefined ? quiet(() => localStorage.getItem(ZONE)) : access.zone);
   const sent = token;
   if (sent) headers.authorization = `Bearer ${sent}`;
   // A file (a Blob of any window) goes as its own bytes (POST /api/attachments).
@@ -891,7 +899,7 @@ function takeStatus(n: number, s: Status): boolean {
   access.locked = accounts.filter((a) => a.state === "needs_sign_in").map(({ address, provider }) => ({ address, provider }));
   access.none = accounts.length === 0;
   access.accounts = accountNames(accounts);
-  access.zone = s.time_zone ?? null;
+  zoned(s.time_zone);
   access.looks = s.mode === "observe";
   return true;
 }
@@ -907,7 +915,7 @@ export type Zone = Pick<Status, "time_zone" | "time_zone_set">;
 export async function postZone(zone: string | null): Promise<Zone> {
   const z = await post<Zone>("zone", { zone });
   statusTaken = ++statusStarted;
-  access.zone = z.time_zone ?? null;
+  zoned(z.time_zone);
   return z;
 }
 

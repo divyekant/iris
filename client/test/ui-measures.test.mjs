@@ -17,7 +17,7 @@ const used = (opens, now = NOW, more = {}) => ({ ...fixtures.measures, days: ope
 const WEEKS = [9, 7, 8, null, 6, 5, 7, 4, 5, 3, 4, 2, 3, 2];
 
 test("the sentence compares today with the first day of the bars on which you used Iris", () => {
-  const good = " A low number is good: then your brief is enough, and you seldom need the mail itself.";
+  const good = " A low number is good: with a good brief, you seldom need the mail itself.";
   assert.equal(words.opening(used(WEEKS), NOW), `You opened 2 mails today. On November 4 it was 9.${good}`);
   assert.equal(words.opening(used([4, null, 1]), NOW), `You opened 1 mail today. On November 15 it was 4.${good}`);
   assert.equal(words.opening(used([3, null]), NOW), `You opened no mail today. On November 16 it was 3.${good}`);
@@ -84,6 +84,39 @@ test("the page shows a bar for each day, and the technical measures come with a 
   await page.getByText("Memory of the engine").waitFor({ state: "detached" });
   assert.deepEqual(page.errors, []);
   await page.close();
+});
+
+test("each day is the day of the owner, also when the browser has another date", async () => {
+  // It is November 17 in Tokyo, and November 16 in New York.
+  const now = new Date("2026-11-16T20:00:00Z");
+  const measures = { ...fixtures.measures, days: [{ day: "2026-11-17", opens: 2 }, { day: "2026-11-16", opens: 5 }, { day: "2026-11-14", opens: 7 }] };
+  const page = await start({ ...DESKTOP, timezoneId: "America/New_York" }, "", {});
+  await page.clock.setFixedTime(now);
+  await page.route("**/api/status", (route) => route.fulfill({ json: { ...fixtures.status, time_zone: "Asia/Tokyo" } }));
+  await page.route("**/api/measures", (route) => route.fulfill({ json: measures }));
+  const asked = page.waitForRequest("**/api/measures");
+  await page.goto(new URL("/?look=new#/settings/measures", page.url()).href);
+  await page.getByText("You opened 2 mails today. On November 14 it was 7.").waitFor();
+  await page.getByText("On November 15 you did not open Iris.").waitFor();
+  assert.match(await page.getByRole("img", { name: /^Mails that you opened/ }).getAttribute("aria-label"), /November 4: no use.*November 14: 7, November 15: no use, November 16: 5, November 17: 2\.$/);
+  assert.equal((await asked).headers()["x-iris-day"], "2026-11-17");
+  // The first requests of a page load come before the status. They have the day of the owner too, also in the old look.
+  for (const look of ["new", "old"]) {
+    const days = [];
+    const note = (r) => new URL(r.url()).pathname.startsWith("/api/") && days.push(r.headers()["x-iris-day"]);
+    page.on("request", note);
+    await page.goto(new URL(`/?look=${look}&again#/${look === "old" ? "" : "settings/"}measures`, page.url()).href);
+    await page.getByRole("img", { name: look === "old" ? /^Source mail opened/ : /^Mails that you opened/ }).waitFor();
+    page.off("request", note);
+    assert.ok(days.length > 1);
+    assert.deepEqual([...new Set(days)], ["2026-11-17"], look);
+  }
+  await page.close();
+});
+
+test("before the first brief, the page does not say that a brief is there", () => {
+  const text = words.opening(used([null], NOW, { first_brief: null }), NOW);
+  assert.equal(text, "You opened no mail today. A low number is good: with a good brief, you seldom need the mail itself.");
 });
 
 test("measures that Iris cannot read have a way to try again", async () => {

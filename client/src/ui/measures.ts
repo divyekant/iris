@@ -8,7 +8,7 @@ export function opening(m: Measures, now = new Date()): string {
   const today = m.days.find((d) => d.day === localDay(now))?.opens ?? 0;
   const first = bars(m, now).slice(0, -1).find((b) => b.opens !== null);
   const then = first ? ` On ${monthDay(first.day)} it was ${first.opens?.toLocaleString("en-US")}.` : "";
-  return `You opened ${today ? some(today, "mail") : "no mail"} today.${then} A low number is good: then your brief is enough, and you seldom need the mail itself.`;
+  return `You opened ${today ? some(today, "mail") : "no mail"} today.${then} A low number is good: with a good brief, you seldom need the mail itself.`;
 }
 
 /** The days since your first day on which you did not open Iris, or "". */
