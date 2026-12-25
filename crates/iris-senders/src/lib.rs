@@ -424,7 +424,9 @@ pub fn sent_to(conn: &Connection, addr: &str) -> rusqlite::Result<bool> {
 /// The people that you know whose name or address has a word that starts with
 /// `text`: `(address, name)`, at most `limit`, the one that you wrote to last
 /// first, by the date of your mail. A person that you never wrote to comes at
-/// the end.
+/// the end. An address that is also in the table in other letter cases gives
+/// nobody if one of these rows is no person: the reads of a mail take the most
+/// cautious row too.
 ///
 /// The name is the name of the sender row: a name of received mail never
 /// replaces it (issue 109). Memory holds `limit` rows, not the table.
@@ -443,10 +445,15 @@ pub fn find(
         "SELECT coalesce(max(s.internal_date), 0) FROM {}",
         sent_evidence()
     ))?;
+    let mut other = conn.prepare_cached(
+        "SELECT 1 FROM sender WHERE address = ?1 COLLATE NOCASE AND kind IS NOT 'person'",
+    )?;
     let mut rows = st.query([])?;
     while let Some(r) = rows.next()? {
         let (address, name): (String, Option<String>) = (r.get(0)?, r.get(1)?);
-        if !(starts(&address, &text) || name.as_deref().is_some_and(|n| starts(n, &text))) {
+        if !(starts(&address, &text) || name.as_deref().is_some_and(|n| starts(n, &text)))
+            || other.exists([&address])?
+        {
             continue;
         }
         found.push((last.query_row([&address], |r| r.get(0))?, address, name));

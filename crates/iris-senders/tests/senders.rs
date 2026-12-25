@@ -204,6 +204,23 @@ fn find_gives_known_people_by_the_start_of_a_word() {
     for none in ["", "  ", "%", "_", "ana", "zz"] {
         assert_eq!(find(none, 6), "", "{none:?}");
     }
+    // One address in two letter cases: the most cautious row decides.
+    let other = |kind: Option<&str>| {
+        c.store
+            .write(|tx| {
+                tx.execute("DELETE FROM sender WHERE address = 'Sam@Dana.example'", [])?;
+                tx.execute(
+                    "INSERT INTO sender (address, kind) VALUES ('Sam@Dana.example', ?1)",
+                    [kind],
+                )?;
+                Ok(())
+            })
+            .unwrap()
+    };
+    for kind in [Some("hostile"), Some("stranger"), Some("service"), None] {
+        other(kind);
+        assert_eq!(find("sam", 6), "", "{kind:?}");
+    }
 }
 
 const GMAIL_PASS: &str = "Authentication-Results: mx.google.com;\r\n dkim=pass header.i=@shop.example.com;\r\n dmarc=pass header.from=shop.example.com";
