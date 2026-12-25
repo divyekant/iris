@@ -32,7 +32,7 @@
 </script>
 
 {#if href}
-  <a class="btn {tone}" class:tiny {href} target="_blank" rel="noreferrer">{label}<Icon name="outside" size={16} line={1.9} /></a>
+  <a class="btn {tone}" class:tiny {href} target="_blank" rel="noreferrer">{label}{#if more}<span class="unseen">{more}</span>{/if}<Icon name="outside" size={16} line={1.9} /></a>
 {:else}
   <!-- A button that waits keeps the focus, so it is not `disabled`. -->
   <button type="button" class="btn {busy ? 'busy' : tone}" class:tiny class:off={(off || cant) && !busy} aria-disabled={busy || off ? "true" : undefined} aria-expanded={open} data-k={k} onclick={(e) => busy || early(e) || (act && change(act))}>
