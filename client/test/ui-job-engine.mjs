@@ -134,7 +134,7 @@ export async function engine(page, { doc = job(), stopped = false, model = { pro
       // Each word is a full word. With `open=true`, the last one can be the start of a word.
       const has = (m) => q.every((w, i) => `${m.subject} ${m.from.name}`.toLowerCase().split(/\W+/).some((x) => x === w || (ask.get("open") === "true" && i === q.length - 1 && x.startsWith(w))));
       const hit = at.mail.filter((m) => ask.get("q") === "label:INBOX" || has(m));
-      return route.fulfill({ json: { messages: hit.sort((a, b) => Date.parse(b.date) - Date.parse(a.date)).map(({ hidden: _, hostile: __, ...m }) => ({ received: m.date, ...m })), hostile: hit.filter((m) => m.hostile).map((m) => m.id) } });
+      return route.fulfill({ json: { messages: hit.sort((a, b) => Date.parse(b.date) - Date.parse(a.date)).slice(0, Number(ask.get("limit"))).map(({ hidden: _, hostile: __, ...m }) => ({ received: m.date, ...m })), hostile: hit.filter((m) => m.hostile).map((m) => m.id) } });
     }
     const thread = path.match(/^jobs\/j-150\/scope\/(t-\d+)$/)?.[1];
     if (thread) return route.fulfill({ json: { messages: preview(thread) } });

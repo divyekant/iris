@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { until } from "./ui-change-engine.mjs";
-import { engine, GOAL, job, session } from "./ui-job-engine.mjs";
+import { engine, GOAL, job, MAIL, session } from "./ui-job-engine.mjs";
 import { DESKTOP, misfits, PHONE, serve } from "./ui-page.mjs";
 
 const { browser, base } = await serve("ui-job-edit");
@@ -183,6 +183,14 @@ test("an inbox with no other mail says so, and names no mail that is not there",
   await says(page, "Your inbox has no other mail now. Search for an older one.");
   assert.equal(await page.getByText("These are your newest mails.").count(), 0);
   await end(page);
+  // The job has the newest 50 mails, and an older one comes with "Show more".
+  const mail = Array.from({ length: 51 }, (_, i) => ({ ...MAIL[2], id: `m-${900 - i}`, thread: i < 50 ? "t-3000" : "t-50", date: new Date(Date.UTC(2026, 9, 12) - i * 3_600_000).toISOString() }));
+  const full = await start(DESKTOP, { mail }, true);
+  await says(full.page, "The job reads your newest mails already.");
+  await button(full.page, "Show more").click();
+  await full.page.getByRole("checkbox", { name: /Quote for the new site/ }).waitFor();
+  await says(full.page, "These are your newest mails.");
+  await end(full.page);
 });
 
 test("one search for each change of the words, and a late answer about a conversation changes nothing", async () => {

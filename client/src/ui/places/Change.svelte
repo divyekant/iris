@@ -11,7 +11,7 @@
   const steps: Record<string, Step> = $state({});
   const off: Record<string, boolean> = $state({});
   // One key for one text on one version: the engine keeps a text that goes out twice only once.
-  const sent = new Map<string, string>();
+  const sent = new Map<string, { key: string; had: number }>();
   let count = 0;
 </script>
 
@@ -170,13 +170,18 @@
     const text = mine.text.trim();
     const revision = c?.revision ?? 0;
     const name = `${id}:${revision}:${text}`;
-    if (!sent.has(name)) sent.set(name, crypto.randomUUID());
+    // Without an answer, the read after it says if the engine has the words: one more time than before the first try.
+    const times = (r?: Read) => (r?.c.comments ?? []).filter((k) => k.revision === revision && k.text === text).length;
+    if (!sent.has(name)) sent.set(name, { key: crypto.randomUUID(), had: times(doc.data) });
+    const { key, had } = sent.get(name)!;
     mine.text = "";
+    const was = anyway;
     anyway = false;
-    // Without an answer, the read after it says if the engine has the words. Then they do not come back to the field.
-    const has = ({ c }: Read) => !!c.comments?.some((k) => k.revision === revision && k.text === text);
-    const gone = await run({ words: text }, () => doc.write(async () => void (await post(`${path}/comments`, { revision, text, key: sent.get(name) })), has), HOLD);
-    // Undo, or it did not work: the words are in the field again.
+    const gone = await run({ words: text }, () => doc.write(async () => void (await post(`${path}/comments`, { revision, text, key })), (now) => times(now) > had), HOLD);
+    // The same words later are new words, so they get their own key.
+    if (gone) sent.delete(name);
+    // Undo, or it did not work: the page is as before, with the words in the field.
+    if (!gone) anyway = was;
     if (!gone && !mine.text) mine.text = text;
   }
   // With no answer, the read after it says if the engine did it.

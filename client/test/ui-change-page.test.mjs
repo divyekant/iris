@@ -292,6 +292,35 @@ test("phone: words to the author keep No and Approve, go out once, and the new v
   await end(page);
 });
 
+test("the same words a second time are new words, and they stay in the field until Iris has them", async () => {
+  const keys = [];
+  // The second call gets no answer, and the words did not arrive.
+  const fail = ({ path, body }) => (path.endsWith("/comments") && keys.push(body.key) === 2 ? "down" : 0);
+  const { page, at } = await start(PHONE, { ...AGENT, fail });
+  const ask = async () => {
+    await button(page, "Ask").click();
+    await page.clock.runFor(6000);
+  };
+  await button(page, "Ask to change").click();
+  await page.getByRole("textbox").fill("Keep the receipts.");
+  await ask();
+  await says(page, "You asked for a change");
+  await until(() => at.doc.comments?.length === 1);
+  await button(page, "More").click();
+  await page.getByText("Decide now").click();
+  await button(page, "Ask to change").click();
+  await page.getByRole("textbox").fill("Keep the receipts.");
+  await ask();
+  // The engine has these words from before, but not a second time.
+  await says(page, "That did not work");
+  await button(page, /Edit/).click();
+  assert.equal(await page.getByRole("textbox").inputValue(), "Keep the receipts.");
+  await ask();
+  await until(() => at.doc.comments.length === 2);
+  assert.ok(keys.length === 3 && keys[0] !== keys[1] && keys[1] === keys[2]);
+  await end(page);
+});
+
 test("the mails of a change come 40 at a time, and a mail that is gone opens nothing", async () => {
   const { page } = await start(DESKTOP);
   const mails = page.locator("main li").first().locator(".line");
