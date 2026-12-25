@@ -79,7 +79,7 @@ test("a part that is not built yet leads to the same thing in the old look", () 
     ["#/brief", "#/brief"], ["#/brief/c-4", "#/item/c-4"], ["#/brief/v-4", "#/item/v-4"], ["#/brief/m-4", "#/mail/m-4"], ["#/brief/give/c-4", "#/item/c-4/job"],
     ["#/find", "#/ask"], ["#/find/topics/g-4", "#/matters/g-4"], ["#/find/todo", "#/commitments"], ["#/activity/jobs/j-1", "#/jobs/j-1"], ["#/activity", "#/handled"],
     ["#/brief/write/t-4", "#/write/t-4"], ["#/brief/write", "#/write"], ["#/brief/ignored", "#/brief/declined"], ["#/settings/rule/new", "#/rules"], ["#/brief/cs-3", "#/review"],
-    ["#/brief/r-3", "#/item/r-3"], ["#/brief/d-9", "#/write/d-9"], ["#/activity/history/l-4", "#/history"], ["#/brief/p-2", "#/brief/strangers"], ["#/brief/suggested/2", "#/rules"], ["#/brief/check", "#/history"], ["#/brief/slow", "#/brief"], ["#/activity/job/new", "#/jobs"],
+    ["#/brief/r-3", "#/item/r-3"], ["#/brief/d-9", "#/write/d-9"], ["#/activity/history/l-4", "#/history"], ["#/brief/p-2", "#/brief/strangers"], ["#/brief/suggested/2", "#/rules"], ["#/brief/check", "#/history"], ["#/activity/history/hidden", "#/handled"], ["#/activity/outbox/d-9", "#/outbox"], ["#/activity/d-9", "#/outbox"], ["#/brief/slow", "#/brief"], ["#/activity/job/new", "#/jobs"],
     ["#/find/records/type/receipt", "#/records/receipt"], ["#/settings", "#/accounts"], ["#/brief/setup", "#/setup"], ["#/brief/bundle/3", "#/brief/bundle/3"],
   ]) {
     assert.equal(former(parse(from)), to, from);

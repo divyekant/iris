@@ -5,12 +5,12 @@
 -->
 <script lang="ts">
   import type { Component } from "svelte";
-  import { access } from "../access.svelte.ts";
   import { dock } from "./dock.svelte.ts";
   import { glide } from "./glide";
   import { hand, type Way } from "./hand";
   import type { IconName } from "./icons";
   import { go, nav, open, shut } from "./nav.svelte.ts";
+  import Band from "./parts/Band.svelte";
   import Dock from "./parts/Dock.svelte";
   import Icon from "./parts/Icon.svelte";
   import Notice from "./parts/Notice.svelte";
@@ -62,7 +62,7 @@
 
 <!-- The Mac app drags its window by the empty parts that have data-tauri-drag-region. -->
 <div class="app" class:sheet={screen.small && !!nav.page}>
-  {#if access.problem}<p class="band" role="alert">{access.problem}</p>{/if}
+  <Band />
   {#if !screen.small}
     <nav class="rail" aria-label="Places" data-tauri-drag-region>
       <p class="mark voice" data-tauri-drag-region>
@@ -105,16 +105,6 @@
     grid-template: auto minmax(0, 1fr) / 88px clamp(376px, 31vw, 480px) minmax(0, 1fr);
     height: 100%;
     background: var(--color-page);
-  }
-  /* A state that changes each page: over the full width. */
-  .band {
-    grid-column: 1 / -1;
-    display: flex;
-    align-items: center;
-    min-height: 56px;
-    padding: 8px 24px;
-    background: var(--color-warning);
-    color: var(--color-on-warning);
   }
 
   .rail {
@@ -249,9 +239,6 @@
       display: flex;
       flex-direction: column;
       box-shadow: var(--shadow);
-    }
-    .band {
-      padding: 8px 16px;
     }
     .tab {
       position: relative;

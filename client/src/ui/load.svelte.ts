@@ -17,6 +17,8 @@ export class Live<T> {
   status = $state(0);
   /** False until a read ended, in success or not. */
   ready = $state(false);
+  /** How many reads ended, in success or not. A list knows from it that it shows an answer of now. */
+  reads = $state(0);
   /** The `moment` when the read or the write of `data` started. */
   since = $state(0);
   /** The count of the components that show it now. */
@@ -56,6 +58,7 @@ export class Live<T> {
         this.error = own(e);
         this.ready = true;
       }
+      this.reads++;
     });
   }
 
@@ -122,6 +125,11 @@ export function live<T>(path: string, every: number | (() => number) = 0, read?:
 
 /** Read these things again, if somebody saw them before. */
 export const again = (...paths: string[]): Promise<unknown> => Promise.all(paths.map((path) => kept.get(path)?.again()));
+
+/** Read each thing again that the person sees now, for example when the engine is there again. */
+export function wake(): void {
+  for (const thing of kept.values()) if (thing.users) thing.tick();
+}
 
 /** The last answer for `path`, if somebody saw it. With `before`: only when its read started before this `moment`. */
 export function last(path: string, before = Infinity): unknown {

@@ -28,7 +28,8 @@
   import PolicyNotice from "./views/PolicyNotice.svelte";
   import SignInNotice from "./views/SignInNotice.svelte";
   import Notices from "./views/Notices.svelte";
-  import Stop, { refresh as refreshStop, watch as watchStop } from "./views/Stop.svelte";
+  import { refresh as refreshStop, watch as watchStop } from "./stop.svelte.ts";
+  import Stop from "./views/Stop.svelte";
   import Accounts from "./views/Accounts.svelte";
 
   let hash = $state(typeof location === "undefined" ? "" : location.hash);
