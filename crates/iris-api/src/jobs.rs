@@ -168,8 +168,8 @@ fn io(e: std::io::Error) -> Error {
 ///
 /// - `job`: the job document (`docs/spec/schema/job.schema.json`).
 /// - `changesets`: each submitted changeset of the job (`author_job`), the
-///   first submit first: `{"id", "at", "state", "why", "actions"}`. `at`
-///   is the first submit, and `actions` counts the actions of the newest
+///   first submit first: `{"id", "at", "agent", "state", "why", "actions"}`.
+///   `at` is the first submit, and `actions` counts the actions of the newest
 ///   revision in each state.
 /// - `threads`: for each thread of a wait of the job, the summary of its
 ///   newest message that is not gone, or `{"id", "gone": true}`.
@@ -197,7 +197,8 @@ fn write_job_in(c: &Connection, row: i64, out: &mut impl Write) -> Result<()> {
              (SELECT coalesce(a.state, 'draft') AS state, count(*) AS n
               FROM changeset_action a
               WHERE a.changeset_id = c.id AND a.revision = c.revision
-              GROUP BY 1))
+              GROUP BY 1)),
+           CASE c.author_kind WHEN 'agent' THEN c.author_name END
          FROM changeset c
          JOIN (SELECT changeset_id, min(submitted_at) AS first
                FROM changeset_revision GROUP BY changeset_id) r ON r.changeset_id = c.id
@@ -283,17 +284,19 @@ fn newest_session(c: &Connection, job: i64) -> Result<Value> {
     }))
 }
 
-/// Which agent worked on `job`, and from when: `[{"at", "agent"}]`, the oldest
-/// first. A session that ended before its start did no work. One with the agent of the session before it adds nothing, so
-/// the list has one entry for each change of the agent. An event of the job
-/// names no agent; the page finds it here by the time, so the time has its
-/// milliseconds, as an event does.
+/// Which agent took each step of `job` that an agent took:
+/// `[{"at", "agent"}]`, the oldest first. `at` is the time of the step in
+/// `job.events`. A step of an agent ends its session (`job_session_job_state`
+/// of migration 21) at the time of the step, and no two moves that end
+/// a session have one time (`add_event` of iris-job). So the session names the agent, and no
+/// clock decides it.
 fn agents(c: &Connection, job: i64) -> rusqlite::Result<Value> {
     let mut q = c.prepare_cached(
-        "SELECT started_at, agent FROM (
-           SELECT id, started_at, agent, lag(agent) OVER (ORDER BY id) AS before
-           FROM job_session WHERE job_id = ?1 AND started_at IS NOT NULL)
-         WHERE before IS NULL OR before <> agent ORDER BY id",
+        "SELECT s.ended_at, s.agent FROM job_session s
+         WHERE s.job_id = ?1 AND s.end_reason = 'job_state'
+           AND EXISTS (SELECT 1 FROM job_event e
+                       WHERE e.job_id = s.job_id AND e.by = 'agent' AND e.at = s.ended_at)
+         ORDER BY s.id",
     )?;
     let rows = q.query_map([job], |r| {
         Ok(json!({ "at": iris_job::rfc3339(r.get(0)?), "agent": r.get::<_, String>(1)? }))
@@ -305,7 +308,7 @@ fn sql(e: rusqlite::Error) -> Error {
     Error::Store(e.into())
 }
 
-/// One changeset of a job: `{"id", "at", "state", "why", "actions"}`.
+/// One changeset of a job: `{"id", "at", "agent", "state", "why", "actions"}`.
 fn summary(r: &rusqlite::Row) -> rusqlite::Result<Value> {
     let actions: Option<String> = r.get(4)?;
     let actions: Value = actions
@@ -314,6 +317,7 @@ fn summary(r: &rusqlite::Row) -> rusqlite::Result<Value> {
     Ok(json!({
         "id": iris_changeset::format_changeset_id(r.get(0)?),
         "at": iris_job::rfc3339(r.get(1)?),
+        "agent": r.get::<_, Option<String>>(5)?,
         "state": r.get::<_, String>(2)?,
         "why": r.get::<_, Option<String>>(3)?,
         "actions": actions,

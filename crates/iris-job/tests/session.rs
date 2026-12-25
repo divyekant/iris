@@ -251,7 +251,7 @@ fn a_finish_after_an_answer_ahead_of_the_clock_ends_the_job() {
         finish(&store, job, by, end, None, NOW).unwrap();
         let j = get(&store, job).unwrap();
         assert_eq!((j.state, j.end), (State::Done, Some(end)));
-        assert_eq!(j.updated_ms, NOW + 1);
+        assert_eq!(j.updated_ms, NOW + 2);
     }
     // A clock that went back 5 s: the agent still ends its job.
     let (_d, store, job) = setup("fin-agent");
@@ -542,6 +542,11 @@ fn a_question_keeps_its_short_answers() {
         "'[1]'",
         "'[null]'",
         "'[\"a\",[]]'",
+        "'[\"\"]'",
+        "'[\"a\",\"\"]'",
+        "'[\"abcdefghijklmnopqrstuvwxy\"]'",
+        "'[\"a\",\"abcdefghijklmnopqrstuvwxy\"]'",
+        "'[\"a\\u0000abcdefghijklmnopqrstuvwxy\"]'",
     ] {
         assert!(!add("needs_you", "agent", "question='Q?'", bad), "{bad}");
     }

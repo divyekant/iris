@@ -255,6 +255,7 @@ async fn one_job_with_its_changesets_and_the_mail_of_its_waits() {
     let f = iris_changeset::format_changeset_id;
     assert_eq!(cs, [f(sooner), f(later)], "the first submit first");
     let c = &v["changesets"][0];
+    assert_eq!(c["agent"], "Claude Code");
     assert_eq!(c["why"], "Old news.");
     // The policy of the first start proposes the action: it waits for you.
     assert_eq!(c["state"], "open");
@@ -564,9 +565,10 @@ async fn one_job_names_its_newest_session() {
 }
 
 /// Card R6-27: a step of a job can be of an agent before the newest one. The
-/// page finds it by the time: one entry for each change of the agent.
+/// session that the step ended names its agent, so the clock decides nothing:
+/// here each step has one millisecond, and then the clock goes back.
 #[tokio::test]
-async fn one_job_names_each_agent_that_worked_on_it() {
+async fn one_job_names_the_agent_of_each_step_on_any_clock() {
     let dir = temp("agents");
     let s = store(&dir);
     let job = iris_job::create(&s, "Get the contract.", None, NOW).unwrap();
@@ -574,39 +576,48 @@ async fn one_job_names_each_agent_that_worked_on_it() {
     let uri = format!("/api/jobs/{}", iris_job::format_job_id(job));
     assert_eq!(get(&s, &uri).await.1["agents"], json!([]));
 
-    let run = |job, agent, at| {
-        let id = iris_job::register(&s, job, agent, at - 5000).unwrap();
+    let open = |job, agent, at| {
+        let id = iris_job::register(&s, job, agent, at).unwrap();
         iris_job::start(&s, id, at).unwrap();
-        iris_job::end(&s, id, iris_job::EndReason::Exit, Some(0), at + 1).unwrap();
-        iris_job::reap(&s, id, at + 1).unwrap();
+        id
     };
-    run(job, "codex", NOW + 10_000);
-    run(other, "claude-code", NOW + 20_000);
-    run(job, "codex", NOW + 30_000);
-    run(job, "iris", NOW + 40_000);
-    // A session that never started did no work.
-    let id = iris_job::register(&s, job, "claude-code", NOW + 45_000).unwrap();
-    iris_job::end(
-        &s,
-        id,
-        iris_job::EndReason::LaunchFailed,
-        None,
-        NOW + 45_001,
-    )
-    .unwrap();
-    iris_job::reap(&s, id, NOW + 45_001).unwrap();
-    run(job, "codex", NOW + 50_000);
-    // An event and the next agent can be in one second: the page needs the milliseconds.
-    run(job, "claude-code", NOW + 50_900);
-    let at = |s: i64| format!("2026-11-16T00:00:{s}.000Z");
+    let ask = |job, agent, at| {
+        let id = open(job, agent, at);
+        iris_job::session_ask(&s, id, job, "Which one?", &[], at).unwrap();
+        iris_job::reap(&s, id, at).unwrap();
+        iris_job::answer(&s, job, "This one", None, at).unwrap();
+    };
+    let order = ["codex", "iris", "codex", "claude-code"];
+    for (i, agent) in order.into_iter().enumerate() {
+        ask(job, agent, NOW - 1000 * i64::from(i > 1));
+        ask(other, "other", NOW);
+        // A session that ended with no step of its agent names nothing.
+        let id = open(job, "nobody", NOW);
+        iris_job::end(&s, id, iris_job::EndReason::Exit, Some(0), NOW).unwrap();
+        iris_job::reap(&s, id, NOW).unwrap();
+    }
+    // The engine asks at the due date, on a clock that went back to the time of
+    // the last step of an agent. That move is of no agent.
+    open(job, "nobody", NOW);
+    iris_job::edit(&s, job, "Get the contract.", Some(NOW - 5000), NOW).unwrap();
+    let last = iris_job::events(&s, job).unwrap();
+    let last = last.iter().rfind(|e| e.question.is_some()).unwrap().at_ms;
+    assert_eq!(iris_job::move_due(&s, last).unwrap().moved.len(), 1);
+
+    let v = get(&s, &uri).await.1;
+    let steps: Vec<&Value> = v["job"]["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|e| e["by"] == "agent")
+        .map(|e| &e["at"])
+        .collect();
+    let agents = v["agents"].as_array().unwrap();
+    assert_eq!(v["job"]["state"], "needs_you");
+    assert_eq!(agents.iter().map(|a| &a["at"]).collect::<Vec<_>>(), steps);
     assert_eq!(
-        get(&s, &uri).await.1["agents"],
-        json!([
-            { "at": at(10), "agent": "codex" },
-            { "at": at(40), "agent": "iris" },
-            { "at": at(50), "agent": "codex" },
-            { "at": "2026-11-16T00:00:50.900Z", "agent": "claude-code" },
-        ])
+        agents.iter().map(|a| &a["agent"]).collect::<Vec<_>>(),
+        order
     );
 }
 

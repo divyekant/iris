@@ -283,7 +283,13 @@ fn add_event(c: &Connection, job: i64, state: State, by: By, m: Move, now_ms: i6
     let Some((current, updated)) = found else {
         return Err(Error::NotFound);
     };
-    let now_ms = if current == State::NeedsYou.as_str() {
+    let now_ms = if state != State::Working {
+        // A move that ends the session of the job is later than each earlier
+        // move, also when the clock goes back or gives the same millisecond
+        // twice. So the end of a session names one move, and a move of an
+        // agent names its session.
+        now_ms.max(updated.saturating_add(1))
+    } else if current == State::NeedsYou.as_str() {
         now_ms.max(updated)
     } else {
         now_ms
@@ -498,18 +504,16 @@ fn ask_options_in(
     now_ms: i64,
 ) -> Result<()> {
     check_options(options).map_err(Error::Refused)?;
-    // A question is later than each earlier event of its job, so the
-    // `updated` time of a job in `needs_you` names one question: an answer
-    // binds to it ([`Asked`]), even when the clock gives the same
-    // millisecond twice.
-    let at = now_ms.max(get_in(c, job)?.updated_ms.saturating_add(1));
+    // [`add_event`] makes a question later than each earlier event of its
+    // job, so the `updated` time of a job in `needs_you` names one question:
+    // an answer binds to it ([`Asked`]).
     let m = Move {
         question: Some(question),
         options,
         why,
         ..Move::default()
     };
-    add_event(c, job, State::NeedsYou, By::Agent, m, at)
+    add_event(c, job, State::NeedsYou, By::Agent, m, now_ms)
 }
 
 /// The engine (a reply or the end of the wait) or the person ends the wait.
@@ -711,11 +715,9 @@ pub fn finish_in(
         why,
         ..Move::default()
     };
-    // The end is never before the newest event: an ask can set the time of
-    // the job 1 ms after the clock, an answer keeps it, and a clock can go
-    // back. The move to `done` must not fail for that (#356).
-    let at = now_ms.max(get_in(c, job)?.updated_ms);
-    add_event(c, job, State::Done, by, m, at)
+    // [`add_event`] makes the end later than each earlier event, so a clock
+    // that goes back does not fail it (#356).
+    add_event(c, job, State::Done, by, m, now_ms)
 }
 
 const JOB_COLUMNS: &str =
