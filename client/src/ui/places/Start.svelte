@@ -3,7 +3,7 @@
   with no places around it. The iris grows with the copy, and it is complete only when the copy is complete.
 -->
 <script lang="ts">
-  import type { Status } from "../../api";
+  import type { Account, Status } from "../../api";
   import { across, copying, signIn } from "../../format";
   import { todo } from "../accounts";
   import { dock } from "../dock.svelte.ts";
@@ -37,7 +37,8 @@
   const real = $derived(now && step(now, setting.data, first.kept));
   const at = $derived(real === "cost" && first.again === "model" ? "model" : real);
   const stop = $derived(now && halted(now));
-  const account = $derived(now && (stop ?? copying(now)[0] ?? now.accounts[0]));
+  /** The mailbox that copies now, or that is ready. Undefined: each copy that is not complete stopped. */
+  const account = $derived(now && (copying(now)[0] ?? (stop ? undefined : now.accounts[0])));
   const part = $derived(now ? copied(now) : 0);
   const mails = $derived(now?.messages ?? { fetched: 0, total: 0, understood: 0 });
   // The phone shows the upper half of the iris. It turns, so that the place where it grows is always in sight.
@@ -75,7 +76,7 @@
   const back = (act: () => void) => ({ label: "Back", local: true, act });
   const bar = $derived.by((): Bar | undefined => {
     // A stopped copy needs the sign-in first. The other steps do not wait for it.
-    if (at === "copy") return { main: { label: "Go on", tone: stop ? undefined : "go", local: true, act: () => goes("read") } };
+    if (at === "copy") return { main: { label: "Go on", tone: stop && !account ? undefined : "go", local: true, act: () => goes("read") } };
     if (at === "model") {
       const saved = !!setting.data?.model && !form.dirty;
       return {
@@ -101,6 +102,14 @@
 
 {#snippet skip(text: string)}<p class="note">{text} <Way label="Do this later" act={() => goes("done")} /></p>{/snippet}
 
+{#snippet again(of: Account)}
+  {@const next = todo(of)}
+  {#if next}
+    <div class="box look"><b>{next.title}</b><span>{next.how}</span></div>
+    <Command text={next.command} />
+  {/if}
+{/snippet}
+
 <div class="start" data-k="start">
   <div class="left" data-tauri-drag-region><div class="eyes" style:transform={screen.small ? `rotate(${turn}deg)` : undefined}><Iris part={Math.max(0.04, part)} late={!!stop} /></div></div>
   <main class="pane" bind:this={side}>
@@ -121,26 +130,27 @@
               <h1 class="voice">Connect your mailbox.</h1>
               <p class="lead">Iris copies your mail to the machine that runs it. The copy changes nothing in your mailbox.</p>
               <Connect />
-            {:else if at === "copy" && account && now}
-              {#if stop}
-                {@const next = todo(stop)}
+            {:else if at === "copy" && now}
+              {#if stop && !account}
                 <h1 class="voice">The copy stopped.</h1>
                 <p class="lead">{signIn(stop).who} stopped the sign-in of {stop.address}. Iris copied {n(mails.fetched)} of {mails.total ? n(mails.total) : "all"} mails{across(now)}.</p>
-                {#if next}
-                  <div class="box look"><b>{next.title}</b><span>{next.how}</span></div>
-                  <Command text={next.command} />
-                {/if}
+                {@render again(stop)}
                 <p class="note">Nothing in your mailbox changed. After you sign in, the copy goes on from here. This page goes on by itself.</p>
-              {:else if part === 1}
+              {:else if account && part === 1}
                 <h1 class="voice">Your mail is here.</h1>
                 <p class="lead">Iris copied {some(mails.fetched, "mail")} from {account.address}{across(now) && " and your other accounts"}.</p>
                 <p class="note">Iris only reads. Nothing in your mailbox changed.</p>
-              {:else}
+              {:else if account}
                 <h1 class="voice">Iris copies your mail.</h1>
                 <p class="lead">{#if mails.total}{n(mails.fetched)} of {n(mails.total)} mails{across(now) || ` from ${account.address}`}.{:else}Iris looks at how much mail {account.address} has.{/if}</p>
                 <Track {part} label="Mails that Iris copied" />
                 {#if copies(account) === "failed"}<div class="box" role="status"><b>The last try failed</b><span>Iris tries again each minute. What it copied stays.</span></div>{/if}
                 <p class="note">Iris only reads. Nothing in your mailbox changes. The copy goes on while you do the next step.</p>
+                {#if stop}
+                  <h2 class="voice">One copy stopped.</h2>
+                  <p class="note">{signIn(stop).who} stopped the sign-in of {stop.address}. After you sign in, its copy goes on.</p>
+                  {@render again(stop)}
+                {/if}
               {/if}
             {:else if at === "model"}
               <h1 class="voice">Choose what reads your mail.</h1>
@@ -170,7 +180,7 @@
               <Lost of={now ? setting : status} what={now ? "the setting of the AI" : "how far the copy is"} />
             {/if}
             {#if stop && stage === 2}
-              <div class="box look"><b>The copy stopped</b><span>{signIn(stop).who} stopped the sign-in of {stop.address}.</span><span class="two"><Btn label="Sign in again" tiny act={() => goes("begun", true)} /></span></div>
+              <div class="box look"><b>{account ? "One copy stopped" : "The copy stopped"}</b><span>{signIn(stop).who} stopped the sign-in of {stop.address}.</span><span class="two"><Btn label="Sign in again" tiny act={() => goes("begun", true)} /></span></div>
             {/if}
           </div>
           {#if bar && !screen.small}<Answers {...bar} />{/if}

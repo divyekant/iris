@@ -1,7 +1,7 @@
 // The first start: which of its steps is the one of now. The engine knows most of it, so a page load, or a command in the
 // terminal, always goes on at the right step (docs/specs/2026-12-25-new-look.md, "The places").
 import type { Account, Status } from "../api";
-import { copying, unfinished } from "../format";
+import { unfinished } from "../format";
 import { money, type ModelSetting } from "./settings";
 
 /**
@@ -31,8 +31,8 @@ export function step(status: Pick<Status, "accounts">, setting: ModelSetting | u
   return money(setting) ? "cost" : "ready";
 }
 
-/** The account whose sign-in ended before its first copy was complete, when no other account copies. */
-export const halted = (status: Status): Account | undefined => (copying(status).length ? undefined : unfinished(status)[0]);
+/** An account whose sign-in ended before its first copy was complete. Only the person can help it, also while other accounts copy. */
+export const halted = (status: Status): Account | undefined => unfinished(status).find((a) => a.state === "needs_sign_in");
 
 /** How much of the mail is on this machine, from 0 to 1. It is 1 only when each copy is complete. */
 export function copied(status: Status): number {

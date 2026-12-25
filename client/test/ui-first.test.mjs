@@ -61,10 +61,10 @@ test("the copy is complete only when each mailbox is complete", () => {
   assert.equal(copied(status([box({ mirror_ready_at: READY })])), 1);
 });
 
-test("the copy stopped only when no mailbox copies", () => {
+test("a copy that stopped needs the person, also while another mailbox copies", () => {
   const ended = box({ state: "needs_sign_in" });
   assert.equal(halted(status([ended])), ended);
-  assert.equal(halted(status([ended, box({ id: 2 })])), undefined);
+  assert.equal(halted(status([ended, box({ id: 2 })])), ended);
   assert.equal(halted(status([box({ state: "needs_sign_in", mirror_ready_at: READY })])), undefined);
   assert.equal(halted(status([box()])), undefined);
 });

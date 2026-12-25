@@ -150,6 +150,23 @@ test("a copy that stopped is yellow at its step, and the page goes on after the 
   await page.done();
 });
 
+test("one mailbox copies and one stopped: the page shows the copy, and the way to sign in at each step", async () => {
+  const other = box({ id: 2, address: "work@example.com", state: "needs_sign_in" });
+  for (const accounts of [[box(), other], [other, box()]]) {
+    const page = await start(PHONE, { say: { ...connected.say, accounts } }, { kept: "begun" });
+    await title(page, "Iris copies your mail.");
+    await page.getByText("Google stopped the sign-in of work@example.com.").waitFor();
+    assert.equal(await page.locator("main .command code").innerText(), "iris account add client.json");
+    await press(page, "Go on");
+    await title(page, "Choose what reads your mail.");
+    await page.getByText("One copy stopped").waitFor();
+    await press(page, "Sign in again");
+    await title(page, "Iris copies your mail.");
+    assert.deepEqual(await misfits(page), []);
+    await page.done();
+  }
+});
+
 test("the iris is complete only when the copy is complete", async () => {
   const page = await start(DESKTOP, { ...connected, model: { ...HOSTED, budget_left: "5" } }, { kept: "read" });
   await title(page, "Your newest mail is here.");
@@ -213,8 +230,18 @@ test("a browser that blocks its storage can do each step", async () => {
   await title(page, "Iris copies your mail.");
   await press(page, "Go on");
   await title(page, "Choose what reads your mail.");
-  await press(page, "Do this later");
+  // No AI is set, so a page load starts at the copy.
+  await page.reload();
+  await title(page, "Iris copies your mail.");
+  await press(page, "Go on");
+  await title(page, "Choose what reads your mail.");
+  // The engine has the AI, but no amount for it: the brief opens and asks for the money.
+  page.engine.model = { ...HOSTED, budget_left: null };
+  page.engine.say = { ...page.engine.say, model: true, waits_model: 3 };
+  await page.reload();
   await page.getByRole("navigation", { name: "Places" }).waitFor();
+  await page.getByText("Say how much Iris may spend").first().waitFor();
+  assert.equal(await page.locator(".start").count(), 0);
   await page.done();
 });
 
