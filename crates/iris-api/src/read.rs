@@ -369,6 +369,8 @@ pub struct Bundle {
     pub rule: u32,
     /// The name of the rule in the active policy.
     pub name: String,
+    /// What "Done" takes: the `takes` of [`crate::SkipBody`].
+    pub takes: String,
     #[serde(flatten)]
     pub section: Section,
 }
@@ -1074,40 +1076,56 @@ fn bundle_sql(now: i64, rule: u32) -> (String, String) {
     )
 }
 
-/// The IDs of the feed items of the bundle of `rule` from the
-/// item row `newest` on, in the order of the bundle. What stands above
-/// `newest` is new for the person. A possible duplicate shows in the row of its
-/// original, so it comes with it. Nothing when `newest` is not in the bundle
-/// any more: then the person saw another list. Also the count of the things of
-/// each form from `newest` on, as the bundle counts them.
-pub(crate) fn unread_of_bundle(
+/// The most letters that one "Done" on a bundle takes. The text of [`takes`] is then
+/// at most about 10 KB.
+pub const BUNDLE_DONE: usize = 1000;
+
+/// The rows of the letters (`feed`) of the bundle of `rule`, in the order of the
+/// bundle, at most [`BUNDLE_DONE`]. A possible duplicate shows in the row of its
+/// original, so it comes with it. `only`: no letter that is not one of these.
+pub(crate) fn letters_of_bundle(
     c: &rusqlite::Connection,
     rule: u32,
-    newest: i64,
+    only: Option<&[i64]>,
     now: i64,
-) -> iris_store::Result<(Vec<String>, i64)> {
+) -> iris_store::Result<Vec<i64>> {
     let (filter, order) = bundle_sql(now, rule);
     let twins = twins_of("done", &tails(now));
     let mut st = c.prepare(&format!(
         "WITH RECURSIVE
-           b AS MATERIALIZED (SELECT id, form, row_number() OVER (ORDER BY {order}) AS place FROM item WHERE {filter}),
            done(id, place) AS (
-             SELECT id, place FROM b WHERE form = 'feed' AND place >= (SELECT place FROM b WHERE id = ?1)
+             SELECT id, place FROM
+               (SELECT id, form, row_number() OVER (ORDER BY {order}) AS place FROM item WHERE {filter})
+              WHERE form = 'feed'
              UNION
              SELECT d.id, done.place FROM done {twins})
-         SELECT item.doc ->> '$.id',
-                (SELECT count(*) FROM b WHERE place >= (SELECT place FROM b WHERE id = ?1))
-           FROM done JOIN item ON item.id = done.id
-          WHERE item.form = 'feed'
-          ORDER BY done.place, done.id"
+         SELECT item.id FROM done JOIN item ON item.id = done.id
+          WHERE item.form = 'feed' AND (?1 IS NULL OR item.id IN (SELECT value FROM json_each(?1)))
+          ORDER BY done.place, done.id LIMIT {BUNDLE_DONE}"
     ))?;
-    let mut from = 0;
-    let ids = st.query_map([newest], |r| {
-        from = r.get(1)?;
-        r.get(0)
-    })?;
-    let ids = ids.collect::<rusqlite::Result<_>>()?;
-    Ok((ids, from))
+    let only = only.map(|ids| serde_json::json!(ids).to_string());
+    let ids = st.query_map([only], |r| r.get(0))?;
+    Ok(ids.collect::<rusqlite::Result<_>>()?)
+}
+
+/// What "Done" takes of the bundle as it is now: a text that the client gives back
+/// to [`crate::skip_bundle`]. So "Done" never takes a letter that came into the
+/// bundle after the read, also not an older one that a change of the rules moved.
+fn takes(c: &rusqlite::Connection, rule: u32, now: i64) -> iris_store::Result<String> {
+    let ids = letters_of_bundle(c, rule, None, now)?;
+    Ok(ids.iter().map(i64::to_string).collect::<Vec<_>>().join(","))
+}
+
+/// The rows of a text of [`takes`], or `None` when it is no such text.
+pub(crate) fn taken(text: &str) -> Option<Vec<i64>> {
+    let ids: Vec<i64> = match text {
+        "" => Vec::new(),
+        _ => text
+            .split(',')
+            .map(|n| n.parse().ok().filter(|id: &i64| *id > 0))
+            .collect::<Option<_>>()?,
+    };
+    (ids.len() <= BUNDLE_DONE).then_some(ids)
 }
 
 /// The section name of the items that a `hide` rule leaves out of the brief.
@@ -1478,6 +1496,7 @@ pub fn brief(store: &Store, now: i64) -> Result<Brief> {
             bundles.push(Bundle {
                 rule,
                 name: rule_name(&policy, rule),
+                takes: takes(c, rule, now)?,
                 section,
             });
         }
@@ -1552,6 +1571,8 @@ pub struct BundleState {
     /// The changeset of the last `skip` of the bundle, while the person can
     /// take it back.
     pub undo: Option<String>,
+    /// As in [`Bundle`].
+    pub takes: String,
 }
 
 /// The name of the rule `rule`, or `Rule <id>` when the policy has no such rule.
@@ -1610,6 +1631,7 @@ pub fn brief_section(
         let state = BundleState {
             name: rule_name(&policy, r),
             undo: crate::verbs::bundle_done(c, r)?,
+            takes: takes(c, r, now)?,
         };
         Ok(Some((page, Some(state))))
     })?;

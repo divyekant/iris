@@ -153,12 +153,15 @@ source, as now.
 
 ### The endpoints of Later
 
-`POST /api/later {"id", "until", "seen"}`. `seen` is optional. It names what the person saw of
-a conversation (each mail) or of a new person (the newest mail, `newest` of the gate and of
-`GET /api/senders/{id}`). When the thing has a mail that the person did not see, the answer is
-a 409, in the same write transaction, and nothing changes. Without `seen` there is no such
-check: an agent and an old client set the thing aside as it is. `until` is a day (`YYYY-MM-DD`) after today in the time
-zone of the owner. In one write transaction, the engine checks that the thing waits, reads
+`POST /api/later {"id", "until", "seen"}`. `seen` is optional, for a conversation and for a new
+person. The rule: a mail that came after the page or the row of the person was read never goes
+away with their answer. `seen` says what was there at that read. For a conversation it has
+each mail, also one that the page folds or only counts. For a new person it has the mail that
+came last (`newest` of the gate and of `GET /api/senders/{id}`), because the page shows the
+newest 5 mails by date and says how many there are. When the thing has a later mail, the
+answer is a 409, in the same write transaction, and nothing changes. Without `seen` there is
+no such check: an agent and an old client set the thing aside as it is. `until` is a day
+(`YYYY-MM-DD`) after today in the time zone of the owner. In one write transaction, the engine checks that the thing waits, reads
 "newest" as the mark, ends the row that is not ended, and adds the new row. If the thing is
 away already with the same day, nothing changes. The answer is the entry of the list below,
 with `record`: the ID of the new row, or `null` when nothing changed. A client gives it to
@@ -188,7 +191,7 @@ The answer is `{"id"}`.
 | `until` is no day or is not after today; an ID of another kind, or no ID; `seen` for another kind | 400 |
 | No such thing | 404 |
 | Set aside: the thing does not wait now, or the commitment is not open or deferred | 409 |
-| Set aside with `seen`: the thing has a mail that the person did not see | 409 |
+| Set aside with `seen`: a mail came after the person looked | 409 |
 | Remove: the undo of a `defer` is refused | 409 |
 
 `GET /api/later?limit=&after=` gives `{"count", "things", "next"}`, the first day first.
@@ -288,7 +291,8 @@ or 409, and nothing changes.
 
 | Case | Result | Test |
 |---|---|---|
-| A mail arrives between the look of the person and the POST | The mark covers the mail, so the thing stays away. The day still brings it back. A limit issue records it | `later_mark_is_of_the_write` |
+| A mail arrives between the look of the person and the POST, with `seen` | 409, nothing changes, and the page shows the mail | `later_refuses_what_the_person_did_not_see` |
+| The same, without `seen` or for a thing of another kind | The mark covers the mail, so the thing stays away. The day still brings it back. A limit issue records it | `later_mark_is_of_the_write` |
 | Two tabs set the same thing aside | The writes run one after the other. The last day wins, and one row is not ended | `later_twice_keeps_one_row` |
 | A POST is sent again after a lost answer, or two come at the same time | No second row or ledger entry. The answer has the same thing, with `record: null`. For a `defer` of the page of a task, it has the same `entry` | `later_twice_keeps_one_row`, `the_same_request_at_the_same_time_is_one_decision`, `the_same_defer_again_is_one_decision` |
 | A rule approved one action of a change that is away. Its policy changes, and the action goes back to review | The change shows, with no new revision | `an_action_that_goes_back_to_review_shows_the_change` |

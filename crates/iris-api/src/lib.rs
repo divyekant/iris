@@ -853,7 +853,7 @@ async fn post_item_undo(
     Ok(undo_decision(&s, &id, &b, now_ms())?.map_or_else(not_found, |d| Json(d).into_response()))
 }
 
-/// The person read a bundle: skip its feed items, from the newest one that the person saw on.
+/// The person read a bundle: skip the letters that it had when the person saw it.
 async fn post_skip(
     State(s): State<Arc<Store>>,
     Path(section): Path<String>,
