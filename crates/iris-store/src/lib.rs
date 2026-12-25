@@ -543,7 +543,7 @@ impl Store {
     }
 
     /// Run `f` on a read connection. The connection sees one snapshot for
-    /// the duration of each statement.
+    /// the duration of each statement. See [`Store::read_snapshot`].
     pub fn read<T>(&self, f: impl FnOnce(&Connection) -> Result<T>) -> Result<T> {
         // The first free reader; wait only when both are busy.
         let conn = self.readers[1]
@@ -551,6 +551,13 @@ impl Store {
             .or_else(|_| self.readers[0].try_lock())
             .unwrap_or_else(|_| lock(&self.readers[0]));
         f(&conn)
+    }
+
+    /// Run `f` in one read transaction: all its statements see the same
+    /// snapshot. Use it for each answer that puts together two reads, for
+    /// example a page of a list and the count of the list.
+    pub fn read_snapshot<T>(&self, f: impl FnOnce(&Connection) -> Result<T>) -> Result<T> {
+        self.read(|conn| f(&*conn.unchecked_transaction()?))
     }
 
     /// Run `f` in one read transaction with a spool file as its output, then

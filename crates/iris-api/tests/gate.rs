@@ -532,6 +532,20 @@ async fn the_gate_pages_by_sender() {
     let order: Vec<&str> = seen.iter().map(|s| s.0.as_str()).collect();
     // Bo and Ana share the talk at 30 s, then Shop (9 s) and Cy (8 s).
     assert_eq!(order, vec!["p-2", "p-1", shop.as_str(), cy.as_str()]);
+    // Each sender has the date of its newest mail (card R6-41). An item with
+    // no dated mail keeps its place and gives no date.
+    let g_page = g.get("/api/gate").await;
+    let latest = |id: &str| {
+        let list = g_page["senders"].as_array().unwrap();
+        list.iter().find(|s| s["id"] == id).unwrap()["latest"].clone()
+    };
+    assert_eq!(latest("p-2"), "1970-01-01T00:00:30Z");
+    assert_eq!(latest(&shop), "1970-01-01T00:00:09Z");
+    assert_eq!(latest(&cy), "1970-01-01T00:00:08Z");
+    g.exec("UPDATE message SET internal_date = NULL WHERE id = 9", []);
+    let page = g.get("/api/gate").await;
+    let last = page["senders"].as_array().unwrap().last().unwrap();
+    assert_eq!((&last["id"], &last["latest"]), (&json!(shop), &Value::Null));
     // Cy has four asks: the page gives the count and the newest three.
     assert_eq!(seen[3].1, 4);
     assert_eq!(seen[3].2.len(), 3);

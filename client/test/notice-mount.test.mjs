@@ -76,7 +76,7 @@ test("the Rules screen has a group for notify rules", async () => {
 
 test("with the props of App, the notices load from the engine, and a later poll adds new ones", async () => {
   let list = copy(fx.notices).slice(1, 2);
-  const asked = serve((path) => (path === "notices" ? [200, list] : [404, {}]));
+  const asked = serve((path) => (path === "notices" ? [200, { count: list.length, notices: list, next: null }] : [404, {}]));
   const view = await mount("/src/views/Notices.svelte", {});
   try {
     await until(() => cards(view).length === 1);

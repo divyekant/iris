@@ -1093,7 +1093,7 @@ pub fn records(store: &Store) -> Result<serde_json::Map<String, Value>> {
 pub fn brief(store: &Store, now: i64) -> Result<Brief> {
     let [you_owe, owed, conversations, feed, signals, strangers] = section_sql(now);
     let tails = tails(now);
-    let brief = store.read(|c| {
+    let brief = store.read_snapshot(|c| {
         let section =
             |sql: &(String, String)| read_section(c, sql, &tails, MAX_LIMIT, None).map(|(s, _)| s);
         let records = count_records(c, SHOWN)?;
@@ -1216,7 +1216,7 @@ pub fn brief_section(
         .map(|token| decode_cursor(token, name, sort_keys(&sql.1).len()))
         .transpose()?;
     let rule = bundle_rule(name);
-    let read = store.read(|c| {
+    let read = store.read_snapshot(|c| {
         let page = read_section(c, sql, &tails(now), limit + 1, after.as_deref())?;
         // A bundle is there while the active policy has its `bundle` rule,
         // or while an item is in it (until the next attention refresh).

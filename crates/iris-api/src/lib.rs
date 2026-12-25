@@ -1316,8 +1316,12 @@ async fn post_dismiss(
     Ok(Json(blocking(move || policy::dismiss(&s, b.id, now_s())).await?).into_response())
 }
 
-async fn get_notices(State(s): State<Arc<Store>>) -> Result<Response> {
-    Ok(Json(notices(&s)?).into_response())
+async fn get_notices(
+    State(s): State<Arc<Store>>,
+    q: std::result::Result<Query<PageQuery>, QueryRejection>,
+) -> Result<Response> {
+    let q = query(q)?;
+    Ok(Json(notices(&s, q.limit.unwrap_or(50), q.after.as_deref())?).into_response())
 }
 
 async fn post_notice_done(

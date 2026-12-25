@@ -37,7 +37,7 @@ pub const CODE_TITLE: &str = "Sign-in code";
 /// The most characters of the title and of the text of a notice.
 pub const WORDS_MAX: usize = 200;
 
-/// The most notices that [`list`] gives.
+/// The most notices that [`list`] gives, and the default page of the API.
 pub const LIST_MAX: i64 = 50;
 
 /// One notice: a rule notice (a mail and a rule) or a job notice (a job).
@@ -306,6 +306,16 @@ pub fn list(conn: &Connection) -> Result<Vec<Notice>> {
         conn,
         &format!("WHERE {OPEN} ORDER BY id DESC LIMIT ?1"),
         params![LIST_MAX],
+    )
+}
+
+/// One page of the notices that are open, newest first: at most `limit` with
+/// a row ID smaller than `before`.
+pub fn before(conn: &Connection, before: i64, limit: i64) -> Result<Vec<Notice>> {
+    select(
+        conn,
+        &format!("WHERE {OPEN} AND id < ?1 ORDER BY id DESC LIMIT ?2"),
+        params![before, limit],
     )
 }
 
