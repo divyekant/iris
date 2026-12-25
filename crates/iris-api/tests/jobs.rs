@@ -575,7 +575,8 @@ async fn one_job_names_each_agent_that_worked_on_it() {
     assert_eq!(get(&s, &uri).await.1["agents"], json!([]));
 
     let run = |job, agent, at| {
-        let id = iris_job::register(&s, job, agent, at).unwrap();
+        let id = iris_job::register(&s, job, agent, at - 5000).unwrap();
+        iris_job::start(&s, id, at).unwrap();
         iris_job::end(&s, id, iris_job::EndReason::Exit, Some(0), at + 1).unwrap();
         iris_job::reap(&s, id, at + 1).unwrap();
     };
@@ -583,6 +584,17 @@ async fn one_job_names_each_agent_that_worked_on_it() {
     run(other, "claude-code", NOW + 20_000);
     run(job, "codex", NOW + 30_000);
     run(job, "iris", NOW + 40_000);
+    // A session that never started did no work.
+    let id = iris_job::register(&s, job, "claude-code", NOW + 45_000).unwrap();
+    iris_job::end(
+        &s,
+        id,
+        iris_job::EndReason::LaunchFailed,
+        None,
+        NOW + 45_001,
+    )
+    .unwrap();
+    iris_job::reap(&s, id, NOW + 45_001).unwrap();
     run(job, "codex", NOW + 50_000);
     let at = |s: i64| format!("2026-11-16T00:00:{s}Z");
     assert_eq!(

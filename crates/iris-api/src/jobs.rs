@@ -284,14 +284,14 @@ fn newest_session(c: &Connection, job: i64) -> Result<Value> {
 }
 
 /// Which agent worked on `job`, and from when: `[{"at", "agent"}]`, the oldest
-/// first. A session with the agent of the session before it adds nothing, so
+/// first. A session that ended before its start did no work. One with the agent of the session before it adds nothing, so
 /// the list has one entry for each change of the agent. An event of the job
 /// names no agent; the page finds it here by the time.
 fn agents(c: &Connection, job: i64) -> rusqlite::Result<Value> {
     let mut q = c.prepare_cached(
-        "SELECT registered_at, agent FROM (
-           SELECT id, registered_at, agent, lag(agent) OVER (ORDER BY id) AS before
-           FROM job_session WHERE job_id = ?1)
+        "SELECT started_at, agent FROM (
+           SELECT id, started_at, agent, lag(agent) OVER (ORDER BY id) AS before
+           FROM job_session WHERE job_id = ?1 AND started_at IS NOT NULL)
          WHERE before IS NULL OR before <> agent ORDER BY id",
     )?;
     let rows = q.query_map([job], |r| {
