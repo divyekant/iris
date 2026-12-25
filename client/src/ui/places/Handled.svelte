@@ -1,50 +1,52 @@
 <!-- What Iris did without the person, by their rules, and what the rules keep out of the brief. -->
 <script lang="ts">
-  import { brief, handled, hidden, more } from "../activity.svelte.ts";
-  import { day, things } from "../activity";
-  import { handledRow } from "../did";
+  import { clock, handled, hidden, Steady } from "../activity.svelte.ts";
+  import { decided, handledRow, KEPT } from "../did";
   import { open } from "../nav.svelte.ts";
   import Btn from "../parts/Btn.svelte";
+  import Hint from "../parts/Hint.svelte";
   import Mails from "../parts/Mails.svelte";
   import Page from "../parts/Page.svelte";
   import Way from "../parts/Way.svelte";
+  import { things } from "../activity";
 
   /** This many rows stand on the page before a press. */
   const ROWS = 12;
-  const [list, kept, now] = [handled(), hidden(), brief()];
-  const all = $derived(list.data?.actions ?? []);
+  const [list, kept] = [handled(), hidden()];
+  const time = clock(() => 30_000);
+  // A row keeps its place while its state changes, and a new one waits for a press.
+  const board = new Steady([list, kept], time, () => decided(list.data?.actions ?? [], kept.data?.count, time.now), () => true);
   let long = $state(false);
-  // Each day has its title, as in the list of what happened.
-  const days = $derived.by(() => {
-    const out = new Map<string, typeof all>();
-    for (const a of long ? all : all.slice(0, ROWS)) {
-      const name = a.at ? day(a.at) : "Earlier";
-      out.set(name, [...(out.get(name) ?? []), a]);
-    }
-    return [...out];
+  const days = $derived(board.groups.filter((g) => g.name !== KEPT));
+  const all = $derived(days.reduce((n, g) => n + g.things.length, 0));
+  const shown = $derived.by(() => {
+    let left = long ? Infinity : ROWS;
+    return days.map(({ name, things }) => {
+      const rows = things.slice(0, left);
+      left -= rows.length;
+      return { name, rows: rows.map((t) => handledRow(t.did!)) };
+    }).filter((g) => g.rows.length);
   });
-  // The brief counts the mails, and this list has the changes.
-  const n = $derived(Object.values(now.data?.handled?.verbs ?? {}).reduce((a, b) => a + b, 0));
-  const out = $derived(kept.data?.count ?? 0);
-  const none = $derived(list.data && kept.data && !all.length && !out);
+  const none = $derived(board.empty && board.current);
   const problem = $derived(list.error || kept.error);
+  const news = $derived(board.news + board.moved);
 </script>
 
-<Page title={none ? "Iris did nothing without you yet." : n ? `Iris handled ${things(n, "mail")} for you.` : "What Iris did for you"} voice line={none ? "Your rules say what it can do." : "By your rules, so it did not ask you."}>
-  {#if all.length}
-    {#each days as [title, rows] (title)}
-      <h2 class="voice">{title}</h2>
-      <Mails rows={rows.map(handledRow)} act={(id) => open(id)} />
-    {/each}
-    {#if all.length > ROWS && !long}<p class="more"><Btn label="Show more" tiny act={() => (long = true)} /></p>
-    {:else if list.data?.next}<p class="more"><Btn label="Show more" tiny act={() => void more(list)} /></p>{/if}
-  {/if}
-  {#if out}
-    <h2 class="voice">Kept out of your brief</h2>
+<!-- A rule can decide an action that waits or that the person refused later, so the title does not say that each one is done. -->
+<Page title={none ? "Iris did nothing without you yet." : "What your rules decided"} voice line={none ? "Your rules say what it can do." : "Iris did not ask you about these."}>
+  {#if news}<Hint icon="down" fresh k="news" act={board.show}>{things(news, "new thing")} came in. Show {news === 1 ? "it" : "them"}</Hint>{/if}
+  {#each shown as { name, rows } (name)}
+    <h2 class="voice">{name}</h2>
+    <Mails {rows} act={(id) => open(id)} />
+  {/each}
+  {#if all > ROWS && !long}<p class="more"><Btn label="Show more" tiny act={() => (long = true)} /></p>
+  {:else if all && list.data?.next}<p class="more"><Btn label="Show more" tiny act={() => void board.more(list)} /></p>{/if}
+  {#each board.of(KEPT) as row (row.id)}
+    <h2 class="voice">{KEPT}</h2>
     <p class="fine muted">Iris did not change these mails. You find them in Find.</p>
-    <Mails rows={[{ id: "hidden", name: `${things(out, "thing")} hidden from your brief`, sub: "By your rules", face: { icon: "mail", square: true } }]} act={(id) => open(id)} />
-  {/if}
-  {#if problem}<p class="note" role="alert">Iris could not read what it did. {problem}</p><p class="more"><Btn label="Try again" tiny act={() => (void list.again(), void kept.again())} /></p>{/if}
+    <Mails rows={[{ id: row.id, name: row.title, sub: row.sub, face: row.face }]} act={(id) => open(id)} />
+  {/each}
+  {#if problem}<p class="note" role="alert">Iris could not read what your rules decided. {problem}</p><p class="more"><Btn label="Try again" tiny act={() => (void list.again(), void kept.again())} /></p>{/if}
   <p class="more"><Way label="See your rules" act={() => open("rules")} /></p>
 </Page>
 

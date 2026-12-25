@@ -1,7 +1,7 @@
 // The page of one change that Iris made: who did it, what stands on its card, and its mails (card R6-39).
 import type { HandledAction, Item, LedgerEntry, LedgerMessage, LedgerUnknown, ListedMail } from "../api";
 import { capital, initials, other, party } from "../format";
-import { day, did, nothing, rule, things, who } from "./activity";
+import { day, did, keptRow, nothing, rule, things, who, type Group } from "./activity";
 import { sender } from "./mail";
 import type { MailRow } from "./parts/Mails.svelte";
 import type { ChipLook } from "./parts/types";
@@ -129,6 +129,19 @@ export function handledRow(a: HandledAction): MailRow {
   // An approved action with an entry of the ledger is at work. A failed one can have changed some of its mails.
   const [chip, note]: [ChipLook | undefined, string] = !a.ledger || (a.state !== "approved" && a.state !== "failed") ? [HANDLED[a.state], ""] : a.state === "approved" ? [{ text: "Started", tone: "plain" }, ""] : [HANDLED.failed, `Some ${a.items ? "things" : "mails"} can have changed. `];
   return { id: a.ledger ?? `${a.changeset}/${a.revision}/${a.n}`, name: did(e), sub: `${note}${rule(a)}${a.at ? `, ${clockTime(a.at)}` : ""}`, face: { icon: "iris", square: true }, chip, shut: !a.ledger };
+}
+
+export const KEPT = "Kept out of your brief";
+/** What the rules decided, one group for each day, and what they hide. An action keeps its ID here when it gets its entry of the ledger. */
+export function decided(actions: HandledAction[], hidden = 0, now = new Date()): Group[] {
+  const days = new Map<string, Group>();
+  for (const a of actions) {
+    const name = a.at ? day(a.at, now) : "Earlier";
+    const group = days.get(name) ?? { name, things: [] };
+    group.things.push({ id: `${a.changeset}/${a.revision}/${a.n}`, title: "", sub: "", face: {}, did: a });
+    days.set(name, group);
+  }
+  return [...days.values(), ...(hidden ? [{ name: KEPT, things: [keptRow(hidden)] }] : [])];
 }
 
 /** The name of the rule that hides a thing. The engine writes "Hidden by rule 2: No shop alerts". */

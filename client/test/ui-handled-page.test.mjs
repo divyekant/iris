@@ -42,10 +42,9 @@ const end = async (page) => (assert.deepEqual(page.errors, []), page.close());
 test("what Iris did by the rules, day by day, and each change that started has its page", async () => {
   for (const options of [DESKTOP, PHONE]) {
     const page = await start(options, "#/activity/handled", {
-      brief: { handled: { count: 34, verbs: { archive: 24, label: 6 } } },
       handled: { count: 3, next: null, actions: [action(3, { verb: "label", args: { label: "Receipts" }, messages: 6, reason: "Rule 6 (Receipts) allows label." }), action(2), action(1, { state: "approved", ledger: null, at: "2026-11-16T07:00:00Z" })] },
     });
-    await title(page, "Iris handled 30 mails for you.");
+    await title(page, "What your rules decided");
     await page.locator("[data-k='m:hidden']").waitFor();
     assert.deepEqual(await rows(page), ["Added “Receipts” to 6 mails | Your rule “Receipts”, 7:00 AM", "Archived 12 mails | Your rule “Old newsletters”, 7:00 AM", "Archive 12 mails | Your rule “Old newsletters”, 7:00 AM | Waits", "4 things hidden from your brief | By your rules"]);
     assert.equal(await page.getByRole("button", { name: /^Archive 12 mails/ }).isDisabled(), true);
@@ -54,6 +53,38 @@ test("what Iris did by the rules, day by day, and each change that started has i
     await page.waitForFunction(() => location.hash.endsWith("/l-2"));
     await end(page);
   }
+});
+
+test("an action that waits gets its page when Iris starts it, and a new one waits for a press", async () => {
+  const [first, late] = [action(1, { state: "approved", ledger: null }), action(2, { state: "denied", ledger: null, messages: 2 })];
+  const answers = { "brief/hidden": { count: 0, items: [], next: null }, handled: { count: 2, next: null, actions: [late, first] } };
+  const page = await start(DESKTOP, "#/activity/handled", answers);
+  // No action is done, so the page does not say that Iris handled mail.
+  await title(page, "What your rules decided");
+  await page.locator("[data-k='m:cs-1/1/1']").waitFor();
+  const row = (id) => page.locator(`[data-k='m:${id}'] button`);
+  assert.equal(await row("cs-1/1/1").isDisabled(), true);
+  answers.handled = { count: 3, next: null, actions: [action(3, { messages: 7 }), late, { ...first, ledger: "l-1" }] };
+  await page.clock.runFor(11_000);
+  await row("l-1").waitFor();
+  assert.equal((await rows(page)).length, 2);
+  await page.getByRole("button", { name: "1 new thing came in. Show it" }).click();
+  await page.locator("[data-k='m:l-3']").waitFor();
+  assert.deepEqual((await rows(page)).map((r) => r.split(" | ")[2]), [undefined, "Not done", "Started"]);
+  await row("l-1").click();
+  await page.waitForFunction(() => location.hash.endsWith("/l-1"));
+  await end(page);
+});
+
+test("new actions push a row off the end of the answer, and the row still gets its new state", async () => {
+  let all = Array.from({ length: 60 }, (_, n) => action(60 - n, n === 49 ? { state: "approved", ledger: null } : {}));
+  const page = await start(DESKTOP, "#/activity/handled", { handled: (q) => ({ count: all.length, next: "x", actions: all.slice(0, Number(q.get("limit"))) }) });
+  await button(page, "Show more").click();
+  await page.locator("[data-k='m:cs-11/1/1']").waitFor();
+  all = [action(61), action(62), ...all.map((a) => ({ ...a, state: "applied", ledger: `l-${a.changeset.slice(3)}` }))];
+  await page.clock.runFor(21_000);
+  await page.locator("[data-k='m:l-11']").waitFor();
+  await end(page);
 });
 
 test("with nothing done, the page says so and leads to the rules", async () => {

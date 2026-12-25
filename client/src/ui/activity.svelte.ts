@@ -52,10 +52,18 @@ export const mailsOf = (id: string): Live<LedgerMessages> =>
     const { things, next } = await first<LedgerMessage>(`ledger/${id}/messages?`, () => false, (url) => get<LedgerMessages>(url).then((p) => ({ things: p.messages, next: p.next })));
     return { messages: things, next };
   });
-/** What a rule decided without the person, the newest first. */
+const HANDLED = "handled?";
+let count = 0;
+/** What a rule decided without the person, the newest first. An action that waits can start while the page is open. */
 export const handled = (): Live<HandledPage> =>
-  live("handled?", 0, async () => {
-    const { things, next } = await first<HandledAction>("handled?", () => false, (url) => get<HandledPage>(url).then((p) => ({ things: p.actions, next: p.next })));
+  live(HANDLED, 10 * SECOND, async () => {
+    const { things, next } = await first<HandledAction>(HANDLED, () => false, async (url) => {
+      const page = await get<HandledPage>(url);
+      // New actions push the older ones off the end. The next read has them again, because their rows still stand on the page.
+      if (count && page.count > count) want[HANDLED] += page.count - count;
+      count = page.count;
+      return { things: page.actions, next: page.next };
+    });
     return { count: things.length, actions: things, next };
   });
 /** The things that the rules keep out of the brief, the newest first. */
