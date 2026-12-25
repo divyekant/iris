@@ -1,13 +1,14 @@
 // The page of one change that Iris made: who did it, what stands on its card, and its mails (card R6-39).
-import type { LedgerEntry, LedgerMessage } from "../api";
-import { capital } from "../format";
-import { day, nothing, rule, things, who } from "./activity";
+import type { HandledAction, Item, LedgerEntry, LedgerMessage, LedgerUnknown, ListedMail } from "../api";
+import { capital, initials, other, party } from "../format";
+import { day, did, keptRow, nothing, rule, things, who, type Group } from "./activity";
 import { sender } from "./mail";
 import type { MailRow } from "./parts/Mails.svelte";
+import type { ChipLook } from "./parts/types";
 import { agentName, ago, clockTime } from "./say";
 
 /** The line above the title: "Iris did this, by your rule". */
-export function line(e: LedgerEntry): string {
+export function top(e: LedgerEntry): string {
   if (e.undo_of) return "You undid an earlier change";
   const by = e.author.kind === "agent" ? agentName(e.author.name) : e.author.kind === "local" ? (e.author.name ?? "A tool on your computer") : e.author.kind === "triage" || e.decided_by === "rule" ? "Iris" : "You";
   const how = by === "You" ? "" : e.decided_by === "rule" ? ", by your rule" : e.decided_by === "person" ? ", and you approved it" : "";
@@ -90,8 +91,71 @@ const SAYS: Partial<Record<LedgerMessage["state"], MailRow["chip"]>> = {
 /** A mail of the change, as a line. */
 export function mailRow(m: LedgerMessage, now = new Date()): MailRow {
   const chip = SAYS[m.state];
-  if (m.gone) return { id: m.id, gone: true, name: "This mail is not in Iris any more", sub: "It was moved or deleted", face: "", chip };
+  return { ...line(m, now), chip };
+}
+function line(m: ListedMail, now: Date): MailRow {
+  if (m.gone) return { id: m.id, shut: true, name: "This mail is not in Iris any more", sub: "It was moved or deleted", face: { icon: "mail", square: true } };
   // Iris never repeats the words of a dangerous mail: not its name, and not its subject.
   const who = sender(m.from, false, m.hostile);
-  return { id: m.id, name: who.name, sub: m.hostile ? "This mail looks dangerous" : m.subject?.trim() || "(no subject)", face: who.face, when: ago(m.date, now), chip };
+  return { id: m.id, name: who.name, sub: m.hostile ? "This mail looks dangerous" : m.subject?.trim() || "(no subject)", face: { text: who.face, square: true }, when: ago(m.date, now) };
+}
+
+// A change that Iris could not confirm.
+
+/** The thread of the mail at Gmail, in the mailbox that has it. */
+const atGmail = ({ account, thread }: { account: string; thread: string }) => `https://mail.google.com/mail/?authuser=${encodeURIComponent(account)}#all/${encodeURIComponent(thread)}`;
+/** A mail to check, with the way to it at Gmail. */
+export const unsureRow = (m: LedgerUnknown["messages"][number], now = new Date()): MailRow => ({ ...line(m, now), ...(m.gone && { sub: "Look for it in your mailbox" }), ...(m.gmail && { href: atGmail(m.gmail) }) });
+/** What the person has to know before they look. */
+export function doubt(e: LedgerEntry, gmail: boolean): string {
+  const n = e.unknown ?? 0;
+  const wish = did({ ...e, state: "writing" });
+  return `${gmail ? "Gmail" : "Your mailbox"} did not answer when Iris wanted to ${wish[0].toLowerCase()}${wish.slice(1)}. Look if ${n > 1 ? "these" : e.messages > 1 ? "this one" : "it"} changed.`;
+}
+
+// What Iris did without the person.
+
+const HANDLED: Partial<Record<HandledAction["state"], ChipLook>> = {
+  approved: { text: "Waits", tone: "plain" },
+  held: { text: "On hold", tone: "plain" },
+  failed: { text: "Failed", tone: "late" },
+  undone: { text: "Undone", tone: "plain" },
+  denied: { text: "Not done", tone: "plain" },
+};
+/** A row of an open page that the list of now does not have at its place. Iris does not know why, so it does not repeat the old words: the mail can be dangerous now. */
+export const oldRow = (id: string): MailRow => ({ id, name: "This moved or changed", sub: "You find it in the new list, if it is still there", face: { icon: "mail", square: true }, shut: true });
+/** A change that a rule decided, with only its time, because the day stands above it. It has a page after Iris started it. */
+export function handledRow(a: HandledAction): MailRow {
+  const done = a.state === "applied" || a.state === "undone";
+  const e = { verb: a.verb, args: a.args, messages: a.messages, changed: a.messages, items: a.items ?? 0, title: a.title ?? null, mail: null, skipped: 0, state: done ? "applied" : "writing" } as unknown as LedgerEntry;
+  // An approved action with an entry of the ledger is at work. A failed one can have changed some of its mails.
+  const [chip, note]: [ChipLook | undefined, string] = !a.ledger || (a.state !== "approved" && a.state !== "failed") ? [HANDLED[a.state], ""] : a.state === "approved" ? [{ text: "Started", tone: "plain" }, ""] : [HANDLED.failed, `Some ${a.items ? "things" : "mails"} can have changed. `];
+  return { id: a.ledger ?? `${a.changeset}/${a.revision}/${a.n}`, name: did(e), sub: `${note}${rule(a)}${a.at ? `, ${clockTime(a.at)}` : ""}`, face: { icon: "iris", square: true }, chip, shut: !a.ledger };
+}
+
+export const KEPT = "Kept out of your brief";
+/** What the rules decided, one group for each day, and what they hide. An action keeps its ID here when it gets its entry of the ledger. */
+export function decided(actions: HandledAction[], hidden = 0, now = new Date()): Group[] {
+  const days = new Map<string, Group>();
+  for (const a of actions) {
+    const name = a.at ? day(a.at, now) : "Earlier";
+    const group = days.get(name) ?? { name, things: [] };
+    group.things.push({ id: `${a.changeset}/${a.revision}/${a.n}`, title: "", sub: "", face: {}, did: a });
+    days.set(name, group);
+  }
+  return [...days.values(), ...(hidden ? [{ name: KEPT, things: [keptRow(hidden)] }] : [])];
+}
+
+/** The name of the rule that hides a thing. The engine writes "Hidden by rule 2: No shop alerts". */
+export function hides(item: Item): string {
+  const name = /^Hidden by rule \d+: (.+)$/s.exec(item.attention?.reason ?? "")?.[1];
+  return name ? `Your rule “${name}”` : item.attention?.rule ? `Your rule ${item.attention.rule}` : "Your rule";
+}
+/** The newer things that can be the same as `item`. They are not in the list, so each one stands under it (specification 1, section 7.5). */
+export const twinRows = (item: Item, ids: string[] = []): MailRow[] => ids.map((id) => ({ id, name: "Maybe the same thing again", sub: `Like “${item.title}”`, face: { icon: "mail", square: true } }));
+/** A thing that a rule keeps out of the brief. `why`: the rule stands in the row, because the things have more than one rule. */
+export function hiddenRow(item: Item, why: boolean): MailRow {
+  const who = other(item);
+  const name = who ? party(who) : item.title;
+  return { id: item.id, name, sub: [who && item.title, why && hides(item)].filter(Boolean).join(". "), face: { text: initials(who), square: true } };
 }

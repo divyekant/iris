@@ -171,6 +171,9 @@ pub struct MessageSummary {
 pub struct Message {
     #[serde(flatten)]
     pub summary: MessageSummary,
+    /// The date of the mail provider. The sender chooses `date`, so a screen
+    /// shows this one for hostile mail. `None` when the provider gave none.
+    pub received: Option<String>,
     pub to: Option<String>,
     pub cc: Option<String>,
     /// The clean text (specification 1, section 7.2). `None` before the
@@ -178,8 +181,15 @@ pub struct Message {
     /// text, never as markup.
     pub text: Option<String>,
     pub gone: bool,
+    /// Iris reads the message now, for the first time or again: its marks can
+    /// be of an older content. A release is not possible until that ends
+    /// (`iris_understand::store::release`).
+    pub reading: bool,
     /// The hostile marks of the message (specification 1, section 6.7).
     pub hostile: Vec<String>,
+    /// Why Iris keeps the message out now, with no reason that the person
+    /// released. Empty: the message is not held. See [`holds`].
+    pub holds: Vec<String>,
     /// The kind of the sender row of the `From` address: `person`,
     /// `service`, `stranger` or `hostile` (specification 1, section 6.7). A
     /// sender with no row or no kind yet is a `stranger`. A hostile sender can
@@ -535,6 +545,106 @@ pub fn find(store: &Store, text: &str, open: bool, limit: u32) -> Result<Found> 
     })?)
 }
 
+/// One mail of [`held`]: its summary, and the date that orders the list.
+#[derive(Debug, Serialize)]
+pub struct HeldMail {
+    #[serde(flatten)]
+    pub summary: MessageSummary,
+    /// As [`Message::received`].
+    pub received: Option<String>,
+}
+
+/// One page of [`held`].
+#[derive(Debug, Serialize)]
+pub struct HeldList {
+    /// The count of all hostile mail that is not gone, of any age.
+    pub count: i64,
+    pub messages: Vec<HeldMail>,
+    /// The `after` value of the next page (an `m-` ID), or `None` on the last
+    /// page.
+    pub next: Option<String>,
+}
+
+/// The messages that are not gone, with no mark in `hostile` when the person
+/// released each one: the engine takes the marks away only when it reads the
+/// message again. [`iris_store::hostile_mail!`] reads its rows as `m`.
+const NOT_RELEASED: &str = "(SELECT id, internal_date,
+    CASE WHEN released IS NOT NULL AND json_valid(hostile) AND NOT EXISTS (
+        SELECT 1 FROM json_each(message.hostile) h
+         WHERE h.value NOT IN (SELECT value FROM json_each(message.released)))
+      THEN '[]' ELSE hostile END AS hostile
+  FROM message WHERE gone_at IS NULL) m";
+
+/// The hostile mail that is not gone, newest first (card R6-38): the mail
+/// that `hostile` of the brief counts, with no limit of 7 days. A mail that
+/// the person released is not there, and a mail that only waits for its link
+/// check is not known to be hostile. The order is `received`, because the sender
+/// chooses the date of the header. `after` is the `next` value of the page before. That mail can
+/// leave the list (it is gone, or the person released it), and the next page
+/// still starts after its place.
+pub fn held(store: &Store, limit: u32, after: Option<&str>) -> Result<HeldList> {
+    check_limit(limit)?;
+    let bad = || Error::Query("after is not the next value of a page".into());
+    let after = match after.map(parse_id) {
+        None => None,
+        Some(Some((Kind::Message, row))) => Some(row),
+        Some(_) => return Err(bad()),
+    };
+    store.read_snapshot(|c| {
+        let place = |row| {
+            c.query_row(
+                "SELECT coalesce(internal_date, 0), id FROM message WHERE id = ?1",
+                [row],
+                |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?)),
+            )
+            .optional()
+        };
+        let (date, id) = match after {
+            None => (i64::MAX, i64::MAX),
+            Some(row) => match place(row)? {
+                Some(place) => place,
+                None => return Ok(Err(bad())),
+            },
+        };
+        let count = c.query_row(
+            &format!(
+                "SELECT count(*) FROM {NOT_RELEASED} WHERE {}",
+                iris_store::hostile_mail!()
+            ),
+            [],
+            |r| r.get(0),
+        )?;
+        let mut st = c.prepare(&format!(
+            "SELECT m.id FROM {NOT_RELEASED}
+             WHERE (coalesce(m.internal_date, 0), m.id) < (?1, ?2) AND {}
+             ORDER BY coalesce(m.internal_date, 0) DESC, m.id DESC LIMIT ?3",
+            iris_store::hostile_mail!()
+        ))?;
+        let mut page: Vec<i64> = st
+            .query_map(params![date, id, i64::from(limit) + 1], |r| r.get(0))?
+            .collect::<rusqlite::Result<_>>()?;
+        let more = page.len() > limit as usize;
+        page.truncate(limit as usize);
+        Ok(Ok(HeldList {
+            count,
+            messages: page
+                .iter()
+                .filter_map(|&row| message_row(c, row).transpose())
+                .map(|found| {
+                    found.map(|(summary, more)| HeldMail {
+                        summary,
+                        received: more.received,
+                    })
+                })
+                .collect::<rusqlite::Result<_>>()?,
+            next: page
+                .last()
+                .filter(|_| more)
+                .map(|&row| format_id(Kind::Message, row)),
+        }))
+    })?
+}
+
 /// The summaries of the messages `ids`, in order. A message that the sync
 /// marked gone after the search is left out.
 pub(crate) fn summaries(c: &Connection, ids: &[i64]) -> rusqlite::Result<Vec<MessageSummary>> {
@@ -555,6 +665,43 @@ pub fn message(store: &Store, id: &str) -> Result<Option<Message>> {
     Ok(store.read(|c| Ok(message_in(c, row)?))?)
 }
 
+/// The reasons that hold message `row` now: each mark of `hostile` that the
+/// person did not release, `spam` for the label `SPAM` (also before the
+/// engine sets the mark), `sender` for a `hostile` sender, and `check` while
+/// the message waits for its link check. A reason that has no name here is
+/// `other`, so the list is empty only when no gate of hostile mail
+/// ([`iris_store::hostile_mail!`], [`iris_store::may_be_hostile!`]) holds the
+/// message, or when the person released each mark that holds it.
+fn holds(c: &Connection, row: i64, m: &Message) -> rusqlite::Result<Vec<String>> {
+    let (held, spam, check): (bool, bool, bool) = c
+        .prepare_cached(concat!(
+            "SELECT ",
+            iris_store::hostile_mail!(),
+            " OR ",
+            iris_store::may_be_hostile!(),
+            ", EXISTS (SELECT 1 FROM message_label ml JOIN label l ON l.id = ml.label_id
+                 WHERE ml.message_id = m.id AND l.provider_id = 'SPAM'),
+               EXISTS (SELECT 1 FROM link_check lc WHERE lc.message_id = m.id)
+             FROM message m WHERE m.id = ?1"
+        ))?
+        .query_row([row], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+    let mut all = m.hostile.clone();
+    if spam && !all.iter().any(|mark| mark == "spam") {
+        all.push("spam".into());
+    }
+    if m.sender_kind == "hostile" {
+        all.push("sender".into());
+    }
+    if check {
+        all.push("check".into());
+    }
+    if held && all.is_empty() {
+        all.push("other".into());
+    }
+    all.retain(|reason| !m.released.contains(reason));
+    Ok(all)
+}
+
 /// One message by its row ID, in the transaction of `c`.
 pub(crate) fn message_in(c: &Connection, row: i64) -> rusqlite::Result<Option<Message>> {
     let Some((summary, mut more)) = message_row(c, row)? else {
@@ -563,6 +710,7 @@ pub(crate) fn message_in(c: &Connection, row: i64) -> rusqlite::Result<Option<Me
     more.sender_kind = sender_kind(c, summary.from.address.as_deref())?;
     more.near_copy = near_copy(c, summary.from.address.as_deref())?;
     more.trusted_sender = trusted_sender(c, summary.from.address.as_deref())?;
+    more.holds = holds(c, row, &more)?;
     // The same items as `GET /api/items/{id}` shows: none of hostile mail.
     let mut st = c.prepare_cached(concat!(
         "SELECT i.id, i.form FROM item_source s JOIN item i ON i.id = s.item_id
@@ -1144,16 +1292,16 @@ fn read_section(
     ))
 }
 
-/// The count of each record type that is not gone and whose head matches
-/// `cond`. A possible duplicate pair counts once (specification 1, section
-/// 7.5).
-fn count_records(c: &Connection, cond: &str) -> iris_store::Result<serde_json::Map<String, Value>> {
+/// The count of each record type of the records that match `filter`.
+fn count_records(
+    c: &Connection,
+    filter: &str,
+) -> iris_store::Result<serde_json::Map<String, Value>> {
     let mut records = serde_json::Map::new();
     let mut st = c.prepare(&format!(
         "SELECT json_extract(doc, '$.type'), count(*) FROM item
-         WHERE {} AND {cond}
-         GROUP BY 1 ORDER BY 1",
-        head(RECORD)
+         WHERE {filter}
+         GROUP BY 1 ORDER BY 1"
     ))?;
     for row in st.query_map([], |r| {
         Ok((r.get::<_, Option<String>>(0)?, r.get::<_, i64>(1)?))
@@ -1165,9 +1313,11 @@ fn count_records(c: &Connection, cond: &str) -> iris_store::Result<serde_json::M
 }
 
 /// The count of each record type that is not gone, also of the records
-/// that a rule hides or bundles: the counts of the Records view.
+/// that a rule hides or bundles: the counts of the Records view. Its tables
+/// come from [`items`], which gives each record of a possible duplicate pair,
+/// so each one counts here.
 pub fn records(store: &Store) -> Result<serde_json::Map<String, Value>> {
-    Ok(store.read(|c| count_records(c, "1"))?)
+    Ok(store.read(|c| count_records(c, RECORD))?)
 }
 
 pub fn brief(store: &Store, now: i64) -> Result<Brief> {
@@ -1176,12 +1326,13 @@ pub fn brief(store: &Store, now: i64) -> Result<Brief> {
     let brief = store.read_snapshot(|c| {
         let section =
             |sql: &(String, String)| read_section(c, sql, &tails, MAX_LIMIT, None).map(|(s, _)| s);
-        let records = count_records(c, SHOWN)?;
-        // The same definition as the items that the reads hide (issue 112).
+        // A possible duplicate pair counts once (specification 1, section 7.5).
+        let records = count_records(c, &format!("{} AND {SHOWN}", head(RECORD)))?;
+        // The same mails as in `held`, so that the brief never leads to an
+        // empty list.
         let hostile = c.query_row(
-            concat!(
-                "SELECT count(*) FROM message m
-                 WHERE m.gone_at IS NULL AND m.internal_date >= ?1 AND ",
+            &format!(
+                "SELECT count(*) FROM {NOT_RELEASED} WHERE m.internal_date >= ?1 AND {}",
                 iris_store::hostile_mail!()
             ),
             [now - 7 * DAY_MS],
@@ -1444,7 +1595,8 @@ pub(crate) fn message_row(
         .query_row(
             "SELECT m.thread_id, coalesce(h.date, m.internal_date), h.from_name, h.from_addr,
                     h.subject, h.to_addrs, h.cc_addrs, b.text, m.gone_at IS NOT NULL, m.hostile,
-                    m.released
+                    m.released, m.gone_at IS NULL AND m.understood_at IS NULL,
+                    m.internal_date
              FROM message m LEFT JOIN header h ON h.message_id = m.id
              LEFT JOIN body b ON b.message_id = m.id WHERE m.id = ?1",
             [row],
@@ -1465,13 +1617,16 @@ pub(crate) fn message_row(
                     },
                     Message {
                         summary: empty_summary(),
+                        received: r.get::<_, Option<i64>>(12)?.map(rfc3339),
                         to: r.get(5)?,
                         cc: r.get(6)?,
                         text: r.get(7)?,
                         gone: r.get(8)?,
+                        reading: r.get(11)?,
                         hostile: hostile
                             .and_then(|h| serde_json::from_str(&h).ok())
                             .unwrap_or_default(),
+                        holds: Vec::new(),
                         sender_kind: String::new(),
                         near_copy: None,
                         released: released

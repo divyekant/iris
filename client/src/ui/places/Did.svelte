@@ -5,7 +5,7 @@
   import { own, post, type LedgerEntry } from "../../api";
   import { step, things } from "../activity";
   import { changed, inList, mailsOf, more } from "../activity.svelte.ts";
-  import { card, facts, line, mailRow, redoLabel, undoLabel } from "../did";
+  import { card, facts, mailRow, redoLabel, top, undoLabel } from "../did";
   import { Live, live } from "../load.svelte.ts";
   import { change } from "../motion";
   import { open } from "../nav.svelte.ts";
@@ -144,7 +144,7 @@
 
 {#if e && row}
   {@const { title, text } = card(e, later?.data)}
-  <Page title={row.title} face={row.face} line={line(e)} {bar} {aside}>
+  <Page title={row.title} face={row.face} line={top(e)} {bar} {aside}>
     {#if e.why && !e.undo_of}<p class="lead">{e.why}</p>{/if}
     <div tabindex="-1" bind:this={box}>
       <Result {title} {text} undo={back}>
