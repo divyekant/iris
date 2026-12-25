@@ -281,6 +281,9 @@ pub fn gate_page(
 /// The newest mails of a sender that [`one`] gives.
 pub const SENDER_MAILS: usize = 5;
 
+/// The newest letters of a sender that [`one`] gives: 3 more next to an open one.
+pub const SENDER_LETTERS: usize = 4;
+
 /// The sender `id` with its answer of the gate now, for the page of the
 /// sender. It is there also when the sender is on no list: after an accept,
 /// or when a rule took its items out. The fields of the sender row, and:
@@ -294,7 +297,10 @@ pub const SENDER_MAILS: usize = 5;
 ///   came from the address. `mails`: the IDs of the newest [`SENDER_MAILS`],
 ///   oldest first.
 /// - `items`: the newest [`GATE_ITEMS`] items that this mail made, that no
-///   rule hides and that are not from hostile mail, in the order of the gate.
+///   rule hides or bundles and that are not from hostile mail, in the order of
+///   the gate.
+/// - `letters`: the same for the newest [`SENDER_LETTERS`] items to read
+///   (`feed`), also those that a rule bundles.
 ///
 /// `None` when no sender has the ID.
 pub fn one(store: &Store, id: &str, now: i64) -> Result<Option<Value>> {
@@ -341,17 +347,27 @@ pub fn one(store: &Store, id: &str, now: i64) -> Result<Option<Value>> {
             .collect::<rusqlite::Result<_>>()?;
         mails.reverse();
         doc["mails"] = mails.into();
-        let items: Vec<Value> = c
-            .prepare(&format!(
-                "SELECT id, form, status, doc, {MATTER}, {} FROM item
-                  WHERE id IN (SELECT i.item_id FROM item_source i JOIN ({mail}) x ON x.id = i.message_id)
-                    AND status != 'gone' AND {SHOWN} AND NOT {FROM_HOSTILE}
-                  ORDER BY coalesce({MAILED}, created_at) DESC, id DESC LIMIT {GATE_ITEMS}",
-                ready_columns(c)?
-            ))?
-            .query_map([row], ready_doc_of)?
-            .collect::<rusqlite::Result<_>>()?;
-        doc["items"] = items.into();
+        let bundled = "json_extract(doc, '$.attention.state') = 'bundled'";
+        for (name, filter, most) in [
+            ("items", SHOWN.to_string(), GATE_ITEMS),
+            (
+                "letters",
+                format!("form = 'feed' AND ({SHOWN} OR {bundled})"),
+                SENDER_LETTERS,
+            ),
+        ] {
+            let items: Vec<Value> = c
+                .prepare(&format!(
+                    "SELECT id, form, status, doc, {MATTER}, {} FROM item
+                      WHERE id IN (SELECT i.item_id FROM item_source i JOIN ({mail}) x ON x.id = i.message_id)
+                        AND status != 'gone' AND {filter} AND NOT {FROM_HOSTILE}
+                      ORDER BY coalesce({MAILED}, created_at) DESC, id DESC LIMIT {most}",
+                    ready_columns(c)?
+                ))?
+                .query_map([row], ready_doc_of)?
+                .collect::<rusqlite::Result<_>>()?;
+            doc[name] = items.into();
+        }
         Ok(Some(doc))
     })?)
 }

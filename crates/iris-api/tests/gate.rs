@@ -913,6 +913,49 @@ async fn a_gate_sender_with_the_name_of_a_known_person_says_so() {
     assert_eq!(of(&s.bo), Value::Null);
 }
 
+/// The page of a letter shows the others of its sender: also those that a rule
+/// bundles, and also when newer items of another form fill `items`.
+#[tokio::test]
+async fn one_sender_has_its_letters_also_from_a_bundle() {
+    let g = Gate::new("letters");
+    let s = sample(&g);
+    let put = |status: &str, state: Option<&str>| {
+        let doc = match state {
+            Some(state) => json!({"attention": {"state": state, "rule": 3, "reason": "r"}}),
+            None => json!({}),
+        };
+        g.item("feed", status, 1, doc).replace("v-", "f-")
+    };
+    let mut want: Vec<String> = [
+        ("new", Some("bundled")),
+        ("skipped", Some("bundled")),
+        ("new", None),
+        ("new", Some("bundled")),
+        ("new", Some("shown")),
+    ]
+    .into_iter()
+    .map(|(status, state)| put(status, state))
+    .collect();
+    put("new", Some("hidden"));
+    put("gone", None);
+    // Newest first, and only the newest 4.
+    want.reverse();
+    want.truncate(4);
+    for _ in 0..3 {
+        g.item("conversation", "active", 2, json!({}));
+    }
+    let ana = g.get(&format!("/api/senders/{}", s.ana)).await;
+    assert_eq!(ids(&ana["letters"]), want);
+    assert!(!ids(&ana["items"]).iter().any(|id| id.starts_with("f-")));
+    // No letter is from hostile mail.
+    g.exec(
+        r#"UPDATE message SET hostile = '["spam"]' WHERE id = 1"#,
+        [],
+    );
+    let ana = g.get(&format!("/api/senders/{}", s.ana)).await;
+    assert_eq!(ana["letters"], json!([]));
+}
+
 #[tokio::test]
 async fn one_sender_has_its_answer_and_its_mail_also_on_no_list() {
     let g = Gate::new("one");

@@ -160,6 +160,35 @@ pub struct Skipped {
     pub changeset: Option<String>,
 }
 
+/// The reason of the changeset that skips the bundle of `rule`. Only
+/// [`skip_bundle`] writes it, so [`bundle_done`] finds the changeset by it.
+fn bundle_reason(rule: u32) -> String {
+    format!("You read the bundle of rule {rule}.")
+}
+
+/// The newest changeset of the person that skipped the bundle of `rule`, while
+/// one of its skips can go back ([`undo_skips`]). An item that changed after its
+/// skip cannot.
+pub(crate) fn bundle_done(c: &rusqlite::Connection, rule: u32) -> rusqlite::Result<Option<String>> {
+    use rusqlite::OptionalExtension as _;
+    let last: Option<(i64, bool)> = c
+        .query_row(
+            "SELECT c.id, EXISTS (SELECT 1 FROM changeset_action a JOIN ledger l ON l.action_id = a.id
+                                    JOIN ledger_can_undo u ON u.ledger_id = l.id
+                                    JOIN action_item ai ON ai.action_id = a.id
+                                    JOIN item i ON i.id = ai.item_id AND i.status = 'skipped'
+                                   WHERE a.changeset_id = c.id AND a.verb = 'skip')
+               FROM changeset c WHERE c.author_kind = 'person' AND c.why = ?1
+              ORDER BY c.id DESC LIMIT 1",
+            [bundle_reason(rule)],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?;
+    Ok(last
+        .filter(|(_, back)| *back)
+        .map(|(id, _)| iris_changeset::format_changeset_id(id)))
+}
+
 /// Skip each feed item of the bundle `name` from the item `newest` on, in one
 /// changeset and one transaction. An item of another form stays: it needs an
 /// answer of its own. Gives the changeset (`null` when no item was there to
@@ -175,14 +204,19 @@ pub fn skip_bundle(
         Some((Commitment | Conversation | Feed | Record | Signal, row)) => row,
         _ => return Err(Error::Query("newest is not an item ID".into())),
     };
-    let (verb, args, why) = parse("skip", &VerbBody::default())?;
+    let Some(rule) = crate::read::bundle_rule(name) else {
+        return Ok(None);
+    };
+    let reason = VerbBody {
+        reason: Some(bundle_reason(rule)),
+        ..VerbBody::default()
+    };
+    let (verb, args, why) = parse("skip", &reason)?;
     let mut refused = None;
     let done = store.write(|tx| {
-        let Some(ids) = crate::read::unread_of_bundle(tx, name, newest, now_ms)? else {
-            return Ok(None);
-        };
+        let ids = crate::read::unread_of_bundle(tx, rule, newest, now_ms)?;
         if ids.is_empty() {
-            return Ok(Some(Skipped { changeset: None }));
+            return Ok(Skipped { changeset: None });
         }
         let ids: Vec<&str> = ids.iter().map(String::as_str).collect();
         // An `Err` rolls back what each step wrote.
@@ -205,13 +239,13 @@ pub fn skip_bundle(
                 }
             }
         }
-        Ok(Some(Skipped {
+        Ok(Skipped {
             changeset: Some(iris_changeset::format_changeset_id(cs)),
-        }))
+        })
     });
     match refused {
         Some(reason) => Err(Error::Conflict(reason)),
-        None => Ok(done?),
+        None => Ok(Some(done?)),
     }
 }
 

@@ -571,6 +571,49 @@ async fn a_bundle_is_done_and_comes_back_as_one() {
     }
 }
 
+/// The page of a bundle says what can go back, also for a new visit: only the
+/// last "Done" on the bundle, and only while a skip of it stands.
+#[tokio::test]
+async fn the_page_of_a_bundle_has_its_way_back() {
+    let s = bundled("bundle-back");
+    let undo = || {
+        let page = iris_api::brief_section(&s, 0, "bundle-3", 1, None);
+        page.unwrap().unwrap().bundle.unwrap()
+    };
+    assert_eq!((undo().name.as_str(), undo().undo), ("Rule 3", None));
+    // A skip of one letter is not "Done" on the bundle.
+    let (code, _) = post(&s, "/api/items/f-5/skip", "{}").await;
+    assert_eq!((code, undo().undo), (StatusCode::OK, None));
+    let seen = r#"{"newest":"s-4"}"#;
+    let (code, made) = post(&s, "/api/brief/bundle-3/skip", seen).await;
+    assert_eq!(code, StatusCode::OK);
+    let cs = made["changeset"].as_str().map(String::from);
+    assert!(cs.is_some());
+    assert_eq!(undo().undo, cs);
+    // One item changed after it: the others can still go back.
+    let read = |id: i64| {
+        exec(
+            &s,
+            &format!("UPDATE item SET status = 'read', doc = json_set(doc, '$.status', 'read') WHERE id = {id}"),
+        )
+    };
+    read(1);
+    assert_eq!(undo().undo, cs);
+    let back = format!("/api/changesets/{}/unskip", cs.unwrap());
+    assert_eq!(post(&s, &back, "").await.0, StatusCode::OK);
+    assert_eq!(undo().undo, None);
+    // Each item changed: nothing can go back, and the page does not offer it.
+    let (_, made) = post(&s, "/api/brief/bundle-3/skip", seen).await;
+    assert!(undo().undo.is_some());
+    (1..=3).for_each(read);
+    assert_eq!(undo().undo, None);
+    let back = format!(
+        "/api/changesets/{}/unskip",
+        made["changeset"].as_str().unwrap()
+    );
+    assert_eq!(post(&s, &back, "").await.0, StatusCode::CONFLICT);
+}
+
 /// What stands above `newest` in the bundle stays, in each order of the
 /// items. With a `newest` that left the bundle, nothing is done.
 #[tokio::test]

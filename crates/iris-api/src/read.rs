@@ -855,19 +855,16 @@ fn bundle_sql(now: i64, rule: u32) -> (String, String) {
     )
 }
 
-/// The IDs of the feed items of the bundle `name` (`bundle-<rule>`) from the
+/// The IDs of the feed items of the bundle of `rule` from the
 /// item row `newest` on, in the order of the bundle. What stands above
 /// `newest` is new for the person. Nothing when `newest` is not in the bundle
-/// any more: then the person saw another list. `None` when `name` is no bundle.
+/// any more: then the person saw another list.
 pub(crate) fn unread_of_bundle(
     c: &rusqlite::Connection,
-    name: &str,
+    rule: u32,
     newest: i64,
     now: i64,
-) -> iris_store::Result<Option<Vec<String>>> {
-    let Some(rule) = bundle_rule(name) else {
-        return Ok(None);
-    };
+) -> iris_store::Result<Vec<String>> {
     let (filter, order) = bundle_sql(now, rule);
     let mut st = c.prepare(&format!(
         "WITH b AS (SELECT id, form, doc ->> '$.id' AS name, row_number() OVER (ORDER BY {order}) AS place
@@ -876,7 +873,7 @@ pub(crate) fn unread_of_bundle(
           ORDER BY place"
     ))?;
     let ids = st.query_map([newest], |r| r.get(0))?;
-    Ok(Some(ids.collect::<rusqlite::Result<_>>()?))
+    Ok(ids.collect::<rusqlite::Result<_>>()?)
 }
 
 /// The section name of the items that a `hide` rule leaves out of the brief.
@@ -1239,14 +1236,9 @@ pub fn brief(store: &Store, now: i64) -> Result<Brief> {
         let mut bundles = Vec::new();
         for rule in rules {
             let (section, _) = read_section(c, &bundle_sql(now, rule), &tails, BUNDLE_ITEMS, None)?;
-            let name = policy
-                .rules
-                .iter()
-                .find(|r| r.id == rule)
-                .map_or_else(|| format!("Rule {rule}"), |r| r.name.clone());
             bundles.push(Bundle {
                 rule,
-                name,
+                name: rule_name(&policy, rule),
                 section,
             });
         }
@@ -1307,6 +1299,28 @@ pub struct SectionPage {
     /// `encode_cursor`) with the section name and the sort keys of the
     /// last item, not an item ID. `None` on the last page.
     pub next: Option<String>,
+    /// Only on a page of a bundle.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bundle: Option<BundleState>,
+}
+
+/// A bundle, also when nothing is in it.
+#[derive(Debug, Serialize, PartialEq)]
+pub struct BundleState {
+    /// The name of its rule, as in [`Bundle`].
+    pub name: String,
+    /// The changeset of the last `skip` of the bundle, while the person can
+    /// take it back.
+    pub undo: Option<String>,
+}
+
+/// The name of the rule `rule`, or `Rule <id>` when the policy has no such rule.
+fn rule_name(policy: &iris_policy::Policy, rule: u32) -> String {
+    policy
+        .rules
+        .iter()
+        .find(|r| r.id == rule)
+        .map_or_else(|| format!("Rule {rule}"), |r| r.name.clone())
 }
 
 /// One page of the list section `name` (one of [`SECTIONS`], or
@@ -1340,22 +1354,26 @@ pub fn brief_section(
             _ => &sql,
         };
         let page = read_section(c, sql, &tails(now), limit + 1, after.as_deref())?;
+        let Some(r) = rule else {
+            return Ok(Some((page, None)));
+        };
+        let policy = iris_policy::active(c)?.policy;
         // A bundle is there while the active policy has its `bundle` rule,
         // or while an item is in it (until the next attention refresh).
-        let known = |r: u32| -> iris_store::Result<bool> {
-            Ok(page.0.count > 0
-                || iris_policy::active(c)?
-                    .policy
-                    .rules
-                    .iter()
-                    .any(|x| x.id == r && x.effect == iris_policy::Effect::Bundle))
+        let of_policy = policy
+            .rules
+            .iter()
+            .any(|x| x.id == r && x.effect == iris_policy::Effect::Bundle);
+        if page.0.count == 0 && !of_policy {
+            return Ok(None);
+        }
+        let state = BundleState {
+            name: rule_name(&policy, r),
+            undo: crate::verbs::bundle_done(c, r)?,
         };
-        Ok(match rule {
-            Some(r) if !known(r)? => None,
-            _ => Some(page),
-        })
+        Ok(Some((page, Some(state))))
     })?;
-    let Some((mut section, mut page_keys)) = read else {
+    let Some(((mut section, mut page_keys), bundle)) = read else {
         return Ok(None);
     };
     let more = section.items.len() > limit as usize;
@@ -1372,7 +1390,11 @@ pub fn brief_section(
     let next = more
         .then(|| page_keys.last().map(|k| encode_cursor(name, k)))
         .flatten();
-    Ok(Some(SectionPage { section, next }))
+    Ok(Some(SectionPage {
+        section,
+        next,
+        bundle,
+    }))
 }
 
 /// The kind of the sender row of `address`, or `stranger` with no row or no
