@@ -464,7 +464,7 @@ export function arrange(fresh: Group[], { board: old = { places: [], rest: [], o
         const { id, sub, holds, takes } = place.thing;
         const same = id === thing.id && !(thing.said && thing.sub !== sub);
         const { holds: _, takes: now, ...words } = thing;
-        Object.assign(place, { thing: same ? { ...words, ...(holds && { holds }), ...(takes && now && { takes: both(takes, now) }) } : thing, here: true });
+        Object.assign(place, { thing: same ? { ...words, ...(holds && { holds }), ...(takes && { takes: both(takes, now ?? "") }) } : thing, here: true });
         if (needs(group) && order(group.name) < order(place.name)) up++;
       } else if (moves || (thing.id === page && !known.length)) put(group.name, thing, group.things.slice(0, group.things.indexOf(thing)));
       else waits.push({ group, thing, known: !!known.length });
