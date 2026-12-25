@@ -49,7 +49,7 @@
     font-variant-numeric: tabular-nums;
   }
   p {
-    margin-top: 4px;
+    margin-top: 8px;
     overflow-wrap: anywhere;
     text-wrap: pretty;
     white-space: pre-wrap;

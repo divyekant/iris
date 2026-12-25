@@ -1,5 +1,6 @@
 <!-- A mail that one of your rules told you about (`n-`). -->
 <script lang="ts">
+  import { accountFact } from "../../access.svelte.ts";
   import { get } from "../../api";
   import { doneNotice } from "../../notices";
   import { answer, reopenNotice, step, takeBack, type OneNotice } from "../answer.svelte.ts";
@@ -56,7 +57,7 @@
   const more = $derived(it?.from.mail ? [{ label: "Open the whole mail", act: () => open(it.from.mail?.id ?? "") }] : []);
 </script>
 
-{#snippet aside()}{#if it}<Facts facts={[{ name: "Rule", value: it.rule_name, act: () => open(`rule/${it.rule}`, { place: "settings", list: "" }) }]} />{/if}{/snippet}
+{#snippet aside()}{#if it}<Facts facts={[{ name: "Rule", value: it.rule_name, act: () => open(`rule/${it.rule}`, { place: "settings", list: "" }) }, ...accountFact(it.from.mail?.account)]} />{/if}{/snippet}
 
 {#if it?.job}
   <Page title={it.text} face={{ icon: "agent", square: true }} line="This job needs your answer" bar={{ main: { label: "Open the job", tone: "go", act: () => open(it.job ?? "") } }} />

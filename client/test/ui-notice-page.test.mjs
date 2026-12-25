@@ -276,6 +276,21 @@ test("a page that opens again reads its mail again, so a mail that became danger
   await page.close();
 });
 
+test("a notice says which mailbox has its mail, and the line above the title does not end with one word", async () => {
+  const page = await at(PHONE, { "messages/m-3": (m) => ({ ...m, account: "a-2" }) }, "#/brief/n-1");
+  await page.locator("article.page h1").waitFor();
+  assert.deepEqual((await page.locator("dl > div").allInnerTexts()).map((t) => t.replace(/\s+/g, " ")), ["Rule Bank security codes", "Account northwind"]);
+  const lines = await page.locator(".who .line").evaluate((line) => {
+    const words = document.createRange();
+    const [text] = line.childNodes;
+    const tops = [...text.data.matchAll(/\S+/g)].map(({ 0: word, index }) => (words.setStart(text, index), words.setEnd(text, index + word.length), Math.round(words.getBoundingClientRect().top)));
+    return [...new Set(tops)].map((top) => tops.filter((t) => t === top).length);
+  });
+  assert.equal(lines.length, 2);
+  assert.ok(lines[1] > 1, `${lines} words`);
+  await page.close();
+});
+
 /** Hold each answer of the engine for this path until the test lets it go. */
 async function hold(page, path) {
   let go;

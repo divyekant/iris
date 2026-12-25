@@ -187,6 +187,67 @@ test("while Iris is stopped or only looks, the mail waits and has no clock, and 
   await open();
 });
 
+test("Resume gives each mail a new minute: no page shows a time from before it, also when the engine does not answer or answers late", async () => {
+  const over = () => new Date(Date.now() - 5000).toISOString();
+  const mail = (leaves) => ({ draft: "d-90", state: "held", approved: "2026-11-17T10:00:00Z", leaves, flags: [], readable: true, to: ["sam@acme.example"], cc: [], subject: "The quote" });
+  const pages = {
+    "/src/ui/places/Outgoing.svelte": { id: "d-90", every: 5 },
+    "/src/ui/parts/Leaving.svelte": { draft: "d-90", title: "The mail to Sam", text: "Hi Sam" },
+  };
+  const real = globalThis.fetch;
+  /** "": the engine answers. "down": it does not. "late": it takes each request now, and answers when the test says so. */
+  let how = "", late = [];
+  globalThis.fetch = async (url, init) => {
+    const answer = await real(url, init);
+    if (how === "late") await new Promise((then) => late.push(then));
+    return how === "down" && !String(url).includes("status") ? new Response(JSON.stringify({ error: "The engine is busy." }), { status: 500, headers: { "content-type": "application/json" } }) : answer;
+  };
+  const text = () => (page.flushSync(), page.target.textContent.replace(/\s+/g, " "));
+  const lasts = async () => {
+    for (let i = 0; i < 10; i++) {
+      await new Promise((r) => setTimeout(r, 5));
+      assert.match(text(), /Leaves soon/);
+      assert.ok(!/Leaves now|Leaves in|until you press Resume/.test(text()) && !page.target.querySelector("[role=progressbar]"), text());
+    }
+  };
+  const leaves = (at) => ((engine.send = waiting({ draft: "d-90", leaves_at: at })), (engine.box = () => [mail(at)]));
+  engine.id = "d-90";
+  for (const [path, props] of Object.entries(pages)) {
+    forget();
+    leaves(over());
+    stopState.stopped = true;
+    page = await mount(path, props);
+    await until(() => text().includes("Waits until you press Resume"));
+    page.destroy();
+    // The page opens again after Resume. It has the answer from before, and the engine does not give another one.
+    how = "down";
+    stopState.stopped = false;
+    page = await mount(path, props);
+    await lasts();
+    // The engine took this read before Resume, and answers after it.
+    how = "late";
+    page.destroy();
+    stopState.stopped = true;
+    page = await mount(path, props);
+    await until(() => late.length);
+    stopState.stopped = false;
+    leaves(new Date(Date.now() + 58_000).toISOString());
+    late.splice(0).forEach((then) => then());
+    await lasts();
+    // The page asked again at once, and that answer has the new time.
+    how = "";
+    await until(() => (late.splice(0).forEach((then) => then()), /Leaves in 0:5/.test(text())));
+    // While the page is open and reads nothing, Resume makes it read at once, and not at the next beat of its clock.
+    stopState.stopped = true;
+    await until(() => !/Leaves/.test(text()));
+    await new Promise((r) => setTimeout(r, 20));
+    stopState.stopped = false;
+    await until(() => /Leaves in 0:5/.test(text()));
+    page.destroy();
+  }
+  page = undefined;
+});
+
 test("the line of the time is full at the start of the minute, and gets shorter until the mail leaves", () => {
   const now = Date.now();
   const part = (ms) => wait({ sending: true, leaves: new Date(now + ms).toISOString() }, now).part;

@@ -1,32 +1,64 @@
 // A mail that leaves: Iris holds it for one minute, and you can stop it in that time
 // (docs/specs/2026-11-17-held-outbox.md). The clock of the engine decides, not this one.
-import { loadOutbox, own, post, type Outbox, type Status } from "../api";
+import { untrack } from "svelte";
+import { access } from "../access.svelte.ts";
+import { loadOutbox, own, post, type Outbox } from "../api";
 import { PROVIDER } from "../format";
 import { stopState } from "../stop.svelte.ts";
 import { change } from "./motion";
-import { live } from "./load.svelte.ts";
+import { live, moment, type Live } from "./load.svelte.ts";
+import { source } from "./sources";
 
 const MINUTE = 60_000;
+/** The words for a mail that leaves by itself, where no time shows. */
+export const SOON = "Leaves soon";
 /** The words of the time that is left, how much of it is left (1 to 0, so the line gets shorter), and the command that lets the mail go. */
 export type Left = { note: string; part?: number; command?: string };
 
-/** Why Iris makes no change at all, also no send: you stopped it, or it only looks. Call it while a component starts. `every`: the ms between two reads, because another window or the command can change it. */
-export function halted(every = 5000): { readonly why: "" | "stopped" | "looks" } {
-  const status = live<Status>("status", every);
-  return { get why() { return stopState.stopped ? "stopped" : status.data?.mode === "observe" ? "looks" : ""; } };
+/** Why Iris makes no change at all, also no send: you stopped it, or it only looks. */
+const why = (): "" | "stopped" | "looks" => (stopState.stopped ? "stopped" : access.looks ? "looks" : "");
+/** What each mail waits for then. */
+export const HELD: Record<string, string> = { stopped: "Waits until you press Resume", looks: "Waits until you choose “Follow my rules”" };
+/** Why a mail shows no time: the same reasons, or `again`. Then Iris goes on and the mail leaves soon, but the page does not have its new time yet. */
+export type Halt = "" | "stopped" | "looks" | "again";
+
+// The `moment` when Iris went on. Resume gives each mail a new minute, so an answer from before it has a time that is over.
+// This runs without a page, because a page that opens later can start with such an answer.
+let on = $state(0);
+$effect.root(() => {
+  let was = "";
+  $effect.pre(() => {
+    const now = why();
+    if (was && !now) on = moment();
+    was = now;
+  });
+});
+const old = (of?: Live<unknown>): boolean => of?.data !== undefined && of.since < on;
+
+/**
+ * Why Iris makes no change now (`why`), and why a mail in `of` shows no time (`clock`). Call it while a component starts.
+ * `every`: the ms between two reads of the mode, because another window or the command can change it.
+ */
+export function halted(of: () => Live<unknown> | undefined = () => undefined, every = 5000): { readonly why: "" | "stopped" | "looks"; readonly clock: Halt } {
+  source("status", every);
+  // A read by the clock comes later, or it can be one that started before. So the page reads until its times are from now.
+  $effect(() => {
+    if (old(of())) void untrack(() => of()?.again());
+  });
+  return { get why() { return why(); }, get clock() { return why() || (old(of()) ? "again" : ""); } };
 }
 
-/** What a mail of the Outbox does now. `halt`: why Iris makes no change at all. */
+/** What a mail of the Outbox does now. `halt`: why it shows no time. */
 export function left(box: Outbox, draft: string, now: number, halt = ""): Left | null {
   const send = box.sends.find((s) => s.draft === draft);
   return send ? wait({ sending: box.sending.on, bcc_check: send.bcc_check, leaves: send.leaves }, now, halt) : null;
 }
 /** The same for one mail. Each page that shows a mail that leaves has these words. */
 export function wait(send: { sending: boolean; bcc_check?: string | null; leaves: string | null }, now: number, halt = ""): Left {
-  if (halt === "stopped") return { note: "Waits until you press Resume" };
-  if (halt === "looks") return { note: "Waits until you choose “Follow my rules”" };
+  if (HELD[halt]) return { note: HELD[halt] };
   if (!send.sending) return { note: "Waits, because sending is off", command: "iris sending on" };
   if (send.bcc_check) return { note: `Waits, because Iris did not check yet that ${PROVIDER[send.bcc_check] ?? send.bcc_check} hides Bcc`, command: "iris sending bcc-test" };
+  if (halt === "again") return { note: SOON };
   const ms = send.leaves ? Date.parse(send.leaves) - now : 0;
   if (!(ms > 0)) return { note: "Leaves now", part: 0 };
   // The clock of this computer can be a little behind the engine.
@@ -43,8 +75,9 @@ type Stop = { of?: string; busy?: true; taken?: true; wrong?: string };
 const stops: Record<string, Stop> = $state({});
 
 /** The mail `draft` in the Outbox. Call it while a component starts. `ended` runs after the engine answered a stop. */
-export function leaving(draft: string, halt: () => string, ended: () => unknown = () => {}) {
+export function leaving(draft: string, ended: () => unknown = () => {}) {
   const box = outbox();
+  const halt = halted(() => box);
   let now = $state(Date.now());
   // An Outbox from before the approval does not have this mail. Only a read from now on says that it is gone.
   let fresh = $state(false);
@@ -53,7 +86,7 @@ export function leaving(draft: string, halt: () => string, ended: () => unknown 
     const clock = setInterval(() => (now = Date.now()), 1000);
     return () => clearInterval(clock);
   });
-  const it = $derived(box.data ? left(box.data, draft, now, halt()) : null);
+  const it = $derived(box.data ? left(box.data, draft, now, halt.clock) : null);
   const send = $derived(box.data?.sends.find((s) => s.draft === draft));
   const mine = $derived.by((): Stop => {
     const last = stops[draft];

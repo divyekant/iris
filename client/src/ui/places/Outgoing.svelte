@@ -19,7 +19,7 @@
   const kept = live<DraftContent>(`drafts/${id}`, every);
   const mail = new Sending(kept);
   // svelte-ignore state_referenced_locally
-  const halt = halted(every);
+  const halt = halted(undefined, every);
   const { data } = $derived(kept);
   // The Outbox knows what to look at before the mail leaves.
   const box = outbox();

@@ -249,7 +249,7 @@ export function undoPost(id: string, text: string): [number, unknown] {
 export function message(id: string): Message | undefined {
   if (SPECIAL[id]) return SPECIAL[id];
   const told = notices.find((n) => n.message?.id === id)?.message;
-  if (told) return { ...told, received: told.date, to: "you@example.com", cc: null, text: NOTICE_MAIL[id], gone: false, hostile: [], holds: [], sender_kind: "service", items: [] };
+  if (told) return { ...told, account: "a-1", received: told.date, to: "you@example.com", cc: null, text: NOTICE_MAIL[id], gone: false, hostile: [], holds: [], sender_kind: "service", items: [] };
   const item = items.find((i) => i.sources.some((s) => s.message === id));
   if (!item) return askMail(id);
   const source = item.sources.find((s) => s.message === id)!;

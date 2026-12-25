@@ -205,7 +205,8 @@ test("a finished job shows what happened and asks nothing. A job that is gone sa
   assert.equal(await page.locator("main textarea").count(), 0);
   await end(page);
   const gone = await start(DESKTOP, { doc: null });
-  await says(gone.page, "Iris does not have this job any more.");
+  await says(gone.page, "Iris does not have this job.");
+  await says(gone.page, "It is not here any more, or its address is wrong.");
   await end(gone.page);
 });
 

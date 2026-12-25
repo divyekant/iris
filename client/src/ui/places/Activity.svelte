@@ -1,7 +1,8 @@
 <!-- Activity: what waits for you, the mails that leave, the jobs, and what Iris did. -->
 <script lang="ts">
-  import { headline, history, jobs, leaving } from "../activity";
+  import { below, headline, history, jobs, leaving, reason } from "../activity";
   import { box, clock, hidden, jobsOf, ledger, requests, Steady } from "../activity.svelte.ts";
+  import { halted } from "../leaving.svelte";
   import { open, show } from "../nav.svelte.ts";
   import Btn from "../parts/Btn.svelte";
   import Group from "../parts/Group.svelte";
@@ -16,6 +17,7 @@
   const [work, changes, sends, steps, kept] = [jobsOf("open"), requests(), box(), ledger(), hidden()];
   const lists = [work, changes, sends, steps, kept];
   const time = clock(() => (sends.data?.sends.length ? 1000 : 30_000));
+  const halt = halted(() => sends);
 
   const job = $derived(jobs(work.data, undefined, changes.data, time.now));
   const past = $derived(history(steps.data?.entries ?? [], kept.data?.count, time.now));
@@ -24,13 +26,14 @@
     time,
     () => [
       { name: "asks", things: job.needs_you, asks: true },
-      { name: "outbox", things: sends.data ? leaving(sends.data, time.now) : [] },
+      { name: "outbox", things: sends.data ? leaving(sends.data, time.now, halt.clock) : [] },
       { name: "jobs", things: [...job.still, ...job.working, ...job.waiting] },
       ...past,
     ],
     (id) => /^l-/.test(id),
   );
 
+  const why = $derived(reason(board.of("outbox")));
   const known = $derived(!!(work.data && changes.data && sends.data));
   const title = $derived(board.empty && board.current ? "Nothing runs now." : known ? headline(board.of("asks"), board.of("outbox"), board.current) : NAMES.activity);
   // The newest steps, day by day. "What happened" is the title of today.
@@ -46,7 +49,7 @@
 </script>
 
 {#snippet group(name: string, title: string, list: string)}
-  {@const rows = board.of(name)}
+  {@const rows = name === "outbox" ? below(board.of(name), why) : board.of(name)}
   <ActivityRows rows={rows.slice(0, ROWS)} none={name === "jobs" && board.current ? "No job runs now." : ""} more={rows.length > ROWS ? () => show(list) : undefined} label="Show all in {title}" />
 {/snippet}
 
@@ -58,7 +61,10 @@
   <p class="start"><Btn label="New job" tone="go" act={start} /></p>
 {:else}
   {#if board.of("asks").length}<Group title="Waits for you">{@render group("asks", "Jobs", "jobs")}</Group>{/if}
-  {#if board.of("outbox").length}<Group title="Outbox" way={() => show("outbox")}>{@render group("outbox", "Outbox", "outbox")}</Group>{/if}
+  {#if board.of("outbox").length}<Group title="Outbox" way={() => show("outbox")}>
+      {#if why}<p class="why fine muted">{why}</p>{/if}
+      {@render group("outbox", "Outbox", "outbox")}
+    </Group>{/if}
   {#if work.ready}
     <Group title="Jobs" way={() => show("jobs")}>
       {#snippet end()}<Btn label="New job" icon="plus" tiny act={start} />{/snippet}
@@ -79,9 +85,15 @@
   .start {
     padding: 16px 24px;
   }
+  .why {
+    padding: 0 16px 4px;
+  }
   @media (max-width: 880px) {
     .start {
       padding: 16px 20px;
+    }
+    .why {
+      padding-left: 20px;
     }
   }
 </style>

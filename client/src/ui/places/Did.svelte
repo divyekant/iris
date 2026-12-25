@@ -12,6 +12,7 @@
   import { open } from "../nav.svelte.ts";
   import Btn from "../parts/Btn.svelte";
   import Facts from "../parts/Facts.svelte";
+  import Lost from "../parts/Lost.svelte";
   import Mails from "../parts/Mails.svelte";
   import Page from "../parts/Page.svelte";
   import Result from "../parts/Result.svelte";
@@ -164,10 +165,8 @@
     {/if}
     {#if mails.error}<p class="note" role="alert">Iris could not read the mails of this change. {mails.error}</p><p class="more"><Btn label="Try again" tiny act={() => void mails.again()} /></p>{/if}
   </Page>
-{:else if entry.ready}
-  <Page title={entry.status === 404 ? "Iris does not have this change." : "Iris could not read this change."} voice line={entry.status === 404 ? "" : entry.error}>
-    {#if entry.status !== 404}<p class="more"><Btn label="Try again" act={() => void entry.again()} /></p>{/if}
-  </Page>
+{:else}
+  <Lost from={entry} name="change" />
 {/if}
 
 <style>
