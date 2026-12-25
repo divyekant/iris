@@ -46,7 +46,11 @@ export class Reader {
   /** The engine asked for the price of this model. */
   #unpriced = $state("");
 
-  constructor(readonly setting: Live<ModelSetting>) {}
+  constructor(readonly setting: Live<ModelSetting>) {
+    // The form lives as long as the window. So does the answer that it reads: with a second one for the same setting, the
+    // form and the last test would be about the old one.
+    setting.users++;
+  }
 
   get now() {
     return this.setting.data?.model ?? null;
@@ -138,8 +142,9 @@ export class Reader {
       this.problem = { field: "", text: "" };
     }
   }
-  /** Forget what is not saved. */
+  /** Forget what is not saved. While a save is on its way, it does nothing: the engine can have the change already. */
   drop(): void {
+    if (this.busy) return;
     const before = this.#where;
     this.typed = {};
     this.#typed = {};

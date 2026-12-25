@@ -17,6 +17,8 @@ export const cheapest = (models: Listed[]): Listed | undefined => models.filter(
 /**
  * The amount that a person wrote, as the engine takes it: "5", "5.00 USD", "$5" or "5,50". It gives
  * undefined for each other text. "1,000" can be one or one thousand, so it is no amount.
+ * No library: currency.js, numeral and @internationalized/number read "5,50" as 550, and "1,000" as 1000. big.js reads no
+ * "5 USD".
  */
 export function usd(text: string): string | undefined {
   const found = /^\s*\$?\s*(\d{1,9})(?:\.(\d{1,6})|,(\d{1,2}))?\s*(?:usd|dollars?|\$)?\s*$/i.exec(text);

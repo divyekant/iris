@@ -868,6 +868,48 @@ test("an answer about the key before says nothing about a key that Iris saved af
   await page.close();
 });
 
+test("a long look at other pages keeps the test of the key with its setting", async () => {
+  let model = { ...fixtures.model.model, budget_left: "5" };
+  const page = await start(DESKTOP, "#/settings/model", engine({}, { model: () => ({ ...fixtures.model, model }), "POST model/list": ({ provider }) => (provider === "local" ? { models: [{ id: "one", name: "one", price_in: null, price_out: null }] } : REFUSED) }));
+  await row(page, /The key does not work/).waitFor();
+  // More pages than the window remembers. Each mail is a thing of its own.
+  for (let id = 1; id <= 30; id++) await page.evaluate((h) => (location.hash = h), `#/brief/m-${id}`).then(() => page.waitForTimeout(30));
+  // A command in Terminal chooses an own server.
+  model = { ...model, version: 99, provider: "local", model: "one", base_url: "http://localhost:1/v1", has_key: false, price_in: null, price_out: null, budget_left: null };
+  await page.evaluate(() => (location.hash = "#/settings/zone"));
+  await row(page, /^What reads your mail (?!.*The key does not work)/).waitFor();
+  await page.evaluate(() => (location.hash = "#/settings/model"));
+  await pane(page, "Test it").click();
+  await page.getByText("Your server has this model.").waitFor();
+  assert.equal(await row(page, /The key does not work/).count(), 0);
+  await page.close();
+});
+
+test("while Iris saves, Cancel does nothing: the change can be there already", async () => {
+  let give;
+  const api = engine({ budget_left: "5" }, { "POST model/estimate": { messages: 5, recent: 5, cost: "2", code: "code-1" } });
+  const slow = (path) => (body) => new Promise((done) => (give = () => done(api[path](body))));
+  const page = await start(DESKTOP, "#/settings/model", { ...api, "POST model": slow("POST model"), "POST model/budget": slow("POST model/budget") });
+  const field = page.getByLabel("Model", { exact: true }).first();
+  const other = await field.evaluate((s) => [...s.options].find((o) => o.value !== s.value && o.value !== "claude-next").value);
+  for (const [press, change] of [["Test and save", () => field.selectOption(other)], ["Approve", () => page.getByLabel("Iris may spend", { exact: true }).fill("7")]]) {
+    await change();
+    give = undefined;
+    await pane(page, press).click();
+    while (!give) await page.waitForTimeout(20);
+    const cancel = pane(page, "Cancel");
+    if (await cancel.count()) {
+      assert.equal(await cancel.getAttribute("aria-disabled"), "true", press);
+      await cancel.click({ force: true });
+    }
+    if (press === "Test and save") assert.equal(await field.inputValue(), other, "The page still shows what Iris saves.");
+    give();
+    if (press === "Test and save") await page.getByText("Iris may not spend anything yet").waitFor();
+    else await page.getByText("You approved 7.00 USD").waitFor();
+  }
+  await page.close();
+});
+
 test("one press sends the words of that moment, and a later change waits for the next press", async () => {
   let give;
   const api = engine({ budget_left: "5" });

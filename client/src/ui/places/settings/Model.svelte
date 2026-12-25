@@ -85,13 +85,13 @@
     if (!setting.data) return undefined;
     if (view === "money")
       return {
-        no: stop ? undefined : { label: "Cancel", act: () => ([money.typed, asked] = [undefined, undefined]) },
+        no: stop ? undefined : { label: "Cancel", off: money.busy, act: () => ([money.typed, asked] = [undefined, undefined]) },
         main: { label: "Approve", tone: "go", off: !money.estimate?.code, busy: money.busy ? "Iris saves it" : undefined, act: () => void approve() },
       };
     const label = form.dirty || !now ? "Test and save" : open ? "Test again" : "Test it";
     const loses = form.dirty && form.other && now?.price_in != null && form.by === "anthropic";
     return {
-      no: form.dirty && now ? { label: "Cancel", act: () => form.drop() } : undefined,
+      no: form.dirty && now ? { label: "Cancel", off: form.busy, act: () => form.drop() } : undefined,
       main: { label, tone: form.dirty || open ? "go" : undefined, busy: form.busy ? "Iris tests it" : undefined, act: () => void save() },
       tell: form.dirty ? `Not saved yet. Iris tests your change first, then saves it.${loses ? " After that, you approve the money again." : ""}` : undefined,
     };
