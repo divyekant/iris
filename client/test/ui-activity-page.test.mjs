@@ -48,9 +48,12 @@ test("Activity shows what waits, what leaves, the jobs and what happened, and ea
     await title(page, "Four jobs wait for you. Two mails leave soon.");
     assert.deepEqual(await groups(page), ["Waits for you", "Outbox", "Jobs", "What happened", "Yesterday", "Sun, Nov 15", "Sat, Nov 14"]);
     assert.deepEqual((await rows(page)).slice(0, 9), ["j-16", "j-14", "cs-77", "cs-79", "d-14", "d-15", "j-15", "j-12", "l-31"]);
-    assert.match(await row(page, "d-14").innerText(), /0:42/);
+    // The clock of the page also runs while the test reads.
+    const left = async () => Number(/0:(\d\d)/.exec(await row(page, "d-14").innerText())[1]);
+    const was = await left();
     await later(page, 10_000);
-    assert.match(await row(page, "d-14").innerText(), /0:32/);
+    const now = await left();
+    assert.ok(was <= 42 && was > 32 && now <= was - 10 && now > was - 16, `${was}, then ${now}`);
     assert.deepEqual(await misfits(page), []);
     await row(page, "l-31").click();
     await page.waitForFunction(() => location.hash === "#/activity/l-31");
