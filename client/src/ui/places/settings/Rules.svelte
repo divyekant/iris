@@ -60,8 +60,9 @@
         return answer;
       }, (now) => {
         // Another window can drop the file and then change the rules. So the active text of now must be the file that you saw.
+        // Before the first yes there is no active text (null), and a discard leaves no file.
         const text = step === "discard" ? before?.sha256 : before && "sha256" in before.file ? before.file.sha256 : undefined;
-        if (now.file.state !== "same" || !text || now.sha256 !== text) return false;
+        if (block(now) || now.sha256 !== text) return false;
         done = { ...said(null), version: now.version };
         return true;
       });

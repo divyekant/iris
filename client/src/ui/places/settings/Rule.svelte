@@ -31,15 +31,13 @@
   const policy = live<Policy>("policy", 30_000);
   // svelte-ignore state_referenced_locally
   const number = Number(id.split("/")[1]);
-  const textOf = (rule: Rule | undefined) => rule && JSON.stringify([rule.effect, [...rule.verbs].sort(), rule.when, rule.job]);
   // What the rule did last. The engine looks for it, because it can be far back in the history.
-  // It gives the changes of the text that the rule has at that moment. So the answer names this text, and it counts only when
-  // the rules did not change around the read.
-  const ledger = live<{ text?: string; entries: LedgerEntry[] }>(`ledger?rule=${number}&limit=3`, 30_000, async () => {
-    const before = await get<Policy>("policy");
+  // It gives the changes since the last edit of what the rule does. An edit and an edit back give a new list too, so the answer
+  // belongs to one version of the rules, and it counts only when that is the version on the page.
+  const ledger = live<{ version?: number | null; entries: LedgerEntry[] }>(`ledger?rule=${number}&limit=3`, 30_000, async () => {
+    const { version } = await get<Policy>("policy");
     const { entries } = await get<LedgerPage>(`ledger?rule=${number}&limit=3`);
-    const after = await get<Policy>("policy");
-    return before.version === after.version ? { text: textOf(after.rules.find((r) => r.id === number)), entries } : { entries: [] };
+    return version === (await get<Policy>("policy")).version ? { version, entries } : { entries: [] };
   });
 
   const step = $derived(removed[number] && held(removed[number].key));
@@ -59,10 +57,11 @@
         ]
       : [],
   );
-  const text = $derived(textOf(there));
-  const did = $derived(rule?.effect === "allow" && text && ledger.data?.text === text ? ledger.data.entries : []);
+  const version = $derived(policy.data?.version);
+  const did = $derived(there?.effect === "allow" && ledger.data?.version === version ? (ledger.data?.entries ?? []) : []);
+  // One of the two is older, so both read again.
   $effect(() => {
-    if (text) untrack(() => ledger.data && ledger.data.text !== text && void ledger.again());
+    if (ledger.data && version !== undefined && ledger.data.version !== version) untrack(() => void Promise.all([policy.again(), ledger.again()]));
   });
 
   // The question is about the rule that you saw. When the rule changes, the question goes away.

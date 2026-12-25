@@ -118,25 +118,35 @@ test("after an edit of a rule, its page shows no change of the text before the e
   await page.waitForFunction(() => document.querySelectorAll(".pane .did button").length === 3);
   entries = entries.slice(1);
   // A new name is the same rule.
-  now = policy({ rules: [rule({ id: 5, name: "Another name" })] });
+  now = policy({ version: 4, rules: [rule({ id: 5, name: "Another name" })] });
   await page.clock.fastForward(31_000);
   await page.getByRole("heading", { name: "Another name" }).waitFor();
   await rows.nth(1).waitFor();
   // The edit comes, and the engine did not answer yet about the new text.
   let answer;
   wait = new Promise((done) => (answer = done));
-  now = policy({ rules: [rule({ id: 5, verbs: ["read"] })] });
+  now = policy({ version: 5, rules: [rule({ id: 5, verbs: ["read"] })] });
   entries = [did("l-4")];
   await page.clock.fastForward(31_000);
   await rows.first().waitFor({ state: "detached" });
   answer();
   await rows.first().waitFor();
   assert.equal(await rows.count(), 1);
+  // Another window edits the rule two times between two reads. The text is the same as before, and its history is a new one.
+  wait = new Promise((done) => (answer = done));
+  now = { ...now, version: 7 };
+  entries = [];
+  await page.clock.fastForward(31_000);
+  await rows.first().waitFor({ state: "detached" });
+  answer();
+  entries = [did("l-6")];
+  await page.clock.fastForward(31_000);
+  await rows.first().waitFor();
   // The page opens again after one more edit: the answer that it still has is of the old text.
   wait = new Promise((done) => (answer = done));
   await page.evaluate(() => (location.hash = "#/settings/rules"));
   await page.getByRole("heading", { name: "Your rules", exact: true }).waitFor();
-  now = policy({ rules: [rule({ id: 5, verbs: ["archive"] })] });
+  now = policy({ version: 8, rules: [rule({ id: 5, verbs: ["archive"] })] });
   entries = [];
   await page.evaluate(() => (location.hash = "#/settings/rule/5"));
   // Until the page reads the rules, it shows the text before the edit with its own history.
@@ -244,13 +254,15 @@ test("a removal, a no and a yes to the file with a lost answer: the page says on
     "policy/dismiss": { hash: "suggested/1", now: policy(), work: (now, { id }) => ({ ...now, proposals: drop(now.proposals, id) }), end: "Iris does not suggest this any more", act: (page) => pane(page, "No").click() },
     "policy/confirm": { hash: "rules", now: policy({ file: fixtures.policy.file }), work: ({ file, ...now }) => ({ ...now, version: now.version + 1, sha256: file.sha256, mode: file.mode, rules: [...drop(now.rules, file.removed[0]?.id).map((r) => file.changed.find((c) => c.after.id === r.id)?.after ?? r), ...file.added], file: { state: "same" } }), end: "Iris uses the new rules now", act: (page) => pane(page, "Use the new rules").click() },
     "policy/discard": { hash: "rules", now: policy({ file: fixtures.policy.file }), work: (now) => ({ ...now, file: { state: "same" } }), end: "Iris keeps the old rules", act: (page) => pane(page, "Keep the old rules").click() },
+    // Before the first yes, no text is active, and the engine takes the file away.
+    "policy/discard ": { hash: "rules", now: policy({ version: null, sha256: null, rules: [], file: { ...fixtures.policy.file, removed: [], changed: [] } }), work: (now) => ({ ...now, file: { state: "missing" } }), end: "Iris keeps the old rules", act: (page) => pane(page, "Keep the old rules").click() },
   };
   for (const [post, way] of Object.entries(ways))
     for (const worked of [true, false]) {
       let { now } = way;
       let sent = false;
       let reads = 0;
-      const page = await start({ ...DESKTOP, clock: true }, `#/settings/${way.hash}`, { policy: () => (sent && reads++, now), [`POST ${post}`]: (body) => ((sent = true), worked && (now = way.work(now, body)), "lost") });
+      const page = await start({ ...DESKTOP, clock: true }, `#/settings/${way.hash}`, { policy: () => (sent && reads++, now), [`POST ${post.trim()}`]: (body) => ((sent = true), worked && (now = way.work(now, body)), "lost") });
       await way.act(page);
       await page.clock.fastForward(5000);
       while (!reads) await page.waitForTimeout(20);
@@ -539,6 +551,27 @@ test("a yes to a suggestion adds the rule, and a no can be undone for 5 seconds"
   await page.waitForFunction(() => ![...document.querySelectorAll(".pane button")].some((b) => b.textContent.trim() === "Undo"));
   assert.deepEqual(page.sent.slice(1), [["policy/dismiss", { id: 3 }]]);
   await page.getByText("You said no to this rule").waitFor();
+  await page.close();
+});
+
+test("the brief knows a no to a suggestion at the press, and Undo brings the row back", async () => {
+  let now = policy();
+  const page = await start({ ...DESKTOP, clock: true }, "#/brief/suggested/1", { policy: () => now, "POST policy/dismiss": ({ id }) => (now = { ...now, proposals: now.proposals.filter((p) => p.id !== id) }) });
+  const line = page.locator('.list [data-k="r:suggested/1"]');
+  await line.waitFor();
+  const away = async (to) => (await page.evaluate((hash) => (location.hash = hash), to), await page.getByRole("button", { name: "Undo" }).waitFor({ state: "detached" }));
+  await pane(page, "No").click();
+  await line.getByText("You said no").waitFor();
+  await pane(page, "Undo").click();
+  await line.getByText("You said no").waitFor({ state: "detached" });
+  await pane(page, "No").click();
+  await away("#/brief");
+  await line.waitFor({ state: "detached" });
+  assert.equal(page.sent.length, 0);
+  await page.clock.fastForward(5000);
+  await page.waitForTimeout(200);
+  assert.deepEqual(page.sent.map(([path]) => path), ["policy/dismiss"]);
+  assert.equal(await line.count(), 0);
   await page.close();
 });
 

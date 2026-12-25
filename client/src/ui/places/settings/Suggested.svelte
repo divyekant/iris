@@ -9,7 +9,7 @@
 
 <script lang="ts">
   import { post, wrote, type Policy } from "../../../api";
-  import { held, hold, unhold } from "../../hold.svelte.ts";
+  import { held, hold, sure, unhold } from "../../hold.svelte.ts";
   import { live } from "../../load.svelte.ts";
   import { change } from "../../motion";
   import { open } from "../../nav.svelte.ts";
@@ -20,6 +20,7 @@
   import { alike, because, kindOf, runsNow, sentence, starts } from "../../rules";
   import { stopState } from "../../../stop.svelte.ts";
   import { block } from "../../settings";
+  import { settle } from "../../settled.svelte.ts";
   import Lost from "./Lost.svelte";
   import Trouble from "./Trouble.svelte";
 
@@ -55,11 +56,13 @@
     let failed = "";
     let lost = false;
     try {
-      await policy.write(async () => {
+      const work = policy.write(async () => {
         const next = await post<Policy>("policy/accept", { version: policy.data?.version ?? null, id: number });
         added(next);
         return next;
       }, (now) => (lost = added(now)));
+      settle(key, "You added it", "done", work);
+      await work;
     } catch (e) {
       failed = wrote(e, "added the rule", "Iris could not add the rule. Try again.");
     }
@@ -73,7 +76,8 @@
     if (busy) return;
     problem = "";
     decided[number] = { proposal: $state.snapshot(p) as Proposal };
-    void hold(key, () => policy.write(() => post<Policy>("policy/dismiss", { id: number })), (e) => wrote(e, "forgot the suggestion", "Iris could not do this. Try again."));
+    const end = hold(key, () => policy.write(() => post<Policy>("policy/dismiss", { id: number })), (e) => wrote(e, "forgot the suggestion", "Iris could not do this. Try again."));
+    settle(key, "You said no", "done", sure(end));
   }
   const bar = $derived.by((): Bar | undefined => {
     const p = proposal;
