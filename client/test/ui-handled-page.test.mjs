@@ -172,6 +172,25 @@ test("a change that Iris could not confirm during the answer asks again", async 
   await end(page);
 });
 
+test("a change that Iris cannot read does not hide the others, and the person can try again", async () => {
+  const answers = { brief: unsure(["l-50", "l-51"]), "ledger/unconfirmed/dismiss": { dismissed: 1 } };
+  for (const n of [50, 51]) Object.assign(answers, { [`ledger/l-${n}`]: entry(`l-${n}`), [`ledger/l-${n}/unknown`]: { messages: [mail(n)], next: null } });
+  answers["ledger/l-50/unknown"] = { error: "The store is busy." };
+  const page = await start(PHONE, "#/brief/check", answers);
+  await page.locator("[data-k='m:m-51']").waitFor();
+  await page.getByText("The store is busy.").waitFor();
+  assert.deepEqual(await misfits(page), []);
+  // The answer is only for the change that the person sees.
+  await button(page, "I looked at this one").click();
+  await title(page, "Check 1 mail in your mailbox");
+  assert.deepEqual(page.posts, [["ledger/unconfirmed/dismiss", { entries: ["l-51"] }]]);
+  answers["ledger/l-50/unknown"] = { messages: [mail(50)], next: null };
+  await button(page, "Try again").click();
+  await page.locator("[data-k='m:m-50']").waitFor();
+  assert.equal(await page.getByText("The store is busy.").count(), 0);
+  await end(page);
+});
+
 test("one mail to check opens at Gmail, and I looked at it takes it out of the brief", async () => {
   for (const options of [DESKTOP, PHONE]) {
     const answers = { brief: unsure(["l-50"]), "ledger/l-50": entry("l-50"), "ledger/l-50/unknown": { messages: [mail(1)], next: null }, "ledger/unconfirmed/dismiss": { dismissed: 1 } };

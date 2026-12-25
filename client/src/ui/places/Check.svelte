@@ -40,12 +40,14 @@
   const missing = $derived(ids.slice(0, most).filter((id) => !parts[id]).join());
   async function read(list: string[]) {
     problem = "";
-    try {
-      const got = await Promise.all(list.map(async (id) => [id, { entry: await get<LedgerEntry>(`ledger/${id}`), mails: await get<LedgerUnknown>(`ledger/${id}/unknown?limit=${ROWS}`) }] as const));
-      parts = { ...parts, ...Object.fromEntries(got) };
-    } catch (err) {
-      problem = own(err) || "Iris does not answer now.";
-    }
+    // Each change stands alone: one that Iris cannot read does not hide the others.
+    const got = await Promise.allSettled(list.map(async (id): Promise<[string, Part]> => {
+      const [entry, mails] = await Promise.all([get<LedgerEntry>(`ledger/${id}`), get<LedgerUnknown>(`ledger/${id}/unknown?limit=${ROWS}`)]);
+      return [id, { entry, mails }];
+    }));
+    parts = { ...parts, ...Object.fromEntries(got.flatMap((g) => (g.status === "fulfilled" ? [g.value] : []))) };
+    const bad = got.find((g) => g.status === "rejected");
+    if (bad) problem = own(bad.reason) || "Iris does not answer now.";
   }
   $effect(() => void (missing && read(missing.split(","))));
   let reads = $state("");
@@ -126,7 +128,7 @@
     {/each}
     {#if ids.length > most}<p class="more"><Btn label="Show more" tiny act={() => (most += CHANGES)} /></p>{/if}
     {#if waiting}<p class="lead">Iris still checks {things(waiting, "mail")}. You can say that you looked at {waiting === 1 ? "it" : "them"} when the check ends.</p>{/if}
-    {#if problem}<p class="note" role="alert">Iris could not read the changes. {problem}</p>{/if}
+    {#if problem}<p class="note" role="alert">Iris could not read each change. {problem}</p>{/if}
     {#if problem && missing}<p class="more"><Btn label="Try again" tiny act={() => void read(missing.split(","))} /></p>{/if}
   </Page>
 {:else if seen.size}
