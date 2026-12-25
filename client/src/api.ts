@@ -229,6 +229,9 @@ export type ListedMail = (Summary & { gone: false; hostile?: boolean }) | { id: 
 export type AskSource = { n: number; quote: string | null; message: Summary; stranger: boolean };
 export type AskAnswer = { answer: string | null; sources: AskSource[]; read: number; cost_micro_usd: number | null };
 
+/** GET /api/held. `received` gives the order: the date of the mail provider, because the sender chooses `date`. */
+export type HeldMail = Summary & { received: string | null };
+
 export type Message = Summary & {
   /** The date of the mail provider. The sender chooses `date`. */
   received: string | null;

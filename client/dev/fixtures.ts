@@ -4,7 +4,7 @@ import type { DraftContent, Outbox, Action, AskAnswer, DraftView, Brief, GateAns
 import { laterOf, type Seen } from "./later.ts";
 import type { MailFiles } from "../src/api";
 import type { Measures } from "../src/measures";
-import { SPECIAL, trust } from "./mails.ts";
+import { held, SPECIAL, trust } from "./mails.ts";
 import youOwe from "../../docs/spec/schema/examples/commitment-you-owe.json" with { type: "json" };
 import owedToYou from "../../docs/spec/schema/examples/commitment-owed-to-you.json" with { type: "json" };
 import payment from "../../docs/spec/schema/examples/commitment-payment.json" with { type: "json" };
@@ -782,6 +782,7 @@ export function answer(path: string): unknown {
   if (name === "records") return { receipt: 1, booking: 1 };
   if (name === "brief" && id === "hidden") return { count: hidden.length, items: hidden, next: null };
   if (name === "handled") return handled;
+  if (name === "held") return held(q);
   if (name === "ledger" && !id) return ledger;
   if (name === "ledger" && url.pathname.endsWith("/messages")) return ledger.entries.some((e) => e.id === id) ? { messages: entryMails(id) ?? [], next: null } : undefined;
   if (name === "ledger") return ledger.entries.find((e) => e.id === id);
