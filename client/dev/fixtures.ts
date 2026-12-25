@@ -499,19 +499,19 @@ export const drafts: Record<string, DraftView[]> = {
 
 /** The answer for one API path (no `/api/` prefix), or undefined for a 404. */
 /** The decide endpoint on the fixtures: each named action gets the decision of the person. */
-export function decide(id: string, body: { actions: { revision: number; n: number; approve: boolean }[] }): Changeset | undefined {
+export function decide(id: string, body: { actions: { revision: number; n: number; approve: boolean }[] }): [number, unknown] {
   const c = changesets.find((x) => x.id === id);
-  if (!c) return undefined;
-  let denied = 0;
-  for (const d of body.actions) {
-    const a = c.actions.find((x) => x.revision === d.revision && x.n === d.n);
-    if (a && !d.approve && a.decision?.state !== "denied") denied++;
-    if (a) a.decision = d.approve ? { state: "approved", by: "person" } : { state: "denied", by: "person", reason: "The person denied it in the review." };
-  }
-  if (body.actions.length) later.end(id);
+  if (!c) return [404, { error: "Not found." }];
+  if (!body.actions?.length) return [400, { error: "give 1 to 1000 decisions" }];
+  // All or none, as the engine: a stale action number changes nothing.
+  const named = body.actions.map((d) => ({ ...d, action: c.actions.find((x) => x.revision === d.revision && x.n === d.n) }));
+  if (c.state !== "open" || named.some((d) => !["proposed", "in_review"].includes(d.action?.decision?.state ?? ""))) return [409, { error: "An action does not wait for you now." }];
+  for (const d of named) d.action!.decision = d.approve ? { state: "approved", by: "person" } : { state: "denied", by: "person", reason: "The person denied it in the review." };
+  later.end(id);
   // One "no" to more actions is one decision.
+  const denied = named.filter((d) => !d.approve).length;
   if (denied) later.record(() => ({ kind: "change", decision: "deny", id, title: c.why ?? null, count: denied, until: null, undone: false, undo: null }));
-  return c;
+  return [200, c];
 }
 
 /** The withdraw of the person on the fixtures: each open action becomes cancelled (spec 2 section 5.5). */
@@ -614,6 +614,8 @@ export const watches = [
 let lastWatch = 10;
 /** The watches that the person closed (R6-41): a restore brings one back. */
 const closed: typeof watches = [];
+/** The count of the closes of each watch: the list has only the close that stands. */
+const closes = new Map<string, number>();
 const WAIT_MAX = 100;
 const full = () => watches.filter((w) => w.state === "waits").length >= WAIT_MAX;
 const canRestore = (w: (typeof watches)[number]) => w.state !== "waits" || !full();
@@ -637,12 +639,11 @@ export function watchPost(path: string, body: { text?: string }): [number, unkno
     const [w] = watches.splice(i, 1);
     closed.push(w);
     later.end(id);
-    // A watch that came back leaves the list, also when the person closes it again.
-    let here = true;
-    later.record(() => {
-      here &&= closed.includes(w);
-      return here ? { kind: "watch", decision: "close", id, title: w.text, count: 1, until: null, undone: false, undo: canRestore(w) ? { path: `/api/watches/${id}/restore`, body: null } : null } : null;
-    });
+    const nth = (closes.get(id) ?? 0) + 1;
+    closes.set(id, nth);
+    later.record(() =>
+      closed.includes(w) && closes.get(id) === nth ? { kind: "watch", decision: "close", id, title: w.text, count: 1, until: null, undone: false, undo: canRestore(w) ? { path: `/api/watches/${id}/restore`, body: null } : null } : null,
+    );
     return [200, { removed: id }];
   }
   const text = (body.text ?? "").trim();

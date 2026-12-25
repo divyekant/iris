@@ -220,6 +220,10 @@ test("Decisions: a closed watch and a new sender come back with the call of `und
   const [reopen, declined] = (await get("decisions")).decisions.filter((d) => d.kind === "sender");
   assert.deepEqual([reopen.decision, reopen.undo, declined.undone, declined.undo], ["reopen", null, true, null]);
   assert.equal((await get("decisions")).decisions.some((d) => d.kind === "watch" && d.id === "w-2"), false);
+  // Close, restore and close, with no read between: the list has one close.
+  for (const verb of ["remove", "restore", "remove"]) await post(`watches/w-2/${verb}`);
+  assert.equal((await get("decisions")).decisions.filter((d) => d.kind === "watch" && d.id === "w-2").length, 1);
+  await post("watches/w-2/restore");
 });
 
 test("Decisions: a restore is refused while 100 watches wait (R6-41)", async () => {
@@ -238,11 +242,20 @@ test("Decisions: a restore is refused while 100 watches wait (R6-41)", async () 
 
 test("Decisions: a denial of changes is one decision, and it ends Later (R6-41)", async () => {
   await post("later", { id: "cs-79", until });
+  // A stale action number, alone or with a good one, changes nothing.
+  const before = [await get("later"), await get("decisions"), await get("changesets/cs-79")];
+  const stale = { revision: 9, n: 1, approve: false };
+  for (const actions of [[stale], [{ revision: 1, n: 1, approve: false }, stale]]) assert.equal((await post("changesets/cs-79/decide", { actions }))[0], 409);
+  assert.equal((await post("changesets/cs-79/decide", { actions: [] }))[0], 400);
+  assert.deepEqual([await get("later"), await get("decisions"), await get("changesets/cs-79")], before);
   await post("changesets/cs-79/decide", { actions: [1, 2].map((n) => ({ revision: 1, n, approve: false })) });
   const d = await newest("change");
   assert.deepEqual([d.kind, d.decision, d.id, d.count, d.undo], ["change", "deny", "cs-79", 2, null]);
   assert.equal(await isAway("cs-79"), false);
   assert.equal((await post("later", { id: "cs-79", until }))[0], 409);
+  // The action is decided: the same "no" again is refused, with no second decision.
+  assert.equal((await post("changesets/cs-79/decide", { actions: [{ revision: 1, n: 1, approve: false }] }))[0], 409);
+  assert.equal((await get("decisions")).decisions.filter((x) => x.id === "cs-79" && x.kind === "change").length, 1);
 });
 
 test("Later and decisions give pages, and refuse a wrong page (R6-41)", async () => {

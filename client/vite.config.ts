@@ -99,10 +99,11 @@ export default defineConfig(({ mode }) => {
             req.on("data", (part: Buffer) => (text += part));
             req.on("end", () => {
               const id = decodeURIComponent(decision[1]);
-              const done = decision[2] === "decide" ? decide(id, JSON.parse(text)) : withdraw(id);
-              res.statusCode = done ? 200 : 404;
+              const gone = decision[2] === "withdraw" ? withdraw(id) : undefined;
+              const done = decision[2] === "decide" ? decide(id, JSON.parse(text)) : [gone ? 200 : 404, gone ?? { error: "Not found." }] as const;
+              res.statusCode = done[0];
               res.setHeader("content-type", "application/json");
-              res.end(JSON.stringify(done ?? { error: "Not found." }));
+              res.end(JSON.stringify(done[1]));
             });
             return;
           }
