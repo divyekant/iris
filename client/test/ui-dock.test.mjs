@@ -86,6 +86,27 @@ test("a step that sends words says so only when you see the end of them", async 
   await page.close();
 });
 
+test("the end of the mail is not seen while the bar covers it, also when its words take two lines", async () => {
+  const page = await start("#/brief/c-1", { viewport: { width: 320, height: 568 } });
+  assert.ok((await dock(page).locator(".tell").boundingBox()).height > 40, "The words above the steps take two lines.");
+  /** Scroll until the end of the mail is `px` above the bar. */
+  const go = async (px) => {
+    await page.evaluate((px) => {
+      const end = [...document.querySelectorAll("[data-read=text]")].at(-1).getBoundingClientRect().bottom;
+      document.querySelector("main .scroll").scrollTop += end - document.querySelector(".dock").getBoundingClientRect().top + px;
+    }, px);
+    await settle(page);
+    assert.ok(Math.abs((await above(page, "[data-read=text]")) - px) < 1, `The page can go to ${px} px.`);
+    return main(page).innerText();
+  };
+  for (const px of [-40, -12, -2]) assert.equal(await go(px), "Read the mail", `${px}px`);
+  assert.equal(await go(24), "Approve");
+  // The keyboard of another field pushes the bar over the end of the mail.
+  await see(page, 400);
+  await main(page).filter({ hasText: "Read the mail" }).waitFor();
+  await page.close();
+});
+
 test("a double press on “Read the draft” sends nothing", async () => {
   const page = await start("#/brief/c-4", { reducedMotion: "no-preference" });
   const { x, y, width, height } = await main(page).boundingBox();
@@ -175,7 +196,7 @@ test("the bar stands above the keyboard of the phone", async () => {
   const bottom = () => dock(page).evaluate((e) => e.getBoundingClientRect().bottom);
   assert.equal(await bottom(), 836);
   // Headless Chromium has no such keyboard. It makes the visible part of the window smaller, and not the window.
-  const keys = (height) => page.evaluate((height) => (Object.defineProperty(visualViewport, "height", { value: height, configurable: true }), visualViewport.dispatchEvent(new Event("resize"))), height);
+  const keys = (height) => see(page, height);
   await keys(500);
   assert.equal(await bottom(), 492);
   await keys(844);
@@ -188,23 +209,50 @@ test("the bar stands above the keyboard of the phone", async () => {
   await page.close();
 });
 
+/** Makes the visible part of the window smaller, as the keyboard of a phone does. */
+const see = (page, high) => page.evaluate((high) => (Object.defineProperty(visualViewport, "height", { value: high, configurable: true }), visualViewport.dispatchEvent(new Event("resize"))), high);
+/** The bar is in the visible part of the window, and a finger can get to each of `queries`, if it scrolls. */
+async function reach(page, high, queries) {
+  const box = await dock(page).evaluate((e) => e.getBoundingClientRect().toJSON());
+  assert.ok(box.top >= 0 && box.bottom <= high, `${high}px: from ${box.top} to ${box.bottom}`);
+  for (const query of queries) {
+    const free = await page.locator(`.dock ${query}`).first().evaluate((e) => {
+      e.scrollIntoView({ block: "nearest" });
+      const { left, top, width, height } = e.getBoundingClientRect();
+      return e.contains(document.elementFromPoint(left + width / 2, top + height / 2));
+    });
+    assert.ok(free, `${high}px: ${query}`);
+  }
+}
+
 test("a long reply on a small phone with its keyboard: each part of the field is in reach", async () => {
   const page = await start("#/brief/c-4", { viewport: { width: 320, height: 568 } });
   await button(page, "Edit").tap();
   await page.keyboard.type("One more line.\n".repeat(30), { delay: 0 });
   for (const high of [568, 300, 200]) {
-    await page.evaluate((high) => (Object.defineProperty(visualViewport, "height", { value: high, configurable: true }), visualViewport.dispatchEvent(new Event("resize"))), high);
-    const box = await dock(page).evaluate((e) => e.getBoundingClientRect().toJSON());
-    assert.ok(box.top >= 0 && box.bottom <= high, `${high}px: from ${box.top} to ${box.bottom}`);
-    for (const query of ["input[aria-label=To]", "[aria-label=Close]", ".check", "textarea", "[data-k='main'], .say .btn"]) {
-      const free = await page.locator(`.dock ${query}`).first().evaluate((e) => {
-        e.scrollIntoView({ block: "nearest" });
-        const { left, top, width, height } = e.getBoundingClientRect();
-        return e.contains(document.elementFromPoint(left + width / 2, top + height / 2));
-      });
-      assert.ok(free, `${high}px: ${query}`);
-    }
+    await see(page, high);
+    await reach(page, high, ["input[aria-label=To]", "[aria-label=Close]", ".check", "textarea", "[data-k='main'], .say .btn"]);
   }
+  assert.deepEqual(page.errors, []);
+  await page.close();
+});
+
+test("a long question and the days of Later on a small phone: each part is in reach", async () => {
+  const page = await start("#/brief/c-3", { viewport: { width: 320, height: 300 } });
+  await button(page, "Later").tap();
+  await button(page, "Pick a date").tap();
+  await reach(page, 300, [".menu b", "[data-day]:not(:disabled)", ".menu [data-day]:last-child"]);
+  await page.keyboard.press("Escape");
+  await page.evaluate(async () => {
+    const step = (label) => ({ label, act() {} });
+    const text = "The job stops, and its copy of the mail is gone. ".repeat(20);
+    (await import("/src/ui/dock.svelte.ts")).dock.take({ bar: { ask: { title: "End this job?", text, no: step("Keep it"), yes: step("End the job") } }, unread: () => "", read() {} });
+  });
+  await button(page, "Keep it").waitFor();
+  await reach(page, 300, [".asks b", ".two .btn:first-child", ".two .btn:last-child"]);
+  const text = dock(page).locator(".asks p");
+  assert.ok(await text.evaluate((e) => ((e.scrollTop = 9999), e.scrollTop > 0)), "The words of the question scroll.");
+  await reach(page, 300, [".two .btn:first-child", ".two .btn:last-child"]);
   assert.deepEqual(page.errors, []);
   await page.close();
 });

@@ -58,9 +58,12 @@
   const has = $derived(screen.small && !!bar);
   const box = () => article?.parentElement as HTMLElement;
   const last = (words: Words) => [...(article?.querySelectorAll(`[data-read="${words}"]`) ?? [])].at(-1)?.getBoundingClientRect();
-  /** How far the end of these words is below the bar. */
-  const under = (r?: DOMRect) => (r ? r.bottom - innerHeight + dock.room - 32 : 0);
-  const now = () => ({ text: under(last("text")) > 0, mine: under(last("mine")) > 0 });
+  /** How far the end of these words is below the place where the person can read them: 16px above the bar, because words fade out there. */
+  const under = (r?: DOMRect) => (r ? r.bottom - dock.top + 16 : 0);
+  function now() {
+    dock.look();
+    return { text: under(last("text")) > 0, mine: under(last("mine")) > 0 };
+  }
   function check() {
     const next = has ? now() : far;
     if (next.text !== far.text || next.mine !== far.mine) change(() => (far = next));
@@ -69,6 +72,7 @@
   function read(words: Words, atOnce = false) {
     const r = last(words);
     if (!r) return;
+    dock.look();
     box().scrollBy({ top: atOnce ? under(r) : Math.min(under(r), Math.max(r.top - 72, innerHeight * 0.6)), behavior: !atOnce && moving() ? "smooth" : "instant" });
     if (atOnce) far = now();
   }
@@ -77,7 +81,7 @@
     return dock.take({ get bar() { return bar; }, unread: (words) => (far[words] ? say[words] : ""), read });
   });
   $effect(() => {
-    void [draft, dock.room];
+    void [draft, dock.top];
     if (has && article) far = now();
   });
   $effect(() => {
@@ -239,7 +243,7 @@
       overscroll-behavior: contain;
     }
     .page {
-      padding: 20px 20px calc(var(--room) + env(safe-area-inset-bottom));
+      padding: 20px 20px var(--room);
     }
     .strip {
       position: relative;

@@ -40,7 +40,9 @@ class Dock {
   });
   /** The words of the person have a line of their own above the answers: the way into the field, or the step that sends the words. */
   line = $derived(this.mode === "steps" && !!this.bar?.main && !!this.bar.words && (this.typed || !this.bar.words.open));
-  /** The room that the bar takes from the end of a page, in px. */
-  room = $derived(this.mode === "field" ? 320 : this.mode === "ask" ? 240 : 112 + (this.line ? 64 : 0) + (this.mode === "steps" && this.bar?.tell ? 32 : 0));
+  /** Where the bar begins, in px from the top of the window. It is a measure, because words can take more lines. */
+  top = $state(Infinity);
+  /** Measures the bar. The bar sets it. */
+  look: () => void = () => {};
 }
 export const dock = new Dock();

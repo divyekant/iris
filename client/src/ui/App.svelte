@@ -40,7 +40,7 @@
 {/snippet}
 
 <!-- The Mac app drags its window by the empty parts that have data-tauri-drag-region. -->
-<div class="app" class:sheet={screen.small && !!nav.page} style:--room={screen.small ? `${dock.room}px` : undefined}>
+<div class="app" class:sheet={screen.small && !!nav.page}>
   {#if access.problem}<p class="band" role="alert">{access.problem}</p>{/if}
   {#if !screen.small}
     <nav class="rail" aria-label="Places" data-tauri-drag-region>
@@ -220,7 +220,7 @@
       pointer-events: none;
     }
     .pane::after {
-      height: calc(var(--room) + env(safe-area-inset-bottom));
+      height: var(--room);
       background: linear-gradient(transparent, color-mix(in srgb, var(--color-page) 56%, transparent) 36px, var(--color-page) 72px);
     }
     .pane {

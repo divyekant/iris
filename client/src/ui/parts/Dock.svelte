@@ -3,14 +3,19 @@
   steps of the open page, then the field for your words. The next step is always at the right end.
 -->
 <script lang="ts">
-  import { tick, type Snippet } from "svelte";
+  import { tick, untrack, type Snippet } from "svelte";
   import { dock, type Words } from "../dock.svelte.ts";
   import { change } from "../motion";
+  import { screen } from "../screen.svelte.ts";
   import Btn from "./Btn.svelte";
   import Later from "./Later.svelte";
   import Say from "./Say.svelte";
   import type { Step } from "./types";
 
+  /** The space around the rows of the bar. */
+  const PAD = 4;
+  /** Above the bar, the words of a page fade out. */
+  const FADE = 32;
   let { places }: { places: Snippet } = $props();
   let box = $state<HTMLElement>();
   const bar = $derived(dock.bar);
@@ -18,6 +23,30 @@
   const days = $derived(dock.open === "days");
   $effect(() => {
     if (days && (!bar?.later || dock.mode !== "steps")) dock.open = "";
+  });
+  // Where the bar begins, and the room that it takes from the end of a page (`--room`).
+  dock.look = () => {
+    const rows = [...(box?.children ?? [])].filter((e): e is HTMLElement => e instanceof HTMLElement && !e.matches(".ghost, .menu"));
+    const [first, last] = [rows[0], rows.at(-1)];
+    if (!box?.parentElement || !first || !last) return;
+    // The motion changes the height of the bar, but its rows have their height of now at once.
+    const high = last.offsetTop + last.offsetHeight - first.offsetTop + 2 * PAD;
+    dock.top = Math.floor(box.parentElement.getBoundingClientRect().bottom - Number.parseFloat(getComputedStyle(box).bottom) - high);
+    document.documentElement.style.setProperty("--room", `${innerHeight - dock.top + FADE}px`);
+  };
+  $effect(() => {
+    // The observer below comes one frame later. A step of now needs the measure of now.
+    void [screen.high, dock.mode, dock.line, bar?.tell];
+    untrack(dock.look);
+  });
+  $effect(() => {
+    if (!box || typeof ResizeObserver === "undefined") return;
+    const size = new ResizeObserver(() => dock.look());
+    size.observe(box);
+    return () => {
+      size.disconnect();
+      document.documentElement.style.removeProperty("--room");
+    };
   });
   // A question takes the place of the button that asked it. The keyboard goes on at the answer that changes nothing.
   $effect(() => {
@@ -58,7 +87,7 @@
     {:else if dock.mode === "field" && words}
       <Say {words} close={shut} />
     {:else if bar?.ask}
-      <div class="asks" role="group" aria-label={bar.ask.title} data-k="asks">
+      <div class="asks" role="group" aria-label={bar.ask.title} data-k="asks" style:max-height="{screen.high - 24}px">
         <p><b>{bar.ask.title}</b>{#if bar.ask.text}<span>{bar.ask.text}</span>{/if}</p>
         <span class="two"><Btn {...bar.ask.no} /><Btn {...bar.ask.yes} /></span>
       </div>
@@ -207,14 +236,21 @@
     opacity: 0.4;
   }
   .asks {
+    display: flex;
+    flex-direction: column;
     padding: 8px;
   }
   .asks b,
   .asks p span {
     display: block;
   }
+  /* A long question scrolls, and its answers stay. */
   .asks p {
-    padding: 8px 8px 16px;
+    min-height: 0;
+    margin-bottom: 8px;
+    padding: 8px;
+    overflow-y: auto;
+    overscroll-behavior: contain;
   }
   .asks p span {
     margin-top: 4px;
