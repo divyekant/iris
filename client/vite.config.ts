@@ -1,6 +1,6 @@
 import { defineConfig } from "vite";
 import { svelte } from "@sveltejs/vite-plugin-svelte";
-import { act, answer, answerJob, answerSender, jobPost, laterPost, askAnswer, replyDraft, decide, noticePost, undoPost, outboxPost, zonePost, policyPost, raw, startJob, stopPost, watchPost, withdraw, writePost, writeStop } from "./dev/fixtures.ts";
+import { act, answer, answerJob, answerSender, jobPost, laterGet, laterPost, askAnswer, replyDraft, decide, noticePost, undoPost, outboxPost, zonePost, policyPost, raw, startJob, stopPost, watchPost, withdraw, writePost, writeStop } from "./dev/fixtures.ts";
 import { engineProxy } from "./dev/proxy.ts";
 
 // `pnpm dev` sends /api to an engine on 127.0.0.1:4800 (`iris serve`).
@@ -162,7 +162,7 @@ export default defineConfig(({ mode }) => {
             let text = "";
             req.on("data", (part: Buffer) => (text += part));
             req.on("end", () => {
-              const [code, out] = laterPost(url, JSON.parse(text || "{}"));
+              const [code, out] = laterPost(url, text);
               res.statusCode = code;
               res.setHeader("content-type", "application/json");
               res.end(JSON.stringify(out));
@@ -232,6 +232,13 @@ export default defineConfig(({ mode }) => {
             res.statusCode = 405;
             res.setHeader("content-type", "application/json");
             res.end(JSON.stringify({ error: "The fixtures do not save this change." }));
+            return;
+          }
+          const list = laterGet(url);
+          if (list) {
+            res.statusCode = list[0];
+            res.setHeader("content-type", "application/json");
+            res.end(JSON.stringify(list[1]));
             return;
           }
           const body = answer(url);

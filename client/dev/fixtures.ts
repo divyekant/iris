@@ -1,6 +1,7 @@
 // Answers of the local API, made from the examples of docs/spec/schema/examples.
 // The dev server (`pnpm dev --mode fixtures`) and the tests use them. They are not in the build.
-import type { DraftContent, Outbox, Action, AskAnswer, DraftView, Brief, GateAnswer, GatePage, Changeset, HandledPage, Item, ItemSummary, LedgerEntry, LedgerMessage, LedgerPage, LaterPage, LaterThing, Decided, DecisionPage, Job, JobDetail, Matter, MatterList, MatterView, Message, Policy, ReplyStart, Rule, Status, Summary, Target, WriteState } from "../src/api";
+import type { DraftContent, Outbox, Action, AskAnswer, DraftView, Brief, GateAnswer, GatePage, Changeset, HandledPage, Item, ItemSummary, LedgerEntry, LedgerMessage, LedgerPage, LaterThing, Decided, Job, JobDetail, Matter, MatterList, MatterView, Message, Policy, ReplyStart, Rule, Status, Summary, Target, WriteState } from "../src/api";
+import { laterOf, type Seen } from "./later.ts";
 import type { Measures } from "../src/measures";
 import youOwe from "../../docs/spec/schema/examples/commitment-you-owe.json" with { type: "json" };
 import owedToYou from "../../docs/spec/schema/examples/commitment-owed-to-you.json" with { type: "json" };
@@ -200,6 +201,7 @@ const entryMails = (id?: string): LedgerMessage[] | undefined =>
  * mails only: the fixtures apply it at once, and the other mails keep their undo.
  */
 function undoEntry(id: string, messages?: string[]): LedgerEntry | undefined {
+  if (verbs.some((v) => v.entry.id === id)) return messages ? undefined : undoVerb(id);
   const e = ledger.entries.find((x) => x.id === id);
   const mails = entryMails(id);
   if (messages) {
@@ -500,10 +502,15 @@ export const drafts: Record<string, DraftView[]> = {
 export function decide(id: string, body: { actions: { revision: number; n: number; approve: boolean }[] }): Changeset | undefined {
   const c = changesets.find((x) => x.id === id);
   if (!c) return undefined;
+  let denied = 0;
   for (const d of body.actions) {
     const a = c.actions.find((x) => x.revision === d.revision && x.n === d.n);
+    if (a && !d.approve && a.decision?.state !== "denied") denied++;
     if (a) a.decision = d.approve ? { state: "approved", by: "person" } : { state: "denied", by: "person", reason: "The person denied it in the review." };
   }
+  if (body.actions.length) later.end(id);
+  // One "no" to more actions is one decision.
+  if (denied) later.record(() => ({ kind: "change", decision: "deny", id, title: c.why ?? null, count: denied, until: null, undone: false, undo: null }));
   return c;
 }
 
@@ -511,6 +518,7 @@ export function decide(id: string, body: { actions: { revision: number; n: numbe
 export function withdraw(id: string): Changeset | undefined {
   const c = changesets.find((x) => x.id === id);
   if (!c) return undefined;
+  later.end(id);
   c.state = "withdrawn";
   c.withdrawn_by = "person";
   for (const a of c.actions) {
@@ -519,15 +527,45 @@ export function withdraw(id: string): Changeset | undefined {
   return c;
 }
 
-/** A state verb of the person on the fixtures (spec 2 section 4). */
+/** Each item of the fixture state, also those of the gate. */
+const everyItem = () => [...items, alexNotes, ...strangers, ...ignored.senders.flatMap((s) => s.items), aside];
+/** The state verbs of the person that stand, oldest first, with the state of the item before each one. */
+const verbs: { item: Item; entry: LedgerEntry; before: Pick<Item, "status" | "deferred_until"> }[] = [];
+let lastEntry = 40;
+/** Only the newest verb on an item has an undo: an older one would change what stands. */
+const newestVerb = (item: Item) => verbs.filter((v) => v.item === item).pop();
+const setUndo = (item: Item, on: boolean) => {
+  const v = newestVerb(item);
+  if (v) v.entry.can_undo = on;
+};
+
+/** A state verb of the person on the fixtures (spec 2 section 4), with its ledger entry. */
 export function act(id: string, verb: string, body: { date?: string }): Item | undefined {
-  const item = items.find((x) => x.id === id);
+  const item = everyItem().find((x) => x.id === id);
   if (!item) return undefined;
-  item.status = verb === "close" ? "done" : verb === "decline" ? "declined" : "deferred";
-  item.deferred_until = verb === "defer" ? body.date : undefined;
-  // The engine gives the undo of the ledger entry. Here the way back of a day is the same call as Later.
-  remember("item", verb, id, item.title ?? null, verb === "defer" ? { path: "/api/later/remove", body: { id } } : null, item.deferred_until ?? null);
+  const before = { status: item.status, deferred_until: item.deferred_until };
+  const status = verb === "close" ? "done" : verb === "decline" ? "declined" : "deferred";
+  const until = verb === "defer" ? body.date : undefined;
+  if (before.status === status && before.deferred_until === until) return item;
+  Object.assign(item, { status, deferred_until: until });
+  setUndo(item, false);
+  const made = entry(++lastEntry, new Date().toISOString(), { verb, args: until ? { date: until } : {}, items: 1, title: item.title ?? null, can_undo: true });
+  ledger.entries.unshift(made);
+  verbs.push({ item, entry: made, before });
+  later.end(id);
+  later.record(() => ({ kind: "item", decision: verb, id, title: item.title ?? null, count: 1, until: until ?? null, undone: made.state === "undone", undo: made.can_undo ? { path: `/api/ledger/${made.id}/undo`, body: null } : null }), made.at);
   return item;
+}
+
+/** The undo of a verb: the item gets its state back, and the verb before it can be undone. */
+function undoVerb(id: string): LedgerEntry | undefined {
+  const i = verbs.findIndex((v) => v.entry.id === id && v.entry.can_undo);
+  if (i < 0) return undefined;
+  const [{ item, entry: e, before }] = verbs.splice(i, 1);
+  Object.assign(item, before);
+  Object.assign(e, { state: "undone", can_undo: false });
+  setUndo(item, true);
+  return e;
 }
 
 /** Notices by rule (R5-08): four mails that notify rules matched. */
@@ -576,29 +614,40 @@ export const watches = [
 let lastWatch = 10;
 /** The watches that the person closed (R6-41): a restore brings one back. */
 const closed: typeof watches = [];
+const WAIT_MAX = 100;
+const full = () => watches.filter((w) => w.state === "waits").length >= WAIT_MAX;
+const canRestore = (w: (typeof watches)[number]) => w.state !== "waits" || !full();
+const FULL: [number, unknown] = [409, { error: "100 watches wait already: remove one first" }];
 
 export function watchPost(path: string, body: { text?: string }): [number, unknown] {
-  const restore = path.match(/^\/watches\/([^/?]+)\/restore$/);
-  if (restore) {
-    const i = closed.findIndex((w) => w.id === decodeURIComponent(restore[1]));
-    if (i >= 0) {
-      watches.push(...closed.splice(i, 1));
-      watches.sort((a, b) => Number(b.id.slice(2)) - Number(a.id.slice(2)));
-      decisions.splice(decisions.findIndex((d) => d.kind === "watch" && d.id === restore[1]), 1);
-    }
-    return watches.some((w) => w.id === restore[1]) ? [200, { restored: restore[1] }] : [404, { error: "not found" }];
+  const [, given, verb] = path.match(/^\/watches\/([^/?]+)\/(restore|remove)$/) ?? [];
+  const id = decodeURIComponent(given ?? "");
+  if (verb === "restore") {
+    const w = closed.find((x) => x.id === id);
+    if (!w) return watches.some((x) => x.id === id) ? [200, { restored: id }] : [404, { error: "not found" }];
+    if (!canRestore(w)) return FULL;
+    closed.splice(closed.indexOf(w), 1);
+    watches.push(w);
+    watches.sort((a, b) => Number(b.id.slice(2)) - Number(a.id.slice(2)));
+    return [200, { restored: id }];
   }
-  const remove = path.match(/^\/watches\/([^/?]+)\/remove$/);
-  if (remove) {
-    const i = watches.findIndex((w) => w.id === decodeURIComponent(remove[1]));
+  if (verb === "remove") {
+    const i = watches.findIndex((w) => w.id === id);
     if (i < 0) return [404, { error: "not found" }];
     const [w] = watches.splice(i, 1);
     closed.push(w);
-    remember("watch", "close", w.id, w.text, { path: `/api/watches/${w.id}/restore`, body: null });
-    return [200, { removed: remove[1] }];
+    later.end(id);
+    // A watch that came back leaves the list, also when the person closes it again.
+    let here = true;
+    later.record(() => {
+      here &&= closed.includes(w);
+      return here ? { kind: "watch", decision: "close", id, title: w.text, count: 1, until: null, undone: false, undo: canRestore(w) ? { path: `/api/watches/${id}/restore`, body: null } : null } : null;
+    });
+    return [200, { removed: id }];
   }
   const text = (body.text ?? "").trim();
   if (!text) return [400, { error: "watch: the watch has no search text" }];
+  if (full()) return FULL;
   const w = { id: `w-${++lastWatch}`, text, created: new Date().toISOString(), state: "waits", arrived: null, message: null };
   watches.unshift(w);
   return [201, w];
@@ -716,8 +765,8 @@ export function answer(path: string): unknown {
     const item = items.find((i) => i.id === id);
     return { joinable: !!item && !item.matter && ["commitment", "conversation", "record", "signal"].includes(item.form) };
   }
-  if (name === "items" && id) return [...items, ...hidden, ...strangers, aside].find((i) => i.id === id);
-  if (name === "items" && q.get("status") === "deferred") return { items: [...items, aside].filter((i) => i.status === "deferred"), next: null };
+  if (name === "items" && id) return [...everyItem(), ...hidden].find((i) => i.id === id);
+  if (name === "items" && q.get("status") === "deferred") return { items: everyItem().filter((i) => i.status === "deferred"), next: null };
   if (name === "items") {
     return { items: items.filter((i) => (!q.get("form") || i.form === q.get("form")) && (!q.get("type") || i.type === q.get("type"))), next: null };
   }
@@ -735,8 +784,6 @@ export function answer(path: string): unknown {
   if (name === "matters") return matters;
   if (name === "jobs" && id) return jobDetails[id];
   if (name === "jobs") return jobPage(q.get("state"));
-  if (name === "later") return laterPage();
-  if (name === "decisions") return { decisions, next: null } satisfies DecisionPage;
   if (name === "notices") return { count: notices.length, notices, next: null };
   if (name === "measures") return measures;
   if (name === "threads" && id === "t-8841" && url.pathname.endsWith("/reply")) return replyStart;
@@ -805,108 +852,146 @@ export const matters: MatterList = { proposed: [matterViews["g-5"].matter], conf
 const senders = [...gate.senders, ...ignored.senders];
 const state = new Map<string, "waiting" | "declined" | "accepted">(senders.map((s) => [s.id, gate.senders.includes(s) ? "waiting" : "declined"]));
 const page = (want: string): GatePage => {
-  const list = senders.filter((s) => state.get(s.id) === want);
+  const list = senders
+    .filter((s) => state.get(s.id) === want)
+    .map((s) => ({ ...s, items: s.items.filter((i) => !isGone(i.id)) }))
+    .map((s) => ({ ...s, count: s.items.length }))
+    .filter((s) => s.count);
   return { count: list.length, senders: list, next: null };
 };
-/** What the person decided (R6-41), newest first. Each answer of this session comes on top. */
-const decisions: Decided[] = [
+/** What the person decided before this session (R6-41), newest first. */
+const decidedBefore: Decided[] = [
   { kind: "item", decision: "close", id: "c-300", title: "Send the Q4 numbers to Priya", at: "2026-11-16T17:05:00Z", count: 1, until: null, undone: false, undo: null },
   { kind: "change", decision: "deny", id: "cs-71", title: "Archive 12 newsletters", at: "2026-11-16T09:30:00Z", count: 12, until: null, undone: false, undo: null },
   { kind: "sender", decision: "decline", id: "p-77", title: "Growth Partners", at: "2026-11-15T17:12:00Z", count: 1, until: null, undone: true, undo: null },
   { kind: "topic", decision: "accept", id: "g-4", title: "Kitchen renovation", at: "2026-11-15T08:40:00Z", count: 1, until: null, undone: false, undo: null },
   { kind: "rule", decision: "dismiss", id: "rp-2", title: "Archive mail from news@shop.example", at: "2026-11-14T19:00:00Z", count: 1, until: null, undone: false, undo: null },
 ];
-function remember(kind: Decided["kind"], decision: string, id: string, title: string | null, undo: Decided["undo"], until: string | null = null) {
-  for (const d of decisions) if (d.kind === kind && d.id === id) d.undo = null;
-  decisions.unshift({ kind, decision, id, title, at: new Date().toISOString(), count: 1, until, undone: false, undo });
-}
-function takenBack(kind: Decided["kind"], id: string) {
-  const d = decisions.find((x) => x.kind === kind && x.id === id && x.undo);
-  if (d) Object.assign(d, { undone: true, undo: null });
+
+/** The person closed, declined or deferred the item, so the brief does not show it. */
+const isGone = (id: string) => ["done", "declined", "deferred"].includes(everyItem().find((i) => i.id === id)?.status ?? "");
+const waitsForReview = (c: Changeset) => c.state === "open" ? c.actions.filter((a) => ["proposed", "in_review"].includes(a.decision?.state ?? "")) : [];
+
+/** A thing of Later as it is now (`waits`, `title` and `newest` of the engine). */
+function look(id: string): Seen | undefined {
+  const seen = (title: string | null | undefined, waits: boolean, mark = ""): Seen => ({ title: title ?? null, waits, mark });
+  const kind = id.split("-")[0];
+  if (kind === "p") {
+    const s = senders.find((x) => x.id === id);
+    return s && seen(s.name ?? s.address, page("waiting").senders.some((x) => x.id === id));
+  }
+  if (kind === "cs") {
+    const c = changesets.find((x) => x.id === id);
+    return c && seen(c.why, waitsForReview(c).length > 0, String(c.revision));
+  }
+  if (kind === "j") {
+    const [j, session] = [jobs[id], jobDetails[id]?.session];
+    return j && seen(j.goal, j.state === "needs_you" || (j.state === "working" && !!session?.ended), `${jobDetails[id]?.job.events?.length} ${session?.id}`);
+  }
+  if (kind === "g") {
+    const m = matterViews[id]?.matter;
+    return m && seen(m.title, matters.proposed.some((x) => x.id === id));
+  }
+  if (kind === "rp") {
+    const p = policy.proposals?.find((x) => `rp-${x.id}` === id);
+    return p && seen(p.rule.name, true);
+  }
+  if (kind === "w") {
+    const w = watches.find((x) => x.id === id);
+    return w && seen(w.text, w.state === "arrived", w.message?.id);
+  }
+  const v = everyItem().find((x) => x.id === id && x.form === "conversation");
+  return v && seen(v.title, conversations().some((x) => x.id === id));
 }
 
-/** What the person set aside in the fixture state (R6-41), by ID: the list of GET /api/later. */
-const later = new Map<string, LaterThing>();
-const laterPage = (): LaterPage => {
-  const deferred = items.filter((i) => i.form === "commitment" && i.status === "deferred");
-  const things = [...later.values(), ...deferred.map((i): LaterThing => ({ id: i.id, title: i.title, until: i.deferred_until ?? "", since: null }))].sort((a, b) => (a.until < b.until ? -1 : a.until > b.until ? 1 : 0));
-  return { count: things.length, things, next: null };
-};
-/** A commitment is away while it is deferred (the engine has one state for `defer` and Later). */
-const isAway = (id: string) => later.has(id) || items.some((i) => i.id === id && i.form === "commitment" && i.status === "deferred");
-/** The things that can go to Later, with their titles. The engine also checks that each one waits now. */
-function laterTitle(id: string): string | undefined {
-  const sender = gate.senders.find((x) => x.id === id);
-  if (sender) return sender.name ?? sender.address;
-  const rule = policy.proposals?.find((x) => `rp-${x.id}` === id);
-  return (
-    rule?.rule.name ??
-    changesets.find((x) => x.id === id)?.why ??
-    (jobs[id]?.state === "needs_you" ? jobs[id].goal : undefined) ??
-    matters.proposed.find((x) => x.id === id)?.title ??
-    watches.find((x) => x.id === id && x.state === "arrived")?.text ??
-    items.find((x) => x.id === id && ["conversation", "commitment"].includes(x.form))?.title ??
-    undefined
-  );
+const commitment = (id: string) => everyItem().find((x) => x.id === id && x.form === "commitment");
+const later = laterOf(
+  {
+    today: () => new Intl.DateTimeFormat("en-CA", { timeZone: status.time_zone ?? "UTC" }).format(new Date()),
+    look,
+    deferred: () =>
+      everyItem()
+        .filter((i) => i.form === "commitment" && i.status === "deferred")
+        .map((i): LaterThing => ({ id: i.id, title: i.title ?? null, until: i.deferred_until ?? "", since: newestVerb(i)?.entry.at ?? null })),
+    defer: (id, until) => {
+      const c = commitment(id);
+      if (c && !["open", "deferred"].includes(c.status ?? "")) return `This commitment is ${c.status}.`;
+      if (c) act(id, "defer", { date: until });
+      return !!c;
+    },
+    undefer: (id) => {
+      const c = commitment(id);
+      if (!c) return false;
+      // Each `defer` that stands, then the one of the fixture data, which has no entry.
+      while (c.status === "deferred" && newestVerb(c)) undoVerb(newestVerb(c)!.entry.id);
+      if (c.status === "deferred") Object.assign(c, { status: "open", deferred_until: undefined });
+      return true;
+    },
+  },
+  decidedBefore,
+);
+export const laterPost = later.post;
+/** GET /api/later and /api/decisions, with the pages and the 400 of the engine. */
+export function laterGet(path: string): [number, unknown] | undefined {
+  const url = new URL(path, "http://local/");
+  if (url.pathname === "/later") return later.later(url.searchParams);
+  return url.pathname === "/decisions" ? later.decisions(url.searchParams) : undefined;
 }
-/** POST /api/later and /api/later/remove, as the engine answers (R6-41). */
-export function laterPost(path: string, body: { id?: unknown; until?: unknown }): [number, unknown] {
-  const id = String(body.id ?? "");
-  if (!/^(v|c|p|g|cs|j|rp|w)-[1-9]\d*$/.test(id)) return [400, { error: `"${id}" is not a thing that can go to Later` }];
-  const commitment = items.find((x) => x.id === id && x.form === "commitment");
-  if (path === "/later/remove") {
-    if (commitment?.status === "deferred") Object.assign(commitment, { status: "open", deferred_until: undefined });
-    later.delete(id);
-    takenBack(commitment ? "item" : "later", id);
-    return [200, { id }];
-  }
-  const until = String(body.until ?? "");
-  if (!/^\d{4}-\d\d-\d\d$/.test(until) || until <= new Date().toISOString().slice(0, 10)) return [400, { error: "until must be a day after today" }];
-  const title = laterTitle(id);
-  if (title === undefined) return [404, { error: "Not found." }];
-  if (commitment) {
-    if (!["open", "deferred"].includes(commitment.status)) return [409, { error: `This commitment is ${commitment.status}.` }];
-    act(id, "defer", { date: until });
-    return [200, laterPage().things.find((x) => x.id === id)];
-  }
-  later.set(id, { id, title, until, since: new Date().toISOString() });
-  remember("later", "later", id, title, { path: "/api/later/remove", body: { id } }, until);
-  return [200, later.get(id)];
-}
+
+const accepted = () => senders.filter((s) => state.get(s.id) === "accepted").flatMap((s) => s.items);
+/** The conversations that wait for the person, also those that are away. */
+const conversations = () => [...brief.conversations.items, ...accepted().filter((i) => i.form === "conversation")].filter((i) => !isGone(i.id));
 
 /** The brief after the answers: an accepted sender's items go to their sections. */
 function briefNow(): Brief {
-  const moved = senders.filter((s) => state.get(s.id) === "accepted").flatMap((s) => s.items);
   const waiting = senders.filter((s) => state.get(s.id) === "waiting").flatMap((s) => s.items);
-  const add = (section: Brief["you_owe"], more: Item[]) => ({ ...section, ...of([...section.items, ...more.filter((i) => !section.items.includes(i))]) });
-  const here = (section: Brief["you_owe"]) => ({ ...section, ...of(section.items.filter((i) => !isAway(i.id))) });
-  const away = Object.fromEntries([...later.values()].filter((x) => /^(cs|j|g|rp|w)-/.test(x.id)).map((x) => [x.id, x.until]));
+  const here = (section: Brief["you_owe"], list = section.items) => ({ ...section, ...of(list.filter((i) => !isGone(i.id) && !later.isAway(i.id))) });
+  const review = changesets.filter((c) => !later.isAway(c.id)).map((c) => ({ triage: c.author.kind === "triage", actions: waitsForReview(c) })).filter((c) => c.actions.length);
+  const triage = review.filter((c) => c.triage).flatMap((c) => c.actions);
+  const proposal = { count: 0, verbs: {} as Record<string, number> };
+  for (const a of triage) {
+    proposal.count += a.resolved.messages.length;
+    proposal.verbs[a.verb] = (proposal.verbs[a.verb] ?? 0) + a.resolved.messages.length;
+  }
   return {
     ...brief,
-    you_owe: here(add(brief.you_owe, moved.filter((i) => i.form === "commitment"))),
+    you_owe: here(brief.you_owe, [...brief.you_owe.items, ...accepted().filter((i) => i.form === "commitment")]),
     owed_to_you: here(brief.owed_to_you),
-    conversations: here(add(brief.conversations, moved.filter((i) => i.form === "conversation"))),
-    strangers: of(strangers.filter((i) => waiting.includes(i))),
+    conversations: here(brief.conversations, conversations()),
+    strangers: of(strangers.filter((i) => waiting.some((x) => x.id === i.id) && !isGone(i.id))),
     gate: gateNow(),
-    later: { ...laterPage(), away },
+    proposal,
+    review: { changesets: review.length, actions: review.flatMap((c) => c.actions).length },
+    later: later.inBrief(),
     declined: page("declined").count,
   };
 }
 
 /** The gate with no sender that the person set aside (R6-41). */
 function gateNow(): GatePage {
-  const open = page("waiting").senders.filter((x) => !later.has(x.id));
+  const open = page("waiting").senders.filter((x) => !later.isAway(x.id));
   return { count: open.length, senders: open, next: null };
 }
+
+/** The answers to each sender, oldest first. */
+const answers = new Map<string, string[]>();
 
 /** Accept, decline or reopen a sender of the gate, as the engine does. */
 export function answerSender(id: string, answer: string): GateAnswer | undefined {
   const sender = senders.find((s) => s.id === id);
   if (!sender || !["accept", "decline", "reopen"].includes(answer)) return undefined;
-  state.set(id, answer === "accept" ? "accepted" : answer === "decline" ? "declined" : "waiting");
+  const next = answer === "accept" ? "accepted" : answer === "decline" ? "declined" : "waiting";
   const accepted = answer === "accept";
-  if (answer === "reopen") takenBack("sender", id);
-  remember("sender", answer, id, sender.name ?? sender.address, answer === "reopen" ? null : { path: `/api/senders/${id}/reopen`, body: null });
+  if (state.get(id) !== next) {
+    state.set(id, next);
+    later.end(id);
+    const said = answers.get(id) ?? [];
+    answers.set(id, said);
+    const n = said.push(answer);
+    // The answer after this one: a reopen takes this one back.
+    const then = () => said[n];
+    later.record(() => ({ kind: "sender", decision: answer, id, title: sender.name ?? sender.address, count: 1, until: null, undone: answer !== "reopen" && then() === "reopen", undo: answer !== "reopen" && !then() ? { path: `/api/senders/${id}/reopen`, body: null } : null }));
+  }
   return { id, address: sender.address, name: sender.name, kind: accepted ? "person" : "stranger", decided_by: accepted ? "person" : "engine", declined: answer === "decline" };
 }
 

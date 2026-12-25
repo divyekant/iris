@@ -2,6 +2,7 @@
 import { after, test } from "node:test";
 import assert from "node:assert/strict";
 import { createServer } from "vite";
+import { isDay, laterOf } from "../dev/later.ts";
 
 const vite = await createServer({
   root: new URL("..", import.meta.url).pathname,
@@ -48,58 +49,209 @@ test("the undo route refuses a wrong body as the engine, and changes nothing", a
   assert.equal((await undo(undefined)).status, 200);
 });
 
+const get = async (path) => (await fetch(`${base}api/${path}`)).json();
+const send = (path, body) => fetch(`${base}api/${path}`, { method: "POST", headers: { "content-type": "application/json" }, body });
+const post = async (path, body) => {
+  const got = await send(path, body === undefined || body === null ? undefined : JSON.stringify(body));
+  return [got.status, await got.json()];
+};
+const undoOf = ({ undo }) => post(undo.path.slice("/api/".length), undo.body);
+const newest = async () => (await get("decisions")).decisions[0];
+const isAway = async (id) => (await get("later")).things.some((t) => t.id === id);
+const until = "2099-01-05";
+
 test("Later: each kind of thing goes away from the brief and comes back (R6-41)", async () => {
-  const get = async (path) => (await fetch(`${base}api/${path}`)).json();
-  const post = async (path, body) => {
-    const got = await fetch(`${base}api/${path}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
-    return [got.status, await got.json()];
-  };
   const first = await get("brief");
+  // The deferred commitment of the fixture data is in Later, as in the list of the items.
+  assert.deepEqual(first.later.things.map((t) => t.id), (await get("items?status=deferred")).items.map((i) => i.id));
+  assert.deepEqual(first.later.things.map((t) => [t.id, t.since]), [["c-301", null]]);
   const rule = (await get("policy")).proposals[0].id;
-  const ids = [first.you_owe.items[0].id, first.conversations.items[0].id, first.gate.senders[0].id, (await get("matters")).proposed[0].id, `rp-${rule}`, "cs-79"];
-  const until = "2099-01-05";
+  // j-15 works, but its session ended.
+  const ids = [first.you_owe.items[0].id, first.conversations.items[0].id, first.gate.senders[0].id, (await get("matters")).proposed[0].id, `rp-${rule}`, "cs-79", "cs-78", "j-14", "j-15", "w-3"];
   for (const id of ids) {
     const [code, thing] = await post("later", { id, until });
     assert.equal(code, 200, id);
     assert.equal(thing.until, until);
-    assert.ok(thing.title, id);
+    assert.ok(thing.title && thing.since, id);
+    assert.equal((await newest()).id, id);
+    // The same day again changes nothing.
+    const before = await get("decisions");
+    assert.deepEqual(await post("later", { id, until }), [200, thing]);
+    assert.deepEqual(await get("decisions"), before);
   }
   const brief = await get("brief");
-  assert.equal(brief.later.count, ids.length);
-  assert.deepEqual(brief.later.things.map((t) => t.id).sort(), [...ids].sort());
+  assert.equal(brief.later.count, ids.length + 1);
+  assert.deepEqual(brief.later.things.map((t) => t.id).sort(), ["c-301", ...ids].sort());
   assert.deepEqual(Object.keys(brief.later.away).sort(), ids.slice(3).sort());
   assert.equal(brief.gate.count, first.gate.count - 1);
   assert.deepEqual(await get("gate"), brief.gate);
   assert.equal(brief.conversations.items.some((i) => i.id === ids[1]), false);
   assert.equal(brief.you_owe.items.some((i) => i.id === ids[0]), false);
-  assert.equal((await get("later")).count, ids.length);
-  assert.equal((await post("later", { id: "f-1", until }))[0], 400);
-  assert.equal((await post("later", { id: "v-999999", until }))[0], 404);
-  assert.equal((await post("later", { id: ids[1], until: "2020-01-01" }))[0], 400);
+  // cs-77 stays: it has 3 actions that wait. cs-78 was the triage proposal.
+  assert.deepEqual([first.review, brief.review], [{ changesets: 3, actions: 6 }, { changesets: 1, actions: 3 }]);
+  assert.deepEqual([first.proposal, brief.proposal], [{ count: 612, verbs: { archive: 612 } }, { count: 0, verbs: {} }]);
   assert.equal((await get(`items/${ids[0]}`)).status, "deferred");
   for (const id of ids) assert.equal((await post("later/remove", { id }))[0], 200);
   assert.equal((await get(`items/${ids[0]}`)).status, "open");
-  // The route of the verb and Later have one state.
-  await post(`items/${ids[0]}/defer`, { date: until });
-  assert.deepEqual((await get("later")).things.map((t) => [t.id, t.until]), [[ids[0], until]]);
-  const decided = async () => { const d = (await get("decisions")).decisions[0]; return [d.kind, d.decision, d.id, d.until, d.undone]; };
-  assert.deepEqual(await decided(), ["item", "defer", ids[0], until, false]);
-  await post("later/remove", { id: ids[0] });
-  assert.deepEqual(await decided(), ["item", "defer", ids[0], until, true]);
+  assert.deepEqual(await get("brief"), first);
+  // Each of these decisions was taken back.
+  assert.ok((await get("decisions")).decisions.slice(0, ids.length).every((d) => d.undone && d.undo === null));
+});
+
+test("Later: a wrong body, day or ID is refused as in the engine (R6-41)", async () => {
+  const before = [await get("later"), await get("decisions")];
+  for (const path of ["later", "later/remove"]) {
+    for (const body of ["null", "[]", "1", "{", '"v-88"', "{}", '{"id":1}', undefined]) assert.equal((await send(path, body)).status, 400, `${path} ${body}`);
+    assert.equal((await post(path, { id: "f-1", until }))[0], 400);
+    for (const id of ["v-999999", "c-999999", "p-999999", "cs-999999", "j-999999", "g-999999", "rp-999999", "w-999999"]) assert.equal((await post(path, { id, until }))[0], 404, `${path} ${id}`);
+  }
+  // No question and no ended session, a done job, a watch that waits, a decided matter and an ignored sender.
+  for (const id of ["j-12", "j-9", "w-2", "g-4", "p-74"]) {
+    assert.equal((await post("later", { id, until }))[0], 409, id);
+    assert.equal((await post("later/remove", { id }))[0], 200, id);
+  }
+  // Only a day that exists, for each text of the form of a day.
+  const days = new Set();
+  for (let t = Date.UTC(2099, 0, 1); t < Date.UTC(2105, 0, 1); t += 86_400_000) days.add(new Date(t).toISOString().slice(0, 10));
+  for (let y = 2099; y < 2105; y++) for (let m = 0; m < 14; m++) for (let d = 0; d < 33; d++) {
+    const text = `${y}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+    assert.equal(isDay(text), days.has(text), text);
+  }
+  for (const day of ["2099-02-30", "2099-1-5", "", " 2099-01-05", "2020-01-01", null, 5]) assert.equal((await post("later", { id: "g-5", until: day }))[0], 400, String(day));
+  // Today of the owner is not a day after today, in the first and in the last time zone.
+  for (const zone of ["Pacific/Kiritimati", "Pacific/Pago_Pago"]) {
+    await post("zone", { zone });
+    const day = (n) => new Intl.DateTimeFormat("en-CA", { timeZone: zone }).format(Date.now() + n * 86_400_000);
+    assert.equal((await post("later", { id: "g-5", until: day(0) }))[0], 400, zone);
+    assert.equal((await post("later", { id: "g-5", until: day(1) }))[0], 200, zone);
+    await post("later/remove", { id: "g-5" });
+  }
+  await post("zone", { zone: null });
+  assert.deepEqual(await get("later"), before[0]);
+  assert.equal((await get("decisions")).decisions.length, before[1].decisions.length + 2);
+});
+
+test("Later: a thing comes back on its day, and when something new comes (R6-41)", () => {
+  let [today, mark, waits] = ["2030-01-01", "1", true];
+  const later = laterOf({ today: () => today, look: () => ({ title: "Pay", waits, mark }), deferred: () => [], defer: () => false, undefer: () => false }, []);
+  const set = () => later.post("/later", '{"id":"j-1","until":"2030-01-03"}')[0];
+  const shown = () => [later.isAway("j-1"), later.later()[1].count, later.decisions(new URLSearchParams())[1].decisions[0].undo !== null];
+  const [away, back] = [[true, 1, true], [false, 0, false]];
+  assert.equal(set(), 200);
+  today = "2030-01-02";
+  assert.deepEqual(shown(), away);
+  today = "2030-01-03";
+  assert.deepEqual(shown(), back);
+  today = "2030-01-02";
+  mark = "2";
+  assert.deepEqual(shown(), back);
+  assert.equal(set(), 200);
+  assert.deepEqual(shown(), away);
+  waits = false;
+  assert.deepEqual(shown(), back);
+  assert.equal(set(), 409);
+});
+
+test("Later: a decision ends it, and the way back shows the thing again (R6-41)", async () => {
+  const sender = (await get("brief")).gate.senders[0].id;
+  const v = (await get("brief")).conversations.items[0].id;
+  for (const [id, ...calls] of [
+    [sender, `senders/${sender}/decline`, `senders/${sender}/reopen`],
+    [v, `items/${v}/close`],
+    ["w-3", "watches/w-3/remove"],
+  ]) {
+    assert.equal((await post("later", { id, until }))[0], 200, id);
+    for (const call of calls) assert.equal((await post(call))[0], 200, call);
+    assert.equal(await isAway(id), false, id);
+    if (calls.length === 1) await undoOf(await newest());
+    assert.equal(await isAway(id), false, id);
+  }
+  const brief = await get("brief");
+  assert.ok(brief.gate.senders.some((s) => s.id === sender) && brief.conversations.items.some((i) => i.id === v));
+  // An accepted sender does not wait at the gate.
+  await post(`senders/${sender}/accept`);
+  assert.equal((await post("later", { id: sender, until }))[0], 409);
+  await undoOf(await newest());
+});
+
+test("Decisions: each verb on an item has the undo of its ledger entry (R6-41)", async () => {
+  const first = await get("brief");
+  const { id } = first.you_owe.items[0];
+  const item = await get(`items/${id}`);
+  for (const verb of ["close", "decline", "defer"]) {
+    await post(`items/${id}/${verb}`, { date: until });
+    const d = await newest();
+    assert.deepEqual([d.kind, d.decision, d.id, d.until, d.undone], ["item", verb, id, verb === "defer" ? until : null, false]);
+    assert.match(d.undo.path, /^\/api\/ledger\/l-\d+\/undo$/);
+    assert.equal((await get("brief")).you_owe.items.some((i) => i.id === id), false);
+    if (verb !== "defer") assert.equal((await post("later", { id, until }))[0], 409);
+    assert.equal((await undoOf(d))[0], 200);
+    assert.deepEqual([(await newest()).undone, (await newest()).undo], [true, null]);
+    assert.deepEqual(await get(`items/${id}`), item);
+    assert.deepEqual(await get("brief"), first);
+  }
+  // A new day is a new verb. Only the newest has an undo, and the remove takes both back.
+  await post("later", { id, until });
+  await post("later", { id, until: "2099-02-01" });
+  const [b, a] = (await get("decisions")).decisions;
+  assert.deepEqual([b.until, !!b.undo, a.until, a.undo], ["2099-02-01", true, until, null]);
+  await post("later/remove", { id });
+  assert.deepEqual((await get("decisions")).decisions.slice(0, 2).map((d) => d.undone), [true, true]);
   assert.deepEqual(await get("brief"), first);
 });
 
 test("Decisions: a closed watch and a new sender come back with the call of `undo` (R6-41)", async () => {
-  const get = async (path) => (await fetch(`${base}api/${path}`)).json();
-  const post = async (path, body) => (await fetch(`${base}${path.slice(1)}`, { method: "POST", headers: { "content-type": "application/json" }, body: body ? JSON.stringify(body) : undefined })).status;
   const watches = await get("watches");
   const sender = (await get("brief")).gate.senders[0].id;
-  assert.equal(await post("/api/watches/w-2/remove"), 200);
-  assert.equal(await post(`/api/senders/${sender}/decline`), 200);
+  await post("watches/w-2/remove");
+  await post(`senders/${sender}/decline`);
   const [answer, watch] = (await get("decisions")).decisions;
   assert.deepEqual([answer.kind, answer.id, watch.kind, watch.id], ["sender", sender, "watch", "w-2"]);
-  for (const d of [answer, watch]) assert.equal(await post(d.undo.path, d.undo.body), 200);
+  for (const d of [answer, watch]) assert.equal((await undoOf(d))[0], 200);
   assert.deepEqual(await get("watches"), watches);
   assert.equal((await get("brief")).gate.senders[0].id, sender);
-  assert.equal((await get("decisions")).decisions.some((d) => d.kind === "watch"), false);
+  const [reopen, declined] = (await get("decisions")).decisions;
+  assert.deepEqual([reopen.decision, reopen.undo, declined.undone, declined.undo], ["reopen", null, true, null]);
+  assert.equal((await get("decisions")).decisions.some((d) => d.kind === "watch" && d.id === "w-2"), false);
+});
+
+test("Decisions: a restore is refused while 100 watches wait (R6-41)", async () => {
+  await post("watches/w-2/remove");
+  const closed = async () => (await get("decisions")).decisions.find((d) => d.id === "w-2");
+  const { undo } = await closed();
+  let last;
+  while ((await get("watches")).filter((w) => w.state === "waits").length < 100) last = (await post("watches", { text: "more" }))[1];
+  assert.equal((await post("watches", { text: "more" }))[0], 409);
+  assert.equal((await closed()).undo, null);
+  assert.equal((await post("watches/w-2/restore"))[0], 409);
+  await post(`watches/${last.id}/remove`);
+  assert.deepEqual((await closed()).undo, undo);
+  assert.equal((await undoOf(await closed()))[0], 200);
+});
+
+test("Decisions: a denial of changes is one decision, and it ends Later (R6-41)", async () => {
+  await post("later", { id: "cs-79", until });
+  await post("changesets/cs-79/decide", { actions: [1, 2].map((n) => ({ revision: 1, n, approve: false })) });
+  const d = await newest();
+  assert.deepEqual([d.kind, d.decision, d.id, d.count, d.undo], ["change", "deny", "cs-79", 2, null]);
+  assert.equal(await isAway("cs-79"), false);
+  assert.equal((await post("later", { id: "cs-79", until }))[0], 409);
+});
+
+test("Later and decisions give pages, and refuse a wrong page (R6-41)", async () => {
+  for (const id of ["g-5", "rp-1", "cs-77"]) await post("later", { id, until });
+  for (const [path, list] of [["later", "things"], ["decisions", "decisions"]]) {
+    const all = (await get(`${path}?limit=200`))[list];
+    const seen = [];
+    let after = "";
+    do {
+      const page = await get(`${path}?limit=1${after}`);
+      assert.equal(page[list].length, 1);
+      seen.push(...page[list]);
+      after = page.next && `&after=${page.next}`;
+    } while (after);
+    assert.ok(all.length > 3);
+    assert.deepEqual(seen, all);
+    for (const q of ["limit=0", "limit=201", "limit=x", "after=", "after=zz", "after=5b5d"]) assert.equal((await fetch(`${base}api/${path}?${q}`)).status, 400, `${path}?${q}`);
+  }
 });
