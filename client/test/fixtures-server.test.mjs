@@ -328,3 +328,34 @@ test("the people of the preview come by the rule of the engine: the start of a w
   const names = async (q) => (await (await fetch(`${base}api/people?q=${encodeURIComponent(q)}`)).json()).people.map((p) => p.name.split(" ")[0]);
   assert.deepEqual([await names("northwind"), await names("dana w"), await names("ana"), await names(" ")], [["Dana", "Sam", "Priya", "Lena"], ["Dana"], [], []]);
 });
+
+test("the route of a file answers as the engine, and a request of any shape gets no file of another", async () => {
+  const [now, old] = ["f".repeat(64), "e".repeat(64)];
+  const get = (path) => fetch(`${base}api/messages/${path}`);
+  const good = await get(`m-55210/files/0?version=${now}`);
+  assert.deepEqual([good.status, (await good.text()).split("\n")[0]], [200, "Team,Q4"]);
+  for (const [path, status] of [
+    [`m-55210/files/0?version=${old}`, 409],
+    // A mail that Iris keeps out gives no file, also with the version of now.
+    [`m-9101/files/0?version=${now}`, 409],
+    [`m-55210/files/2?version=${now}`, 404],
+    [`m-404/files/0?version=${now}`, 404],
+    [`constructor/files/0?version=${now}`, 404],
+  ]) {
+    const got = await get(path);
+    assert.equal(got.status, status, path);
+    assert.ok((await got.json()).error, path);
+  }
+  // Each mix of the parts: a file comes only for its own mail, its own number and the version of now. No text makes the route throw.
+  const { file } = await vite.ssrLoadModule("/dev/fixtures.ts");
+  const ids = ["m-55210", "m-9101", "m-404", "__proto__", "%", "%2e", "a b", ""];
+  const numbers = ["0", "1", "2", "00", "-1", "1.0", "1e0", " 0", "9".repeat(40), "x", "%", ""];
+  const queries = [`?version=${now}`, `?version=${old}`, `?x=1&version=${now}`, `?version=${now.toUpperCase()}`, `?version=${now}f`, `?version=${now}%0A`, `?version=${now.slice(1)}`, "?version=abc", "?version=", "?version", "?version=%", "?", "", `?version=${now}?`];
+  for (const id of ids) for (const number of numbers) for (const [i, query] of queries.entries()) {
+    const url = `/messages/${id}/files/${number}${query}`;
+    const got = file(url);
+    if (!id || !number) assert.equal(got, undefined, url);
+    else if (!/^\d{1,9}$/.test(number) || ![0, 1, 2].includes(i)) assert.equal(got.status, 400, url);
+    else assert.equal(got.status === 200, id === "m-55210" && Number(number) < 2 && i !== 1, url);
+  }
+});

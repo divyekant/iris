@@ -286,23 +286,38 @@ export function raw(id: string): string | undefined {
   ].join("\r\n");
 }
 
-/** The files of m-55210 (card R6-42). Each other fixture mail has none. */
+/** The files of two mails (card R6-42). Each other fixture mail has none. */
 const FILES: Record<string, { name: string; type: string; text: string }[]> = {
   "m-55210": [
     { name: "Q4 numbers.csv", type: "text/csv", text: "Team,Q4\nNorth,120\nSouth,98\n" },
     { name: "Notes for the board.txt", type: "text/plain", text: "Add the Q3 numbers.\n" },
   ],
+  "m-9101": [{ name: "Unlock your account.html", type: "text/html", text: "<p>Unlock</p>" }],
 };
 
 /** GET /api/messages/{id}/files. */
 export function files(id: string): MailFiles | undefined {
-  if (!message(id)) return undefined;
+  const mail = message(id);
+  if (!mail) return undefined;
   const list = (FILES[id] ?? []).map((f, index) => ({ index, name: f.name, type: f.type, size: f.text.length }));
-  return { version: "f".repeat(64), files: list, cut: false, blocked: null };
+  return { version: "f".repeat(64), files: list, cut: false, blocked: mail.holds.length ? "This mail can be hostile, so Iris does not give its files." : null };
 }
 
-/** GET /api/messages/{id}/files/{index}: the name and the text of one file. */
-export const file = (id: string, index: number): { name: string; text: string } | undefined => FILES[id]?.[index];
+type Given = { status: 200; name: string; text: string } | { status: 400 | 404 | 409; error: string };
+/** GET /api/messages/{id}/files/{index}?version=…: one file, or why the engine refuses it. Undefined: the address is not one of a file. */
+export function file(url: string): Given | undefined {
+  const [path, query] = url.split(/\?(.*)/s);
+  const [, id, index] = path.match(/^\/messages\/([^/]+)\/files\/([^/]+)$/) ?? [];
+  if (!id) return undefined;
+  const version = new URLSearchParams(query).get("version") ?? "";
+  if (!/^\d{1,9}$/.test(index) || !/^[0-9a-f]{64}$/.test(version)) return { status: 400, error: "The number or the version of the file is not valid." };
+  // An ID of the engine has only letters, digits, "-" and "_", so it needs no decoding.
+  const list = Object.hasOwn(FILES, id) ? files(id) : undefined;
+  if (list?.blocked) return { status: 409, error: list.blocked };
+  if (list && list.version !== version) return { status: 409, error: "This mail changed after the list of its files. Read the list again." };
+  const found = list && FILES[id][Number(index)];
+  return found ? { status: 200, name: found.name, text: found.text } : { status: 404, error: "Iris does not have this file." };
+}
 
 const rule = (r: Partial<Rule> & Pick<Rule, "id" | "name" | "effect" | "when">): Rule => ({ verbs: [], by: "person", added: "2026-11-10", job: null, line: 0, ...r });
 
