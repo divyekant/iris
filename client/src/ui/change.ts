@@ -238,10 +238,15 @@ export function answer({ c, entries, letters }: Asked, halt: Halt, now = new Dat
   return { title: name, text: text.join(" "), settings, undo: wait.length ? too.length ? "all" : "stop" : undo, ...parts };
 }
 
+const lastBefore = (c: Changeset) => (c.comments ?? []).filter((k) => k.revision < c.revision).at(-1);
+const lastHere = (c: Changeset) => (c.comments ?? []).filter((k) => k.revision === c.revision).at(-1);
 /** Your last words on the version before this one: this version is the answer to them. */
-export const replied = (c: Changeset): string => (c.comments ?? []).filter((k) => k.revision < c.revision).at(-1)?.text ?? "";
+export const replied = (c: Changeset): string => lastBefore(c)?.text ?? "";
 /** Your words on this version: the author writes a new one. */
-export const wanted = (c: Changeset): string => (c.comments ?? []).filter((k) => k.revision === c.revision).at(-1)?.text ?? "";
+export const wanted = (c: Changeset): string => lastHere(c)?.text ?? "";
+/** All your other words to the author, the oldest first. `lead` and `here`: the page shows the words of `replied` or `wanted` already. */
+export const earlier = (c: Changeset, lead: boolean, here: boolean): NonNullable<Changeset["comments"]> =>
+  (c.comments ?? []).filter((k) => !(lead && k === lastBefore(c)) && !(here && k === lastHere(c)));
 
 /** A mail or a thing that a change touches, as one line that opens it. */
 export type Lined = { id: string; title: string; sub: string; address?: string; date?: string | null; face: FaceLook; gone?: true };

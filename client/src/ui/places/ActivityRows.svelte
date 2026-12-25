@@ -1,7 +1,7 @@
 <!-- The rows of one group of Activity, 50 before a press, a line when it has none, and a button when there are more. -->
 <script lang="ts">
   import type { Thing } from "../brief";
-  import { nav, pick } from "../nav.svelte.ts";
+  import { pick, stands } from "../nav.svelte.ts";
   import Btn from "../parts/Btn.svelte";
   import Row from "../parts/Row.svelte";
 
@@ -19,7 +19,7 @@
 </script>
 
 {#each rows.slice(0, most) as { id, title, sub, face, chip, calm } (id)}
-  <Row {id} {title} {sub} {face} {chip} {calm} on={nav.page === id} act={() => pick(id)} />
+  <Row {id} {title} {sub} {face} {chip} {calm} on={stands(id)} act={() => pick(id)} />
 {:else}
   {#if none}<p class="foot fine muted">{none}</p>{/if}
 {/each}

@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { until } from "./ui-change-engine.mjs";
-import { engine, GOAL, job, session } from "./ui-job-engine.mjs";
+import { engine, GOAL, job, MAIL, session } from "./ui-job-engine.mjs";
 import { DESKTOP, misfits, PHONE, serve } from "./ui-page.mjs";
 
 const { browser, base } = await serve("ui-job-edit");
@@ -155,6 +155,8 @@ test("the date: a day is its end, and an empty field is no date", async () => {
 test("choose the mail: the job gets exactly the mails that the person saw", async () => {
   const { page, at } = await start(DESKTOP, {}, true);
   await says(page, "These are your newest mails.");
+  // The page belongs to the job, so its row in the list stays marked.
+  assert.equal(await page.locator('.list [data-k="r:j-150"] [aria-current="true"]').count(), 1);
   await page.getByLabel("Search your mail").fill("bank");
   await page.getByRole("checkbox", { name: /Our new bank details/ }).click();
   // The job cannot read one of them, so its sender has no name here.
@@ -173,6 +175,26 @@ test("choose the mail: the job gets exactly the mails that the person saw", asyn
   // Back in the edit, the job has them.
   await page.getByRole("heading", { level: 1, name: "Edit this job" }).waitFor();
   await says(page, "Our new bank details");
+  await end(page);
+});
+
+test("an inbox with no mail says so", async () => {
+  const { page } = await start(DESKTOP, { mail: [] }, true);
+  await says(page, "Your inbox has no mail now. Search for an older one.");
+  assert.equal(await page.getByText("These are your newest mails.").count(), 0);
+  await end(page);
+});
+
+test("a conversation that the job has stands in the list too, so its new mail can go to the job", async () => {
+  // The new mail can be a dangerous one, or one that Iris did not read yet.
+  const news = { ...MAIL[2], id: "m-3001", thread: "t-3000", subject: "Re: Renewal for 2027" };
+  const { page, at } = await start(DESKTOP, { mail: [news, { ...news, id: "m-3002", date: "2026-11-04T10:00:00Z", hidden: true, hostile: true }, MAIL[3]] }, true);
+  await says(page, "These are your newest mails.");
+  assert.equal(await page.getByText("Brightline, Oct 12 to Nov 4. The job cannot read 1 of them now. The job has this conversation already").count(), 1);
+  await page.getByRole("checkbox", { name: /Renewal for 2027/ }).click();
+  await button(page, "Add this mail").click();
+  await page.getByText(/The job has this mail|The job can read it now/).waitFor();
+  assert.deepEqual(at.calls.at(-1)[1], { thread: "t-3000", messages: ["m-3001", "m-3002"] });
   await end(page);
 });
 
