@@ -41,6 +41,8 @@ const calm = { you_owe: { count: 0, items: [] }, owed_to_you: { count: 0, items:
 const none = { brief: calm, gate: { count: 0, senders: [], next: null }, watches: [], notices: { count: 0, notices: [], next: null }, jobs: { jobs: [], next: null }, changesets: { changesets: [] }, matters: { proposed: [], confirmed: [] }, items: { items: [], next: null }, policy: (p) => ({ ...p, proposals: [], file: { state: "same" } }) };
 const todo = (n) => ({ id: `c-${n}`, form: "commitment", status: "open", title: `Task ${n}`, direction: "you_owe", sources: [{ message: `m-${n}`, thread: `t-${n}`, role: "origin" }], created: NOW });
 const owe = (...n) => ({ ...none, brief: { ...calm, you_owe: { count: n.length, items: n.map(todo) } } });
+/** The same answers, with what the person set aside: [n, day] of each. */
+const aside = (answers, ...days) => ({ ...answers, brief: { ...answers.brief, later: { count: days.length, things: days.map(([n, until]) => ({ id: `c-${n}`, title: `Task ${n}`, until, since: null })), next: null, away: {} } } });
 
 test("the desktop opens the first thing one time, and the title, the iris and the rows agree", async () => {
   const page = await start(DESKTOP);
@@ -126,21 +128,32 @@ test("a short look at another window moves nothing, and after five minutes the b
 });
 
 test("a commitment that the person set aside waits in Later, and its day brings it back behind the line", async () => {
-  const aside = (n, day) => ({ ...todo(n), status: "deferred", deferred_until: day });
-  // The engine gives the newest mail first, so the first day is on its second page.
-  const items = (_, query) => (query.get("before") ? { items: [aside(2, "2026-11-17")], next: null } : { items: [aside(3, "2026-11-20")], next: "c-3" });
-  const page = await start(PHONE, { ...owe(1), items });
+  const page = await start(PHONE, aside(owe(1), [2, "2026-11-17"], [3, "2026-11-20"]));
   const later = page.locator("[data-k='g:Later']");
   await later.waitFor();
   assert.match(await later.innerText(), /2 things come back/);
   await later.getByRole("button").click();
-  assert.deepEqual([await later.locator(".slide").allInnerTexts(), await title(page)].flat().map((t) => t.replace(/\s+/g, " ").trim()), ["Y Task 2 Tomorrow", "Y Task 3 Friday", "One thing waits for you."]);
+  assert.deepEqual([await later.locator(".slide").allInnerTexts(), await title(page)].flat().map((t) => t.replace(/\s+/g, " ").trim()), ["Task 2 To do Tomorrow", "Task 3 To do Friday", "One thing waits for you."]);
   // Midnight: the engine opens the commitment again.
-  page.answers = { ...owe(1, 2), items: { items: [aside(3, "2026-11-20")], next: null } };
+  page.answers = aside(owe(1, 2), [3, "2026-11-20"]);
   await page.clock.fastForward("15:00:00");
   await page.getByRole("button", { name: "1 new thing came in. Show it" }).click();
   assert.deepEqual([await rows(page), await title(page)], [["c-1", "c-2", "c-3"], "Two things wait for you."]);
   assert.deepEqual(page.errors, []);
+  await page.close();
+});
+
+test("Later has all that the person set aside, and the last one opens too", async () => {
+  const days = Array.from({ length: 23 }, (_, i) => [i + 10, "2026-11-20"]);
+  const answers = aside(owe(1), ...days);
+  const { later } = answers.brief;
+  const page = await start(PHONE, { ...answers, later, brief: { ...answers.brief, later: { ...later, things: later.things.slice(0, 20), next: "a" } } });
+  const group = page.locator("[data-k='g:Later']");
+  await group.getByRole("button", { name: /23 things come back/ }).click();
+  await group.getByRole("button", { name: "Show 11 more" }).click();
+  assert.deepEqual([await group.locator(".slide").count(), await group.getByRole("button", { name: /^Show/ }).count(), page.errors], [23, 0, []]);
+  await group.getByText("Task 32").click();
+  await page.waitForURL(/brief\/c-32$/);
   await page.close();
 });
 
@@ -180,12 +193,11 @@ test("what the person set aside is in Later at once, and Undo puts it back at it
   const page = await start(DESKTOP, owe(1, 2, 3), "#/brief/c-2");
   await page.locator("[data-k='r:c-2']").waitFor();
   const call = (name, ...more) => page.evaluate(async ([name, more]) => (await import("/src/ui/settled.svelte.ts"))[name]("c-2", ...more, Promise.resolve()), [name, more]);
-  // The list of the things in Later answers after the brief.
+  // The brief answers after the person went on.
   let late;
   const slow = new Promise((ok) => (late = ok));
-  const aside = { items: [{ ...todo(2), status: "deferred", deferred_until: "2026-11-19" }], next: null };
-  const items = async (_, query) => (query.get("status") === "deferred" ? (await slow, aside) : none.items);
-  page.answers = { ...owe(1, 3), items };
+  const later = aside(owe(1, 3), [2, "2026-11-19"]);
+  page.answers = { ...later, brief: async () => (await slow, later.brief) };
   await call("settle", "Back on Thursday", "later");
   await page.evaluate(async () => (await import("/src/ui/walk.svelte.ts")).goOn());
   await page.waitForFunction(() => location.hash === "#/brief/c-3");
@@ -197,7 +209,7 @@ test("what the person set aside is in Later at once, and Undo puts it back at it
   await page.clock.runFor(MINUTE);
   await page.getByRole("button", { name: "1 new thing came in. Show it" }).click();
   await page.locator("[data-k='r:c-2']").click();
-  page.answers = { ...owe(1, 3), items };
+  page.answers = later;
   await call("settle", "Back on Thursday", "later");
   await page.getByText("Two things wait for you.").waitFor();
   await page.clock.runFor(MINUTE);
@@ -465,6 +477,38 @@ test("each visit opens the first thing on the desktop, but not after the person 
   await page.clock.runFor(1000);
   assert.equal(new URL(page.url()).hash, "#/brief");
   assert.deepEqual(page.errors, []);
+  await page.close();
+});
+
+test("the rest of Later does not come: the brief shows what it has, and says that a part is missing", async () => {
+  const things = Array.from({ length: 20 }, (_, i) => ({ id: `v-${900 + i}`, title: `Away ${i}`, until: "2026-11-20", since: null }));
+  const page = await start(PHONE, { brief: { ...calm, you_owe: { count: 1, items: [todo(1)] }, later: { count: 23, things, next: "20", away: {} } }, later: 500 });
+  await page.locator(".list .slide").first().waitFor();
+  await page.getByText("A part of your brief did not load.").waitFor();
+  // The brief knows how many there are.
+  await page.getByText("23 things come back").waitFor();
+  await page.getByRole("button", { name: /^Later/ }).click();
+  await page.getByText("Away 0", { exact: true }).waitFor();
+  await page.getByRole("button", { name: "Show 8 more" }).click();
+  await page.getByText("3 more things did not load.").waitFor();
+  // The rest comes at the next read.
+  page.answers = { ...page.answers, later: { count: 23, things: [...things, ...[20, 21, 22].map((i) => ({ id: `v-${900 + i}`, title: `Away ${i}`, until: "2026-11-21", since: null }))], next: null } };
+  await page.clock.runFor(MINUTE);
+  await page.getByText("A part of your brief did not load.").waitFor({ state: "detached" });
+  for (const i of [0, 19, 20, 21, 22]) await page.getByText(`Away ${i}`, { exact: true }).waitFor();
+  assert.equal(await page.getByText(/did not load/).count(), 0);
+  assert.deepEqual(page.errors, []);
+  await page.close();
+});
+
+test("the page with the commitments that are due does not come: the last whole brief stays, and none of them says that it can wait", async () => {
+  const all = Array.from({ length: 205 }, (_, i) => ({ ...todo(i + 1), due: { date: "2026-11-15" } }));
+  const page = await start(PHONE, { brief: { ...calm, you_owe: { count: 205, items: all.slice(0, 5) } }, "brief/you_owe": { items: all, next: null } });
+  await page.getByRole("button", { name: "Show 20 more" }).waitFor();
+  page.answers = { ...page.answers, "brief/you_owe": 500 };
+  await page.clock.runFor(MINUTE);
+  await page.getByText("A part of your brief did not load.").waitFor();
+  assert.equal(await page.getByText(/more things? to do/).count(), 0);
   await page.close();
 });
 

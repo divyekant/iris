@@ -13,6 +13,8 @@ type Answer = {
   told: string[];
   /** The `moment` when the engine had the answer, after all lists had the time to read again. A list from before it is old. */
   at?: number;
+  /** The person set it aside. Only the brief says that, so a brief from before the answer is old too. */
+  aside: boolean;
 };
 export const answers: Record<string, Answer> = $state({});
 
@@ -23,7 +25,7 @@ export const answers: Record<string, Answer> = $state({});
 export function settle(page: string, said: string, side: "done" | "later", work: Promise<unknown>): void {
   const told = find(known(), [page])?.told ?? [];
   leaves(page, side);
-  change(() => (answers[page] = { said, told }));
+  change(() => (answers[page] = { said, told, aside: side === "later" }));
   const mine = answers[page];
   const still = () => answers[page] === mine;
   work.then(
@@ -55,6 +57,10 @@ export const reopen = (page: string): void => void (answers[page] && change(() =
 // a list that did not load tries again by its own clock. The open page keeps its row.
 $effect.root(() => {
   $effect(() => {
-    for (const [page, { told, at }] of Object.entries(answers)) if (at && nav.page !== page && !find(known(at), [page, ...told])) delete answers[page];
+    for (const [page, { told, at, aside }] of Object.entries(answers)) {
+      if (!at || nav.page === page) continue;
+      const old = known(at);
+      if (!(aside && old.brief) && !find(old, [page, ...told])) delete answers[page];
+    }
   });
 });

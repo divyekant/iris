@@ -26,7 +26,7 @@ export function briefNow() {
   const status = source("status", pace);
   const rest = {
     policy: source("policy"), gate: source("gate"), watches: source("watches"), notices: source("notices"),
-    questions: source("questions"), idle: source("idle"), changes: source("changes"), matters: source("matters"), later: source("later"),
+    questions: source("questions"), idle: source("idle"), changes: source("changes"), matters: source("matters"),
   };
   const all = [brief, status, ...Object.values(rest)];
 
@@ -37,10 +37,10 @@ export function briefNow() {
   const some = $derived(!!brief.data || !!brief.error || !first);
   const fresh = $derived.by(() => {
     if (!some) return [];
-    const { policy, gate, watches, notices, questions, idle, changes, matters, later } = rest;
+    const { policy, gate, watches, notices, questions, idle, changes, matters } = rest;
     return groups({
       brief: brief.data ?? NOTHING, status: status.data, policy: policy.data, gate: gate.data, watches: watches.data, notices: notices.data,
-      questions: questions.data, idle: idle.data, changes: changes.data, matters: matters.data, later: later.data,
+      questions: questions.data, idle: idle.data, changes: changes.data, matters: matters.data,
     }, now);
   });
   let board: Board | undefined;
@@ -138,6 +138,6 @@ export function briefNow() {
     /** How many things need the person. */
     get count() { return count; },
     /** A part of the brief did not load. */
-    get part() { return !!brief.data && all.some((thing) => thing.error); },
+    get part() { return !!brief.data && (!!brief.data.later?.next || all.some((thing) => thing.error)); },
   };
 }
