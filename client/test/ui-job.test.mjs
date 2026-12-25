@@ -41,7 +41,7 @@ test("the state in words: a wait names its mail only while the mailbox has it", 
   assert.match(j.says(d), /^It waits for a reply in “Renewal for 2027”, until /);
   assert.equal(j.reply(d), "m-3000");
   // The engine gives no name for a thread that has only mail that the job cannot read.
-  const unread = { ...d, threads: { "t-3000": { id: "m-3000", subject: null, gone: false } } };
+  const unread = { ...d, threads: { "t-3000": { id: "t-3000", gone: false, subject: null } } };
   assert.match(j.says(unread), /^It waits for a reply until /);
   assert.equal(j.reply(unread), "");
   assert.deepEqual([null, "", "Renewal"].map((label) => j.refName({ label })), ["Mail that Iris does not name", "(no subject)", "Renewal"]);
@@ -92,6 +92,18 @@ test("a request of the job says what became of each change, and opens its page",
   const opened = [];
   j.passed(of({ in_review: 1 }), (page) => opened.push(page)).at(-1).act.act();
   assert.deepEqual(opened, ["cs-88"]);
+});
+
+test("each wait for a reply opens its own mail, also an old one, and never mail that the job cannot read", () => {
+  const d = job("working");
+  const [first, , back] = d.job.events;
+  const wait = (thread) => ({ at: back.at, state: "waiting", by: "agent", wait: { thread, until: back.at } });
+  d.job.events = [first, wait("t-3000"), wait("t-41"), wait("t-42"), wait("t-43"), wait(undefined), back];
+  d.threads = { "t-3000": d.threads["t-3000"], "t-41": { ...d.threads["t-3000"], id: "m-41", subject: "" }, "t-42": { id: "t-42", gone: false, subject: null }, "t-43": { id: "t-43", gone: true } };
+  d.changesets = [];
+  const opened = [];
+  for (const step of j.passed(d, (page) => opened.push(page))) step.act?.act();
+  assert.deepEqual(opened, ["m-3000", "m-41"]);
 });
 
 test("what it costs, and who can start it", () => {

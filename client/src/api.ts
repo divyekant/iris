@@ -587,6 +587,9 @@ export type DraftContent = {
 /** A message summary, or only the ID of a message that is not in the mirror any more. */
 export type Target = (Summary & { gone?: false }) | { id: string; gone: true };
 
+/** The mail of a wait: the newest one that the agent of the job can read. `subject` is null when it can read none of the conversation: then `id` is the thread, and there is nothing to open. */
+export type WaitMail = Target | { id: string; gone: false; subject: null };
+
 /** A job of an agent (card R4-01, docs/spec/schema/job.schema.json). */
 export type JobState = "working" | "waiting" | "needs_you" | "done";
 export type JobWait = { thread?: string; until: string };
@@ -644,7 +647,7 @@ export type JobCost = { limit_usd: string; cost_usd: string; unknown_usd: string
 export type JobDetail = {
   job: Job & { events: JobEvent[] };
   changesets: JobChangeset[];
-  threads: Record<string, Target>;
+  threads: Record<string, WaitMail>;
   scope?: ScopeRef[];
   session?: JobSession | null;
   /** Which agent took each step of an agent: `at` is the time of the step in `job.events`, and no two of them have one time. */

@@ -284,8 +284,11 @@ async fn one_job_with_its_changesets_and_the_mail_of_its_waits() {
     let sql = "UPDATE message SET hostile = '[\"dmarc\"]' WHERE id = 1";
     s.write(|tx| Ok(tx.execute(sql, [])?)).unwrap();
     let (_, v) = get(&s, &format!("/api/jobs/{id}")).await;
-    assert_eq!(v["threads"]["t-1"]["id"], "m-2");
-    assert_eq!(v["threads"]["t-1"]["subject"], Value::Null);
+    // The agent can read none of them, so the entry names no message.
+    assert_eq!(
+        v["threads"]["t-1"],
+        json!({ "id": "t-1", "gone": false, "subject": null })
+    );
     let sql = "UPDATE message SET hostile = NULL WHERE id = 1";
     s.write(|tx| Ok(tx.execute(sql, [])?)).unwrap();
 
@@ -362,11 +365,14 @@ impl<F: FnMut()> std::io::Write for OnFirst<F> {
 async fn one_job_is_one_read_of_the_store() {
     let dir = temp("snapshot");
     let s = store(&dir);
+    s.write(|tx| Ok(tx.execute("UPDATE message SET understood_at = 1", [])?))
+        .unwrap();
     let job = iris_job::create(&s, "Get the contract.", None, NOW).unwrap();
     let until = Wait {
         thread: Some(1),
         until_ms: NOW + DAY,
     };
+    iris_job::add_scope(&s, job, iris_job::Ref::Thread(1), By::Person, NOW).unwrap();
     wait(&s, job, until, None, NOW + 1).unwrap();
     let id = iris_job::format_job_id(job);
     let s2 = s.clone();

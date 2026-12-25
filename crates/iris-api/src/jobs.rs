@@ -172,8 +172,8 @@ fn io(e: std::io::Error) -> Error {
 ///   `at` is the first submit, and `actions` counts the actions of the newest
 ///   revision in each state.
 /// - `threads`: for each thread of a wait of the job, the summary of its
-///   newest message that the agent can read ([`wait_threads`]), or
-///   `{"id", "gone": true}`.
+///   newest message that the agent can read, or an entry that names no
+///   message ([`wait_threads`]).
 /// - `session`: the newest session of the job, or null (see
 ///   [`newest_session`]).
 ///
@@ -330,22 +330,20 @@ fn summary(r: &rusqlite::Row) -> rusqlite::Result<Value> {
 
 /// For each thread of a wait: the summary of its newest message that the agent
 /// can read, with the name of the thread as `subject`. If the agent can read
-/// none, the summary is of the newest message that is not gone, with no
-/// `subject`.
+/// none, the entry names no message: `{"id": "t-1", "gone": false, "subject": null}`,
+/// or `{"id": "t-1", "gone": true}` if the thread has no message any more. So no page can
+/// open or name mail that the agent cannot read.
 fn wait_threads(c: &Connection, job: i64) -> rusqlite::Result<Value> {
     let mut q = c.prepare_cached(
         "SELECT DISTINCT e.wait_thread,
-           (SELECT m.id FROM message m WHERE m.thread_id = e.wait_thread AND m.gone_at IS NULL
-            ORDER BY m.internal_date DESC, m.id DESC LIMIT 1)
+           EXISTS (SELECT 1 FROM message m WHERE m.thread_id = e.wait_thread AND m.gone_at IS NULL)
          FROM job_event e WHERE e.job_id = ?1 AND e.wait_thread IS NOT NULL",
     )?;
     let rows = q
-        .query_map([job], |r| {
-            Ok((r.get::<_, i64>(0)?, r.get::<_, Option<i64>>(1)?))
-        })?
+        .query_map([job], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, bool>(1)?)))?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     let mut out = Map::new();
-    for (thread, newest) in rows {
+    for (thread, here) in rows {
         let id = format_id(Kind::Thread, thread);
         let (mut name, mut read) = (None, None);
         granted(c, job, &Part::Thread(thread), |m| {
@@ -354,7 +352,7 @@ fn wait_threads(c: &Connection, job: i64) -> rusqlite::Result<Value> {
             true
         })?;
         // The gone state of the same read as the summary.
-        let summary = match read.or(newest) {
+        let summary = match read {
             Some(m) => message_row(c, m)?.filter(|(_, more)| !more.gone),
             None => None,
         };
@@ -365,6 +363,7 @@ fn wait_threads(c: &Connection, job: i64) -> rusqlite::Result<Value> {
                 v["subject"] = name.into();
                 v
             }
+            None if here => json!({ "id": id, "gone": false, "subject": null }),
             None => json!({ "id": id, "gone": true }),
         };
         out.insert(id, v);

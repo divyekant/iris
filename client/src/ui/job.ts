@@ -1,6 +1,6 @@
 // The words of a job (`j-`): what it does now, what it asks, and what happened. Pure functions, so the tests need
 // no page. Words of an agent and of a mail are data: the page shows them as text.
-import type { JobChangeset, JobDetail, JobEvent, ModelSetting } from "../api";
+import type { JobChangeset, JobDetail, JobEvent, JobWait, ModelSetting } from "../api";
 import { daysFrom } from "../format";
 import { asks } from "./brief";
 import type { Passed } from "./parts/Steps.svelte";
@@ -106,11 +106,13 @@ export const refName = (r: { label: string | null }): string => (r.label === nul
 /** How much of it the job reads: the engine counts only the mails that it can read now. */
 export const refMails = (r: { messages: number }): string => (r.messages ? `${r.messages.toLocaleString("en-US")} ${r.messages === 1 ? "mail" : "mails"}` : "No mail that it can read");
 
-/** The mail to read while the job waits for a reply. Without a name, the job can read none of the conversation, so the page opens none. */
-export function reply(d: JobDetail): string {
-  const mail = d.job.wait?.thread ? d.threads[d.job.wait.thread] : undefined;
+/** The mail of a wait, or "". Without a name, the job can read none of the conversation, so the page opens none. */
+function mailOf(d: JobDetail, wait: JobWait | undefined): string {
+  const mail = wait?.thread ? d.threads[wait.thread] : undefined;
   return mail && !mail.gone && mail.subject !== null ? mail.id : "";
 }
+/** The mail to read while the job waits for a reply. */
+export const reply = (d: JobDetail): string => mailOf(d, d.job.wait);
 
 // A title is short. A question with no short sentence that asks stands under the goal.
 const TITLE = 140;
@@ -178,7 +180,7 @@ function change(d: JobDetail, c: JobChangeset, open: (page: string) => void, now
   return { from: Date.parse(c.at), at: ago(c.at, now), text, quote: c.why ?? undefined, act: { label: waits(c) ? "Answer it" : "Look at it", act: () => open(c.id) } };
 }
 
-function event(d: JobDetail, i: number, now: Date): Dated {
+function event(d: JobDetail, i: number, open: (page: string) => void, now: Date): Dated {
   const e = d.job.events[i];
   const who = worker(d, e);
   const step = (text: string, quote?: string): Dated => ({ from: Date.parse(e.at), at: ago(e.at, now), text, quote });
@@ -186,7 +188,10 @@ function event(d: JobDetail, i: number, now: Date): Dated {
   // The goal is the title of the page, except when the page asks.
   if (!i) return step("You started the job.", heading(d).title === d.job.goal ? undefined : d.job.goal);
   switch (e.state) {
-    case "waiting": return step(e.wait?.thread ? `${who} waits for a reply.` : `${who} waits until ${when(e.wait!.until, now)}.`, e.why);
+    case "waiting": {
+      const mail = mailOf(d, e.wait);
+      return { ...step(e.wait?.thread ? `${who} waits for a reply.` : `${who} waits until ${when(e.wait!.until, now)}.`, e.why), ...(mail && { act: { label: "Read the mail", act: () => open(mail) } }) };
+    }
     case "needs_you": return step(e.by === "engine" ? "The due date passed, so Iris asked you." : `${who} asked you.`, e === shown ? undefined : e.question);
     case "working":
       if (e.answer !== undefined) return step("You answered.", e === last(d) ? undefined : e.answer);
@@ -198,9 +203,9 @@ function event(d: JobDetail, i: number, now: Date): Dated {
   }
 }
 
-/** What happened, in order: the moves of the job, and what it asked to change. `open` opens the page of a request. */
+/** What happened, in order: the moves of the job, and what it asked to change. `open` opens the page of a request or of a mail. */
 export function passed(d: JobDetail, open: (page: string) => void, now = new Date()): Passed[] {
-  const all = [...d.job.events.map((_, i) => event(d, i, now)), ...d.changesets.map((c) => change(d, c, open, now))];
+  const all = [...d.job.events.map((_, i) => event(d, i, open, now)), ...d.changesets.map((c) => change(d, c, open, now))];
   // The sort keeps the order of two steps of the same time: the move first.
   const out: Dated[] = all.sort((a, b) => a.from - b.from);
   const s = d.session;
