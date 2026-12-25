@@ -7,7 +7,7 @@
   import Facts from "../parts/Facts.svelte";
   import Page from "../parts/Page.svelte";
   import Result from "../parts/Result.svelte";
-  import type { FaceLook } from "../parts/types";
+  import type { FaceLook, Step } from "../parts/types";
   import { factDay } from "../say";
   import { source } from "../sources";
   import { again, forgetEnded, keep, starts, stop, stopped, watching } from "../watch.svelte.ts";
@@ -27,16 +27,17 @@
   // "Today" is over at midnight.
   const time = ticking(() => []);
   const bell: FaceLook = { icon: "bell", square: true };
-  const end = (label: string, w: Watch) => ({ label, act: () => stop(watches, w) });
+  // "Done" is what the page waits for, as on the page of a notice. A watch that waits needs nothing from the person.
+  const done = (w: Watch): Step => ({ label: "Done", tone: "go", act: () => stop(watches, w) });
 </script>
 
 {#snippet since(w: Watch)}<Facts facts={[{ name: "Watches since", value: factDay(w.created) }]} />{/snippet}
 
 {#if watch?.message}
   <!-- Another mail can take the place of the first one, such as after a mark of danger. -->
-  {#key watch.message.id}<WatchMail {watch} message={watch.message} done={end("Done", watch)} />{/key}
+  {#key watch.message.id}<WatchMail {watch} message={watch.message} done={done(watch)} />{/key}
 {:else if watch}
-  <Page face={bell} line={watch.state === "waits" ? "Iris watches for this" : "You asked Iris to watch for this"} title={watch.text} bar={{ main: end(watch.state === "waits" ? "Stop watching" : "Done", watch) }}>
+  <Page face={bell} line={watch.state === "waits" ? "Iris watches for this" : "You asked Iris to watch for this"} title={watch.text} bar={{ main: watch.state === "waits" ? { label: "Stop watching", act: () => stop(watches, watch) } : done(watch) }}>
     <p class="lead">
       {#if watch.state === "waits"}Iris tells you one time, in your brief, when a new mail matches these words.
       {:else}The mail came {dayWord(watch.arrived, time.now)}. It is not in your mailbox any more.{/if}
