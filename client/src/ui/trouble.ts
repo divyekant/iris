@@ -40,6 +40,10 @@ const count = (n: number, one: string, many: string) => `${n === 1 ? "1" : n.toL
 /** "1 mail leaves", "3 mails leave". */
 export const leave = (n: number): string => count(n, "mail leaves", "mails leave");
 
+/** What still runs after a Stop: "1 job still runs." With nothing, the stop is complete. */
+export const runs = ({ live, busy }: { live: number; busy: boolean }): string =>
+  [live ? `${count(live, "job still runs", "jobs still run")}.` : "", busy ? "A change of your mailbox still runs." : ""].filter(Boolean).join(" ");
+
 /**
  * The band of now, or null. A Stop or a Resume with no confirmed answer comes first: the engine can have done it, or
  * not. A band about work that can run has Stop, because a stop must always be possible. What follows from a stop ("no mail leaves") is said only at the end, when a read showed a complete stop.
@@ -68,10 +72,8 @@ export function trouble({ problem, stop, wanted, lost, mails }: Now, now = new D
   if (!stop.known && !lost && !stop.stopped) return null;
   if (!stop.known) return { title: "Iris does not know if it is stopped.", text: "A job can run, and a mail can leave.", fixes: ["stop", "check"] };
   if (!stop.stopped) return null;
-  if (stop.live || stop.busy) {
-    const jobs = stop.live ? `${count(stop.live, "job still runs", "jobs still run")}.` : "";
-    return { title: "The stop is not complete.", text: [jobs, stop.busy ? "A change of your mailbox still runs." : ""].filter(Boolean).join(" "), fixes: ["stop", "resume"] };
-  }
+  const still = runs(stop);
+  if (still) return { title: "The stop is not complete.", text: still, fixes: ["stop", "resume"] };
   const calm = "No job runs, no mail leaves and your mailbox does not change.";
   const after = mails ? `After Resume, ${leave(mails)} in one minute.` : "";
   const since = agoAt(stop.since, now).replace("Yesterday", "yesterday");
