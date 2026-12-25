@@ -1,5 +1,5 @@
-// The reply of the person to one conversation: its words, its people and its files, and the way of
-// the mail after Send (docs/specs/2026-11-17-write.md, section 6). A page takes it with `replyTo` and
+// A mail of the person, which is a reply to one conversation or a new mail: its words, its people and its files, and the way of
+// the mail after Send (docs/specs/2026-11-17-write.md, section 6). A page takes it with `replyTo` or `mailOf` and
 // gives `reply.words` to its answers. `Leaves.svelte` shows the mail while it can still be stopped.
 //
 // The words stay in sessionStorage until the engine takes the mail, at the same place and in the same
@@ -13,10 +13,14 @@ import { newDays } from "./days";
 import { dock } from "./dock.svelte.ts";
 import { live, Live } from "./load.svelte";
 import { change } from "./motion";
+import { nav, swap } from "./nav.svelte.ts";
+import { tell } from "./notice.svelte.ts";
 import type { Words } from "./parts/types";
 
 export type Field = "to" | "cc" | "bcc";
 export const FIELDS = ["to", "cc", "bcc"] as const;
+/** What a mail needs before it can leave. */
+type Need = Field | "from" | "subject" | "body";
 
 /** What the reply was before the person changed it: the mail that it answers, and who gets it. The old look does not keep who. */
 type From = { parent: string; to?: string[]; cc?: string[] };
@@ -32,10 +36,10 @@ type Form = {
   /** What the person told Iris to say, in the old look. */
   intent?: string;
   // The old look does not know the next ones. `part`: this mail can have had more people and files.
-  from?: From; wrote?: Wrote; tried?: Tried; part?: boolean; fresh?: string[];
+  from?: From; wrote?: Wrote; tried?: Tried; part?: boolean; fresh?: string[]; note?: string;
 };
-/** The mail that the engine took. The old look writes it with no `form`. */
-type Taken = { write: string; to: string[]; subject: string; body: string; form?: Form };
+/** The mail that the engine took. The old look writes it with no `form` and no `thread`. */
+export type Taken = { write: string; to: string[]; subject: string; body: string; thread?: string; form?: Form };
 
 type Failed = { status?: number; body?: { flags?: string[]; new_recipients?: string[] } };
 
@@ -65,14 +69,24 @@ function keep(place: string, value?: Form | Taken): void {
 /** The mail that a form answers. The old look has it only in the signature of the form (`#changed`). */
 function parentOf(sig: string): string {
   try {
-    return String(JSON.parse(sig)[0][1]);
+    const [to] = JSON.parse(sig);
+    // A new mail has the ID of its account here.
+    return Array.isArray(to) ? String(to[1]) : "";
   } catch {
     return "";
   }
 }
 
+/** The mail of the draft `id` that the engine took, and that did not leave yet as far as this window knows. */
+export const takenOf = (id: string): Taken | undefined => read<Taken>(`${writePlace(id)}.taken`);
+
 /** The place of the words. A reply has the place of the old look. A reminder is another mail to the same conversation. */
-const placeOf = (thread: string, remind: boolean) => writePlace(remind ? `${thread}.remind` : thread);
+const placeOf = (thread: string, remind: boolean) => writePlace(remind ? `${thread}.remind` : thread || "new");
+
+/** A stopped mail, or a draft that the person opens, in the form of this page. */
+const formOf = ({ draft, account, to, cc, bcc, subject, body, attachments, change }: DraftContent): Form => ({
+  account, to, cc, bcc, files: attachments, subject, body, key: "", sig: "", flags: [], draft: change === "update" ? { draft, account } : null,
+});
 
 export class Reply {
   /** The mail that this reply answers, from the engine. */
@@ -83,12 +97,18 @@ export class Reply {
   adding = $state(0);
   /** The lines for people are open. */
   wide = $state(false);
-  /** The line that stops Send: an address is missing or not complete. */
-  miss = $state<Field | "">("");
+  /** The line that stops Send: it is empty, or an address is not complete. */
+  miss = $state<Need | "">("");
+  /** A new mail has its own subject. A reply has the subject of its conversation. */
+  subject = $state("");
   /** Iris writes the words now. */
   drafting = $state(false);
   /** The mail that the engine took. It stays after it left, so that the page can say so. */
   out = $state.raw<Taken & { live: Live<WriteState> }>();
+  /** The draft that has the words now, when the engine made another one than the draft that the person opened. */
+  moved = $state("");
+  /** The mail did not leave, and its draft could not change when the person opened it: the page shows the end, and no field. */
+  over = $state(false);
   /** The engine began to send it: nobody can stop it any more. */
   gone = $state(false);
   stopping = $state(false);
@@ -97,8 +117,9 @@ export class Reply {
   /** The count of the pages that show it, and the ms between two reads of the way of the mail. */
   users = 0;
   every = 2000;
-  at = $state.raw<{ start: Live<ReplyStart>; outbox: Live<Outbox>; status: Live<Status> }>();
+  at = $state.raw<{ start?: Live<ReplyStart>; outbox: Live<Outbox>; status: Live<Status> }>();
 
+  #account = $state("");
   #body = $state("");
   #wrote = $state.raw<Wrote>();
   #flags = $state.raw<string[]>([]);
@@ -117,28 +138,37 @@ export class Reply {
   #part = $state(false);
   #timer?: ReturnType<typeof setTimeout>;
   readonly #place: string;
+  /** What this mail is, in "Your reply to Dana". */
+  readonly kind: "mail" | "reply" | "reminder";
 
   /** `remind`: this is a reminder to a person who is late. */
-  constructor(readonly thread: string, readonly remind = false) {
-    this.#place = placeOf(thread, remind);
+  /** `thread`: "" for a new mail. `opened`: the draft that the person opens. It has a place of its own, so it never replaces other words. */
+  constructor(readonly thread: string, readonly remind = false, readonly opened?: DraftContent) {
+    this.kind = remind ? "reminder" : thread ? "reply" : "mail";
+    this.#place = opened ? writePlace(opened.draft) : placeOf(thread, remind);
     const taken = read<Taken>(`${this.#place}.taken`);
-    const form = taken ? taken.form : read<Form>(this.#place);
-    if (form) this.#apply(form);
+    const form = taken ? taken.form : (read<Form>(this.#place) ?? (opened && formOf(opened)));
+    // What the next press can do with the draft, the engine says each time.
+    if (form) this.#apply(opened && !taken ? { ...form, draft: formOf(opened).draft } : form);
     if (taken) this.out = { ...taken, live: this.#way(taken.write) };
   }
 
   // ---- What the page shows ----
 
-  readonly #account = $derived(this.at?.status.data?.accounts.find((a) => `a-${a.id}` === this.start?.account));
+  /** The accounts, and the one that sends this mail. A reply leaves from the account of its conversation. */
+  readonly accounts = $derived(this.at?.status.data?.accounts ?? []);
+  readonly from = $derived.by(() => (!this.thread && this.#account ? this.#account : (this.start?.account ?? "")));
+  /** The account of this new mail is not in Iris any more. The person chooses another one: Iris never changes the sender of a mail. */
+  readonly orphan = $derived.by(() => !this.thread && !!this.accounts.length && !!this.from && !this.accounts.some((a) => `a-${a.id}` === this.from));
   /** Why Iris cannot send from this account, and where to change it. */
   readonly #blocked = $derived.by(() => {
-    const { state, address } = this.#account ?? {};
+    const { state, address } = this.accounts.find((a) => `a-${a.id}` === this.from) ?? {};
     if (state === "read_only") return `Iris can read ${address}, but it cannot send from it. To let it send, run iris account add client.json --write on the machine that runs Iris, and sign in again.`;
     return state === "needs_sign_in" ? `Iris cannot send from ${address} until you sign in again. Settings shows how.` : "";
   });
   /** What the person must know before the first word. `tell` of the answers. */
   readonly tell = $derived.by(() => {
-    if (!this.start) return this.at?.start.error ?? "";
+    if (!this.start) return this.at?.start?.error || this.at?.status.error || "";
     if (this.#blocked) return `${this.#blocked}${this.#body.trim() ? " Your words stay." : ""}`;
     if (this.going) return "";
     return this.at?.outbox.data?.sending.on === false ? "Sending is off, so your mail waits in the Outbox. To turn it on, run iris sending on." : "";
@@ -147,9 +177,9 @@ export class Reply {
   /** The mail left, or nobody knows: the person sent the draft from Gmail, or a send has no answer. It never comes back as words to send. */
   readonly left = $derived(this.state.state === "sent" ? "yes" : this.state.state === "stopped" ? this.state.left : undefined);
   /** The mail is on its way, and the field for words is not there. */
-  readonly going = $derived(!!this.out && !this.left);
+  readonly going = $derived(!!this.out && !this.left && !this.over);
   /** The field for the words, for `words` of the answers of a page. Nothing while the mail is on its way, or when Iris cannot send. */
-  readonly words = $derived(this.start && !this.going && !this.#blocked ? this.#words() : undefined);
+  readonly words = $derived(this.start && !this.going && !this.over && !this.#blocked ? this.#words() : undefined);
   /** The names of the people that get it: "Dana Whitfield and 2 others". */
   readonly who = $derived(this.names(this.people.to.list));
   /** The other people of the mail that this one leaves out. */
@@ -161,6 +191,7 @@ export class Reply {
   readonly #newer = $derived(this.touched && !!this.start && !!this.#from?.parent && this.#from.parent !== this.start.parent.id);
   /** What to check before Send: a warning of the engine, a newer mail, or a day that Iris chose. */
   readonly #check = $derived.by(() => {
+    if (this.orphan) return "";
     if (this.#flags.length) return this.#warning();
     if (this.#tried && !this.#busy && this.#tried.key !== this.#key) return "The mail before this change can be on its way. Look in the Outbox before you send a second one.";
     if (this.#newer) return "A new mail came into this conversation. Read it before you send.";
@@ -190,9 +221,9 @@ export class Reply {
     const reply = this;
     return {
       reply,
-      get hint() { return reply.who ? `${reply.remind ? "Remind" : "Reply to"} ${reply.who}` : "Write your reply"; },
-      get title() { return `Your ${reply.remind ? "reminder" : "reply"}${reply.who ? ` to ${reply.who}` : ""}`; },
-      empty: "Write your reply first.",
+      get hint() { return !reply.thread ? "Write your mail" : reply.who ? `${reply.remind ? "Remind" : "Reply to"} ${reply.who}` : "Write your reply"; },
+      get title() { return `Your ${reply.kind}${reply.who ? ` to ${reply.who}` : ""}`; },
+      empty: `Write your ${reply.thread ? "reply" : "mail"} first.`,
       get text() { return reply.#body; },
       set text(value) { reply.#write(value); },
       get open() { return { label: reply.remind ? "Remind" : "Reply", icon: "reply" as const }; },
@@ -220,11 +251,24 @@ export class Reply {
 
   // ---- The changes of the person ----
 
+  /** A new mail leaves from this account. */
+  leave(account: string): void {
+    this.#account = account;
+    if (this.miss === "from") this.miss = "";
+    this.#changed();
+  }
+  /** The subject of a new mail. */
+  entitle(subject: string): void {
+    this.subject = subject;
+    if (subject.trim() && this.miss === "subject") this.miss = "";
+    this.#changed();
+  }
+
   /** The mail changed. A new mail gets a new key, and the warnings of the old one are over. */
   #changed(): void {
     const { to, cc, bcc } = this.people;
     // The same text as the old look makes, so that a mail that it kept has its key here too.
-    const sig = (parent = "") => JSON.stringify([[this.thread, parent], to.list, cc.list, bcc.list, this.files.map((f) => [f.sha256, f.name, f.type]), "", this.#body, this.#draft?.draft ?? null]);
+    const sig = (parent = "") => JSON.stringify([this.thread ? [this.thread, parent] : this.from, to.list, cc.list, bcc.list, this.files.map((f) => [f.sha256, f.name, f.type]), this.subject, this.#body, this.#target()]);
     const [tried, now] = [this.#tried, sig(this.start?.parent.id)];
     // The mail that the engine can have keeps its key and its parent, also when a newer mail comes: a second key could make a second mail.
     if (tried && sig(tried.parent) === tried.sig) [this.#sig, this.#key, this.#flags] = [tried.sig, tried.key, tried.flags];
@@ -234,12 +278,18 @@ export class Reply {
       this.#flags = [];
       this.#wrong = "";
     }
-    if (!this.going) keep(this.#place, this.touched || this.#wrote ? this.#form() : undefined);
+    if (!this.going) keep(this.#place, this.touched || this.#wrote || this.#chose ? this.#form() : undefined);
   }
+  /** The person chose another account for a new mail than the one that Iris gives it. */
+  get #chose(): boolean {
+    return !this.thread && !!this.#account && this.#account !== this.start?.account;
+  }
+  /** The draft that the next press changes. It belongs to one account, and another account makes a new draft. */
+  #target = (): string | null => (this.#draft?.account === this.from ? this.#draft.draft : null);
   #form(): Form {
     const { to, cc, bcc } = this.people;
     return {
-      account: this.start?.account ?? "", to: [...to.list], cc: [...cc.list], bcc: [...bcc.list], files: this.files, subject: "", body: this.#body,
+      account: this.from, to: [...to.list], cc: [...cc.list], bcc: [...bcc.list], files: this.files, subject: this.subject, body: this.#body,
       key: this.#key, sig: this.#sig, flags: this.#flags, toText: to.text, ccText: cc.text, bccText: bcc.text, draft: this.#draft, intent: this.#intent, from: this.#from, wrote: this.#wrote, tried: this.#tried, part: this.#part, fresh: this.#fresh,
     };
   }
@@ -247,13 +297,15 @@ export class Reply {
     this.people = { to: { list: unique(form.to), text: form.toText ?? "" }, cc: { list: unique(form.cc ?? []), text: form.ccText ?? "" }, bcc: { list: unique(form.bcc ?? []), text: form.bccText ?? "" } };
     [this.files, this.#body, this.#key, this.#sig, this.#flags] = [form.files ?? [], form.body ?? "", form.key ?? "", form.sig ?? "", form.flags ?? []];
     [this.#draft, this.#from, this.#wrote, this.#intent] = [form.draft ?? null, form.from ?? { parent: parentOf(this.#sig) }, form.wrote, form.intent ?? ""];
-    [this.#tried, this.#part, this.#fresh] = [form.tried, !!form.part, form.fresh ?? []];
+    [this.#tried, this.#part, this.#fresh, this.#account, this.subject] = [form.tried, !!form.part, form.fresh ?? [], form.account, this.thread ? "" : (form.subject ?? "")];
+    this.#note = form.note ?? "";
     // The old look has a field for what Iris must say. Here, Iris writes from the words of the person.
     if (!this.#body.trim()) [this.#body, this.#intent] = [this.#intent, ""];
   }
   #write(value: string): void {
     this.#body = value;
     this.#note = "";
+    if (this.miss === "body" && value.trim()) this.miss = "";
     this.#changed();
   }
   #undo = (): void => {
@@ -354,12 +406,12 @@ export class Reply {
       this.#from = { parent: id, to: unique(start.to), cc: unique(start.cc) };
     }
     this.#changed();
-    if (!this.touched && !this.#wrote && !this.out) void this.#prepared(id);
+    if (this.thread && !this.opened && !this.touched && !this.#wrote && !this.out) void this.#prepared(id);
   }
   /** There is something to lose: words, also words of Iris, or a change of the people or the files. */
   get touched(): boolean {
     const { to, cc, bcc } = this.people;
-    if (this.#body.trim() || this.files.length || bcc.list.length || to.text || cc.text || bcc.text) return true;
+    if (this.#body.trim() || this.subject.trim() || this.files.length || bcc.list.length || to.text || cc.text || bcc.text) return true;
     const [from, start] = [this.#from, this.start];
     return !!from && !(same(to.list, from.to ?? unique(start?.to ?? [])) && same(cc.list, from.cc ?? unique(start?.cc ?? [])));
   }
@@ -381,15 +433,16 @@ export class Reply {
   }
 
   /** The line that stops Send, with the text that is not a whole address yet. */
-  #blocks(): Field | "" | "files" {
+  #blocks(): Need | "" | "files" {
     if (this.adding) return "files";
+    if (this.orphan) return "from";
     const whole = (f: Field) => chips(this.people[f].list, this.people[f].text, true)[0];
-    return FIELDS.find((f) => whole(f).some((a) => !valid(a))) ?? (whole("to").length ? "" : "to");
+    return FIELDS.find((f) => whole(f).some((a) => !valid(a))) ?? (!whole("to").length ? "to" : this.thread || this.subject.trim() ? "" : "subject");
   }
   send = async (): Promise<void> => {
     const { start } = this;
-    if (!start || !this.words || this.#busy || !this.#body.trim()) return;
-    const stop = this.#blocks();
+    if (!start || !this.words || this.#busy || (this.thread && !this.#body.trim())) return;
+    const stop = this.#blocks() || (this.#body.trim() ? "" : "body");
     if (stop === "files") return void (this.#wrong = "A file is still on its way. Press Send again in a moment.");
     for (const f of FIELDS) this.typed(f, this.people[f].text, true);
     if (stop) return change(() => ([this.wide, this.miss] = [true, stop]));
@@ -403,9 +456,9 @@ export class Reply {
     this.#tried = { parent, sig: this.#sig, key: this.#key, flags: this.#flags };
     const form = this.#form();
     keep(this.#place, form);
-    const draft = this.#draft?.account === start.account ? this.#draft.draft : undefined;
+    const draft = this.#target();
     const mail = {
-      thread: this.thread, parent, to: form.to, cc: form.cc, ...(form.bcc?.length && { bcc: form.bcc }),
+      ...(this.thread ? { thread: this.thread, parent } : { account: form.account, subject: form.subject }), to: form.to, cc: form.cc, ...(form.bcc?.length && { bcc: form.bcc }),
       ...(form.files?.length && { attachments: form.files }), ...(draft && { draft }), body: form.body, key: form.key, flags: form.flags,
     };
     let write = "";
@@ -416,13 +469,13 @@ export class Reply {
       failed = e as Failed;
     }
     if (failed) return this.#failed(failed);
-    const taken: Taken = { write, to: form.to, subject: "", body: form.body, form: { ...form, tried: undefined, part: false } };
+    const taken: Taken = { write, thread: this.thread, to: form.to, subject: form.subject, body: form.body, form: { ...form, tried: undefined, part: false } };
     keep(`${this.#place}.taken`, taken);
     keep(this.#place);
     change(() => {
       [this.#busy, this.gone, this.stuck, this.wide] = [false, false, "", false];
       this.out = { ...taken, live: this.#way(write) };
-      const now = this.at?.start.data;
+      const now = this.at?.start?.data ?? this.start;
       if (now) this.begin(now);
     });
     void this.#look();
@@ -435,10 +488,10 @@ export class Reply {
     const lost = !status || status >= 500;
     if (!lost) this.#tried = undefined;
     // A 409 with no warning: the conversation has a newer mail. Read it.
-    if (status === 409 && !flags.length) await this.at?.start.again();
+    if (status === 409 && !flags.length) await this.at?.start?.again();
     change(() => {
       this.#busy = false;
-      const now = this.at?.start.data;
+      const now = this.at?.start?.data ?? this.start;
       if (now) this.begin(now);
       if (!lost) this.#flags = flags;
       this.#fresh = unique([...this.#fresh, ...(e.body?.new_recipients ?? [])]);
@@ -459,7 +512,7 @@ export class Reply {
   async #look(): Promise<void> {
     clearTimeout(this.#timer);
     const { out } = this;
-    if (!this.going || !out) return this.#rest();
+    if (!this.going || !out || this.moved) return this.#rest();
     if (document.visibilityState !== "hidden") await out.live.again();
     if (out !== this.out) return;
     await this.#ended();
@@ -470,27 +523,41 @@ export class Reply {
   /** The mail left (`left`), or it does not leave: the words of the person come back with a new key. */
   async #ended(): Promise<void> {
     const { out, state } = this;
-    if (!out || (state.state !== "sent" && state.state !== "stopped")) return;
+    if (!out || this.moved || this.over || (state.state !== "sent" && state.state !== "stopped")) return;
     const mine = this.#mine;
     if (state.state === "sent" || state.left) {
       keep(`${this.#place}.taken`);
       return change(() => {
-        // The next words are a new reply.
-        this.people = { to: { list: [], text: "" }, cc: { list: [], text: "" }, bcc: { list: [], text: "" } };
-        [this.files, this.#body, this.#from, this.#draft, this.#intent, this.#tried, this.#part] = [[], "", undefined, null, "", undefined, false];
-        if (this.start) this.begin(this.start);
+        // The next words are a new mail.
+        this.#empty();
         // The words that Iris wrote before are the words that left.
         this.#wrote = { text: "", was: "" };
-        void this.at?.start.again();
+        void this.at?.start?.again();
       });
     }
-    const form = out.form ?? (await this.#old(out, state.draft));
+    if (this.opened && !this.opened.change && !state.change) {
+      keep(`${this.#place}.taken`);
+      return change(() => (this.over = true));
+    }
+    const form = await this.#back(out, state);
     // With no answer, the record of the mail stays, and the next look asks again.
     if (!form || out !== this.out) return;
+    const note = mine ? "Stopped. It does not leave." : `This mail did not leave. ${state.reason}`;
+    // The words belong to the draft that the engine made of them. The page of that draft shows them, and the draft that
+    // the person opened is as it was (docs/specs/2026-11-25-draft-change.md, section 5).
+    if (this.opened && state.change && state.draft && state.draft !== this.opened.draft) {
+      const place = writePlace(state.draft);
+      // Another tab can have newer words of the person there.
+      if (!read(place)) keep(place, { ...form, key: "", sig: "", flags: [], tried: undefined, note });
+      keep(this.#place);
+      keep(`${this.#place}.taken`);
+      replies.delete(this.#place);
+      return void (this.moved = state.draft);
+    }
     change(() => {
       this.#apply(form);
       this.#draft = state.change === "update" && state.draft ? { draft: state.draft, account: form.account } : null;
-      this.#note = mine ? "Stopped. It does not leave." : `This mail did not leave. ${state.reason}`;
+      this.#note = note;
       // The engine knows of a newer mail, and this form does not name the mail that it answers.
       if (state.newer_mail && !this.#from?.parent) this.#from = { ...this.#from, parent: "older" };
       this.#sig = "";
@@ -498,16 +565,58 @@ export class Reply {
       this.#changed();
       if (this.start) this.begin(this.start);
     });
-    if (state.newer_mail) void this.at?.start.again();
+    if (state.newer_mail) void this.at?.start?.again();
     keep(`${this.#place}.taken`);
   }
-  /** All of a mail that the old look sent. It keeps only the words and To, and the draft of the engine has the rest. */
-  async #old(out: Taken, draft: string | null): Promise<Form | undefined> {
-    const form = { account: this.start?.account ?? "", to: out.to, cc: [], subject: "", body: out.body, key: "", sig: "", flags: [], part: true };
-    if (!draft) return form;
+  #empty(): void {
+    this.people = { to: { list: [], text: "" }, cc: { list: [], text: "" }, bcc: { list: [], text: "" } };
+    [this.files, this.subject, this.#body, this.#from, this.#wrote, this.#draft, this.#intent, this.#tried, this.#part] = [[], "", "", undefined, undefined, null, "", undefined, false];
+    [this.wide, this.miss, this.#wrong, this.#note] = [false, "", "", ""];
+    this.#account = "";
+    if (this.start) this.begin(this.start);
+  }
+  /** The person throws the words away. The notice has the way back. */
+  discard(): void {
+    const form = this.#form();
+    change(() => {
+      this.#empty();
+      // Iris does not write its words again by itself after this.
+      if (this.thread && !this.opened) this.#wrote = { text: "", was: "" };
+    });
+    const undo = () => {
+      // Another page can have the mail of this place now.
+      const now = replies.get(this.#place) ?? this;
+      // The person began other words. These come first.
+      if (now.touched || now.going) return;
+      replies.set(this.#place, now);
+      change(() => {
+        now.#apply(form);
+        now.#changed();
+      });
+    };
+    tell({ text: "Your words are gone", about: this.opened && "The draft stays as it was", undo });
+  }
+  /** Write one more mail. The one before can still be on its way, and the Outbox has it. */
+  next(): void {
+    keep(`${this.#place}.taken`);
+    change(() => {
+      this.out = undefined;
+      this.#empty();
+    });
+  }
+  /** What a mail says, to whom, with which files. The engine writes addresses and the end of a text in its own way. */
+  #says = (f: Form): string => JSON.stringify([f.to, f.cc, f.bcc ?? []].map((l) => l.map((a) => a.toLowerCase()))) + JSON.stringify([(f.files ?? []).map((x) => [x.sha256, x.name]), this.thread || f.subject.trim(), f.body.replace(/\r\n/g, "\n").trimEnd()]);
+  /**
+   * The words of a stopped mail. The draft of the engine has the last word, because the person can change it in the mail
+   * program while it waits: older words here must not go over it. Nothing while the engine does not answer.
+   */
+  async #back(out: Taken, state: WriteState & { state: "stopped" }): Promise<Form | undefined> {
+    // The old look keeps only the words and To.
+    const form = out.form ?? { account: this.from, to: out.to, cc: [], subject: out.subject, body: out.body, key: "", sig: "", flags: [], part: true };
+    if (!state.draft || (out.form && !state.change)) return form;
     try {
-      const { account, to, cc, bcc, body, attachments } = await get<DraftContent>(`drafts/${draft}`);
-      return { ...form, account, to, cc, bcc, body, files: attachments, part: false };
+      const now = formOf(await get<DraftContent>(`drafts/${state.draft}`));
+      return out.form && this.#says(now) === this.#says(form) ? form : now;
     } catch (e) {
       return (e as Failed).status === 404 ? form : undefined;
     }
@@ -553,19 +662,41 @@ export class Reply {
 // The replies that a page shows, that wait for the engine, or that hold words, by their place. sessionStorage has the words too.
 const replies = new Map<string, Reply>();
 
-/** The reply to the conversation `thread`, for a page. Call it while the component starts. `remind`: a reminder to a person who is late. */
-export function replyTo(thread: string, { remind = false, every = 2000 } = {}): Reply {
-  const at = { start: live<ReplyStart>(`threads/${thread}/reply`), outbox: live<Outbox>("outbox"), status: live<Status>("status") };
-  const place = placeOf(thread, remind);
+type At = NonNullable<Reply["at"]>;
+/** The mail of this place, for the page that starts now. */
+function seat(place: string, every: number, at: At, make: () => Reply, start: () => ReplyStart | undefined): Reply {
   let reply = replies.get(place)!;
-  // A reply lives longer than the page that made it. In a root of its own, its values do not stop with that page.
-  if (!reply) $effect.root(() => void (reply = new Reply(thread, remind)));
+  // A mail lives longer than the page that made it. In a root of its own, its values do not stop with that page.
+  if (!reply) $effect.root(() => void (reply = make()));
   replies.set(place, reply);
   untrack(() => Object.assign(reply, { at, every }));
   $effect(() => {
-    const start = at.start.data;
-    if (start) untrack(() => reply.begin(start));
+    const now = start();
+    if (now) untrack(() => reply.begin(now));
   });
   $effect(() => untrack(() => reply.shown()));
+  $effect(() => {
+    const { moved, opened } = reply;
+    if (moved && opened) untrack(() => nav.page.endsWith(opened.draft) && swap(nav.page.replace(opened.draft, moved)));
+  });
   return reply;
+}
+const around = () => ({ outbox: live<Outbox>("outbox"), status: live<Status>("status") });
+
+/**
+ * The reply to the conversation `thread`, for a page. Call it while the component starts. `remind`: a reminder to a
+ * person who is late. `draft`: a draft of a reply that the person opens.
+ */
+export function replyTo(thread: string, { remind = false, every = 2000, draft }: { remind?: boolean; every?: number; draft?: DraftContent } = {}): Reply {
+  const start = live<ReplyStart>(`threads/${thread}/reply`);
+  return seat(draft ? writePlace(draft.draft) : placeOf(thread, remind), every, { start, ...around() }, () => new Reply(thread, remind, draft), () => start.data);
+}
+
+/** A new mail, or a draft that is not a reply, for a page. Call it while the component starts. */
+export function mailOf(draft?: DraftContent, { every = 2000 } = {}): Reply {
+  const at = around();
+  // It leaves from the first account that can send.
+  const account = $derived((at.status.data?.accounts.find((a) => a.state !== "read_only" && a.state !== "needs_sign_in") ?? at.status.data?.accounts[0])?.id);
+  const start = $derived<ReplyStart | undefined>(account === undefined ? undefined : { account: `a-${account}`, parent: { id: "", from: {}, date: null, text: null }, to: [], cc: [], subject: "", topic: "", conversation: [], earlier: 0 });
+  return seat(writePlace(draft?.draft ?? "new"), every, at, () => new Reply("", false, draft), () => start);
 }

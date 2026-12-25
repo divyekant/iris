@@ -142,6 +142,8 @@
         {@render children?.()}
         {#if draft?.check}<div class="box look">{draft.check}</div>{/if}
         {#if draft}<Mine title={draft.title} note={draft.by} text={draft.text.trim()} read step={{ label: "Edit", icon: "pen", act: () => dock.write() }} />{/if}
+        <!-- A bar with no answer shows the places, so why there is none stands in the page. -->
+        {#if screen.small && bar?.tell && dock.mode === "places"}<p class="box look">{bar.tell}</p>{/if}
       </div>
       {#if !screen.wide}{@render around()}{/if}
       {#if bar && !screen.small}<Answers {...bar} />{/if}

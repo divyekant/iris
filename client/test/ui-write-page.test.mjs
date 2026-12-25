@@ -1,0 +1,83 @@
+// The page "Write" of the new look in headless Chromium, on the phone and the desktop.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { DESKTOP, misfits, PHONE, serve } from "./ui-page.mjs";
+
+const { start } = await serve("ui-write");
+const button = (page, name) => page.getByRole("button", { name, exact: true });
+const line = (page, name) => page.locator(`[name="${name}"]`);
+const focus = (page) => page.evaluate(() => document.activeElement?.getAttribute("name") || document.activeElement?.textContent?.trim() || document.activeElement?.tagName);
+const SMALL = { ...PHONE, viewport: { width: 320, height: 480 } };
+
+for (const [name, options] of [["desktop", DESKTOP], ["phone", PHONE], ["small phone", SMALL]]) {
+  const small = options !== DESKTOP;
+  test(`${name}: a new mail, from the first letter to Stop it`, async () => {
+    const page = await start(options, "#/brief/write");
+    const mails = [];
+    page.on("request", (r) => r.url().endsWith("/api/write") && mails.push(r.postDataJSON()));
+    await button(page, "Attach").waitFor();
+    // With a keyboard, the person writes at once. On the phone, no keyboard hides the page.
+    if (small) assert.notEqual(await focus(page), "to");
+    else await page.waitForFunction(() => document.activeElement?.name === "to");
+    assert.deepEqual(await misfits(page), []);
+    await button(page, "Cc or Bcc").click();
+    await page.waitForFunction(() => document.activeElement?.name === "cc");
+    await line(page, "to").fill("sam@new.example, a-very-long-name-of-a-person.and-more@a-long-name.of-a-company.example, dana@ ");
+    await line(page, "subject").fill("Offer for the spring order");
+    await line(page, "body").fill("Hello,\n\n" + "The offer for the spring order is in the file. ".repeat(20));
+    await page.locator("input[type=file]").setInputFiles({ name: "offer.pdf", mimeType: "application/pdf", buffer: Buffer.alloc(2048) });
+    await button(page, "Remove offer.pdf").waitFor();
+    assert.deepEqual(await misfits(page), []);
+    // Send goes to the line that stops it.
+    await button(page, "Send").click({ force: true });
+    await page.waitForFunction(() => document.activeElement?.name === "to");
+    assert.equal(mails.length, 0);
+    await button(page, "Remove dana@").click();
+    await button(page, "Send").click();
+    const check = page.getByText("You never wrote to sam@new.example and a-very-long-name-of-a-person.and-more@a-long-name.of-a-company.example. If this is right, press Send again.");
+    await check.waitFor();
+    const bar = async () => (await page.locator(small ? ".dock" : ".answers").boundingBox()).y;
+    const { y, height } = await check.boundingBox();
+    assert.ok(y > 0 && y + height <= (await bar()) + 1, "The warning is in view.");
+    assert.deepEqual(await misfits(page), []);
+    await button(page, "Send").click();
+    await page.getByText(/^Leaves in 0:\d\d$/).waitFor();
+    assert.deepEqual(await misfits(page), []);
+    assert.notEqual(await focus(page), "BODY");
+    await button(page, "Stop it").click();
+    const stopped = page.getByText("Stopped. It does not leave.");
+    await stopped.waitFor();
+    const at = await stopped.boundingBox();
+    assert.ok(at.y > 0 && at.y < options.viewport.height / 2, "The page says that it stopped.");
+    assert.equal(await line(page, "subject").inputValue(), "Offer for the spring order");
+    // Discard has a way back.
+    await button(page, "Discard").click();
+    assert.equal(await line(page, "body").inputValue(), "");
+    assert.deepEqual(await misfits(page), []);
+    await button(page, "Undo").click();
+    assert.match(await line(page, "body").inputValue(), /^Hello,/);
+    assert.deepEqual(page.errors, []);
+    await page.close();
+  });
+}
+
+for (const [name, options] of [["desktop", DESKTOP], ["phone", PHONE]]) {
+  test(`${name}: a reply from an account that cannot send says why, one time`, async () => {
+    const page = await start(options, "#/brief/write/t-8841");
+    await page.getByText("so the board sees the trend").last().waitFor();
+    for (const [state, words] of [["read_only", /but it cannot send from it/], ["needs_sign_in", /until you sign in again/]]) {
+      await page.route("**/api/status", async (route) => {
+        const answer = await route.fetch();
+        const body = await answer.json();
+        await route.fulfill({ json: { ...body, accounts: body.accounts.map((a) => ({ ...a, state })) } });
+      });
+      await page.reload();
+      await page.getByText(words).waitFor();
+      assert.equal(await page.getByText(words).count(), 1);
+      assert.ok(!(await button(page, "Send").count()) && !(await button(page, "Reply").count()));
+      assert.deepEqual(await misfits(page), []);
+      await page.unroute("**/api/status");
+    }
+    await page.close();
+  });
+}
