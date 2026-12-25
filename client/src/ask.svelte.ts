@@ -3,7 +3,14 @@
 // comes back. It goes when the page closes or loads again.
 import { own, post, type AskAnswer, type AskSource } from "./api";
 
-export type Turn = { question: string; answer?: AskAnswer; error?: string };
+export type Turn = {
+  question: string;
+  answer?: AskAnswer;
+  error?: string;
+  /** The place of the question in the order that the person asked. It stays when the answer moves in the talk. */
+  at?: number;
+};
+let asked = 0;
 
 /** `draft` is the text of the question box. It lives here too, so a failed
  * question comes back to the box also after the view closed and opened. */
@@ -14,7 +21,7 @@ export async function ask(question: string): Promise<boolean> {
   question = question.trim();
   if (!question || thread.busy) return false;
   thread.busy = true;
-  thread.turns.push({ question });
+  thread.turns.push({ question, at: (asked += 1) });
   const turn = thread.turns[thread.turns.length - 1];
   try {
     turn.answer = await post<AskAnswer>("ask", { question });

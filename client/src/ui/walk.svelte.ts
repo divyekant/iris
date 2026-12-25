@@ -48,3 +48,12 @@ export function spot(): { name?: string; text: string; done: boolean } | null {
   if (lane.done) return { text: count > 1 ? `${count - 1} left` : "All done", done: true };
   return { name: lane.name, text: `${at + 1} of ${count}`, done: false };
 }
+
+/**
+ * After "Show more", the keyboard goes on with the first new row: the page `next`. `from` had the keyboard at the press.
+ * When the person moved it since then, it stays there.
+ */
+export function onward(list: HTMLElement, next: string | undefined, from: Element | null): void {
+  const now = document.activeElement;
+  if (next && (now === from || now === document.body)) list.querySelector<HTMLElement>(`[data-k="r:${next}"] .row`)?.focus({ preventScroll: true });
+}
