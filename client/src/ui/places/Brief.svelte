@@ -118,7 +118,8 @@
 
   <div class="feet" data-k="foot">
     {#if list.part}<p class="foot" role="status">A part of your brief did not load. Iris tries again each minute.</p>{/if}
-    {#if brief?.hostile}<p class="foot">Iris kept {n(brief.hostile)} dangerous {brief.hostile === 1 ? "mail" : "mails"} out of your brief. <Way label="Look at {brief.hostile === 1 ? "it" : "them"}" act={() => open("held")} /></p>{/if}
+    <!-- The page has the dangerous mails of any age, so the way there is always the same. -->
+    {#if brief}<p class="foot">{brief.hostile ? `Iris kept ${n(brief.hostile)} dangerous ${brief.hostile === 1 ? "mail" : "mails"} out of your brief in the last 7 days.` : "Iris keeps dangerous mails out of your brief."} <Way label="See all" act={() => open("held")} /></p>{/if}
     {#if brief?.not_understood}<p class="foot">Iris could not read {n(brief.not_understood)} {brief.not_understood === 1 ? "mail" : "mails"}. {brief.not_understood === 1 ? "It is" : "They are"} still in your mailbox.</p>{/if}
     {#if looks}<p class="foot">Iris only looks. It changed nothing in your mailbox.</p>{/if}
   </div>
