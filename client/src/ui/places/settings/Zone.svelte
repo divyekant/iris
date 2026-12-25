@@ -33,7 +33,11 @@
     [picked, why, saved] = [zone, "", false];
     let problem = "";
     try {
-      await status.write(async () => void (await postZone(zone || null)));
+      // The answer has the zone of now, so the page does not need another read for it.
+      await status.write(async () => {
+        const now = await postZone(zone || null);
+        return status.data && { ...status.data, ...now };
+      });
     } catch (e) {
       problem = wrote(e, "saved the time zone", "Iris could not save it. Try again.");
     }

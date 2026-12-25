@@ -59,7 +59,8 @@ test("the title and the first row never say more than Iris does", () => {
   // Rules that only hide or forbid let Iris do nothing by itself.
   const quiet = fixtures.policy.rules.filter((r) => r.effect !== "allow");
   assert.ok(quiet.length);
-  for (const rules of [[], quiet]) assert.deepEqual(says({ rules }), ["Iris asks you before each change.", "It asks you each time"]);
+  // Iris does not ask about what a rule forbids, so no text says that it asks each time.
+  for (const rules of [[], quiet, [{ ...quiet[0], effect: "deny" }]]) assert.deepEqual(says({ rules }), ["Iris changes nothing without your yes.", "Only what you say yes to"]);
   assert.deepEqual(says({ error: { line: 1, message: "no" } }), ["Settings", "Nothing, until you correct your rules"]);
   assert.deepEqual(says({}, { stopped: true, known: true }), ["Settings", "Nothing, until you press Resume"]);
   assert.deepEqual(says({}, { stopped: false, known: false }), ["Settings", "Iris does not know if it is stopped"]);
@@ -88,6 +89,8 @@ test("the row of an account is yellow only when you must act", () => {
   assert.deepEqual(said({ state: "read_only" }), { sub: "Iris can only read it" });
   assert.deepEqual(said({ state: "removing" }), { sub: "Iris removes it now" });
   assert.deepEqual(said({ mirror_ready_at: null }), { sub: "Iris copies it now" });
+  // `iris mirror resync` copies all of it again.
+  assert.deepEqual(said({ sync: { kind: "resync", step: 1 } }), { sub: "Iris copies it again now" });
   assert.deepEqual(said({ state: "needs_sign_in" }), { sub: "No new mail until you sign in", needs: true });
   const failed = { sub: "The last copy failed. Iris tries again" };
   for (const last of [{ result: "error: 503" }, { result: "3 differences, 0 skipped, then error: 503" }, { result: "stopped: the process ended" }, { ended: null, result: null, after_failure: true }])
@@ -195,19 +198,28 @@ test("when Iris does not know if it is stopped, the page says so and looks again
 
 test("a new time zone counts at once, and a lost answer is not called saved", async () => {
   let now = { time_zone: "Europe/London", time_zone_set: false };
+  let bad = false;
   let answer = ({ zone }) => (now = { time_zone: zone ?? "Europe/London", time_zone_set: !!zone });
-  const page = await start(DESKTOP, "#/settings/zone", { status: () => ({ ...fixtures.status, ...now }), "POST zone": (body) => answer(body) });
+  const page = await start(DESKTOP, "#/settings/zone", { status: () => (bad ? [500, { error: "The store is busy." }] : { ...fixtures.status, ...now }), "POST zone": (body) => answer(body) });
   const zone = page.getByRole("combobox", { name: "Your time zone" });
   assert.equal(await zone.evaluate((e) => e.selectedOptions[0].textContent), "Automatic (Europe/London)");
   await zone.selectOption("America/Los_Angeles");
   await page.getByText("Saved. It counts from now on.").waitFor();
   await row(page, /^Time zone America\/Los Angeles$/).waitFor();
+  // The save worked, and each read after it fails: the new zone stays.
+  bad = true;
+  await zone.selectOption("Europe/Paris");
+  while (page.sent.length < 2) await page.waitForTimeout(20);
+  await page.getByText("Saved. It counts from now on.").waitFor();
+  assert.equal(await zone.inputValue(), "Europe/Paris");
+  await row(page, /^Time zone Europe\/Paris$/).waitFor();
+  bad = false;
   answer = () => "lost";
   await zone.selectOption("Asia/Tokyo");
   await page.getByRole("alert").filter({ hasText: "Iris does not know if it saved the time zone." }).waitFor();
-  assert.equal(await zone.inputValue(), "America/Los_Angeles");
+  assert.equal(await zone.inputValue(), "Europe/Paris");
   assert.equal(await page.getByText("Saved. It counts").count(), 0);
-  assert.deepEqual(page.sent, [["zone", { zone: "America/Los_Angeles" }], ["zone", { zone: "Asia/Tokyo" }]]);
+  assert.deepEqual(page.sent, [["zone", { zone: "America/Los_Angeles" }], ["zone", { zone: "Europe/Paris" }], ["zone", { zone: "Asia/Tokyo" }]]);
   await page.close();
 });
 

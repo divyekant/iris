@@ -23,7 +23,7 @@
   };
   const OPTIONS = [
     { value: "observe", title: "Only look", text: "Iris changes nothing. It shows what it would do." },
-    { value: "apply", title: "Follow my rules", text: "Iris makes the changes that your rules allow. It asks you about each other change." },
+    { value: "apply", title: "Follow my rules", text: "Iris makes the changes that your rules allow, and asks you about the others." },
   ];
 
   // What you pressed, until the engine has it. The newest press counts.
@@ -73,11 +73,11 @@
       </div>
     {/if}
     <Choice label="What Iris may do" bare options={OPTIONS} value={picked ?? policy.data.mode} act={(v) => choose(v as Mode)} {why} />
-    <p class="note">{halted ? "Iris is stopped now. After you press Resume, it does this again." : "In both cases, Iris never breaks your “Never” rules."}</p>
+    <p class="note">{halted ? "Iris is stopped now. After you press Resume, it does this again." : "In both cases, what your “Never” rules forbid does not happen, and Iris does not ask."}</p>
   {/if}
 
   <h2 class="voice">Stop everything</h2>
-  <p class="note">No job runs, nothing changes and no mail leaves, not even yours, until you press Resume.</p>
+  <p class="note">This stops the jobs, the changes in your mailbox and each mail that waits to leave, also yours. Resume starts them again.</p>
   <div class="stop" bind:this={part}>
     <div class="note" role="status">
       {#if unsure}{stop.error || "Iris does not know if it is stopped now."}

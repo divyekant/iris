@@ -49,7 +49,7 @@ export function rulesRow(policy: Policy): Said {
   return { sub: policy.rules.length ? some(policy.rules.length, "rule") : "None yet" };
 }
 
-/** What Iris does by itself. */
+/** What Iris does by itself. `asks`: no rule allows a change. A "Never" rule can be there: then Iris does not even ask. */
 type Does = "nothing" | "asks" | "follows";
 function does(policy: Policy): Does {
   if (policy.mode === "observe" || policy.error) return "nothing";
@@ -63,7 +63,7 @@ export function modeRow(policy: Policy, { stopped, known }: Stop): Said {
   if (!known) return { sub: "Iris does not know if it is stopped" };
   if (stopped) return { sub: "Nothing, until you press Resume" };
   if (policy.error) return { sub: "Nothing, until you correct your rules" };
-  return { sub: { nothing: "It only looks", asks: "It asks you each time", follows: "It follows your rules" }[does(policy)] };
+  return { sub: { nothing: "It only looks", asks: "Only what you say yes to", follows: "It follows your rules" }[does(policy)] };
 }
 
 /** The title of the list: how Iris works now. */
@@ -71,7 +71,7 @@ export function headline(policy: Policy | undefined, { stopped, known }: Stop): 
   if (!policy || policy.error || stopped || !known) return "Settings";
   return {
     nothing: "Iris only looks. It changes nothing.",
-    asks: "Iris asks you before each change.",
+    asks: "Iris changes nothing without your yes.",
     follows: "Iris follows your rules, and asks about the rest.",
   }[does(policy)];
 }
@@ -108,6 +108,8 @@ export function accountRow(a: Account): Said {
   if (last?.result?.includes("error:") || last?.result?.startsWith("stopped:") || (last && !last.ended && !last.result && last.after_failure))
     return { sub: "The last copy failed. Iris tries again" };
   if (!a.mirror_ready_at) return { sub: "Iris copies it now" };
+  // A full copy of a mailbox that is here already (`iris mirror resync`).
+  if (a.sync) return { sub: "Iris copies it again now" };
   // Not yellow: an account that Iris can only read can be your choice.
   return { sub: a.state === "read_only" ? "Iris can only read it" : "Up to date" };
 }
