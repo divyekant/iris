@@ -85,6 +85,22 @@ test("a failed change reads the state of the engine, then says that it failed", 
   assert.equal(thing.data, "done");
 });
 
+test("a change that waits starts from what the change before it left, also when an answer got lost", async () => {
+  let version = 1;
+  const thing = new Live("v", async () => (await wait(2), { version }));
+  await thing.again();
+  const step = (ends) => thing.write(async () => {
+    if (thing.data.version !== version) throw Object.assign(new Error("The version is old."), { status: 409 });
+    version++;
+    if (ends === "lost") throw new TypeError("Failed to fetch");
+    return ends === "state" ? { version } : undefined;
+  }).catch(() => {});
+  // All of them are asked at once, in each order of the three ends.
+  await Promise.all(["lost", "none", "lost", "state", "lost", "lost", "none", "state", "none"].map(step));
+  assert.equal(version, 10);
+  assert.deepEqual(thing.data, { version: 10 });
+});
+
 test("each answer with the state of now ends an old failure, also the answer to a change", async () => {
   let fails = true;
   const thing = new Live("z", async () => {

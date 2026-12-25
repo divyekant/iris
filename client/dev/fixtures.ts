@@ -1,11 +1,12 @@
 // Answers of the local API, made from the examples of docs/spec/schema/examples.
 // The dev server (`pnpm dev --mode fixtures`) and the tests use them. They are not in the build.
-import type { DraftContent, Outbox, Action, AskAnswer, DraftView, Brief, GateAnswer, GatePage, Changeset, HandledPage, Item, ItemSummary, LedgerEntry, LedgerMessage, LedgerPage, LaterThing, Decided, Job, JobDetail, Matter, MatterList, MatterView, Message, Policy, ReplyStart, Rule, Status, Summary, Target, WriteState } from "../src/api";
+import type { DraftContent, Outbox, Action, AskAnswer, DraftView, Brief, GateAnswer, GatePage, Changeset, HandledPage, Item, ItemSummary, LedgerEntry, LedgerMessage, LedgerPage, LaterThing, Decided, Job, JobDetail, Matter, MatterList, MatterView, Message, Policy, ReplyStart, Rule, Status, Summary, Target, WriteState, Mode } from "../src/api";
 import { laterOf, type Seen } from "./later.ts";
 import type { MailFiles } from "../src/api";
 import type { Measures } from "../src/measures";
 import { counts, kept, records } from "./records.ts";
 import { held, SPECIAL, trust } from "./mails.ts";
+import type { ModelSetting } from "../src/ui/settings";
 import youOwe from "../../docs/spec/schema/examples/commitment-you-owe.json" with { type: "json" };
 import owedToYou from "../../docs/spec/schema/examples/commitment-owed-to-you.json" with { type: "json" };
 import payment from "../../docs/spec/schema/examples/commitment-payment.json" with { type: "json" };
@@ -849,6 +850,7 @@ export function answer(path: string): unknown {
   if (name === "jobs") return jobPage(q.get("state"));
   if (name === "notices") return { count: notices.length, notices, next: null };
   if (name === "measures") return measures;
+  if (name === "model" && !id) return model;
   if (name === "threads" && id === "t-8841" && url.pathname.endsWith("/reply")) return replyStart;
   if (name === "threads" && id === "t-8700" && url.pathname.endsWith("/reply")) return lateStart;
   if (name === "write" && id) return writeState(id);
@@ -985,7 +987,7 @@ const later = laterOf(
     deferred: () =>
       everyItem()
         .filter((i) => i.form === "commitment" && !reopen(i) && i.status === "deferred")
-        .map((i): LaterThing => ({ id: i.id, title: i.title ?? null, until: i.deferred_until ?? "", since: newestVerb(i)?.entry.at ?? null })),
+        .map((i): LaterThing => ({ id: i.id, title: i.title ?? null, until: i.deferred_until ?? "", since: newestVerb(i)?.entry.at ?? null, direction: i.direction })),
     defer: (id, until) => {
       const c = commitment(id);
       if (c && !["open", "deferred"].includes(c.status ?? "")) return `This commitment is ${c.status}.`;
@@ -1124,13 +1126,15 @@ export function jobPost(path: string, body: { goal?: string; due?: string | null
 export function startJob(): [number, unknown] {
   return [201, jobs["j-12"]];
 }
-/** POST /api/policy/grant and /api/policy/remove on the fixture policy. */
-export function policyPost(path: string, body: { job?: string; verbs?: string[]; id?: number }): [number, unknown] {
+/** POST /api/policy/grant, /api/policy/remove and /api/policy/mode on the fixture policy. */
+export function policyPost(path: string, body: { job?: string; verbs?: string[]; id?: number; mode?: Mode }): [number, unknown] {
   if (path === "/policy/grant" && body.job && body.verbs?.length) {
     const r = rule({ id: policy.next_id++, name: `In job ${body.job}, allow ${body.verbs.join(", ")} without review`, effect: "allow", verbs: body.verbs, when: { author: "agent" }, job: body.job, added: "2026-11-17", line: 70 });
     policy.rules = [...policy.rules, r];
   } else if (path === "/policy/remove" && body.id) {
     policy.rules = policy.rules.filter((r) => r.id !== body.id);
+  } else if (path === "/policy/mode" && body.mode) {
+    policy.mode = body.mode;
   } else return [404, { error: "Not found." }];
   policy.version = (policy.version ?? 0) + 1;
   return [200, policy];
@@ -1217,6 +1221,12 @@ export function writeStop(path: string): [number, unknown] | undefined {
   write.stopped = true;
   return [200, {}];
 }
+
+/** GET /api/model: what reads the mail. No answer holds a key. */
+export const model: ModelSetting = {
+  model: { provider: "anthropic", base_url: null, model: "claude-haiku-4-5", version: 2, has_key: true, price_in: "1", price_out: "5", budget_left: "2.864512", retry_at: null },
+  jobs: { model: "claude-sonnet-5", limit_usd: "1" },
+};
 
 /** GET /api/measures in the fixture state: two weeks of use, with two days off. */
 export const measures: Measures = {

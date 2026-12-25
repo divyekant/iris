@@ -76,10 +76,12 @@ async fn list_and_mark_a_notice_done() {
     );
     assert_eq!(list[1]["message"]["id"], json!("m-1"));
 
-    let (code, _) = call(&s, Method::POST, "/api/notices/n-1/done").await;
-    assert_eq!(code, StatusCode::OK);
-    let (code, _) = call(&s, Method::POST, "/api/notices/n-1/done").await;
-    assert_eq!(code, StatusCode::OK, "done again is fine");
+    // Only the call that changed something is a step to take back.
+    for changed in [true, false] {
+        let got = call(&s, Method::POST, "/api/notices/n-1/done").await;
+        let want = json!({ "done": "n-1", "changed": changed });
+        assert_eq!(got, (StatusCode::OK, want));
+    }
     let (code, _) = call(&s, Method::POST, "/api/notices/n-9/done").await;
     assert_eq!(code, StatusCode::NOT_FOUND);
     let (code, _) = call(&s, Method::POST, "/api/notices/w-1/done").await;

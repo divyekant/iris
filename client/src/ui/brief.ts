@@ -1,7 +1,7 @@
 // What stands in the brief, and in which group (docs/specs/2026-12-25-new-look.md, "The groups of the
 // brief"). Pure functions: from the answers of the engine to the rows of the list. A thing is in one
 // group only. A source that has more things than it gave says how many.
-import type { Action, Brief, Changeset, DraftView, GatePage, Item, Job, MatterList, Party, Policy, Section, Status } from "../api";
+import type { Action, Brief, Changeset, DraftView, GatePage, Item, Job, LaterThing, MatterList, Party, Policy, Section, Status } from "../api";
 import { capital, daysFrom, due, initials, liveCode, money, other, party, PROVIDER, unexpired } from "../format";
 import type { Idle } from "../jobs";
 import type { NoticePage } from "../notices";
@@ -9,6 +9,7 @@ import { mail, verb, waits } from "../review";
 import { list } from "../rules";
 import type { Watch } from "../watches";
 import { agentName, ago, clockTime, dueChip, number, suggests } from "./say";
+import type { IconName } from "./icons";
 import type { ChipLook, FaceLook } from "./parts/types";
 
 /** The answers of the engine (read.ts). A source that did not answer yet, or that failed, is not there. */
@@ -24,8 +25,6 @@ export type Sources = {
   idle?: Idle[];
   changes?: Change[];
   matters?: MatterList;
-  /** The commitments that the person set aside. */
-  later?: Item[];
 };
 /** A request to change the mailbox, with the drafts of its mails. */
 export type Change = Changeset & { drafts?: DraftView[] };
@@ -54,7 +53,7 @@ export type Thing = {
 const NAMES = ["Iris needs you", "Now", "Just in", "Can wait", "You wait for", "Iris suggests", "To read", "Later"] as const;
 export type GroupName = (typeof NAMES)[number];
 /** What a source has more than it gave. */
-export type Rest = { name: GroupName; of: "todo" | "conversations" | "senders" | "notices" | "promised" | "reading"; n: number };
+export type Rest = { name: GroupName; of: "todo" | "conversations" | "senders" | "notices" | "promised" | "reading" | "later"; n: number };
 export type Group = { name: GroupName; things: Thing[]; count: number; rest: Rest[] };
 
 /** The groups that need the person. The number at the top counts them. */
@@ -84,6 +83,16 @@ const dueTime = (item: Item | Job) => {
 /** A date that is over is not yellow here: the person did nothing wrong. */
 const calm = (chip: ChipLook | undefined): ChipLook | undefined => chip && { text: chip.text };
 
+/** The last call of the model failed. Iris waits and tries again. A call that works, a new key or a new AI ends both. */
+export const silent = (status: Status): boolean => !!status.model_retry_at || !!status.model_fails;
+
+/**
+ * "3 new mails wait for your answer", or "". With a model, this mail waits for the money that the person approves, also
+ * while the model does not answer: the engine does not count a mail here that waits only for the next try.
+ */
+export const unpaid = (status: Status | undefined): string =>
+  status?.waits_model && status.model !== false ? `${things(status.waits_model, "new mail waits", "new mails wait")} for your answer` : "";
+
 // Trouble that stops a part of Iris.
 function troubles({ brief, status, policy }: Sources): Thing[] {
   const out: Thing[] = [];
@@ -93,9 +102,7 @@ function troubles({ brief, status, policy }: Sources): Thing[] {
   }
   const waiting = status?.waits_model ?? 0;
   if (waiting && status?.model === false) out.push({ id: "model", title: "Choose what reads your mail", sub: `Without it, Iris cannot read ${things(waiting, "mail")}`, face: trouble });
-  // With a model, a mail waits for the money that the person approves. While Iris waits to try the model again,
-  // the mail waits for that, and a quiet line says so.
-  else if (waiting && !status?.model_retry_at) out.push({ id: "model", title: "Say how much Iris may spend", sub: `${things(waiting, "new mail waits", "new mails wait")} for your answer`, face: trouble });
+  else if (waiting) out.push({ id: "model", title: "Say how much Iris may spend", sub: unpaid(status), face: trouble });
   const file = policy?.file;
   const old = "Iris uses the old rules";
   const wrong = policy?.error ?? (file?.state === "invalid" ? file.error : null);
@@ -174,8 +181,39 @@ export function change(c: Change): Thing | null {
 
 const DAY = 86_400_000;
 
+/** What a thing in Later is, by its ID. The engine gives only its title and its day, and who owes a commitment. */
+const ASIDE: Record<string, [sub: string, icon: IconName]> = {
+  c: ["To do", "tick"], v: ["Conversation", "talk"], p: ["New person", "mail"], cs: ["A change to approve", "iris"], j: ["Job", "agent"], g: ["Topic", "topic"], rp: ["Rule", "rules"], w: ["The mail that you waited for", "bell"],
+};
+function aside({ id, title, until, direction }: LaterThing, now: Date): Thing {
+  const [kind, n] = id.split("-");
+  const [sub, icon] = (direction === "owed_to_you" ? ["You wait for this", "clock"] as const : ASIDE[kind]) ?? ["", "clock"];
+  // The engine opens a commitment a moment after its day starts, so the day can be over here.
+  const chip = daysFrom(until, now) > 0 ? dueChip({ date: until }, now) : { text: "Today" };
+  return { id: kind === "rp" ? `suggested/${n}` : id, title: title || sub, sub: title ? sub : "", face: { icon, square: true }, chip, of: "later" };
+}
+
+/** The sources without what the person set aside. The engine leaves it out of the brief. The other lists still give it, or their answer is older than the brief. */
+function without(s: Sources): Sources {
+  const away = s.brief.later?.away ?? {};
+  const here = (id: string) => !Object.hasOwn(away, id);
+  const gate = s.gate ?? s.brief.gate;
+  const senders = gate?.senders.filter((p) => here(p.id)) ?? [];
+  return {
+    ...s,
+    gate: gate && { ...gate, senders, count: gate.count - (gate.senders.length - senders.length) },
+    changes: s.changes?.filter((c) => here(c.id)),
+    questions: s.questions?.filter((j) => here(j.id)),
+    idle: s.idle?.filter((i) => here(i.job.id)),
+    watches: s.watches?.filter((w) => here(w.id)),
+    matters: s.matters && { ...s.matters, proposed: s.matters.proposed.filter((m) => here(m.id)) },
+    policy: s.policy && { ...s.policy, proposals: s.policy.proposals?.filter((p) => here(`rp-${p.id}`)) },
+  };
+}
+
 /** Everything of the brief, group by group. An empty group is not there. */
-export function groups(s: Sources, now = new Date()): Group[] {
+export function groups(sources: Sources, now = new Date()): Group[] {
+  const s = without(sources);
   const { brief } = s;
   const all = Object.fromEntries(NAMES.map((name) => [name, []])) as unknown as Record<GroupName, Thing[]>;
   all["Iris needs you"] = troubles(s);
@@ -189,7 +227,7 @@ export function groups(s: Sources, now = new Date()): Group[] {
   // The notice of a job is open as long as its question, and the question has the better words. But the engine answers for
   // the two at different moments, so a notice can come first. Then the notice is the row.
   for (const n of s.notices?.notices ?? []) {
-    if (!n.job || [...jobs, ...idle].some((j) => j.thing.id === n.job)) continue;
+    if (!n.job || Object.hasOwn(brief.later?.away ?? {}, n.job) || [...jobs, ...idle].some((j) => j.thing.id === n.job)) continue;
     jobs.push({ thing: { id: n.job, title: n.text, sub: "This job needs your answer", face: { icon: "agent", square: true }, of: "notices" }, at: Infinity });
   }
 
@@ -198,7 +236,7 @@ export function groups(s: Sources, now = new Date()): Group[] {
   const byThread = new Map<string, { thing: Thing; at: number }>();
   const own = (threads: (string | undefined)[], row: { thing: Thing; at: number }) => threads.forEach((t) => t && !byThread.has(t) && byThread.set(t, row));
   for (const row of owed) own(row.item.sources.map((x) => x.thread), row);
-  const gate = s.gate ?? brief.gate;
+  const { gate } = s;
   const people = (gate?.senders ?? []).map((g) => {
     const p = from(g);
     const first = g.items[0];
@@ -291,13 +329,11 @@ export function groups(s: Sources, now = new Date()): Group[] {
   ];
   more("To read", "reading", brief.feed.count, brief.feed.items);
 
-  // The engine opens a commitment a moment after its day starts, so the day can be over here.
-  const until = (item: Item) => ({ date: item.deferred_until });
-  const day = (item: Item): ChipLook | undefined => (daysFrom(item.deferred_until ?? "", now) > 0 ? dueChip(until(item), now) : { text: "Today" });
-  all.Later = byDate((s.later ?? []).map((item) => ({ thing: { ...commitment(item, now), chip: day(item), of: undefined }, at: dueTime({ ...item, due: until(item) }) }))).map((r) => r.thing);
+  all.Later = (brief.later?.things ?? []).map((t) => aside(t, now));
+  more("Later", "later", brief.later?.count ?? 0, brief.later?.things ?? []);
 
   // The engine answers for each source at another moment, so two sources can have one thing: a job that asks and that
-  // no agent works on, or a commitment that is set aside and open again. The first group has it.
+  // no agent works on. The first group has it.
   const seen = new Set<string>();
   for (const name of NAMES) all[name] = all[name].filter((t) => !seen.has(t.id) && seen.add(t.id));
   return grouped((name) => all[name], rest);
@@ -310,12 +346,13 @@ export const NOTHING: Brief = { you_owe: no, owed_to_you: no, conversations: no,
 export const find = (some: Partial<Sources>, pages: string[]): Thing | undefined =>
   groups({ ...some, brief: some.brief ?? NOTHING }).flatMap((g) => g.things).find((t) => pages.includes(t.id));
 
-/** The words for what a source has more, and the list that shows it. Without a list, it shows when the person answers these. */
+/** The words for what a source has more, and the list that shows it. Without a list, it shows when the person answers these, or at the next read. */
 export function beyond({ of, n }: Rest): { text: string; list?: "todo" | "conversations" | "reading" } {
   if (of === "todo") return { text: `${things(n, "more thing")} to do`, list: "todo" };
   if (of === "conversations") return { text: things(n, "more conversation"), list: "conversations" };
   if (of === "promised") return { text: things(n, "more", "more"), list: "todo" };
   if (of === "reading") return { text: `${things(n, "more", "more")} to read`, list: "reading" };
+  if (of === "later") return { text: `${things(n, "more thing")} did not load.` };
   return { text: `${things(n, of === "senders" ? "more new sender" : "more notice")} can wait. You see ${n === 1 ? "it" : "them"} when you answer these.` };
 }
 

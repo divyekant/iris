@@ -261,7 +261,8 @@ test("the browser: Back never opens a closed page, and Forward opens it again wi
       }
       assert.equal(ahead > 0, look === PHONE && first === "#/brief" || steps.includes("open"), name);
       await press(page, "back");
-      assert.equal(await hash(page), "#/settings", `${name}: no closed page comes back.`);
+      // On the desktop, the settings open their first page by themselves.
+      assert.match(await hash(page), /^#\/settings(\/mode)?$/, `${name}: no closed page comes back.`);
       assert.deepEqual(page.errors, []);
       await page.close();
     }
