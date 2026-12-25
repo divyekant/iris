@@ -62,14 +62,15 @@ export function push(thing: Thing, group: GroupName): Push | undefined {
       return did.made;
     };
     const end = answer(id, said, undefined, act, as.day ? "later" : "done", as, holds.filter((h) => /^[nw]-/.test(h)));
-    // Iris says it when the engine has it, so Undo never comes too early. A step that fails says so by itself.
-    end?.then(() => tell({ text: said, about: title, undo: back && (() => takeBack(id, undefined, back!)) }), () => {});
+    // Iris says it when the engine has it, so Undo never comes too early. A step that fails says so by itself. The row
+    // of the push knows this end too (`Row.svelte`).
+    return end?.then(() => tell({ text: said, about: title, undo: back && (() => takeBack(id, undefined, back!)) }), () => {});
   };
   // A new person needs a yes or a no.
   const end = kind === "p-" ? undefined : done(thing, kind);
   const wait = () => {
     const day = first(new Date(), access.zone);
-    step(kind === "c-" ? verb(id, "defer", { seen: holds.filter(isMail), date: day }) : aside(id, () => later(id, day, holds.filter(isMail))), backOn(day), { is: "later", day });
+    return step(kind === "c-" ? verb(id, "defer", { seen: holds.filter(isMail), date: day }) : aside(id, () => later(id, day, holds.filter(isMail))), backOn(day), { is: "later", day });
   };
   const waits = ["c-", "v-", "p-"].includes(kind);
   // With no step to a side at all, the row does not move.

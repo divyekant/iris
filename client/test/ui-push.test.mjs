@@ -271,14 +271,18 @@ test("Undo takes back this push, and never a later decision", async () => {
   await end(page);
 });
 
-test("Iris says Done only when the engine has it", async () => {
-  const page = await start({ ...engine(), "POST items/c-207/close": NEVER }, "c-311");
-  await unfold(page, "You wait for");
-  await page.push(row(page, "c-207"), 140, 0);
-  await gone(page, "c-207");
-  await wrote(page, 1);
-  assert.equal(await notice(page).count(), 0);
-  await end(page);
+test("the engine takes long: the row stays away, and Iris says Done or Later only when the engine has it", async () => {
+  for (const [verb, x] of [["close", 140], ["defer", -140]]) {
+    const page = await start({ ...engine(), [`POST items/c-207/${verb}`]: NEVER }, "c-311");
+    await unfold(page, "You wait for");
+    await page.push(row(page, "c-207"), x, 0);
+    await gone(page, "c-207");
+    await wrote(page, 1);
+    await new Promise((next) => setTimeout(next, 700));
+    assert.equal(await row(page, "c-207").count(), 0);
+    assert.equal(await notice(page).count(), 0);
+    await end(page);
+  }
 });
 
 test("each kind of row has the steps of its page, and each step has its way back", async () => {
