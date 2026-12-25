@@ -43,8 +43,8 @@ export type Push = {
   later?: () => unknown;
 };
 
-/** One line of a menu, with a few quiet words at its end. */
-export type Item = { label: string; act: () => void; note?: string; chip?: ChipLook };
+/** One line of a menu, with a few quiet words at its end. In More, `menu` is another menu that takes the place of this one. */
+export type Item = { label: string; act?: () => void; menu?: Snippet<[close: () => void]>; note?: string; chip?: ChipLook };
 
 /** The field for the words of the person. */
 export type Words = {

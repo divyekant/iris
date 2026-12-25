@@ -50,9 +50,10 @@
 </script>
 
 <div class="menu" class:up role="group" aria-label={label} data-k="menu" bind:this={menu}>
-  {#if up}<p class="fine muted">{label}</p>{/if}
-  {#each items as item (item.label)}
-    <button type="button" onclick={() => change(() => (close(), item.act()))}>{item.label}<span class="fine">{item.note ?? ""}{#if item.chip}<Chip {...item.chip} />{/if}</span></button>
+  {#if up || children}<p class="fine muted">{label}</p>{/if}
+  <!-- Two lines can have the same words, such as two topics with one name. -->
+  {#each items as item}
+    <button type="button" onclick={() => change(() => (close(), item.act?.()))}>{item.label}<span class="fine">{item.note ?? ""}{#if item.chip}<Chip {...item.chip} />{/if}</span></button>
   {/each}
   {@render children?.()}
 </div>
@@ -72,6 +73,10 @@
     color: var(--color-text);
     font-size: var(--font-size-0);
     transform-origin: calc(100% - 32px) 0;
+    /* The keyboard of the phone (`--keys`) takes room too. */
+    max-height: calc(100dvh - 120px - var(--keys, 0px));
+    overflow-y: auto;
+    overscroll-behavior: contain;
   }
   .up {
     top: auto;
@@ -80,8 +85,6 @@
     left: 0;
     /* `--room` ends 32px above the bar of the phone. */
     max-height: calc(100dvh - max(var(--room), 160px) + 16px);
-    overflow-y: auto;
-    overscroll-behavior: contain;
     transform-origin: 32px 100%;
   }
   p {
