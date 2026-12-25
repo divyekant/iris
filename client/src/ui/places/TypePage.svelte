@@ -1,7 +1,7 @@
 <!-- All things of one type, newest first: a table on the desktop, and two short lines for each thing on the phone. -->
 <script lang="ts">
   import { tick } from "svelte";
-  import { get, own, type Item, type Page as Items } from "../../api";
+  import { get, own, type Item, type Page as Answer } from "../../api";
   import { addPage, capital, count } from "../../format";
   import { live, type Live } from "../load.svelte.ts";
   import { reach, STEP } from "../more";
@@ -19,13 +19,15 @@
   const type = id.slice("type/".length);
   const kind = kindOf(type);
   const FIRST = 12;
-  const page = (limit: number, before: string | null) => get<Items>(`items?form=record&type=${type}&limit=${limit}${before ? `&before=${encodeURIComponent(before)}` : ""}`);
+  /** `whole`: one answer of the engine has all of them. Parts from two moments can miss a thing, or have one that left. */
+  type Items = Answer & { whole?: boolean };
+  const page = (limit: number, before: string | null) => get<Answer>(`items?form=record&type=${type}&limit=${limit}${before ? `&before=${encodeURIComponent(before)}` : ""}`);
   /** The first `want` things of now. The person comes back to as many as this page had. */
   async function read(want = Math.max(FIRST, thing.data?.items.length ?? 0)): Promise<Items> {
     let list: Items = { items: [], next: null };
     do {
       const { items, next } = await page(Math.min(200, want - list.items.length), list.next);
-      list = { items: addPage(list.items, items), next };
+      list = { items: addPage(list.items, items), next, whole: !next && !list.items.length };
     } while (list.next && list.items.length < want);
     return list;
   }
@@ -40,8 +42,8 @@
   // svelte-ignore state_referenced_locally
   const thing: Live<Items> = live(`items/${id}`, 60_000, () => read());
   const items = $derived(thing.data?.items ?? []);
-  /** How many there are. The list knows it only at its end. A count from another read can be of another moment, so the page does not use it. */
-  const total = $derived(thing.data?.next ? undefined : items.length);
+  /** How many there are. Only one answer with all of them knows it, so a page with more than 200 gives no total. */
+  const total = $derived(thing.data?.whole ? items.length : undefined);
   let body = $state<HTMLElement>();
   let busy = $state(false);
   let problem = $state("");

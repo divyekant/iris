@@ -82,7 +82,7 @@ fn open_makes_the_data_folder() {
     }
     store
         .read(|c| {
-            assert_eq!(iris_store::schema_version(c)?, 78);
+            assert_eq!(iris_store::schema_version(c)?, 79);
             let journal: String = c.query_row("PRAGMA journal_mode", [], |r| r.get(0))?;
             assert_eq!(journal, "wal");
             let cache: i64 = c.query_row("PRAGMA cache_size", [], |r| r.get(0))?;
@@ -1125,6 +1125,43 @@ fn a_day_is_the_day_of_the_zone() {
     assert_eq!(iris_store::day_in(&tz("UTC"), i64::MAX), "1970-01-01");
 }
 
+/// Each instant is in its own day, and the days have no gap: also on a day of
+/// 23 or 25 hours, and in a zone whose clock changes at midnight.
+#[test]
+fn a_day_goes_from_midnight_to_midnight() {
+    let dir = TempDir::new("day-of");
+    let (store, _) = setup(&dir);
+    let day = |at: i64| store.read(|c| Ok(iris_store::day_of(c, at)?)).unwrap();
+    let hour = 3_600_000;
+    let mut hours = std::collections::BTreeSet::new();
+    for name in [
+        "UTC",
+        "Europe/Kyiv",
+        "America/Havana",
+        "Australia/Lord_Howe",
+    ] {
+        store.set_time_zone(Some(name)).unwrap();
+        let zone = jiff::tz::TimeZone::get(name).unwrap();
+        // 400 days from 2026-01-01T00:00:00Z.
+        let mut at = 1_767_225_600_000;
+        for _ in 0..400 {
+            let d = day(at);
+            assert!(d.contains(&at), "{name} {at}");
+            assert_eq!(day(d.start), d);
+            assert_eq!(day(d.end - 1), d);
+            assert_eq!(day(d.end).start, d.end);
+            let name_of = |at| iris_store::day_in(&zone, at);
+            assert_eq!(name_of(d.start), name_of(d.end - 1));
+            assert_ne!(name_of(d.start), name_of(d.start - 1));
+            hours.insert((d.end - d.start) / (hour / 2));
+            at = d.end + 7 * hour;
+        }
+    }
+    assert_eq!(Vec::from_iter(hours), [46, 47, 48, 49, 50]);
+    // Out of range: an empty day, no panic.
+    assert!(day(i64::MAX).is_empty());
+}
+
 #[test]
 fn a_deferred_commitment_opens_on_its_date() {
     let dir = TempDir::new("deferred");
@@ -1813,7 +1850,7 @@ fn no_spam_message_keeps_a_droppable_item() {
     store
         .write(|tx| {
             tx.execute_batch(
-                "DROP TRIGGER IF EXISTS context_gone; DROP TRIGGER IF EXISTS context_link_check_add; DROP TRIGGER IF EXISTS context_link_check_end; DROP TRIGGER IF EXISTS context_body_add; DROP TRIGGER IF EXISTS context_body; DROP TRIGGER IF EXISTS context_body_remove; DROP TRIGGER IF EXISTS context_move; DROP TRIGGER IF EXISTS context_header_add; DROP TRIGGER IF EXISTS context_header; DROP TRIGGER IF EXISTS context_header_remove; DROP TRIGGER IF EXISTS context_sender_name; DROP TRIGGER IF EXISTS context_hostile; DROP INDEX IF EXISTS message_context_unknown; DROP TABLE IF EXISTS job_api_session; DROP TABLE IF EXISTS job_limit; DROP TABLE IF EXISTS job_setting; DROP TRIGGER IF EXISTS later_watch_gone; DROP TRIGGER IF EXISTS later_action; DROP TRIGGER IF EXISTS later_item; DROP TRIGGER IF EXISTS later_sender; DROP TRIGGER IF EXISTS later_watch; DROP TABLE IF EXISTS later; DROP TRIGGER IF EXISTS matter_decision_add; DROP TABLE IF EXISTS matter_decision; DROP TABLE IF EXISTS sender_decision; DROP INDEX IF EXISTS watch_waits; ALTER TABLE watch DROP COLUMN removed_at; CREATE INDEX watch_waits ON watch(id) WHERE message_id IS NULL; ALTER TABLE message DROP COLUMN context; ALTER TABLE reply_draft DROP COLUMN seen; ALTER TABLE header DROP COLUMN reply_to; ALTER TABLE header DROP COLUMN content_sha256; DROP TRIGGER spam_drops_items; DROP TRIGGER spam_back_drops_items;
+                "DROP TRIGGER IF EXISTS context_gone; DROP TRIGGER IF EXISTS context_link_check_add; DROP TRIGGER IF EXISTS context_link_check_end; DROP TRIGGER IF EXISTS context_body_add; DROP TRIGGER IF EXISTS context_body; DROP TRIGGER IF EXISTS context_body_remove; DROP TRIGGER IF EXISTS context_move; DROP TRIGGER IF EXISTS context_header_add; DROP TRIGGER IF EXISTS context_header; DROP TRIGGER IF EXISTS context_header_remove; DROP TRIGGER IF EXISTS context_sender_name; DROP TRIGGER IF EXISTS context_hostile; DROP INDEX IF EXISTS message_context_unknown; DROP TABLE IF EXISTS job_api_session; DROP TABLE IF EXISTS job_limit; DROP TABLE IF EXISTS job_setting; DROP TRIGGER IF EXISTS later_watch_gone; DROP TRIGGER IF EXISTS later_action; DROP TRIGGER IF EXISTS later_item; DROP TRIGGER IF EXISTS later_sender; DROP TRIGGER IF EXISTS later_watch; DROP TABLE IF EXISTS later; ALTER TABLE job_event DROP COLUMN options; DROP TRIGGER IF EXISTS matter_decision_add; DROP TABLE IF EXISTS matter_decision; DROP TABLE IF EXISTS sender_decision; DROP INDEX IF EXISTS watch_waits; ALTER TABLE watch DROP COLUMN removed_at; CREATE INDEX watch_waits ON watch(id) WHERE message_id IS NULL; ALTER TABLE message DROP COLUMN context; ALTER TABLE reply_draft DROP COLUMN seen; ALTER TABLE header DROP COLUMN reply_to; ALTER TABLE header DROP COLUMN content_sha256; DROP TRIGGER spam_drops_items; DROP TRIGGER spam_back_drops_items;
                  DELETE FROM talk_due; PRAGMA user_version = 64;",
             )?;
             Ok(())
@@ -1858,7 +1895,7 @@ fn the_upgrade_resets_each_live_spam_message() {
             tx.execute_batch(&format!(
                 "UPDATE message SET understood_at = 5, tries = 1, retry_at = 9;
                  UPDATE message SET gone_at = 1 WHERE id = {};
-                 DROP TRIGGER IF EXISTS context_gone; DROP TRIGGER IF EXISTS context_link_check_add; DROP TRIGGER IF EXISTS context_link_check_end; DROP TRIGGER IF EXISTS context_body_add; DROP TRIGGER IF EXISTS context_body; DROP TRIGGER IF EXISTS context_body_remove; DROP TRIGGER IF EXISTS context_move; DROP TRIGGER IF EXISTS context_header_add; DROP TRIGGER IF EXISTS context_header; DROP TRIGGER IF EXISTS context_header_remove; DROP TRIGGER IF EXISTS context_sender_name; DROP TRIGGER IF EXISTS context_hostile; DROP INDEX IF EXISTS message_context_unknown; DROP TABLE IF EXISTS job_api_session; DROP TABLE IF EXISTS job_limit; DROP TABLE IF EXISTS job_setting; DROP TRIGGER IF EXISTS later_watch_gone; DROP TRIGGER IF EXISTS later_action; DROP TRIGGER IF EXISTS later_item; DROP TRIGGER IF EXISTS later_sender; DROP TRIGGER IF EXISTS later_watch; DROP TABLE IF EXISTS later; DROP TRIGGER IF EXISTS matter_decision_add; DROP TABLE IF EXISTS matter_decision; DROP TABLE IF EXISTS sender_decision; DROP INDEX IF EXISTS watch_waits; ALTER TABLE watch DROP COLUMN removed_at; CREATE INDEX watch_waits ON watch(id) WHERE message_id IS NULL; ALTER TABLE message DROP COLUMN context; ALTER TABLE reply_draft DROP COLUMN seen; ALTER TABLE header DROP COLUMN reply_to; ALTER TABLE header DROP COLUMN content_sha256;
+                 DROP TRIGGER IF EXISTS context_gone; DROP TRIGGER IF EXISTS context_link_check_add; DROP TRIGGER IF EXISTS context_link_check_end; DROP TRIGGER IF EXISTS context_body_add; DROP TRIGGER IF EXISTS context_body; DROP TRIGGER IF EXISTS context_body_remove; DROP TRIGGER IF EXISTS context_move; DROP TRIGGER IF EXISTS context_header_add; DROP TRIGGER IF EXISTS context_header; DROP TRIGGER IF EXISTS context_header_remove; DROP TRIGGER IF EXISTS context_sender_name; DROP TRIGGER IF EXISTS context_hostile; DROP INDEX IF EXISTS message_context_unknown; DROP TABLE IF EXISTS job_api_session; DROP TABLE IF EXISTS job_limit; DROP TABLE IF EXISTS job_setting; DROP TRIGGER IF EXISTS later_watch_gone; DROP TRIGGER IF EXISTS later_action; DROP TRIGGER IF EXISTS later_item; DROP TRIGGER IF EXISTS later_sender; DROP TRIGGER IF EXISTS later_watch; DROP TABLE IF EXISTS later; ALTER TABLE job_event DROP COLUMN options; DROP TRIGGER IF EXISTS matter_decision_add; DROP TABLE IF EXISTS matter_decision; DROP TABLE IF EXISTS sender_decision; DROP INDEX IF EXISTS watch_waits; ALTER TABLE watch DROP COLUMN removed_at; CREATE INDEX watch_waits ON watch(id) WHERE message_id IS NULL; ALTER TABLE message DROP COLUMN context; ALTER TABLE reply_draft DROP COLUMN seen; ALTER TABLE header DROP COLUMN reply_to; ALTER TABLE header DROP COLUMN content_sha256;
                  DELETE FROM talk_due; PRAGMA user_version = 64;",
                 ids[1]
             ))?;

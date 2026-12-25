@@ -621,14 +621,15 @@ pub fn entry_messages(
 /// state counts, `undone` too: an undo restores only the confirmed
 /// messages. `messages` counts the messages of these entries only, so the
 /// line is the entries that it lists, and one dismissal of them covers
-/// the line. `more` counts the other such entries: they show in the next
-/// line.
+/// the line. `more` counts the other such entries, and `older` counts their
+/// messages: they show in the next line.
 #[derive(Debug, Default, Serialize, PartialEq)]
 pub struct Unconfirmed {
     pub messages: i64,
     /// At most [`crate::MAX_LIMIT`] entries, as `l-<n>`, newest first.
     pub entries: Vec<String>,
     pub more: i64,
+    pub older: i64,
     /// The messages that the recovery listed `unknown` in entries whose
     /// recovery did not end yet (`writing`): for example, a later read of
     /// the recovery failed, and it waits to try again. The line warns of
@@ -659,14 +660,16 @@ pub(crate) fn unconfirmed(c: &Connection) -> rusqlite::Result<Unconfirmed> {
         ))?
         .query_map([crate::MAX_LIMIT], |r| Ok((r.get(0)?, r.get(1)?)))?
         .collect::<rusqlite::Result<_>>()?;
-    let all: i64 = c.query_row(
-        &format!("SELECT count(DISTINCT lm.ledger_id) {open}"),
+    let (all, unknown): (i64, i64) = c.query_row(
+        &format!("SELECT count(DISTINCT lm.ledger_id), count(*) {open}"),
         [],
-        |r| r.get(0),
+        |r| Ok((r.get(0)?, r.get(1)?)),
     )?;
+    let messages = rows.iter().map(|r| r.1).sum();
     Ok(Unconfirmed {
-        messages: rows.iter().map(|r| r.1).sum(),
+        messages,
         more: all - rows.len() as i64,
+        older: unknown - messages,
         entries: rows.iter().map(|r| format!("l-{}", r.0)).collect(),
         waiting,
     })

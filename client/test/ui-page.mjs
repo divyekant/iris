@@ -32,6 +32,9 @@ export async function serve(name) {
     page.errors = [];
     page.on("pageerror", (e) => page.errors.push(String(e)));
     if (mode) await page.route("**/api/status", async (route) => route.fulfill({ json: { ...(await (await fetch(route.request().url())).json()), mode } }));
+    // A handler of `route` can still read an answer when the test ends. That is no failure of a test.
+    const close = page.close.bind(page);
+    page.close = async () => (await page.unrouteAll({ behavior: "ignoreErrors" }), await close());
     await page.goto(base + path + hash);
     return page;
   }

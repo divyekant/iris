@@ -661,8 +661,22 @@ async fn the_person_adds_a_thread_and_removes_a_ref() {
     assert_eq!(d.scope("j-1"), vec![Ref::Thread(3)]);
     assert_eq!(
         page["scope"],
-        json!([{"id": "t-3", "kind": "thread", "label": "News", "messages": 4}])
+        json!([{"id": "t-3", "kind": "thread", "label": "News", "messages": 4, "newest": "m-8"}])
     );
+    // The newest message of the scope that is not gone. With none, there is no page to open.
+    let gone = |ids: &'static str| {
+        d.1.write(|tx| {
+            let sql = format!("UPDATE message SET gone_at = 1 WHERE id IN ({ids})");
+            Ok(tx.execute(&sql, [])?)
+        })
+        .unwrap()
+    };
+    gone("8");
+    let (_, page) = d.get("/api/jobs/j-1").await;
+    assert_eq!(page["scope"][0]["newest"], json!("m-5"), "{page}");
+    gone("3, 4, 5");
+    let (_, page) = d.get("/api/jobs/j-1").await;
+    assert_eq!(page["scope"][0]["newest"], Value::Null, "{page}");
     // No thread, no job: 404. Not a thread ID: 400.
     let (code, _) = d.get("/api/jobs/j-1/scope/t-99").await;
     assert_eq!(code, StatusCode::NOT_FOUND);

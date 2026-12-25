@@ -144,8 +144,10 @@ pub fn router_with_model(store: Arc<Store>, auth: Arc<Auth>, connect: Connect) -
     routes(store, auth, Some(connect), None)
 }
 
-/// Starts a session of the agent `iris` on a job, and gives the session.
-pub type RunJob = Arc<dyn Fn(i64) -> std::result::Result<i64, String> + Send + Sync>;
+/// Starts a session of the agent `iris` on a job, and gives the session. The
+/// second value is the new limit of the job in millionths of a USD, if there is
+/// one. A start that fails does not change the limit.
+pub type RunJob = Arc<dyn Fn(i64, Option<i64>) -> std::result::Result<i64, String> + Send + Sync>;
 
 /// [`router_with_model`] of the engine: `run` starts the sessions of
 /// `POST /api/jobs/{id}/run`. With the other routers, it answers 503.
@@ -1453,11 +1455,13 @@ struct JobWakeBody {
 #[serde(deny_unknown_fields)]
 struct RunBody {
     agent: String,
+    limit_usd: Option<String>,
 }
 
 /// Start a session of the agent `iris` on a job, with the key and the limit of
 /// the person. The web client starts no other agent. 409 with the reason if no
-/// session can start now. The answer is the job page.
+/// session can start now, and then the limit of the job stays as it was. The
+/// answer is the job page.
 async fn post_job_run(
     State((s, run)): State<(Arc<Store>, Option<RunJob>)>,
     Path(id): Path<String>,
@@ -1467,11 +1471,13 @@ async fn post_job_run(
     if b.agent != "iris" {
         return Err(Error::Query("`agent` must be `iris`".into()));
     }
+    let limit = b.limit_usd.as_deref().map(iris_setting::jobs::limit);
+    let limit = limit.transpose().map_err(|e| Error::Query(e.to_string()))?;
     let Some(row) = job_row(&s, &id)? else {
         return Ok(not_found());
     };
     let run = run.ok_or_else(|| Error::Unavailable("The engine starts no session here.".into()))?;
-    run(row).map_err(Error::Conflict)?;
+    run(row, limit).map_err(Error::Conflict)?;
     get_job(State(s), Path(id)).await
 }
 

@@ -1079,7 +1079,10 @@ async fn brief_follows_the_queries_of_section_8() {
         json!({"count": want, "verbs": {"archive": want}})
     );
     // Observe mode: no rule decided an action, so Iris handled nothing.
-    assert_eq!(after_run["handled"], json!({"count": 0, "verbs": {}}));
+    assert_eq!(
+        after_run["handled"],
+        json!({"count": 0, "verbs": {}, "today": 0})
+    );
     // The old in-memory proposal is gone: the review lists the stored one.
     let (code, _) = get(&store, "/api/proposal").await;
     assert_eq!(code, StatusCode::NOT_FOUND);
@@ -1354,6 +1357,48 @@ async fn pages_a_section_larger_than_the_brief() {
     assert_eq!(ids(&brief["feed"]["items"]), big[..200]);
 }
 
+/// `mailed` has the date of the mail of each signal on the page, and of no
+/// other signal (issue #1266). A mail that left the mailbox keeps its date
+/// (issue #1267).
+#[tokio::test]
+async fn a_page_of_signals_has_the_dates_of_its_mails_only() {
+    let dir = temp("mailed-pages");
+    let (store, _) = filled(&dir);
+    for (n, mail) in [11, 12, 13].into_iter().enumerate() {
+        let doc = json!({"expires": format!("2099-11-17T0{n}:00:00Z")});
+        add_item(&store, "signal", "active", mail, n as i64, doc);
+    }
+    exec(&store, "UPDATE message SET gone_at = 5 WHERE id = ?1", [12]);
+    let date = |signal: &str| -> String {
+        let at = store.read(|c| {
+            Ok(c.query_row(
+                "SELECT m.internal_date FROM item_source s JOIN message m ON m.id = s.message_id
+                 WHERE s.item_id = ?1",
+                [signal[2..].parse::<i64>().unwrap()],
+                |r| r.get(0),
+            )?)
+        });
+        iris_api::rfc3339(at.unwrap())
+    };
+    for limit in [1, 2, 3, 200] {
+        let mut after = String::new();
+        loop {
+            let (code, p) = get(&store, &format!("/api/brief/signals?limit={limit}{after}")).await;
+            assert_eq!(code, StatusCode::OK);
+            let want: serde_json::Map<String, Value> = ids(&p["items"])
+                .into_iter()
+                .map(|id| (id.to_string(), date(id).into()))
+                .collect();
+            assert!(!want.is_empty());
+            assert_eq!(p["mailed"], Value::Object(want), "limit {limit}");
+            match p["next"].as_str() {
+                Some(n) => after = format!("&after={n}"),
+                None => break,
+            }
+        }
+    }
+}
+
 /// The six list sections of the brief.
 const LISTS: [&str; 6] = [
     "you_owe",
@@ -1567,7 +1612,10 @@ async fn each_item_of_the_brief_is_shown_bundled_or_hidden_once() {
             b["hidden"].as_i64().unwrap(),
             "seed {seed}"
         );
-        assert_eq!(b["handled"], json!({"count": b["hidden"], "verbs": {}}));
+        assert_eq!(
+            b["handled"],
+            json!({"count": b["hidden"], "verbs": {}, "today": 0})
+        );
         // No policy: a bundle page is there only while the brief lists it.
         for rule in 1..=9u64 {
             let (code, _) = get(&store, &format!("/api/brief/bundle-{rule}")).await;
