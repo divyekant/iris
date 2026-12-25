@@ -26,9 +26,10 @@ pub const LATER_IN_BRIEF: u32 = 20;
 /// The kinds with a row in `later`, as ID prefixes.
 const KINDS: [&str; 7] = ["v", "cs", "j", "p", "g", "rp", "w"];
 
-/// The kinds that the client reads from an endpoint with no change for
-/// Later: [`Later::away`] names those that are away.
-const AWAY_KINDS: &str = "'cs', 'j', 'g', 'rp', 'w'";
+/// The kinds that the client reads from an endpoint of their own:
+/// [`Later::away`] names those that are away. `/api/gate` leaves out a sender
+/// that is away, but its answer can be older than the brief.
+const AWAY_KINDS: &str = "'cs', 'j', 'p', 'g', 'rp', 'w'";
 
 /// The day of a conversation that is done: it is away until a new mail
 /// comes ([`rest`]). It is no day of Later, so the lists leave it out.
@@ -64,8 +65,8 @@ pub struct LaterPage {
 pub struct Later {
     #[serde(flatten)]
     pub page: LaterPage,
-    /// The day of each change, job, matter, rule proposal and watch that is
-    /// away, by ID.
+    /// The day of each change, job, sender, matter, rule proposal and watch
+    /// that is away, by ID.
     pub away: serde_json::Map<String, serde_json::Value>,
 }
 

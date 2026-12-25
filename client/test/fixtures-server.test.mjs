@@ -83,7 +83,7 @@ test("Later: each kind of thing goes away from the brief and comes back (R6-41)"
   const brief = await get("brief");
   assert.equal(brief.later.count, ids.length + 1);
   assert.deepEqual(brief.later.things.map((t) => t.id).sort(), ["c-301", ...ids].sort());
-  assert.deepEqual(Object.keys(brief.later.away).sort(), ids.slice(3).sort());
+  assert.deepEqual(Object.keys(brief.later.away).sort(), ids.slice(2).sort());
   assert.equal(brief.gate.count, first.gate.count - 1);
   assert.deepEqual(await get("gate"), brief.gate);
   assert.equal(brief.conversations.items.some((i) => i.id === ids[1]), false);

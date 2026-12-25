@@ -193,10 +193,12 @@ in Later or in the brief as before.
 - `conversations`, `gate` and `review` leave out what is away: their lists, counts and pages
   (`/api/brief/conversations`, `/api/gate`).
 - `later` is new: the first 20 things of `GET /api/later`, with `count` and `next`, and
-  `away`: a map from the ID to the day of each `cs-`, `j-`, `g-`, `rp-` and `w-` that is
-  away. The client reads these five kinds from endpoints that other places show too
+  `away`: a map from the ID to the day of each `cs-`, `j-`, `p-`, `g-`, `rp-` and `w-` that
+  is away. The client reads five of these kinds from endpoints that other places show too
   (`/api/changesets`, `/api/jobs`, `/api/matters`, `/api/policy`, `/api/watches`), so
   those answers do not change, and the client leaves the IDs of `away` out of the brief.
+  `/api/gate` leaves out a sender that is away. But the client reads it at another moment
+  than the brief, so its answer can be older, and `away` has the `p-` too.
 - The section `strangers` lists items, not senders, and does not change. The new look
   reads `gate`.
 - An answer to a sender checks the gate with the senders that are away. So the person can

@@ -113,7 +113,7 @@ export type Brief = {
   gate?: GatePage;
   /** The count of senders that you ignored at the gate. */
   declined?: number;
-  /** What you set aside until a day (R6-41): the first 20 things, and the day of each change, job, topic proposal, rule proposal and watch that is away, by ID. */
+  /** What you set aside until a day (R6-41): the first 20 things, and the day of each change, job, new person, topic proposal, rule proposal and watch that is away, by ID. */
   later?: LaterPage & { away: Record<string, string> };
 };
 

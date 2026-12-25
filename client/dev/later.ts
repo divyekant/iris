@@ -138,7 +138,7 @@ export function laterOf(world: World, seed: Decided[]) {
   /** `later` of the brief: the first 20 things, and the days that the client applies itself. */
   const inBrief = () => ({
     ...(later(new URLSearchParams("limit=20"))[1] as LaterPage),
-    away: Object.fromEntries(rows.filter((r) => !/^[vp]-/.test(r.id) && hides(r)).map((r) => [r.id, r.until])),
+    away: Object.fromEntries(rows.filter((r) => !r.id.startsWith("v-") && hides(r)).map((r) => [r.id, r.until])),
   });
 
   return { later, decisions, post, inBrief, record, end, isAway: (id: string) => !!rowOf(id) };

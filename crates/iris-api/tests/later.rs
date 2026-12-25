@@ -22,7 +22,10 @@ fn shown(b: &Brief) -> Vec<&'static str> {
             C => has(&b.you_owe, id),
             P => {
                 assert_eq!(b.gate.count, b.gate.senders.len() as i64);
-                b.gate.senders.iter().any(|s| s.id == *id)
+                let here = b.gate.senders.iter().any(|s| s.id == *id);
+                // A client can have an older answer of the gate.
+                assert_eq!(b.later.away.contains_key(*id), !here);
+                here
             }
             _ => !b.later.away.contains_key(*id),
         })
