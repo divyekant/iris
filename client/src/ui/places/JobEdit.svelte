@@ -21,7 +21,7 @@
   import { own, post, type JobDetail, type Policy } from "../../api";
   import { editJob, removeRef } from "../../jobs";
   import { doer, refMails, refName } from "../job";
-  import { calls, due, general, goal, limit, may, stricter, wrong } from "../job-edit";
+  import { calls, due, general, goal, limit, may, names, stricter, wrong } from "../job-edit";
   import { held, hold, unhold } from "../hold.svelte.ts";
   import { live } from "../load.svelte.ts";
   import { back, open } from "../nav.svelte.ts";
@@ -96,6 +96,8 @@
       }
     }
     delete saving[job];
+    // Each part that is saved is in the form as the engine has it. So the page names only the rest.
+    if (trouble && doc.data) trouble = `Not saved: ${names(left(), doc.data, policy.data)}. ${trouble}`;
     if (trouble) return here ? undefined : tell({ text: "Iris did not save all of the job", about: trouble, step: { label: "Look at it", act: () => open(`edit/${job}`) }, bad: true });
     delete edits[job];
     tell({ text: "Saved" });

@@ -1,6 +1,6 @@
 // The edit of a job: what the person changed, and the calls that make the engine the same. Pure functions.
 import type { JobDetail, Policy, Rule } from "../api";
-import { dollars } from "./job";
+import { dollars, refName } from "./job";
 import { sameDue } from "../jobs";
 import { conditions, list, verbs } from "../rules";
 import { dayOf, GRANTS, grantsOf, grantView, isSwitch, keepDue } from "../start";
@@ -101,4 +101,17 @@ export function calls(e: Edit, d: JobDetail, policy: Policy | undefined): Call[]
   const more = all.flatMap((m): Call[] => (!m.rules.length && e.may[m.key] ? [{ to: "grant", verbs: m.verbs }] : []));
   const cut = (d.scope ?? []).flatMap((r): Call[] => (r.id && e.cut[r.id] ? [{ to: "cut", ref: r.id }] : []));
   return [...cut, ...less, ...out, ...more];
+}
+
+/** What these calls change, in the words of the form: "the goal and “Tidy the mail”". */
+export function names(all: Call[], d: JobDetail, policy: Policy | undefined): string {
+  const of = (c: Call): string[] => {
+    switch (c.to) {
+      case "job": return [...(c.goal !== d.job.goal ? ["the goal"] : []), ...(sameDue(c.due, d.job.due) ? [] : ["the due date"])];
+      case "limit": return ["the most that the AI costs you"];
+      case "cut": return (d.scope ?? []).filter((r) => r.id === c.ref).map((r) => `“${refName(r)}”`);
+      default: return may(policy, d.job.id).filter((m) => (c.to === "grant" ? m.verbs === c.verbs : m.rules.some((r) => r.id === c.rule))).map((m) => `“${m.label}”`);
+    }
+  };
+  return list([...new Set(all.flatMap(of))]);
 }
