@@ -107,6 +107,21 @@ test("an amount of 0 USD keeps the step of the money, and the last step promises
   await page.done();
 });
 
+test("a cost that takes long is asked for one time only, and a mailbox that goes away brings the first step", async () => {
+  const page = await start(DESKTOP, { ...connected, model: HOSTED, estimate: { messages: 0, recent: 0, cost: "0", code: "abc" } }, { kept: "read" });
+  await title(page, "How much may Iris spend?");
+  const asked = () => page.sent.filter(([path]) => path === "model/estimate").length;
+  while (!asked()) await page.waitForTimeout(20);
+  const before = asked();
+  // From now on, no answer comes. A new question every 5 seconds would be here two times more.
+  await page.route("**/api/model/estimate", (route) => void page.sent.push(["model/estimate", route.request().postDataJSON()]));
+  await page.waitForTimeout(12_000);
+  assert.equal(asked() - before, 1);
+  page.engine.say = { ...connected.say, accounts: [box({ state: "removing" })] };
+  await title(page, "Connect your mailbox.");
+  await page.done();
+});
+
 test("your own server costs nothing, so no page asks for money", async () => {
   const page = await start(DESKTOP, connected, { kept: "read" });
   await title(page, "Choose what reads your mail.");

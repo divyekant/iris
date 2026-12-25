@@ -11,19 +11,22 @@ import { money, type ModelSetting } from "./settings";
 export type Kept = "" | "begun" | "read" | "done";
 export type At = "connect" | "copy" | "model" | "cost" | "ready";
 
+/** The accounts that stay. One that Iris removes now is not a mailbox of the person any more. */
+export const stay = (status: Pick<Status, "accounts">): Account[] => status.accounts.filter((a) => a.state !== "removing");
+
 /** Must the person see the first start? Undefined: not known yet. */
 export function due(status: Pick<Status, "accounts" | "model"> | undefined, kept: Kept): boolean | undefined {
   if (!status) return kept === "begun" || kept === "read" ? true : kept === "done" ? false : undefined;
   // Without a mailbox there is nothing else to show.
-  if (!status.accounts.length) return true;
+  if (!stay(status).length) return true;
   if (kept) return kept !== "done";
   // The person connected the mailbox in the terminal, and opens Iris now for the first time.
-  return status.model === false && !status.accounts.some((a) => a.mirror_ready_at);
+  return status.model === false && !stay(status).some((a) => a.mirror_ready_at);
 }
 
 /** The step of now. Undefined: the setting of the AI is not known yet. */
 export function step(status: Pick<Status, "accounts">, setting: ModelSetting | undefined, kept: Kept): At | undefined {
-  if (!status.accounts.length) return "connect";
+  if (!stay(status).length) return "connect";
   if (kept !== "read") return "copy";
   if (!setting) return undefined;
   if (!setting.model) return "model";
@@ -36,7 +39,7 @@ export const halted = (status: Status): Account | undefined => unfinished(status
 
 /** How much of the mail is on this machine, from 0 to 1. It is 1 only when each copy is complete. */
 export function copied(status: Status): number {
-  if (!status.accounts.length) return 0;
+  if (!stay(status).length) return 0;
   if (!unfinished(status).length) return 1;
   const { fetched, total } = status.messages;
   // The count of a copy that runs can be too low: new mail comes in.

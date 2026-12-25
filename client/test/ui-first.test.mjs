@@ -20,6 +20,20 @@ test("without a mailbox, each browser shows the first step", () => {
   }
 });
 
+test("a mailbox that Iris removes is not there: no page calls it a copy", () => {
+  const going = box({ state: "removing" });
+  for (const kept of KEPT) {
+    assert.equal(due(status([going]), kept), true);
+    assert.equal(step(status([going]), { model: null }, kept), "connect");
+  }
+  assert.equal(copied(status([going])), 0);
+  // Beside another mailbox, it changes nothing for that one.
+  for (const at of [null, READY]) {
+    const other = box({ id: 2, mirror_ready_at: at });
+    for (const ask of [(s) => due(s, "read"), (s) => due({ ...s, model: false }, ""), (s) => step(s, { model: null }, "begun"), copied, halted]) assert.deepEqual(ask(status([going, other])), ask(status([other])));
+  }
+});
+
 test("a mailbox that Iris has already never brings the first start to a new browser", () => {
   for (const model of [true, false]) assert.equal(due(status([box({ mirror_ready_at: READY })], { model }), ""), false);
   // The copy runs, and the AI has its setting: the brief grows and says so.

@@ -8,7 +8,7 @@
   import { todo } from "../accounts";
   import { dock } from "../dock.svelte.ts";
   import { first, keep } from "../first.svelte.ts";
-  import { copied, halted, step, type Kept } from "../first";
+  import { copied, halted, stay, step, type Kept } from "../first";
   import { live, type Live } from "../load.svelte.ts";
   import { reader, spending } from "../model.svelte.ts";
   import { change } from "../motion";
@@ -33,7 +33,7 @@
   const form = reader(setting);
   const money = spending(setting);
 
-  const now = $derived(status.data);
+  const now = $derived(status.data && { ...status.data, accounts: stay(status.data) });
   const real = $derived(now && step(now, setting.data, first.kept));
   const at = $derived(real === "cost" && first.again === "model" ? "model" : real);
   const stop = $derived(now && halted(now));
@@ -70,8 +70,13 @@
   // The copy began a moment ago, so no mail waits yet. The cost of nothing helps nobody, so ask again.
   $effect(() => {
     if (at !== "cost" || part === 1 || money.estimate?.messages !== 0) return;
-    const timer = setInterval(() => void money.look(), 5_000);
-    return () => clearInterval(timer);
+    // One at a time: the next one waits for the end of the last one.
+    let over = false;
+    let timer = setTimeout(async function look() {
+      await money.look();
+      if (!over) timer = setTimeout(look, 5_000);
+    }, 5_000);
+    return () => ((over = true), clearTimeout(timer));
   });
 
   const back = (act: () => void) => ({ label: "Back", local: true, act });
