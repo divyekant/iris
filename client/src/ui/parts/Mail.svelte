@@ -11,7 +11,7 @@
   import Icon from "./Icon.svelte";
 
   let {
-    from, you = false, date, text, quotes = [], square = false, address = false, to = "", bad = false, end,
+    from, you = false, date, text, quotes = [], square = false, address = false, to = "", bad = false, plain = false, shut = false, still = false, end,
   }: {
     from: From;
     /** You wrote it. */
@@ -28,19 +28,25 @@
     to?: string;
     /** Iris does not trust this mail: its links do not open, and the address says more than the name. */
     bad?: boolean;
+    /** No link is a big button: the mail is an alert. */
+    plain?: boolean;
+    /** No link opens, and each one shows its site: no model read the mail. */
+    shut?: boolean;
+    /** The mail can be old, so no link of it opens. It looks the same. */
+    still?: boolean;
     /** The files. */
     end?: Snippet;
   } = $props();
 
-  const list = $derived(blocks(text, quotes, bad));
+  const list = $derived(blocks(text, quotes, bad || shut));
   // One or two links alone on a line are the next step of the mail. More of them are a menu.
   const doors = $derived(list.map(door).filter((d) => d !== null));
-  const big = (part: Part | null) => !!part && doors.length <= 2;
+  const big = (part: Part | null) => !!part && !plain && doors.length <= 2;
   const who = $derived(sender(from, you, bad));
 </script>
 
 <!-- The real site of a link stands beside its words, also on a phone. -->
-{#snippet words(parts: Part[])}{#each parts as p, i (i)}{@const real = site(p)}{#if p.href}<a class:said={p.said} href={p.href} target="_blank" rel="noreferrer">{p.text}<Icon name="outside" size={12} line={2.2} /></a>{#if real}{" "}<small class="fine muted">{real}</small>{/if}{:else if p.said}<mark>{p.text}</mark>{:else}{p.text}{#if real}{" "}<small class="fine muted">(this link goes to {real})</small>{/if}{/if}{/each}{/snippet}
+{#snippet words(parts: Part[])}{#each parts as p, i (i)}{@const real = site(p)}{#if p.href}<a class:said={p.said} href={still ? undefined : p.href} target="_blank" rel="noreferrer">{p.text}<Icon name="outside" size={12} line={2.2} /></a>{#if real}{" "}<small class="fine muted">{real}</small>{/if}{:else if p.said}<mark>{p.text}</mark>{:else}{p.text}{#if real}{" "}<small class="fine muted">(this link goes to {real})</small>{/if}{/if}{/each}{/snippet}
 
 <article class="mail">
   <Face text={who.face} {square} />
@@ -54,7 +60,7 @@
     {#each list as block, i (i)}
       {@const way = big(door(block)) ? door(block) : null}
       {#if way?.href}
-        <p class="door"><Btn label={way.text} href={way.href} /><small class="muted">{way.host}</small></p>
+        <p class="door"><Btn label={way.text} href={way.href} off={still} /><small class="muted">{way.host}</small></p>
       {:else if block.kind === "item"}
         <p class="item">{@render words(block.parts)}</p>
       {:else if block.kind === "quote"}

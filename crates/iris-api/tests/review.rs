@@ -260,6 +260,26 @@ async fn gives_the_summary_of_each_message_id_in_order() {
     assert_eq!(m[2], json!({ "id": "m-2", "gone": true }));
     assert_eq!(m[3], json!({ "id": "m-99", "gone": true }));
 
+    // `held` follows the link check and the marks. `hostile` says only the marks.
+    let marks = async || {
+        let v = get(&s, "/api/messages?ids=m-3").await.1;
+        (
+            v["messages"][0]["hostile"].clone(),
+            v["messages"][0]["held"].clone(),
+        )
+    };
+    let set = |sql: &str| {
+        s.write(|tx| tx.execute(sql, []).map_err(Into::into))
+            .unwrap()
+    };
+    set("DELETE FROM link_check");
+    assert_eq!(marks().await, (json!(false), json!(false)));
+    set("INSERT INTO link_check(message_id) VALUES (3)");
+    assert_eq!(marks().await, (json!(false), json!(true)));
+    set("DELETE FROM link_check");
+    set("UPDATE message SET hostile = '[\"link\"]' WHERE id = 3");
+    assert_eq!(marks().await, (json!(true), json!(true)));
+
     let many = (1..=201)
         .map(|i| format!("m-{i}"))
         .collect::<Vec<_>>()

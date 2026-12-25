@@ -1,0 +1,179 @@
+// The answer of the person to one thing of the brief, and the way back. The page and the row show an answer at once.
+// The engine says when there is a way back, so a page offers Undo only then. A step goes on when its page closes.
+import { onDestroy } from "svelte";
+import { SvelteMap } from "svelte/reactivity";
+import { get, own, post, silence, type Item } from "../api";
+import type { Verb } from "../act";
+import { doneNotice, type Notice } from "../notices";
+import { removeWatch, restoreWatch } from "../watches";
+import { find } from "./brief";
+import { KEEP, moment, type Live } from "./load.svelte.ts";
+import { change } from "./motion";
+import { nav, open } from "./nav.svelte.ts";
+import { tell } from "./notice.svelte.ts";
+import { settle, unsettle } from "./settled.svelte.ts";
+import { known } from "./sources";
+
+type Step = {
+  /** `goes`: the engine gets the answer now. `back`: it takes it back now. */
+  now: "goes" | "back" | "";
+  /** What the page shows of the last step, until a read that started at or after `at`. */
+  shows: "goes" | "back" | "";
+  /** The `moment` when the engine had it. */
+  at: number;
+  /** True: the person gave the answer that the thing has, since Iris opened. False: they gave it, and the thing had it already. */
+  yours?: boolean;
+  /** The `moment` when the engine refused the way back. */
+  refused: number;
+  /** Why the last step did not work. */
+  wrong: string;
+  /** What the engine said about the last answer. */
+  made?: Made;
+  /** What brought the thing to the brief, and ended with this answer: notices and watches. The way back brings back only these. */
+  told: string[];
+};
+/** The steps of the last pages, the newest at the end. */
+export const steps = new SvelteMap<string, Step>();
+/** The end of the step of each page, while it runs. */
+const runs = new Map<string, Promise<unknown>>();
+/** What the page of the thing reads. */
+type Doc = Pick<Live<unknown>, "since" | "write">;
+
+/**
+ * What the person does with the thing of this page, which reads `doc`. Call it while the page starts: a page that opens
+ * again does not say what went wrong before.
+ * - `now`: a step runs.
+ * - `shows`: the page shows the answer (`goes`), or the thing with no answer (`back`), and not what `doc` says. So it shows
+ *   a step at once, and it never goes back to an older state when the engine has the answer and the next read fails.
+ * - `yours`: the answer is from the person, since Iris opened. A rule, an agent or another window can answer a thing too, so
+ *   the page says "You" only then.
+ * - `made`: what the engine said about the answer, while `doc` does not have the answer yet. The way back in `doc` is older.
+ * - `back`: the page can offer the way back, from `made` or from `doc`. It is not there while a step runs, when the last
+ *   answer changed nothing, and after the engine refused it, until `doc` has it again.
+ * - `late`: that read failed.
+ */
+export function step(page: string, doc: Doc): Pick<Step, "now" | "shows" | "wrong" | "made"> & { late: boolean; yours: boolean; back: boolean } {
+  const shows = () => {
+    const it = steps.get(page);
+    return it && doc.since < it.at ? it.shows : "";
+  };
+  onDestroy(() => {
+    const it = steps.get(page);
+    if (it && !it.now) it.wrong = "";
+  });
+  return {
+    get now() { return steps.get(page)?.now ?? ""; },
+    get shows() { return shows(); },
+    get made() { return shows() === "goes" ? steps.get(page)?.made : undefined; },
+    get yours() { return steps.get(page)?.now === "goes" || !!steps.get(page)?.yours; },
+    get back() {
+      const it = steps.get(page);
+      return !it || (!it.now && shows() !== "back" && it.yours !== false && doc.since >= it.refused);
+    },
+    get late() { return !!shows() && !steps.get(page)?.now; },
+    get wrong() { return steps.get(page)?.wrong || (this.late ? `Iris ${shows() === "goes" ? "has your answer" : "took your answer back"}, but it could not read this again. It tries again in a minute.` : ""); },
+  };
+}
+
+/** What the engine says about an answer. With `changed` false or no `record`, the thing had it already, for example from another window. */
+type Made = { changed?: boolean; entry?: string; record?: number | null } | null | undefined;
+
+/** Why a step did not work, for the person. `read`: the page has a newer answer of the engine, so it shows what is true. */
+export function why(error: unknown, otherwise: string, read = false): string {
+  if (silence(error)) return `Iris got no answer from its engine. ${read ? "This is what Iris has now." : "Look at this again before you go on."}`;
+  return own(error) || otherwise;
+}
+
+/** Run one step of `page`. Its end is the end of the promise, and only the last step of a page says how it ended. */
+function run(page: string, now: "goes" | "back", told: string[], doc: Doc, work: () => Promise<unknown>, ends: (id: string) => Promise<unknown>, otherwise: string): Promise<unknown> {
+  // Its name of now: when the step fails, the lists can be without it.
+  const about = find(known(), [page])?.title;
+  const was = steps.get(page);
+  const mine: Step = $state({ now, shows: now, at: Infinity, yours: was?.yours, refused: 0, wrong: "", told });
+  change(() => {
+    steps.delete(page);
+    steps.set(page, mine);
+    // An old one goes away. A step that runs stays, and so does the one of the open page.
+    for (const [old, { now }] of steps) if (steps.size > KEEP && !now && old !== page && old !== nav.page) steps.delete(old);
+  });
+  const from = moment();
+  const end = doc.write(async () => {
+    const made = (await work().catch((e: { status?: number }) => {
+      if (now === "back" && (e.status ?? 0) >= 400 && (e.status ?? 0) < 500) mine.refused = moment();
+      throw e;
+    })) as Made;
+    // The way back leaves a thing with no answer.
+    mine.yours = now === "goes" ? made?.changed !== false && made?.record !== null : undefined;
+    mine.made = now === "goes" ? made : undefined;
+    mine.at = moment();
+    // What brought the thing goes with it. If that fails, it is a row of its own again, so nothing is lost.
+    const ended = await Promise.allSettled(told.map(ends));
+    // One that was done already belongs to another window, so the way back does not touch it.
+    if (now === "goes") mine.told = told.filter((_, i) => ended[i].status === "fulfilled" && (ended[i].value as Made)?.changed !== false);
+  });
+  const over = () => runs.get(page) === end && runs.delete(page);
+  end.then(
+    () => {
+      over();
+      change(() => (mine.now = ""));
+    },
+    (e: unknown) => {
+      over();
+      const wrong = why(e, otherwise, doc.since > from);
+      // The page shows what it had before this step. That can be an earlier step, which `doc` does not have yet.
+      change(() => Object.assign(mine, { now: "", wrong, shows: was?.shows ?? "", at: was?.at ?? 0, made: was?.made, told: was?.told ?? [] }));
+      // The person is on another page, so this one cannot say it. When it opens again, it says it too.
+      if (nav.page !== page) tell({ text: wrong, about, step: { label: "Open", act: () => open(page, { place: "brief" }) }, bad: true });
+    },
+  );
+  runs.set(page, end);
+  return end;
+}
+
+/** The person answered the thing of `page`. `said`: what its row says now. `work` gives the answer to the engine. `side`: where the row goes. */
+export function answer(page: string, said: string, doc: Doc, work: () => Promise<unknown>, side: "done" | "later" = "done"): void {
+  // The thing comes back now, so this press counts a moment later. If it did not come back, there is nothing to answer.
+  if (steps.get(page)?.now === "back") return void runs.get(page)?.then(() => answer(page, said, doc, work, side), () => {});
+  if (steps.get(page)?.now) return;
+  const told = (find(known(), [page])?.told ?? []).filter((id) => id !== page);
+  settle(page, said, side, run(page, "goes", told, doc, work, (id) => (id.startsWith("n-") ? doneNotice(id) : removeWatch(id)), "Iris could not save your answer. Try again."));
+}
+
+/** The person takes the answer back. Its notices and its watches come back with it. */
+export function takeBack(page: string, doc: Doc, work: () => Promise<unknown>): void {
+  if (steps.get(page)?.now) return;
+  const told = steps.get(page)?.told ?? [];
+  unsettle(page, run(page, "back", told, doc, work, (id) => (id.startsWith("n-") ? reopenNotice(id) : restoreWatch(id)), "Iris could not take this back. Try again."));
+}
+
+/** An item, and the entry of the ledger that takes back its last decision, when there is one. */
+export type Decided = { item: Item; undo: string | null };
+export async function decided(id: string): Promise<Decided> {
+  const [item, { entry }] = await Promise.all([
+    get<Item>(`items/${id}`),
+    // Without it the page has no Undo, and it still shows the thing.
+    get<{ entry: string | null }>(`items/${id}/undo`).catch(() => ({ entry: null })),
+  ]);
+  return { item, undo: entry };
+}
+/** The state of an item after an answer that the engine takes one time only. */
+const AFTER: Partial<Record<Verb, Item["status"]>> = { close: "done", decline: "declined", skip: "skipped", mute: "muted", dismiss: "dismissed" };
+/**
+ * Give an answer to an item. `entry`: the ledger entry of this answer, for `undecide`. Without `changed` the item had this
+ * answer already: the engine refuses a second one, so Iris looks if that is the reason.
+ */
+export async function decide(id: string, verb: Verb, body: object = {}): Promise<Item & { entry?: string; changed: boolean }> {
+  try {
+    return await post(`items/${id}/${verb}`, body);
+  } catch (e) {
+    const item = (e as { status?: number }).status === 409 && AFTER[verb] ? await get<Item>(`items/${id}`).catch(() => undefined) : undefined;
+    if (item && item.status === AFTER[verb]) return { ...item, changed: false };
+    throw e;
+  }
+}
+/** Take back the decision `entry`. The engine refuses it when something changed since then. The same call again changes nothing. */
+export const undecide = (id: string, entry: string): Promise<Item> => post<Item>(`items/${id}/undo`, { entry });
+
+/** One notice, also after it is done. */
+export type OneNotice = Notice & { done: boolean };
+export const reopenNotice = (id: string): Promise<Notice> => post<Notice>(`notices/${id}/reopen`, {});

@@ -114,6 +114,13 @@ test("an undo with its record takes back only its own decision, as in the engine
   await back(three);
 });
 
+test("the undo of an item takes only an entry of this item, also when it is undone (R6-26)", async () => {
+  await post("items/s-901/dismiss", {});
+  const { entry } = await get("items/s-901/undo");
+  const back = async (id) => (await post(`items/${id}/undo`, { entry }))[0];
+  assert.deepEqual([await back("f-5001"), await back("s-901"), await back("s-901"), await back("f-5001")], [409, 200, 200, 409]);
+});
+
 test("Later: a wrong body, day or ID is refused as in the engine (R6-41)", async () => {
   const before = [await get("later"), await get("decisions")];
   for (const path of ["later", "later/remove"]) {
@@ -374,4 +381,10 @@ test("the route of a file answers as the engine, and a request of any shape gets
     else if (!/^\d{1,9}$/.test(number) || ![0, 1, 2].includes(i)) assert.equal(got.status, 400, url);
     else assert.equal(got.status === 200, id === "m-55210" && Number(number) < 2 && i !== 1, url);
   }
+});
+
+test("Done on a notice again changes nothing, as in the engine", async () => {
+  for (const changed of [true, false]) assert.deepEqual(await post("notices/n-1/done", {}), [200, { done: "n-1", changed }]);
+  assert.equal((await post("notices/n-1/reopen", {}))[0], 200);
+  assert.equal((await post("notices/n-999/done", {}))[0], 404);
 });

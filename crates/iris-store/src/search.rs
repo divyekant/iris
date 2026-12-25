@@ -7,15 +7,17 @@
 //! becomes one FTS5 string in quotes, so no text of a person or an agent can
 //! be an FTS5 operator.
 
+use std::collections::BTreeSet;
+
 use rusqlite::types::Value;
 use rusqlite::Connection;
 
-use crate::{Error, Result};
+use crate::{index_tokens, Error, Result};
 
 const FILTERS: [&str; 6] = ["from", "to", "after", "before", "label", "form"];
 const FORMS: [&str; 5] = ["commitment", "conversation", "record", "feed", "signal"];
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Filter {
     From(String),
     To(String),
@@ -35,6 +37,19 @@ pub struct Query {
     open: bool,
 }
 
+/// What a search looks for, without the way in which a person wrote it: two
+/// searches with the same key find the same messages. A message must have
+/// each phrase and pass each filter, so their order and a second copy do not
+/// count. The words are those of the index, so capital letters, accents and
+/// marks do not count there. The filters compare as [`Query::run`] does: only
+/// the capital letters A to Z of a name do not count, and a label counts as it
+/// is, because it can be an ID of the provider.
+#[derive(Debug, PartialEq, Eq, PartialOrd, Ord, Default)]
+pub(crate) struct Key {
+    phrases: BTreeSet<Vec<String>>,
+    filters: BTreeSet<Filter>,
+}
+
 impl Query {
     /// Each word finds only the same word.
     pub fn parse(text: &str) -> Result<Query> {
@@ -42,6 +57,27 @@ impl Query {
             open: false,
             ..Query::parse_open(text)?
         })
+    }
+
+    /// What this search looks for, to compare it with another one.
+    pub(crate) fn key(&self, c: &Connection) -> Result<Key> {
+        let mut key = Key::default();
+        for term in &self.terms {
+            let words: Vec<String> = index_tokens(c, term)?.into_iter().map(|t| t.word).collect();
+            key.phrases.insert(words);
+        }
+        // The index ignores a term with marks only, but not when it is alone.
+        if key.phrases.len() > 1 {
+            key.phrases.remove(&Vec::new());
+        }
+        for filter in &self.filters {
+            key.filters.insert(match filter {
+                Filter::From(v) => Filter::From(v.to_ascii_lowercase()),
+                Filter::To(v) => Filter::To(v.to_ascii_lowercase()),
+                other => other.clone(),
+            });
+        }
+        Ok(key)
     }
 
     /// [`Query::parse`] for a text that the person still types: a text that
@@ -175,21 +211,27 @@ impl Query {
     /// `link_check` row (so the hostile checks ran), and mail that you got
     /// (`not_received!` in `lib.rs`: not hostile, no label `SENT`, not a
     /// draft or a copy).
+    /// It passes over each mail that gave a notice for the search of the row `watch`
+    /// already (`watch_mail`).
     /// The lowest row ID is the first arrival.
     pub(crate) fn first_arrival(
         &self,
         conn: &Connection,
+        watch: i64,
         after: i64,
         since: i64,
     ) -> Result<Option<i64>> {
         let (mut sql, mut args) = self.select(None);
         args.push(after.into());
         args.push(since.into());
-        let (a, s) = (args.len() - 1, args.len());
+        args.push(watch.into());
+        let (a, s, w) = (args.len() - 2, args.len() - 1, args.len());
         sql.push_str(&format!(
             " AND m.id > ?{a} AND m.internal_date >= ?{s}
               AND EXISTS (SELECT 1 FROM body b WHERE b.message_id = m.id)
               AND NOT {not_received}
+              AND NOT EXISTS (SELECT 1 FROM watch_mail k JOIN watch w ON w.search = k.search
+                               WHERE w.id = ?{w} AND k.message_id = m.id)
              ORDER BY m.id LIMIT 1",
             not_received = not_received!(),
         ));
@@ -338,6 +380,62 @@ pub fn day_ms(text: &str) -> Result<i64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The texts of one group are the same search, and each two groups are
+    /// two searches.
+    #[test]
+    fn a_key_is_what_the_index_reads() {
+        let groups: [&[&str]; 18] = [
+            &[
+                "visa decision",
+                " VISA\tDecision visa ",
+                "\"visa\"decision",
+                "visa, decision!",
+            ],
+            &[
+                "\"visa decision\"",
+                "visa-decision",
+                "\"Visa  decision",
+                "visa.decision",
+            ],
+            &["\"decision visa\""],
+            &[
+                "\u{e9}mile",
+                "\u{c9}MILE",
+                "emile",
+                "e\u{301}mile",
+                "(\u{c9}mile)",
+            ],
+            &["from:ana", "from:Ana from:\"ANA\"", "from:ana"],
+            &["from:ana -", "from:ana , ;"],
+            &["FROM:ana", "\"from ana\""],
+            &["to:ana"],
+            // LIKE ignores the case of A to Z only.
+            &["from:\u{c9}mile", "from:\u{c9}MILE"],
+            &["from:\u{e9}mile"],
+            &["from:\"Ana Lee\"", "from:\"ana lee"],
+            &["from:Ana Lee", "lee from:ana"],
+            // A label can be an ID of the provider.
+            &["visa label:Label_5", "label:\"Label_5\" VISA"],
+            &["visa label:label_5"],
+            &[
+                "form:record after:2026-01-31",
+                "after:2026-01-31 form:RECORD",
+            ],
+            &["form:record before:2026-01-31"],
+            &["!", "\"\"", "- ,"],
+            &[""],
+        ];
+        let c = Connection::open_in_memory().unwrap();
+        let key = |text: &str| Query::parse(text).unwrap().key(&c).unwrap();
+        for (i, group) in groups.iter().enumerate() {
+            for text in *group {
+                for (j, other) in groups.iter().enumerate() {
+                    assert_eq!(key(text) == key(other[0]), i == j, "{text:?} {other:?}");
+                }
+            }
+        }
+    }
 
     #[test]
     fn parses_terms_and_filters() {

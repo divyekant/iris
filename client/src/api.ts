@@ -224,8 +224,11 @@ export type Summary = {
   labels: string[];
 };
 
-/** A mail in the list of a change. `hostile`: its name and its subject can mislead the person. */
-export type ListedMail = (Summary & { gone: false; hostile?: boolean }) | { id: string; gone: true };
+/**
+ * A mail in the list of a change. `hostile`: its name and its subject can mislead the person. `held`: the same, or Iris did
+ * not check its links yet, so no link of it opens.
+ */
+export type ListedMail = (Summary & { gone: false; hostile?: boolean; held?: boolean }) | { id: string; gone: true };
 
 /** POST /api/ask (card R5-09). `answer` has a mark `[n]` after each fact: the source with that `n`. */
 /** `stranger`: the sender is a stranger, so the text can try to mislead the answer (issue 255). */

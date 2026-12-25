@@ -144,7 +144,7 @@ fn each_draft_read_is_classified() {
 
 /// The files with a gate of received mail (a read of `may_be_hostile!`) that
 /// do not read `draft_or_copy!` themselves, and why.
-const GATES_WITHOUT: [(&str, &str); 4] = [
+const GATES_WITHOUT: [(&str, &str); 5] = [
     (
         "iris-store/src/lib.rs",
         "the definitions of may_be_hostile and draft_or_copy",
@@ -160,6 +160,10 @@ const GATES_WITHOUT: [(&str, &str); 4] = [
     (
         "iris-api/src/files.rs",
         "the person downloads the files of any mail, also of a draft or a sent copy; no model reads them",
+    ),
+    (
+        "iris-api/src/review.rs",
+        "`held` of a mail in a list of the person, also of a draft or a sent copy: it closes the links of the page; no model reads it",
     ),
 ];
 

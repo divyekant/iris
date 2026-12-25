@@ -69,7 +69,7 @@ const grouped = (rows: (name: GroupName) => Thing[], rest: Rest[]): Group[] =>
 const things = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString("en-US")} ${n === 1 ? one : many}`;
 const face = (p: Party | undefined): FaceLook => ({ text: initials(p) });
 /** A sender that is a thing and not a person: a shop, a bank, a letter. With no name, its site gives the letter, because each "no-reply" looks the same. */
-const shop = (p: Party | undefined): FaceLook => ({ text: (!p?.name && p?.address?.split("@")[1]?.[0]?.toUpperCase()) || initials(p), square: true });
+export const shop = (p: Party | undefined): FaceLook => ({ text: (!p?.name && p?.address?.split("@")[1]?.[0]?.toUpperCase()) || initials(p), square: true });
 const trouble: FaceLook = { text: "!", square: true, tone: "fix" };
 const from = (address: { name?: string | null; address?: string | null }): Party => ({ kind: "sender", name: address.name ?? undefined, address: address.address ?? undefined });
 const parts = (...words: (string | undefined | false)[]) => words.filter(Boolean).join(", ");
@@ -268,7 +268,7 @@ export function groups(sources: Sources, now = new Date()): Group[] {
     if (n.job) continue; // See above.
     const m = n.message;
     const sender = m ? from(m.from) : from({ name: n.title });
-    arrive(n.id, m, n.created, () => ({ id: n.id, title: n.text || "(no subject)", sub: parts(party(sender), ago(m?.date ?? n.created, now)), face: shop(sender), of: "notices" }));
+    arrive(n.id, m, n.created, () => ({ id: n.id, title: (n.checked === false ? n.title : n.text) || "(no subject)", sub: parts(party(sender), ago(m?.date ?? n.created, now)), face: shop(sender), of: "notices" }));
   }
 
   // A code or an alert that is over is not there, also when the engine did not say it yet.
