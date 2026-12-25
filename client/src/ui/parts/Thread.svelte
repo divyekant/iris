@@ -41,7 +41,7 @@
 </script>
 
 <div class="thread" bind:this={box}>
-  {#if before && !hidden.length}<p class="note">{before === 1 ? "1 older mail is" : `${before} older mails are`} not shown here.</p>{/if}
+  {#if before}<p class="note">{before === 1 ? "1 older mail is" : `${before} older mails are`} not shown here.</p>{/if}
   {#if hidden.length}<p class="more"><Btn label="Show {hidden.length} older mails" tiny act={() => show(hidden[0].id, () => (all = true))} /></p>{/if}
   {#each list as { id, ...mail } (id)}
     <div data-mail={id} data-k="mail:{id}" tabindex="-1">

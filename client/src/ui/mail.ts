@@ -9,16 +9,39 @@ export type Block = { kind: "text" | "item" | "head" | "quote"; parts: Part[] };
 
 type Range = [from: number, to: number];
 
-/** Where each quote stands in the text. The engine takes a quote from the text, but the spaces can differ. */
-function find(text: string, quotes: readonly string[]): Range[] {
-  const out: Range[] = [];
-  for (const quote of quotes) {
-    const words = quote.trim().split(/\s+/).filter(Boolean).slice(0, 200);
-    if (!words.length) continue;
-    const hit = new RegExp(words.map((w) => w.replace(/[\\^$.*+?()[\]{}|/-]/g, "\\$&")).join("\\s+")).exec(text);
-    if (hit) out.push([hit.index, hit.index + hit[0].length]);
+// The engine compares a quote with the mail in one plain form, so a model can write other quote marks, dashes, spaces or
+// capitals than the mail has. This is the same form (`fold` in crates/iris-understand/src/prompt.rs).
+const PLAIN: [RegExp, string][] = [[/[\u2018-\u201b\u2032]/g, "'"], [/[\u201c-\u201f\u2033\u00ab\u00bb]/g, '"'], [/[\u2010-\u2015\u2212]/g, "-"], [/\u2026/g, "..."], [/ς/g, "σ"], [/\u0085/g, " "], [/[\u00ad\u200b-\u200d\u2060\ufeff]/g, ""]];
+
+/** The plain form of a text, and for each of its letters the place of that letter in the text. */
+function fold(text: string): { plain: string; at: Range[] } {
+  let plain = "";
+  const at: Range[] = [];
+  let space = false;
+  // A letter goes together with the marks on it, because "é" can be one sign or two.
+  for (const { 0: piece, index } of text.matchAll(/[\u1100-\u11ff]+|\P{M}\p{M}*|\p{M}+/gu)) {
+    const small = piece.toLowerCase();
+    const letter = piece.length === 1 && piece < "\x7f" ? small : PLAIN.reduce((s, [from, to]) => s.replace(from, to), small.normalize("NFC"));
+    if (/^\s/.test(letter)) space = true;
+    if (!letter.trim()) continue;
+    const place: Range = [index, index + piece.length];
+    if (space && plain) (plain += " "), at.push(place);
+    space = false;
+    plain += letter.trim();
+    while (at.length < plain.length) at.push(place);
   }
-  return out;
+  return { plain, at };
+}
+
+/** Where each quote stands in the text. */
+function find(text: string, quotes: readonly string[]): Range[] {
+  const wanted = quotes.map((quote) => fold(quote).plain).filter(Boolean);
+  if (!wanted.length) return [];
+  const { plain, at } = fold(text);
+  return wanted.flatMap((quote): Range[] => {
+    const from = plain.indexOf(quote);
+    return from < 0 ? [] : [[at[from][0], at[from + quote.length - 1][1]]];
+  });
 }
 
 /** The site of a web address, or null when Iris does not open the address. */
@@ -31,8 +54,10 @@ export function site(href: string): string | null {
   }
 }
 
-// `[words](address)` or an address alone. An address can have pairs of round brackets. Each part has a limit, so a hostile text takes no long time.
-const LINK = /\[([^[\]\n]{1,300})\]\(([^()\s<>]{1,2000}(?:\([^()\s<>]{0,300}\)[^()\s<>]{0,300}){0,3})\)|https?:\/\/[^\s<>()[\]"'`]{1,2000}(?:\([^()\s<>]{0,300}\)[^\s<>()[\]"'`]{0,300}){0,3}/g;
+// `[words](address)` or an address alone. An address can have pairs of round brackets. The address is always the complete one
+// of the mail, so a link never opens another page. No part of the pattern can take the letter of the part after it, so a
+// hostile text takes no long time.
+const LINK = /\[([^[\]\n]{1,300})\]\(([^()\s<>]+(?:\([^()\s<>]*\)[^()\s<>]*)*)\)|https?:\/\/[^\s<>()[\]"'`]+(?:\([^()\s<>]*\)[^\s<>()[\]"'`]*)*/g;
 
 function link(words: string, href: string): Part {
   const host = site(href);

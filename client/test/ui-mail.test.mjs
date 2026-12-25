@@ -16,6 +16,16 @@ test("paragraphs, lists, titles and quotes", () => {
 test("the sentence that matters has a mark, also over a line end and with other spaces", () => {
   assert.deepEqual(flat(blocks("Hi. Please read\nsection 4 by Friday. Thanks.", ["Please read section 4 by Friday."])), ["text: Hi. «Please read»\n«section 4 by Friday.» Thanks."]);
   assert.deepEqual(flat(blocks("Costs $5 (net) [a]", ["$5 (net) [a]"])), ["text: Costs «$5 (net) [a]»"]);
+  // The engine accepts a quote with other capitals, marks and spaces than the mail has (`fold` in iris-understand).
+  for (const [text, quote, want] of [
+    ["Please Sign the form. Bye", "please sign the form.", "«Please Sign the form.» Bye"],
+    ["He said \u201cyes\u201d \u2013 it\u2019s done\u2026 Bye", "\"yes\" - it's done...", "He said «\u201cyes\u201d \u2013 it\u2019s done\u2026» Bye"],
+    ["Meet at the cafe\u0301 now", "the caf\u00e9", "Meet at «the cafe\u0301» now"],
+    ["So im\u00adpor\u200btant, yes", "important", "So «im\u00adpor\u200btant», yes"],
+    ["Ο ΔΡΟΜΟΣ ΕΔΩ", "ο δρόμος".normalize("NFD").replace(/\p{M}/gu, ""), "«Ο ΔΡΟΜΟΣ» ΕΔΩ"],
+    ["İzmir and \u{1f642} Bonn", "\u{1f642} bonn", "İzmir and «\u{1f642} Bonn»"],
+    ["One\u0085two\u00a0three", "one two three", "«One\u0085two\u00a0three»"],
+  ]) assert.deepEqual(flat(blocks(text, [quote])), [`text: ${want}`], quote);
   // A quote that is not in the text marks nothing.
   assert.deepEqual(flat(blocks("Hello", ["not here", "  ", ""])), ["text: Hello"]);
   // A quote that holds a link marks the link.
@@ -76,8 +86,23 @@ test("no word of a mail gets lost, and no address opens that is not a web page",
   }
 });
 
+test("a link opens the complete address of the mail, also a very long one", () => {
+  const long = `https://bank.example/${"p".repeat(2050)}?a=(b)&${"q".repeat(9000)}`;
+  for (const text of [`[Open](${long})`, `Go to ${long}. Now`, `(${long})`, `[${"w".repeat(400)}](${long})`]) {
+    assert.deepEqual(blocks(text).flatMap((b) => b.parts.flatMap((p) => p.href ?? [])), [long], text.slice(0, 20));
+  }
+  // Property: what stands after an address in the mail cannot be a part of it.
+  let seed = 11;
+  const any = (list) => list[(seed = (seed * 48271) % 2147483647) % list.length];
+  for (let i = 0; i < 3000; i++) {
+    const address = `https://a.example/${Array.from({ length: i % 9 }, () => any(["x", "y/", "%20", "(z)", "?q=", "&", "long".repeat(700), "-", "."])).join("")}e`;
+    const text = any([`[go](${address})`, `(${address})`, `${address}, or`, `"${address}"`, `<${address}>`, `${address}\nnext`]);
+    assert.deepEqual(blocks(text).flatMap((b) => b.parts.flatMap((p) => p.href ?? [])), [address], text.slice(0, 200));
+  }
+});
+
 test("a hostile text takes no long time", () => {
-  for (const piece of ["[", "[a](", "(", "> ", "- ", "https://", "[a](x(", "# ", " ", "*", "a "]) {
+  for (const piece of ["[", "[a](", "(", "> ", "- ", "https://", "[a](x(", "# ", " ", "*", "a ", "[a](b(c)", "https://a(b)", "https://a(", "e\u0301", "\u0301", "\u2026"]) {
     const text = piece.repeat(Math.ceil(32000 / piece.length));
     const start = performance.now();
     blocks(text, [text.slice(0, 2000), `${"a ".repeat(300)}b`]);

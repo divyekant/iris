@@ -50,8 +50,9 @@ export const misfits = (page) =>
       const width = box.width + Math.max(0, -px("left") - px("right"));
       // A field of one line has its whole box as the target.
       const height = el.tagName === "TEXTAREA" ? (el.closest(".say") ?? el).getBoundingClientRect().height : box.height + Math.max(0, -px("top") - px("bottom"));
-      // A link in a sentence is as high as its line.
-      if (getComputedStyle(el).display !== "inline" && (height < 43.5 || width < 43.5)) bad.push(`${name(el)} is ${width} x ${height} px`);
+      // With a mouse, a link in a sentence is as high as its line.
+      const line = getComputedStyle(el).display === "inline" && !matchMedia("(any-pointer: coarse)").matches;
+      if (!line && (height < 43.5 || width < 43.5)) bad.push(`${name(el)} is ${width} x ${height} px`);
       if (box.left < -0.5 || box.right > innerWidth + 0.5) bad.push(`${name(el)} leaves the window`);
     }
     return bad;

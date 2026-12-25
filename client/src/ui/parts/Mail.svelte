@@ -154,6 +154,14 @@
     -webkit-box-decoration-break: clone;
     box-decoration-break: clone;
   }
+  /* A finger needs 44px. The space around the words is a part of the link, and it moves no line. */
+  @media (any-pointer: coarse) {
+    a {
+      margin-inline: -8px;
+      padding: calc((var(--size-touch) - 1.2em) / 2) 8px;
+      background-clip: content-box;
+    }
+  }
   .door {
     display: flex;
     flex-wrap: wrap;
