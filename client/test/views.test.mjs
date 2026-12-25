@@ -1096,13 +1096,14 @@ test("the brief loads each page of Signals when the API cuts the section, so a l
   try {
     globalThis.fetch = async (url) => {
       asked.push(url);
-      if (url === "/api/brief") return new Response(JSON.stringify({ ...fx.brief, signals: { count: 3, items: [others[0]] } }));
-      if (url === "/api/brief/signals?limit=200") return new Response(JSON.stringify({ count: 3, items: [others[0], others[1]], next: "c1" }));
-      if (url === "/api/brief/signals?limit=200&after=c1") return new Response(JSON.stringify({ count: 3, items: [code], next: null }));
+      if (url === "/api/brief") return new Response(JSON.stringify({ ...fx.brief, signals: { count: 3, items: [others[0]], mailed: { "s-0": "A" } } }));
+      if (url === "/api/brief/signals?limit=200") return new Response(JSON.stringify({ count: 3, items: [others[0], others[1]], mailed: { "s-0": "A", "s-1": "B" }, next: "c1" }));
+      if (url === "/api/brief/signals?limit=200&after=c1") return new Response(JSON.stringify({ count: 3, items: [code], mailed: { "s-901": "C" }, next: null }));
       return new Response("{}", { status: 404 });
     };
     const brief = await loadBrief();
     assert.deepEqual(brief.signals.items.map((i) => i.id), ["s-0", "s-1", "s-901"]);
+    assert.deepEqual(brief.signals.mailed, { "s-0": "A", "s-1": "B", "s-901": "C" });
     // A complete section needs no more calls.
     asked.length = 0;
     globalThis.fetch = async (url) => (asked.push(url), new Response(JSON.stringify(fx.brief)));

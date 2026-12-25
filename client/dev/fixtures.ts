@@ -94,7 +94,7 @@ export const brief: Brief = {
   records: { receipt: 1, booking: 1 },
   // The feed example is bundled by rule 3 ("Bundle the feed"), so it is only in its bundle.
   feed: of([]),
-  signals: of(byForm("signal")),
+  signals: { ...of(byForm("signal")), mailed: { "s-901": "2026-11-16T09:00:00Z" } },
   strangers: of(strangers),
   gate,
   declined: ignored.count,
