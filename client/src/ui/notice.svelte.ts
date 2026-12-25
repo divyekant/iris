@@ -15,7 +15,7 @@ export type Notice = {
   bad?: boolean;
 };
 
-// The person sees the newest, at the end. Behind it stand those that still have an Undo, and the last trouble.
+// The person sees the newest, at the end. Behind it stand those that still have an Undo, and each trouble.
 let all = $state.raw<Notice[]>([]);
 let timer: ReturnType<typeof setTimeout> | undefined;
 // What keeps the notice there: the pointer or the keyboard of the person is on it.
@@ -31,9 +31,10 @@ function wait(): void {
   if (now && !now.bad && !held.size) timer = setTimeout(hush, now.undo || now.step ? 7000 : 4000);
 }
 
-/** Say it. */
+/** Say it. The same trouble again takes the place of the old one. */
 export function tell(next: Notice): void {
-  change(() => (all = [...all.filter((n) => (n.bad ? !next.bad : n.undo)), next]));
+  const same = (n: Notice) => n.text === next.text && n.about === next.about;
+  change(() => (all = [...all.filter((n) => (n.bad ? !(next.bad && same(n)) : n.undo)), next]));
   wait();
 }
 

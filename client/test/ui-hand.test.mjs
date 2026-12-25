@@ -324,6 +324,24 @@ test("a notice goes by itself, but not while you are at it, and the keyboard goe
   await page.close();
 });
 
+test("each trouble stays until the person closes it or takes its step, whatever comes after it", async () => {
+  const page = await start("#/brief");
+  const tell = (about, more = {}) => page.evaluate(async ([about, more]) => (await import("/src/ui/notice.svelte.ts")).tell({ text: "Iris could not save that", about, bad: true, step: { label: "Try again", act: () => (window.again ??= []).push(about) }, ...more }), [about, more]);
+  const now = () => notice(page).locator("p").innerText().then((t) => t.split("\n").at(-1));
+  await tell("The first");
+  await tell("The second");
+  await tell("The row", { text: "Done", bad: false });
+  // The same trouble again is one notice.
+  await tell("The first");
+  assert.equal(await now(), "The first");
+  await button(page, "Try again").tap();
+  assert.equal(await now(), "The second", "Its step ends the first trouble, and not the other one.");
+  await button(page, "Try again").tap();
+  assert.equal(await notice(page).count(), 0);
+  assert.deepEqual(await page.evaluate(() => window.again), ["The first", "The second"]);
+  await page.close();
+});
+
 test("a notice covers no answer of the page and not the bar of the phone", async () => {
   for (const [options, hash] of [[{ ...DESKTOP, isMobile: false }, "#/brief/c-3"], [{ viewport: { width: 1000, height: 700 }, isMobile: false }, "#/brief/c-3"], [{ viewport: { width: 320, height: 640 } }, "#/brief/c-3"], [{}, "#/brief/c-2"]]) {
     const page = await start(hash, options);
