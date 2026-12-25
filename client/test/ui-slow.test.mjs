@@ -47,9 +47,12 @@ test("the quiet line opens the page, and the page says when Iris tries again", a
 test("the quiet line does not wait for the brief", async () => {
   const page = await browser.newPage({ ...DESKTOP, timezoneId: "Europe/London" });
   page.setDefaultTimeout(5000);
-  // Only the status answers.
   await page.route("**/api/**", (route) => (new URL(route.request().url()).pathname === "/api/status" ? route.fallback() : new Promise(() => {})));
-  await page.route("**/api/status", async (route) => route.fulfill({ json: { ...(await (await route.fetch()).json()), accounts: [], waits_model: 0, model_fails: true } }));
+  // Only the status answers, and it has no row of its own for the list.
+  await page.route("**/api/status", async (route) => {
+    const now = await (await route.fetch()).json();
+    await route.fulfill({ json: { ...now, accounts: now.accounts.map((a) => ({ ...a, state: null })), waits_model: 0, model_fails: true } });
+  });
   await page.goto(`${base}?look=new#/brief`);
   await hint(page).waitFor();
   await page.getByRole("heading", { name: "Your brief comes now." }).waitFor();
