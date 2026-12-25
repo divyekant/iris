@@ -265,6 +265,24 @@ test("the engine did it and the next read fails: Undo is there all the same", as
   await page.close();
 });
 
+test("the engine took Done back and the next read fails: the page does not say that the bundle is empty", async () => {
+  const answers = engine(letters(3));
+  const page = await at(PHONE, answers, BUNDLE);
+  await button(page, "Done with all").click();
+  await button(page, "Undo").waitFor();
+  await page.getByText("You find them in Activity.").waitFor();
+  page.answers = { ...answers, "brief/bundle-3": 503 };
+  await button(page, "Undo").click();
+  await page.getByText("Iris took your answer back, but it could not read this again.").waitFor();
+  assert.equal(await page.getByText("New mail that your rule puts here").count(), 0);
+  page.answers = answers;
+  await page.clock.runFor(61_000);
+  await lines(page).nth(2).waitFor();
+  await button(page, "Done with all").waitFor();
+  assert.deepEqual(page.errors, []);
+  await page.close();
+});
+
 test("an answer that fails is not the answer of before: the new thing stays, with its Done", async () => {
   const items = letters(3);
   const answers = engine(items);

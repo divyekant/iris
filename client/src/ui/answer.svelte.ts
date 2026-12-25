@@ -146,7 +146,13 @@ export function answer(page: string, said: string, doc: Doc, work: () => Promise
   if (steps.get(page)?.now === "back") return void runs.get(page)?.then(() => answer(page, said, doc, work, side, as), () => {});
   if (steps.get(page)?.now) return;
   const told = (find(known(), [page])?.told ?? []).filter((id) => id !== page);
-  settle(page, said, side, run(page, "goes", told, doc, work, (id) => (id.startsWith("n-") ? doneNotice(id) : removeWatch(id)), "Iris could not save your answer. Try again.", as));
+  const over = [page];
+  const ends = async (id: string) => {
+    const made = await (id.startsWith("n-") ? doneNotice(id) : removeWatch(id));
+    over.push(id);
+    return made;
+  };
+  settle(page, said, side, run(page, "goes", told, doc, work, ends, "Iris could not save your answer. Try again.", as).then(() => over));
 }
 
 /** The person takes the answer back. Its notices and its watches come back with it. */

@@ -113,7 +113,8 @@
         {/each}
       </ul>
       {#if it.count > items.length}<p class="note"><Btn label={it.count - items.length > MORE ? "Show more" : `Show all ${it.count.toLocaleString("en-US")}`} busy={busy ? "Loading" : ""} tiny act={() => void grow()} /></p>{/if}
-    {:else if !done}
+    {:else if !done && !did.late}
+      <!-- After an Undo with no read, the page does not know what is here. `did.wrong` says that. -->
       <p class="note">New mail that your rule puts here comes to your brief.</p>
     {/if}
     <!-- The new things come first, and the way back of the last Done stays. -->
