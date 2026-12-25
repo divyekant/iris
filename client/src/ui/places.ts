@@ -4,10 +4,10 @@ import Activity from "./places/Activity.svelte";
 import ActivityHistory from "./places/ActivityHistory.svelte";
 import ActivityJobs from "./places/ActivityJobs.svelte";
 import ActivityOutbox from "./places/ActivityOutbox.svelte";
+import MailPage from "./places/MailPage.svelte";
 import Brief from "./places/Brief.svelte";
 import Ask from "./places/Ask.svelte";
 import Change from "./places/Change.svelte";
-import MailPage from "./places/MailPage.svelte";
 
 /** The lists: "find" is the main list of Find, and "find/todo" is its list "To do". */
 export const LISTS: Record<string, Component | undefined> = {
