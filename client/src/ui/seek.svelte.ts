@@ -6,6 +6,7 @@ import { change } from "./motion";
 import { nav, pick } from "./nav.svelte.ts";
 import { screen } from "./screen.svelte.ts";
 import { begin, told } from "./talk";
+import { watching } from "./watch.svelte.ts";
 
 /** How many mails the list shows first, and how many the engine gives at most. */
 const FIRST = 12;
@@ -15,7 +16,7 @@ const PAUSE = 600;
 
 /** `error`: why there is no answer, in words for the person, or null. It is empty when the frame says it. */
 type Answer = Required<Hits> & { q: string; limit: number; error: string | null; status: number };
-const nothing = (q: string, limit = 0): Answer => ({ q, limit, messages: [], hostile: [], error: null, status: 0 });
+const nothing = (q: string, limit = 0): Answer => ({ q, limit, messages: [], hostile: [], watch: null, error: null, status: 0 });
 
 class Seek {
   text = $state("");
@@ -78,6 +79,7 @@ class Seek {
       if (q.trim()) {
         try {
           next = { ...next, ...(await get<Hits>(`search?q=${encodeURIComponent(q)}&open=true&limit=${limit}`)) };
+          if (next.watch) watching.gave[q.trim()] = next.watch;
         } catch (e) {
           next = { ...next, error: own(e), status: (e as { status?: number }).status ?? 0 };
         }

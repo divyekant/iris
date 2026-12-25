@@ -187,7 +187,7 @@ test("desktop: Find opens with the cursor in the field, no page, the lists, and 
   const page = await start(DESKTOP, "#/find");
   await page.getByRole("heading", { name: "Ask your mail." }).waitFor();
   assert.equal(await page.evaluate(() => document.activeElement.ariaLabel), "Search or ask");
-  assert.deepEqual(await heads(page), ["Lately"]);
+  assert.deepEqual(await heads(page), ["Lately", "Iris watches for"]);
   assert.deepEqual(await list(page).locator(".doors button").allInnerTexts(), ["Topics", "To do", "Conversations", "Receipts and files", "To read", "Alerts"]);
   assert.equal(await page.evaluate(() => location.hash), "#/find", "Iris opens nothing that nobody chose.");
   assert.deepEqual(await misfits(page), []);
@@ -201,11 +201,11 @@ test("the results follow the words, and the words stay for the next visit", asyn
   const page = await start(DESKTOP, "#/find");
   await field(page).fill("vis");
   await row(page, /Your visa application: decision/).waitFor();
-  assert.deepEqual(await heads(page), ["In your mail", "Ask Iris"]);
+  assert.deepEqual(await heads(page), ["In your mail", "Ask Iris", "From now on"]);
   // A word that is complete finds only that word.
   await field(page).fill("vis ");
   await list(page).getByText("No mail has these words. Iris can still try to answer.").waitFor();
-  assert.deepEqual(await heads(page), ["Ask Iris"]);
+  assert.deepEqual(await heads(page), ["Ask Iris", "From now on"]);
   await field(page).fill("visa");
   await row(page, /Your visa application: decision/).waitFor();
   const places = page.getByRole("navigation", { name: "Places" });
@@ -228,7 +228,7 @@ test("a topic can have the words when no mail has them, and Iris says so", async
   await hold(page, (route) => route.fulfill({ json: { messages: [], hostile: [] } }));
   await field(page).fill("tokyo");
   await list(page).getByText("No mail has these words. Iris can still try to answer.").waitFor();
-  assert.deepEqual(await heads(page), ["Topics", "Ask Iris"]);
+  assert.deepEqual(await heads(page), ["Topics", "Ask Iris", "From now on"]);
   await page.close();
 });
 
@@ -308,6 +308,27 @@ test("Find reads what is new when the person comes back from another window that
   assert.equal(await page.evaluate(() => document.visibilityState), "visible");
   await page.evaluate(() => window.dispatchEvent(new Event("focus")));
   await row(page, /A new alert/).waitFor();
+  await page.close();
+});
+
+test("a list that Iris could not read again stays, and says that it can be old", async () => {
+  const page = await start(DESKTOP, "#/find");
+  const rows = list(page).locator(".group", { hasText: "Lately" }).getByRole("button");
+  await rows.first().waitFor();
+  const before = await rows.allInnerTexts();
+  const place = (name) => page.getByRole("navigation").getByRole("button", { name }).click();
+  await place("Settings");
+  let bad = true;
+  for (const path of [/api\/items\?/, /api\/matters/]) await page.route(path, (route) => (bad ? route.fulfill({ status: 500, json: { error: "The store is busy." } }) : route.continue()));
+  await place("Find");
+  await list(page).getByText("Iris could not read this list again, so it can be old. The store is busy.").waitFor();
+  assert.deepEqual(await rows.allInnerTexts(), before);
+  await field(page).fill("kyoto");
+  await list(page).getByText("Iris could not read your topics again, so they can be old. The store is busy.").waitFor();
+  await field(page).fill("");
+  bad = false;
+  await list(page).getByRole("button", { name: "Try again" }).click();
+  await list(page).getByText(/can be old/).waitFor({ state: "detached" });
   await page.close();
 });
 

@@ -1,13 +1,13 @@
 <!--
-  Find: one field that searches and asks. Without words, it shows the lists and what came lately.
-  With words, it shows what Iris found and the way to ask.
+  Find: one field that searches and asks. Without words, it shows the lists, what came lately and
+  what Iris watches for. With words, it shows what Iris found, the way to ask, and a watch for new mail.
 -->
 <script lang="ts">
   import { tick, untrack } from "svelte";
-  import { lately, mailRow, newest } from "../find";
+  import { lately, mailRow, newest, watchHint, watchRow } from "../find";
   import type { IconName } from "../icons";
   import { BACK, live } from "../load.svelte.ts";
-  import { nav, show } from "../nav.svelte.ts";
+  import { nav, pick, show } from "../nav.svelte.ts";
   import { ticking } from "../now.svelte.ts";
   import Btn from "../parts/Btn.svelte";
   import Group from "../parts/Group.svelte";
@@ -19,12 +19,16 @@
   import { screen } from "../screen.svelte.ts";
   import { askIris, MOST, seek } from "../seek.svelte.ts";
   import { source } from "../sources";
+  import type { Watch } from "../../watches";
+  import type { Thing } from "../brief";
   import { onward, walks } from "../walk.svelte.ts";
+  import { ending, placed, start, starts, stopped, stopping, watchFor } from "../watch.svelte.ts";
   import Seek from "./Seek.svelte";
 
   const DOORS: [list: string, icon: IconName][] = [["topics", "topic"], ["todo", "tick"], ["conversations", "talk"], ["records", "receipt"], ["reading", "reading"], ["alerts", "bell"]];
 
   const last = live("lately", BACK, newest);
+  const watches = source("watches");
   const matters = source("matters");
   $effect(() => {
     seek.matters = [...(matters.data?.confirmed ?? []), ...(matters.data?.proposed ?? [])];
@@ -36,15 +40,34 @@
   // A code goes away at its minute, and "Yesterday" is another day after midnight.
   const time = ticking(() => last.data ?? []);
   const news = $derived(lately(last.data ?? [], time.now));
+  const waiting = $derived((watches.data ?? []).filter((w) => !stopped(w.id, true)));
+  // Each row keeps its place until the lists of Find open again. A new watch of another window comes at the end.
+  let kept: Watch[] = [];
+  let visit = $state(0);
+  $effect(() => {
+    if (searches) [kept, visit] = [[], untrack(() => visit) + 1];
+  });
+  const watched = $derived.by(() => {
+    void visit;
+    kept = placed(kept, watches.data ?? []);
+    return kept.map((w): Thing => {
+      const row = watchRow(w, time.now);
+      return waiting.includes(w) ? row : { ...row, sub: ending(w.id), calm: true };
+    });
+  });
   const mails = $derived(seek.hits.map((mail) => mailRow(mail, seek.hostile.has(mail.id), time.now)));
   // The newest mail is what Enter opens. The topics come next, so that a long list of mails does not hide them.
   const found = $derived([...mails.slice(0, 1), ...seek.topics, ...mails.slice(1)]);
   const none = $derived(seek.done && !mails.length && !seek.trouble);
   // What comes first is what Enter does.
   const asks = $derived(seek.question || !found.length || nav.page === "ask");
-  walks(() => ({ pages: (searches ? found : news).map((t) => t.id) }));
+  const same = $derived(watchFor(waiting, seek.text));
+  /** The person stopped the watch for these words, and the engine still has it. */
+  const undoes = $derived(stopping(watches.data ?? [], seek.text));
+  walks(() => ({ pages: (searches ? found : [...news, ...watched.filter((t) => !t.calm || t.id === nav.page)]).map((t) => t.id) }));
 
-  const fails = $derived([last, matters].filter((l) => l.error && !l.data));
+  // The one with no answer comes first. The others show their last answer, which can be old.
+  const fails = $derived([last, watches, matters].filter((l) => l.error).sort((a, b) => Number(!!a.data) - Number(!!b.data)));
   let box: HTMLElement;
   async function more() {
     const from = document.activeElement;
@@ -82,21 +105,34 @@
         {#if seek.full}<p class="next fine muted">These are the newest {MOST}. Add a word to find an older mail.</p>{/if}
       </Group>
     {/if}
-    {#if matters.error && !matters.data}
+    {#if matters.error}
       <div class="found" role="status">
-        <p class="fine">Iris could not search your topics. {matters.error}</p>
+        <p class="fine">{matters.data ? "Iris could not read your topics again, so they can be old." : "Iris could not search your topics."} {matters.error}</p>
         <Btn label="Try again" tiny act={() => void matters.again()} />
       </div>
     {/if}
     {#if !asks}{@render ask()}{/if}
+    <!-- A question is not in a mail word for word, so a watch for it finds nothing. -->
+    {#if !seek.question && !seek.trouble}
+      <Group title="From now on">
+        {#if same}
+          <Row id="watch" title="Iris watches for these words" sub={watchRow(same, time.now).sub} face={{ icon: "bell", square: true }} on={nav.page === same.id} act={() => pick(same.id)} />
+        {:else if undoes}
+          <Row id="watch" title="Undo: watch for these words" sub="You stopped this watch" face={{ icon: "bell", square: true }} act={() => void start(watches, seek.text)} />
+        {:else}
+          <Row id="watch" title="Tell me when a new mail matches" sub={starts(seek.text) ? "Iris starts to watch" : watchHint(seek.text)} face={{ icon: "bell", square: true }} act={() => void start(watches, seek.text)} />
+        {/if}
+      </Group>
+    {/if}
   {:else}
     <div class="doors" data-k="doors">
       {#each DOORS as [list, icon] (list)}<button type="button" onclick={() => show(list)}><Icon name={icon} line={1.6} /><strong>{NAMES[list]}</strong></button>{/each}
     </div>
     {#if news.length}<Group title="Lately"><Rows things={news} /></Group>{/if}
+    {#if watched.length}<Group title="Iris watches for"><Rows things={watched} /></Group>{/if}
     {#if fails.length}
       <div class="found" role="status">
-        <p class="fine">Iris could not read this list. {fails[0].error}</p>
+        <p class="fine">{fails[0].data ? "Iris could not read this list again, so it can be old." : "Iris could not read this list."} {fails[0].error}</p>
         <Btn label="Try again" tiny act={() => fails.forEach((l) => void l.again())} />
       </div>
     {/if}
