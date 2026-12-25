@@ -511,7 +511,10 @@ async fn lists_each_action_that_a_rule_decided() {
         want.insert(0, format!("cs-{cs}"));
     }
     let (_, b) = get(&s, "/api/brief").await;
-    assert_eq!(b["handled"], json!({"count": 10, "verbs": {"archive": 10}}));
+    assert_eq!(
+        b["handled"],
+        json!({"count": 10, "verbs": {"archive": 10}, "today": 0})
+    );
     let mut got = Vec::new();
     let mut after = String::new();
     loop {
@@ -569,7 +572,10 @@ async fn lists_each_action_that_a_rule_decided() {
     })
     .unwrap();
     let (_, b) = get(&s, "/api/brief").await;
-    assert_eq!(b["handled"], json!({"count": 6, "verbs": {"archive": 6}}));
+    assert_eq!(
+        b["handled"],
+        json!({"count": 6, "verbs": {"archive": 6}, "today": 0})
+    );
     let (_, p) = get(&s, "/api/handled?limit=200").await;
     assert_eq!(p["count"], 3);
     let states: Vec<&str> = p["actions"]

@@ -947,6 +947,11 @@ it. The line lists the newest 200 entries with such messages that the
 person did not dismiss, and counts the messages of these entries. A
 dismissal covers the entries that the line listed; an older entry then
 shows in the next line, and an entry that fails later shows in a new line.
+The API also gives the count of the older entries (`more`) and of their
+messages (`older`). In the new look, the row "Check 12 mails in your mailbox"
+and its page count these messages too, so the page never says that all is
+checked while an older entry waits. An answer there still covers only the
+entries that stood on the page.
 The line leaves out an account in `removing` or `removed`. While an
 entry is `writing` (for example, a later read of the recovery failed, and
 the recovery waits to try again), the line counts the messages that the
