@@ -173,13 +173,19 @@ fn find_gives_known_people_by_the_start_of_a_word() {
     }
     c.put("t5", &[], "From: Dana Stranger <dana@stranger.example>");
     let find = |text: &str, limit| {
-        let found = c.store.read(|r| Ok(iris_senders::find(r, text, limit)?));
+        let found = c
+            .store
+            .read(|r| Ok(iris_senders::find(r, text, &[], limit)?));
         let found: Vec<String> = found.unwrap().into_iter().map(|(a, _)| a).collect();
         found.join(" ")
     };
     // The stranger is no known person, and `Bogdana` does not start with it.
     assert_eq!(find("DAN", 6), "sam@dana.example dana@northwind.example");
     assert_eq!(find("dan", 1), "sam@dana.example");
+    // A person that is in the mail takes no place of the limit.
+    let next =
+        |r: &rusqlite::Connection| Ok(iris_senders::find(r, "dan", &["Sam@dana.example"], 1)?);
+    assert_eq!(c.store.read(next).unwrap()[0].0, "dana@northwind.example");
     assert_eq!(find(" dana whit", 6), "dana@northwind.example");
     assert_eq!(find("ö", 6), "asa.oberg@example.org");
     assert_eq!(find("oberg@", 6), "asa.oberg@example.org");

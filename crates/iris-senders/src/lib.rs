@@ -426,13 +426,15 @@ pub fn sent_to(conn: &Connection, addr: &str) -> rusqlite::Result<bool> {
 /// first, by the date of your mail. A person that you never wrote to comes at
 /// the end. An address that is also in the table in other letter cases gives
 /// nobody if one of these rows is no person: the reads of a mail take the most
-/// cautious row too.
+/// cautious row too. An address of `without`, in any letter case, is left out
+/// before the limit.
 ///
 /// The name is the name of the sender row: a name of received mail never
 /// replaces it (issue 109). Memory holds `limit` rows, not the table.
 pub fn find(
     conn: &Connection,
     text: &str,
+    without: &[&str],
     limit: usize,
 ) -> rusqlite::Result<Vec<(String, Option<String>)>> {
     let text = lower(text.trim());
@@ -452,6 +454,7 @@ pub fn find(
     while let Some(r) = rows.next()? {
         let (address, name): (String, Option<String>) = (r.get(0)?, r.get(1)?);
         if !(starts(&address, &text) || name.as_deref().is_some_and(|n| starts(n, &text)))
+            || without.iter().any(|w| w.eq_ignore_ascii_case(&address))
             || other.exists([&address])?
         {
             continue;

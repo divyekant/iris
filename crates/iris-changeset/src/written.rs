@@ -59,6 +59,10 @@ pub struct Press<'a> {
     /// of an account that is not Gmail is ignored: the press makes a new
     /// draft.
     pub draft: Option<&'a str>,
+    /// The [`draft_version`] of `draft` that the person saw. With `None`,
+    /// the press changes the draft of now. The request hash leaves it out,
+    /// so a second try of the press finds the first one.
+    pub version: Option<&'a str>,
 }
 
 /// What [`write_mail`] did.
@@ -87,6 +91,22 @@ pub enum Refusal {
     },
     /// An earlier press with this key was another mail.
     KeyTaken,
+    /// The draft is not at the version that the person saw.
+    Stale,
+}
+
+/// The version of the words of the draft `draft` (a row ID): another one
+/// after each change of the draft and after each new action on it, because a
+/// press has newer words before its apply. `None` with no draft.
+pub fn draft_version(c: &Connection, draft: i64) -> rusqlite::Result<Option<String>> {
+    c.query_row(
+        "SELECT updated_at || '.' || hash || '.' ||
+                (SELECT coalesce(max(action_id), 0) FROM action_draft WHERE draft_id = d.id)
+         FROM draft d WHERE id = ?1",
+        [draft],
+        |r| r.get(0),
+    )
+    .optional()
 }
 
 /// The hash of a press: the target and the args, as canonical JSON
@@ -145,6 +165,10 @@ pub fn write_mail(
         };
         if let Some(d) = press.draft {
             if change_target(c, d, &press.mail).map_err(|why| refuse(Refusal::Denied(why)))? {
+                let row = parse_id(d).map_or(0, |(_, row)| row);
+                if press.version.is_some() && draft_version(c, row)?.as_deref() != press.version {
+                    return Err(refuse(Refusal::Stale));
+                }
                 target = d;
             }
         }
