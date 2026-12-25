@@ -1,0 +1,413 @@
+// The page "Write" of the new look (client/src/ui/places/Write.svelte) with a fake engine: a new mail, a draft
+// that the person opens again, and what the engine gets. The way after Send is in ui-reply.test.mjs.
+import { test, beforeEach, afterEach } from "node:test";
+import assert from "node:assert/strict";
+import { load, mount, until } from "./mount.mjs";
+
+Object.defineProperty(globalThis, "sessionStorage", { configurable: true, value: window.sessionStorage });
+Object.assign(globalThis, { history: window.history, location: window.location });
+window.Element.prototype.scrollIntoView ??= () => {}; // happy-dom has none.
+const { again, forget } = await load("/src/ui/load.svelte.ts");
+const { nav, open: go } = await load("/src/ui/nav.svelte.ts");
+const { undo, hush } = await load("/src/ui/notice.svelte.ts");
+const store = (place, value) => (value === undefined ? JSON.parse(window.sessionStorage.getItem(`iris.write.${place}`) ?? "null") : window.sessionStorage.setItem(`iris.write.${place}`, JSON.stringify(value)));
+const dana = { name: "Dana Whitfield", address: "dana@acme.example" };
+const START = {
+  account: "a-1", parent: { id: "m-9", from: dana, date: "2026-11-17T09:12:00Z", text: "Can you sign?" }, to: [dana.address], cc: [], all: [], subject: "Re: Contract", topic: "Contract",
+  conversation: [{ id: "m-9", from: dana, date: "2026-11-17T09:12:00Z", to: "you@example.com", you: false, hostile: false, text: "Can you sign?", cut: false }], earlier: 0,
+};
+const DRAFT = { draft: "d-7", account: "a-2", thread: null, to: ["sam@new.example"], cc: ["lena@new.example"], bcc: [], subject: "The quote", body: "Hi Sam", attachments: [{ sha256: "aa", name: "quote.pdf", type: "application/pdf", size: 2048 }], change: "update" };
+
+let engine, sent;
+beforeEach(() => {
+  window.sessionStorage.clear();
+  forget();
+  hush();
+  sent = [];
+  engine = {
+    accounts: [{ id: 1, address: "you@example.com", provider: "gmail", state: "read_only" }, { id: 2, address: "you@work.example", provider: "gmail", state: null }, { id: 3, address: "you@third.example", provider: "gmail", state: null }],
+    drafts: { "d-7": [200, DRAFT], "d-18": [200, { ...DRAFT, draft: "d-18" }] }, write: () => [201, { write: "cs-5" }],
+    way: { state: "waiting", draft: "d-3", sending: true, leaves_at: new Date(Date.now() + 60_000).toISOString() },
+  };
+  globalThis.fetch = async (url, init = {}) => {
+    const path = String(url).replace(/^\/api\//, "");
+    if (init.method === "POST") sent.push({ path, body: typeof init.body === "string" ? JSON.parse(init.body) : undefined });
+    const answer = path === "attachments" ? await engine.file : init.method === "POST" ? (path === "write" ? engine.write(sent.at(-1).body) : ((engine.way = { state: "stopped", reason: "Cancelled in the outbox.", draft: engine.into ?? "d-3", change: engine.stopped ?? "update" }), [200, {}]))
+      : path === "status" ? [200, { accounts: engine.accounts, messages: {} }]
+      : path === "outbox" ? [200, { sending: { on: true, since: null }, count: 0, sends: [], next: null }]
+      : path === "threads/t-1/reply" ? [200, START]
+      : path.startsWith("write/") ? [200, engine.way]
+      : path.startsWith("drafts/") ? (engine.drafts[path.slice(7)] ?? [404, { error: "Not found." }])
+      : [404, { error: "Not found." }];
+    return new Response(JSON.stringify(answer[1]), { status: answer[0], headers: { "content-type": "application/json" } });
+  };
+});
+const warned = [];
+console.warn = (...parts) => warned.push(parts.join(" "));
+afterEach(() => assert.deepEqual(warned.splice(0), []));
+
+const open_ = [];
+// The client keeps a mail that did not leave, so each test ends with an empty page.
+afterEach(async () => {
+  for (const page of [...open_]) {
+    (page.button("Write another mail") ?? page.button("Discard"))?.click();
+    page.flushSync();
+    page.destroy();
+  }
+});
+async function open(id = "write") {
+  const app = await mount("/src/ui/places/Write.svelte", { id, every: 5 });
+  const field = (name) => app.target.querySelector(`[name="${name}"]`);
+  const button = (name) => [...app.target.querySelectorAll("button")].find((b) => (b.getAttribute("aria-label") ?? b.textContent.trim()) === name);
+  const type = (name, value) => ((field(name).value = value), field(name).dispatchEvent(new window.Event(name === "from" ? "change" : "input", { bubbles: true })), app.flushSync());
+  const page = {
+    ...app, field, button, type,
+    press: async (name) => (await until(() => (app.flushSync(), button(name))), button(name).click(), app.flushSync()),
+    says: (text) => until(() => (app.flushSync(), app.target.textContent.replace(/\s+/g, " ").includes(text))),
+    destroy: () => (open_.includes(page) && open_.splice(open_.indexOf(page), 1), app.destroy()),
+  };
+  open_.push(page);
+  await until(() => (app.flushSync(), app.target.querySelector("h1")?.textContent && (field("from") || button("Reply to all") || app.target.querySelector(".answers, .mine"))));
+  return page;
+}
+/** The person writes a whole mail. */
+function compose(page, to = "dana@acme.example ") {
+  page.type("to", to);
+  page.type("subject", "Offer");
+  page.type("body", "Hello Dana");
+}
+
+test("Send goes to the first line that waits, and the engine gets a new mail of the account that can send", async () => {
+  const page = await open();
+  for (const [name, says] of [["to", "Write an address."], ["subject", "Write a subject."], ["body", "Write your mail first."]]) {
+    await page.press("Send");
+    await page.says(says);
+    await until(() => document.activeElement === page.field(name));
+    page.type(name, name === "to" ? "dana@acme.example " : "Offer");
+    assert.ok(!page.target.textContent.includes(says));
+  }
+  assert.equal(sent.length, 0);
+  await page.press("Send");
+  await page.says("This mail leaves soon");
+  const { key, ...mail } = sent[0].body;
+  assert.match(key, /^[\w-]{16,64}$/);
+  assert.deepEqual(mail, { account: "a-2", subject: "Offer", to: ["dana@acme.example"], cc: [], body: "Offer", flags: [] });
+  assert.equal(page.target.querySelector("h1").textContent, "Offer");
+  await page.press("Stop it");
+  await page.says("Stopped. It does not leave.");
+  assert.deepEqual([page.field("subject").value, page.field("body").value, page.field("from").value], ["Offer", "Offer", "a-2"]);
+  // Another account does not have this draft.
+  page.type("from", "a-3");
+  engine.way = { state: "saving" };
+  await page.press("Send");
+  const next = await until(() => sent.filter((x) => x.path === "write")[1]);
+  assert.deepEqual([next.body.account, next.body.draft], ["a-3", undefined]);
+  assert.notEqual(next.body.key, key);
+});
+
+test("an account that cannot send says why, and the words wait behind it", async () => {
+  const page = await open();
+  compose(page);
+  page.type("from", "a-1");
+  await page.says("Iris can read you@example.com, but it cannot send from it.");
+  assert.ok(!page.field("body") && !page.button("Send"));
+  page.type("from", "a-2");
+  assert.equal(page.field("body").value, "Hello Dana");
+});
+
+test("the account of a mail that you write does not change when it cannot send any more", async () => {
+  engine.accounts[0].state = null;
+  const page = await open();
+  assert.equal(page.field("from").value, "a-1");
+  compose(page);
+  engine.accounts = engine.accounts.map((a) => (a.id === 1 ? { ...a, state: "needs_sign_in" } : a));
+  await again("status");
+  await page.says("Iris cannot send from you@example.com until you sign in again.");
+  assert.equal(page.field("from").value, "a-1");
+  page.type("from", "a-2");
+  assert.equal(page.field("body").value, "Hello Dana");
+});
+
+test("an account that Iris removes now sends nothing: it is no choice, and its mail waits for another one", async () => {
+  const [first, second] = engine.accounts;
+  engine.accounts = [{ ...first, state: "removing" }, second];
+  let page = await open();
+  assert.ok(!page.target.textContent.includes(first.address));
+  compose(page);
+  engine.accounts = [{ ...first, state: null }, { ...second, state: "removing" }];
+  await again("status");
+  await page.says("The account of this mail is not in Iris any more.");
+  assert.equal(page.field("body").value, "Hello Dana");
+  await page.press("Discard");
+  page.destroy();
+  engine.accounts = [{ ...first, state: "removing" }];
+  forget();
+  page = await mount("/src/ui/places/Write.svelte", { id: "write" });
+  await until(() => (page.flushSync(), page.target.textContent.includes("Add an account first.")));
+  page.destroy();
+  page = await mount("/src/ui/places/Write.svelte", { id: "write/t-1" });
+  await until(() => (page.flushSync(), page.target.textContent.includes("The account of this conversation is not in Iris any more")));
+  assert.equal(page.target.querySelector("textarea"), null);
+  page.destroy();
+});
+
+test("a mail whose account went away keeps its words, and waits for another account", async () => {
+  for (const rest of [engine.accounts.filter((a) => a.id !== 3), [engine.accounts[1]]]) {
+    let page = await open();
+    page.type("from", "a-3");
+    compose(page);
+    page.destroy();
+    engine.accounts = rest;
+    forget();
+    page = await open();
+    await page.says("The account of this mail is not in Iris any more.");
+    assert.equal(page.field("body").value, "Hello Dana");
+    await page.press("Send");
+    assert.deepEqual(sent, []);
+    await until(() => document.activeElement === page.field("from"));
+    page.type("from", "a-2");
+    await page.press("Send");
+    await until(() => sent.length);
+    assert.equal(sent[0].body.account, "a-2");
+    await page.press("Write another mail");
+    page.destroy();
+    engine.accounts = [...rest, { id: 3, address: "you@third.example", provider: "gmail", state: null }];
+    sent.length = 0;
+    forget();
+  }
+});
+
+test("a day that you write in a new mail or change in a draft is not a day of Iris", async () => {
+  for (const id of ["write", "write/d-7"]) {
+    const page = await open(id);
+    page.type("body", "Hello Dana, can we meet on Wednesday or December 24?");
+    assert.ok(!page.target.textContent.includes("from Iris"));
+    await page.press("Discard");
+    page.destroy();
+  }
+});
+
+test("with no account there is no field, only the way to add one", async () => {
+  engine.accounts = [];
+  const page = await mount("/src/ui/places/Write.svelte", { id: "write" });
+  await until(() => (page.flushSync(), page.target.textContent.includes("Add an account first.")));
+  assert.equal(page.target.querySelector("textarea"), null);
+  page.destroy();
+});
+
+test("the words stay when the page closes, and Discard has Undo until you begin again", async () => {
+  let page = await open();
+  assert.ok(!page.button("Discard"));
+  compose(page, "dana@acme.example, sam@");
+  page.destroy();
+  page = await open();
+  assert.deepEqual([page.field("to").value, page.field("subject").value, page.field("body").value], ["sam@", "Offer", "Hello Dana"]);
+  await page.press("Discard");
+  assert.deepEqual([page.field("subject").value, page.field("body").value, store("new")], ["", "", null]);
+  // Undo works on another page of the same mail too.
+  page.destroy();
+  page = await open();
+  undo();
+  page.flushSync();
+  assert.equal(page.field("body").value, "Hello Dana");
+  await page.press("Discard");
+  page.type("body", "Other words");
+  undo();
+  page.flushSync();
+  assert.equal(page.field("body").value, "Other words");
+});
+
+test("a file that comes after Discard is not in the next mail", async () => {
+  const page = await open();
+  compose(page, "dana@acme.example");
+  let came;
+  engine.file = new Promise((done) => (came = done));
+  const input = page.target.querySelector("input[type=file]");
+  Object.defineProperty(input, "files", { configurable: true, value: [new window.File(["x"], "offer.pdf"), new window.File(["y"], "second.pdf")] });
+  input.dispatchEvent(new window.Event("change", { bubbles: true }));
+  await until(() => sent.some((s) => s.path.startsWith("attachments")));
+  await page.press("Discard");
+  // The next mail does not wait for that file.
+  compose(page, "sam@acme.example");
+  await page.press("Send");
+  assert.equal((await until(() => sent.find((s) => s.path === "write"))).body.attachments, undefined);
+  await page.press("Write another mail");
+  came([200, { sha256: "bb", name: "offer.pdf", type: "application/pdf", size: 1 }]);
+  await new Promise((r) => setTimeout(r, 40));
+  page.flushSync();
+  assert.ok(!page.target.textContent.includes("offer.pdf"));
+  assert.equal(sent.filter((s) => s.path === "attachments").length, 1);
+  assert.equal(store("new"), null);
+});
+
+test("Discard throws the words of a reply away too, and Undo brings them back", async () => {
+  engine.accounts[0].state = null;
+  engine.drafts["d-22"] = [200, { ...DRAFT, draft: "d-22", account: "a-1", thread: "t-1", to: [dana.address], cc: [], attachments: [] }];
+  for (const id of ["t-1", "d-22"]) {
+    const page = await open(`write/${id}`);
+    const field = () => page.target.querySelector("textarea");
+    field().value = "My words";
+    field().dispatchEvent(new window.Event("input", { bubbles: true }));
+    page.flushSync();
+    await page.press("Discard");
+    assert.deepEqual([field().value, store(id)?.body || ""], ["", ""], id);
+    undo();
+    page.flushSync();
+    assert.equal(field().value, "My words", id);
+    await page.press("Discard");
+    page.destroy();
+    // A reply starts empty again. The draft of the engine did not change.
+    const next = await open(`write/${id}`);
+    assert.equal(next.target.querySelector("textarea").value, id === "t-1" ? "" : "Hi Sam");
+    next.destroy();
+  }
+});
+
+test("after Send, one more mail is a press away, and the first one is in the Outbox", async () => {
+  const page = await open();
+  compose(page);
+  await page.press("Send");
+  await page.says("This mail leaves soon");
+  assert.equal(store("new.taken").write, "cs-5");
+  await page.press("Write another mail");
+  await until(() => (page.flushSync(), page.field("body")));
+  assert.deepEqual([page.field("body").value, page.field("subject").value, store("new.taken")], ["", "", null]);
+});
+
+test("a mail that the old look kept opens with its own key", async () => {
+  const sig = JSON.stringify(["a-3", ["dana@acme.example"], [], [], [], "Offer", "Hello", null]);
+  store("new", { account: "a-3", to: ["dana@acme.example"], cc: [], subject: "Offer", body: "Hello", key: "0123456789abcdef-old", sig, flags: [], intent: "" });
+  const page = await open();
+  await page.press("Send");
+  const { body } = await until(() => sent[0]);
+  assert.deepEqual([body.key, body.account, body.subject], ["0123456789abcdef-old", "a-3", "Offer"]);
+  await page.says("This mail leaves soon");
+});
+
+test("a draft opens in a place of its own, and Send changes it", async () => {
+  store("new", { account: "a-2", to: [], cc: [], subject: "", body: "Another mail", key: "k", sig: "", flags: [] });
+  const page = await open("write/d-7");
+  assert.equal(page.target.querySelector("h1").textContent, "Your draft");
+  assert.deepEqual([page.field("subject").value, page.field("body").value], ["The quote", "Hi Sam"]);
+  await page.says("quote.pdf");
+  page.type("body", "Hi Sam, one more thing.");
+  await page.press("Send");
+  const { body } = await until(() => sent[0]);
+  assert.deepEqual([body.draft, body.account, body.cc, body.attachments.length], ["d-7", "a-2", ["lena@new.example"], 1]);
+  await page.says("This mail leaves soon");
+  assert.equal(store("new").body, "Another mail");
+  page.destroy();
+  // The engine does not write this draft now, and it can be gone. The mail on its way still shows.
+  for (const answer of [[200, { ...DRAFT, change: null }], [404, { error: "Not found." }]]) {
+    engine.drafts["d-7"] = answer;
+    const again = await open("write/d-7");
+    await again.says("This mail leaves soon");
+    again.destroy();
+  }
+});
+
+test("a stop gives back the words that the draft has now, not older ones", async () => {
+  const page = await open("write/d-18");
+  await page.press("Send");
+  engine.drafts["d-18"][1] = { ...engine.drafts["d-18"][1], body: "Hi Sam, from Gmail." };
+  engine.into = "d-18";
+  await page.press("Stop it");
+  await until(() => (page.flushSync(), page.field("body")?.value === "Hi Sam, from Gmail."));
+});
+
+test("the words of a stopped mail come back, also when the engine does not give the draft at once", async () => {
+  const page = await open("write/d-18");
+  await page.press("Send");
+  const good = engine.drafts["d-18"];
+  engine.drafts["d-18"] = [503, { error: "Busy." }];
+  engine.into = "d-18";
+  await page.press("Stop it");
+  await new Promise((r) => setTimeout(r, 40));
+  engine.drafts["d-18"] = good;
+  await until(() => (page.flushSync(), page.field("body")?.value === "Hi Sam"));
+});
+
+test("the account that you chose stays, also with no words", async () => {
+  engine.accounts[0].state = null;
+  let page = await open();
+  assert.equal(page.field("from").value, "a-1");
+  page.type("from", "a-3");
+  page.destroy();
+  page = await open();
+  assert.equal(page.field("from").value, "a-3");
+  page.type("body", "Hello");
+  await page.press("Discard");
+  assert.deepEqual([page.field("from").value, store("new")], ["a-1", null]);
+});
+
+test("a stop of a draft that became another draft opens that one, with the words and the way back", async () => {
+  engine.accounts[1].provider = "outlook";
+  engine.drafts["d-17"] = [200, { ...DRAFT, draft: "d-17", change: "new" }];
+  engine.drafts["d-3"] = [200, { ...DRAFT, draft: "d-3", body: "Hi Sam, one more thing.", change: "new" }];
+  go("write/d-17");
+  const page = await open("write/d-17");
+  const deep = nav.deep;
+  page.type("body", "Hi Sam, one more thing.");
+  await page.press("Send");
+  engine.stopped = "new";
+  await page.press("Stop it");
+  await until(() => nav.page === "write/d-3");
+  assert.equal(nav.deep, deep);
+  assert.deepEqual([store("d-17"), store("d-17.taken"), store("d-3").body], [null, null, "Hi Sam, one more thing."]);
+  page.destroy();
+  const next = await open("write/d-3");
+  await next.says("Stopped. It does not leave.");
+  assert.equal(next.field("body").value, "Hi Sam, one more thing.");
+  next.destroy();
+  // The first draft is as it was.
+  const first = await open("write/d-17");
+  assert.equal(first.field("body").value, "Hi Sam");
+});
+
+test("a mail of a draft that cannot change shows its end, and no field", async () => {
+  engine.accounts[0].state = null;
+  // The draft can change when the person opens it, and not any more when its send stops.
+  for (const [id, thread, next, change] of [["d-20", null, "Write another mail", null], ["d-21", "t-1", "Write a new reply", null], ["d-32", null, "Write another mail", "update"], ["d-33", "t-1", "Write a new reply", "update"]]) {
+    engine.drafts[id] = [200, { ...DRAFT, draft: id, thread, change }];
+    store(`${id}.taken`, { write: "cs-5", thread: thread ?? "", to: DRAFT.to, subject: "The quote", body: "Hi Sam", form: { account: "a-2", to: DRAFT.to, cc: [], subject: "The quote", body: "Hi Sam", key: "k", sig: "", flags: [] } });
+    engine.way = { state: "waiting", draft: id, sending: true, leaves_at: new Date(Date.now() + 60_000).toISOString() };
+    const page = await open(`write/${id}`);
+    await page.says("Leaves in");
+    // The last account goes away while the mail waits.
+    engine.accounts = thread ? engine.accounts : [];
+    engine.way = { state: "stopped", draft: id, reason: "The account is gone.", change: null };
+    await page.says("This mail did not leave. The account is gone.");
+    await until(() => (page.flushSync(), page.button(next)));
+    assert.ok(!page.button("Send") && !page.button("Stop it") && !page.target.querySelector("textarea"));
+    assert.equal(store(`${id}.taken`), null);
+    page.destroy();
+    engine.accounts = [{ id: 1, address: "you@example.com", provider: "gmail", state: null }];
+  }
+});
+
+test("a draft that cannot change says so and shows no field", async () => {
+  engine.drafts = { "d-8": [200, { ...DRAFT, draft: "d-8", change: null }], "d-9": [200, { ...DRAFT, draft: "d-9", thread: "t-1", change: null, newer_mail: true }] };
+  let page = await open("write/d-8");
+  await page.says("This draft cannot change now.");
+  assert.ok(page.button("Write a new mail"));
+  assert.equal(page.target.querySelector("textarea"), null);
+  page.destroy();
+  page = await open("write/d-9");
+  await page.says("A new mail came into its conversation.");
+  assert.ok(page.button("Write a new reply"));
+});
+
+test("a draft of a reply opens under its conversation, apart from the reply that you began", async () => {
+  engine.drafts["d-10"] = [200, { ...DRAFT, draft: "d-10", account: "a-2", thread: "t-1", to: [dana.address], cc: [], subject: "Re: Contract", body: "Yes, on Tuesday.", attachments: [] }];
+  engine.accounts[0].state = null;
+  store("t-1", { account: "a-1", to: [dana.address], cc: [], subject: "", body: "Other words", key: "k", sig: JSON.stringify([["t-1", "m-9"]]), flags: [] });
+  let page = await open("write/t-1");
+  assert.equal(page.target.querySelector("textarea").value, "Other words");
+  page.destroy();
+  page = await open("write/d-10");
+  await page.says("Can you sign?");
+  assert.equal(page.target.querySelector("textarea").value, "Yes, on Tuesday.");
+  await page.press("Send");
+  const { body } = await until(() => sent[0]);
+  assert.deepEqual([body.thread, body.parent, body.account, body.subject, body.body], ["t-1", "m-9", undefined, undefined, "Yes, on Tuesday."]);
+});

@@ -11,20 +11,35 @@ export const tidy = () => [
   action(1, "archive", 3000, 412, { why: "Newsletters that you do not open, from the last 30 days" }),
   action(2, "label", 5002, 35, { args: { label: "Receipts" }, why: "They came before you made your rule “Receipts”" }),
 ];
+/** A mail that an agent wrote, as the engine gives it while it waits: the parts that gave a flag stand alone. */
+export const reminder = (rest = {}) => ({
+  draft: "d-21", thread: "t-3000", readable: true, change: "update",
+  to: [{ address: "news@0.example" }], cc: [], subject: [{ text: "Re: Renewal for 2027" }],
+  body: [{ text: "Hi, did you have time to sign the renewal? " }, { text: "We need it by December 1.", flags: ["date"] }, { text: "\n\nThe signed copy is enough. A scan is fine." }], ...rest,
+});
+export const send = (n = 1, rest = {}) => action(n, "send", 3000, 1, { targets: { drafts: [`d-${20 + n}`] }, flags: ["date"], ...rest });
 
 /** Answer the calls of the page. `at` is the state that the test reads and changes. `fail(call)` can give a status, or "lost" for no answer after the write. */
-export async function engine(page, { mode = "apply", stopped = false, author = { kind: "triage" }, actions = tidy(), why = "Newsletters that you do not open leave the inbox. Receipts get a label. Mail from a person stays.", fail = () => 0, slow = 0 } = {}) {
+export async function engine(page, { mode = "apply", stopped = false, author = { kind: "triage" }, actions = tidy(), why = "Newsletters that you do not open leave the inbox. Receipts get a label. Mail from a person stays.", fail = () => 0, slow = 0, drafts = {}, sending = true, bcc = null } = {}) {
   const now = Date.now();
   const time = (ms) => new Date(ms).toISOString();
-  const at = { mode, stopped, calls: [], ledger: [], revisions: [{ revision: 1, why, submitted: time(now - 3 * HOUR) }], doc: { id: "cs-90", revision: 1, author, why, created: time(now - 3 * HOUR), submitted: time(now - 3 * HOUR), state: "open", actions } };
+  // The page has a clock of its own. `skip` moves the clock of the engine.
+  const at = { skip: 0, mode, stopped, sending, bcc, drafts, calls: [], ledger: [], revisions: [{ revision: 1, why, submitted: time(now - 3 * HOUR) }], doc: { id: "cs-90", revision: 1, author, why, created: time(now - 3 * HOUR), submitted: time(now - 3 * HOUR), state: "open", actions } };
   const { doc } = at;
-  const by = (state, rest = {}) => ({ state, by: "person", at: time(Date.now()), ...rest });
+  const HOLD = 60_000;
+  /** Each mail that waits to leave, with the time that it leaves. */
+  const leaves = () => doc.actions.filter((a) => a.verb === "send" && ["approved", "held"].includes(a.decision?.state)).map((a) => ({ a, draft: a.targets.drafts[0], at: Date.parse(a.decision.at) + HOLD }));
+  const by = (state, rest = {}) => ({ state, by: "person", at: time(Date.now() + at.skip), ...rest });
   /** What the engine does between two calls. */
   at.tick = () => {
     for (const a of doc.actions) {
-      if (a.decision?.state !== "approved" || at.mode === "observe" || at.stopped) continue;
+      if (!["approved", "held"].includes(a.decision?.state) || at.mode === "observe" || at.stopped) continue;
+      if (a.verb === "send") {
+        a.decision.state = "held";
+        if (!at.sending || at.bcc || Date.now() + at.skip < Date.parse(a.decision.at) + HOLD) continue;
+      }
       const id = `l-${100 + at.ledger.length}`;
-      at.ledger.push({ id, verb: a.verb, args: a.args, state: "applied", at: time(Date.now()), error: null, messages: a.resolved.messages.length, changed: a.resolved.messages.length, can_undo: true, undo_open: false, action: a });
+      at.ledger.push({ id, verb: a.verb, args: a.args, state: "applied", at: time(Date.now() + at.skip), error: null, messages: a.resolved.messages.length, changed: a.resolved.messages.length, can_undo: !["send", "draft"].includes(a.verb), undo_open: false, action: a });
       Object.assign(a, { ledger: id, decision: { ...a.decision, state: "applied" } });
     }
     for (const e of at.ledger) if (e.undo_open) (Object.assign(e, { undo_open: false, state: "undone" }), (e.action.decision.state = "undone"));
@@ -35,7 +50,7 @@ export async function engine(page, { mode = "apply", stopped = false, author = {
     for (const a of doc.actions) if (["proposed", "in_review"].includes(a.decision?.state)) a.decision = { state: "replaced" };
     doc.revision++;
     doc.why = reason;
-    at.revisions.push({ revision: doc.revision, why: reason, submitted: time(Date.now()) });
+    at.revisions.push({ revision: doc.revision, why: reason, submitted: time(Date.now() + at.skip) });
     doc.actions.push(...next.map((a) => ({ ...a, revision: doc.revision, hash: `${doc.revision}${a.n}`.repeat(32) })));
   };
   const post = (path, body) => {
@@ -57,8 +72,15 @@ export async function engine(page, { mode = "apply", stopped = false, author = {
       const had = (doc.comments ??= []).find((k) => k.key === body.key);
       if (had) return [200, had];
       if (doc.state !== "open" || body.revision !== doc.revision || !["agent", "local"].includes(doc.author.kind)) return refuse("the changeset has a newer revision");
-      doc.comments.push({ ...body, at: time(Date.now()) });
+      doc.comments.push({ ...body, at: time(Date.now() + at.skip) });
       return [200, doc.comments.at(-1)];
+    }
+    const stop = path.match(/^outbox\/(d-\d+)\/cancel$/)?.[1];
+    if (stop) {
+      const send = leaves().find((s) => s.draft === stop);
+      if (!send) return [404, { error: "not found" }];
+      send.a.decision = by("denied", { reason: "Cancelled in the outbox." });
+      return [200, { cancelled: stop }];
     }
     const entry = at.ledger.find((e) => path === `ledger/${e.id}/undo`);
     if (!entry?.can_undo) return refuse("This change has no undo now.");
@@ -93,6 +115,11 @@ export async function engine(page, { mode = "apply", stopped = false, author = {
         return n % 97 === 13 ? { id, gone: true } : { id, thread: `t-${n}`, date: time(now - (n % 50) * 24 * HOUR), from: { name, address: `news@${n % 4}.example` }, subject, labels: ["INBOX"] };
       }) } });
     }
+    if (path === "changesets/cs-90/drafts") return route.fulfill({ json: { drafts: doc.actions.filter((a) => ["proposed", "in_review"].includes(a.decision?.state) && at.drafts[a.n]).map((a) => ({ revision: a.revision, n: a.n, ...at.drafts[a.n] })) } });
+    const draft = Object.values(at.drafts).find((d) => path === `drafts/${d.draft}`);
+    const plain = (parts) => parts.map((p) => p.text).join("");
+    if (draft) return route.fulfill({ json: { draft: draft.draft, account: "a-1", thread: draft.thread, to: draft.to.map((r) => r.address), cc: draft.cc.map((r) => r.address), bcc: [], subject: plain(draft.subject), body: plain(draft.body), attachments: [], change: null } });
+    if (path === "outbox") return route.fulfill({ json: { sending: { on: at.sending, since: null }, count: leaves().length, next: null, sends: leaves().map((s) => ({ draft: s.draft, state: s.a.decision.state, approved: s.a.decision.at, leaves: at.sending ? time(s.at) : null, flags: s.a.flags, readable: true, bcc_check: at.bcc })) } });
     if (path === "changesets/cs-90/revisions") return route.fulfill({ json: { revisions: at.revisions } });
     if (path === "changesets/cs-90/would") return route.fulfill({ json: { would: [] } });
     if (path === "changesets/cs-90") {
@@ -100,10 +127,17 @@ export async function engine(page, { mode = "apply", stopped = false, author = {
       return at.tick();
     }
     if (path === "status") {
-      const answer = await route.fetch();
-      return route.fulfill({ json: { ...(await answer.json()), mode: at.mode } });
+      // Not `route.fetch`: its answer goes away with the page, when a test ends while it is on its way.
+      const answer = await (await fetch(url)).json();
+      return route.fulfill({ json: { ...answer, mode: at.mode } });
     }
     return route.fallback();
   });
   return at;
+}
+
+/** The step goes to the engine a moment after its button goes away. */
+export async function until(test) {
+  for (let i = 0; i < 100 && !test(); i++) await new Promise((r) => setTimeout(r, 25));
+  if (!test()) throw new Error("The engine did not get the step.");
 }

@@ -2,7 +2,7 @@
 // small engine of ui-change-engine.mjs.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { action, engine } from "./ui-change-engine.mjs";
+import { action, engine, until } from "./ui-change-engine.mjs";
 import { DESKTOP, misfits, PHONE, serve } from "./ui-page.mjs";
 
 const { browser, base } = await serve("ui-change");
@@ -29,13 +29,10 @@ async function comes(page, text) {
   for (let i = 0; i < 40 && !(await it.isVisible()); i++) (await page.clock.runFor(500), await new Promise((r) => setTimeout(r, 25)));
   await it.waitFor();
 }
-/** The step goes to the engine a moment after its button goes away. */
-async function until(test) {
-  for (let i = 0; i < 100 && !test(); i++) await new Promise((r) => setTimeout(r, 25));
-  assert.ok(test());
-}
 async function end(page) {
   assert.deepEqual(page.errors, []);
+  // An answer that is on its way ends with the page, and is no failure.
+  await page.unrouteAll({ behavior: "ignoreErrors" });
   await page.close();
 }
 
@@ -293,4 +290,15 @@ test("the page fits on each screen, also with long words", async () => {
     assert.deepEqual(await misfits(page), [], `${viewport.width} x ${viewport.height}, after the answer`);
     await end(page);
   }
+});
+
+test("a mixed request while Iris only looks: the page says which part waits. A new version that the author writes says so", async () => {
+  const first = await start(DESKTOP, { ...AGENT, mode: "observe", actions: [action(1, "archive", 3000, 1), action(2, "close", 1, 0, { targets: { items: ["c-1"] } })] });
+  await says(first.page, "1 of these 2 changes waits until you choose “Follow my rules”. Iris does the rest at once.");
+  await end(first.page);
+  const second = await start(DESKTOP, { ...AGENT, actions: [action(1, "archive", 3000, 1, { decision: { state: "replaced", by: "author" } })] });
+  second.at.doc.state = "draft";
+  await comes(second.page, "Claude Code writes a new version");
+  assert.equal(await second.page.getByText("Iris refused this").count(), 0);
+  await end(second.page);
 });

@@ -1,0 +1,640 @@
+//! Later (card R6-41, `docs/specs/2026-12-25-later-and-decisions.md`): the
+//! person sets a thing of the brief aside until a day, and brings it back.
+//!
+//! A thing is away while its row in `later` is not ended, its day is after
+//! today in the time zone of the owner, no newer event came ([`newest`]),
+//! and it still waits ([`waits`]). Each read computes these conditions, so
+//! no writer of mail, jobs or changes must bring a thing back.
+//! A decision on a conversation, a sender or an action of a change ends its
+//! row (the triggers of migration 76), so the thing shows when it waits
+//! again. [`settle_later`] makes the return after a new event final.
+//!
+//! A commitment has no row: Later calls its verb `defer`, and lists each
+//! deferred commitment.
+
+use iris_store::{parse_id, Kind, Store};
+use rusqlite::{params, types::Value as SqlValue, Connection, OptionalExtension};
+use serde::Serialize;
+
+use crate::read::{check_limit, decode_cursor, encode_cursor, rfc3339, section_sql, FROM_HOSTILE};
+use crate::verbs::VerbBody;
+use crate::{Error, Result};
+
+/// The most things of Later in the brief. `/api/later` gives all.
+pub const LATER_IN_BRIEF: u32 = 20;
+
+/// The kinds with a row in `later`, as ID prefixes.
+const KINDS: [&str; 7] = ["v", "cs", "j", "p", "g", "rp", "w"];
+
+/// The kinds that the client reads from an endpoint with no change for
+/// Later: [`Later::away`] names those that are away.
+const AWAY_KINDS: &str = "'cs', 'j', 'g', 'rp', 'w'";
+
+/// One thing that is away.
+#[derive(Debug, Serialize, PartialEq)]
+pub struct Thing {
+    pub id: String,
+    /// The title of the item or the topic, the reason of the change, the
+    /// goal of the job, the name or the address of the sender, the text of
+    /// the watch, or the name of the rule.
+    pub title: Option<String>,
+    /// The day on which the thing comes back (`YYYY-MM-DD`).
+    pub until: String,
+    /// When it was set aside. `None` for a commitment with no `defer` entry
+    /// in the ledger.
+    pub since: Option<String>,
+}
+
+/// One page of Later: the first day first.
+#[derive(Debug, Serialize, PartialEq, Default)]
+pub struct LaterPage {
+    /// The count of all things that are away.
+    pub count: i64,
+    pub things: Vec<Thing>,
+    /// The `after` value of the next page, or `None` on the last page.
+    pub next: Option<String>,
+}
+
+/// Later in the brief.
+#[derive(Debug, Serialize, PartialEq, Default)]
+pub struct Later {
+    #[serde(flatten)]
+    pub page: LaterPage,
+    /// The day of each change, job, matter, rule proposal and watch that is
+    /// away, by ID.
+    pub away: serde_json::Map<String, serde_json::Value>,
+}
+
+/// The kind (an ID prefix, `c` for a commitment) and the row of `id`.
+fn parse(id: &str) -> Option<(&'static str, i64)> {
+    if let Some(row) = iris_changeset::parse_changeset_id(id) {
+        return Some(("cs", row));
+    }
+    if let Some(row) = iris_job::parse_job_id(id) {
+        return Some(("j", row));
+    }
+    if let Some(n) = id.strip_prefix("rp-") {
+        return crate::review::parse_after(n).map(|row| ("rp", row));
+    }
+    let (kind, row) = parse_id(id)?;
+    let kind = match kind {
+        Kind::Conversation => "v",
+        Kind::Sender => "p",
+        Kind::Matter => "g",
+        Kind::Watch => "w",
+        Kind::Commitment => "c",
+        _ => return None,
+    };
+    Some((kind, row))
+}
+
+/// The SQL of the newest event of the thing `id` (an SQL term) of `kind`.
+/// The value grows with each event that brings the thing back.
+fn newest(kind: &str, id: &str) -> String {
+    match kind {
+        "v" => format!(
+            "coalesce((SELECT max(m.id) FROM message m
+               WHERE m.thread_id = (SELECT om.thread_id FROM item_source os
+                       JOIN message om ON om.id = os.message_id
+                      WHERE os.item_id = {id} AND os.role = 'origin')
+                 AND NOT {}), 0)",
+            iris_store::draft_or_copy!("m")
+        ),
+        "cs" => format!("(SELECT nc.revision FROM changeset nc WHERE nc.id = {id})"),
+        // Events and sessions are never deleted, so the count only grows.
+        "j" => format!(
+            "((SELECT count(*) FROM job_event ne WHERE ne.job_id = {id})
+              + (SELECT count(*) FROM job_session ns WHERE ns.job_id = {id}))"
+        ),
+        "p" => format!(
+            "coalesce((SELECT max(nh.message_id) FROM header nh
+               WHERE nh.from_addr = (SELECT lower(address) FROM sender WHERE id = {id})), 0)"
+        ),
+        "w" => format!("coalesce((SELECT nw.message_id FROM watch nw WHERE nw.id = {id}), 0)"),
+        _ => "0".into(),
+    }
+}
+
+/// The SQL condition "the row `l` of `later` hides its thing on the day
+/// `today`". The thing can still be decided: [`waits`] says that.
+fn hides(kind: &str, today: &str) -> String {
+    format!(
+        "(l.ended_at IS NULL AND l.until > '{today}' AND {})",
+        unchanged(kind)
+    )
+}
+
+/// The SQL condition "no event of the thing came after the row `l` of
+/// `later`".
+fn unchanged(kind: &str) -> String {
+    // A watch can match again on a mail with a smaller ID.
+    let same = if kind == "w" { "=" } else { "<=" };
+    format!("({} {same} l.mark)", newest(kind, "l.row_id"))
+}
+
+/// Make the return of each thing final: end each row with an event after its
+/// mark. [`newest`] can fall later, when a mail is deleted or moves to
+/// another thread, and the thing must not go away again (issue 1243). The
+/// engine calls it at each step. Gives the count of the ended rows.
+pub fn settle_later(store: &Store, now: i64) -> iris_store::Result<usize> {
+    let came: String = KINDS
+        .iter()
+        .map(|k| format!(" WHEN '{k}' THEN NOT {}", unchanged(k)))
+        .collect();
+    let came = format!("l.ended_at IS NULL AND CASE l.kind{came} END");
+    // The write lock only when a row must change.
+    let any: bool = store.read(|c| {
+        Ok(c.query_row(
+            &format!("SELECT EXISTS (SELECT 1 FROM later l WHERE {came})"),
+            [],
+            |r| r.get(0),
+        )?)
+    })?;
+    if !any {
+        return Ok(0);
+    }
+    store.write(|tx| {
+        Ok(tx.execute(
+            &format!("UPDATE later AS l SET ended_at = ?1 WHERE {came}"),
+            [now],
+        )?)
+    })
+}
+
+/// The SQL condition "the thing `id` (an SQL term) of `kind` is not hidden
+/// on the day `today`", for a list whose rows all wait. `today` comes from
+/// [`iris_store::today`], so the literal is safe.
+pub(crate) fn not_away(kind: &str, id: &str, today: &str) -> String {
+    format!(
+        "NOT EXISTS (SELECT 1 FROM later l WHERE l.kind = '{kind}' AND l.row_id = {id} AND {})",
+        hides(kind, today)
+    )
+}
+
+/// The SQL condition "the thing `id` (an SQL term) of `kind` waits at the
+/// time `now`": the brief shows it, or Later hides it.
+fn waits(kind: &str, id: &str, now: i64) -> String {
+    match kind {
+        "v" => format!(
+            "EXISTS (SELECT 1 FROM item WHERE item.id = {id} AND ({}))",
+            section_sql(now)[2].0
+        ),
+        "cs" => format!(
+            "EXISTS (SELECT 1 FROM changeset c JOIN changeset_action a ON a.changeset_id = c.id
+               WHERE c.id = {id} AND {} AND a.state IN ('proposed', 'in_review'))",
+            crate::review::OPEN
+        ),
+        "j" => format!(
+            "EXISTS (SELECT 1 FROM job j WHERE j.id = {id} AND (j.state = 'needs_you'
+               OR (j.state = 'working' AND
+                   (SELECT s.ended_at IS NOT NULL FROM job_session s WHERE s.job_id = j.id
+                     ORDER BY s.id DESC LIMIT 1))))"
+        ),
+        "p" => format!("{id} IN ({})", crate::gate::waiting_sql(now)),
+        // As the list of matters: 2 or more members that are not hostile mail.
+        "g" => format!(
+            "({id} IN (SELECT matter_id FROM matter_valid)
+              AND (SELECT count(*) FROM matter_live ml JOIN item ON item.id = ml.item_id
+                    WHERE ml.matter_id = {id} AND NOT {FROM_HOSTILE}) >= 2)"
+        ),
+        "rp" => format!(
+            "EXISTS (SELECT 1 FROM rule_proposal rp WHERE rp.id = {id} AND rp.state = 'open')"
+        ),
+        _ => format!(
+            "EXISTS (SELECT 1 FROM watch WHERE watch.id = {id} AND {})",
+            iris_store::ARRIVED
+        ),
+    }
+}
+
+/// The SQL of each row of `later` whose thing is away now: `until`, `src`,
+/// `row`, `kind`, `row_id` and `since`.
+fn away_sql(now: i64, today: &str) -> String {
+    let cases: String = KINDS
+        .iter()
+        .map(|k| {
+            format!(
+                " WHEN '{k}' THEN {} AND {}",
+                hides(k, today),
+                waits(k, "l.row_id", now)
+            )
+        })
+        .collect();
+    format!(
+        "SELECT l.until AS until, 0 AS src, l.id AS row, l.kind AS kind, l.row_id AS row_id,
+                l.since AS since
+           FROM later l WHERE l.ended_at IS NULL AND CASE l.kind{cases} END"
+    )
+}
+
+/// The deferred commitments, with the columns of [`away_sql`].
+fn deferred_sql() -> String {
+    format!(
+        "SELECT coalesce(json_extract(doc, '$.deferred_until'), '') AS until, 1 AS src, id AS row,
+                'c' AS kind, id AS row_id,
+                (SELECT max(e.at) FROM action_item ai JOIN changeset_action a ON a.id = ai.action_id
+                   JOIN ledger e ON e.action_id = a.id
+                  WHERE ai.item_id = item.id AND a.verb = 'defer' AND e.state = 'applied') AS since
+           FROM item WHERE form = 'commitment' AND status = 'deferred' AND NOT {FROM_HOSTILE}"
+    )
+}
+
+/// The title of the thing `row_id` of `kind`.
+fn title(c: &Connection, kind: &str, row: i64) -> iris_store::Result<Option<String>> {
+    let sql = match kind {
+        "v" | "c" => {
+            "SELECT CASE WHEN json_type(doc, '$.title') = 'text'
+                         THEN json_extract(doc, '$.title') END FROM item WHERE id = ?1"
+        }
+        "cs" => "SELECT why FROM changeset WHERE id = ?1",
+        "j" => "SELECT goal FROM job WHERE id = ?1",
+        "p" => "SELECT coalesce(nullif(trim(name), ''), address) FROM sender WHERE id = ?1",
+        "g" => "SELECT title FROM matter WHERE id = ?1",
+        "w" => "SELECT text FROM watch WHERE id = ?1",
+        _ => {
+            return Ok(iris_policy::propose::get(c, row)?.map(|p| p.rule(0, "").name));
+        }
+    };
+    let t: Option<Option<String>> = c.query_row(sql, [row], |r| r.get(0)).optional()?;
+    // The words of a mail can be long: a page of 200 things stays small.
+    Ok(t.flatten().map(|t| t.chars().take(2000).collect()))
+}
+
+/// The ID of the thing `row` of `kind`.
+fn id_of(kind: &str, row: i64) -> String {
+    format!("{kind}-{row}")
+}
+
+/// One page of the things that are away at the time `now`.
+fn read_later(
+    c: &Connection,
+    now: i64,
+    limit: u32,
+    after: Option<&[SqlValue]>,
+) -> iris_store::Result<LaterPage> {
+    let today = iris_store::today(c, now)?;
+    let all = format!("{} UNION ALL {}", away_sql(now, &today), deferred_sql());
+    let count = c.query_row(&format!("SELECT count(*) FROM ({all})"), [], |r| r.get(0))?;
+    let seek = if after.is_some() {
+        "(until, src, row) > (?1, ?2, ?3)"
+    } else {
+        "1"
+    };
+    type Row = (String, i64, i64, String, i64, Option<i64>);
+    let mut rows: Vec<Row> = c
+        .prepare(&format!(
+            "SELECT until, src, row, kind, row_id, since FROM ({all}) WHERE {seek}
+             ORDER BY until, src, row LIMIT {}",
+            limit + 1
+        ))?
+        .query_map(rusqlite::params_from_iter(after.unwrap_or_default()), |r| {
+            Ok((
+                r.get(0)?,
+                r.get(1)?,
+                r.get(2)?,
+                r.get(3)?,
+                r.get(4)?,
+                r.get(5)?,
+            ))
+        })?
+        .collect::<rusqlite::Result<_>>()?;
+    let more = rows.len() > limit as usize;
+    rows.truncate(limit as usize);
+    let next = more.then(|| rows.last()).flatten().map(|r| {
+        encode_cursor(
+            "later",
+            &[
+                SqlValue::Text(r.0.clone()),
+                SqlValue::Integer(r.1),
+                SqlValue::Integer(r.2),
+            ],
+        )
+    });
+    let mut things = Vec::with_capacity(rows.len());
+    for (until, _, _, kind, row, since) in rows {
+        things.push(Thing {
+            id: id_of(&kind, row),
+            title: title(c, &kind, row)?,
+            until,
+            since: since.map(rfc3339),
+        });
+    }
+    Ok(LaterPage {
+        count,
+        things,
+        next,
+    })
+}
+
+/// Later in the brief at the time `now`.
+pub(crate) fn in_brief(c: &Connection, now: i64) -> iris_store::Result<Later> {
+    let today = iris_store::today(c, now)?;
+    let mut away = serde_json::Map::new();
+    let mut st = c.prepare(&format!(
+        "SELECT kind, row_id, until FROM ({}) WHERE kind IN ({AWAY_KINDS}) ORDER BY row",
+        away_sql(now, &today)
+    ))?;
+    let mut rows = st.query([])?;
+    while let Some(r) = rows.next()? {
+        let kind: String = r.get(0)?;
+        away.insert(id_of(&kind, r.get(1)?), r.get::<_, String>(2)?.into());
+    }
+    Ok(Later {
+        page: read_later(c, now, LATER_IN_BRIEF, None)?,
+        away,
+    })
+}
+
+/// One page of the things that are away at the time `now`, the first day
+/// first. `after` is the `next` value of the page before.
+pub fn later(store: &Store, now: i64, limit: u32, after: Option<&str>) -> Result<LaterPage> {
+    check_limit(limit)?;
+    let after = after.map(|t| decode_cursor(t, "later", 3)).transpose()?;
+    Ok(store.read_snapshot(|c| read_later(c, now, limit, after.as_deref()))?)
+}
+
+const PAST: &str = "until must be a day after today";
+
+fn bad_id(id: &str) -> Error {
+    Error::Query(format!("{id:?} is not a thing that can go to Later"))
+}
+
+/// The person sets the thing `id` aside until the day `until`. Gives the
+/// thing, or `None` when no such thing exists. A day that is not after
+/// today, or an ID of another kind, is [`Error::Query`]. A thing that does
+/// not wait now is [`Error::Conflict`]. A second request with the same day
+/// changes nothing.
+pub fn set_later(store: &Store, id: &str, until: &str, now: i64) -> Result<Option<Thing>> {
+    let (kind, row) = parse(id).ok_or_else(|| bad_id(id))?;
+    if !iris_changeset::is_date(until) {
+        return Err(Error::Query("until must be a day (YYYY-MM-DD)".into()));
+    }
+    if kind == "c" {
+        return one_write(store, |tx| defer_in(tx, id, row, until, now));
+    }
+    // One write transaction: the checks, the mark and the row. The mark is
+    // the newest event of the store at the write.
+    store.write(|tx| {
+        let today = iris_store::today(tx, now)?;
+        if until <= today.as_str() {
+            return Ok(Err(Error::Query(PAST.into())));
+        }
+        if !exists(tx, kind, row)? {
+            return Ok(Ok(None));
+        }
+        let waits: bool =
+            tx.query_row(&format!("SELECT {}", waits(kind, "?1", now)), [row], |r| {
+                r.get(0)
+            })?;
+        if !waits {
+            return Ok(Err(Error::Conflict(
+                "This does not wait for you now. Look at the brief again.".into(),
+            )));
+        }
+        let same: Option<i64> = tx
+            .query_row(
+                &format!(
+                    "SELECT l.since FROM later l WHERE l.kind = ?1 AND l.row_id = ?2
+                        AND l.until = ?3 AND {}",
+                    hides(kind, &today)
+                ),
+                params![kind, row, until],
+                |r| r.get(0),
+            )
+            .optional()?;
+        if same.is_none() {
+            end(tx, kind, row, now)?;
+            tx.execute(
+                &format!(
+                    "INSERT INTO later(kind, row_id, until, mark, since)
+                     SELECT ?1, ?2, ?3, {}, ?4",
+                    newest(kind, "?2")
+                ),
+                params![kind, row, until, now],
+            )?;
+        }
+        Ok(Ok(Some(Thing {
+            id: id.into(),
+            title: title(tx, kind, row)?,
+            until: until.into(),
+            since: Some(rfc3339(same.unwrap_or(now))),
+        })))
+    })?
+}
+
+/// The person brings the thing `id` back now. Gives false when no such
+/// thing exists. A thing that is not away is a success with no change. An
+/// undo of `defer` that the ledger refuses is [`Error::Conflict`].
+pub fn remove_later(store: &Store, id: &str, now: i64) -> Result<bool> {
+    let (kind, row) = parse(id).ok_or_else(|| bad_id(id))?;
+    if kind == "c" {
+        return one_write(store, |tx| {
+            if commitment_day(tx, row)?.is_none() {
+                return Ok(false);
+            }
+            iris_apply::undo_defer_in(tx, row, now)?.map_err(Error::Conflict)?;
+            Ok(true)
+        });
+    }
+    Ok(store.write(|tx| {
+        // A thing that came back by itself was not brought back by the
+        // person: its record does not change.
+        if let Some(l) = away_row(tx, kind, row, now)? {
+            tx.execute(
+                "UPDATE later SET ended_at = ?2, back = 1 WHERE id = ?1",
+                [l, now],
+            )?;
+        }
+        exists(tx, kind, row)
+    })?)
+}
+
+/// The row of `later` that hides the thing now, if there is one.
+fn away_row(c: &Connection, kind: &str, row: i64, now: i64) -> iris_store::Result<Option<i64>> {
+    let today = iris_store::today(c, now)?;
+    Ok(c.query_row(
+        &format!(
+            "SELECT row FROM ({}) WHERE kind = ?1 AND row_id = ?2",
+            away_sql(now, &today)
+        ),
+        params![kind, row],
+        |r| r.get(0),
+    )
+    .optional()?)
+}
+
+/// End the row of the thing that is not ended, if there is one, for a new
+/// row.
+fn end(tx: &Connection, kind: &str, row: i64, now: i64) -> iris_store::Result<()> {
+    tx.execute(
+        "UPDATE later SET ended_at = ?3 WHERE kind = ?1 AND row_id = ?2 AND ended_at IS NULL",
+        params![kind, row, now],
+    )?;
+    Ok(())
+}
+
+fn exists(c: &Connection, kind: &str, row: i64) -> iris_store::Result<bool> {
+    let table = match kind {
+        "v" => "item WHERE form = 'conversation' AND id = ?1",
+        "cs" => "changeset WHERE id = ?1",
+        "j" => "job WHERE id = ?1",
+        "p" => "sender WHERE id = ?1",
+        "g" => "matter WHERE id = ?1",
+        "rp" => "rule_proposal WHERE id = ?1",
+        _ => "watch WHERE id = ?1",
+    };
+    Ok(c.query_row(
+        &format!("SELECT EXISTS (SELECT 1 FROM {table})"),
+        [row],
+        |r| r.get(0),
+    )?)
+}
+
+/// `f` in one write transaction. An `Err` of `f` rolls it back.
+fn one_write<T>(store: &Store, f: impl FnOnce(&rusqlite::Transaction) -> Result<T>) -> Result<T> {
+    let mut refused = None;
+    let done = store.write(|tx| {
+        f(tx).map_err(|e| match e {
+            Error::Store(e) => e,
+            e => {
+                refused = Some(e);
+                // An `Err` rolls the transaction back. The caller gets `e`.
+                iris_store::Error::Query(String::new())
+            }
+        })
+    });
+    match (refused, done) {
+        (Some(e), _) => Err(e),
+        (None, done) => Ok(done?),
+    }
+}
+
+/// The day of the commitment `row`, `Some(None)` if it is not deferred, or
+/// `None` if it is not there. An item of hostile mail is not there, as for
+/// each read of an item.
+fn commitment_day(c: &Connection, row: i64) -> iris_store::Result<Option<Option<String>>> {
+    Ok(c.query_row(
+        &format!(
+            "SELECT CASE WHEN status = 'deferred' THEN json_extract(doc, '$.deferred_until') END
+               FROM item WHERE id = ?1 AND form = 'commitment' AND NOT {FROM_HOSTILE}"
+        ),
+        [row],
+        |r| r.get(0),
+    )
+    .optional()?)
+}
+
+/// The verb `defer` of the person on the commitment `row`, in the write
+/// transaction that also applies it. So of two requests with the same day,
+/// also at the same time, only one adds a ledger entry.
+fn defer_in(
+    tx: &rusqlite::Transaction,
+    id: &str,
+    row: i64,
+    until: &str,
+    now: i64,
+) -> Result<Option<Thing>> {
+    if until
+        <= iris_store::today(tx, now)
+            .map_err(iris_store::Error::from)?
+            .as_str()
+    {
+        return Err(Error::Query(PAST.into()));
+    }
+    let Some(day) = commitment_day(tx, row)? else {
+        return Ok(None);
+    };
+    if day.as_deref() != Some(until) {
+        let body = VerbBody {
+            reason: None,
+            date: Some(until.into()),
+        };
+        let (verb, args, why) = crate::verbs::parse("defer", &body)?;
+        let action =
+            crate::verbs::approve_in(tx, id, verb, &args, &why, now).map_err(|e| match e {
+                iris_changeset::Error::Store(e) => Error::Store(e),
+                e => Error::Conflict(e.to_string()),
+            })?;
+        use iris_apply::Outcome::{Applied, Denied, Failed};
+        match iris_apply::apply_state_in(tx, action) {
+            Ok(Applied(_)) => {}
+            Err(iris_apply::Error::Store(e)) => return Err(Error::Store(e)),
+            Ok(Failed { error: why, .. } | Denied(why)) => return Err(Error::Conflict(why)),
+            _ => return Err(Error::Conflict("the change did not apply".into())),
+        }
+    }
+    let since: Option<Option<i64>> = tx
+        .query_row(
+            &format!("SELECT since FROM ({}) WHERE row_id = ?1", deferred_sql()),
+            [row],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(iris_store::Error::from)?;
+    Ok(Some(Thing {
+        id: id.into(),
+        title: title(tx, "c", row)?,
+        until: until.into(),
+        since: since.flatten().map(rfc3339),
+    }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use iris_store::format_id;
+
+    /// Each kind of `later` has an ID that comes back from its text, and no
+    /// other ID form is a thing.
+    #[test]
+    fn an_id_is_a_thing_or_not() {
+        for kind in KINDS.iter().chain(&["c"]) {
+            assert_eq!(parse(&id_of(kind, 42)), Some((*kind, 42)));
+            for bad in [
+                "",
+                "0",
+                "042",
+                "+4",
+                "-4",
+                "4 ",
+                "x",
+                "99999999999999999999",
+            ] {
+                assert_eq!(parse(&format!("{kind}-{bad}")), None, "{kind}-{bad}");
+            }
+        }
+        // Random text: only a prefix of a thing, `-`, and a positive row ID in
+        // its one canonical form.
+        let alphabet: Vec<char> = "vcpgjrswmnfl--00123456789+ .é".chars().collect();
+        let mut seed: u64 = 0x5EED;
+        let mut things = 0;
+        for _ in 0..300_000 {
+            let mut next = |n: usize| {
+                seed ^= seed << 13;
+                seed ^= seed >> 7;
+                seed ^= seed << 17;
+                (seed % n as u64) as usize
+            };
+            let len = next(7);
+            let mut text: String = (0..len).map(|_| alphabet[next(alphabet.len())]).collect();
+            if next(2) == 0 {
+                let all = ["v", "c", "p", "g", "cs", "j", "rp", "w", "m", "s", "r", "f"];
+                text = format!("{}-{text}", all[next(all.len())]);
+            }
+            let want = text.split_once('-').and_then(|(kind, n)| {
+                let kind = KINDS.iter().chain(&["c"]).find(|k| **k == kind)?;
+                let digits = !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit());
+                (digits && !n.starts_with('0')).then(|| (*kind, n.parse().unwrap()))
+            });
+            things += usize::from(want.is_some());
+            assert_eq!(parse(&text), want, "{text:?}");
+        }
+        assert!(things > 1000, "{things}");
+        for other in [
+            "m-1", "t-1", "s-1", "f-1", "r-1", "n-1", "d-1", "a-1", "l-1", "", "rp",
+        ] {
+            assert_eq!(parse(other), None, "{other}");
+        }
+        assert_eq!(id_of("p", 7), format_id(Kind::Sender, 7));
+    }
+}

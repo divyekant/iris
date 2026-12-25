@@ -1,5 +1,6 @@
 <!--
-  Who gets a mail. One line of words until the person changes it, then a line for To, Cc and Bcc.
+  Who gets a mail. A reply has one line of words until the person changes it, then a line for To, Cc and Bcc. A new
+  mail has its lines from the start.
   An address that is not complete is red, and a press on it corrects it.
 -->
 <script lang="ts">
@@ -8,6 +9,7 @@
   import { FIELDS, valid, type Field, type Reply } from "../reply.svelte.ts";
   import Btn from "./Btn.svelte";
   import Icon from "./Icon.svelte";
+  import Entry from "./Entry.svelte";
 
   let { reply }: { reply: Reply } = $props();
   const NAMES = { to: "To", cc: "Cc", bcc: "Bcc" };
@@ -15,15 +17,17 @@
   let blind = $state(false);
   const { people } = $derived(reply);
   // An address that is not whole must show, so its line is open.
-  const open = $derived(reply.wide || !people.to.list.length || FIELDS.some((f) => people[f].text || reply.bad(f)));
-  const lines = $derived(FIELDS.filter((f) => f !== "bcc" || blind || people.bcc.list.length || people.bcc.text));
+  const open = $derived(!reply.thread || reply.wide || !people.to.list.length || FIELDS.some((f) => people[f].text || reply.bad(f)));
+  const has = (f: Field) => people[f].list.length > 0 || !!people[f].text;
+  // A new mail shows Cc and Bcc on a press.
+  const lines = $derived(FIELDS.filter((f) => f === "to" || blind || has(f) || (f === "cc" && (!!reply.thread || has("bcc")))));
   const focus = (field: Field) => box?.querySelector<HTMLInputElement>(`[name="${field}"]`)?.focus();
   /** A step that takes its own button away gives the keyboard to a field. */
   const then = (step: () => void, field: Field) => change(step, { then: () => focus(field) });
   // Send stopped at a line.
   $effect(() => {
     const field = reply.miss;
-    if (field) void tick().then(() => focus(field));
+    if (field && FIELDS.includes(field as Field)) void tick().then(() => focus(field as Field));
   });
   function why(field: Field): string {
     const bad = reply.bad(field);
@@ -41,35 +45,29 @@
 </script>
 
 {#snippet all()}<Btn label="Reply to all" tiny act={() => then(reply.toAll, "cc")} />{/snippet}
+{#snippet more()}
+  {#if reply.others.length}{@render all()}{/if}
+  {#if !lines.includes("bcc")}<Btn label={lines.includes("cc") ? "Bcc" : "Cc or Bcc"} tiny act={() => then(() => (blind = true), lines.includes("cc") ? "bcc" : "cc")} />{/if}
+{/snippet}
 
 <div class="people" bind:this={box} inert={!!reply.words?.send.busy}>
   {#if open}
     {#each lines as field (field)}
       {@const wrong = why(field)}
-      <div class="line" class:wrong role="group" aria-label={NAMES[field]}>
-        <span aria-hidden="true">{NAMES[field]}</span>
-        <div class="who">
-          {#each people[field].list as address (address)}
-            {@const name = reply.name(address)}
-            <span class="chip" class:bad={!valid(address)} class:look={reply.strange(address)} title={address}>
-              {#if valid(address)}<b>{name}</b>{:else}<button type="button" class="fix" aria-label="Correct {address}" onclick={() => then(() => reply.take(field, address, true), field)}>{address}</button>{/if}
-              <button type="button" class="x" aria-label="Remove {address}" onclick={() => then(() => reply.take(field, address), field)}><Icon name="close" size={12} line={2.4} /></button>
-            </span>
-          {/each}
-          <input
-            name={field} type="text" inputmode="email" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="next"
-            aria-label={NAMES[field]} aria-invalid={!!wrong || undefined} placeholder={people[field].list.length ? "" : "Address"}
-            bind:value={() => people[field].text, (text) => reply.typed(field, text)} onkeydown={(e) => key(field, e)} onblur={(e) => reply.typed(field, e.currentTarget.value, true)}
-          />
-        </div>
-        {#if field === "to"}
-          <span class="do" class:row={reply.others.length && !lines.includes("bcc")}>
-            {#if reply.others.length}{@render all()}{/if}
-            {#if !lines.includes("bcc")}<Btn label="Bcc" tiny act={() => then(() => (blind = true), "bcc")} />{/if}
+      <Entry label={NAMES[field]} why={wrong} room={!!reply.others.length && !lines.includes("bcc")} end={field === "to" ? more : undefined}>
+        {#each people[field].list as address (address)}
+          {@const name = reply.name(address)}
+          <span class="chip fine" class:bad={!valid(address)} class:look={reply.strange(address)} title={address}>
+            {#if valid(address)}<b>{name}</b>{:else}<button type="button" class="fix" aria-label="Correct {address}" onclick={() => then(() => reply.take(field, address, true), field)}>{address}</button>{/if}
+            <button type="button" class="x" aria-label="Remove {address}" onclick={() => then(() => reply.take(field, address), field)}><Icon name="close" size={12} line={2.4} /></button>
           </span>
-        {/if}
-        {#if wrong}<p role="alert">{wrong}</p>{/if}
-      </div>
+        {/each}
+        <input
+          class:idle={people[field].list.length && !people[field].text} name={field} type="text" inputmode="email" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="next"
+          aria-label={NAMES[field]} aria-invalid={!!wrong || undefined} placeholder={people[field].list.length ? "" : "Address"}
+          bind:value={() => people[field].text, (text) => reply.typed(field, text)} onkeydown={(e) => key(field, e)} onblur={(e) => reply.typed(field, e.currentTarget.value, true)}
+        />
+      </Entry>
     {/each}
   {:else}
     <p class="short">
@@ -84,8 +82,7 @@
 
 <style>
   .short,
-  .do,
-  .who {
+  .do {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
@@ -101,54 +98,6 @@
   }
   b {
     color: var(--color-text);
-  }
-  .line {
-    display: grid;
-    grid-template-columns: 40px minmax(0, 1fr) auto;
-    align-items: start;
-    border-bottom: 1px solid var(--tint-line);
-    line-height: 2.75rem;
-  }
-  .line:focus-within {
-    border-color: var(--color-primary);
-  }
-  .wrong,
-  .wrong:focus-within {
-    border-color: var(--color-error);
-  }
-  .line > .do {
-    min-height: 44px;
-    padding-right: 8px;
-  }
-  /* Two buttons beside the names leave them no room on a phone. */
-  @media (max-width: 480px) {
-    .line > .row {
-      grid-column: 2 / -1;
-      margin-top: -4px;
-    }
-  }
-  .line p {
-    grid-column: 2 / -1;
-    padding-bottom: 8px;
-    color: var(--color-error);
-    line-height: 1.25rem;
-    overflow-wrap: anywhere;
-  }
-  .who {
-    gap: 0 8px;
-    min-height: 44px;
-  }
-  input {
-    flex: 1;
-    /* An empty field after a name stays on its line. It takes more room with the first letter. */
-    field-sizing: content;
-    min-width: 24px;
-    max-width: 100%;
-    height: 44px;
-    outline: 0;
-    color: var(--color-text);
-    /* A phone makes the page larger for a field with smaller words. */
-    font-size: var(--font-size-0);
   }
   .chip {
     display: inline-flex;
@@ -191,6 +140,27 @@
     height: 32px;
     border-radius: var(--radius-full);
     color: var(--color-text-muted);
+  }
+  /*
+    On a phone, an empty field with no room beside the last name would make an empty row. Until the person presses the
+    line, the field lies behind the names, and a press on a name or on "To" goes to it.
+  */
+  @media (max-width: 880px) {
+    .chip {
+      position: relative;
+      z-index: 1;
+      pointer-events: none;
+    }
+    .chip button {
+      pointer-events: auto;
+    }
+    .idle:not(:focus) {
+      position: absolute;
+      inset: 0;
+      width: auto;
+      max-width: none;
+      height: 100%;
+    }
   }
   /* The look is 32px high. The target is 44px. */
   .chip button::after {
