@@ -4,7 +4,7 @@
   import { access, accountFact } from "../../access.svelte.ts";
   import { get, type Item, type OneSender } from "../../api";
   import { daysFrom, initials, money, origin, other, party } from "../../format";
-  import { dayOf } from "../../start";
+  import { canStart, dayOf } from "../../start";
   import { answer, bring, decide, later, rest, step, takeBack, undecide } from "../answer.svelte.ts";
   import { shop } from "../brief";
   import { dock } from "../dock.svelte.ts";
@@ -239,6 +239,7 @@
     return { ...steps, main: { ...done, tone: "go" } };
   });
   const more = $derived([
+    ...(!said && !waits && canStart(item) ? [{ label: "Give this to Iris", note: "It asks before it sends", act: () => open(`give/${id}`) }] : []),
     ...(said || waits ? [] : talk ? [{ label: "Mute it", note: "New mail here stays quiet", act: () => say("mute") }] : [{ label: owed ? "I do not need this" : "I will not do this", note: "No mail goes out", act: () => say("decline") }]),
     // With no start of a reply, for example when each mail is in the bin, no field can open.
     ...(service && reply.start && !field && !held && !newest?.hostile && !said ? [{ label: owed ? "Write a reminder" : "Write a reply", act: begin }] : []),

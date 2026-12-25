@@ -306,6 +306,25 @@ for (const [name, viewport] of [["a small phone", { width: 320, height: 300 }], 
 /** The list of the files of a mail, as the engine gives it. */
 const files = (names, more) => ({ version: "a".repeat(64), files: names.map((name, index) => ({ index, name, type: "application/pdf", size: 2048 })), cut: false, blocked: null, ...more });
 
+test("the original of a mail downloads from More, and a failure says why", async () => {
+  let answer = { status: 200, contentType: "message/rfc822", body: "Subject: Contract draft v3" };
+  for (const options of [DESKTOP, PHONE]) {
+    const page = await start(options, "m-9107", (p) => p.route("**/api/messages/m-9107/raw", (r) => r.fulfill(answer)));
+    const original = async () => {
+      await button(page, "More").first().click();
+      await button(page, "Download the original").click();
+    };
+    const [file] = await Promise.all([page.waitForEvent("download"), original()]);
+    assert.equal(file.suggestedFilename(), "m-9107.eml");
+    answer = json({ error: "The mail provider does not answer now." }, 503);
+    await original();
+    await page.locator(".notice", { hasText: "The mail provider does not answer now." }).waitFor();
+    answer = { status: 200, contentType: "message/rfc822", body: "Subject: Contract draft v3" };
+    assert.deepEqual(page.errors, []);
+    await page.close();
+  }
+});
+
 test("the files of a mail download with one press, and a changed mail gives its new list", async () => {
   const long = `${"a very long name of a file ".repeat(6)}.pdf`;
   let now = files(["Plan.pdf", long]);

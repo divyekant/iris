@@ -502,6 +502,8 @@ if the content folder is too large on real mailboxes.
 The engine makes the tables with numbered migrations that are in the program.
 `PRAGMA user_version` holds the number of the last migration. Migrations go
 forward only. Before a migration, the engine makes a backup copy of `iris.db`.
+An empty database gets all migrations in one transaction and no backup. A
+database with data gets one transaction for each migration.
 
 The table below gives the tables of release 1. Column types are SQLite types.
 Times are integers: milliseconds since the Unix epoch, UTC.

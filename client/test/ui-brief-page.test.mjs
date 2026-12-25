@@ -350,6 +350,19 @@ test("a brief that waits, a brief that fails, and a brief with nothing", async (
   await page.close();
 });
 
+test("with nothing in the brief, the count of the mails that Iris could not read stands below it", async () => {
+  for (const [not_understood, text] of [[1, "Iris could not read 1 mail. It is still in your mailbox."], [1204, "Iris could not read 1,204 mails. They are still in your mailbox."]]) {
+    const page = await start(PHONE, { ...none, brief: { ...calm, not_understood } });
+    await page.locator(".list").getByText(text, { exact: true }).waitFor();
+    assert.deepEqual(await misfits(page), []);
+    await page.close();
+  }
+  const page = await start(PHONE, none);
+  await page.getByText("Nothing waits for you.").waitFor();
+  assert.equal(await page.getByText(/Iris could not read/).count(), 0);
+  await page.close();
+});
+
 test("the first thing opens on the desktop when the first list comes late, but not after the person closed a page", async () => {
   for (const [hash, opens] of [["#/brief", "#/brief/c-1"], ["#/brief/c-2", "#/brief"]]) {
     const page = await start(DESKTOP, { ...none, brief: 500 }, hash);
