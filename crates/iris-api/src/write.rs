@@ -446,21 +446,31 @@ fn cut(t: &str, n: usize) -> String {
     }
 }
 
-/// The mails of the thread that a reply can answer (the filter of
-/// `iris_changeset::reply_parent`), newest first.
-const ANSWERABLE: &str = concat!(
+/// The mails of the thread `?1` that are in the mailbox. The bin is a part of it.
+const LIVE: &str = concat!(
     "FROM message m WHERE m.thread_id = ?1 AND m.gone_at IS NULL
    AND NOT EXISTS (SELECT 1 FROM message_label ml JOIN label l ON l.id = ml.label_id
-     WHERE ml.message_id = m.id AND l.provider_id IN ('SPAM', 'TRASH'))
+     WHERE ml.message_id = m.id AND l.provider_id = 'SPAM')
    AND NOT ",
     iris_store::draft_or_copy!("m")
 );
+
+/// The mail `m` is in the bin.
+const BINNED: &str = "EXISTS (SELECT 1 FROM message_label ml JOIN label l ON l.id = ml.label_id
+     WHERE ml.message_id = m.id AND l.provider_id = 'TRASH')";
+
+/// The mails of the thread that a reply can answer (the filter of
+/// `iris_changeset::reply_parent`).
+fn answerable() -> String {
+    format!("{LIVE} AND NOT {BINNED}")
+}
 
 /// If the thread of the conversation `item` has a mail of another person that
 /// is not in `seen`, the mails that the person saw. It counts the mails of the
 /// conversation, and the mails that Iris did not read yet. It looks at no date
 /// and no order: the sender chooses the date of a mail, and an old mail can
-/// come late. The person knows their own mail. Dangerous mail
+/// come late. A mail of the conversation counts also in the bin, because its words
+/// are still in the brief. The person knows their own mail. Dangerous mail
 /// ([`iris_store::hostile_mail!`]) does not count in any state: no list shows
 /// its items. The brief itself counts the mail that Iris cannot read after its
 /// 3 tries.
@@ -473,12 +483,12 @@ pub(crate) fn unseen_mail(c: &Connection, item: i64, seen: &[i64]) -> iris_store
     )?;
     Ok(c.query_row(
         &format!(
-            "SELECT EXISTS (SELECT 1 {ANSWERABLE}
+            "SELECT EXISTS (SELECT 1 {LIVE}
                AND m.id NOT IN (SELECT value FROM json_each(?3))
                AND NOT EXISTS (SELECT 1 FROM message_label ml JOIN label l ON l.id = ml.label_id
                                 WHERE ml.message_id = m.id AND l.provider_id = 'SENT')
                AND NOT {}
-               AND ((m.understood_at IS NULL AND m.tries < 3)
+               AND ((m.understood_at IS NULL AND m.tries < 3 AND NOT {BINNED})
                  OR EXISTS (SELECT 1 FROM item_source s
                              WHERE s.item_id = ?2 AND s.message_id = m.id)))",
             iris_store::hostile_mail!()
@@ -493,14 +503,15 @@ pub(crate) fn unseen_mail(c: &Connection, item: i64, seen: &[i64]) -> iris_store
 /// ones. The last mail is the parent. Mail text is data: the client shows it
 /// as text.
 fn conversation(c: &Connection, thread: i64) -> rusqlite::Result<(Vec<Value>, i64)> {
-    let total: i64 = c.query_row(&format!("SELECT count(*) {ANSWERABLE}"), [thread], |r| {
+    let answerable = answerable();
+    let total: i64 = c.query_row(&format!("SELECT count(*) {answerable}"), [thread], |r| {
         r.get(0)
     })?;
     let mut st = c.prepare(&format!(
         "SELECT m.id, EXISTS (SELECT 1 FROM message_label ml JOIN label l ON l.id = ml.label_id
                               WHERE ml.message_id = m.id AND l.provider_id = 'SENT'),
                 {}
-         {ANSWERABLE} ORDER BY m.internal_date DESC, m.id DESC LIMIT ?2",
+         {answerable} ORDER BY m.internal_date DESC, m.id DESC LIMIT ?2",
         iris_store::may_be_hostile!()
     ))?;
     let rows = st

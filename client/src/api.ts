@@ -113,7 +113,7 @@ export type Brief = {
   gate?: GatePage;
   /** The count of senders that you ignored at the gate. */
   declined?: number;
-  /** What you set aside until a day (R6-41): the first 20 things, and the day of each change, job, topic proposal, rule proposal and watch that is away, by ID. */
+  /** What you set aside until a day (R6-41): the first 20 things, and the day of each change, job, new person, topic proposal, rule proposal and watch that is away, by ID. */
   later?: LaterPage & { away: Record<string, string> };
 };
 
@@ -131,8 +131,8 @@ export type Decided = {
 };
 export type DecisionPage = { decisions: Decided[]; next: string | null };
 
-/** One thing that you set aside: a `v-`, `c-`, `p-`, `g-`, `cs-`, `j-`, `rp-` or `w-` ID, and the day it comes back. */
-export type LaterThing = { id: string; title: string | null; until: string; since: string | null };
+/** One thing that you set aside: a `v-`, `c-`, `p-`, `g-`, `cs-`, `j-`, `rp-` or `w-` ID, and the day it comes back. A `c-` has its `direction`. */
+export type LaterThing = { id: string; title: string | null; until: string; since: string | null; direction?: string };
 export type LaterPage = { count: number; things: LaterThing[]; next: string | null };
 
 export type Bundle = Section & { rule: number; name: string };

@@ -44,7 +44,7 @@ fn an_old_store_keeps_its_answers_and_its_watches() {
     }
     let s = Store::open(&dir).unwrap();
     s.write(|tx| {
-        assert_eq!(iris_store::schema_version(tx)?, 79);
+        assert_eq!(iris_store::schema_version(tx)?, 80);
         let rows: Vec<(i64, String, i64)> = tx
             .prepare("SELECT sender_id, decision, at FROM sender_decision ORDER BY id")?
             .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?

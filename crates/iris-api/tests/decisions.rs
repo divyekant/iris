@@ -318,6 +318,20 @@ async fn a_thing_set_aside() {
     );
     undo(&l).await;
     assert_eq!(newest(&l), row("later", "later", V, true, ""));
+    // The list can be old: another window set a new day since then. The undo
+    // names its own decision, so it does not take back the new one.
+    iris_api::set_later(&l.store, V, TOMORROW, NOW + 6)
+        .unwrap()
+        .unwrap();
+    let old = list(&l).remove(0).undo.unwrap();
+    iris_api::set_later(&l.store, V, "2099-11-20", NOW + 7)
+        .unwrap()
+        .unwrap();
+    let body = old.body.unwrap().to_string();
+    let (code, _) = call(&l.store, "POST", &old.path, &body).await;
+    assert_eq!(code, 409);
+    assert_eq!(list(&l)[0].until.as_deref(), Some("2099-11-20"));
+    undo(&l).await;
     // "Done" on a conversation waits for a new mail, so it has no day.
     iris_api::rest(&l.store, V, &["m-1".into()], NOW + 9)
         .unwrap()

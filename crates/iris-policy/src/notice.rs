@@ -434,18 +434,19 @@ fn select(conn: &Connection, rest: &str, p: impl rusqlite::Params) -> Result<Vec
     Ok(rows)
 }
 
-/// Marks notice `id` done at `now_ms`. False if no notice has the ID. A
-/// notice that is done already stays as it is.
-pub fn done(store: &Store, id: i64, now_ms: i64) -> Result<bool> {
+/// Marks notice `id` done at `now_ms`. Gives true when this call did it, and
+/// false for a notice that was done already: that one stays as it is, and its
+/// "done" is not a step to take back here. `None` if no notice has the ID.
+pub fn done(store: &Store, id: i64, now_ms: i64) -> Result<Option<bool>> {
     store.write(|tx| {
-        tx.execute(
+        let changed = tx.execute(
             "UPDATE notice SET done_at = ?2 WHERE id = ?1 AND done_at IS NULL",
             params![id, now_ms],
         )?;
         Ok(tx
             .query_row("SELECT 1 FROM notice WHERE id = ?1", [id], |_| Ok(()))
             .optional()?
-            .is_some())
+            .map(|()| changed > 0))
     })
 }
 
