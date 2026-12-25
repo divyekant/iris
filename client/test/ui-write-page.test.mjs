@@ -22,12 +22,15 @@ for (const [name, options] of [["desktop", DESKTOP], ["phone", PHONE], ["small p
     assert.deepEqual(await misfits(page), []);
     await button(page, "Cc or Bcc").click();
     await page.waitForFunction(() => document.activeElement?.name === "cc");
-    // A press on a person of the list, and a key. The focus stays in the field.
+    // A press on a person of the list (a finger on the phone), and a key. The focus stays in the field.
     const person = (name) => page.getByRole("listbox").getByRole("option", { name });
     await line(page, "to").pressSequentially("da");
     await person("Daniel Acheampong-Worthington").waitFor();
     assert.deepEqual(await misfits(page), []);
-    await person("Daniel Acheampong-Worthington").click();
+    if (small) {
+      const { x, y } = await person("Daniel Acheampong-Worthington").boundingBox();
+      await page.touchscreen.tap(x + 24, y + 12);
+    } else await person("Daniel Acheampong-Worthington").click();
     await button(page, "Remove daniel.acheampong-worthington@harbor-property-group.example").waitFor();
     await page.keyboard.type("dana w");
     await person("Dana Whitfield").waitFor();

@@ -58,17 +58,29 @@
     const known = await get<{ people: Known[] }>(`people?q=${encodeURIComponent(q)}`).then((r) => r.people, () => []);
     if (now === asked) [found, at] = [known.filter((p) => !have.has(p.address.toLowerCase())), 0];
   }
+  /** The last press began in the list. Some browsers take the focus from the field before that press ends, and the list must be there until then. */
+  let held = false;
+  function press(e: Event) {
+    const was = held;
+    held = !!box?.querySelector(".found")?.contains(e.target as Node);
+    const field = box?.querySelector<HTMLInputElement>(`[name="${line}"]`);
+    // The press before took nobody, and the field lost the focus.
+    if (was && !held && field && field !== document.activeElement) leave(line, field.value);
+  }
   function pick(field: Field, person: Known) {
+    held = false;
     shut();
     reply.add(field, person);
     void tick().then(() => focus(field));
   }
   function leave(field: Field, text: string) {
+    if (held) return;
     shut();
     reply.typed(field, text, true);
   }
 
   function key(field: Field, e: KeyboardEvent & { currentTarget: HTMLInputElement }) {
+    held = false;
     const { value } = e.currentTarget;
     const last = people[field].list.at(-1);
     if (found.length && line === field && !e.isComposing) {
@@ -86,6 +98,8 @@
     } else if (e.key === "Backspace" && !value && last) change(() => reply.take(field, last));
   }
 </script>
+
+<svelte:window onpointerdowncapture={press} />
 
 {#snippet all()}<Btn label="Reply to all" tiny act={() => then(reply.toAll, "cc")} />{/snippet}
 {#snippet more()}

@@ -229,6 +229,33 @@ test("a name in the line To shows the people that you know, and a key or a press
   assert.deepEqual(sent[0].body.to, ["daniel@acme.example", "dana@acme.example"]);
 });
 
+test("a press on a person takes that person, also when the field loses the focus before the press ends", async () => {
+  const page = await open();
+  const down = (on) => (on.dispatchEvent(new window.Event("pointerdown", { bubbles: true })), page.flushSync());
+  const blur = () => (page.field("to").blur(), page.flushSync());
+  const list = async (text) => (page.field("to").focus(), page.type("to", text), await until(() => (page.flushSync(), listed(page).length)));
+  await list("da");
+  down(page.target.querySelector("[role=option]"));
+  blur();
+  await page.press("Dana Whitfielddana@acme.example");
+  assert.deepEqual(picked(page), ["Dana Whitfield dana@acme.example"]);
+  // A press that takes nobody: the next press at another place ends the line, as a press outside always does.
+  await list("dani");
+  down(page.target.querySelector("[role=option]"));
+  blur();
+  assert.equal(listed(page).length, 1);
+  down(page.field("subject"));
+  assert.deepEqual([listed(page), picked(page).length, page.field("to").value], [[], 2, ""]);
+  // After a press in the list, a press on a key or outside is a usual one again.
+  await page.press("Remove dani");
+  await list("sam");
+  down(page.target.querySelector("[role=option]"));
+  KEY(page, "to", "a");
+  blur();
+  assert.deepEqual([listed(page), page.field("to").value], [[], ""]);
+  await page.press("Remove sam");
+});
+
 test("the name that you chose in the list stays, also when a mail gives the address another name", async () => {
   engine.accounts[0].state = null;
   engine.people = () => [{ name: "Dana Known", address: dana.address }];
