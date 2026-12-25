@@ -1103,6 +1103,9 @@ impl Engine {
         if let Err(e) = self.store.reopen_deferred(now_ms()) {
             say!("iris: deferred commitments: {e}");
         }
+        if let Err(e) = iris_api::settle_later(&self.store, now_ms()) {
+            say!("iris: Later: {e}");
+        }
         if let Err(e) = self.store.expire_signals(now_ms()) {
             say!("iris: signal expiry: {e}");
         }

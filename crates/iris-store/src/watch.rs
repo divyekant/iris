@@ -43,6 +43,9 @@ const COLUMNS: &str = concat!(
     " THEN arrived_at END"
 );
 
+/// The SQL condition "the watch `watch` arrived": its match is safe now.
+pub const ARRIVED: &str = safe_match!();
+
 /// One watch, as `iris watch list` and the API show it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Watch {
