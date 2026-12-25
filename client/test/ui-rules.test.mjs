@@ -379,6 +379,16 @@ test("a change behind your back never takes the place of what you looked at", as
   await page.getByText("Put all in the trash").waitFor();
   await pane(page, "Use the new rules").waitFor();
   await page.close();
+  // The page shows the last answer of the engine at once, and the first read after it brings another file.
+  now = policy({ file });
+  page = await start(DESKTOP, "#/settings", { policy: () => now });
+  await row(page, "Your rules").filter({ hasText: "Changed outside Iris" }).waitFor();
+  now = policy({ file: { ...file, sha256: "1".repeat(64), added: [{ ...file.added[0], name: "Put all in the trash", verbs: ["trash"] }] } });
+  await page.evaluate(() => (location.hash = "#/settings/rules"));
+  await page.getByText("The file changed again").waitFor();
+  assert.equal(await page.getByText("Put all in the trash").count(), 0);
+  assert.equal(await pane(page, "Use the new rules").count(), 0);
+  await page.close();
   // A no is for the file that you saw too, and the page did not read the new one yet.
   for (const [seen, no] of [[file, "Keep the old rules"], [{ state: "invalid", error: { line: 14, message: "“archve” is not a verb" }, sha256: "2".repeat(64) }, "Drop my edit"], [{ state: "missing" }, "Write the file again"]]) {
     now = policy({ file: seen });

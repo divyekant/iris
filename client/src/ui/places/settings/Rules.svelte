@@ -8,7 +8,7 @@
   import { post, wrote, type Policy } from "../../../api";
   import { today } from "../../../act";
   import { example } from "../../../rules";
-  import { live, moment } from "../../load.svelte.ts";
+  import { live } from "../../load.svelte.ts";
   import { change } from "../../motion";
   import { open } from "../../nav.svelte.ts";
   import Btn from "../../parts/Btn.svelte";
@@ -35,11 +35,11 @@
   const why = $derived(now ? block(now) : "");
 
   // A yes or a no is for the file that you looked at. So the page keeps that one when the file changes again, until you ask for the new one.
-  const opened = moment();
+  // An answer from before this visit counts too: it is what the page shows first.
   let looked = $state.raw<Policy>();
   $effect(() => {
     if (!why) looked = undefined;
-    else if (!looked && policy.since > opened) looked = now;
+    else looked ??= now;
   });
   const other = (a: Policy | undefined, b: Policy | undefined) => a?.version !== b?.version || JSON.stringify(a?.file) !== JSON.stringify(b?.file);
   const newer = $derived(!!looked && !!why && other(looked, now));
