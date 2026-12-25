@@ -378,7 +378,26 @@ struct Days {
     /// The time of the day `last` in milliseconds, in the time zone that the
     /// owner had at the last read. Empty after a change of the time zone.
     span: Range<i64>,
+    /// How many times the web client changed the time zone.
+    zones: u64,
     counting: std::collections::HashSet<String>,
+}
+
+impl Days {
+    /// Keep the time `span` of the counted day `day`. A request took the
+    /// time zone of it from the store after it saw `zones`. When the time
+    /// zone changed since then, `span` can be old.
+    fn keep(&mut self, day: &str, span: &Range<i64>, zones: u64) {
+        if self.zones == zones && self.last == day {
+            self.span = span.clone();
+        }
+    }
+
+    /// The store has another time zone now.
+    fn zone_changed(&mut self) {
+        self.zones += 1;
+        self.span = 0..0;
+    }
 }
 
 impl Counter {
@@ -435,37 +454,40 @@ impl Counter {
 /// The count needs a connection of the store, and long reads can hold each
 /// reader. So a change does not use the store when its day is counted
 /// already. It takes the time zone of the last read (`GET`) for that, and
-/// after `POST /api/zone` it looks at the store again. `POST /api/stop` counts nothing at
-/// all, because Stop must take effect also as the first request of a day.
-/// The page with Stop reads before, and that read counts.
+/// looks at the store again after `POST /api/zone`. A zone from `iris zone`
+/// counts from the next read on.
+///
+/// `POST /api/stop` counts nothing at all, because Stop must take effect
+/// also as the first request of a day. The page with Stop reads before, and
+/// that read counts.
 pub async fn count(State(c): State<Counter>, req: Request, next: Next) -> Response {
     let read = req.method() == Method::GET;
+    let path = req.uri().path();
     let now = crate::now_ms();
-    if !read && req.uri().path() == "/api/zone" {
-        c.days().span = 0..0;
-    }
-    if !read && (req.uri().path() == "/api/stop" || c.days().span.contains(&now)) {
-        return next.run(req).await;
-    }
-    let day = req
-        .headers()
-        .get(DAY)
-        .and_then(|v| v.to_str().ok())
-        .and_then(|sent| day_of_use(&c.store, sent, now).ok().flatten());
+    let changes_zone = !read && path == "/api/zone";
     let open = read
-        .then(|| req.uri().path().strip_prefix("/api/messages/"))
+        .then(|| path.strip_prefix("/api/messages/"))
         .flatten()
         .filter(|id| !id.contains('/'))
         .map(str::to_owned);
-    let reads_measures = req.uri().path() == "/api/measures";
+    let (counted, zones) = {
+        let d = c.days();
+        (d.span.contains(&now), d.zones)
+    };
+    let sent = req.headers().get(DAY).and_then(|v| v.to_str().ok());
+    let day = sent
+        .filter(|_| read || !counted && path != "/api/stop")
+        .and_then(|sent| day_of_use(&c.store, sent, now).ok().flatten());
     if let Some((day, span)) = &day {
-        c.count_day(day, reads_measures);
-        let mut d = c.days();
-        if read && d.last == *day {
-            d.span = span.clone();
+        c.count_day(day, path == "/api/measures");
+        if read {
+            c.days().keep(day, span, zones);
         }
     }
     let res = next.run(req).await;
+    if changes_zone {
+        c.days().zone_changed();
+    }
     if let (Some((day, _)), Some(id)) = (day, open) {
         if res.status().is_success() {
             let _ = count_use(&c.store, &day, Some(&id), crate::now_ms());
@@ -504,6 +526,36 @@ mod tests {
         }
         assert_eq!(brief_seconds(600_001), 601);
         assert_eq!(brief_seconds(-5), 0);
+    }
+
+    /// Invariant: a change of the time zone makes the counter forget the time
+    /// of the day, whatever a read does at the same moment. A read looks at
+    /// `zones`, then at the store, then keeps the day.
+    #[test]
+    fn no_read_brings_the_old_time_zone_back() {
+        let span = 0..86_400_000;
+        for change_at in 0..=3 {
+            let mut d = Days {
+                last: "1970-01-01".into(),
+                ..Default::default()
+            };
+            let (mut zones, mut old) = (0, false);
+            for step in 0..=3 {
+                if step == change_at {
+                    d.zone_changed();
+                }
+                match step {
+                    0 => zones = d.zones,
+                    // The read gets the old time zone before the change.
+                    1 => old = change_at > 1,
+                    2 => d.keep("1970-01-01", &span, zones),
+                    _ => {}
+                }
+            }
+            assert!(!(old && d.span.contains(&1)), "change at {change_at}");
+            // With no change between, the counter knows the day.
+            assert_eq!(d.span.contains(&1), change_at == 0);
+        }
     }
 
     #[test]
