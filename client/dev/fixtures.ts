@@ -168,6 +168,7 @@ const entry = (id: number, at: string, rest: Partial<LedgerEntry>): LedgerEntry 
   undo_open: false,
   undone_by: null,
   undo_of: null,
+  account: rest.items ? null : "a-1",
   skipped: 0,
   tried: 0,
   retry: false,
@@ -259,7 +260,8 @@ export function message(id: string): Message | undefined {
     labels: ["INBOX"],
     // A mail with a fixed head has the head of its summary everywhere.
     ...(HEADS[id] ? (summaryOf(id) as Summary) : {}),
-    to: "you@example.com",
+    account: item.account,
+    to: item.account === "a-2" ? "you@northwind.example" : "you@example.com",
     cc: null,
     text: ASK_MAIL[id] ?? `${source.quote ?? item.title}\n\nThis is a fixture message, made from the open model examples.`,
     gone: false,

@@ -12,8 +12,8 @@ const change = (more = {}) => ({
 const mail = (n, more = {}) => ({ id: `m-${n}`, thread: `t-${n}`, gone: false, date: "2026-10-17T08:00:00Z", from: { name: `Sender ${n}`, address: `s${n}@example.com` }, subject: `Issue ${n}`, labels: [], state: "changed", can_undo: true, ...more });
 const mails = (n, more) => Array.from({ length: n }, (_, i) => mail(i + 1, more));
 
-/** Open the change. `engine` holds the answers, and a test can change it. A post calls `engine.undo` with the body. */
-async function start(options, engine, id = "l-31") {
+/** Open the change. `engine` holds the answers, and a test can change it. A post calls `engine.undo` with the body. `one`: the person has one account. */
+async function start(options, engine, id = "l-31", one = false) {
   const page = await browser.newPage(options);
   page.setDefaultTimeout(5000);
   page.errors = [];
@@ -39,7 +39,13 @@ async function start(options, engine, id = "l-31") {
     }
     return engine[of] ? route.fulfill({ json: engine[of] }) : route.fulfill({ status: 404, json: { error: "not found" } });
   });
+  if (one) await page.route("**/api/status", async (route) => {
+    const status = await (await route.fetch()).json();
+    return route.fulfill({ json: { ...status, accounts: status.accounts.slice(0, 1) } });
+  });
   await page.goto(`${base}?look=new#/history/${id}`);
+  // The page knows the accounts after this answer.
+  await page.waitForLoadState("networkidle");
   await page.locator(".page h1, .detail h1, article h1").first().waitFor();
   return page;
 }
@@ -81,6 +87,21 @@ test("a change says who decided it, shows its mails, and goes back as a whole", 
     engine["l-31"] = { ...engine["l-31"], returned: 0 };
     await page.clock.runFor(2500);
     await says(page, "You did this again");
+    await end(page);
+  }
+});
+
+test("a page that opens first says the time of the owner, not of the browser", async () => {
+  const page = await start({ ...DESKTOP, timezoneId: "America/Los_Angeles" }, { "l-31": change(), mails: mails(14) });
+  await page.locator("dl", { hasText: "Today, 7:00 AM" }).waitFor();
+  await end(page);
+});
+
+test("with two accounts, a change says which mailbox it changed", async () => {
+  // A state verb changes no mailbox, and an older engine does not say it. A person with one account does not need it.
+  for (const [account, one, says] of [["a-2", false, ["Account northwind"]], [null, false, []], [undefined, false, []], ["a-1", true, []]]) {
+    const page = await start(DESKTOP, { "l-31": change({ account }), mails: mails(14) }, "l-31", one);
+    assert.deepEqual((await page.locator("dl > div").allInnerTexts()).map((t) => t.replace(/\s+/g, " ")).filter((t) => t.startsWith("Account")), says);
     await end(page);
   }
 });

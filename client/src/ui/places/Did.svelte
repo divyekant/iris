@@ -2,6 +2,7 @@
 <script lang="ts">
   import { tick, untrack } from "svelte";
   import { SvelteSet } from "svelte/reactivity";
+  import { accountFact } from "../../access.svelte.ts";
   import { own, post, type LedgerEntry } from "../../api";
   import { step, things } from "../activity";
   import { changed, inList, mailsOf, more } from "../activity.svelte.ts";
@@ -140,7 +141,7 @@
   );
 </script>
 
-{#snippet aside()}{#if e}<Facts facts={facts(e).map(({ name, value, opens }) => ({ name, value, act: opens ? () => open(opens) : undefined }))} />{/if}{/snippet}
+{#snippet aside()}{#if e}<Facts facts={[...facts(e).map(({ name, value, opens }) => ({ name, value, act: opens ? () => open(opens) : undefined })), ...accountFact(e.account)]} />{/if}{/snippet}
 
 {#if e && row}
   {@const { title, text } = card(e, later?.data)}

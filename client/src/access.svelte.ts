@@ -13,3 +13,9 @@ export const access = $state({
   /** The time zone of the owner (an IANA name) from the last status answer. Null: the engine has none, so the zone of the browser. Undefined: no status answer yet. */
   zone: undefined as string | null | undefined,
 });
+
+/** The line "Account" beside a page of the new look: which mailbox has the thing. With one account, no page needs it. */
+export function accountFact(id?: string | null): { name: string; value: string }[] {
+  const value = id && access.accounts[id];
+  return value ? [{ name: "Account", value }] : [];
+}

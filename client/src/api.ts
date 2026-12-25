@@ -233,6 +233,8 @@ export type AskAnswer = { answer: string | null; sources: AskSource[]; read: num
 export type HeldMail = Summary & { received: string | null };
 
 export type Message = Summary & {
+  /** The account that has the mail (`a-1`). An older engine leaves it out. */
+  account?: string;
   /** The date of the mail provider. The sender chooses `date`. */
   received: string | null;
   /** The To and Cc headers as text, or null. */
@@ -367,6 +369,8 @@ export type LedgerEntry = {
   args: Record<string, unknown>;
   state: "writing" | "applied" | "failed" | "undone";
   at: string;
+  /** The mailbox that the entry changed (`a-1`). Null for a state verb. An older engine leaves it out. */
+  account?: string | null;
   error: string | null;
   /** The messages of the entry, and the messages that Gmail confirmed. */
   messages: number;
