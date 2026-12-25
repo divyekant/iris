@@ -10,6 +10,14 @@ export const PHONE = { viewport: { width: 390, height: 844 }, isMobile: true, ha
 export async function serve(name) {
   const browser = await chromium.launch();
   after(() => browser.close());
+  // A test can end while its page still asks the engine. The answer to that has no page any more, and that is no failure.
+  const newPage = browser.newPage.bind(browser);
+  browser.newPage = async (options) => {
+    const page = await newPage(options);
+    const close = page.close.bind(page);
+    page.close = async () => (await page.unrouteAll({ behavior: "ignoreErrors" }), close());
+    return page;
+  };
   const vite = await createServer({
     root: new URL("..", import.meta.url).pathname,
     mode: "fixtures",
@@ -21,6 +29,11 @@ export async function serve(name) {
   after(() => vite.close());
   await vite.listen();
   const base = vite.resolvedUrls.local[0];
+  // The first load builds the client. On a busy machine that takes longer than a test waits, so it comes before the tests.
+  const first = await browser.newPage();
+  await first.goto(`${base}?look=new`);
+  await first.locator("h1").first().waitFor({ timeout: 60_000 });
+  await first.close();
   async function start(options, hash = "", path = "?look=new") {
     const page = await browser.newPage(options);
     page.setDefaultTimeout(5000);
