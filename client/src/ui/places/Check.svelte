@@ -24,9 +24,11 @@
   const unsure = $derived(now.data?.unconfirmed);
   const ids = $derived((unsure?.entries ?? []).filter((id) => !seen.has(id)));
   const waiting = $derived(unsure?.waiting ?? 0);
-  // Iris still checks, and nothing else stands on the page: it reads again until the check ends. With mails on the page it
-  // does not, because the next ones would move them.
-  const watch = $derived(waiting > 0 && !ids.length);
+  // The brief names 200 changes at most. This many older ones come after the answers, each with one mail or more.
+  const older = $derived(unsure?.more ?? 0);
+  // Iris still checks, or the older changes come next, and nothing else stands on the page: it reads again until they are
+  // there. With mails on the page it does not, because the next ones would move them.
+  const watch = $derived(waiting + older > 0 && !ids.length);
   $effect(() => {
     if (!watch) return;
     const timer = setInterval(() => document.visibilityState === "visible" && now.tick(), 10_000);
@@ -67,7 +69,7 @@
 
   /** The mails that wait, as the brief counts them, without those that the person looked at since that read. */
   const looks = $derived((unsure?.entries ?? []).filter((id) => seen.has(id)).reduce((all, id) => all + (parts[id]?.entry.unknown ?? 0), 0));
-  const count = $derived(waiting + (ids.length ? Math.max(ids.length, (unsure?.messages ?? 0) - looks) : 0));
+  const count = $derived(waiting + older + (ids.length ? Math.max(ids.length, (unsure?.messages ?? 0) - looks) : 0));
   // One mail: its way to Gmail is the next step of the page.
   const only = $derived(count === 1 && ids.length === 1 ? parts[ids[0]]?.mails.messages.map((m) => unsureRow(m))[0]?.href : undefined);
 
@@ -127,6 +129,12 @@
       {/if}
     {/each}
     {#if ids.length > most}<p class="more"><Btn label="Show more" tiny act={() => (most += CHANGES)} /></p>{/if}
+    {#if older && !ids.length}
+      {#if now.error}
+        <p class="note" role="alert">Iris could not read the older changes. {now.error}</p>
+        <p class="more"><Btn label="Try again" tiny act={() => void now.again()} /></p>
+      {:else}<p class="lead" role="status">The older changes come now.</p>{/if}
+    {/if}
     {#if waiting}<p class="lead">Iris still checks {things(waiting, "mail")}. You can say that you looked at {waiting === 1 ? "it" : "them"} when the check ends.</p>{/if}
     {#if problem}<p class="note" role="alert">Iris could not read each change. {problem}</p>{/if}
     {#if problem && missing}<p class="more"><Btn label="Try again" tiny act={() => void read(missing.split(","))} /></p>{/if}
