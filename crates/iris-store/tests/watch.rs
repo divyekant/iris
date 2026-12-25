@@ -333,6 +333,66 @@ fn two_watches_for_the_same_words_never_have_the_same_mail() {
     assert_eq!(store.check_watches(NOW).unwrap(), [(third, d)]);
 }
 
+/// The invariant: when a watch gave its notice for a mail, no other watch for
+/// the same search gives one for it. It holds in each later state of the
+/// first watch: an agent deleted it, the person removed it, or its mail was
+/// hostile for a time and the watch has the next mail.
+#[test]
+fn one_mail_gives_one_notice_whatever_happens_to_its_watch() {
+    for case in ["deleted", "removed", "hostile"] {
+        let dir = TempDir::new(&format!("one-{case}"));
+        let (store, acc) = setup(&dir);
+        let put = |id: &str| put(&store, acc, msg(id, NOW, &["INBOX"], "visa letter", true));
+        let hostile = |m: i64, marks: &str| {
+            store
+                .write(|tx| {
+                    Ok(tx.execute("UPDATE message SET hostile = ?2 WHERE id = ?1", (m, marks))?)
+                })
+                .unwrap()
+        };
+        // The first watch comes back, so two wait for one search.
+        let first = store.add_watch("visa letter", NOW).unwrap();
+        store.remove_watch(first, Some(NOW)).unwrap();
+        let second = store.add_watch("Letter Visa", NOW).unwrap();
+        store.restore_watch(first).unwrap();
+        let a = put("a");
+        assert_eq!(store.check_watches(NOW).unwrap(), [(first, a)], "{case}");
+        match case {
+            "deleted" => assert!(store.remove_watch(first, None).unwrap()),
+            "removed" => assert!(store.remove_watch(first, Some(NOW)).unwrap()),
+            _ => {
+                hostile(a, "[\"phishing\"]");
+                let b = put("b");
+                assert_eq!(store.check_watches(NOW).unwrap(), [(first, b)]);
+                hostile(a, "[]");
+            }
+        }
+        assert_eq!(store.check_watches(NOW).unwrap(), [], "{case}");
+        let c = put("c");
+        assert_eq!(store.check_watches(NOW).unwrap(), [(second, c)], "{case}");
+    }
+}
+
+/// Migration 79: a watch of an older store that waits does not take the mail
+/// that another watch with the same text has.
+#[test]
+fn an_older_store_knows_which_mails_gave_a_notice() {
+    let dir = TempDir::new("older");
+    let (store, acc) = setup(&dir);
+    let first = store.add_watch("visa", NOW).unwrap();
+    store.remove_watch(first, Some(NOW)).unwrap();
+    let second = store.add_watch("visa", NOW).unwrap();
+    let a = put(&store, acc, msg("a", NOW, &["INBOX"], "visa", true));
+    assert_eq!(store.check_watches(NOW).unwrap(), [(second, a)]);
+    store
+        .write(|tx| Ok(tx.execute_batch("DROP TABLE watch_skip; PRAGMA user_version = 78")?))
+        .unwrap();
+    drop(store);
+    let store = Store::open(&dir.0).unwrap();
+    store.restore_watch(first).unwrap();
+    assert_eq!(store.check_watches(NOW).unwrap(), []);
+}
+
 /// The invariant: a watch matches at most one time, and its message is the
 /// lowest new row ID that the same search finds and that is a safe arrival.
 /// Random mailboxes and random check times.

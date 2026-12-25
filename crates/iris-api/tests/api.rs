@@ -592,6 +592,17 @@ async fn items_say_when_their_mail_arrived() {
     // Only for the items of the page.
     let (_, p) = get(&store, "/api/items?form=feed&limit=1").await;
     assert_eq!(p["mailed"], json!({ &made[1]: date(3) }));
+    // A mail that left the mailbox keeps its date.
+    store
+        .write(|tx| {
+            tx.execute_batch(
+                "UPDATE message SET gone_at = 1 WHERE id = 1; UPDATE item SET status = 'gone'",
+            )?;
+            Ok(())
+        })
+        .unwrap();
+    let (_, p) = get(&store, "/api/items?form=feed&status=gone&limit=1").await;
+    assert_eq!(p["mailed"], json!({ &made[1]: date(3) }));
 }
 
 #[tokio::test]

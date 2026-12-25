@@ -230,7 +230,7 @@ pub struct Section {
     #[serde(skip_serializing_if = "serde_json::Map::is_empty")]
     pub duplicates: serde_json::Map<String, Value>,
     /// For each signal of `items`, the date of the mail that made it (when the
-    /// mail is gone: the time when Iris made the signal). The document of a
+    /// store does not have the mail any more: the time when Iris made the signal). The document of a
     /// signal has only the time when Iris made it, and Iris does not read the
     /// mails of different threads in the order of their dates.
     #[serde(skip_serializing_if = "serde_json::Map::is_empty")]
@@ -352,8 +352,9 @@ pub struct Page {
     /// The `before` value of the next page, or `None` on the last page.
     pub next: Option<String>,
     /// For each item, the date that orders the list without `latest`: the
-    /// date that the mail provider gives to the origin message (when the mail
-    /// is gone: the time when Iris made the item). The sender chooses the
+    /// date that the mail provider gives to the origin message, also after
+    /// the mail left the mailbox (when the store does not have the message any
+    /// more: the time when Iris made the item). The sender chooses the
     /// date of the header, so a list by date must not use that one.
     pub mailed: serde_json::Map<String, Value>,
 }
@@ -862,7 +863,8 @@ pub fn items(store: &Store, filter: &Filter, limit: u32) -> Result<Page> {
 }
 
 /// The date of the origin message of the item row `t`, or the time when Iris
-/// made the item when the message is gone (milliseconds since the Unix epoch).
+/// made the item when the store does not have the message any more (milliseconds since
+/// the Unix epoch). A message that left the mailbox keeps its row and its date.
 fn mailed_sql(t: &str) -> String {
     format!(
         "coalesce((SELECT m.internal_date FROM item_source s JOIN message m ON m.id = s.message_id

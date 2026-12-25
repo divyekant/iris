@@ -211,21 +211,25 @@ impl Query {
     /// `link_check` row (so the hostile checks ran), and mail that you got
     /// (`not_received!` in `lib.rs`: not hostile, no label `SENT`, not a
     /// draft or a copy).
+    /// It passes over each mail that `watch_skip` names for the row `watch`.
     /// The lowest row ID is the first arrival.
     pub(crate) fn first_arrival(
         &self,
         conn: &Connection,
+        watch: i64,
         after: i64,
         since: i64,
     ) -> Result<Option<i64>> {
         let (mut sql, mut args) = self.select(None);
         args.push(after.into());
         args.push(since.into());
-        let (a, s) = (args.len() - 1, args.len());
+        args.push(watch.into());
+        let (a, s, w) = (args.len() - 2, args.len() - 1, args.len());
         sql.push_str(&format!(
             " AND m.id > ?{a} AND m.internal_date >= ?{s}
               AND EXISTS (SELECT 1 FROM body b WHERE b.message_id = m.id)
               AND NOT {not_received}
+              AND NOT EXISTS (SELECT 1 FROM watch_skip k WHERE k.watch_id = ?{w} AND k.message_id = m.id)
              ORDER BY m.id LIMIT 1",
             not_received = not_received!(),
         ));

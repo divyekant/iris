@@ -52,22 +52,27 @@ const WAITS: &str = concat!("(watch.removed_at IS NULL AND NOT ", safe_match!(),
 
 const FULL: Error = Error::Watch("100 watches wait already: remove one first");
 
-/// If a watch other than `id`, for the same search ([`Query::key`]), has the
-/// message `m`. A watch that the person removed counts too: its notice was
-/// there.
-fn has_mail(tx: &rusqlite::Connection, id: i64, search: &Query, m: i64) -> Result<bool> {
+/// The watch `id` has the message `m` now: no other watch for the same search
+/// ([`Query::key`]) can have it. Each one keeps that in `watch_skip`, so it
+/// is true also when the watch `id` goes, or gets another mail. A watch that
+/// the person removed counts too, because it can come back.
+fn skip_elsewhere(tx: &rusqlite::Connection, id: i64, search: &Query, m: i64) -> Result<()> {
     let key = search.key(tx)?;
-    let mut st = tx.prepare("SELECT text FROM watch WHERE message_id = ?1 AND id <> ?2")?;
-    let texts = st.query_map([m, id], |r| r.get::<_, String>(0))?;
-    for other in texts {
+    let all: Vec<(i64, String)> = tx
+        .prepare("SELECT id, text FROM watch WHERE id <> ?1")?
+        .query_map([id], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    for (other, text) in all {
         // A text that a later version refuses is no search.
-        if let Ok(other) = Query::parse(&other?) {
-            if other.key(tx)? == key {
-                return Ok(true);
-            }
+        let Ok(q) = Query::parse(&text) else { continue };
+        if q.key(tx)? == key {
+            tx.execute(
+                "INSERT OR IGNORE INTO watch_skip(watch_id, message_id) VALUES (?1, ?2)",
+                [other, m],
+            )?;
         }
     }
-    Ok(false)
+    Ok(())
 }
 
 /// The first watch that waits for the same search ([`Query::key`]).
@@ -216,7 +221,7 @@ impl Store {
 
     /// Find the first new match of each watch that waits, and keep it. Each
     /// watch matches one time only. A watch whose match became hostile mail
-    /// waits again. A mail that a watch for the same words has already is not
+    /// waits again. A mail that a watch for the same words had already is not
     /// a match: one mail gives one notice, and the watch looks at the next
     /// mail. Gives the pairs (watch, message) that matched in this call.
     pub fn check_watches(&self, now_ms: i64) -> Result<Vec<(i64, i64)>> {
@@ -237,14 +242,9 @@ impl Store {
             // that goes gone between the two cannot match.
             let hit = self.write(|tx| {
                 let since = created_at - SINCE_MARGIN_MS;
-                let mut next = q.first_arrival(tx, after, since)?;
-                while let Some(m) = next {
-                    if !has_mail(tx, id, &q, m)? {
-                        break;
-                    }
-                    next = q.first_arrival(tx, m, since)?;
-                }
-                let Some(m) = next else { return Ok(None) };
+                let Some(m) = q.first_arrival(tx, id, after, since)? else {
+                    return Ok(None);
+                };
                 let set = tx.execute(
                     &format!(
                         "UPDATE watch SET message_id = ?2, arrived_at = ?3
@@ -252,7 +252,11 @@ impl Store {
                     ),
                     params![id, m, now_ms],
                 )?;
-                Ok((set > 0).then_some(m))
+                if set == 0 {
+                    return Ok(None);
+                }
+                skip_elsewhere(tx, id, &q, m)?;
+                Ok(Some(m))
             })?;
             if let Some(m) = hit {
                 found.push((id, m));
