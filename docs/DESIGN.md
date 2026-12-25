@@ -4,6 +4,11 @@ This file is the source of truth for each visual decision: colors, type, spacing
 and the shared parts of the user interface (UI). Read it before you change a
 screen. If the product has no UI, write "No UI." below and keep the file.
 
+A new look replaces this one (decision D15, `docs/specs/2026-12-25-new-look.md`).
+It is in `client/src/ui/`, and `?look=new` in the address starts it. The rules of the
+new look are in the section "The new look" at the end. The other sections describe the
+look that is on now.
+
 ## Colors
 
 `.kalos.yaml` holds the tokens. The web client is in `client/`. Dark is the
@@ -231,3 +236,9 @@ Site parts:
 - A line or a dot that shows a state (`warning`, `error`, `info`) has a ratio of 3 or more (WCAG 1.4.11).
 - Each image has alt text.
 - Motion shows a change of state. It respects the reduced-motion setting.
+
+## The new look
+
+This section grows with the cards of `docs/specs/2026-12-25-new-look.md`. The spec
+gives the places, the frame, the colors, the motion and the words. Each card adds its
+parts here.
