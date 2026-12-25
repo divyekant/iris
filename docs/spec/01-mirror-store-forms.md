@@ -2,7 +2,7 @@
 
 - Status: draft, for the approval of the maintainer
 - Applies to: release 1 ("See")
-- Open model version: 1.4
+- Open model version: 1.5
 - Related: [Specification 2](02-changeset-policy-ledger.md), the
   [schemas](schema/), the manifesto and the experience document "Iris: the
   ideal experience"
@@ -531,7 +531,7 @@ Times are integers: milliseconds since the Unix epoch, UTC.
 | `sender_decision` | `id` INTEGER PK AUTOINCREMENT, `sender_id` INTEGER, `decision` TEXT, `at` INTEGER | Migration 77 (card R6-41, `docs/specs/2026-12-25-later-and-decisions.md`): each answer of the person to a sender (`accept`, `decline`, `trust` or `reopen`) that changed the sender. The rows go with the sender. |
 | `matter_decision` | `id` INTEGER PK AUTOINCREMENT, `matter_id` INTEGER UNIQUE, `decision` TEXT, `at` INTEGER | Migration 77 (card R6-41, `docs/specs/2026-12-25-later-and-decisions.md`): the answer of the person (`accept` or `decline`) to each topic that Iris or an agent proposed. The trigger `matter_decision_add` writes it. It stays when the topic goes. |
 | `later` | `id` INTEGER PK AUTOINCREMENT, `kind` TEXT, `row_id` INTEGER, `until` TEXT, `mark` INTEGER, `since` INTEGER, `ended_at` INTEGER, `back` INTEGER | Migration 76 (card R6-41, `docs/specs/2026-12-25-later-and-decisions.md`): the things that the person set aside until the day `until`. `kind` is the ID prefix, and `mark` is the newest event of the thing at `since`. A larger value brings the thing back. At most one row of each thing has no `ended_at`. The other rows are the record. The triggers `later_item`, `later_sender`, `later_action`, `later_watch_gone` and `later_watch` (migration 77) end the row when a conversation leaves `active`, the kind or the decline of a sender changes, an action of a change starts or stops to wait for the person, or the person removes the watch. A step of the engine ends it when an event is newer than `mark`, so the thing stays back (issue 1243). `back` is 1 when the person brought the thing back. A commitment has no row: its status is `deferred`. |
-| `watch_skip` | `watch_id` INTEGER, FK to `watch` (the row goes with its watch), `message_id` INTEGER, PK of both | Migration 79 (card R6-38, `docs/specs/2026-11-16-watch.md`): the mails that a watch passes over, because another watch for the same search had them. |
+| `watch_mail` | `search` INTEGER, `message_id` INTEGER, PK of both | Migration 80 (card R6-38, `docs/specs/2026-11-16-watch.md`): the mails that gave a notice for a search. `search` is the number in the column `watch.search`, the same for each watch for the same search. The rows go with the last watch of the search. |
 | `model_setting` | `id` INTEGER PK (one row), `version` INTEGER, `provider` TEXT, `base_url` TEXT, `model` TEXT, `price_in`, `price_out`, `api_key` BLOB (encrypted), `max_tokens`, `timeout_s`, `budget_micro_usd` | The model of understanding, and the budget that the person approved for paid runs (`docs/specs/2026-11-16-cost-control.md`). |
 
 The `message`, `thread`, `sender` and `item` tables use `INTEGER PRIMARY KEY
@@ -618,7 +618,7 @@ Each item of each form has these fields:
 
 | Field | Type | Required | Meaning |
 |---|---|---|---|
-| `model` | string, `"iris/1.4"` (`"iris/1.0"`, `"iris/1.1"`, `"iris/1.2"` or `"iris/1.3"` in older documents) | yes | The version of the open model: `iris/<major>.<minor>` ([specification 4](04-open-model-versions.md)). |
+| `model` | string, `"iris/1.5"` (`"iris/1.0"` to `"iris/1.4"` in older documents) | yes | The version of the open model: `iris/<major>.<minor>` ([specification 4](04-open-model-versions.md)). |
 | `id` | string, for example `"c-311"` | yes | The ID of the item (section 5.7). |
 | `form` | `commitment`, `conversation`, `record`, `feed` or `signal` | yes | The form. |
 | `status` | string, values for each form | yes | The state of the item. |
@@ -1351,7 +1351,10 @@ can have changed some messages. An action in `in_review` waits for the person,
 so the review lists it. An approved action that expires or whose changeset the
 author withdraws gets a new decision (`expiry` or `author`) and changed
 nothing, so it leaves the count and the list. One step shows the list of each, with the reason of each item and
-action.
+action. A second count, `today`, has only the mails that these actions changed
+in a change that started on the day of the person: the same changes as the
+group of today in the list of all changes. Each mail counts one time, and only
+while no undo brought it back. The brief of the new look shows this count.
 
 The triage proposal of release 1 (crate `iris-observe`) has these rules:
 

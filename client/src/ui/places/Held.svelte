@@ -4,7 +4,7 @@
   import { get, own, type HeldMail } from "../../api";
   import { capital, count } from "../../format";
   import { live, type Live } from "../load.svelte.ts";
-  import { missing, reach, STEP } from "../more";
+  import { reach, STEP } from "../more";
   import { open } from "../nav.svelte.ts";
   import Btn from "../parts/Btn.svelte";
   import Lost from "../parts/Lost.svelte";
@@ -13,20 +13,23 @@
 
   type Mails = { count: number; messages: HeldMail[]; next: string | null };
   const FIRST = 12;
-  /**
-   * The first mails of now: as many as the page had, or `STEP` below the `old` ones. Each read starts at the newest one, also for more of them: another tab can let a mail
-   * in, and a new one can come. A mail can move between two answers, so each one has one place.
-   */
-  async function read(old?: ReadonlySet<string>): Promise<Mails> {
-    // The person comes back to as many mails as this page had.
-    const first = Math.max(FIRST, thing.data?.messages.length ?? 0);
+  const page = (limit: number, after: string | null) => get<Mails>(`held?limit=${limit}${after ? `&after=${after}` : ""}`);
+  /** `more` below `list`. A mail can move between two answers, so each one has one place. */
+  const join = (list: HeldMail[], more: Mails): Mails => ({ ...more, messages: [...new Map([...list, ...more.messages].map((m) => [m.id, m])).values()] });
+  /** The first `want` mails of now, because another tab can let a mail in, and a new one can come. The person comes back to as many as this page had. */
+  async function read(want = Math.max(FIRST, thing.data?.messages.length ?? 0)): Promise<Mails> {
     let list: Mails = { count: 0, messages: [], next: null };
-    do {
-      const limit = Math.min(200, missing(list.messages, first, old));
-      const page = await get<Mails>(`held?limit=${limit}${list.next ? `&after=${list.next}` : ""}`);
-      list = { ...page, messages: [...new Map([...list.messages, ...page.messages].map((m) => [m.id, m])).values()] };
-    } while (list.next && missing(list.messages, first, old));
+    do list = join(list.messages, await page(Math.min(200, want - list.messages.length), list.next));
+    while (list.next && list.messages.length < want);
     return list;
+  }
+  /** The mails below the last one that the page has. What came in the meantime stands above, and the next read shows it. */
+  async function older(): Promise<Mails> {
+    const now = thing.data;
+    if (!now?.next) return read();
+    // A 400: the last mail is not there any more, so nobody knows its place.
+    const more = await page(STEP, now.next).catch((e: { status?: number }) => (e.status === 400 ? undefined : Promise.reject(e)));
+    return more?.messages.length ? join(now.messages, more) : read(now.messages.length + STEP);
   }
   const thing: Live<Mails> = live("held", 60_000, () => read());
   const mails = $derived(thing.data);
@@ -39,11 +42,11 @@
   async function more() {
     if (busy || !mails) return;
     const from = document.activeElement;
-    const old = new Set(mails.messages.map((m) => m.id));
+    let old = new Set<string>();
     busy = true;
     problem = "";
     try {
-      await thing.write(() => read(old));
+      await thing.write(() => ((old = new Set(mails.messages.map((m) => m.id))), older()));
     } catch (e) {
       problem = own(e) || "Iris could not read more mails. Try again.";
     }

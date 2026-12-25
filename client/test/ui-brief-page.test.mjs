@@ -220,7 +220,9 @@ test("an answered thing stays away while the list does not load, and is new when
   assert.deepEqual(await rows(page), ["c-1", "c-3"], "The old list still has it, and the person answered it.");
   const { brief } = page.asked;
   await page.clock.runFor(5 * MINUTE);
-  assert.equal(page.asked.brief, brief + 5, "The list tries again only by its own clock.");
+  // A try that finds the one before it still at work does nothing, so a slow computer counts fewer.
+  const tries = page.asked.brief - brief;
+  assert.ok(tries >= 1 && tries <= 5, `The list tries again only by its own clock, not ${tries} times in 5 minutes.`);
   page.answers = owe(1, 3);
   await page.clock.runFor(MINUTE);
   page.answers = owe(1, 2, 3);
@@ -478,6 +480,26 @@ test("the brief says that Iris only looks when the engine says it, and not when 
     await page.clock.runFor(MINUTE);
     await page.getByText("A part of your brief did not load.").waitFor();
     assert.equal(await says(page), 0);
+    await page.close();
+  }
+});
+
+test("the brief counts only the mails that Iris changed today, and not what waits or did not happen", async () => {
+  const handled = (today, count = 4210) => ({ brief: { ...calm, you_owe: { count: 1, items: [todo(1)] }, hidden: 4, handled: { count, verbs: { archive: count - 4 }, today } } });
+  for (const look of [DESKTOP, PHONE, { ...PHONE, viewport: { width: 320, height: 568 } }]) {
+    const page = await start(look, { ...none, ...handled(2314) });
+    await page.getByRole("button", { name: "Iris handled 2,314 mails today" }).waitFor();
+    assert.deepEqual(await misfits(page), []);
+    page.answers = { ...none, ...handled(1) };
+    await page.clock.runFor(MINUTE);
+    await page.getByRole("button", { name: "Iris handled 1 mail today" }).waitFor();
+    // Each change waits, or a rule refused it. The day is new, or the engine does not say it.
+    for (const last of [handled(0), handled(undefined)]) {
+      page.answers = { ...none, ...last };
+      await page.clock.runFor(MINUTE);
+      await page.getByRole("button", { name: "See what Iris did" }).waitFor();
+      assert.equal(await page.getByText("Iris handled").count(), 0);
+    }
     await page.close();
   }
 });

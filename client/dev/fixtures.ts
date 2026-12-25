@@ -4,6 +4,7 @@ import type { DraftContent, Outbox, Action, AskAnswer, DraftView, Brief, GateAns
 import { laterOf, type Seen } from "./later.ts";
 import type { MailFiles } from "../src/api";
 import type { Measures } from "../src/measures";
+import { counts, kept, records } from "./records.ts";
 import { held, SPECIAL, trust } from "./mails.ts";
 import youOwe from "../../docs/spec/schema/examples/commitment-you-owe.json" with { type: "json" };
 import owedToYou from "../../docs/spec/schema/examples/commitment-owed-to-you.json" with { type: "json" };
@@ -108,7 +109,7 @@ export const brief: Brief = {
   bundles: [{ rule: 3, name: "Bundle the feed", ...of(byForm("feed")) }],
   hidden: 4,
   // Observe mode: no rule approves an action, so only the hidden items count.
-  handled: { count: 4, verbs: {} },
+  handled: { count: 4, verbs: {}, today: 0 },
   review: { changesets: 2, actions: 4 },
 };
 
@@ -779,7 +780,7 @@ export function answer(path: string): unknown {
     const bundle = brief.bundles?.find((b) => `bundle-${b.rule}` === id);
     return bundle ? { count: bundle.count, items: bundle.items, next: null } : undefined;
   }
-  if (name === "records") return { receipt: 1, booking: 1 };
+  if (name === "records") return counts(items.filter((i) => i.form === "record"));
   if (name === "brief" && id === "hidden") return { count: hidden.length, items: hidden, next: null };
   if (name === "handled") return handled;
   if (name === "held") return held(q);
@@ -796,11 +797,13 @@ export function answer(path: string): unknown {
   if (name === "items" && id && url.pathname.endsWith("/job")) return startPreview(id);
   if (name === "items" && id && url.pathname.endsWith("/summary")) return summaries[id];
   if (name === "items" && id && url.pathname.endsWith("/joinable")) {
-    const item = items.find((i) => i.id === id);
-    return { joinable: !!item && !item.matter && ["commitment", "conversation", "record", "signal"].includes(item.form) };
+    const item = [...items, ...kept, lease].find((i) => i.id === id);
+    const free = ![...matters.proposed, ...matters.confirmed].some((m) => m.items.includes(id));
+    return { joinable: !!item && free && ["commitment", "conversation", "record", "signal"].includes(item.form) };
   }
-  if (name === "items" && id) return [...everyItem(), ...hidden].find((i) => i.id === id);
+  if (name === "items" && id) return [...everyItem(), ...kept, ...hidden].find((i) => i.id === id);
   if (name === "items" && q.get("status") === "deferred") return { items: everyItem().filter((i) => i.status === "deferred"), next: null };
+  if (name === "items" && q.get("form") === "record" && q.get("type")) return records(q, items.filter((i) => i.form === "record"));
   if (name === "items") {
     return { items: items.filter((i) => (!q.get("form") || i.form === q.get("form")) && (!q.get("type") || i.type === q.get("type"))), next: null };
   }

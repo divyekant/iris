@@ -67,7 +67,7 @@ test("a long list comes in parts, keeps its length on the way back, and the keyb
   await page.close();
 });
 
-test("a mail that comes or leaves while the page is open is right after the next press, and after a minute", async () => {
+test("Show more always shows older mails, and a mail that comes or leaves is right after a minute", async () => {
   let ids = Array.from({ length: 20 }, (_, i) => i + 1);
   const page = await start(DESKTOP, async (p) => {
     await p.clock.install();
@@ -84,23 +84,27 @@ test("a mail that comes or leaves while the page is open is right after the next
   ids = [99, ...ids.filter((id) => id !== 3)];
   await button(page, "Show 8 more").press("Enter");
   await page.waitForFunction(() => document.querySelectorAll("main button.old").length === 20);
-  assert.deepEqual(await shown(), ids);
   await page.waitForFunction(() => document.activeElement?.textContent.includes("Locked 13"));
+  await page.clock.runFor(61_000);
+  await page.waitForFunction(() => document.querySelector("main button.old").textContent.includes("Locked 99"));
+  assert.deepEqual(await shown(), ids);
   ids = ids.filter((id) => id !== 99);
   await page.clock.runFor(61_000);
   await page.getByRole("heading", { name: "19 dangerous mails." }).waitFor();
   assert.deepEqual(await shown(), ids);
-  // So many mails come that they fill a page or more. A press still shows older ones, and the keyboard goes to the first of them.
-  for (const came of [50, 130]) {
-    ids = Array.from({ length: 80 }, (_, i) => i + 1);
-    await page.reload();
-    await button(page, "Show 50 more").focus();
-    ids = [...Array.from({ length: came }, (_, i) => 1000 + i), ...ids];
-    await page.keyboard.press("Enter");
-    await page.waitForFunction((n) => document.querySelectorAll("main button.old").length === n, came + 62);
-    assert.deepEqual(await shown(), ids.slice(0, came + 62));
-    await page.locator("main button.old:focus", { hasText: "Locked 13" }).waitFor();
-  }
+  // So many mails come that they fill each page. A press still shows the next older ones, and the keyboard goes to the first of them.
+  ids = Array.from({ length: 80 }, (_, i) => i + 1);
+  await page.reload();
+  await button(page, "Show 50 more").focus();
+  ids = [...Array.from({ length: 900 }, (_, i) => 1000 + i), ...ids];
+  await page.keyboard.press("Enter");
+  await page.locator("main button.old:focus", { hasText: "Locked 13" }).waitFor();
+  assert.deepEqual(await shown(), ids.slice(900, 962));
+  // The engine does not know the last mail any more: the list starts again at the newest one.
+  await page.route("**/api/held?limit=50&after=*", (route) => route.fulfill(json({ error: "after is not the next value of a page" }, 400)));
+  await button(page, "Show 50 more").click();
+  await page.waitForFunction(() => document.querySelectorAll("main button.old").length === 112);
+  assert.deepEqual(await shown(), ids.slice(0, 112));
   assert.deepEqual(page.errors, []);
   await page.close();
 });
@@ -144,11 +148,11 @@ test("the brief leads to the dangerous mails of any age, with the count of the l
 test("a failed read of more mails says so and keeps the list", async () => {
   const total = { n: 20 };
   const page = await start(DESKTOP, (p) => engine(p, total));
-  await page.route("**/api/held?limit=62", (route) => route.fulfill(json({ error: "The disk is full." }, 500)));
+  await page.route("**/api/held?limit=50&after=*", (route) => route.fulfill(json({ error: "The disk is full." }, 500)));
   await button(page, "Show 8 more").click();
   await page.getByRole("alert").getByText("The disk is full.").waitFor();
   assert.equal(await rows(page).count(), 12);
-  await page.unroute("**/api/held?limit=62");
+  await page.unroute("**/api/held?limit=50&after=*");
   await button(page, "Show 8 more").click();
   await page.waitForFunction(() => document.querySelectorAll("main button.old").length === 20);
   assert.equal(await page.getByRole("alert").count(), 0);

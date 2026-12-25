@@ -276,6 +276,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("schema_77.sql"),
     include_str!("schema_78.sql"),
     include_str!("schema_79.sql"),
+    include_str!("schema_80.sql"),
 ];
 
 /// The SQLite settings of specification 1, section 5.2, for each connection,
@@ -362,7 +363,7 @@ pub type Result<T> = std::result::Result<T, Error>;
 /// document. Same value as `iris_clean::TEXT_LIMIT`.
 /// The `model` value of each open model document that Iris writes
 /// (spec 4, rule 2.1).
-pub const MODEL: &str = "iris/1.4";
+pub const MODEL: &str = "iris/1.5";
 
 /// The `$id` of the common definitions of the open model.
 pub const COMMON_SCHEMA_ID: &str = "urn:iris:model:1:common";
@@ -1176,8 +1177,8 @@ fn migrate(conn: &mut Connection, db: &Path) -> Result<()> {
             continue;
         }
         tx.execute_batch(sql)?;
-        if i + 1 == 79 {
-            watch::skip_known(&tx)?;
+        if i + 1 == 80 {
+            watch::number_all(&tx)?;
         }
         tx.pragma_update(None, "user_version", i as i64 + 1)?;
         tx.commit()?;
@@ -1222,6 +1223,23 @@ pub fn today(c: &Connection, now_ms: i64) -> rusqlite::Result<String> {
 pub fn day_in(zone: &jiff::tz::TimeZone, now_ms: i64) -> String {
     let at = jiff::Timestamp::from_millisecond(now_ms).unwrap_or(jiff::Timestamp::UNIX_EPOCH);
     zone.to_datetime(at).date().to_string()
+}
+
+/// The day of the instant `now_ms` in the time zone of the owner
+/// ([`time_zone`]), in milliseconds: from its start to the start of the next
+/// day. A day can have 23 or 25 hours. An instant out of range gives an empty
+/// day.
+pub fn day_of(c: &Connection, now_ms: i64) -> rusqlite::Result<std::ops::Range<i64>> {
+    let zone = time_zone(c)?;
+    let day = |at: jiff::Timestamp| {
+        let start = at.to_zoned_datetime(zone).start_of_day().ok()?;
+        let end = start.tomorrow().ok()?.start_of_day().ok()?;
+        Some(start.timestamp().as_millisecond()..end.timestamp().as_millisecond())
+    };
+    Ok(jiff::Timestamp::from_millisecond(now_ms)
+        .ok()
+        .and_then(day)
+        .unwrap_or(now_ms..now_ms))
 }
 
 /// Mark each active signal whose `expires` time is at or before `now_ms` as

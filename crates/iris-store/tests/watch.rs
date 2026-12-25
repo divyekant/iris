@@ -373,8 +373,37 @@ fn one_mail_gives_one_notice_whatever_happens_to_its_watch() {
     }
 }
 
-/// Migration 79: a watch of an older store that comes back does not take the
-/// mail that another watch for the same search has.
+/// The same for one watch: its first mail is hostile for a time, and it gets
+/// the next mail. When that one is hostile, the first mail comes back as the
+/// match of no watch.
+#[test]
+fn a_watch_never_gives_two_notices_for_one_mail() {
+    let dir = TempDir::new("two-notices");
+    let (store, acc) = setup(&dir);
+    let put = |id: &str| put(&store, acc, msg(id, NOW, &["INBOX"], "visa", true));
+    let hostile = |m: i64, marks: &str| {
+        store
+            .write(
+                |tx| Ok(tx.execute("UPDATE message SET hostile = ?2 WHERE id = ?1", (m, marks))?),
+            )
+            .unwrap()
+    };
+    let w = store.add_watch("visa", NOW).unwrap();
+    let a = put("a");
+    assert_eq!(store.check_watches(NOW).unwrap(), [(w, a)]);
+    hostile(a, "[\"phishing\"]");
+    let b = put("b");
+    assert_eq!(store.check_watches(NOW).unwrap(), [(w, b)]);
+    hostile(a, "[]");
+    hostile(b, "[\"phishing\"]");
+    assert_eq!(store.check_watches(NOW).unwrap(), []);
+    let c = put("c");
+    assert_eq!(store.check_watches(NOW).unwrap(), [(w, c)]);
+}
+
+/// Migration 80: a watch of an older store that comes back does not take the
+/// mail that another watch for the same search has. Many old watches with the
+/// same words take one row each.
 #[test]
 fn an_older_store_knows_which_mails_gave_a_notice() {
     let dir = TempDir::new("older");
@@ -385,12 +414,47 @@ fn an_older_store_knows_which_mails_gave_a_notice() {
     let a = put(&store, acc, msg("a", NOW, &["INBOX"], "visa letter", true));
     assert_eq!(store.check_watches(NOW).unwrap(), [(second, a)]);
     store
-        .write(|tx| Ok(tx.execute_batch("DROP TABLE watch_skip; PRAGMA user_version = 78")?))
+        .write(|tx| {
+            Ok(tx.execute_batch(
+                "DROP TABLE watch_mail; ALTER TABLE watch DROP COLUMN search;
+                 WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 5000)
+                 INSERT INTO watch(text, created_at, after_message, message_id, arrived_at)
+                   SELECT 'Visa letter', 0, 0, 1000 + i, 0 FROM n;
+                 PRAGMA user_version = 79",
+            )?)
+        })
         .unwrap();
     drop(store);
     let store = Store::open(&dir.0).unwrap();
+    let count = |sql: &str| -> i64 {
+        store
+            .read(|c| Ok(c.query_row(sql, [], |r| r.get(0))?))
+            .unwrap()
+    };
+    assert_eq!(count("SELECT count(DISTINCT search) FROM watch"), 1);
+    assert_eq!(count("SELECT count(*) FROM watch_mail"), 5001);
     store.restore_watch(first).unwrap();
     assert_eq!(store.check_watches(NOW).unwrap(), []);
+}
+
+/// The mails of a search go with its last watch.
+#[test]
+fn a_search_with_no_watch_leaves_no_row() {
+    let dir = TempDir::new("no-row");
+    let (store, acc) = setup(&dir);
+    let rows = || -> i64 {
+        store
+            .read(|c| Ok(c.query_row("SELECT count(*) FROM watch_mail", [], |r| r.get(0))?))
+            .unwrap()
+    };
+    let one = store.add_watch("visa", NOW).unwrap();
+    put(&store, acc, msg("a", NOW, &["INBOX"], "visa", true));
+    store.check_watches(NOW).unwrap();
+    let two = store.add_watch("Visa", NOW).unwrap();
+    store.remove_watch(one, None).unwrap();
+    assert_eq!(rows(), 1);
+    store.remove_watch(two, None).unwrap();
+    assert_eq!(rows(), 0);
 }
 
 /// The invariant: a watch matches at most one time, and its message is the

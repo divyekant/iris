@@ -44,7 +44,7 @@ pub struct Query {
 /// marks do not count there. The filters compare as [`Query::run`] does: only
 /// the capital letters A to Z of a name do not count, and a label counts as it
 /// is, because it can be an ID of the provider.
-#[derive(Debug, PartialEq, Eq, Default)]
+#[derive(Debug, PartialEq, Eq, PartialOrd, Ord, Default)]
 pub(crate) struct Key {
     phrases: BTreeSet<Vec<String>>,
     filters: BTreeSet<Filter>,
@@ -211,7 +211,8 @@ impl Query {
     /// `link_check` row (so the hostile checks ran), and mail that you got
     /// (`not_received!` in `lib.rs`: not hostile, no label `SENT`, not a
     /// draft or a copy).
-    /// It passes over each mail that `watch_skip` names for the row `watch`.
+    /// It passes over each mail that gave a notice for the search of the row `watch`
+    /// already (`watch_mail`).
     /// The lowest row ID is the first arrival.
     pub(crate) fn first_arrival(
         &self,
@@ -229,7 +230,8 @@ impl Query {
             " AND m.id > ?{a} AND m.internal_date >= ?{s}
               AND EXISTS (SELECT 1 FROM body b WHERE b.message_id = m.id)
               AND NOT {not_received}
-              AND NOT EXISTS (SELECT 1 FROM watch_skip k WHERE k.watch_id = ?{w} AND k.message_id = m.id)
+              AND NOT EXISTS (SELECT 1 FROM watch_mail k JOIN watch w ON w.search = k.search
+                               WHERE w.id = ?{w} AND k.message_id = m.id)
              ORDER BY m.id LIMIT 1",
             not_received = not_received!(),
         ));

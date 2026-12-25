@@ -1053,7 +1053,7 @@ async fn the_brief_shows_unconfirmed_messages_until_dismissed() {
     assert_eq!(code, StatusCode::OK);
     assert_eq!(
         brief["unconfirmed"],
-        json!({"messages": 2, "entries": [format!("l-{first}")], "more": 0, "waiting": 0})
+        json!({"messages": 2, "entries": [format!("l-{first}")], "more": 0, "older": 0, "waiting": 0})
     );
 
     // The line showed `first`. A later failure comes before the dismissal.
@@ -1067,7 +1067,7 @@ async fn the_brief_shows_unconfirmed_messages_until_dismissed() {
     let (_, brief) = call(&s, false, "/api/brief").await;
     assert_eq!(
         brief["unconfirmed"],
-        json!({"messages": 1, "entries": [format!("l-{second}")], "more": 0, "waiting": 0})
+        json!({"messages": 1, "entries": [format!("l-{second}")], "more": 0, "older": 0, "waiting": 0})
     );
     // A second dismissal of the same entry changes nothing.
     let (_, b) = dismiss(&s, json!({"entries": [format!("l-{first}")]})).await;
@@ -1086,7 +1086,7 @@ async fn the_brief_shows_unconfirmed_messages_until_dismissed() {
     let (_, brief) = call(&s, false, "/api/brief").await;
     assert_eq!(
         brief["unconfirmed"],
-        json!({"messages": 0, "entries": [], "more": 0, "waiting": 0})
+        json!({"messages": 0, "entries": [], "more": 0, "older": 0, "waiting": 0})
     );
 }
 
@@ -1099,20 +1099,22 @@ async fn one_dismissal_ends_a_full_line() {
     let dir = temp("unconfirmed-full");
     let s = store(&dir);
     let max = iris_api::MAX_LIMIT as usize;
-    let ids: Vec<i64> = (0..=max).map(|_| unconfirmed(&s, &[1, 2], &[])).collect();
+    // The oldest change has another count of mails than the others.
+    let mut ids = vec![unconfirmed(&s, &[1, 2, 3], &[])];
+    ids.extend((0..max).map(|_| unconfirmed(&s, &[1, 2], &[])));
     let (_, brief) = call(&s, false, "/api/brief").await;
     let line = &brief["unconfirmed"];
     let shown: Vec<Value> = line["entries"].as_array().unwrap().clone();
     assert_eq!(shown.len(), max);
     assert_eq!(line["messages"], 2 * max as i64);
-    assert_eq!(line["more"], 1);
+    assert_eq!((&line["more"], &line["older"]), (&json!(1), &json!(3)));
     assert_eq!(shown[0], format!("l-{}", ids[max]));
     let (code, b) = dismiss(&s, json!({ "entries": shown })).await;
     assert_eq!((code, b), (StatusCode::OK, json!({"dismissed": max})));
     let (_, brief) = call(&s, false, "/api/brief").await;
     assert_eq!(
         brief["unconfirmed"],
-        json!({"messages": 2, "entries": [format!("l-{}", ids[0])], "more": 0, "waiting": 0})
+        json!({"messages": 3, "entries": [format!("l-{}", ids[0])], "more": 0, "older": 0, "waiting": 0})
     );
 }
 
@@ -1132,7 +1134,7 @@ async fn a_removed_account_has_no_unconfirmed_line() {
         let (_, brief) = call(&s, false, "/api/brief").await;
         assert_eq!(
             brief["unconfirmed"],
-            json!({"messages": 0, "entries": [], "more": 0, "waiting": 0}),
+            json!({"messages": 0, "entries": [], "more": 0, "older": 0, "waiting": 0}),
             "{state}"
         );
     }
@@ -1152,7 +1154,7 @@ async fn the_line_waits_for_the_end_of_the_recovery() {
     let (_, brief) = call(&s, false, "/api/brief").await;
     assert_eq!(
         brief["unconfirmed"],
-        json!({"messages": 0, "entries": [], "more": 0, "waiting": 1})
+        json!({"messages": 0, "entries": [], "more": 0, "older": 0, "waiting": 1})
     );
     let (_, b) = dismiss(&s, json!({"entries": [format!("l-{l}")]})).await;
     assert_eq!(b, json!({"dismissed": 0}));
@@ -1169,7 +1171,7 @@ async fn the_line_waits_for_the_end_of_the_recovery() {
     let (_, brief) = call(&s, false, "/api/brief").await;
     assert_eq!(
         brief["unconfirmed"],
-        json!({"messages": 2, "entries": [format!("l-{l}")], "more": 0, "waiting": 0})
+        json!({"messages": 2, "entries": [format!("l-{l}")], "more": 0, "older": 0, "waiting": 0})
     );
 }
 
@@ -1208,7 +1210,7 @@ async fn an_undone_entry_keeps_its_line() {
     let (_, brief) = call(&s, false, "/api/brief").await;
     assert_eq!(
         brief["unconfirmed"],
-        json!({"messages": 1, "entries": [format!("l-{l}")], "more": 0, "waiting": 0})
+        json!({"messages": 1, "entries": [format!("l-{l}")], "more": 0, "older": 0, "waiting": 0})
     );
     let (_, b) = dismiss(&s, json!({"entries": [format!("l-{l}")]})).await;
     assert_eq!(b, json!({"dismissed": 1}));
@@ -1478,4 +1480,86 @@ async fn a_handled_action_names_its_entry() {
     assert_eq!(p["actions"][0]["messages"], 2);
     assert_eq!(p["actions"][0]["items"], 0);
     assert_eq!(p["actions"][0]["title"], Value::Null);
+}
+
+/// `handled.today` of the brief is the count of the mails that a rule
+/// changed today, in the time zone of the owner. A mail that waits, that did
+/// not change or that an undo brought back is not in it, and a mail with two
+/// changes counts once (issue #1315).
+#[tokio::test]
+async fn the_brief_counts_the_mails_that_the_rules_changed_today() {
+    let dir = temp("handled-today");
+    let s = store(&dir);
+    let today = |now: i64| {
+        let b = iris_api::brief(&s, now).unwrap();
+        serde_json::to_value(&b.handled).unwrap()["today"].clone()
+    };
+    let sql = |sql: &str| s.write(|tx| Ok(tx.execute_batch(sql)?)).unwrap();
+    assert_eq!(today(NOW), 0);
+    // The person decided it, so it is not the work of a rule.
+    archived(&s, "person", &[3], PERSON);
+    assert_eq!(today(NOW), 0);
+    // Two changes of message 1 are one mail.
+    let l = archived(&s, "agent", &[1, 2], RULE);
+    archived(&s, "agent", &[1], RULE);
+    assert_eq!(today(NOW), 2);
+    // Kyiv is at UTC+2: its day is from 22:00 to 22:00 UTC. NOW is 00:00 UTC.
+    // Each change is of the day in which it started, also when it ends after midnight.
+    sql("INSERT OR REPLACE INTO owner_setting(id, time_zone) VALUES (1, 'Europe/Kyiv')");
+    let hour = 3_600_000;
+    assert_eq!(today(NOW + 22 * hour - 1), 2);
+    assert_eq!(today(NOW + 22 * hour), 0);
+    // An undo brings message 2 back.
+    let (code, _) = call(&s, true, &format!("/api/ledger/l-{l}/undo")).await;
+    assert_eq!(code, StatusCode::OK);
+    undo_applied(&s, l, &[(1, false, Some("skipped")), (2, true, None)]);
+    assert_eq!(today(NOW), 1);
+    // A change that failed for message 2 and not for message 3.
+    let l = unconfirmed(&s, &[2], &[3]);
+    assert_eq!(today(NOW), 1);
+    sql(&format!(
+        "DROP TRIGGER action_decision;
+         UPDATE changeset_action SET {RULE}
+         WHERE id = (SELECT action_id FROM ledger WHERE id = {l})"
+    ));
+    assert_eq!(today(NOW), 2);
+    // An approved change that waits is in `count`, and it changed nothing.
+    let before = iris_api::brief(&s, NOW).unwrap().handled.count;
+    s.write(|tx| {
+        tx.execute_batch(
+            "INSERT INTO changeset(author_kind, created_at) VALUES ('person', 0);
+             INSERT INTO changeset_action(changeset_id, revision, n, verb, targets, args)
+             VALUES (last_insert_rowid(), 1, 1, 'archive', '{\"messages\":[\"m-2\"]}', '{}');
+             INSERT INTO action_message(action_id, message_id) VALUES (last_insert_rowid(), 2);",
+        )?;
+        let a: i64 = tx.query_row("SELECT max(id) FROM changeset_action", [], |r| r.get(0))?;
+        let (_, h) = iris_changeset::hash(tx, a).unwrap();
+        tx.execute(
+            "UPDATE changeset_action SET hash = ?2 WHERE id = ?1",
+            params![a, h],
+        )?;
+        tx.execute(
+            "UPDATE changeset SET why = 'Tidy up.', submitted_at = ?1 WHERE submitted_at IS NULL",
+            [NOW],
+        )?;
+        tx.execute(
+            &format!("UPDATE changeset_action SET state = 'approved', {RULE} WHERE id = ?1"),
+            [a],
+        )?;
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(iris_api::brief(&s, NOW).unwrap().handled.count, before + 1);
+    assert_eq!(today(NOW), 2);
+    // The clock of the computer was wrong for the newest entry (message 3): the
+    // IDs are not in the order of time.
+    for wrong in [-72 * hour, 72 * hour] {
+        sql(&format!(
+            "DROP TRIGGER IF EXISTS ledger_change;
+             UPDATE ledger SET at = {} WHERE id = {l}",
+            NOW + wrong
+        ));
+        assert_eq!(today(NOW), 1);
+        assert_eq!(today(NOW + wrong), 1);
+    }
 }

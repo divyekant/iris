@@ -41,6 +41,10 @@
   } = $props();
 
   let open = $state(false);
+  // A line of More that has its own menu.
+  let inner = $state.raw<Item["menu"]>();
+  const lines = $derived(more.map((item) => (item.menu ? { ...item, act: () => ((inner = item.menu), (open = true)) } : item)));
+  const shut = () => change(() => ((open = false), (inner = undefined)));
   const place = $derived(screen.small ? spot() : null);
   let article = $state<HTMLElement>();
   $effect(() => called(title));
@@ -105,8 +109,8 @@
 
 {#snippet seldom()}
   <div class="more">
-    <Btn label="More" icon="more" tone="word" tiny={!screen.small} {open} act={() => change(() => (open = !open))} />
-    {#if open}<Menu label="More" items={more} close={() => change(() => (open = false))} />{/if}
+    <Btn label="More" icon="more" tone="word" tiny={!screen.small} {open} act={() => (open ? shut() : change(() => (open = true)))} />
+    {#if open && inner}{@render inner(shut)}{:else if open}<Menu label="More" items={lines} close={shut} />{/if}
   </div>
 {/snippet}
 
