@@ -109,6 +109,7 @@ test("on a phone, More opens the other views and a tap goes to one", async () =>
   const page = await browser.newPage({ viewport: { width: 360, height: 800 }, isMobile: true, hasTouch: true, reducedMotion: "reduce" });
   await page.goto(base + "#/brief");
   const tabs = page.getByRole("navigation", { name: "Main views" });
+  await tabs.waitFor();
   assert.deepEqual(await tabs.getByRole("link").allInnerTexts(), ["Brief", "Matters", "Ask", "Review"]);
   // The top row of views is for a wide screen only.
   assert.equal(await page.getByRole("navigation", { name: "Views", exact: true }).isVisible(), false);

@@ -1,0 +1,151 @@
+/*
+ * The base of the new look: the reset, the type and the controls that each view uses
+ * (docs/DESIGN.md, "The new look"). A part has its own look in its own file.
+ * Sizes are multiples of 4px. Line heights are in rem, so they grow with the text.
+ */
+* {
+  box-sizing: border-box;
+  min-width: 0;
+}
+html,
+body,
+#app {
+  height: 100%;
+  margin: 0;
+}
+body {
+  overflow: hidden;
+  background: var(--color-rail);
+  color: var(--color-text);
+  font: 400 var(--font-size-0) / 1.5rem var(--font-family);
+  -webkit-font-smoothing: antialiased;
+}
+button,
+input,
+textarea,
+select {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+}
+button {
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+a {
+  color: inherit;
+  text-decoration: none;
+}
+p,
+h1,
+h2,
+ul,
+ol,
+dl,
+dd {
+  margin: 0;
+  padding: 0;
+}
+ul,
+ol {
+  list-style: none;
+}
+svg {
+  display: block;
+  flex: none;
+}
+b,
+strong {
+  font-weight: 600;
+}
+input::placeholder,
+textarea::placeholder {
+  color: var(--color-text-muted);
+  opacity: 1;
+}
+:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
+}
+code {
+  padding: 0 4px;
+  border-radius: var(--radius-md);
+  background: var(--tint-text);
+  font: var(--font-size--1) / 1.25rem var(--font-family-mono);
+  overflow-wrap: anywhere;
+}
+
+/* The voice of Iris: only fixed words of the program. Words of a mail, a model or a person never have it. */
+.voice {
+  font-family: var(--font-family-voice);
+  font-weight: 400;
+  font-synthesis: none;
+}
+.muted {
+  color: var(--color-text-muted);
+}
+.fine {
+  font-size: var(--font-size--1);
+  line-height: 1.25rem;
+}
+/* Only for a screen reader. */
+.unseen {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+/* A button. `go` is the next step: at most one on a page. `tiny` stands in a line of text. */
+.btn {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  height: 44px;
+  padding: 0 20px;
+  border-radius: var(--radius-full);
+  background: var(--tint-text-strong);
+  font-weight: 600;
+  white-space: nowrap;
+  transition: background var(--time-fast) var(--ease), color var(--time-fast) var(--ease), transform var(--time-fast) var(--ease);
+}
+.btn:hover {
+  background: var(--tint-press);
+}
+.btn:active {
+  transform: scale(0.97);
+}
+.btn.go {
+  background: var(--color-primary);
+  color: var(--color-on-primary);
+}
+.btn.go:hover {
+  background: color-mix(in srgb, var(--color-primary) 76%, var(--color-text));
+}
+.btn.tiny {
+  gap: 4px;
+  height: 32px;
+  padding: 0 12px;
+  font-size: var(--font-size--1);
+}
+/* The look is 32px high. The target is 44px. */
+.btn.tiny::after {
+  content: "";
+  position: absolute;
+  inset: -6px 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    transition: none !important;
+  }
+}

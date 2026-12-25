@@ -241,4 +241,14 @@ Site parts:
 
 This section grows with the cards of `docs/specs/2026-12-25-new-look.md`. The spec
 gives the places, the frame, the colors, the motion and the words. Each card adds its
-parts here.
+parts here. The code is in `client/src/ui/`. To see it, add `?look=new` to the address.
+The browser keeps the choice, and `?look=old` goes back.
+
+| Part | File | Rules |
+|---|---|---|
+| Tokens | `ui/tokens.css` | The palettes `look_dark` and `look_light` of `.kalos.yaml`. A size is a multiple of 4px, except a line (1 to 3px). A tint is one color of the palette over another one. `ui-tokens.test.mjs` checks the values, the contrast, the sizes and the names. |
+| Base | `ui/base.css` | The reset and the shared classes: `voice`, `muted`, `fine`, `unseen`, and `btn` with `go` (the next step, at most one on a page) and `tiny` (32px high, with a 44px target). All other CSS is in the part that it draws. |
+| Frame | `ui/App.svelte` | Desktop: the rail (88px), the list (376 to 480px) and the page. Phone (880px or less): the list or the page, and the bar with the places. The open place and its list are one surface. The empty parts of the rail and of the head of the list drag the window of the Mac app. |
+| Addresses | `ui/route.ts` | `parse` reads each address of the new and the old look, and `address` writes one. A new page of Iris needs its word in `PAGE`. |
+| The way | `ui/nav.svelte.ts` | `go` opens a place, `show` a list, `pick` a row of the list, `open` a page from a page, `back` and `up` go back. No view changes the address itself. The name of the way back is the title of the page before (`called`). |
+| Icons | `ui/icons.ts`, `ui/parts/Icon.svelte` | Lines on a 20px grid, in the color of the text. The words beside an icon say what it is, so the icon has no name of its own. |
