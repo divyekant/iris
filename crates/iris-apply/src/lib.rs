@@ -39,7 +39,9 @@ pub use send::{
     set_sending, CHANGE_CHANGED, CHANGE_DURING, CHANGE_GONE, CHANGE_NEW_MAIL, CHANGE_OLD_FILE,
     CHANGE_UNDO_FILE, CHANGE_UNKNOWN, HOLD_MS, NO_BCC, OFF_WAIT, SENT_OTHER, SENT_OTHER_END,
 };
-pub use state::{apply_state, apply_state_in, apply_states, undo_defer_in};
+pub use state::{
+    apply_state, apply_state_in, apply_states, last_decision, undo_defer_in, undo_last_in,
+};
 pub use step::{recover_step, step, step_clock, Step};
 pub use stop::{
     measure_now as stop_measure, resume, state as stop_state, stop, stop_wait, Stopped,

@@ -1075,6 +1075,28 @@ test("Change and send opens the form with the draft and a new key; update sends 
   }
 });
 
+test("A stopped write that can have left says so, and offers no second send of it", async () => {
+  for (const [left, title, why] of [["yes", "This mail went out", "The mail went out from Gmail."], ["maybe", "Iris does not know if this mail left", "Look for it in your sent mail before you write it again."]]) {
+    window.sessionStorage.clear();
+    const net = serve((path, method) => {
+      if (method === "POST" && path === "write") return [201, { write: "cs-1" }];
+      if (path === "write/cs-1") return [200, { state: "stopped", reason: "The mail went out from Gmail.", draft: "d-1", change: "update", left }];
+      return [404, { error: "Not found." }];
+    });
+    const app = await mount("/src/views/Write.svelte", { start: { accounts: ACCOUNTS }, every: 20 });
+    try {
+      await fill(app);
+      press(app);
+      await until(() => text(app.target).includes(title));
+      assert.ok(text(app.target).includes(why));
+      assert.ok(!text(app.target).includes("did not leave") && !text(app.target).includes("Change and send"));
+    } finally {
+      app.destroy();
+      net.restore();
+    }
+  }
+});
+
 test("A stopped reply with a newer mail says why it cannot change (draft change spec, section 5, #1077)", async () => {
   for (const newer of [true, undefined]) {
     window.sessionStorage.clear();

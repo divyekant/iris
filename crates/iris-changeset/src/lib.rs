@@ -37,7 +37,8 @@ pub use comment::{
 };
 pub use flags::{
     action_content, attachment_spans, date_spans, draft_flags, draft_marks, has_attachment,
-    has_date, has_money, money_spans, names, new_flags, words, Field, Mark, DRAFT_FLAGS,
+    has_date, has_money, money_spans, names, new_flags, new_recipients, words, Field, Mark,
+    DRAFT_FLAGS,
 };
 pub use outbox::{cancel, cancel_draft, hold, send_of_draft, Cancel, CANCELLED};
 pub use written::{

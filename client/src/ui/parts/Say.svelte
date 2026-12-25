@@ -64,10 +64,11 @@
     </div>
   {/if}
   {#if words.check && words.text.trim()}<p class="check fine" role="status">{words.check}</p>{/if}
-  <textarea bind:this={field} bind:value={words.text} rows="1" aria-label={words.hint} placeholder={words.hint} aria-invalid={missing || undefined} enterkeyhint={words.enter ? "send" : undefined} oninput={() => (missing = false)} onkeydown={key}></textarea>
+  <!-- While the words leave, they do not change: what the engine takes is what you see. In a talk, the field is for the next words by then. -->
+  <textarea bind:this={field} bind:value={words.text} readonly={!!words.send.busy && !words.enter} rows="1" aria-label={words.hint} placeholder={words.hint} aria-invalid={missing || undefined} enterkeyhint={words.enter ? "send" : undefined} oninput={() => (missing = false)} onkeydown={key}></textarea>
   {#if missing || words.wrong}<p class="why fine" role="alert">{missing ? words.empty : words.wrong}</p>{/if}
   {#if full}
-    <div class="tools">{#if words.reply}<Files reply={words.reply} />{:else}{@render words.tools?.()}{/if}</div>
+    <div class="tools" inert={!!words.send.busy}>{#if words.reply}<Files reply={words.reply} />{:else}{@render words.tools?.()}{/if}</div>
     <Btn {...words.send} act={send} tone={ready ? "go" : ""} off={!ready} />
   {/if}
 </div>
