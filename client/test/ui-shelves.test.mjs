@@ -521,7 +521,7 @@ test("a code has its copy button until its time is over", async () => {
   await page.clock.install({ time: new Date("2026-11-16T09:05:00Z") });
   const code = alert(1, "active", { kind: "code", code: "482913", expires: "2026-11-16T09:06:00Z" });
   await page.route("**/api/items?*", (route) => route.fulfill({ json: { items: route.request().url().includes("status=active") ? [code] : [], next: null } }));
-  await page.goto(page.url().replace("#/settings", "#/find/alerts"));
+  await page.goto(page.url().replace(/#.*/, "#/find/alerts"));
   const side = list(page, "Alerts");
   await page.evaluate(() => (navigator.clipboard.writeText = async (text) => void (window.copied = text)));
   await side.getByRole("button", { name: /482 913/ }).click();

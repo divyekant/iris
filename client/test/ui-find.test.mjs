@@ -365,7 +365,8 @@ test("a code in Find has its copy button, and goes away at its minute", async ()
   await page.clock.install({ time: new Date("2026-11-16T09:05:00Z") });
   const code = { id: "s-1", form: "signal", status: "active", kind: "code", code: "482913", title: "Login code", issuer: { kind: "sender", sender: "p-9", name: "Example Bank" }, sources: [{ message: "m-1", thread: "t-1", role: "origin" }], created: "2026-11-16T09:04:00Z", expires: "2026-11-16T09:06:00Z" };
   await page.route("**/api/items?*", (route) => route.fulfill({ json: { items: [code], next: null } }));
-  await page.goto(page.url().replace("#/settings", "#/find"));
+  // The settings open their first page, so the address can be longer now.
+  await page.goto(page.url().replace(/#.*/, "#/find"));
   await page.evaluate(() => (navigator.clipboard.writeText = async (text) => void (window.copied = text)));
   await row(page, /482 913/).click();
   await row(page, "Copied").waitFor();

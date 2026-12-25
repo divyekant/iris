@@ -178,7 +178,8 @@ test("a reply and a draft are Write", async () => {
 });
 
 test("an old address and an address that is not valid change to the address of now", async () => {
-  for (const [from, to] of [["#/item/c-4", "#/brief/c-4"], ["#/jobs/j-1", "#/activity/jobs/j-1"], ["#/%", "#/brief"], ["", "#/brief"]]) {
+  // The brief opens its first thing on the desktop, so its own address stands there for a moment only.
+  for (const [from, to] of [["#/item/c-4", "#/brief/c-4"], ["#/jobs/j-1", "#/activity/jobs/j-1"], ["#/%", "#/brief/rules"], ["", "#/brief/rules"]]) {
     const page = await start(DESKTOP, from);
     await later(page, to);
     // The Mac app and a notice open an address in the page that runs.
