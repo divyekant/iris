@@ -230,13 +230,19 @@ export type AskSource = { n: number; quote: string | null; message: Summary; str
 export type AskAnswer = { answer: string | null; sources: AskSource[]; read: number; cost_micro_usd: number | null };
 
 export type Message = Summary & {
+  /** The date of the mail provider. The sender chooses `date`. */
+  received: string | null;
   /** The To and Cc headers as text, or null. */
   to: string | null;
   cc: string | null;
   /** Clean text. Null when the engine removed the content of a gone mail (spec 1 section 4.5). */
   text: string | null;
   gone: boolean;
+  /** Iris reads the mail now, for the first time or again. The engine takes no release until that ends. */
+  reading?: boolean;
   hostile: string[];
+  /** Why Iris keeps the mail out now: marks that the person did not release, "spam", "sender", "check" (its link check waits) or "other". Empty: Iris does not hold it. */
+  holds: string[];
   /** The kind of the From sender (spec 1 section 6.7). */
   sender_kind?: "person" | "service" | "stranger" | "hostile";
   /** The sender when only its look-alike domain makes it hostile: you can trust it (issue #49). */

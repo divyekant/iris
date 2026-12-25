@@ -1178,12 +1178,16 @@ async fn release_takes_a_message_out_of_quarantine_and_unrelease_undoes_it() {
     );
     let due = || g.one::<i64>("SELECT count(*) FROM fixed_due WHERE message_id = 3");
     assert_eq!(due(), 0);
-    assert_eq!(g.get("/api/messages/m-3").await["released"], json!([]));
+    let before = g.get("/api/messages/m-3").await;
+    assert_eq!(before["released"], json!([]));
+    assert_eq!(before["reading"], false);
 
     let (code, v) = g.call("POST", "/api/messages/m-3/release").await;
     assert_eq!(code, StatusCode::OK, "{v}");
     assert_eq!(v["released"], json!(["link", "spoof"]));
     assert_eq!(v["id"], "m-3");
+    // Until Iris read it again, the engine takes no release.
+    assert_eq!(v["reading"], true);
     assert_eq!(due(), 1);
     assert_eq!(
         g.get("/api/messages/m-3").await["released"],
