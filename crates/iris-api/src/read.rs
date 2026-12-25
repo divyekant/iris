@@ -1078,28 +1078,36 @@ fn bundle_sql(now: i64, rule: u32) -> (String, String) {
 /// item row `newest` on, in the order of the bundle. What stands above
 /// `newest` is new for the person. A possible duplicate shows in the row of its
 /// original, so it comes with it. Nothing when `newest` is not in the bundle
-/// any more: then the person saw another list.
+/// any more: then the person saw another list. Also the count of the things of
+/// each form from `newest` on, as the bundle counts them.
 pub(crate) fn unread_of_bundle(
     c: &rusqlite::Connection,
     rule: u32,
     newest: i64,
     now: i64,
-) -> iris_store::Result<Vec<String>> {
+) -> iris_store::Result<(Vec<String>, i64)> {
     let (filter, order) = bundle_sql(now, rule);
     let twins = twins_of("done", &tails(now));
     let mut st = c.prepare(&format!(
         "WITH RECURSIVE
-           b AS (SELECT id, form, row_number() OVER (ORDER BY {order}) AS place FROM item WHERE {filter}),
+           b AS MATERIALIZED (SELECT id, form, row_number() OVER (ORDER BY {order}) AS place FROM item WHERE {filter}),
            done(id, place) AS (
              SELECT id, place FROM b WHERE form = 'feed' AND place >= (SELECT place FROM b WHERE id = ?1)
              UNION
              SELECT d.id, done.place FROM done {twins})
-         SELECT item.doc ->> '$.id' FROM done JOIN item ON item.id = done.id
+         SELECT item.doc ->> '$.id',
+                (SELECT count(*) FROM b WHERE place >= (SELECT place FROM b WHERE id = ?1))
+           FROM done JOIN item ON item.id = done.id
           WHERE item.form = 'feed'
           ORDER BY done.place, done.id"
     ))?;
-    let ids = st.query_map([newest], |r| r.get(0))?;
-    Ok(ids.collect::<rusqlite::Result<_>>()?)
+    let mut from = 0;
+    let ids = st.query_map([newest], |r| {
+        from = r.get(1)?;
+        r.get(0)
+    })?;
+    let ids = ids.collect::<rusqlite::Result<_>>()?;
+    Ok((ids, from))
 }
 
 /// The section name of the items that a `hide` rule leaves out of the brief.

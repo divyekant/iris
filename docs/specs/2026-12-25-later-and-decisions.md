@@ -153,7 +153,11 @@ source, as now.
 
 ### The endpoints of Later
 
-`POST /api/later {"id", "until"}`. `until` is a day (`YYYY-MM-DD`) after today in the time
+`POST /api/later {"id", "until", "seen"}`. `seen` is optional. It names what the person saw of
+a conversation (each mail) or of a new person (the newest mail, `newest` of the gate and of
+`GET /api/senders/{id}`). When the thing has a mail that the person did not see, the answer is
+a 409, in the same write transaction, and nothing changes. Without `seen` there is no such
+check: an agent and an old client set the thing aside as it is. `until` is a day (`YYYY-MM-DD`) after today in the time
 zone of the owner. In one write transaction, the engine checks that the thing waits, reads
 "newest" as the mark, ends the row that is not ended, and adds the new row. If the thing is
 away already with the same day, nothing changes. The answer is the entry of the list below,
@@ -181,9 +185,10 @@ The answer is `{"id"}`.
 
 | Case | Status |
 |---|---|
-| `until` is no day or is not after today; an ID of another kind, or no ID | 400 |
+| `until` is no day or is not after today; an ID of another kind, or no ID; `seen` for another kind | 400 |
 | No such thing | 404 |
 | Set aside: the thing does not wait now, or the commitment is not open or deferred | 409 |
+| Set aside with `seen`: the thing has a mail that the person did not see | 409 |
 | Remove: the undo of a `defer` is refused | 409 |
 
 `GET /api/later?limit=&after=` gives `{"count", "things", "next"}`, the first day first.

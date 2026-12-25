@@ -593,6 +593,32 @@ async fn a_bundle_is_done_and_comes_back_as_one() {
     }
 }
 
+/// A change of the rules can put an older thing in the bundle, below what the
+/// person saw. Done with the count of the person takes nothing then. What came above
+/// it is not in this count.
+#[tokio::test]
+async fn done_on_a_bundle_refuses_a_thing_that_the_person_did_not_see() {
+    let s = bundled("bundle-more");
+    let skip = "/api/brief/bundle-3/skip";
+    let count = || {
+        let page = iris_api::brief_section(&s, 0, "bundle-3", 1, None);
+        page.unwrap().unwrap().section.count
+    };
+    assert_eq!(count(), 5);
+    let comes = |at: i64| {
+        let sql = "UPDATE item SET doc = json_set(doc, '$.attention.state', 'bundled')";
+        exec(&s, &format!("{sql}, created_at = {at} WHERE id = 6"));
+        assert_eq!(count(), 6);
+    };
+    let saw = r#"{"newest":"f-5","count":5}"#;
+    comes(-1);
+    assert_eq!(post(&s, skip, saw).await.0, StatusCode::CONFLICT);
+    assert_eq!(statuses(&s), "new new new active new new");
+    comes(1);
+    assert_eq!(post(&s, skip, saw).await.0, StatusCode::OK);
+    assert_eq!(statuses(&s), "skipped skipped skipped active skipped new");
+}
+
 /// The page of a bundle shows a possible duplicate in the row of its original. So
 /// Done and its undo take both, and what stands above the person's row stays.
 #[tokio::test]

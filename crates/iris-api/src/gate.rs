@@ -41,6 +41,9 @@ pub struct GateSender {
     /// The date of the newest mail of the sender on the list, or `None` when
     /// no mail of its items has a date (card R6-41).
     pub latest: Option<String>,
+    /// The mail of the address that came last (`m-12`), also one that Iris did not
+    /// read yet: `seen` of [`crate::set_later_if`].
+    pub newest: Option<String>,
     /// The newest [`GATE_ITEMS`] items, newest first.
     pub items: Vec<Value>,
 }
@@ -240,18 +243,24 @@ pub(crate) fn read_gate(
             items.entry(sid).or_default().push(doc);
         }
     }
+    let mut newest = Vec::with_capacity(rows.len());
+    for r in &rows {
+        newest.push(newest_mail(c, r.0)?);
+    }
     Ok(GatePage {
         count: count_gate(c, now, declined)?,
         senders: rows
             .into_iter()
+            .zip(newest)
             .map(
-                |(id, address, name, count, _, known_as, dated)| GateSender {
+                |((id, address, name, count, _, known_as, dated), newest)| GateSender {
                     id: format_id(Kind::Sender, id),
                     address,
                     name,
                     known_as,
                     count,
                     latest: dated.map(rfc3339),
+                    newest,
                     items: items.remove(&id).unwrap_or_default(),
                 },
             )
@@ -338,6 +347,7 @@ pub fn one(store: &Store, id: &str, now: i64) -> Result<Option<Value>> {
             .collect::<rusqlite::Result<_>>()?;
         mails.reverse();
         doc["mails"] = mails.into();
+        doc["newest"] = newest_mail(c, row)?.into();
         let bundled = "json_extract(doc, '$.attention.state') = 'bundled'";
         for (name, filter, most) in [
             ("items", SHOWN.to_string(), GATE_ITEMS),
@@ -361,6 +371,11 @@ pub fn one(store: &Store, id: &str, now: i64) -> Result<Option<Value>> {
         }
         Ok(Some(doc))
     })?)
+}
+
+/// The ID of the newest mail of the sender `row`.
+fn newest_mail(c: &Connection, row: i64) -> rusqlite::Result<Option<String>> {
+    Ok(crate::later::newest_mail(c, row)?.map(|m| format_id(Kind::Message, m)))
 }
 
 /// The answer of the person to the sender `row` now (`doc`: its [`sender`]

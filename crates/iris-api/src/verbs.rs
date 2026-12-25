@@ -171,11 +171,12 @@ pub fn undo_decision(
 }
 
 /// The body of `POST /api/brief/bundle-<rule>/skip`: the item at the top of the
-/// bundle that the person saw.
+/// bundle that the person saw, and the count of things that the bundle had then.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SkipBody {
     pub newest: String,
+    pub count: Option<i64>,
 }
 
 /// The answer of a skip of a bundle: the changeset (`cs-<n>`) with one `skip`
@@ -214,6 +215,8 @@ pub(crate) fn bundle_done(c: &rusqlite::Connection, rule: u32) -> rusqlite::Resu
 /// changeset and one transaction. An item of another form stays: it needs an
 /// answer of its own. Gives the changeset (`null` when no item was there to
 /// skip, or when `newest` left the bundle), or `None` when `name` is no bundle.
+/// With `count`, it is [`Error::Conflict`] when the bundle has more things from
+/// `newest` on: a change of the rules can put an older thing in the bundle.
 pub fn skip_bundle(
     store: &iris_store::Store,
     name: &str,
@@ -235,13 +238,17 @@ pub fn skip_bundle(
     let (verb, args, why) = parse("skip", &reason)?;
     let mut refused = None;
     let done = store.write(|tx| {
-        let ids = crate::read::unread_of_bundle(tx, rule, newest, now_ms)?;
+        // An `Err` rolls back what each step wrote.
+        let no = || iris_store::Error::Query(String::new());
+        let (ids, from) = crate::read::unread_of_bundle(tx, rule, newest, now_ms)?;
+        if b.count.is_some_and(|saw| from > saw) {
+            refused = Some("This has a thing that you did not see. Look at it first.".into());
+            return Err(no());
+        }
         if ids.is_empty() {
             return Ok(Skipped { changeset: None });
         }
         let ids: Vec<&str> = ids.iter().map(String::as_str).collect();
-        // An `Err` rolls back what each step wrote.
-        let no = || iris_store::Error::Query(String::new());
         let (cs, actions) = match approve_in(tx, &ids, verb, &args, &why, now_ms) {
             Ok(made) => made,
             Err(iris_changeset::Error::Store(e)) => return Err(e),

@@ -52,8 +52,8 @@ pub use export::{export, Exported};
 pub use files::{mail_file, mail_files, MailFile, MailFiles};
 pub use jobs::*;
 pub use later::{
-    later, remove_later, rest, set_later, settle_later, take_back, Later, LaterPage, SetAside,
-    Thing, LATER_IN_BRIEF,
+    later, remove_later, rest, set_later, set_later_if, settle_later, take_back, Later, LaterPage,
+    SetAside, Thing, LATER_IN_BRIEF,
 };
 pub use ledger::{
     dismiss_unconfirmed, entry_messages, ledger, ledger_entry, undo_entry, unknown_messages,
@@ -1562,6 +1562,7 @@ async fn get_later(
 struct LaterBody {
     id: String,
     until: String,
+    seen: Option<Vec<String>>,
 }
 
 /// Set a thing aside until a day. The answer is the thing.
@@ -1570,7 +1571,7 @@ async fn post_later(
     b: std::result::Result<Json<LaterBody>, JsonRejection>,
 ) -> Result<Response> {
     let b = body(b)?;
-    let done = set_later(&s, &b.id, &b.until, now_ms())?;
+    let done = set_later_if(&s, &b.id, &b.until, b.seen.as_deref(), now_ms())?;
     Ok(done.map_or_else(not_found, |t| Json(t).into_response()))
 }
 
