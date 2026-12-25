@@ -41,45 +41,14 @@ pub fn apply_verb(
     if item(store, id)?.is_none() {
         return Ok(None);
     }
-    let person = Author {
-        kind: AuthorKind::Person,
-        name: None,
-        session: None,
-        job: None,
-    };
     // One transaction: the changeset, the submit and the approval. If the
     // submit denies the action, nothing stays.
-    let action = iris_changeset::transaction(store, |c| {
-        let cs = iris_changeset::create_in(c, &person, now_ms)?;
-        // `add_action_in` gives the action number in the changeset, not
-        // the row ID.
-        let n = iris_changeset::add_action_in(c, cs, &person, verb, &[id], &args, None)?;
-        iris_changeset::submit_in(c, cs, &person, &why, now_ms)?;
-        let (row, state, reason, revision): (i64, Option<String>, Option<String>, i64) = c
-            .query_row(
-                "SELECT id, state, reason, revision FROM changeset_action
-                 WHERE changeset_id = ?1 AND n = ?2",
-                [cs, n],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
-            )?;
-        if state.as_deref() != Some("proposed") {
-            return Err(iris_changeset::Error::Refused(
-                reason.unwrap_or_else(|| "the submit did not propose the action".into()),
-            ));
-        }
-        let (_, hash) = iris_changeset::hash(c, row)?;
-        let action = ActionId {
-            changeset: cs,
-            revision,
-            n,
-        };
-        iris_changeset::approve_in(c, action, &hash, now_ms)?;
-        Ok(row)
-    })
-    .map_err(|e| match e {
-        iris_changeset::Error::Store(e) => Error::Store(e),
-        other => Error::Query(other.to_string()),
-    })?;
+    let action =
+        iris_changeset::transaction(store, |c| approve_in(c, id, verb, &args, &why, now_ms))
+            .map_err(|e| match e {
+                iris_changeset::Error::Store(e) => Error::Store(e),
+                other => Error::Query(other.to_string()),
+            })?;
     // The tick can apply the action first: then this apply finds it not
     // approved. The ledger entry gives the result in both cases.
     match iris_apply::apply_state(store, action) {
@@ -115,8 +84,51 @@ pub fn apply_verb(
     }
 }
 
+/// Make a changeset of the person with the one action `verb` on the item
+/// `id`, approved by the person, in the write transaction of the caller.
+/// Gives the row ID of the action.
+pub(crate) fn approve_in(
+    c: &rusqlite::Connection,
+    id: &str,
+    verb: Verb,
+    args: &Map<String, Value>,
+    why: &str,
+    now_ms: i64,
+) -> iris_changeset::Result<i64> {
+    let person = Author {
+        kind: AuthorKind::Person,
+        name: None,
+        session: None,
+        job: None,
+    };
+    let cs = iris_changeset::create_in(c, &person, now_ms)?;
+    // `add_action_in` gives the action number in the changeset, not
+    // the row ID.
+    let n = iris_changeset::add_action_in(c, cs, &person, verb, &[id], args, None)?;
+    iris_changeset::submit_in(c, cs, &person, why, now_ms)?;
+    let (row, state, reason, revision): (i64, Option<String>, Option<String>, i64) = c.query_row(
+        "SELECT id, state, reason, revision FROM changeset_action
+                 WHERE changeset_id = ?1 AND n = ?2",
+        [cs, n],
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+    )?;
+    if state.as_deref() != Some("proposed") {
+        return Err(iris_changeset::Error::Refused(
+            reason.unwrap_or_else(|| "the submit did not propose the action".into()),
+        ));
+    }
+    let (_, hash) = iris_changeset::hash(c, row)?;
+    let action = ActionId {
+        changeset: cs,
+        revision,
+        n,
+    };
+    iris_changeset::approve_in(c, action, &hash, now_ms)?;
+    Ok(row)
+}
+
 /// The verb, its arguments and the reason of the changeset.
-fn parse(verb: &str, b: &VerbBody) -> Result<(Verb, Map<String, Value>, String)> {
+pub(crate) fn parse(verb: &str, b: &VerbBody) -> Result<(Verb, Map<String, Value>, String)> {
     let mut args = Map::new();
     let reason = match b.reason.as_deref().map(str::trim) {
         Some("") => return Err(Error::Query("the reason is blank".into())),

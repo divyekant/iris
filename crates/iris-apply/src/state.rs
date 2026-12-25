@@ -77,17 +77,85 @@ pub fn apply_state(store: &Store, action: i64) -> Result<Outcome> {
             Err(Inner::Store(e)) => Err(e),
             other => Ok(other),
         })?
-        .map_err(|e| match e {
-            Inner::Store(e) => Error::Store(e),
-            Inner::NotApproved => Error::NotApproved(action),
-            Inner::Verb(v) => Error::Verb(v),
-        })
+        .map_err(|e| e.of(action))
+}
+
+/// [`apply_state`] in a write transaction of the caller, for a verb that must
+/// be one step with a read before it. The caller rolls the transaction back
+/// after an `Err`.
+pub fn apply_state_in(tx: &Transaction, action: i64) -> Result<Outcome> {
+    apply_in(tx, action, now()).map_err(|e| e.of(action))
+}
+
+/// Undo the applied `defer` entries of the commitment `item`, the newest
+/// first, until it is not deferred: for the person, in one write transaction
+/// of the caller. An entry of a `defer` with more than one item is refused:
+/// its undo would put back the other items too. The inner `Err` says why, for
+/// the person: then the caller
+/// rolls the transaction back, and nothing changes.
+pub fn undo_defer_in(
+    tx: &Transaction,
+    item: i64,
+    now_ms: i64,
+) -> iris_store::Result<std::result::Result<(), String>> {
+    const NOT_NOW: &str = "Iris cannot bring this back now. It comes back on its day.";
+    let mut below = i64::MAX;
+    loop {
+        let deferred: bool = tx.query_row(
+            "SELECT EXISTS (SELECT 1 FROM item WHERE id = ?1 AND form = 'commitment'
+                AND status = 'deferred')",
+            [item],
+            |r| r.get(0),
+        )?;
+        if !deferred {
+            return Ok(Ok(()));
+        }
+        let entry: Option<(i64, i64)> = tx.query_row(
+            "SELECT l.id, (SELECT count(*) FROM action_item o WHERE o.action_id = a.id) FROM action_item ai JOIN changeset_action a ON a.id = ai.action_id
+               JOIN ledger l ON l.action_id = a.id
+              WHERE ai.item_id = ?1 AND a.verb = 'defer' AND l.state = 'applied' AND l.id < ?2
+              ORDER BY l.id DESC LIMIT 1",
+            params![item, below],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        ).optional()?;
+        let Some((entry, items)) = entry else {
+            return Ok(Err(NOT_NOW.into()));
+        };
+        if items > 1 {
+            return Ok(Err(
+                "Iris set this aside together with others. Undo that change in Activity.".into(),
+            ));
+        }
+        below = entry;
+        let actions = match crate::undo::undo_in(tx, entry, now_ms) {
+            Ok(actions) => actions,
+            Err(iris_changeset::Error::Store(e)) => return Err(e),
+            Err(_) => return Ok(Err(NOT_NOW.into())),
+        };
+        for action in actions {
+            match apply_in(tx, action, now()) {
+                Ok(Outcome::Applied(counts)) if counts.changed > 0 => {}
+                Err(Inner::Store(e)) => return Err(e),
+                _ => return Ok(Err(NOT_NOW.into())),
+            }
+        }
+    }
 }
 
 enum Inner {
     Store(iris_store::Error),
     NotApproved,
     Verb(String),
+}
+
+impl Inner {
+    fn of(self, action: i64) -> Error {
+        match self {
+            Inner::Store(e) => Error::Store(e),
+            Inner::NotApproved => Error::NotApproved(action),
+            Inner::Verb(v) => Error::Verb(v),
+        }
+    }
 }
 
 impl From<rusqlite::Error> for Inner {

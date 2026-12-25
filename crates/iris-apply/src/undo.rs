@@ -48,19 +48,28 @@ fn inverse(verb: &str) -> Option<Verb> {
 /// Gives [`Error::Undo`] if the entry has no undo now: it is in `writing`,
 /// final or undone, it changed no message, or an undo of it is open.
 pub fn undo(store: &Store, ledger: i64, now_ms: i64) -> Result<Vec<i64>> {
-    let author = Author {
-        kind: AuthorKind::Person,
-        name: None,
-        session: None,
-        job: None,
-    };
-    iris_changeset::transaction(store, |c| make(c, &author, ledger, now_ms)).map_err(|e| match e {
+    iris_changeset::transaction(store, |c| undo_in(c, ledger, now_ms)).map_err(|e| match e {
         iris_changeset::Error::Store(e) => Error::Store(e),
         iris_changeset::Error::NotFound => Error::Undo(format!("l-{ledger} is not in the ledger")),
         iris_changeset::Error::Refused(why) | iris_changeset::Error::Denied(why) => {
             Error::Undo(why)
         }
     })
+}
+
+/// [`undo`] in a write transaction of the caller.
+pub(crate) fn undo_in(
+    c: &Connection,
+    ledger: i64,
+    now_ms: i64,
+) -> iris_changeset::Result<Vec<i64>> {
+    let author = Author {
+        kind: AuthorKind::Person,
+        name: None,
+        session: None,
+        job: None,
+    };
+    make(c, &author, ledger, now_ms)
 }
 
 fn make(
