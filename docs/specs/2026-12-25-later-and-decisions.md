@@ -60,6 +60,31 @@ read computes them. No engine step and no writer of mail, jobs or changes must b
 thing back, so none can forget it. For a watch, "newest" must be equal to the mark,
 because a second match can have a smaller ID.
 
+The marks 0 say that a topic and a rule have no event of their own. A higher count of a
+rule proposal comes from the choices of the person, not from new mail, and it does not
+change the rule. If it brought the proposal back, each choice of the same kind would end
+Later. Another rule, or another group of mails, is another proposal with a new ID, and it
+shows at once.
+
+**A decision ends Later.** When the person decides a thing that is away, and then takes
+that decision back, the thing waits again, and it shows. The mark cannot see this, because
+no new event came. So a trigger of the store ends the row in the write of the decision:
+
+| Kind | The trigger ends the row when |
+|---|---|
+| `v-` | the status of the conversation leaves `active` (a mute) |
+| `p-` | `kind` or `declined_at` of the sender changes (accept, decline, trust, reopen) |
+| `w-` | the person removes the watch |
+
+The other kinds need none: a decided or withdrawn change, a decided topic and a decided rule
+proposal never wait again, and each move of a job adds an event.
+
+**A commitment** comes back with the step `reopen_deferred` of the engine, as each `defer`
+does now. The engine runs it at its start and one time each minute, so a commitment comes
+back at most about one minute after the start of the day. Until that step, Later has it and
+the brief does not, so it is always in one place. The other kinds come back at the first
+read of the day.
+
 ### The store
 
 ```sql
@@ -70,7 +95,8 @@ CREATE TABLE later (
   until TEXT NOT NULL,  -- YYYY-MM-DD
   mark INTEGER NOT NULL,
   since INTEGER NOT NULL,
-  ended_at INTEGER      -- the person brought it back, or set it aside again
+  ended_at INTEGER,     -- brought back, set aside again, or decided
+  back INTEGER NOT NULL -- 1: the person brought it back
 );
 CREATE UNIQUE INDEX later_now ON later(kind, row_id) WHERE ended_at IS NULL;
 ```
@@ -86,8 +112,12 @@ source, as now.
 `POST /api/later {"id", "until"}`. `until` is a day (`YYYY-MM-DD`) after today in the time
 zone of the owner. In one write transaction, the engine checks that the thing waits, reads
 "newest" as the mark, ends the row that is not ended, and adds the new row. If the thing is
-away already with the same day, nothing changes. For `c-`, the engine calls `defer`. The
-answer is the entry of the list below.
+away already with the same day, nothing changes. The answer is the entry of the list below.
+
+For `c-`, one write transaction holds the check of the day, the approval and the apply of
+`defer`. If the commitment is deferred to the same day already, the engine adds no changeset
+and no ledger entry, and gives the same answer. So a retry, and a second request at the same
+time, change nothing.
 
 `POST /api/later/remove {"id"}` ends the row if the thing is away. If it is not away, also
 because it came back by itself or because the person decided it, the request is a success
@@ -154,7 +184,10 @@ that takes the decision back now.
 - `POST /api/watches/{id}/remove` sets `removed_at` in place of the delete. Each read of a
   watch leaves a removed watch out. `POST /api/watches/{id}/restore` sets it to NULL, and
   refuses (409) when 100 watches wait already. A watch that the person removed before the
-  migration has no record. A restored watch is not a closed watch, so it leaves the list.
+  migration has no record. The tool `watch_remove` and `iris watch remove` delete the row, as
+  now: an agent can call them, and Iris cannot know who did. So the list has only the
+  removals of the web client, and nobody can restore the others. A restored watch is not a
+  closed watch, so it leaves the list.
 - An item whose mail is hostile has the title `null` (issue 112), as in the ledger.
 - A decision that the person took back stays in the list with `undone: true`, except a
   watch.
@@ -163,8 +196,9 @@ that takes the decision back now.
 ## Options not chosen
 
 - A column on each table: seven migrations, and each writer must keep it.
-- A trigger on each new event that ends the row: one trigger for each kind, and a new path
-  can miss it. A read of "newest" needs none.
+- A trigger on each new event that ends the row: many tables write events, and a new one
+  can miss it. A read of "newest" needs none. The triggers for decisions stay few: each one
+  is on the one column that holds the decision.
 - A step of the engine at the start of the day: the read of `until` is enough, and a
   stopped engine cannot make the thing late.
 - One log table for each decision: it copies the sources that have a time already.
@@ -180,7 +214,9 @@ or 409, and nothing changes.
 |---|---|---|
 | A mail arrives between the look of the person and the POST | The mark covers the mail, so the thing stays away. The day still brings it back. A limit issue records it | `later_mark_is_of_the_write` |
 | Two tabs set the same thing aside | The writes run one after the other. The last day wins, and one row is not ended | `later_twice_keeps_one_row` |
-| A POST is sent again after a lost answer | No second row, the same answer | `later_twice_keeps_one_row` |
+| A POST is sent again after a lost answer, or two come at the same time | No second row or ledger entry, the same answer | `later_twice_keeps_one_row`, `the_same_request_at_the_same_time_is_one_decision` |
+| The person declines a sender that is away, then reopens it | The sender is at the gate again. The same for a mute and its undo | `a_decision_that_is_taken_back_shows_the_thing` |
+| An agent removes a watch | The row is deleted, and the list of decisions does not have it | `only_the_person_removes_with_a_record` |
 | A first sync adds old mail to the thread | The thing comes back early. A thing that shows too early is safe | `a_new_mail_brings_it_back` |
 | The owner changes the time zone | The day counts in the new zone at the next read | `the_day_is_of_the_owner` |
 | Understanding makes the item again with a new ID | The old ID does not wait. The new item shows in the brief | `a_gone_thing_is_not_in_later` |
@@ -228,7 +264,8 @@ None.
 
 1. For each kind of the table, a POST takes the thing out of the brief and puts it in Later.
    Red if a kind stays in its list, its count or `away`.
-2. At the start of the day in the zone of the owner, the thing is in the brief again. Red
+2. At the start of the day in the zone of the owner, the thing is in the brief again (a
+   commitment after the next step of the engine). Red
    with a day in UTC.
 3. A new mail, a new revision, or a new question brings the thing back before the day. Red
    without the mark.
