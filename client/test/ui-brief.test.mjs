@@ -151,8 +151,10 @@ test("trouble is first, and says what stops", () => {
     "Iris needs you: account/2: Sign in to Gmail again | you@example.com gets no new mail", "Iris needs you: model: Choose what reads your mail | Without it, Iris cannot read 412 mails",
   ]);
   assert.deepEqual(rows({ status: { accounts: [], model: true, waits_model: 1 } }), ["Iris needs you: model: Say how much Iris may spend | 1 new mail waits for your answer"]);
-  // The model did not answer, and Iris tries it again: the person has nothing to say.
-  assert.deepEqual(rows({ status: { accounts: [], model: true, waits_model: 1, model_retry_at: "2026-11-16T09:10:00Z" } }), []);
+  // Property: a mail that waits for money always has its row. Only the person can end that, whatever the model does.
+  // A mail that waits only for the next try of the model is not in the count, so it makes no row.
+  for (const model_retry_at of [undefined, "2026-11-16T09:10:00Z"]) for (const model_fails of [undefined, true])
+    for (const waits_model of [0, 1]) assert.deepEqual(rows({ status: { accounts: [], model: true, waits_model, model_retry_at, model_fails } }).length, waits_model);
   assert.deepEqual(rows({ status: { accounts: [], model: false, waits_model: 0 }, policy: file("same") }), []);
   assert.deepEqual(rows({ policy: file("invalid", { error: { line: 14, message: "x" } }) }), ["Iris needs you: rules: The file with your rules has a mistake | Line 14. Iris uses the old rules"]);
   assert.deepEqual(rows({ policy: file("changed") }), ["Iris needs you: rules: Your rules changed outside Iris | Say yes or no to the change"]);

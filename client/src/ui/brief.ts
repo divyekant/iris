@@ -82,6 +82,16 @@ const dueTime = (item: Item | Job) => {
 /** A date that is over is not yellow here: the person did nothing wrong. */
 const calm = (chip: ChipLook | undefined): ChipLook | undefined => chip && { text: chip.text };
 
+/** The last call of the model failed. Iris waits and tries again. A call that works, a new key or a new AI ends both. */
+export const silent = (status: Status): boolean => !!status.model_retry_at || !!status.model_fails;
+
+/**
+ * "3 new mails wait for your answer", or "". With a model, this mail waits for the money that the person approves, also
+ * while the model does not answer: the engine does not count a mail here that waits only for the next try.
+ */
+export const unpaid = (status: Status | undefined): string =>
+  status?.waits_model && status.model !== false ? `${things(status.waits_model, "new mail waits", "new mails wait")} for your answer` : "";
+
 // Trouble that stops a part of Iris.
 function troubles({ brief, status, policy }: Sources): Thing[] {
   const out: Thing[] = [];
@@ -91,9 +101,7 @@ function troubles({ brief, status, policy }: Sources): Thing[] {
   }
   const waiting = status?.waits_model ?? 0;
   if (waiting && status?.model === false) out.push({ id: "model", title: "Choose what reads your mail", sub: `Without it, Iris cannot read ${things(waiting, "mail")}`, face: trouble });
-  // With a model, a mail waits for the money that the person approves. While Iris waits to try the model again,
-  // the mail waits for that, and a quiet line says so.
-  else if (waiting && !status?.model_retry_at) out.push({ id: "model", title: "Say how much Iris may spend", sub: `${things(waiting, "new mail waits", "new mails wait")} for your answer`, face: trouble });
+  else if (waiting) out.push({ id: "model", title: "Say how much Iris may spend", sub: unpaid(status), face: trouble });
   const file = policy?.file;
   const old = "Iris uses the old rules";
   const wrong = policy?.error ?? (file?.state === "invalid" ? file.error : null);

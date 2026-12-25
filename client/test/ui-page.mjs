@@ -10,6 +10,14 @@ export const PHONE = { viewport: { width: 390, height: 844 }, isMobile: true, ha
 export async function serve(name) {
   const browser = await chromium.launch();
   after(() => browser.close());
+  // A test can end while its page still asks the engine. The answer to that has no page any more, and that is no failure.
+  const newPage = browser.newPage.bind(browser);
+  browser.newPage = async (options) => {
+    const page = await newPage(options);
+    const close = page.close.bind(page);
+    page.close = async () => (await page.unrouteAll({ behavior: "ignoreErrors" }), close());
+    return page;
+  };
   const vite = await createServer({
     root: new URL("..", import.meta.url).pathname,
     mode: "fixtures",
