@@ -211,6 +211,33 @@ test("an old address and an address that is not valid change to the address of n
   }
 });
 
+test("an address that the Mac app or a link sets opens its page, and a sign-in address loads the page again", async () => {
+  const page = await start(DESKTOP, "#/find/todo/c-3");
+  await places(page).waitFor();
+  // Each of the two events is enough. A listener that is there before the app can take one away.
+  await page.addInitScript(() => {
+    for (const type of ["popstate", "hashchange"]) addEventListener(type, (e) => window.only && window.only !== type && e.stopImmediatePropagation());
+  });
+  await page.reload();
+  await places(page).waitFor();
+  for (const only of ["popstate", "hashchange", ""]) {
+    await page.evaluate((only) => (window.only = only), only);
+    await page.evaluate(() => (location.hash = "#/item/c-9"));
+    await list(page, "Brief").waitFor();
+    assert.equal(await at(page), "#/brief/c-9", "The address of the old look changes to the address of now.");
+    await page.evaluate(() => (location.hash = "#/jobs/j-2"));
+    await list(page, "Jobs").waitFor();
+  }
+  const codes = [];
+  await page.route("**/api/session", (route) => (codes.push(route.request().postDataJSON().code), route.fulfill({ json: { token: "of-the-test" } })));
+  await page.evaluate(() => ((window.before = true), (location.hash = "#code=abc")));
+  await page.waitForFunction(() => !window.before);
+  assert.deepEqual(codes, ["abc"], "Two events trade the code one time.");
+  await places(page).waitFor();
+  assert.deepEqual(page.errors, []);
+  await page.close();
+});
+
 test("phone: one part at a time, and the bar with the places", async () => {
   const page = await start(PHONE, "#/find/todo");
   await list(page, "To do").waitFor();

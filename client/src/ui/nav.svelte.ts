@@ -88,16 +88,20 @@ export function backName(): string {
   return last ? (titles[last] ?? NAMES[parse(last).place]) : NAMES[nav.list || nav.place];
 }
 
-/** Follow the back and forward buttons of the browser, and a new address in the address bar. */
+/** Follow the buttons of the browser, a link, a new address in the address bar, and the Mac app, which sets the address for a notice. */
 export function follow(): void {
   // An address of the old look changes to the address of now.
   history.replaceState(entry(), "", address(nav));
-  addEventListener("popstate", () => {
+  const arrive = () => {
     // A sign-in address that the person opens in this tab. api.ts loads the page again with the token.
     if (/^#code=/.test(here())) return void followSignIn();
     const next = entry();
     const spot = parse(here());
     history.replaceState(next, "", address(spot));
+    // A new address gives two events. The second one finds the page open already.
+    if (address(spot) === address(nav)) return void Object.assign(nav, next);
     change(() => Object.assign(nav, spot, next), { from: next.trail.length < nav.trail.length ? "left" : "right" });
-  });
+  };
+  addEventListener("popstate", arrive);
+  addEventListener("hashchange", arrive);
 }
