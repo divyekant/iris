@@ -32,12 +32,6 @@ $effect.root(() => {
   });
 });
 const old = (of?: Live<unknown>): boolean => of?.data !== undefined && of.since < on;
-/** Read `of` again until its times are from now. A read by the clock comes later, or it can be one that started before. */
-function renew(of: () => Live<unknown> | undefined): void {
-  $effect(() => {
-    if (old(of())) void untrack(() => of()?.again());
-  });
-}
 
 /**
  * Why Iris makes no change now (`why`), and why a mail in `of` shows no time (`clock`). Call it while a component starts.
@@ -45,7 +39,10 @@ function renew(of: () => Live<unknown> | undefined): void {
  */
 export function halted(of: () => Live<unknown> | undefined = () => undefined, every = 5000): { readonly why: "" | "stopped" | "looks"; readonly clock: Halt } {
   source("status", every);
-  renew(of);
+  // A read by the clock comes later, or it can be one that started before. So the page reads until its times are from now.
+  $effect(() => {
+    if (old(of())) void untrack(() => of()?.again());
+  });
   return { get why() { return why(); }, get clock() { return why() || (old(of()) ? "again" : ""); } };
 }
 
@@ -77,9 +74,9 @@ type Stop = { of?: string; busy?: true; taken?: true; wrong?: string };
 const stops: Record<string, Stop> = $state({});
 
 /** The mail `draft` in the Outbox. Call it while a component starts. `ended` runs after the engine answered a stop. */
-export function leaving(draft: string, halt: () => string, ended: () => unknown = () => {}) {
+export function leaving(draft: string, ended: () => unknown = () => {}) {
   const box = outbox();
-  renew(() => box);
+  const halt = halted(() => box);
   let now = $state(Date.now());
   // An Outbox from before the approval does not have this mail. Only a read from now on says that it is gone.
   let fresh = $state(false);
@@ -88,7 +85,7 @@ export function leaving(draft: string, halt: () => string, ended: () => unknown 
     const clock = setInterval(() => (now = Date.now()), 1000);
     return () => clearInterval(clock);
   });
-  const it = $derived(box.data ? left(box.data, draft, now, halt() || (old(box) ? "again" : "")) : null);
+  const it = $derived(box.data ? left(box.data, draft, now, halt.clock) : null);
   const send = $derived(box.data?.sends.find((s) => s.draft === draft));
   const mine = $derived.by((): Stop => {
     const last = stops[draft];

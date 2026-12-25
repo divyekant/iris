@@ -216,8 +216,7 @@ test("Resume gives each mail a new minute: no page shows a time from before it, 
     forget();
     leaves(over());
     stopState.stopped = true;
-    // The page of a request gives the reason to `Leaving`.
-    page = await mount(path, { ...props, halt: "stopped" });
+    page = await mount(path, props);
     await until(() => text().includes("Waits until you press Resume"));
     page.destroy();
     // The page opens again after Resume. It has the answer from before, and the engine does not give another one.
@@ -238,6 +237,12 @@ test("Resume gives each mail a new minute: no page shows a time from before it, 
     // The page asked again at once, and that answer has the new time.
     how = "";
     await until(() => (late.splice(0).forEach((then) => then()), /Leaves in 0:5/.test(text())));
+    // While the page is open and reads nothing, Resume makes it read at once, and not at the next beat of its clock.
+    stopState.stopped = true;
+    await until(() => !/Leaves/.test(text()));
+    await new Promise((r) => setTimeout(r, 20));
+    stopState.stopped = false;
+    await until(() => /Leaves in 0:5/.test(text()));
     page.destroy();
   }
   page = undefined;

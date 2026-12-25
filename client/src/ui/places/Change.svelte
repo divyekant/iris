@@ -77,8 +77,7 @@
   const all = $derived(seen ? asked(seen) : []);
   const waiting = $derived(all.filter(waits));
   /** Why Iris does not make these changes now. A step that Iris does also while it only looks says nothing about another one. */
-  const halts = (actions: Action[]): Halt => (stopState.stopped ? "stopped" : looks(status.data?.mode, actions) ? "looks" : "");
-  const halt = $derived(halts(waiting.length ? waiting : all));
+  const halt = $derived<Halt>(stopState.stopped ? "stopped" : looks(status.data?.mode, waiting.length ? waiting : all) ? "looks" : "");
   /** What Iris holds while it only looks. It does each other change also then. */
   const stays = $derived(waiting.filter((a) => looks("observe", [a])));
   const by = $derived(c ? who(c) : "");
@@ -313,7 +312,7 @@
       {@const letter = letters[key(a)]}
       <Leaving
         draft={a.targets.drafts?.[0] ?? ""} title={`The mail to ${(letter && whom(letter)) || "its receiver"}`} text={letter ? plain(letter.body) : "Iris does not have the words of this mail any more."}
-        end={goes?.state === "waits" && c.actions.some((b) => key(b) === key(a) && waits(b)) ? "Leaves one minute after these 5 seconds" : became(a, (newest ?? it!).c, a.ledger ? newest?.entries[a.ledger] : undefined)} halt={halts([a])} ended={() => doc.again()}
+        end={goes?.state === "waits" && c.actions.some((b) => key(b) === key(a) && waits(b)) ? "Leaves one minute after these 5 seconds" : became(a, (newest ?? it!).c, a.ledger ? newest?.entries[a.ledger] : undefined)} ended={() => doc.again()}
       />
     {/each}
 
