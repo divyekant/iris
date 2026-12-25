@@ -4,6 +4,10 @@
 import { get, own } from "../api";
 import { change } from "./motion";
 
+let moments = 0;
+/** A number for now. It is higher than each one before. */
+export const moment = (): number => ++moments;
+
 export class Live<T> {
   /** The last answer, or undefined before the first one. */
   data = $state.raw<T>();
@@ -13,6 +17,8 @@ export class Live<T> {
   status = $state(0);
   /** False until a read ended, in success or not. */
   ready = $state(false);
+  /** The `moment` when the read or the write of `data` started. */
+  since = $state(0);
   /** The count of the components that show it now. */
   users = 0;
 
@@ -22,14 +28,19 @@ export class Live<T> {
   constructor(readonly path: string, readonly read: () => Promise<T> = () => get<T>(path)) {}
 
   /** Run one step after all steps before it. Its answer shows before the next step starts. */
-  #step<R>(work: () => Promise<R>): Promise<R> {
+  #step<R>(work: (from: number) => Promise<R>): Promise<R> {
     this.#waits++;
-    const step = this.#chain.then(work).finally(() => this.#waits--);
+    const step = this.#chain.then(() => work(moment())).finally(() => this.#waits--);
     this.#chain = step.catch(() => {});
     return step;
   }
 
-  #good(): void {
+  /** `next` is the answer of a step that started at `from`. */
+  #good(next: T, from: number): void {
+    const put = () => ((this.data = next), (this.since = from));
+    // The same answer moves nothing and draws nothing.
+    if (JSON.stringify(next) === JSON.stringify(this.data)) this.since = from;
+    else this.data === undefined ? put() : change(put);
     this.error = "";
     this.status = 0;
     this.ready = true;
@@ -37,18 +48,20 @@ export class Live<T> {
 
   /** Read again. It never throws: `error` says what is wrong. */
   again(): Promise<void> {
-    return this.#step(async () => {
+    return this.#step(async (from) => {
       try {
-        const next = await this.read();
-        // The same answer moves nothing and draws nothing.
-        if (JSON.stringify(next) !== JSON.stringify(this.data)) this.data === undefined ? (this.data = next) : change(() => (this.data = next));
-        this.#good();
+        this.#good(await this.read(), from);
       } catch (e) {
         this.status = (e as { status?: number }).status ?? 0;
         this.error = own(e);
+        this.ready = true;
       }
-      this.ready = true;
     });
+  }
+
+  /** The end of each step that waits now. */
+  quiet(): Promise<unknown> {
+    return this.#chain;
   }
 
   /** A read by the clock. It does nothing while another step runs or waits. */
@@ -62,10 +75,10 @@ export class Live<T> {
    * then throws: use `wrote` of `api.ts` for the words.
    */
   async write(work: () => Promise<T | void>): Promise<void> {
-    const sent = this.#step(async () => {
+    const sent = this.#step(async (from) => {
       const next = await work();
       // The new state is an answer of now, so an old failure is over.
-      if (next !== undefined) (change(() => (this.data = next)), this.#good());
+      if (next !== undefined) this.#good(next, from);
       return next;
     });
     await sent.then((next) => (next === undefined ? this.again() : undefined), () => this.again());
@@ -79,22 +92,25 @@ const kept = new Map<string, Live<unknown>>();
 
 /**
  * Read `path` for a component, now and each `every` ms while the component is there (0: only now).
+ * `every` can be a function, for a time that changes.
  * `read` is for an answer that needs more than one request.
  */
-export function live<T>(path: string, every = 0, read?: () => Promise<T>): Live<T> {
+export function live<T>(path: string, every: number | (() => number) = 0, read?: () => Promise<T>): Live<T> {
   const thing = (kept.get(path) as Live<T> | undefined) ?? new Live<T>(path, read);
   // The newest is at the end. What nobody shows goes away first, and what a component shows stays, so
   // that one thing never has two queues.
   kept.delete(path);
   kept.set(path, thing as Live<unknown>);
   for (const [old, { users }] of kept) if (kept.size > KEEP && old !== path && !users) kept.delete(old);
+  // The same time again is not a new time, so it reads nothing.
+  const ms = $derived(typeof every === "function" ? every() : every);
   $effect(() => {
     thing.users++;
     void thing.again();
     // A page that nobody sees reads nothing. It reads again when the person comes back.
     const seen = () => document.visibilityState === "visible" && thing.tick();
-    const timer = every ? setInterval(seen, every) : undefined;
-    if (every) document.addEventListener("visibilitychange", seen);
+    const timer = ms ? setInterval(seen, ms) : undefined;
+    if (ms) document.addEventListener("visibilitychange", seen);
     return () => {
       thing.users--;
       clearInterval(timer);
@@ -102,6 +118,15 @@ export function live<T>(path: string, every = 0, read?: () => Promise<T>): Live<
     };
   });
   return thing;
+}
+
+/** Read these things again, if somebody saw them before. */
+export const again = (...paths: string[]): Promise<unknown> => Promise.all(paths.map((path) => kept.get(path)?.again()));
+
+/** The last answer for `path`, if somebody saw it. With `before`: only when its read started before this `moment`. */
+export function last(path: string, before = Infinity): unknown {
+  const thing = kept.get(path);
+  return thing && thing.since < before ? thing.data : undefined;
 }
 
 /** Forget each answer, for example after another sign-in. */

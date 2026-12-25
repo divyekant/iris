@@ -111,6 +111,8 @@ test("a job asks now, and a job that no agent works on waits for its date", () =
     idle: [{ job: job(3, { due: "2026-11-17T12:00:00Z" }), said: "" }, { job: job(4), said: "" }],
   };
   assert.deepEqual(seen(sources), { Now: "j-2 c-1 j-3 j-1", "Can wait": "j-4" });
+  // The questions are read a moment after the jobs that no agent works on, and j-4 asks now.
+  assert.deepEqual(seen({ ...sources, questions: [...sources.questions, job(4, { question: "Which bank?" })] }), { Now: "j-2 j-4 c-1 j-3 j-1" });
   assert.deepEqual([row("j-2", sources).title, row("j-2", sources).sub, row("j-3", sources).sub, row("j-1", sources).title], ["Which tax year?", "Goal 2", "No agent works on it", "Pay it, or ask Brightline?"]);
   // The notice of the job is the row when the question is not there: the questions did not load, or they came a moment before the job asked.
   const notices = { count: 1, notices: [{ id: "n-1", rule: null, job: "j-7", rule_name: "Job question", title: "j-7", text: "Goal 7", created: "2026-11-16T08:00:00Z", message: null }] };
@@ -337,6 +339,11 @@ test("an answered thing keeps its place and does not count, until the person goe
   assert.deepEqual(list.look("c-3", answers), ["Can wait 3: c-1 c-3 c-4", 0]);
   // The person takes the answer back.
   assert.deepEqual(list.see(owe(1, 2, 3, 4), "c-3"), ["Can wait 4: c-1 c-2 c-3 c-4", 0]);
+  // The notice of an answered thing is no new thing, also when an old answer of the engine has it.
+  const both = screen({ ...owe(1, 2), notices: { count: 1, notices: [told(7, 2)] } });
+  const ends = { "c-2": { said: "Done", told: ["n-7"] } };
+  both.look("c-2", ends);
+  assert.deepEqual(both.see({ ...owe(1), notices: { count: 1, notices: [told(7, 2)] } }, "c-1", ends), ["Can wait 1: c-1", 0]);
   // The last thing of a group keeps its group, at the place of the group.
   const code = { ...empty, signals: section(alert(9)), you_owe: section(todo(5, soon), todo(1)) };
   const three = screen({ brief: code });
@@ -424,6 +431,11 @@ test("no row moves, no number grows and nothing is lost, for each way that the m
       assert.ok(next.news >= 0, name);
       const ids = next.groups.flatMap((g) => g.things.map((t) => t.id));
       assert.equal(new Set(ids).size, ids.length, `${name}: two rows of one thing`);
+      // The person opens a quiet group: the quiet groups are of now, and the others stay.
+      const open = arrange(all, { board: next.board, page: "", answers: {}, all: "quiet" });
+      const [stay, anew] = [arrange(all, { board: next.board, page: "", answers: {} }), arrange(all, { page: "", answers: {}, all: true })];
+      assert.deepEqual([need(open.groups), open.news], [need(stay.groups), stay.news], name);
+      assert.deepEqual(open.groups.filter((g) => !needs(g)), anew.groups.filter((g) => !needs(g)), name);
       // The same answer again changes nothing.
       const twice = arrange(all, { board: next.board, page, answers });
       assert.deepEqual([twice.groups, twice.news], [next.groups, next.news], name);
@@ -481,7 +493,8 @@ test("what another person owes goes to Later when the person sets it aside, and 
 });
 
 test("the words of the title and of a closed group", () => {
-  assert.deepEqual([0, 1, 12, 21, 1200].map(headline), ["Nothing waits for you.", "One thing waits for you.", "Twelve things wait for you.", "21 things wait for you.", "1,200 things wait for you."]);
+  assert.deepEqual([headline(0, 2), headline(1, 2)], ["Something new came in.", "One thing waits for you."]);
+  assert.deepEqual([0, 1, 12, 21, 1200].map((n) => headline(n)), ["Nothing waits for you.", "One thing waits for you.", "Twelve things wait for you.", "21 things wait for you.", "1,200 things wait for you."]);
   const owed = (n, date) => ({ ...todo(n), direction: "owed_to_you", owner: { ...dana, name: "Alex Chen" }, counterparty: you, due: date && { date, strict: false } });
   const closed = (...items) => sum(groups({ brief: { ...empty, owed_to_you: section(...items) } }, NOW)[0]);
   assert.equal(closed(owed(1, "2026-11-12"), owed(2)), "Alex is 4 days late");
