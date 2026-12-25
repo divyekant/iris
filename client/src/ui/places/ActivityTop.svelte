@@ -11,9 +11,10 @@
   // The frame says when Iris does not answer at all: then `error` is empty.
   const bad = $derived(reads.filter(([, from]) => from.error));
   const news = $derived.by(() => {
-    const n = board.news || board.moved;
-    const what = `${n.toLocaleString("en-US")} ${board.news ? "new " : ""}${n === 1 ? "thing" : "things"}`;
-    return n && `${what} ${board.news ? "came in" : n === 1 ? "has a new place" : "have a new place"}. Show ${n === 1 ? "it" : "them"}`;
+    const n = board.news + board.moved;
+    const what = `${n.toLocaleString("en-US")} ${board.moved ? "" : "new "}${n === 1 ? "thing" : "things"}`;
+    const why = !board.moved ? "came in" : board.news ? "are new or have a new place" : n === 1 ? "has a new place" : "have a new place";
+    return n && `${what} ${why}. Show ${n === 1 ? "it" : "them"}`;
   });
 </script>
 

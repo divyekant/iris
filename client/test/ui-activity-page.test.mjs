@@ -249,14 +249,18 @@ test("at midnight of the owner each day has its new title, and nothing else move
 test("a job that goes to another group keeps its place, and the button brings it to its group of now", async () => {
   const job = { id: "j-1", goal: "Goal", created: "2026-11-16T09:00:00Z", updated: "2026-11-16T09:00:00Z", state: "needs_you", question: "Go on?" };
   let now = job;
+  const more = [];
   const sessions = { "j-1": { id: "se-1", agent: "iris", state: "running" } };
-  const page = await start(DESKTOP, "#/activity/jobs", { changesets: { changesets: [] }, jobs: (q) => ({ jobs: q.get("state") === "open" ? [now] : [], next: null, sessions }) });
+  const page = await start(DESKTOP, "#/activity/jobs", { changesets: { changesets: [] }, jobs: (q) => ({ jobs: q.get("state") === "open" ? [now, ...more] : [], next: null, sessions }) });
   await row(page, "j-1").getByText("Go on?").waitFor();
   now = { ...job, state: "working", question: undefined };
   await later(page, 11_000);
   await row(page, "j-1").getByText("Iris works on it").waitFor();
   assert.deepEqual(await groups(page), ["Waits for you"]);
-  await button(page, "1 thing has a new place. Show it").click();
+  await button(page, "1 thing has a new place. Show it").waitFor();
+  more.push({ ...now, id: "j-2" });
+  await later(page, 11_000);
+  await button(page, "2 things are new or have a new place. Show them").click();
   await page.getByRole("heading", { name: "Works now" }).waitFor();
   assert.deepEqual(await groups(page), ["Works now"]);
   assert.equal(await page.getByRole("button", { name: /new place/ }).count(), 0);
