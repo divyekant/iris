@@ -53,6 +53,17 @@ export default defineConfig(({ mode }) => {
             setTimeout(() => res.end(JSON.stringify(replyDraft)), 900);
             return;
           }
+          // The bytes of a file: the engine keeps them, and the dev server only counts them.
+          if (url === "/attachments" && req.method === "POST") {
+            let size = 0;
+            req.on("data", (part: Buffer) => (size += part.length));
+            req.on("end", () => {
+              res.statusCode = 201;
+              res.setHeader("content-type", "application/json");
+              res.end(JSON.stringify({ sha256: String(size).padStart(64, "0"), size }));
+            });
+            return;
+          }
           const undo = url.match(/^\/ledger\/([^/?]+)\/undo$/);
           if (undo && req.method === "POST") {
             let text = "";

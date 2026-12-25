@@ -721,6 +721,7 @@ export function answer(path: string): unknown {
   if (name === "notices") return { count: notices.length, notices, next: null };
   if (name === "measures") return measures;
   if (name === "threads" && id === "t-8841" && url.pathname.endsWith("/reply")) return replyStart;
+  if (name === "threads" && id === "t-8700" && url.pathname.endsWith("/reply")) return lateStart;
   if (name === "threads" && id === "t-8700" && url.pathname.endsWith("/draft")) return nudgeDraft;
   return undefined;
 }
@@ -749,6 +750,15 @@ const replyStart: ReplyStart = {
     { id: "m-55211", from: { name: null, address: "you@example.com" }, date: "2026-11-15T08:05:00Z", to: "priya@northwind.example", you: true, hostile: false, text: ASK_MAIL["m-55211"], cut: false },
     { id: "m-55212", from: { name: "Priya Raman", address: "priya@northwind.example" }, date: "2026-11-17T09:12:00Z", to: "you@example.com", you: false, hostile: false, text: "Thanks. Could you also add the Q3 numbers next to them, so the board sees the trend?\n\nPriya", cut: false },
   ],
+  earlier: 0,
+};
+
+/** GET /api/threads/t-8700/reply: the thread of the nudge to Alex. */
+const lateStart: ReplyStart = {
+  account: "a-1",
+  parent: { id: "m-54001", from: { name: "Alex Rivera", address: "alex@example.com" }, date: "2026-11-10T14:20:00Z", text: "I will send the SDK examples by Friday." },
+  to: ["alex@example.com"], cc: [], all: [], subject: "Re: SDK examples", topic: "SDK examples",
+  conversation: [{ id: "m-54001", from: { name: "Alex Rivera", address: "alex@example.com" }, date: "2026-11-10T14:20:00Z", to: "you@example.com", you: false, hostile: false, text: "I will send the SDK examples by Friday.\n\nAlex", cut: false }],
   earlier: 0,
 };
 
