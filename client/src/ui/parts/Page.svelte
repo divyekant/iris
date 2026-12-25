@@ -277,7 +277,9 @@
       z-index: 3;
       display: grid;
       flex: none;
-      grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+      /* The way back keeps its name as long as the number, its two arrows (152px) and More have their room. The place on the way
+         stands in the middle of the window, or in the middle of what is left. */
+      grid-template-columns: minmax(max-content, 1fr) minmax(0, auto) minmax(0, 1fr);
       align-items: center;
       height: 48px;
       padding: 0 4px 0 8px;
@@ -285,7 +287,7 @@
     }
     .strip .back {
       justify-self: start;
-      max-width: 100%;
+      max-width: calc(100vw - 164px);
     }
     .strip .more {
       grid-column: 3;
@@ -295,6 +297,13 @@
     /* No place on a way: the name of the way back has the room. */
     .strip:not(:has(.spot)) {
       grid-template-columns: minmax(0, 1fr) 0 auto;
+    }
+    .strip:has(.spot):has(.more) {
+      grid-template-columns: minmax(0, max-content) minmax(152px, 1fr) max-content;
+    }
+    .strip:not(:has(.spot)) .back,
+    .strip:has(.more) .back {
+      max-width: 100%;
     }
     /* The round corners of the sheet. They are a part of the strip, so they stand still while a page moves below them. */
     .strip::before {
@@ -313,19 +322,27 @@
     .spot {
       display: flex;
       align-items: center;
+      justify-content: center;
       white-space: nowrap;
       font-variant-numeric: tabular-nums;
     }
+    /* One line. The number is the last part, and a part before it that has no room goes under the line, where nobody sees it. */
     .spot p {
       display: flex;
+      flex-wrap: wrap-reverse;
+      align-content: flex-end;
       align-items: center;
       justify-content: center;
-      gap: 4px;
+      column-gap: 4px;
       min-width: 72px;
+      height: 1.25rem;
       margin: 0 -4px;
+      overflow: hidden;
+      line-height: 1.25rem;
     }
     .spot button {
       display: grid;
+      flex: none;
       place-items: center;
       width: 44px;
       height: 44px;
@@ -366,11 +383,6 @@
       margin-top: 32px;
       padding: 0;
       border: 0;
-    }
-  }
-  @media (max-width: 384px) {
-    .name {
-      display: none;
     }
   }
 </style>
