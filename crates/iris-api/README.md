@@ -36,6 +36,7 @@ UTC. IDs have the format of specification 1, section 5.7 (`m-42`).
 | `/api/brief` | The first brief of specification 1, section 8. See [Brief](#brief). The first brief with content writes the time of the first brief (see [Measures](#measures)). |
 | `/api/brief/{section}?limit=&after=` | One page of a list section of the brief (`you_owe`, `owed_to_you`, `conversations`, `feed`, `signals` or `strangers`), of the bundle of rule N (`bundle-N`, newest first), or of the items that a `hide` rule leaves out (`hidden`, newest first; each item has the rule and the reason in `attention`): `{"count", "items", "next"}`, in the same order and with the same filter as the brief. The page has `duplicates` only when an item of the page has a duplicate, and `mailed` only when an item is a signal, as in the brief. `limit` is 1 to 200, default 50. `after` is the `next` value of the page before. With no `after`, the page starts at the first item. `next` is a text value that holds the section name and the sort keys of the last item of the page. Do not make or change it. The API does not sign it, so a made cursor gives the items after its keys. The next page starts after these keys in the order of the section. An item that leaves the section, or that changes its sort key behind these keys, moves no other item. An item whose sort key moves across these keys between two pages can show twice or not show. For a new view, read the section again from the start. An empty `after`, or an `after` that is not a cursor of the same section, is a 400. An unknown section is a 404. `bundle-N` is a 404 when the active policy has no `bundle` rule N and no item of the brief is in its bundle. |
 | `/api/handled?limit=&after=` | `{"count", "actions": [...], "next"}`: each action that a rule decided without the person, in its state now (`approved`, `held`, `applied`, `failed`, `undone` or `denied`; not `in_review`, which the review lists), the newest first. A `failed` action can have changed some of its messages. `count` is the count of all such actions. Each action is `{"changeset", "revision", "n", "verb", "args", "messages", "state", "rule", "policy", "why", "reason", "at"}`. `messages` is the count of its messages. `why` is the reason of the author, and `reason` is the reason of the decision. `limit` is 1 to 200, default 50. `after` is the `next` value of the page before. An `after` that is not such a value is a 400. |
+| `/api/decisions?limit=&after=` | What the person decided, newest first. See [Decisions](#decisions). |
 | `/api/later?limit=&after=` | What the person set aside until a day. See [Later](#later). |
 | `/api/gate?limit=&after=` | The senders that wait at the stranger gate. See [Stranger gate](#stranger-gate). |
 | `/api/gate/declined?limit=&after=` | The senders that the person declined at the gate, with their items that would wait there. See [Stranger gate](#stranger-gate). |
@@ -150,7 +151,7 @@ nothing changed.
 ## Policy
 
 The policy view of the web client (specification 2, section 6.3). Each
-endpoint gives the policy object below. `POST` endpoints take a JSON body. The `mode`, `remove`, `grant` and `accept` endpoints need the field `version`: the active version that the person saw, or `null` for the policy of the first start. A body with no `version` field gets 400, and nothing changes. A route with no body (the sender answers, the withdraw of a changeset, the policy discard, the notice done, the watch remove and the matter decline) takes zero bytes or the JSON object `{}`, and gives 400 for any other body (a body of only spaces too) before it changes anything. The route keeps at most 64 bytes of the body for the check: a longer body gets 400. The read stops at the first transport frame past the limit, so one received frame can be larger.
+endpoint gives the policy object below. `POST` endpoints take a JSON body. The `mode`, `remove`, `grant` and `accept` endpoints need the field `version`: the active version that the person saw, or `null` for the policy of the first start. A body with no `version` field gets 400, and nothing changes. A route with no body (the sender answers, the withdraw of a changeset, the policy discard, the notice done, the watch remove and restore, and the matter decline) takes zero bytes or the JSON object `{}`, and gives 400 for any other body (a body of only spaces too) before it changes anything. The route keeps at most 64 bytes of the body for the check: a longer body gets 400. The read stops at the first transport frame past the limit, so one received frame can be larger.
 
 | Endpoint | Does |
 |---|---|
@@ -395,6 +396,31 @@ deadline does not move: a change that is away still expires.
 An ID of another kind, or a day that is not after today, is a 400. A thing that is not
 there is a 404. A thing that does not wait for the person now is a 409.
 
+## Decisions
+
+`GET /api/decisions?limit=&after=` gives what the person decided, newest first (card
+R6-41): `{"decisions", "next"}`. `limit` is 1 to 200, default 50. A decision is `{"kind",
+"decision", "id", "title", "at", "count", "until", "undone", "undo"}`:
+
+| `kind` | `decision` | `undo` |
+|---|---|---|
+| `item` | The state verb: `close`, `decline`, `defer`, `correct`, `skip`, `mute` or `dismiss` | The undo of the ledger entry, while it can start |
+| `sender` | `accept`, `decline`, `trust` or `reopen` | The reopen, for the newest answer to the sender |
+| `change` | `deny` | `null` |
+| `topic` | `accept` or `decline`: the answer to a matter that Iris or an agent proposed. `undone` when the person deleted the accepted one | `null` |
+| `rule` | `accept` or `dismiss`: the answer to a rule that Iris proposed | The remove of the rule, while the active policy has it and `policy.toml` is the active policy |
+| `watch` | `close`: a removal in the web client. The tool `watch_remove` and `iris watch remove` leave no record | The restore, or `null` while 100 watches wait and this one would wait too |
+| `later` | `later` | The remove from Later, while the thing is away |
+
+- `undo` is `{"path", "body"}`: the POST that takes the decision back now. A `body` of
+  `null` is a request with no body. `null` for the full field: there is no way back.
+- `undone` says that the person took the decision back. A watch that came back leaves the
+  list.
+- `count` is the count of the items of a verb, or of the denied actions. 1 for the others.
+- `until` is the day of a `later` or a `defer`.
+- `title` can be text of a mail or of an agent. It is data. It is `null` for hostile mail.
+- An approval is not in the list. The ledger shows what it did.
+
 ## Stranger gate
 
 The gate is the `strangers` section of the brief, by sender (specification
@@ -553,6 +579,7 @@ when a new mail matches (card R5-07, `docs/specs/2026-11-16-watch.md`).
 |---|---|
 | `POST /api/watches` | Body `{"text"}`. Adds a watch and gives it with the status 201. An empty text, a text over 500 characters, a text that is not a valid search, or a 101st watch that waits is a 400. |
 | `POST /api/watches/{id}/remove` | Removes the watch (`w-3`) and gives `{"removed"}`. A watch that is not there is a 404. An ID that is not a `w-` ID is a 400. |
+| `POST /api/watches/{id}/restore` | Brings back a watch that the person removed, and gives `{"restored"}`. A watch that waited waits again, and also finds the mail that came after its start. A watch that is not removed stays as it is. A watch that never was is a 404. When 100 watches wait, a 409. |
 | `POST /api/notices/{id}/done` | Marks the notice (`n-3`) done and gives `{"done"}`. A notice that is done already gives 200. A notice that is not there is a 404. An ID that is not an `n-` ID is a 400. |
 
 Only a message that the mirror gets after the watch can match. It must also

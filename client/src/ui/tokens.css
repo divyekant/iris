@@ -24,6 +24,8 @@
   /* Dock.svelte and screen.svelte.ts set these two: the room of the bar of the phone, and the height of its keyboard. */
   --room: 0px;
   --keys: 0px;
+  /* The room of the name of a line, such as "To". Letter.svelte makes it wider. */
+  --label: 40px;
 
   /* Fonts. The voice font is only for fixed words of Iris. */
   --font-family: Inter, system-ui, sans-serif;
