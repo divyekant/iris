@@ -1,10 +1,9 @@
 import { defineConfig } from "vite";
 import { svelte } from "@sveltejs/vite-plugin-svelte";
-import { act, answer, answerJob, answerSender, jobPost, laterGet, laterPost, askAnswer, replyDraft, decide, noticePost, undoPost, outboxPost, zonePost, policyPost, raw, startJob, stopPost, watchPost, withdraw, writePost, writeStop } from "./dev/fixtures.ts";
-import { file } from "./dev/fixtures.ts";
-import { engineProxy } from "./dev/proxy.ts";
+import { act, answer, answerJob, answerSender, jobPost, laterGet, laterPost, askAnswer, replyDraft, decide, noticePost, undoPost, outboxPost, zonePost, policyPost, raw, startJob, stopPost, watchPost, withdraw, writePost, writeStop, file, undoDecision } from "./dev/fixtures.ts";
 import { releasePost } from "./dev/mails.ts";
 import { topicPost } from "./dev/topics.ts";
+import { engineProxy } from "./dev/proxy.ts";
 
 // `pnpm dev` sends /api to an engine on 127.0.0.1:4800 (`iris serve`).
 // `pnpm dev --mode fixtures` answers /api from the schema examples, with no engine.
@@ -146,7 +145,19 @@ export default defineConfig(({ mode }) => {
             });
             return;
           }
-          const verb = url.match(/^\/items\/([^/?]+)\/(close|decline|defer)$/);
+          const back = url.match(/^\/items\/([^/?]+)\/undo$/);
+          if (back && req.method === "POST") {
+            let text = "";
+            req.on("data", (part: Buffer) => (text += part));
+            req.on("end", () => {
+              const [code, out] = undoDecision(decodeURIComponent(back[1]), JSON.parse(text || "{}").entry);
+              res.statusCode = code;
+              res.setHeader("content-type", "application/json");
+              res.end(JSON.stringify(out));
+            });
+            return;
+          }
+          const verb = url.match(/^\/items\/([^/?]+)\/(close|decline|defer|skip|mute|dismiss)$/);
           if (verb && req.method === "POST") {
             let text = "";
             req.on("data", (part: Buffer) => (text += part));

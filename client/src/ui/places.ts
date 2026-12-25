@@ -20,6 +20,8 @@ import Slow from "./places/Slow.svelte";
 import Write from "./places/Write.svelte";
 import Handled from "./places/Handled.svelte";
 import Hidden from "./places/Hidden.svelte";
+import NoticePage from "./places/NoticePage.svelte";
+import Signal from "./places/Signal.svelte";
 
 /** The lists: "find" is the main list of Find, and "find/todo" is its list "To do". */
 export const LISTS: Record<string, Component | undefined> = {
@@ -47,4 +49,6 @@ export const PAGES: [RegExp, Component<{ id: string }> | Component][] = [
   [/^check$/, Check],
   [/^handled$/, Handled],
   [/^hidden$/, Hidden],
+  [/^n-/, NoticePage],
+  [/^s-/, Signal],
 ];

@@ -11,6 +11,8 @@ export const moment = (): number => ++moments;
 export class Live<T> {
   /** The last answer, or undefined before the first one. */
   data = $state.raw<T>();
+  /** The last read failed, so `data` can be old. */
+  failed = $state(false);
   /** Why the last read failed, in words for the person. The data stays. Empty when the frame shows the reason. */
   error = $state("");
   /** The HTTP status of the last failed read. 404: the engine does not have this thing. */
@@ -29,7 +31,7 @@ export class Live<T> {
   #chain: Promise<unknown> = Promise.resolve();
   #waits = 0;
 
-  constructor(readonly path: string, readonly read: () => Promise<T> = () => get<T>(path)) {}
+  constructor(readonly path: string, public read: () => Promise<T> = () => get<T>(path)) {}
 
   /** Run one step after all steps before it. Its answer shows before the next step starts. */
   #step<R>(work: (from: number) => Promise<R>): Promise<R> {
@@ -46,6 +48,7 @@ export class Live<T> {
     if (JSON.stringify(next) === JSON.stringify(this.data)) this.since = from;
     else this.data === undefined ? put() : change(put);
     this.error = "";
+    this.failed = false;
     this.status = 0;
     this.ready = true;
   }
@@ -58,6 +61,7 @@ export class Live<T> {
       } catch (e) {
         this.status = (e as { status?: number }).status ?? 0;
         this.error = own(e);
+        this.failed = true;
         this.ready = true;
       }
       this.reads++;
@@ -102,6 +106,8 @@ const kept = new Map<string, Live<unknown>>();
  */
 export function live<T>(path: string, every: number | (() => number | undefined) = 0, read?: () => Promise<T>): Live<T> {
   const thing = (kept.get(path) as Live<T> | undefined) ?? new Live<T>(path, read);
+  // A page that opens again reads in its own way: what the page of before remembered can be old.
+  if (read) thing.read = read;
   // The newest is at the end. What nobody shows goes away first, and what a component shows stays, so
   // that one thing never has two queues.
   kept.delete(path);

@@ -246,6 +246,8 @@ export function undoPost(id: string, text: string): [number, unknown] {
 
 export function message(id: string): Message | undefined {
   if (SPECIAL[id]) return SPECIAL[id];
+  const told = notices.find((n) => n.message?.id === id)?.message;
+  if (told) return { ...told, received: told.date, to: "you@example.com", cc: null, text: NOTICE_MAIL[id], gone: false, hostile: [], holds: [], sender_kind: "service", items: [] };
   const item = items.find((i) => i.sources.some((s) => s.message === id));
   if (!item) return askMail(id);
   const source = item.sources.find((s) => s.message === id)!;
@@ -254,7 +256,7 @@ export function message(id: string): Message | undefined {
     thread: source.thread,
     date: item.created,
     received: (HEADS[id] ? summaryOf(id) as Summary : { date: item.created }).date,
-    from: { name: "Example Sender", address: "sender@example.com" },
+    from: item.issuer ? { name: item.issuer.name ?? null, address: item.issuer.address ?? null } : { name: "Example Sender", address: "sender@example.com" },
     subject: item.title,
     labels: ["INBOX"],
     // A mail with a fixed head has the head of its summary everywhere.
@@ -586,12 +588,14 @@ const setUndo = (item: Item, on: boolean) => {
   if (v) v.entry.can_undo = on;
 };
 
+/** The state of an item after each verb. */
+const AFTER: Record<string, string> = { close: "done", decline: "declined", defer: "deferred", skip: "skipped", mute: "muted", dismiss: "dismissed" };
 /** A state verb of the person on the fixtures (spec 2 section 4), with its ledger entry. */
 export function act(id: string, verb: string, body: { date?: string }): Item | undefined {
   const item = everyItem().find((x) => x.id === id);
   if (!item) return undefined;
   const before = { status: item.status, deferred_until: item.deferred_until };
-  const status = verb === "close" ? "done" : verb === "decline" ? "declined" : "deferred";
+  const status = AFTER[verb];
   const until = verb === "defer" ? body.date : undefined;
   if (before.status === status && before.deferred_until === until) return item;
   Object.assign(item, { status, deferred_until: until });
@@ -604,17 +608,39 @@ export function act(id: string, verb: string, body: { date?: string }): Item | u
   return item;
 }
 
+/** The entries that are undone, each with its item. */
+const undone = new Map<unknown, string>();
 /** The undo of a verb: the item gets its state back, and the verb before it can be undone. */
 function undoVerb(id: string): LedgerEntry | undefined {
   const i = verbs.findIndex((v) => v.entry.id === id && v.entry.can_undo);
   if (i < 0) return undefined;
   const [{ item, entry: e, before }] = verbs.splice(i, 1);
+  undone.set(id, item.id);
   Object.assign(item, before);
   Object.assign(e, { state: "undone", can_undo: false });
   setUndo(item, true);
   return e;
 }
 
+/** GET and POST /api/items/{id}/undo (R6-26): the way back from the last decision. */
+export function decision(id: string): { entry: string | null } | undefined {
+  const item = everyItem().find((x) => x.id === id);
+  const last = item && newestVerb(item)?.entry;
+  return item && { entry: last?.can_undo ? last.id : null };
+}
+export function undoDecision(id: string, entry: unknown): [number, unknown] {
+  const item = everyItem().find((x) => x.id === id);
+  if (!item) return [404, { error: "Not found." }];
+  if (undone.get(entry) === id || (decision(id)?.entry === entry && undoVerb(String(entry)))) return [200, item];
+  return [409, { error: "This changed since then, so Iris cannot take it back." }];
+}
+
+/** The mails of the notices. */
+const NOTICE_MAIL: Record<string, string> = {
+  "m-1": "Hello,\n\nYour test results are ready. Sign in to the patient page to read them.\n\n[Open the patient page](https://clinic.example/results)\n\nCall the front desk if you have a question.",
+  "m-2": "Hi,\n\nHere is version 3 with both signatures. Thank you for the quick work.\n\nDana",
+  "m-3": "Your sign-in code is 118 204.\n\nIf you did not ask for it, open the [security page](https://bank.example/security).",
+};
 /** Notices by rule (R5-08): four mails that notify rules matched. */
 export const notices = [
   { id: "n-4", rule: 7, rule_name: "Mail from the clinic", title: "Harbor Clinic", text: "Your test results are ready", created: "2026-11-16T14:12:00Z",
@@ -636,13 +662,16 @@ export function zonePost(body: { zone?: string | null }): [number, unknown] {
 }
 
 export function noticePost(path: string): [number, unknown] | undefined {
-  const done = path.match(/^\/notices\/([^/?]+)\/done$/);
-  if (!done) return undefined;
-  const i = notices.findIndex((n) => n.id === decodeURIComponent(done[1]));
-  if (i < 0) return [404, { error: "not found" }];
-  notices.splice(i, 1);
-  return [200, { done: done[1] }];
+  const step = path.match(/^\/notices\/([^/?]+)\/(done|reopen)$/);
+  if (!step) return undefined;
+  const notice = notices.find((n) => n.id === decodeURIComponent(step[1]));
+  if (!notice) return [404, { error: "not found" }];
+  if (step[2] === "reopen") return noticesDone.delete(notice.id), [200, notice];
+  const changed = !noticesDone.has(notice.id);
+  noticesDone.add(notice.id);
+  return [200, { done: notice.id, changed }];
 }
+const noticesDone = new Set<string>();
 
 /** Watches (R5-07): one mail that came, and two watches that wait. */
 export const watches = [
@@ -809,6 +838,7 @@ export function answer(path: string): unknown {
     return section && "items" in section ? { items: section.items, next: null, duplicates: section.duplicates } : undefined;
   }
   if (name === "brief") return briefNow();
+  if (name === "items" && id && url.pathname.endsWith("/undo")) return decision(id);
   if (name === "items" && id && url.pathname.endsWith("/job")) return startPreview(id);
   if (name === "items" && id && url.pathname.endsWith("/summary")) return summaries[id];
   if (name === "items" && id && url.pathname.endsWith("/joinable")) {
@@ -843,7 +873,14 @@ export function answer(path: string): unknown {
   if (name === "matters") return matters;
   if (name === "jobs" && id) return jobDetails[id];
   if (name === "jobs") return jobPage(q.get("state"));
-  if (name === "notices") return { count: notices.length, notices, next: null };
+  if (name === "notices" && id) {
+    const notice = notices.find((n) => n.id === id);
+    return notice && { ...notice, done: noticesDone.has(id) };
+  }
+  if (name === "notices") {
+    const open = notices.filter((n) => !noticesDone.has(n.id));
+    return { count: open.length, notices: open, next: null };
+  }
   if (name === "measures") return measures;
   if (name === "threads" && id === "t-8841" && url.pathname.endsWith("/reply")) return replyStart;
   if (name === "threads" && id === "t-8700" && url.pathname.endsWith("/reply")) return lateStart;
@@ -929,8 +966,8 @@ const decidedBefore: Decided[] = [
   { kind: "rule", decision: "dismiss", id: "rp-2", title: "Archive mail from news@shop.example", at: "2026-11-14T19:00:00Z", count: 1, until: null, undone: false, undo: null },
 ];
 
-/** The person closed, declined or deferred the item, so the brief does not show it. */
-const isGone = (id: string) => ["done", "declined", "deferred"].includes(everyItem().find((i) => i.id === id && !reopen(i))?.status ?? "");
+/** The person answered the item, so the brief does not show it. */
+const isGone = (id: string) => Object.values(AFTER).includes(everyItem().find((i) => i.id === id && !reopen(i))?.status ?? "");
 /** The step of the engine at the start of a day: a deferred commitment is open again on its day. */
 function reopen(i: Item): boolean {
   if (i.form !== "commitment" || i.status !== "deferred" || (i.deferred_until ?? "") > today()) return false;
@@ -1026,6 +1063,8 @@ function briefNow(): Brief {
     ...brief,
     you_owe: here(brief.you_owe, [...brief.you_owe.items, ...accepted().filter((i) => i.form === "commitment")]),
     owed_to_you: here(brief.owed_to_you),
+    feed: here(brief.feed),
+    signals: here(brief.signals),
     conversations: here(brief.conversations, conversations()),
     strangers: of(strangers.filter((i) => waiting.some((x) => x.id === i.id) && !isGone(i.id))),
     gate: gateNow(),
