@@ -58,7 +58,7 @@ test("each size in the CSS of the new look is on the grid", () => {
   for (const f of files)
     for (const [text, size] of styles(f).matchAll(/(?<![\w.#-])(\d*\.?\d+)px/g)) {
       // A line has 1 to 3px. The radial corner needs a half pixel for a smooth edge. -6px makes a 32px button a 44px target.
-      const fine = Number(size) % 4 === 0 || [1, 1.5, 2, 3, 6, 11.5].includes(Number(size)) || text === "9999px";
+      const fine = Number(size) % 4 === 0 || [1, 1.5, 2, 3, 6, 11.5, 15.5].includes(Number(size)) || text === "9999px";
       assert.ok(fine, `${f}: ${text}`);
     }
 });

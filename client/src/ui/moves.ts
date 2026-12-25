@@ -46,6 +46,7 @@ export function look() {
     asked: !!one(".pane .asks"),
     say: say && { ...say, copy: say.e.cloneNode(true) as HTMLElement },
     menu: part(".menu"),
+    notice: part(".notice"),
     dock: dock(),
   };
 }
@@ -89,18 +90,19 @@ function show(was: Seen, way: Way): void {
   if (main && old && old.said !== main.textContent) new0 = { e: main, at: performance.now() };
   if (!moves()) return;
   // On the phone nobody sees the list while a page is over it.
-  if (!screen.small || !page || !was.scroll) list(was);
+  if (!screen.small || !page || !was.scroll) list(was, way.push);
   if (same) flow(was);
   else pages(was, page, way);
   answers(was, same);
   bar(was);
   menus(was);
+  notice(was);
 }
 
 const near = (r: Spot, box: Spot) => r.bottom > box.top && r.top < box.bottom;
 
 /** The rows below a gap close it, a new row comes in at its place, and a row that is done leaves. */
-function list(was: Seen): void {
+function list(was: Seen, push = 0): void {
   const roll = one(".roll");
   if (!roll) return;
   if (roll !== was.roll) {
@@ -134,7 +136,14 @@ function list(was: Seen): void {
   }
   for (const [k, { e, r }] of was.rows) {
     if (now.has(k) || e.isConnected || !near(r, view)) continue;
-    leave(e, r, roll.parentElement, { opacity: 0, transform: `translateX(${(outs.get(k) ?? 0) * 40}%)` });
+    const row = e.matches("[data-lane]") ? e.querySelector(".row") : null;
+    if (!row) {
+      leave(e, r, roll.parentElement, { opacity: 0, transform: `translateX(${(outs.get(k) ?? 0) * 40}%)` });
+      continue;
+    }
+    // Your finger pushed it. The row goes on from there, and what the push did stays a moment longer.
+    leave(e, r, roll.parentElement, { opacity: 0 }, TIME.move);
+    if (push) glide(row, { transform: `translateX(${push}px)` }, { transform: `translateX(${Math.sign(push) * 100}%)` }, TIME.move, { fill: "forwards" });
   }
   // The light behind the open row goes to the next one. After a long way, or when the rows move, it goes out and comes in.
   const here = one(".roll .here");
@@ -152,8 +161,10 @@ function pages(was: Seen, page: HTMLElement | null, way: Way): void {
     if (!was.pane && pane) glide(pane, { transform: "translateY(100%)" }, { transform: "none" }, TIME.far);
     else if (was.pane && !pane) leave(was.pane.e, was.pane.r, one(".app"), { transform: "translateY(100%)" }, TIME.far, { transform: "none" });
     else if (was.scroll && page) {
+      // The finger can have pushed the old page a part of the way. The new one is at its side.
+      const x = was.scroll.r.left - (was.pane?.r.left ?? 0);
       leave(was.scroll.e, was.scroll.r, pane, { transform: `translateX(${-side * 100}%)` }, TIME.far, { transform: "none" });
-      glide(page, { transform: `translateX(${side * 100}%)` }, { transform: "none" }, TIME.far);
+      glide(page, { transform: `translateX(calc(${side * 100}% + ${x}px))` }, { transform: "none" }, TIME.far);
     }
     // A box that leaves the page forgets how far it scrolled.
     if (was.scroll?.e.closest(".ghost")) was.scroll.e.scrollTop = was.scroll.top;
@@ -320,6 +331,14 @@ function menus(was: Seen): void {
     const high = spot(menu)?.height ?? 0;
     if (Math.abs(high - was.menu.r.height) > 2) glide(menu, { height: `${was.menu.r.height}px`, overflow: "clip" }, { height: `${high}px`, overflow: "clip" });
   } else if (was.menu && !was.menu.e.isConnected) leave(was.menu.e, was.menu.r, one(".app"), shut(was.menu.e));
+}
+
+/** A notice comes from the edge of the window that it stands at, and goes back there. */
+function notice(was: Seen): void {
+  const now = part(".notice");
+  const edge = (r: Spot): Keyframe => ({ transform: r.top < innerHeight / 2 ? "translateY(calc(-100% - 16px))" : "translateY(calc(100% + 24px))", opacity: 0 });
+  if (now && now.e !== was.notice?.e) glide(now.e, edge(now.r), SHOWN);
+  if (!now && was.notice) leave(was.notice.e, was.notice.r, one(".notices"), edge(was.notice.r));
 }
 
 // The main button took other words under the finger.

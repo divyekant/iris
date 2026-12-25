@@ -30,6 +30,14 @@ export type Step = {
   busy?: string;
 };
 
+/** What a push of a row does on the phone. A step can give a promise: the row stays away until it ends, and comes back when it is still in the list. */
+export type Push = {
+  /** To the right. Without it, the row says that it needs an answer. */
+  done?: () => unknown;
+  /** To the left: back tomorrow. */
+  later?: () => unknown;
+};
+
 /** One line of a menu, with a few quiet words at its end. */
 export type Item = { label: string; act: () => void; note?: string; chip?: ChipLook };
 
