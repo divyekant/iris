@@ -853,13 +853,14 @@ fn bundle_sql(now: i64, rule: u32) -> (String, String) {
     )
 }
 
-/// The IDs of the feed items of the bundle `name` (`bundle-<rule>`) up to the
-/// item row `last`, newest first. An item that came after `last` is one that
-/// the person did not see. `None` when `name` is no bundle.
+/// The IDs of the feed items of the bundle `name` (`bundle-<rule>`) from the
+/// item row `newest` on, in the order of the bundle. What stands above
+/// `newest` is new for the person. Nothing when `newest` is not in the bundle
+/// any more: then the person saw another list. `None` when `name` is no bundle.
 pub(crate) fn unread_of_bundle(
     c: &rusqlite::Connection,
     name: &str,
-    last: i64,
+    newest: i64,
     now: i64,
 ) -> iris_store::Result<Option<Vec<String>>> {
     let Some(rule) = bundle_rule(name) else {
@@ -867,9 +868,12 @@ pub(crate) fn unread_of_bundle(
     };
     let (filter, order) = bundle_sql(now, rule);
     let mut st = c.prepare(&format!(
-        "SELECT doc ->> '$.id' FROM item WHERE {filter} AND form = 'feed' AND id <= ?1 ORDER BY {order}"
+        "WITH b AS (SELECT id, form, doc ->> '$.id' AS name, row_number() OVER (ORDER BY {order}) AS place
+                      FROM item WHERE {filter})
+         SELECT name FROM b WHERE form = 'feed' AND place >= (SELECT place FROM b WHERE id = ?1)
+          ORDER BY place"
     ))?;
-    let ids = st.query_map([last], |r| r.get(0))?;
+    let ids = st.query_map([newest], |r| r.get(0))?;
     Ok(Some(ids.collect::<rusqlite::Result<_>>()?))
 }
 

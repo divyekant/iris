@@ -312,7 +312,8 @@ same request.
 | `POST /api/items/{id}/close` | Body `{}` or `{"reason"}`. Sets the status `done`. The default reason is "Done.". |
 | `POST /api/items/{id}/decline` | Body `{}` or `{"reason"}`. Sets the status `declined`. The default reason is "Declined.". |
 | `POST /api/items/{id}/defer` | Body `{"date": "YYYY-MM-DD"}`, with an optional `reason`. Sets the status `deferred` and `deferred_until`. The commitment opens again at the start of that date in the time zone of the owner (`iris zone`; the default is the time zone of the computer). |
-
+| `POST /api/brief/bundle-N/skip` | Body `{"newest": "f-14"}`: the item at the top of the bundle that the person saw. Skips it and each feed item that stands below it in the bundle of rule N, in one changeset of the person with one `skip` for each item, and one transaction. What stands above it came later, and stays. An item of another form stays. The answer is `{"changeset": "cs-3"}`. It has `null` when no item was there to skip, and when `newest` is not in the bundle any more: then nothing is written, so a retry is safe. A body that is not valid is a 400. A section that is not a bundle is a 404. |
+| `POST /api/changesets/{id}/unskip` | No body. Takes back each `skip` of this changeset of the person, in one transaction. A skip that is undone changes nothing, so a retry is safe. An item that changed after its skip stays as it is. The answer is `{}`. A changeset of another author, or with no skip that can go back, is a 409, and nothing is written. A changeset that does not exist is a 404. |
 | `GET /api/items/{id}/undo` | `{"entry": "l-12"}`: the ledger entry of the last decision on the item, when the person can take it back now. A decision is one of the verbs above, or `skip`, `mute` or `dismiss`. `entry` is null when there is no decision, when the decision also changed other items (then the undo is in the ledger), and when the item changed after it. An ID that no item has is a 404. |
 | `POST /api/items/{id}/undo` | Body `{"entry": "l-12"}`. Takes back this decision. The undo and its apply are one transaction, with the ledger entries of specification 2, section 7.4. The answer is the item after it. An entry that is undone changes nothing, so a retry is safe. An entry that is not the last decision is a 409, and nothing is written. A body that is not valid is a 400. An ID that no item has is a 404. |
 
@@ -393,8 +394,8 @@ written. A `p-` ID that no sender has, or another answer, is a 404.
 
 `GET /api/senders/{id}` gives one sender for its page, also when it is on no
 list: the sender row, and `{"answer", "known_as", "count", "first", "mails",
-"items"}`. `answer` is `waiting` (at the gate now), `accepted` or `declined`
-(`reopen` takes it back), or null when the person has nothing to answer.
+"items"}`. `answer` is `waiting` (at the gate now), `accepted`, `declined` or
+`trusted` (`reopen` takes these three back), or null when the person has nothing to answer.
 `known_as` is the address of a known person with the same name, or null.
 `count` and `first` are the count and the first date of the mail that came
 from the address and is in the mailbox. `mails` has the IDs of its newest 5

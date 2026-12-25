@@ -188,16 +188,17 @@ pub fn undo_last_in(
     Ok(last_decision(tx, item)? == Some(entry) && take_back(tx, entry, now_ms)?)
 }
 
-/// Take back each `skip` of the changeset `changeset`: for the person, in one
+/// Take back each `skip` of the changeset `changeset` of the person, in one
 /// write transaction of the caller. A skip that is undone needs nothing. An
 /// item that changed after its skip stays as it is. False when the changeset
-/// has no skip, or when no item can go back: then the caller rolls the
+/// is not of the person or has no skip, or when no item can go back: then the caller rolls the
 /// transaction back, and nothing changes.
 pub fn undo_skips_in(tx: &Transaction, changeset: i64, now_ms: i64) -> iris_store::Result<bool> {
     let entries: Vec<(i64, bool)> = tx
         .prepare(
             "SELECT l.id, l.state = 'undone' FROM ledger l JOIN changeset_action a ON a.id = l.action_id
-              WHERE a.changeset_id = ?1 AND a.verb = 'skip' AND l.state IN ('applied', 'undone')
+               JOIN changeset c ON c.id = a.changeset_id
+              WHERE c.id = ?1 AND c.author_kind = 'person' AND a.verb = 'skip' AND l.state IN ('applied', 'undone')
               ORDER BY l.id DESC",
         )?
         .query_map([changeset], |r| Ok((r.get(0)?, r.get(1)?)))?

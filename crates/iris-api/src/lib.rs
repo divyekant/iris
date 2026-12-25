@@ -168,7 +168,6 @@ fn routes(
         .route("/api/brief", get(get_brief))
         .route("/api/brief/{section}", get(get_brief_section))
         .route("/api/brief/{section}/skip", post(post_skip))
-        .route("/api/brief/{section}/unskip", post(post_unskip))
         .route("/api/handled", get(get_handled))
         .route("/api/ledger", get(get_ledger))
         .route("/api/ledger/{id}/undo", post(post_undo))
@@ -201,6 +200,7 @@ fn routes(
         .route("/api/changesets/{id}/would", get(get_would))
         .route("/api/changesets/{id}/decide", post(post_decide))
         .route("/api/changesets/{id}/withdraw", post(post_withdraw))
+        .route("/api/changesets/{id}/unskip", post(post_unskip))
         .route(
             "/api/changesets/{id}/comments",
             get(get_comments).post(post_comment),
@@ -827,7 +827,7 @@ async fn post_item_undo(
     Ok(undo_decision(&s, &id, &b, now_ms())?.map_or_else(not_found, |d| Json(d).into_response()))
 }
 
-/// The person read a bundle: skip its feed items, up to the newest one that the person saw.
+/// The person read a bundle: skip its feed items, from the newest one that the person saw on.
 async fn post_skip(
     State(s): State<Arc<Store>>,
     Path(section): Path<String>,
@@ -840,15 +840,17 @@ async fn post_skip(
     )
 }
 
-/// The person takes back the skip of a bundle. The answer is `{}`.
+/// The person takes back each skip of their changeset. The answer is `{}`.
 async fn post_unskip(
     State(s): State<Arc<Store>>,
-    Path(section): Path<String>,
-    b: std::result::Result<Json<Skipped>, JsonRejection>,
+    Path(id): Path<String>,
+    _: NoBody,
 ) -> Result<Response> {
-    let b = body(b)?;
-    Ok(undo_skip(&s, &section, &b, now_ms())?
-        .map_or_else(not_found, |()| Json(serde_json::json!({})).into_response()))
+    let Some(row) = changeset_row(&s, &id)? else {
+        return Ok(not_found());
+    };
+    undo_skips(&s, row, now_ms())?;
+    Ok(Json(serde_json::json!({})).into_response())
 }
 
 /// The senders that wait at the stranger gate.

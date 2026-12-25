@@ -130,26 +130,25 @@ pub fn undo_decision(
     item(store, id)
 }
 
-/// The body of `POST /api/brief/bundle-<rule>/skip`: the newest item that the
-/// person saw in the bundle.
+/// The body of `POST /api/brief/bundle-<rule>/skip`: the item at the top of the
+/// bundle that the person saw.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SkipBody {
-    pub last: String,
+    pub newest: String,
 }
 
-/// The answer of a skip of a bundle, and the body of its undo: the changeset
-/// (`cs-<n>`) with one `skip` for each item.
-#[derive(Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+/// The answer of a skip of a bundle: the changeset (`cs-<n>`) with one `skip`
+/// for each item. [`undo_skips`] takes it back.
+#[derive(Debug, Serialize)]
 pub struct Skipped {
     pub changeset: Option<String>,
 }
 
-/// Skip each feed item of the bundle `name` that is not newer than the item
-/// `last`, in one changeset and one transaction. An item of another form
-/// stays: it needs an answer of its own. Gives the changeset (`null` when no
-/// item was there to skip), or `None` when `name` is no bundle.
+/// Skip each feed item of the bundle `name` from the item `newest` on, in one
+/// changeset and one transaction. An item of another form stays: it needs an
+/// answer of its own. Gives the changeset (`null` when no item was there to
+/// skip, or when `newest` left the bundle), or `None` when `name` is no bundle.
 pub fn skip_bundle(
     store: &iris_store::Store,
     name: &str,
@@ -157,14 +156,14 @@ pub fn skip_bundle(
     now_ms: i64,
 ) -> Result<Option<Skipped>> {
     use iris_store::Kind::{Commitment, Conversation, Feed, Record, Signal};
-    let last = match iris_store::parse_id(&b.last) {
+    let newest = match iris_store::parse_id(&b.newest) {
         Some((Commitment | Conversation | Feed | Record | Signal, row)) => row,
-        _ => return Err(Error::Query("last is not an item ID".into())),
+        _ => return Err(Error::Query("newest is not an item ID".into())),
     };
     let (verb, args, why) = parse("skip", &VerbBody::default())?;
     let mut refused = None;
     let done = store.write(|tx| {
-        let Some(ids) = crate::read::unread_of_bundle(tx, name, last, now_ms)? else {
+        let Some(ids) = crate::read::unread_of_bundle(tx, name, newest, now_ms)? else {
             return Ok(None);
         };
         if ids.is_empty() {
@@ -201,25 +200,12 @@ pub fn skip_bundle(
     }
 }
 
-/// Take back the skip of the bundle `name` for each of its items, in one
-/// transaction. `None` when `name` is no bundle.
-/// A skip that is undone changes nothing. A changeset that cannot go back is
-/// [`Error::Conflict`], and nothing is written.
-pub fn undo_skip(
-    store: &iris_store::Store,
-    name: &str,
-    b: &Skipped,
-    now_ms: i64,
-) -> Result<Option<()>> {
-    if crate::read::bundle_rule(name).is_none() {
-        return Ok(None);
-    }
-    let cs = b
-        .changeset
-        .as_deref()
-        .and_then(iris_changeset::parse_changeset_id)
-        .ok_or_else(|| Error::Query("changeset is not a changeset ID".into()))?;
-    take_back(store, |tx| iris_apply::undo_skips_in(tx, cs, now_ms)).map(Some)
+/// Take back each `skip` of the changeset with the row ID `changeset`, in one
+/// transaction. A skip that is undone changes nothing. A changeset that is not
+/// of the person, or with no skip that can go back, is [`Error::Conflict`],
+/// and nothing is written.
+pub(crate) fn undo_skips(store: &iris_store::Store, changeset: i64, now_ms: i64) -> Result<()> {
+    take_back(store, |tx| iris_apply::undo_skips_in(tx, changeset, now_ms))
 }
 
 fn entry_of(undo: &Undo) -> Result<i64> {
