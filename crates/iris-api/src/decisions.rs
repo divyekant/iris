@@ -33,12 +33,12 @@ pub struct Decided {
     /// The person took the decision back.
     pub undone: bool,
     /// The call that takes the decision back now, or `None`.
-    pub undo: Option<Undo>,
+    pub undo: Option<WayBack>,
 }
 
 /// A POST to the local API.
 #[derive(Debug, Serialize, PartialEq)]
-pub struct Undo {
+pub struct WayBack {
     pub path: String,
     /// The JSON body, or `None` for a request with no body.
     pub body: Option<Value>,
@@ -147,8 +147,8 @@ pub fn decisions(store: &Store, now: i64, limit: u32, after: Option<&str>) -> Re
 }
 
 /// A call with no body.
-fn call(path: String) -> Undo {
-    Undo { path, body: None }
+fn call(path: String) -> WayBack {
+    WayBack { path, body: None }
 }
 
 /// The decision `row` of the source `kind`.
@@ -275,7 +275,7 @@ fn one(
                 // does not say that the person removed the rule.
                 undone: rule.is_some() && there.is_none() && active.error.is_none(),
                 // The remove refuses while the file differs from the policy.
-                undo: there.filter(|_| *file == FileState::Same).map(|n| Undo {
+                undo: there.filter(|_| *file == FileState::Same).map(|n| WayBack {
                     path: "/api/policy/remove".into(),
                     body: Some(json!({ "version": active.version, "id": n })),
                 }),
@@ -308,7 +308,7 @@ fn one(
                 title: crate::later::title(c, &kind, thing)?,
                 until: Some(until),
                 undone: back,
-                undo: crate::later::is_away(c, now, row)?.then(|| Undo {
+                undo: crate::later::is_away(c, now, row)?.then(|| WayBack {
                     path: "/api/later/remove".into(),
                     body: Some(json!({ "id": id })),
                 }),

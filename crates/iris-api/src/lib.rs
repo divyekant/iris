@@ -45,7 +45,7 @@ mod watch;
 mod write;
 pub use ask::{answer, AskAnswer, AskSource, Connect};
 pub use auth::{Auth, CODE_LIFE, SIGN_IN};
-pub use decisions::{decisions, Decided, DecisionPage, Undo};
+pub use decisions::{decisions, Decided, DecisionPage, WayBack};
 pub use drafts::write_drafts;
 pub use export::{export, Exported};
 pub use jobs::*;
