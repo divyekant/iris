@@ -121,10 +121,45 @@ fn shape(
     Ok(out)
 }
 
-/// Marks a notice done by its `n-` ID. Gives false if there is no such notice.
-pub fn notice_done(store: &Store, id: &str, now_ms: i64) -> Result<bool> {
+/// One notice, with `done`.
+#[derive(Debug, Serialize, PartialEq)]
+pub struct OneNotice {
+    #[serde(flatten)]
+    pub notice: Notice,
+    /// The person marked it done.
+    pub done: bool,
+}
+
+/// One notice by its `n-` ID, also when it is done. `None` if no notice has
+/// the ID, or if Iris does not show it (`iris_policy::notice::get`).
+pub fn notice(store: &Store, id: &str) -> Result<Option<OneNotice>> {
+    let row = row(id)?;
+    Ok(store.read_snapshot(|c| {
+        let Some((n, done)) = iris_policy::notice::get(c, row)? else {
+            return Ok(None);
+        };
+        Ok(shape(c, vec![n])?
+            .pop()
+            .map(|notice| OneNotice { notice, done }))
+    })?)
+}
+
+/// Takes back [`notice_done`]. Gives the notice, or `None` as [`notice`] does.
+pub fn notice_reopen(store: &Store, id: &str) -> Result<Option<OneNotice>> {
+    if !iris_policy::notice::reopen(store, row(id)?)? {
+        return Ok(None);
+    }
+    notice(store, id)
+}
+
+fn row(id: &str) -> Result<i64> {
     match parse_id(id) {
-        Some((Kind::Notice, row)) => Ok(iris_policy::notice::done(store, row, now_ms)?),
+        Some((Kind::Notice, row)) => Ok(row),
         _ => Err(Error::Query(format!("not a notice ID: {id:?}"))),
     }
+}
+
+/// Marks a notice done by its `n-` ID. Gives false if there is no such notice.
+pub fn notice_done(store: &Store, id: &str, now_ms: i64) -> Result<bool> {
+    Ok(iris_policy::notice::done(store, row(id)?, now_ms)?)
 }

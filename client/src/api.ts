@@ -406,6 +406,9 @@ export type Outbox = { sending: { on: boolean; since: string | null }; count: nu
 /** The words of a reply draft whose thread has a newer mail (draft change spec, section 5). */
 export const NEWER_MAIL = "A new mail came into this thread. Write a new reply.";
 
+/** The words of a stopped write that can have left (`left: "maybe"`): the send has no definite end. */
+export const NO_ANSWER = "Iris began to send it and got no answer. Look for it in your sent mail before you write it again.";
+
 /**
  * The start of #/write/d-N (issue 941): the form of a draft that can change,
  * under its thread for a reply. A draft that cannot change opens no form
@@ -516,7 +519,7 @@ export type WriteState =
   | { state: "waiting"; draft: string; sending: boolean; bcc_check?: string | null; leaves_at: string | null }
   | { state: "review"; draft: string; reason: string | null }
   | { state: "sent"; draft: string }
-  | { state: "stopped"; reason: string; draft: string | null; change?: "update" | "new" | null; newer_mail?: boolean };
+  | { state: "stopped"; reason: string; draft: string | null; change?: "update" | "new" | null; newer_mail?: boolean; left?: "yes" | "maybe" };
 
 /**
  * GET /api/drafts/{id}: the content of a draft, for the form of "Change and
