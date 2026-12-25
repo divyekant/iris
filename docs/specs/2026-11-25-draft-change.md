@@ -285,6 +285,9 @@ A ledger row of a change in `writing` after a crash or a lost answer:
   the draft again until it waits. If the mail can have left with no send of
   Iris, the line names the sent mail. If it did not leave, one step takes the
   words into a new mail.
+- If the draft can still change, a form that the person did not change takes
+  the newer words of the draft. A form with changes keeps its words, and says
+  that they take the place of the newer ones at the next press.
 
 `GET /api/write/{cs}` in the state `stopped` with a draft gets the field
 `change`:

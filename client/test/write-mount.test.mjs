@@ -1200,6 +1200,38 @@ test("#/write/d-N: a draft that changed in another window is replaced only after
   }
 });
 
+test("#/write/d-N: a form that nobody changed takes the words of the other window, also after a reload (R6-28)", async () => {
+  const DRAFT = { draft: "d-7", account: "a-1", thread: null, to: ["sam@okafor.example"], cc: [], bcc: [], subject: "Dinner", body: "Hi Sam,\n", attachments: [], change: "update", version: "1" };
+  for (const reload of [false, true]) {
+    window.sessionStorage.clear();
+    const now = { ...DRAFT, to: ["sam@okafor.example", "kim@example.com"], body: "Newer words.\n", version: "2" };
+    const net = serve((path, method, body) => {
+      if (method === "POST" && path === "write") return body.version === "2" ? [201, { write: "cs-1" }] : [409, { error: "This draft changed in another place.", stale: true }];
+      if (path === "write/cs-1") return [200, { state: "saving" }];
+      return path === "drafts/d-7" ? [200, now] : [404, { error: "Not found." }];
+    });
+    let app = await mount("/src/views/Write.svelte", { start: { accounts: ACCOUNTS, change: DRAFT }, every: 20 });
+    try {
+      app.flushSync();
+      if (reload) {
+        app.destroy();
+        app = await mount("/src/views/Write.svelte", { start: { accounts: ACCOUNTS, change: now }, every: 20 });
+        app.flushSync();
+      }
+      press(app);
+      await until(() => (app.flushSync(), text(app.target).includes("Here are its words of now. Read them, then press Send again.")));
+      assert.equal(app.target.querySelector("textarea").value, "Newer words.\n");
+      press(app);
+      await until(() => net.posts().length === 2);
+      const { body } = net.posts()[1];
+      assert.deepEqual([body.version, body.body, body.to], ["2", "Newer words.\n", now.to]);
+    } finally {
+      app.destroy();
+      net.restore();
+    }
+  }
+});
+
 test("#/write/d-N: when another window sends the draft, the words stay and Send goes away (R6-28)", async () => {
   const DRAFT = { draft: "d-7", account: "a-1", thread: null, to: ["sam@okafor.example"], cc: [], bcc: [], subject: "Dinner", body: "Hi Sam,\n", attachments: [], change: "update", version: "1" };
   for (const [refuse, now, says, next] of [

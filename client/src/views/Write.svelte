@@ -62,6 +62,8 @@
     intent?: string;
     /** The draft that the next press changes in place, with its account. */
     draft?: Changing | null;
+    /** What the draft said when it came into this form (`says`). */
+    base?: string;
   };
   function storage(): Storage | undefined {
     try {
@@ -153,6 +155,17 @@
   // The Gmail draft that the next press changes in place, after "Change and send".
   // It holds only for its own account: a press from another account makes a new draft.
   let changing = $state<Changing | null>(saved?.draft && typeof saved.draft === "object" ? saved.draft : null);
+  /** The mail of the form, to know if the person changed the draft that came into it. */
+  const says = () => JSON.stringify([to, cc, bcc, files.map((f) => [f.sha256, f.name, f.type]), subject, body, toText, ccText, bccText]);
+  let base = saved?.base ?? (opened && !form ? says() : "");
+  /** The words of the draft go into the form. */
+  function fill(d: DraftContent) {
+    [to, cc, bcc, files, body, toText, ccText, bccText] = [unique(d.to), unique(d.cc), unique(d.bcc), d.attachments, d.body, "", "", ""];
+    if (!thread) [account, subject] = [d.account, d.subject];
+    copy = cc.length > 0;
+    blind = bcc.length > 0;
+    base = says();
+  }
   const target_ = () => (changing && (thread || account === changing.account) ? changing.draft : null);
 
   // The parent is part of the content: a reply to a new parent is a new mail.
@@ -175,7 +188,7 @@
   // Save each part of the form that a reload must keep: the text of an address
   // not yet a chip, and the warnings that the next press sends, too.
   $effect(() => {
-    const form: Saved = { account, to, cc, bcc, files, subject, body, key, sig, flags, toText, ccText, bccText, intent, draft: changing };
+    const form: Saved = { account, to, cc, bcc, files, subject, body, key, sig, flags, toText, ccText, bccText, intent, draft: changing, base };
     if (write) return;
     try {
       storage()?.setItem(place, JSON.stringify(form));
@@ -382,8 +395,11 @@
           const locked = read && changing === stale && !!shutBy(d);
           if (locked) lock(stale.draft, d);
           else if (answer?.stale && d && changing === stale) {
+            const mine = says() !== base;
             changing = { ...stale, version: d.version };
-            problem = "This draft has other words in another place. If you press Send again, your words here take their place.";
+            // Words that the person did not change here never go over the newer ones.
+            if (!mine) fill(d);
+            problem = mine ? "This draft has other words in another place. If you press Send again, your words here take their place." : "This draft changed in another place. Here are its words of now. Read them, then press Send again.";
           }
         }
       }
@@ -485,10 +501,7 @@
       if (!alive || write !== id) return;
       keep(null, write);
       clearTimeout(timer);
-      [to, cc, bcc, files, body, toText, ccText, bccText] = [unique(d.to), unique(d.cc), unique(d.bcc), d.attachments, d.body, "", "", ""];
-      if (!thread) [account, subject] = [d.account, d.subject];
-      copy = cc.length > 0;
-      blind = bcc.length > 0;
+      fill(d);
       changing = update ? { draft, account: d.account, version: d.version } : null;
       // A new write: a new key, also when the content is the same as the stopped one.
       sig = "";
