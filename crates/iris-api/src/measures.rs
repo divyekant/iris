@@ -319,17 +319,19 @@ fn near(c: &rusqlite::Connection, day: &str, now_ms: i64) -> rusqlite::Result<bo
 /// [`Measures::today`]. The browser can have another date, and it does not
 /// know the zone of the owner before its first status. `None` when `sent` is
 /// no day near `now_ms`. With the day comes its time in milliseconds.
-fn day_of_use(store: &Store, sent: &str, now_ms: i64) -> Result<Option<(String, Range<i64>)>> {
-    Ok(store.read(|c| {
-        Ok(if near(c, sent, now_ms)? {
-            Some((
-                iris_store::today(c, now_ms)?,
-                iris_store::day_of(c, now_ms)?,
-            ))
-        } else {
-            None
-        })
-    })?)
+fn day_of_use(
+    c: &rusqlite::Connection,
+    sent: &str,
+    now_ms: i64,
+) -> rusqlite::Result<Option<(String, Range<i64>)>> {
+    Ok(if near(c, sent, now_ms)? {
+        Some((
+            iris_store::today(c, now_ms)?,
+            iris_store::day_of(c, now_ms)?,
+        ))
+    } else {
+        None
+    })
 }
 
 /// Count one use of the web client on `day` (the date of the owner,
@@ -376,7 +378,7 @@ pub struct Counter {
 struct Days {
     last: String,
     /// The time of the day `last` in milliseconds, in the time zone that the
-    /// owner had at the last read. Empty after a change of the time zone.
+    /// owner had at that count. Empty after a change of the time zone.
     span: Range<i64>,
     /// How many times the web client changed the time zone.
     zones: u64,
@@ -451,11 +453,10 @@ impl Counter {
 /// includes its own use, and the day is the day on which the person acted,
 /// also when the request ends after midnight or changes the time zone.
 ///
-/// The count needs a connection of the store, and long reads can hold each
-/// reader. So a change does not use the store when its day is counted
-/// already. It takes the time zone of the last read (`GET`) for that, and
-/// looks at the store again after `POST /api/zone`. A zone from `iris zone`
-/// counts from the next read on.
+/// The count reads the time zone from the store, and long reads can hold
+/// each reader. A change does not wait for a reader when its day is counted
+/// already: then the time zone of the last count is enough, until
+/// `POST /api/zone` changes it.
 ///
 /// `POST /api/stop` counts nothing at all, because Stop must take effect
 /// also as the first request of a day. The page with Stop reads before, and
@@ -476,13 +477,19 @@ pub async fn count(State(c): State<Counter>, req: Request, next: Next) -> Respon
     };
     let sent = req.headers().get(DAY).and_then(|v| v.to_str().ok());
     let day = sent
-        .filter(|_| read || !counted && path != "/api/stop")
-        .and_then(|sent| day_of_use(&c.store, sent, now).ok().flatten());
+        .filter(|_| read || path != "/api/stop")
+        .and_then(|sent| {
+            let day = |conn: &_| Ok(day_of_use(conn, sent, now)?);
+            let found = if counted && !read {
+                c.store.try_read(day).map(Option::flatten)
+            } else {
+                c.store.read(day)
+            };
+            found.ok().flatten()
+        });
     if let Some((day, span)) = &day {
         c.count_day(day, path == "/api/measures");
-        if read {
-            c.days().keep(day, span, zones);
-        }
+        c.days().keep(day, span, zones);
     }
     let res = next.run(req).await;
     if changes_zone {
