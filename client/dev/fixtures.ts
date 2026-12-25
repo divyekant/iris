@@ -871,7 +871,7 @@ export function answer(path: string): unknown {
     const without = (q.get("without") ?? "").toLowerCase().split(",");
     return { people: text ? KNOWN.filter((p) => (at(p.name) || at(p.address)) && !without.includes(p.address)).slice(0, 6) : [] };
   }
-  if (name === "search") return { messages: q.get("q") ? ["m-55210", "m-55211", "m-55380"].map(summaryOf) : [] };
+  if (name === "search") return { messages: q.get("q") ? ["m-55210", "m-55211", "m-55380"].map((m) => summaryOf(m) as Summary).map((m) => ({ ...m, received: m.date })) : [] };
   if (name === "jobs" && id && url.pathname.includes("/scope/")) return jobDetails[id] && scopePreview(decodeURIComponent(url.pathname.split("/").pop()!));
   if (name === "policy") return policy;
   if (name === "watches") return watches;
@@ -1119,7 +1119,7 @@ const START: Record<string, [string, boolean][]> = {
 function startPreview(id: string) {
   const list = START[id];
   // The engine order: the thread, then the date.
-  return list && { messages: list.map(([m, readable], i) => ({ ...(summaryOf(m) as Summary), date: at(15, 9 + 3 * i, 12), readable })) };
+  return list && { messages: list.map(([m, readable], i) => ({ ...(summaryOf(m) as Summary), date: at(15, 9 + 3 * i, 12), received: at(15, 9 + 3 * i, 12), readable })) };
 }
 /** POST /api/jobs/<id>/answer, as the engine answers: the job with the answer, 400 for no text, 409 with no question (R5-05). */
 export function answerJob(id: string, body: { answer?: unknown; question?: unknown; updated?: unknown }): [number, unknown] {
@@ -1140,7 +1140,7 @@ export function answerJob(id: string, body: { answer?: unknown; question?: unkno
 /** GET /api/jobs/<id>/scope/<thread>: the messages of a fixture thread, with one that the agent cannot read yet. */
 function scopePreview(thread: string) {
   const ids = Object.values(START).flat().filter(([m]) => (summaryOf(m) as Summary).thread === thread);
-  return ids.length ? { messages: ids.map(([m, readable], i) => ({ ...(summaryOf(m) as Summary), date: at(15, 9 + 3 * i, 12), readable })) } : undefined;
+  return ids.length ? { messages: ids.map(([m, readable], i) => ({ ...(summaryOf(m) as Summary), date: at(15, 9 + 3 * i, 12), received: at(15, 9 + 3 * i, 12), readable })) } : undefined;
 }
 /** POST /api/jobs/<id>/edit, /scope and /scope/remove (decision D25), on the fixture jobs. */
 export function jobPost(path: string, body: { goal?: string; due?: string | null; thread?: string; messages?: string[]; ref?: string }): [number, unknown] {

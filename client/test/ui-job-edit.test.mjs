@@ -98,6 +98,8 @@ test("a save that fails in the middle keeps the rest, and the next save sends on
   await button(page, "Save").click();
   await says(page, "Iris did not save all of it");
   assert.deepEqual(at.calls.map(([path]) => path), ["edit"]);
+  // The goal is saved, so the page names only the rest.
+  assert.match(await page.getByRole("alert").innerText(), /Not saved: “Write reply drafts[^”]*”\. Fault of the test\./);
   assert.equal(await page.getByRole("switch", { name: /Write reply drafts/ }).getAttribute("aria-checked"), "true");
   bad = "lost";
   await button(page, "Save").click();
@@ -105,6 +107,26 @@ test("a save that fails in the middle keeps the rest, and the next save sends on
   await page.getByText("Saved").waitFor();
   assert.deepEqual(at.calls.map(([path]) => path), ["edit", "policy/grant"]);
   assert.deepEqual(at.calls[1][1], { version: 7, job: "j-150", verbs: ["draft"] });
+  await end(page);
+});
+
+test("a save that fails names each part that is not saved, and no part that is", async () => {
+  const bad = { limit: 500 };
+  const { page, at } = await start(DESKTOP, { fail: ({ path }) => bad[path.split("/").at(-1)] ?? 0 });
+  await page.getByLabel("Goal").fill("Sign it.");
+  await page.getByLabel("The AI costs you at most, in USD").fill("2");
+  await page.getByRole("switch", { name: /Write reply drafts/ }).click();
+  await button(page, "Save").click();
+  const box = page.getByRole("alert");
+  await box.waitFor();
+  assert.match(await box.innerText(), /Not saved: the most that the AI costs you and “Write reply drafts[^”]*”\. Fault of the test\./);
+  assert.equal(at.doc.job.goal, "Sign it.");
+  await page.getByLabel("Due").fill("2027-01-15");
+  delete bad.limit;
+  bad.edit = 500;
+  await button(page, "Save").click();
+  await box.waitFor();
+  assert.match(await box.innerText(), /Not saved: the due date, the most that the AI costs you and “/);
   await end(page);
 });
 
@@ -335,6 +357,24 @@ test("the search finds a word that is not complete, and never quotes a dangerous
   await page.getByLabel("Search your mail").fill("bank det");
   await says(page, /Our new bank details/);
   assert.equal(await page.locator("main").getByText("Re: Our new bank details").count(), 0);
+  await end(page);
+});
+
+test("the sender chooses the date of a mail, so the pages say when it came", async () => {
+  const { page, at } = await start(DESKTOP, {}, true);
+  // The dangerous mail says that it is from next year. It came on November 3.
+  Object.assign(at.mail[1], { date: "2027-08-09T10:00:00Z", received: "2026-11-03T10:00:00Z" });
+  Object.assign(at.mail[3], { date: "2027-08-09T10:00:00Z", received: null });
+  await page.getByLabel("Search your mail").fill("clinic");
+  await page.getByRole("checkbox", { name: /Our new bank details/ }).waitFor({ state: "detached" });
+  await page.getByLabel("Search your mail").fill("");
+  await says(page, "paul@brightline.example and Brightline, Nov 2 to Nov 3. The job cannot read 1 of them now.");
+  // Nobody knows when this one came, so it has no date.
+  await says(page, /^Harbor Clinic$/);
+  await page.getByRole("checkbox", { name: /Our new bank details/ }).click();
+  await page.waitForFunction(() => document.querySelectorAll("main .mails .line").length === 2);
+  assert.match((await page.locator("main .mails .line").allInnerTexts())[1], /Nov 3/);
+  assert.doesNotMatch(await page.locator("main").innerText(), /2027|Aug 9/);
   await end(page);
 });
 

@@ -359,6 +359,21 @@ async fn the_preview_shows_each_message_of_the_grant() {
     assert_eq!(v["messages"][3]["id"], json!("m-7"));
     assert_eq!(v["messages"][3]["readable"], json!(false));
 
+    // The sender chooses `date`, so each mail says when it came too.
+    let sql = "UPDATE header SET date = 4000000000000 WHERE message_id = 2";
+    d.1.write(|tx| Ok(tx.execute(sql, [])?)).unwrap();
+    let (_, v) = d.get("/api/items/c-1/job").await;
+    let two = &v["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["id"] == "m-2");
+    let two = two.unwrap();
+    assert_eq!(two["date"], json!("2096-10-02T07:06:40Z"));
+    assert_eq!(two["received"], json!("1970-01-01T00:00:02Z"));
+    let sql = "UPDATE header SET date = 2000 WHERE message_id = 2";
+    d.1.write(|tx| Ok(tx.execute(sql, [])?)).unwrap();
+
     // The order is the date that the summary shows: the header date first.
     d.1.write(|tx| {
         tx.execute_batch(
@@ -642,6 +657,10 @@ async fn the_person_adds_a_thread_and_removes_a_ref() {
     assert_eq!(ids, ["m-3", "m-4", "m-5", "m-8"]);
     // Message 4 is hostile: the preview marks it.
     assert_eq!(preview["messages"][1]["readable"], json!(false));
+    assert_eq!(
+        preview["messages"][1]["received"],
+        json!("1970-01-01T00:00:04Z")
+    );
     // A preview that misses a message: 409, and nothing changes.
     let (code, _) = d
         .post(

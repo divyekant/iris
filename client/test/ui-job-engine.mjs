@@ -56,7 +56,7 @@ export async function engine(page, { doc = job(), stopped = false, model = { pro
   at.start = (agent = at.doc.session?.agent) => {
     at.doc = { ...at.doc, session: session({ id: "se-10", agent, state: "running", end: null, ended: null }) };
   };
-  const preview = (thread) => at.mail.filter((m) => m.thread === thread).map(({ hidden, ...m }) => ({ ...m, readable: !hidden }));
+  const preview = (thread) => at.mail.filter((m) => m.thread === thread).map(({ hidden, ...m }) => ({ received: m.date, ...m, readable: !hidden }));
   const rules = (path, body) => {
     if (body.version !== at.policy.version) return [409, { error: "The rules changed. Look at them again." }];
     const { rules, next_id } = at.policy;
@@ -134,7 +134,7 @@ export async function engine(page, { doc = job(), stopped = false, model = { pro
       // Each word is a full word. With `open=true`, the last one can be the start of a word.
       const has = (m) => q.every((w, i) => `${m.subject} ${m.from.name}`.toLowerCase().split(/\W+/).some((x) => x === w || (ask.get("open") === "true" && i === q.length - 1 && x.startsWith(w))));
       const hit = at.mail.filter((m) => ask.get("q") === "label:INBOX" || has(m));
-      return route.fulfill({ json: { messages: hit.sort((a, b) => Date.parse(b.date) - Date.parse(a.date)).map(({ hidden: _, hostile: __, ...m }) => m), hostile: hit.filter((m) => m.hostile).map((m) => m.id) } });
+      return route.fulfill({ json: { messages: hit.sort((a, b) => Date.parse(b.date) - Date.parse(a.date)).map(({ hidden: _, hostile: __, ...m }) => ({ received: m.date, ...m })), hostile: hit.filter((m) => m.hostile).map((m) => m.id) } });
     }
     const thread = path.match(/^jobs\/j-150\/scope\/(t-\d+)$/)?.[1];
     if (thread) return route.fulfill({ json: { messages: preview(thread) } });

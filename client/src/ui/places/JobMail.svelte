@@ -16,11 +16,11 @@
 <script lang="ts">
   import { onDestroy, untrack } from "svelte";
   import { access } from "../../access.svelte.ts";
-  import { get, own, type JobDetail, type Summary } from "../../api";
+  import { get, own, type DatedMail, type JobDetail } from "../../api";
   import { addThread } from "../../jobs";
   import type { Preview } from "../../start";
   import { doer } from "../job";
-  import { found, hits as told, mailOf, readable, title } from "../job-mail";
+  import { found, hits as told, inOrder, mailOf, readable, title } from "../job-mail";
   import { live } from "../load.svelte.ts";
   import { change } from "../motion";
   import { back, open } from "../nav.svelte.ts";
@@ -45,7 +45,7 @@
   const STEP = 50;
   const MOST = 200;
   let limit = $state(STEP);
-  let hits = $state.raw<{ q: string; messages: Summary[]; hostile?: string[] }>();
+  let hits = $state.raw<{ q: string; messages: DatedMail[]; hostile?: string[] }>();
   let trouble = $state("");
   const busy = $derived(!!adding[job]);
   // The person can go to another page while the job gets the mail. Then it moves them nowhere.
@@ -60,7 +60,7 @@
     const timer = setTimeout(async () => {
       try {
         // The person still types, so the last word can be the start of a word.
-        const next = await get<{ messages: Summary[]; hostile?: string[] }>(`search?q=${q ? `${encodeURIComponent(q)}&open=true` : "label:INBOX"}&limit=${most}`);
+        const next = await get<{ messages: DatedMail[]; hostile?: string[] }>(`search?q=${q ? `${encodeURIComponent(q)}&open=true` : "label:INBOX"}&limit=${most}`);
         if (now === turn) change(() => ((hits = { q, ...next }), (trouble = "")));
       } catch (e) {
         if (now !== turn) return;
@@ -85,7 +85,7 @@
     picks[job] = (picks[job] ?? []).map((x) => (x.thread === thread ? { ...x, turn } : x));
     try {
       const { messages } = await get<Preview>(`jobs/${job}/scope/${encodeURIComponent(thread)}`);
-      put({ thread, subject, mails: messages, why, turn });
+      put({ thread, subject, mails: inOrder(messages), why, turn });
     } catch (e) {
       put({ thread, subject, why: own(e) || "Iris could not read this conversation.", turn });
     }

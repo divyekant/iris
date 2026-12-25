@@ -501,6 +501,16 @@ async fn search_message_and_raw_source() {
     );
     let (_, v) = get(&store, "/api/search?q=&limit=1").await;
     assert_eq!(v["hostile"], json!([format!("m-{COUNT}")]));
+    // The sender of such a mail chooses `date`, so a hit says when it came.
+    let came = &v["messages"][0]["received"];
+    exec(
+        &store,
+        "UPDATE header SET date = 4000000000000 WHERE message_id = ?1",
+        [COUNT as i64],
+    );
+    let (_, v) = get(&store, "/api/search?q=&limit=1").await;
+    assert_eq!(v["messages"][0]["date"], "2096-10-02T07:06:40Z");
+    assert!(came.is_string() && v["messages"][0]["received"] == *came);
     // No item of hostile mail is in a read (issue 112).
     assert_eq!(m["items"], json!([]));
 
