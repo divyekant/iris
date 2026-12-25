@@ -231,11 +231,12 @@ export const able = (m: ModelSetting | undefined): boolean => m?.model?.provider
 export const limit = (d: JobDetail, m: ModelSetting): string => d.cost?.limit_usd ?? m.jobs.limit_usd;
 /**
  * The programs that can go on with this job: the last one, or before the first start the one that the person chose. If this
- * browser does not know which one, it is each program that Iris knows, so the page never picks one for the person.
+ * browser does not know which one, or if Iris was the last one, it is each program that Iris knows. So the page never picks one
+ * for the person.
  */
 export const programs = (d: JobDetail, chosen = ""): string[] => {
-  const one = d.session && d.session.agent !== "iris" ? d.session.agent : chosen;
-  return one ? [one] : ["claude-code", "codex"];
+  const one = d.session ? d.session.agent : chosen;
+  return one && one !== "iris" ? [one] : ["claude-code", "codex"];
 };
 /** The command that starts `program` on this job, for the Terminal of the computer that runs Iris. */
 export const command = (d: JobDetail, program: string): string => `iris job run --agent ${program} ${d.job.id}`;

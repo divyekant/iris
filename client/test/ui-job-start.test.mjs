@@ -790,6 +790,23 @@ test("Iris runs again since the page looked: the new job starts", async () => {
   await end(page);
 });
 
+test("nobody knows if Iris is still stopped: the engine decides if the new job starts", async () => {
+  for (const stopped of [false, true]) {
+    let bad = false;
+    const { page, at, paths } = await start(DESKTOP, { stopped: true, fail: ({ path }) => (bad && path === "stop" ? 500 : 0) });
+    await goal(page).fill("Book a dentist.");
+    await button(page, "Make the job").waitFor();
+    bad = true;
+    at.stopped = stopped;
+    await button(page, "Make the job").click();
+    await works(page, "Book a dentist.");
+    if (stopped) await page.getByText("The job is here, but it did not start").waitFor();
+    else await says(page, "Iris works on it now.");
+    assert.deepEqual(paths(), ["jobs", "run"]);
+    await end(page);
+  }
+});
+
 test("Iris was stopped, and another agent takes the job or somebody ends it before the limit: the form stays", async () => {
   for (const now of ["codex", "over"]) {
     const { page, paths } = await start(DESKTOP, {

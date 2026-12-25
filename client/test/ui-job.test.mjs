@@ -134,6 +134,7 @@ test("what it costs, and who can start it", () => {
   assert.deepEqual(j.programs(job("working", { session: null }), "codex"), ["codex"]);
   // Nobody knows which one: the page does not pick one.
   for (const s of [null, session({ agent: "iris" })]) assert.deepEqual(j.programs(job("working", { session: s })), ["claude-code", "codex"]);
+  assert.deepEqual(j.programs(job("working", { session: session({ agent: "iris" }) }), "codex"), ["claude-code", "codex"]);
 });
 
 test("the day in a goal is the next one with that name, and two days give none", () => {

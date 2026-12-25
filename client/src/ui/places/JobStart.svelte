@@ -178,9 +178,9 @@
       const priced = (d: JobDetail | null) => !!d && Number(d.cost?.limit_usd) === Number(most);
       // `unstarted`: the engine refuses it if an agent got the job since the last read, also if that agent is done already.
       const put = () => sent(post<JobDetail>(`jobs/${job}/limit`, { limit_usd: most, unstarted: true }));
-      // Another tab or the Terminal can stop or resume Iris since the last read.
+      // Another tab or the Terminal can stop or resume Iris since the last read. If nobody knows, the engine decides: it refuses a start while Iris is stopped.
       await refresh();
-      const halted = stopState.stopped;
+      const halted = stopState.known && stopState.stopped;
       const d = await (halted ? put() : sent(startIris(job, most, true)));
       const live = !!d?.session && !d.session.end;
       const over = !!d && d.job.state !== "working";
