@@ -94,7 +94,7 @@ test("the way back holds after a page load, and an address with no trail goes to
   // The title of the page before is not known after a load: the way back has the name of its place.
   await page.locator("main").getByRole("button", { name: "Find" }).click();
   await later(page, "#/find/todo/m-9");
-  await page.locator("main").getByRole("button").click();
+  await page.locator("main .back").click();
   await later(page, "#/find/todo/c-3");
   await list(page, "To do").getByRole("button", { name: "Find" }).click();
   assert.equal(await at(page), "#/find");
@@ -153,7 +153,7 @@ test("a place keeps the way back of its page, and a list keeps the page that ope
   await place(page, "Brief").click();
   await place(page, "Find").click();
   assert.equal(await at(page), "#/find/todo/m-9");
-  await page.locator("main").getByRole("button").click();
+  await page.locator("main .back").click();
   await later(page, "#/find/todo/c-3");
   await place(page, "Brief").click();
   await nav(page, "pick", "c-9");
@@ -161,7 +161,7 @@ test("a place keeps the way back of its page, and a list keeps the page that ope
   await nav(page, "show", "reading", "find");
   await list(page, "To read").getByRole("button", { name: "Brief" }).click();
   assert.equal(await at(page), "#/brief/m-1");
-  await page.locator("main").getByRole("button").click();
+  await page.locator("main .back").click();
   await later(page, "#/brief/c-9");
   await page.close();
 });

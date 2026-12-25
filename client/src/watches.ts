@@ -24,6 +24,8 @@ export async function loadWatches(): Promise<Watch[]> {
 
 export const addWatch = (text: string) => post<Watch>("watches", { text });
 export const removeWatch = (id: string) => post<{ removed: string }>(`watches/${encodeURIComponent(id)}/remove`, {});
+/** Take the removal back. The same call again changes nothing. */
+export const restoreWatch = (id: string) => post<{ restored: string }>(`watches/${encodeURIComponent(id)}/restore`, {});
 
 /** The first sentence of the brief when one or more watched mails came. */
 export function arrivedLine(arrived: Watch[]): string {

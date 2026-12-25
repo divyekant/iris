@@ -6,7 +6,11 @@ import { createServer } from "vite";
 export const DESKTOP = { viewport: { width: 1280, height: 800 }, reducedMotion: "reduce" };
 export const PHONE = { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, reducedMotion: "reduce" };
 
-/** Start a browser and a dev server for the test file `name`. `start` opens `path` in a new page. */
+/** The time of `at`, in the world of the fixtures. */
+export const NOW = "2026-11-16T09:05:00Z";
+export const NEVER = "no answer comes";
+
+/** Start a browser and a dev server for the test file `name`. `start` opens `path` in a new page, and `at` opens it with a fixed clock and an engine that the test can change. */
 export async function serve(name) {
   const browser = await chromium.launch();
   after(() => browser.close());
@@ -15,7 +19,13 @@ export async function serve(name) {
   browser.newPage = async (options) => {
     const page = await newPage(options);
     const close = page.close.bind(page);
-    page.close = async () => (await page.unrouteAll({ behavior: "ignoreErrors" }), close());
+    page.never = [];
+    page.close = async () => {
+      // A request with no answer must not go to the server when the routes go away: it can be a write.
+      await Promise.all(page.never.map((route) => route.abort().catch(() => {})));
+      await page.unrouteAll({ behavior: "ignoreErrors" });
+      await close();
+    };
     return page;
   };
   const vite = await createServer({
@@ -45,7 +55,39 @@ export async function serve(name) {
     await page.goto(base + path + hash);
     return page;
   }
-  return { browser, base, start };
+  /**
+   * Open `hash` at `NOW`. `answers` gives other answers of the engine: a value, a function of the true answer and the
+   * query, an HTTP status, or NEVER. A function of a write gets its body in place of the query. `page.asked` counts the
+   * requests of each path, and `page.sent` has each write.
+   */
+  async function at(options, answers = {}, hash = "") {
+    const page = await browser.newPage({ ...options, timezoneId: "Europe/London" });
+    page.setDefaultTimeout(5000);
+    page.errors = [];
+    page.on("pageerror", (e) => page.errors.push(String(e)));
+    await page.clock.install({ time: new Date(NOW) });
+    page.answers = answers;
+    page.asked = {};
+    page.sent = [];
+    page.came = new Set();
+    page.on("requestfinished", (r) => page.came.add(new URL(r.url()).pathname.replace(/^\/api\//, "")));
+    await page.route("**/api/**", async (route) => {
+      const request = route.request();
+      const url = new URL(request.url());
+      const name = url.pathname.replace(/^\/api\//, "");
+      const write = request.method() === "POST" ? `POST ${name}` : "";
+      page.asked[name] = (page.asked[name] ?? 0) + 1;
+      if (write) page.sent.push([name, request.postDataJSON()]);
+      const answer = Object.hasOwn(page.answers, write || name) ? page.answers[write || name] : undefined;
+      if (answer === undefined) return route.continue();
+      if (answer === NEVER) return void page.never.push(route);
+      const json = typeof answer === "function" ? await answer(await (await route.fetch()).json(), write ? request.postDataJSON() : url.searchParams) : answer;
+      return route.fulfill(typeof json === "number" ? { status: json, json: { error: "The store is busy." } } : { json });
+    });
+    await page.goto(`${base}?look=new${hash}`);
+    return page;
+  }
+  return { browser, base, start, at };
 }
 
 /** What does not fit on the page: a box that scrolls sideways, and a control that is cut or less than 44px. */

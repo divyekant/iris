@@ -1,36 +1,11 @@
 // The list of the brief in a browser (client/src/ui/places/Brief.svelte), on the fixtures.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { DESKTOP, misfits, PHONE, serve } from "./ui-page.mjs";
+import { DESKTOP, misfits, NEVER, NOW, PHONE, serve } from "./ui-page.mjs";
 
-const { browser, base } = await serve("brief");
-const NOW = "2026-11-16T09:05:00Z";
+const { browser, base, at } = await serve("brief");
 const MINUTE = 60_000;
-const NEVER = "no answer comes";
-
-/** Open the brief at `NOW`. `answer` gives other answers of the engine: a value, a function of the true answer and the query, an HTTP status, or NEVER. */
-async function start(options, answers = {}, hash = "#/brief") {
-  const page = await browser.newPage({ ...options, timezoneId: "Europe/London" });
-  page.setDefaultTimeout(5000);
-  page.errors = [];
-  page.on("pageerror", (e) => page.errors.push(String(e)));
-  await page.clock.install({ time: new Date(NOW) });
-  page.answers = answers;
-  page.asked = {};
-  page.came = new Set();
-  page.on("requestfinished", (r) => page.came.add(new URL(r.url()).pathname.replace(/^\/api\//, "")));
-  await page.route("**/api/**", async (route) => {
-    const name = new URL(route.request().url()).pathname.replace(/^\/api\//, "");
-    page.asked[name] = (page.asked[name] ?? 0) + 1;
-    const answer = Object.hasOwn(page.answers, name) ? page.answers[name] : undefined;
-    if (answer === undefined) return route.continue();
-    if (answer === NEVER) return;
-    if (typeof answer === "number") return route.fulfill({ status: answer, json: { error: "The store is busy." } });
-    return route.fulfill({ json: typeof answer === "function" ? await answer(await (await route.fetch()).json(), new URL(route.request().url()).searchParams) : answer });
-  });
-  await page.goto(`${base}?look=new${hash}`);
-  return page;
-}
+const start = (options, answers, hash = "#/brief") => at(options, answers, hash);
 const turn = (page, state) => page.evaluate((state) => {
   Object.defineProperty(document, "visibilityState", { value: state, configurable: true });
   document.dispatchEvent(new Event("visibilitychange"));
