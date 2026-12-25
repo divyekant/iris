@@ -47,3 +47,8 @@ test("the undo route refuses a wrong body as the engine, and changes nothing", a
   assert.deepEqual(await ledger(), before);
   assert.equal((await undo(undefined)).status, 200);
 });
+
+test("the people of the preview come by the rule of the engine: the start of a word of the name or the address", async () => {
+  const names = async (q) => (await (await fetch(`${base}api/people?q=${encodeURIComponent(q)}`)).json()).people.map((p) => p.name.split(" ")[0]);
+  assert.deepEqual([await names("northwind"), await names("dana w"), await names("ana"), await names(" ")], [["Dana", "Sam"], ["Dana"], [], []]);
+});

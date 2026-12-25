@@ -742,7 +742,9 @@ export function answer(path: string): unknown {
   if (name === "changesets") return { changesets };
   if (name === "people") {
     const text = (q.get("q") ?? "").trim().toLowerCase();
-    return { people: text ? KNOWN.filter((p) => [...p.name.split(" "), p.name, p.address].some((w) => w.toLowerCase().startsWith(text))) : [] };
+    // The rule of the engine: a word of the name or of the address starts with the text.
+    const at = (of: string) => [...of].some((_, i) => !/[\p{L}\p{N}]/u.test(of[i - 1] ?? "") && of.toLowerCase().startsWith(text, i));
+    return { people: text ? KNOWN.filter((p) => at(p.name) || at(p.address)) : [] };
   }
   if (name === "search") return { messages: q.get("q") ? ["m-55210", "m-55211", "m-55380"].map(summaryOf) : [] };
   if (name === "jobs" && id && url.pathname.includes("/scope/")) return jobDetails[id] && scopePreview(decodeURIComponent(url.pathname.split("/").pop()!));
