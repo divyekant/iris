@@ -1,7 +1,7 @@
 // What stands in the brief, and in which group (docs/specs/2026-12-25-new-look.md, "The groups of the
 // brief"). Pure functions: from the answers of the engine to the rows of the list. A thing is in one
 // group only. A source that has more things than it gave says how many.
-import type { Action, Brief, Changeset, DraftView, GatePage, Item, Job, MatterList, Party, Policy, Status } from "../api";
+import type { Action, Brief, Changeset, DraftView, GatePage, Item, Job, MatterList, Party, Policy, Section, Status } from "../api";
 import { capital, daysFrom, due, initials, liveCode, money, other, party, PROVIDER, unexpired } from "../format";
 import type { Idle } from "../jobs";
 import type { NoticePage } from "../notices";
@@ -283,14 +283,24 @@ export function groups(s: Sources, now = new Date()): Group[] {
   ];
   more("To read", "reading", brief.feed.count, brief.feed.items);
 
-  // A commitment that is in the brief again is not set aside. The engine opens it a moment after the day starts, so its day can be over.
-  const owes = new Set([...brief.you_owe.items, ...brief.owed_to_you.items].map((i) => i.id));
+  // The engine opens a commitment a moment after its day starts, so the day can be over here.
   const until = (item: Item) => ({ date: item.deferred_until });
   const day = (item: Item): ChipLook | undefined => (daysFrom(item.deferred_until ?? "", now) > 0 ? dueChip(until(item), now) : { text: "Today" });
-  all.Later = byDate((s.later ?? []).filter((i) => !owes.has(i.id)).map((item) => ({ thing: { ...commitment(item, now), chip: day(item), of: undefined }, at: dueTime({ ...item, due: until(item) }) }))).map((r) => r.thing);
+  all.Later = byDate((s.later ?? []).map((item) => ({ thing: { ...commitment(item, now), chip: day(item), of: undefined }, at: dueTime({ ...item, due: until(item) }) }))).map((r) => r.thing);
 
+  // The engine answers for each source at another moment, so two sources can have one thing: a job that asks and that
+  // no agent works on, or a commitment that is set aside and open again. The first group has it.
+  const seen = new Set<string>();
+  for (const name of NAMES) all[name] = all[name].filter((t) => !seen.has(t.id) && seen.add(t.id));
   return grouped((name) => all[name], rest);
 }
+
+const no: Section = { count: 0, items: [] };
+/** A brief that did not come. */
+export const NOTHING: Brief = { you_owe: no, owed_to_you: no, conversations: no, records: {}, feed: no, signals: no, strangers: no, hostile: 0, not_understood: 0 };
+/** The first row with one of these pages, in some of the answers of the engine. */
+export const find = (some: Partial<Sources>, pages: string[]): Thing | undefined =>
+  groups({ ...some, brief: some.brief ?? NOTHING }).flatMap((g) => g.things).find((t) => pages.includes(t.id));
 
 /** The words for what a source has more, and the list that shows it. Without a list, it shows when the person answers these. */
 export function beyond({ of, n }: Rest): { text: string; list?: "todo" | "conversations" | "reading" } {
@@ -316,13 +326,13 @@ export type Since = {
   /** The open page. */
   page: string;
   /** The things that the person answered, with the words that their row says now. */
-  answers: Record<string, { said: string }>;
-  /** Show each thing at its place of now: the person asked for it, or nothing is on the screen yet. */
-  all?: boolean;
+  answers: Record<string, { said: string; told?: string[] }>;
+  /** Show each thing at its place of now: the person asked for it, or nothing is on the screen yet. "quiet": only in the quiet groups. */
+  all?: boolean | "quiet";
 };
 
 /**
- * What the person sees of `now`. The list never moves under the hand. So without `all`, only its words change:
+ * What the person sees of the things of now. The list never moves under the hand. So without `all`, only its words change:
  * - A row keeps its group and its place. If something new makes it more urgent, its new place waits.
  * - A new thing waits, but not when its page is open.
  * - No number grows. `news` says how many things that need the person wait.
@@ -330,13 +340,18 @@ export type Since = {
  * - An answered thing keeps its place while its page is open. When the answer ends, the thing goes to its group of
  *   now: what the person set aside is in "Later" at once. Its old place ends too, so when it comes back it is new.
  */
-export function arrange(now: Group[], { board: old = { places: [], rest: [], own: [] }, page, answers, all = false }: Since): { groups: Group[]; news: number; board: Board } {
+export function arrange(fresh: Group[], { board: old = { places: [], rest: [], own: [] }, page, answers, all = false }: Since): { groups: Group[]; news: number; board: Board } {
   const answered = (t: Thing) => Object.hasOwn(answers, t.id);
+  // A notice can come one time more, after the thing that it is about went away. It ended with the answer.
+  const ended = new Set(Object.values(answers).flatMap((a) => a.told ?? []));
+  const now = fresh.map((g) => ({ ...g, things: g.things.filter((t) => answered(t) || !ended.has(t.id)) }));
   // The answers of now, and those that ended since the last time.
   const own = new Set([...old.own, ...Object.keys(answers)]);
   const order = (name: GroupName) => NAMES.indexOf(name);
-  const places: Place[] = all ? now.flatMap(({ name, things: rows }) => rows.map((thing) => ({ name, thing, here: false }))) : old.places.map((p) => ({ ...p, here: false }));
-  const before = all ? [] : places.filter((_, n) => old.places[n].here);
+  const same: Place[] = old.places.map((p) => ({ ...p, here: false }));
+  const anew = all ? now.filter((g) => all === true || !needs(g)).flatMap(({ name, things: rows }) => rows.map((thing): Place => ({ name, thing, here: false }))) : [];
+  const places = all === true ? anew : [...same.filter((p) => !all || needs(p)), ...anew];
+  const before = places.filter((p) => old.places[same.indexOf(p)]?.here);
   /** Put a thing in its group, after the last one of `above`. */
   const put = (name: GroupName, thing: Thing, above: Thing[]) => {
     const ids = new Set(above.map((t) => t.id));
@@ -347,7 +362,7 @@ export function arrange(now: Group[], { board: old = { places: [], rest: [], own
 
   const open = old.places.findIndex((p) => p.here && p.thing.id === page && answered(p.thing));
   if (open >= 0) {
-    const place = all ? places.find((p) => p.thing.id === page) : places[open];
+    const place = places.find((p) => p === same[open]) ?? places.find((p) => p.thing.id === page && (all === true || !needs(p)));
     if (place) place.here = true;
     else put(old.places[open].name, old.places[open].thing, old.places.slice(0, open).map((p) => p.thing));
   }
@@ -377,7 +392,7 @@ export function arrange(now: Group[], { board: old = { places: [], rest: [], own
   // the same source were in it. When a row left its source, it can be in the number now, but not after an answer of the person.
   const rest: Rest[] = [];
   const more = now.flatMap((g) => g.rest);
-  const had = all ? more : old.rest;
+  const had = all === true ? more : [...old.rest.filter((r) => !all || needs(r)), ...more.filter((r) => all && !needs(r))];
   const n = (list: Rest[], of: Rest["of"]) => list.find((r) => r.of === of)?.n ?? 0;
   for (const r of had) {
     const given = r.n - n(more, r.of);
@@ -406,5 +421,5 @@ export function sum({ name, things: [first], count }: Group): string {
   return count > 1 ? `${first.title.replace(/\?$/, "")}, and ${count - 1} more` : first.title;
 }
 
-/** The title of the brief: "Twelve things wait for you." */
-export const headline = (n: number): string => (n ? `${capital(number(n))} ${n === 1 ? "thing waits" : "things wait"} for you.` : "Nothing waits for you.");
+/** The title of the brief: "Twelve things wait for you." `news`: how many new things wait for a press. */
+export const headline = (n: number, news = 0): string => (n ? `${capital(number(n))} ${n === 1 ? "thing waits" : "things wait"} for you.` : news ? "Something new came in." : "Nothing waits for you.");

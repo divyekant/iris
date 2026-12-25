@@ -6,6 +6,7 @@
   import type { Live } from "../load.svelte.ts";
   import Btn from "../parts/Btn.svelte";
   import Head from "../parts/Head.svelte";
+  import Hint from "../parts/Hint.svelte";
 
   let { title, reads, board, children }: { title: string; reads: [name: string, from: Live<unknown>][]; board: Steady; children?: Snippet } = $props();
   // The frame says when Iris does not answer at all: then `error` is empty.
@@ -13,8 +14,7 @@
   const news = $derived.by(() => {
     const n = board.news + board.moved;
     const what = `${n.toLocaleString("en-US")} ${board.moved ? "" : "new "}${n === 1 ? "thing" : "things"}`;
-    const why = !board.moved ? "came in" : board.news ? "are new or have a new place" : n === 1 ? "has a new place" : "have a new place";
-    return n && `${what} ${why}. Show ${n === 1 ? "it" : "them"}`;
+    return n && `${what} ${board.moved ? "changed" : "came in"}. Show ${n === 1 ? "it" : "them"}`;
   });
 </script>
 
@@ -25,7 +25,7 @@
     <Btn label="Try again" tiny act={() => bad.forEach(([, from]) => void from.again())} />
   </div>
 {/if}
-{#if news}<div class="foot" role="status"><Btn label={news} icon="down" tiny k="news" act={board.show} /></div>{/if}
+{#if news}<Hint icon="down" fresh k="news" act={board.show}>{news}</Hint>{/if}
 
 <style>
   .foot {

@@ -268,13 +268,13 @@ test("a job that goes to another group keeps its place, and the button brings it
   await later(page, 11_000);
   await row(page, "j-1").getByText("Iris works on it").waitFor();
   assert.deepEqual(await groups(page), ["Waits for you"]);
-  await button(page, "1 thing has a new place. Show it").waitFor();
+  await button(page, "1 thing changed. Show it").waitFor();
   more.push({ ...now, id: "j-2" });
   await later(page, 11_000);
-  await button(page, "2 things are new or have a new place. Show them").click();
+  await button(page, "2 things changed. Show them").click();
   await page.getByRole("heading", { name: "Works now" }).waitFor();
   assert.deepEqual(await groups(page), ["Works now"]);
-  assert.equal(await page.getByRole("button", { name: /new place/ }).count(), 0);
+  assert.equal(await page.getByRole("button", { name: /changed/ }).count(), 0);
   assert.deepEqual(page.errors, []);
   await page.close();
 });

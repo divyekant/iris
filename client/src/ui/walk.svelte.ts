@@ -1,6 +1,6 @@
 // The way from one thing to the next. The list says which things come one after the other. "Next",
 // the arrows at the top of the phone and a push to the side all go this way.
-import { nav, pick } from "./nav.svelte.ts";
+import { nav, pick, shut } from "./nav.svelte.ts";
 
 export type Lane = {
   /** The pages of the rows, in the order of the list, with the open one. */
@@ -37,6 +37,9 @@ export function walk(step: 1 | -1): void {
   const page = near(step);
   if (page) pick(page, { from: step > 0 ? "right" : "left" });
 }
+
+/** After an answer: go on with the next thing, or close the page when this was the last one. */
+export const goOn = (): void => (near(1) ? walk(1) : shut());
 
 /** Where the person is on this way, or null when there is only one thing. */
 export function spot(): { name?: string; text: string; done: boolean } | null {

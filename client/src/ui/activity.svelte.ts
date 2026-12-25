@@ -6,8 +6,8 @@ import type { Change } from "./brief";
 import { live, type Live } from "./load.svelte.ts";
 import { change } from "./motion";
 import { nav } from "./nav.svelte.ts";
-import { READ } from "./read";
 import { shortDay } from "./say";
+import { source } from "./sources";
 import type { Lane } from "./walk.svelte.ts";
 
 const SECOND = 1000;
@@ -46,7 +46,7 @@ export function more(list: Live<unknown>): Promise<void> {
   return list.again();
 }
 export const box = (): Live<Outbox> => live("outbox", 5 * SECOND, loadOutbox);
-export const requests = (): Live<Change[]> => live("changesets", 10 * SECOND, READ.changes);
+export const requests = (): Live<Change[]> => source("changes", 10 * SECOND);
 export const hidden = (): Live<{ count: number }> => live("brief/hidden?limit=1", 60 * SECOND);
 
 /** The time of now, each `every` ms. */

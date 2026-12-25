@@ -22,7 +22,7 @@
     {#if nav.list}<button type="button" class="back" onclick={up}><Icon name="back" line={2} /><span>{upName()}</span></button>{/if}
     {#if over}<p class="fine muted">{over}</p>{/if}
     <h1 class="voice">{title}</h1>
-    {#if children}<p class="fine muted">{@render children()}</p>{/if}
+    {#if children}<div class="fine muted">{@render children()}</div>{/if}
   </div>
   {@render side?.()}
 </header>
