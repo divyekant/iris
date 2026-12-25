@@ -7,6 +7,7 @@
   import File from "../parts/File.svelte";
   import Leaves from "../parts/Leaves.svelte";
   import Entry from "../parts/Entry.svelte";
+  import Mine from "../parts/Mine.svelte";
   import Page from "../parts/Page.svelte";
   import People from "../parts/People.svelte";
   import type { Bar } from "../parts/types";
@@ -69,6 +70,7 @@
   const bar = $derived.by<Bar | undefined>(() => {
     if (none) return { main: { label: "Add an account", tone: "go", act: () => open("accounts", { place: "settings", list: "" }) } };
     if (out) return { main: { label: "Write another mail", act: () => (draft ? open("write") : reply.next()) } };
+    if (reply.shut) return { small: reply.touched ? [{ label: "Discard", icon: "trash", act: discard }] : undefined, main: reply.shut.step, tell: reply.tell };
     if (!words) return undefined;
     return {
       small: [
@@ -88,6 +90,8 @@
   <Page title={out ? out.subject || "No subject" : draft ? "Your draft" : "New mail"} voice={!out} face={out && { text: "Y" }} line={out ? line : reply.start ? "" : reply.tell} {bar}>
     {#if out}
       <Leaves {reply} />
+    {:else if reply.start && reply.shut}
+      <Mine title="Your {reply.kind} to {reply.who}" text={reply.body} />
     {:else if reply.start}
       <div class="letter" bind:this={form} inert={busy}>
         {#if words?.by}<p class="by fine muted" role="status">{words.by}</p>{/if}

@@ -467,6 +467,25 @@ export type ChangeStart =
   | ({ change: DraftContent } & ({ thread: string; reply: ReplyStart } | { accounts: Status["accounts"] }))
   | { closed: DraftContent };
 
+/**
+ * Why no press can change this draft now, or undefined while one can. No argument: the engine does not have the draft
+ * (404). `see`: its mail is on its way or can have left, so no new mail starts from its words.
+ */
+export function shutBy(draft?: Pick<DraftContent, "change" | "send" | "newer_mail">): { why: string; see: "" | WriteState["state"] } | undefined {
+  if (!draft) return { why: "Iris does not have this draft any more. It changed in your mail program, or its account is not in Iris any more.", see: "" };
+  if (draft.change) return undefined;
+  if (draft.newer_mail) return { why: "A new mail came into this conversation, so Iris cannot send this draft.", see: "" };
+  const { send } = draft;
+  if (send?.state === "sent") return { why: "This draft left already, from another place.", see: "sent" };
+  // The person sent it from Gmail, so Iris has no record of a send.
+  if (send?.state === "stopped" && send.left === "yes") return { why: "This draft left already. Look for it in your sent mail.", see: "stopped" };
+  if (send?.state === "stopped" && send.left) return { why: "Iris does not know if this draft left. Look for it in your sent mail.", see: "stopped" };
+  if (send?.state === "saving") return { why: "Iris saves this draft now, from another place. In a moment it waits in the Outbox.", see: "saving" };
+  if (send?.state === "review") return { why: "This draft waits for your yes.", see: "review" };
+  if (send?.state === "waiting") return { why: "This draft is on its way, from another place.", see: "waiting" };
+  return { why: "Iris cannot change this draft now.", see: "" };
+}
+
 /** The session storage place of a form of the write view: a draft link (`d-N`), a reply (`t-N`) or `new`. */
 export const writePlace = (of: string) => `iris.write.${of}`;
 
@@ -564,7 +583,7 @@ export type ReplyStart = {
 
 /** GET /api/write/{cs}: the state of one press of Send (write spec, section 4). */
 export type WriteState =
-  | { state: "saving" }
+  | { state: "saving"; /** The changeset to withdraw, in the answer of `drafts/d-N`. */ write?: string }
   | { state: "waiting"; draft: string; sending: boolean; bcc_check?: string | null; leaves_at: string | null }
   | { state: "review"; draft: string; reason: string | null }
   | { state: "sent"; draft: string }
@@ -588,6 +607,10 @@ export type DraftContent = {
   change: "update" | "new" | null;
   /** Present (true) only when a newer mail in the thread of a reply stops the change. */
   newer_mail?: boolean;
+  /** The state of the newest send of this draft, or null. */
+  send?: WriteState | null;
+  /** The version of these words. A press on Send names it, and the engine takes the press only while the draft has this version. */
+  version?: string;
 };
 
 /** A message summary, or only the ID of a message that is not in the mirror any more. */
