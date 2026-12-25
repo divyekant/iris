@@ -1,4 +1,4 @@
--- Migration 77: the short answers that an agent offers with its question
+-- Migration 78: the short answers that an agent offers with its question
 -- (docs/specs/2026-11-16-job-store.md, card R6-27).
 --
 -- A JSON array of 1 or 2 texts, or NULL. The question of an event of an
