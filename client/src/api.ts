@@ -201,6 +201,9 @@ export type Summary = {
   labels: string[];
 };
 
+/** A mail in the list of a change. `hostile`: its name and its subject can mislead the person. */
+export type ListedMail = (Summary & { gone: false; hostile?: boolean }) | { id: string; gone: true };
+
 /** POST /api/ask (card R5-09). `answer` has a mark `[n]` after each fact: the source with that `n`. */
 /** `stranger`: the sender is a stranger, so the text can try to mislead the answer (issue 255). */
 export type AskSource = { n: number; quote: string | null; message: Summary; stranger: boolean };
@@ -370,7 +373,7 @@ export type LedgerPage = { entries: LedgerEntry[]; next: string | null };
  * GET /api/ledger/{id}/messages: the mails of one entry (card R6-42). `can_undo` is true when
  * `POST /api/ledger/{id}/undo` with `{"messages": [id]}` can take this mail back now.
  */
-export type LedgerMessage = (Summary & { gone: false } | { id: string; gone: true }) & {
+export type LedgerMessage = ListedMail & {
   state: "changed" | "returning" | "back" | "unchanged" | "unknown";
   can_undo: boolean;
 };
@@ -847,6 +850,21 @@ function save(blob: Blob, name: string) {
   link.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
+
+/**
+ * GET /api/messages/{id}/files: the files of a mail (card R6-42). The bytes of one file are at
+ * `messages/{id}/files/{index}?version={version}`: fetch them with the token, as `download` does.
+ */
+export type MailFiles = {
+  /** The content that the list comes from. The download needs it, and answers 409 after a change. */
+  version: string;
+  /** `name` is safe to show and to save. `type` is only what the mail says. `size` is in bytes. */
+  files: { index: number; name: string; type: string; size: number }[];
+  /** True when a limit stopped the list: the mail can have more files. */
+  cut: boolean;
+  /** Why Iris does not give the files (hostile mail, or a link check that waits), or null. */
+  blocked: string | null;
+};
 
 /** Download the original (RFC 5322) of a message. A link cannot send the token, so fetch it and save the blob. */
 export async function download(id: string, keep: (blob: Blob, name: string) => void = save): Promise<void> {

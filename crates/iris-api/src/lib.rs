@@ -25,8 +25,10 @@ use serde::Deserialize;
 
 mod ask;
 mod auth;
+mod decisions;
 mod drafts;
 mod export;
+mod files;
 pub mod gate;
 mod jobs;
 mod later;
@@ -44,15 +46,17 @@ mod watch;
 mod write;
 pub use ask::{answer, AskAnswer, AskSource, Connect};
 pub use auth::{Auth, CODE_LIFE, SIGN_IN};
+pub use decisions::{decisions, Decided, DecisionPage, WayBack};
 pub use drafts::write_drafts;
 pub use export::{export, Exported};
+pub use files::{mail_file, mail_files, MailFile, MailFiles};
 pub use jobs::*;
 pub use later::{
     later, remove_later, set_later, settle_later, Later, LaterPage, Thing, LATER_IN_BRIEF,
 };
 pub use ledger::{
-    dismiss_unconfirmed, entry_messages, ledger, undo_entry, unknown_messages, LedgerEntry,
-    LedgerPage, Unconfirmed,
+    dismiss_unconfirmed, entry_messages, ledger, ledger_entry, undo_entry, unknown_messages,
+    LedgerEntry, LedgerPage, Unconfirmed,
 };
 pub use matters::{
     confirm_matter, create_matter, decline_matter, delete_matter, edit_matter, matter, matters,
@@ -173,6 +177,7 @@ fn routes(
         .route("/api/brief/{section}", get(get_brief_section))
         .route("/api/handled", get(get_handled))
         .route("/api/ledger", get(get_ledger))
+        .route("/api/ledger/{id}", get(get_ledger_entry))
         .route("/api/ledger/{id}/undo", post(post_undo))
         .route("/api/ledger/{id}/unknown", get(get_unknown))
         .route("/api/ledger/{id}/messages", get(get_entry_messages))
@@ -180,6 +185,7 @@ fn routes(
             "/api/ledger/unconfirmed/dismiss",
             post(post_dismiss_unconfirmed),
         )
+        .route("/api/decisions", get(get_decisions))
         .route("/api/later", get(get_later).post(post_later))
         .route("/api/later/remove", post(post_later_remove))
         .route("/api/gate", get(get_gate))
@@ -212,6 +218,8 @@ fn routes(
         .route("/api/messages", get(get_messages))
         .route("/api/messages/{id}", get(get_message))
         .route("/api/messages/{id}/raw", get(get_raw))
+        .route("/api/messages/{id}/files", get(get_files))
+        .route("/api/messages/{id}/files/{index}", get(get_file))
         .route("/api/messages/{id}/release", post(post_release))
         .route("/api/messages/{id}/unrelease", post(post_unrelease))
         .route("/api/measures", get(get_measures))
@@ -239,6 +247,7 @@ fn routes(
         .route("/api/notices/{id}/reopen", post(post_notice_reopen))
         .route("/api/watches", get(get_watches).post(post_watch))
         .route("/api/watches/{id}/remove", post(post_watch_remove))
+        .route("/api/watches/{id}/restore", post(post_watch_restore))
         .route("/api/accounts/{id}/remove", post(post_account_remove))
         .route("/api/stop", get(get_stop).post(post_stop))
         .route("/api/resume", post(post_resume))
@@ -409,6 +418,11 @@ async fn get_unknown(
         unknown_messages(&s, &id, q.limit.unwrap_or(50), q.after.as_deref())?
             .map_or_else(not_found, |v| Json(v).into_response()),
     )
+}
+
+/// One ledger entry (card R6-39).
+async fn get_ledger_entry(State(s): State<Arc<Store>>, Path(id): Path<String>) -> Result<Response> {
+    Ok(ledger_entry(&s, &id)?.map_or_else(not_found, |e| Json(e).into_response()))
 }
 
 /// The messages of a ledger entry, with the ones that are back (card R6-42).
@@ -961,6 +975,41 @@ async fn get_raw(State(s): State<Arc<Store>>, Path(id): Path<String>) -> Result<
     Ok((headers, Body::from_stream(parts)).into_response())
 }
 
+/// The files of a mail (card R6-42).
+async fn get_files(State(s): State<Arc<Store>>, Path(id): Path<String>) -> Result<Response> {
+    Ok(mail_files(&s, &id)?.map_or_else(not_found, |v| Json(v).into_response()))
+}
+
+#[derive(Deserialize)]
+struct FileQuery {
+    version: String,
+}
+
+/// One file of a mail. Always a download with no type of the mail: a file
+/// must not run in the origin of Iris.
+async fn get_file(
+    State(s): State<Arc<Store>>,
+    Path((id, index)): Path<(String, String)>,
+    q: std::result::Result<Query<FileQuery>, QueryRejection>,
+) -> Result<Response> {
+    let Some((file, bytes)) = mail_file(&s, &id, &index, &query(q)?.version)? else {
+        return Ok(not_found());
+    };
+    let parts = futures_util::stream::unfold(bytes, |mut b| async move {
+        match b.next_chunk() {
+            Ok(None) => None,
+            Ok(Some(part)) => Some((Ok(Bytes::from(part)), b)),
+            Err(e) => Some((Err(e), b)),
+        }
+    });
+    let headers = [
+        (header::CONTENT_TYPE, "application/octet-stream".to_string()),
+        (header::CONTENT_DISPOSITION, files::disposition(&file.name)),
+        (header::CONTENT_LENGTH, file.size.to_string()),
+    ];
+    Ok((headers, Body::from_stream(parts)).into_response())
+}
+
 async fn get_measures(State(s): State<Arc<Store>>) -> Result<Response> {
     Ok(Json(measures::measures(&s, measures::rss_kib())?).into_response())
 }
@@ -1424,6 +1473,17 @@ async fn post_dismiss(
     Ok(Json(blocking(move || policy::dismiss(&s, b.id, now_s())).await?).into_response())
 }
 
+/// What the person decided (card R6-41).
+async fn get_decisions(
+    State(s): State<Arc<Store>>,
+    q: std::result::Result<Query<PageQuery>, QueryRejection>,
+) -> Result<Response> {
+    let q = query(q)?;
+    // The state of the policy file can wait for the backup lock (issue #141).
+    let page = blocking(move || decisions(&s, now_ms(), q.limit.unwrap_or(50), q.after.as_deref()));
+    Ok(Json(page.await?).into_response())
+}
+
 /// The things that the person set aside (card R6-41).
 async fn get_later(
     State(s): State<Arc<Store>>,
@@ -1817,10 +1877,22 @@ async fn post_watch_remove(
     Path(id): Path<String>,
     _: NoBody,
 ) -> Result<Response> {
-    if !remove_watch(&s, &id)? {
+    if !remove_watch(&s, &id, Some(now_ms()))? {
         return Ok(not_found());
     }
     Ok(Json(serde_json::json!({ "removed": id })).into_response())
+}
+
+/// Bring back a watch that the person removed (card R6-41).
+async fn post_watch_restore(
+    State(s): State<Arc<Store>>,
+    Path(id): Path<String>,
+    _: NoBody,
+) -> Result<Response> {
+    if !restore_watch(&s, &id)? {
+        return Ok(not_found());
+    }
+    Ok(Json(serde_json::json!({ "restored": id })).into_response())
 }
 
 /// `{"joinable": bool}`: the item can join a matter now.

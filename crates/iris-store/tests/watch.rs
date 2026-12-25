@@ -108,8 +108,8 @@ fn a_watch_gives_one_notice_for_the_first_new_match() {
     assert_eq!(got.text, "visa");
     assert_eq!((got.message, got.arrived_at), (Some(first), Some(NOW + 5)));
 
-    assert!(store.remove_watch(w).unwrap());
-    assert!(!store.remove_watch(w).unwrap());
+    assert!(store.remove_watch(w, Some(7)).unwrap());
+    assert!(!store.remove_watch(w, Some(7)).unwrap());
     assert_eq!(store.watches().unwrap(), []);
 }
 
@@ -481,4 +481,28 @@ fn a_match_that_gets_sent_later_waits_again() {
         .unwrap();
     store.clean_gone(NOW).unwrap();
     assert_eq!(store.watch(w2).unwrap().unwrap().message, None);
+}
+
+/// A watch that the person removed gets no match and gives its place. After
+/// the way back, it finds the mail that came in between (card R6-41).
+#[test]
+fn a_removed_watch_gets_no_match_until_it_comes_back() {
+    let dir = TempDir::new("removed");
+    let (store, acc) = setup(&dir);
+    let w = store.add_watch("visa", NOW).unwrap();
+    assert!(store.remove_watch(w, Some(NOW)).unwrap());
+    let m = put(&store, acc, msg("a", NOW, &["INBOX"], "visa", true));
+    assert_eq!(store.check_watches(NOW).unwrap(), []);
+    let raw: Option<i64> = store
+        .read(|c| {
+            Ok(
+                c.query_row("SELECT message_id FROM watch WHERE id = ?1", [w], |r| {
+                    r.get(0)
+                })?,
+            )
+        })
+        .unwrap();
+    assert_eq!(raw, None);
+    assert!(store.restore_watch(w).unwrap());
+    assert_eq!(store.check_watches(NOW + 1).unwrap(), [(w, m)]);
 }

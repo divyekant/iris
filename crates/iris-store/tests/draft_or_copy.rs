@@ -144,7 +144,7 @@ fn each_draft_read_is_classified() {
 
 /// The files with a gate of received mail (a read of `may_be_hostile!`) that
 /// do not read `draft_or_copy!` themselves, and why.
-const GATES_WITHOUT: [(&str, &str); 3] = [
+const GATES_WITHOUT: [(&str, &str); 4] = [
     (
         "iris-store/src/lib.rs",
         "the definitions of may_be_hostile and draft_or_copy",
@@ -156,6 +156,10 @@ const GATES_WITHOUT: [(&str, &str); 3] = [
     (
         "iris-workspace/src/lib.rs",
         "readable() reads iris_talk::message, which counts a draft or a copy as not clean",
+    ),
+    (
+        "iris-api/src/files.rs",
+        "the person downloads the files of any mail, also of a draft or a sent copy; no model reads them",
     ),
 ];
 
