@@ -10,7 +10,6 @@ const HOUR = 3_600_000;
 
 async function start(options, rules, to = "brief/j-150") {
   const page = await browser.newPage(options);
-  page.setDefaultTimeout(5000);
   page.errors = [];
   page.on("pageerror", (e) => page.errors.push(String(e)));
   // The test moves the clock: the 5 seconds of Undo and the reads of the page.

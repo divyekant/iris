@@ -82,7 +82,7 @@ test("the brief, the review, an item and a mail fit a phone", async () => {
     const page = await browser.newPage({ viewport: { width, height: 800 }, isMobile: true, hasTouch: true, reducedMotion: "reduce" });
     for (const route of ROUTES) {
       await page.goto(base + route);
-      await page.waitForSelector("main h1, main h2", { timeout: 10000 }).catch(() => assert.fail(`${route} at ${width} px did not show`));
+      await page.waitForSelector("main h1, main h2").catch(() => assert.fail(`${route} at ${width} px did not show`));
       const { overflow, small } = await page.evaluate(measure, TOUCH);
       assert.equal(overflow, 0, `${route} at ${width} px scrolls sideways`);
       assert.deepEqual(small, [], `${route} at ${width} px has small controls`);
@@ -117,11 +117,11 @@ test("on a phone, More opens the other views and a tap goes to one", async () =>
   const more = page.locator("#more");
   await more.getByRole("link", { name: "Jobs" }).tap();
   await page.waitForURL(/#\/jobs$/);
-  await more.waitFor({ state: "hidden", timeout: 2000 });
+  await more.waitFor({ state: "hidden" });
   // A tap on the view that is open closes More too.
   await tabs.getByRole("button", { name: "More" }).tap();
   await more.getByRole("link", { name: "Jobs" }).tap();
-  await more.waitFor({ state: "hidden", timeout: 2000 });
+  await more.waitFor({ state: "hidden" });
 
   // A short screen (a narrow window in landscape): the list fits above the tabs and scrolls.
   await page.setViewportSize({ width: 600, height: 390 });
@@ -161,7 +161,7 @@ test("the top bar, Stop and the menu of More stay inside the window at each size
         inside(await link.boundingBox(), "a view of the menu");
       }
       await page.keyboard.press("Escape");
-      await more.waitFor({ state: "hidden", timeout: 2000 });
+      await more.waitFor({ state: "hidden" });
     }
     await page.close();
   }));
@@ -189,7 +189,7 @@ test("on a phone, the notices fold to one line with a count, and a tap opens the
       // A tap on a notice opens its mail, and the new view starts with the notices folded again.
       await cards.first().locator("a").tap();
       await page.waitForURL(/#\/mail\/m-1$/);
-      await line.waitFor({ state: "visible", timeout: 2000 });
+      await line.waitFor({ state: "visible" });
       assert.equal(await shown(), 0, `notice cards stay open after a view change at ${width} px`);
     } else {
       // On a wide screen the brief shows three notices. Show more holds for one view only.
@@ -199,7 +199,7 @@ test("on a phone, the notices fold to one line with a count, and a tap opens the
       assert.equal(await shown(), 4);
       // Each other view starts at its top: the notices fold to the line there too.
       await page.evaluate(() => (location.hash = "#/review"));
-      await line.waitFor({ state: "visible", timeout: 2000 });
+      await line.waitFor({ state: "visible" });
       assert.equal(await shown(), 0, `notice cards show on the review at ${width} px`);
       await line.click();
       await page.waitForFunction(() => [...document.querySelectorAll("article.notice")].filter((e) => e.checkVisibility()).length === 4);
@@ -391,7 +391,7 @@ test("each other view has no small standalone link and no sideways scroll on a p
     const page = await browser.newPage({ viewport: { width, height: 800 }, isMobile: true, hasTouch: true, reducedMotion: "reduce" });
     for (const route of MORE) {
       await page.goto(base + route);
-      await page.waitForSelector("main h1, main h2", { timeout: 10000 }).catch(() => assert.fail(`${route} at ${width} px did not show`));
+      await page.waitForSelector("main h1, main h2").catch(() => assert.fail(`${route} at ${width} px did not show`));
       await page.waitForLoadState("networkidle");
       const { overflow, small } = await page.evaluate(measure, TOUCH);
       assert.equal(overflow, 0, `${route} at ${width} px scrolls sideways`);

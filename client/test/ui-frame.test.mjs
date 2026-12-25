@@ -477,7 +477,6 @@ test("no page and no list says a time before the zone of the owner is there, and
   for (const hash of ["#/activity/history/l-31", "#/find/m-9107", "#/brief", "#/brief/m-9107"]) {
     await Promise.all(["zone", "error", "never", ...(hash === "#/brief" ? ["zone, and no brief"] : [])].map(async (end) => {
       const page = await browser.newPage({ ...DESKTOP, timezoneId: "America/Los_Angeles" });
-      page.setDefaultTimeout(5000);
       await page.clock.install({ time: now });
       let go;
       const held = new Promise((done) => (go = done));

@@ -16,7 +16,6 @@ const unsure = (entries, messages = entries.length, more = {}) => ({ unconfirmed
 
 async function start(options, hash, answers) {
   const page = await browser.newPage(options);
-  page.setDefaultTimeout(5000);
   page.errors = [];
   page.posts = [];
   page.on("pageerror", (e) => page.errors.push(String(e)));

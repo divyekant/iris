@@ -17,6 +17,8 @@ export const NEVER = "no answer comes";
 export async function serve(name) {
   const browser = await chromium.launch();
   after(() => browser.close());
+  // A page keeps the wait of Playwright, 30 seconds. On GitHub the tests of the engine run at the same time, and a page
+  // can need more than 5 seconds there to open. A shorter wait makes no test faster: it only makes a slow computer red.
   // A test can end while its page still asks the engine. The answer to that has no page any more, and that is no failure.
   const newPage = browser.newPage.bind(browser);
   browser.newPage = async (options) => {
@@ -50,7 +52,6 @@ export async function serve(name) {
   await first.close();
   async function start(options, hash = "", path = "?look=new", mode = "") {
     const page = await browser.newPage(options);
-    page.setDefaultTimeout(5000);
     page.errors = [];
     page.on("pageerror", (e) => page.errors.push(String(e)));
     if (mode) await page.route("**/api/status", async (route) => route.fulfill({ json: { ...(await (await fetch(route.request().url())).json()), mode } }));
@@ -67,7 +68,6 @@ export async function serve(name) {
    */
   async function at(options, answers = {}, hash = "") {
     const page = await browser.newPage({ ...options, timezoneId: "Europe/London" });
-    page.setDefaultTimeout(5000);
     page.errors = [];
     page.on("pageerror", (e) => page.errors.push(String(e)));
     await page.clock.install({ time: new Date(NOW) });

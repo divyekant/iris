@@ -10,7 +10,6 @@ const AGENT = { author: { kind: "agent", name: "Claude Code" } };
 
 async function start(options, rules) {
   const page = await browser.newPage(options);
-  page.setDefaultTimeout(5000);
   page.errors = [];
   page.on("pageerror", (e) => page.errors.push(String(e)));
   // The test moves the clock: the 5 seconds of Undo and the reads of the page.
@@ -78,7 +77,7 @@ test("a part: a no is final, so the answer waits for 5 seconds, also when the pe
 test("no: with nothing taken, the only answer is No, and after 5 seconds it has no way back", async () => {
   const { page, sent } = await start(PHONE);
   for (const box of await page.getByRole("checkbox").all()) await box.click();
-  await says(page, "Nothing changes in your mailbox.").catch(() => page.locator(".dock").getByText("Nothing changes in your mailbox.").waitFor());
+  await page.locator("main, .dock").getByText("Nothing changes in your mailbox.").first().waitFor();
   assert.equal(await button(page, /^Approve/).count(), 0);
   assert.equal(await button(page, "No").count(), 1);
   await button(page, "No").click();

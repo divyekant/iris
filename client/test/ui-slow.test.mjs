@@ -10,7 +10,6 @@ const LATER = "2026-11-16T09:20:00Z";
 /** The page with an engine that says `at` in its status. `at.answers` are the answers to "Try now". */
 async function start(options, at, hash = "#/brief/slow") {
   const page = await browser.newPage({ ...options, timezoneId: "Europe/London" });
-  page.setDefaultTimeout(5000);
   page.errors = [];
   page.on("pageerror", (e) => page.errors.push(String(e)));
   await page.clock.install({ time: new Date(NOW) });
@@ -46,7 +45,6 @@ test("the quiet line opens the page, and the page says when Iris tries again", a
 
 test("the quiet line does not wait for the brief", async () => {
   const page = await browser.newPage({ ...DESKTOP, timezoneId: "Europe/London" });
-  page.setDefaultTimeout(5000);
   await page.route("**/api/**", (route) => (new URL(route.request().url()).pathname === "/api/status" ? route.fallback() : new Promise(() => {})));
   // Only the status answers, and it has no row of its own for the list.
   await page.route("**/api/status", async (route) => {
