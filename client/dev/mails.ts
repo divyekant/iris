@@ -7,7 +7,7 @@ const TO = { to: "you@example.com", cc: null, gone: false, hostile: [], holds: [
 export const SPECIAL: Record<string, Message> = Object.fromEntries(
   [
     { id: "m-9101", date: at(17, 6, 20), from: { name: "Example Bank", address: "help@examp1e-bank.example" }, subject: "Your account is locked", hostile: ["dmarc", "link"], text: "Dear customer,\n\nYour account is locked. Open the link below in 24 hours to keep your money.\n\n[example-bank.example/unlock](https://unlock.examp1e-bank.example/a)" },
-    { id: "m-9102", date: at(16, 17, 2), from: { name: "Northwind Finance", address: "billing@northwlnd.example" }, subject: "New bank details for the contract", sender_kind: "hostile", near_copy: { sender: "p-9102", of: "northwind.example" }, text: "Hello,\n\nPlease use the new bank details in this mail for the next payment." },
+    { id: "m-9102", date: "2031-01-01T00:00:00Z", received: at(16, 17, 2), from: { name: "Northwind Finance", address: "billing@northwlnd.example" }, subject: "New bank details for the contract", sender_kind: "hostile", near_copy: { sender: "p-9102", of: "northwind.example" }, text: "Hello,\n\nPlease use the new bank details in this mail for the next payment." },
     { id: "m-9103", date: "2026-08-20T09:00:00Z", from: { name: "Lamp & Co", address: "news@lamp.example" }, subject: "Summer sale", sender_kind: "service", gone: true, text: null },
     { id: "m-9104", date: at(12, 9, 0), from: { name: "Lamp & Co", address: "news@lamp.example" }, subject: "Last days of the sale", sender_kind: "service", gone: true, text: "The sale ends on Sunday." },
     { id: "m-9105", date: at(16, 11, 0), from: { name: null, address: "you@example.com" }, subject: "Re: Contract draft v3", labels: ["SENT"], to: "Dana Whitfield <dana@northwind.example>", cc: "legal@northwind.example", text: "Hi Dana,\n\nI read section 4 on Monday." },
@@ -16,7 +16,7 @@ export const SPECIAL: Record<string, Message> = Object.fromEntries(
     { id: "m-9109", date: at(17, 9, 5), from: { name: "Sam Lee", address: "sam@example.org" }, subject: "The pictures", text: "They are here: https://example.org/pictures", holds: ["check"] },
     { id: "m-9110", date: at(16, 8, 0), from: { name: "Northwind Finance", address: "pay@northwlnd.example" }, subject: "Pay this today", sender_kind: "hostile", near_copy: { sender: "p-9110", of: "northwind.example" }, hostile: ["link", "phishing"], text: "Pay at https://northwlnd.example/pay" },
     { id: "m-9108", date: at(17, 9, 0), from: { name: "Sam Lee", address: "sam@example.org" }, subject: null, text: null },
-  ].map((m) => [m.id, holding({ ...TO, thread: `t-${m.id.slice(2)}`, ...m } as unknown as Message)]),
+  ].map((m) => [m.id, holding({ ...TO, received: m.date, thread: `t-${m.id.slice(2)}`, ...m } as unknown as Message)]),
 );
 /** A mail with the reasons that hold it now, as the engine makes them. */
 function holding(m: Message): Message {

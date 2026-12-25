@@ -207,6 +207,8 @@ export type AskSource = { n: number; quote: string | null; message: Summary; str
 export type AskAnswer = { answer: string | null; sources: AskSource[]; read: number; cost_micro_usd: number | null };
 
 export type Message = Summary & {
+  /** The date of the mail provider. The sender chooses `date`. */
+  received?: string | null;
   /** The To and Cc headers as text, or null. */
   to: string | null;
   cc: string | null;

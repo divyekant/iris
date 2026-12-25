@@ -167,6 +167,9 @@ pub struct MessageSummary {
 pub struct Message {
     #[serde(flatten)]
     pub summary: MessageSummary,
+    /// The date of the mail provider. The sender chooses `date`, so a screen
+    /// shows this one for hostile mail. `None` when the provider gave none.
+    pub received: Option<String>,
     pub to: Option<String>,
     pub cc: Option<String>,
     /// The clean text (specification 1, section 7.2). `None` before the
@@ -534,12 +537,21 @@ pub fn find(store: &Store, text: &str, open: bool, limit: u32) -> Result<Found> 
     })?)
 }
 
+/// One mail of [`held`]: its summary, and the date that orders the list.
+#[derive(Debug, Serialize)]
+pub struct HeldMail {
+    #[serde(flatten)]
+    pub summary: MessageSummary,
+    /// As [`Message::received`].
+    pub received: Option<String>,
+}
+
 /// One page of [`held`].
 #[derive(Debug, Serialize)]
 pub struct HeldList {
     /// The count of all hostile mail that is not gone, of any age.
     pub count: i64,
-    pub messages: Vec<MessageSummary>,
+    pub messages: Vec<HeldMail>,
     /// The `after` value of the next page (an `m-` ID), or `None` on the last
     /// page.
     pub next: Option<String>,
@@ -558,8 +570,8 @@ const NOT_RELEASED: &str = "(SELECT id, internal_date,
 /// The hostile mail that is not gone, newest first (card R6-38): the mail
 /// that `hostile` of the brief counts, with no limit of 7 days. A mail that
 /// the person released is not there, and a mail that only waits for its link
-/// check is not known to be hostile. The order is the date of the mail provider, because the sender chooses the date of the
-/// header. `after` is the `next` value of the page before. That mail can
+/// check is not known to be hostile. The order is `received`, because the sender
+/// chooses the date of the header. `after` is the `next` value of the page before. That mail can
 /// leave the list (it is gone, or the person released it), and the next page
 /// still starts after its place.
 pub fn held(store: &Store, limit: u32, after: Option<&str>) -> Result<HeldList> {
@@ -607,7 +619,16 @@ pub fn held(store: &Store, limit: u32, after: Option<&str>) -> Result<HeldList> 
         page.truncate(limit as usize);
         Ok(Ok(HeldList {
             count,
-            messages: summaries(c, &page)?,
+            messages: page
+                .iter()
+                .filter_map(|&row| message_row(c, row).transpose())
+                .map(|found| {
+                    found.map(|(summary, more)| HeldMail {
+                        summary,
+                        received: more.received,
+                    })
+                })
+                .collect::<rusqlite::Result<_>>()?,
             next: page
                 .last()
                 .filter(|_| more)
@@ -1542,7 +1563,8 @@ pub(crate) fn message_row(
         .query_row(
             "SELECT m.thread_id, coalesce(h.date, m.internal_date), h.from_name, h.from_addr,
                     h.subject, h.to_addrs, h.cc_addrs, b.text, m.gone_at IS NOT NULL, m.hostile,
-                    m.released, m.gone_at IS NULL AND m.understood_at IS NULL
+                    m.released, m.gone_at IS NULL AND m.understood_at IS NULL,
+                    m.internal_date
              FROM message m LEFT JOIN header h ON h.message_id = m.id
              LEFT JOIN body b ON b.message_id = m.id WHERE m.id = ?1",
             [row],
@@ -1563,6 +1585,7 @@ pub(crate) fn message_row(
                     },
                     Message {
                         summary: empty_summary(),
+                        received: r.get::<_, Option<i64>>(12)?.map(rfc3339),
                         to: r.get(5)?,
                         cc: r.get(6)?,
                         text: r.get(7)?,

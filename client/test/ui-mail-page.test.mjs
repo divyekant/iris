@@ -87,6 +87,8 @@ test("a dangerous mail says why, and lets the person in only after its words", a
 test("a sender that looks like a known one says the letter, and trust has a way back", async () => {
   const page = await start(DESKTOP, "m-9102");
   await page.getByText("You know northwind.example. This mail comes from northwlnd.example, with “l” in place of “i”.").waitFor();
+  // The sender wrote a day of 2031. The page shows the day when the mail came.
+  assert.match((await page.locator("[data-mail] time").getAttribute("datetime")) ?? "", /^2026-11-16T/);
   await button(page, "Trust this sender").click();
   await page.getByRole("status").filter({ hasText: "You trust billing@northwlnd.example" }).waitFor();
   assert.match(await page.locator("aside").innerText(), /Sender\s+You trust this address/);

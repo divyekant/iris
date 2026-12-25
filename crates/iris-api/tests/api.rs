@@ -2236,6 +2236,20 @@ async fn the_held_list_has_each_hostile_mail_once_newest_first() {
     assert_eq!(ids(&all["messages"]), want);
     assert_eq!(all["count"], 7);
     assert_eq!(all["next"], Value::Null);
+    // Each mail says the date that gives it its place, here and on its own.
+    let received = |m: &Value| m["received"].as_str().unwrap_or_default().to_owned();
+    let dates: Vec<_> = all["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(received)
+        .collect();
+    assert!(dates.windows(2).all(|d| d[0] >= d[1]), "{dates:?}");
+    assert_eq!(dates[5], "1970-01-01T00:00:00Z");
+    assert_ne!(all["messages"][5]["date"], all["messages"][5]["received"]);
+    assert_eq!(all["messages"][6]["received"], Value::Null);
+    let (_, one) = get(&store, "/api/messages/m-6").await;
+    assert_eq!(received(&one), dates[5]);
     for limit in 1..=7 {
         let mut seen = Vec::new();
         let mut uri = format!("/api/held?limit={limit}");
