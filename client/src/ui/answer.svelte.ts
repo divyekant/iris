@@ -181,8 +181,8 @@ export async function decide(id: string, verb: Verb, body: object = {}): Promise
 }
 /** Take back the decision `entry`. The engine refuses it when something changed since then. The same call again changes nothing. */
 export const undecide = (id: string, entry: string): Promise<Item> => post<Item>(`items/${id}/undo`, { entry });
-/** Set a thing aside until the day `until`. `record`: this decision, for `bring`. Null: it was away until this day already. */
-export const later = (id: string, until: string): Promise<{ record: number | null }> => post("later", { id, until });
+/** Set a thing aside until the day `until`. `record`: this decision, for `bring`. Null: it was away until this day already. `seen`: what the person saw of a conversation (each mail) or of a sender (`newest`). The engine refuses it when there is another one. */
+export const later = (id: string, until: string, seen: string[]): Promise<{ record: number | null }> => post("later", { id, until, seen });
 /** Bring back what `later` set aside. The same call again changes nothing. With `record`, the engine refuses it when a later decision set the thing aside. */
 export const bring = (id: string, record?: number): Promise<unknown> => post("later/remove", { id, record });
 

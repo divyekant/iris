@@ -1,6 +1,6 @@
 // Answers of the local API, made from the examples of docs/spec/schema/examples.
 // The dev server (`pnpm dev --mode fixtures`) and the tests use them. They are not in the build.
-import type { DraftContent, Outbox, Action, AskAnswer, DraftView, Brief, GateAnswer, GatePage, Changeset, HandledPage, Item, ItemSummary, LedgerEntry, LedgerMessage, LedgerPage, LaterThing, Decided, Job, JobDetail, Matter, MatterList, MatterView, Message, Policy, ReplyStart, Rule, Status, Summary, Target, WriteState, Mode } from "../src/api";
+import type { DraftContent, Outbox, Action, AskAnswer, DraftView, Brief, GateAnswer, GatePage, GateSender, Changeset, HandledPage, Item, ItemSummary, LedgerEntry, LedgerMessage, LedgerPage, LaterThing, Decided, Job, JobDetail, Matter, MatterList, MatterView, Message, Policy, ReplyStart, Rule, Status, Summary, Target, WriteState, Mode } from "../src/api";
 import { laterOf, type Seen } from "./later.ts";
 import type { MailFiles, OneSender } from "../src/api";
 import type { Measures } from "../src/measures";
@@ -973,11 +973,13 @@ export const matters: MatterList = { proposed: [matterViews["g-5"].matter], conf
 // The answers at the gate in the dev server: the state of each sender, from the fixtures.
 const senders = [...gate.senders, ...ignored.senders];
 const state = new Map<string, "waiting" | "declined" | "accepted">(senders.map((s) => [s.id, gate.senders.includes(s) ? "waiting" : "declined"]));
+/** The mail of the sender that came last. */
+const newestOf = (s: GateSender) => s.items.flatMap((i) => i.sources.map((x) => x.message)).sort((a, b) => Number(b.slice(2)) - Number(a.slice(2)))[0] ?? null;
 const page = (want: string): GatePage => {
   const list = senders
     .filter((s) => state.get(s.id) === want)
     .map((s) => ({ ...s, items: s.items.filter((i) => !isGone(i.id)) }))
-    .map((s) => ({ ...s, count: s.items.length }))
+    .map((s) => ({ ...s, count: s.items.length, newest: newestOf(s) }))
     .filter((s) => s.count);
   return { count: list.length, senders: list, next: null };
 };
@@ -1007,7 +1009,7 @@ function look(id: string): Seen | undefined {
   const kind = id.split("-")[0];
   if (kind === "p") {
     const s = senders.find((x) => x.id === id);
-    return s && seen(s.name ?? s.address, page("waiting").senders.some((x) => x.id === id), s.latest ?? "");
+    return s && { ...seen(s.name ?? s.address, page("waiting").senders.some((x) => x.id === id), s.latest ?? ""), mails: s.items.length ? [newestOf(s)!] : [] };
   }
   if (kind === "cs") {
     const c = changesets.find((x) => x.id === id);
@@ -1121,7 +1123,7 @@ function oneSender(id: string): OneSender | undefined {
   const mails = [...new Set(s.items.flatMap((i) => i.sources.map((x) => x.message)))];
   return {
     id, address: s.address, name: s.name, kind: now === "accepted" ? "person" : "stranger", decided_by: now === "accepted" ? "person" : "engine", declined: now === "declined",
-    answer: now as OneSender["answer"], away: later.awayOf(id), known_as: s.known_as ?? null, count: mails.length, first: s.latest ?? null, mails, items: s.items, letters: s.items.filter((i) => i.form === "feed"),
+    answer: now as OneSender["answer"], away: later.awayOf(id), known_as: s.known_as ?? null, count: mails.length, first: s.latest ?? null, mails, newest: newestOf(s), items: s.items, letters: s.items.filter((i) => i.form === "feed"),
   };
 }
 

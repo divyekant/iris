@@ -72,7 +72,7 @@ for (const [name, size] of [["desktop", DESKTOP], ["phone", PHONE]]) {
     await counts(page, "19");
     // It names the decision that the page shows.
     const [aside, back] = page.sent.slice(-2);
-    assert.deepEqual([aside, back], [["later", { id: "p-71", until: "2026-11-17" }], ["later/remove", { id: "p-71", record: back[1].record }]]);
+    assert.deepEqual([aside, back], [["later", { id: "p-71", until: "2026-11-17", seen: ["m-60101"] }], ["later/remove", { id: "p-71", record: back[1].record }]]);
     assert.equal(typeof back[1].record, "number");
     assert.deepEqual(page.errors, []);
     await page.close();
@@ -184,6 +184,25 @@ test("another window answered first: this page never takes that answer back, and
   await page.getByText("You accepted Maria", { exact: true }).waitFor();
   await other(page, "p-71/reopen");
   assert.deepEqual(page.errors, []);
+  await page.close();
+});
+
+test("a mail came after the page: Later does not hide it, and the page says why", async () => {
+  // The engine has a newer mail than the answer that the page has.
+  let came = false;
+  const page = await at(DESKTOP, { "senders/p-71": (p) => ({ ...p, newest: came ? p.newest : "m-60100" }) }, MARIA);
+  await button(page, "Later").click();
+  await page.getByRole("button", { name: /^Tomorrow/ }).click();
+  await page.getByRole("alert").getByText("This has a mail that you did not see. Look at it first.").waitFor();
+  await button(page, "Accept").waitFor();
+  came = true;
+  await page.clock.runFor(61_000);
+  await button(page, "Later").click();
+  await page.getByRole("button", { name: /^Tomorrow/ }).click();
+  await button(page, "Bring it back").waitFor();
+  assert.deepEqual(writes(page), ["later p-71 2026-11-17 m-60100", "later p-71 2026-11-17 m-60101"]);
+  await button(page, "Bring it back").click();
+  await button(page, "Ignore").waitFor();
   await page.close();
 });
 

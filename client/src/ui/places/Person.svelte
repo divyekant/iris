@@ -45,7 +45,7 @@
     answer(id, yes ? "Accepted" : "Ignored", doc, () => answerSender(id, verb, "waiting"), "done", { is: yes ? "accepted" : "declined" });
   }
   function wait(day: string) {
-    answer(id, backOn(day), doc, () => later(id, day), "later", { is: "later", day });
+    answer(id, backOn(day), doc, () => later(id, day, it?.newest ? [it.newest] : []), "later", { is: "later", day });
   }
   /** The decision that set the sender aside, as the page shows it: another window can have set another day since then. */
   const record = $derived(did.made ? did.made.record : it?.away?.record);
