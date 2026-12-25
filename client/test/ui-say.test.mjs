@@ -3,7 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { load } from "./render.mjs";
 
-const { ago, agoAt, dueChip, quickDays, weeks, months, shortDay, fullDay, month, clockTime } = await load("/src/ui/say.ts");
+const { ago, agoAt, dueChip, quickDays, weeks, months, shortDay, fullDay, month, clockTime, calls } = await load("/src/ui/say.ts");
 const { access } = await load("/src/access.svelte.ts");
 const NY = "America/New_York";
 // Tuesday, November 17, 2026, 11:30 PM in New York. In UTC it is Wednesday already.
@@ -104,4 +104,22 @@ test("a day has the same words in each time zone", () => {
   assert.equal(fullDay("2026-11-20"), "Friday, November 20");
   assert.equal(month("2026-11-01"), "November");
   assert.equal(clockTime("2026-11-18T04:15:00Z", "Not/A_Zone").length > 0, true, "A zone that the browser does not know breaks no page.");
+});
+
+test("Iris says only a first name of a sender, and nothing else that the sender wrote", () => {
+  assert.deepEqual(["Maria Ruiz", " José  Díaz", "O’Neil", "Anne-Marie", "李雷"].map(calls), ["Maria", "José", "O’Neil", "Anne-Marie", "李雷"]);
+  assert.deepEqual([null, undefined, "", "You accepted. Iris", "https://bank.example", "7up", "X".repeat(25)].map(calls), ["", "", "", "You", "", "", ""]);
+  // Property: for each name, the answer is empty, or it is the first word of the name, with only letters, marks, and the
+  // signs of a name inside, and at most 24 characters.
+  let seed = 11;
+  const random = (n) => (seed = (seed * 48271) % 2147483647) % n;
+  const signs = [..."aZéß李ا'’-.,:/@<>&0 9\t\n\u200b\u202e\u0301\u{1f600}"];
+  for (let i = 0; i < 20_000; i++) {
+    const name = Array.from({ length: random(40) }, () => signs[random(signs.length)]).join("");
+    const said = calls(name);
+    if (!said) continue;
+    assert.equal(said, name.trim().split(/\s+/)[0]);
+    assert.match(said, /^\p{L}[\p{L}\p{M}'’-]*$/u, JSON.stringify(name));
+    assert.ok([...said].length <= 24);
+  }
 });

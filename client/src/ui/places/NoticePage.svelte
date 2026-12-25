@@ -9,7 +9,7 @@
   import { sender } from "../mail";
   import { change } from "../motion";
   import { open } from "../nav.svelte.ts";
-  import { distrusted, leave, opened, reader, way, type Origin as Mail } from "../origin";
+  import { leave, opened, reader, unsure, way, type Origin as Mail } from "../origin";
   import Facts from "../parts/Facts.svelte";
   import Lost from "../parts/Lost.svelte";
   import Origin from "../parts/Origin.svelte";
@@ -36,7 +36,7 @@
   const undo = () => takeBack(id, doc, () => reopenNotice(id));
 
   const from = $derived(it?.message?.from);
-  const bad = $derived(!!it && distrusted(it.from));
+  const bad = $derived(!!it && unsure(it.from));
   const who = $derived(from ? sender(from, false, bad).name : (it?.title ?? ""));
   /** With a model that did not read it, the mail can be anything. So Iris gives no button for its page, and no words of it as its own. */
   const unknown = $derived(it?.checked === false);

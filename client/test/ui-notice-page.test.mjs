@@ -238,6 +238,9 @@ test("a notice of a dangerous mail shows the address, and gives no way to its pa
   assert.equal(await page.locator("article.page a[href]").count(), 0);
   assert.deepEqual(await steps(page), [["Done", "go"]]);
   await page.close();
+  const lost = await at(DESKTOP, { "messages/m-1": 503 }, NOTICE);
+  await lost.getByText(/results@clinic\.example\. You asked for this notice/).waitFor();
+  await lost.close();
 });
 
 test("the page of a code has the date of the mail provider, because the sender chooses the date of the mail", async () => {
@@ -250,7 +253,7 @@ test("the page of a code has the date of the mail provider, because the sender c
 
 test("a code of a dangerous mail: its page has the address of the sender, and nowhere the name", async () => {
   const issuer = { kind: "sender", sender: "p-5", name: "Northwind Bank", address: "codes@northwlnd.example" };
-  const as = (holds) => ({ "items/s-901": signal({ issuer }), "messages/m-55500": (m) => ({ ...m, from: issuer, holds, hostile: holds }) });
+  const as = (holds, more = {}) => ({ "items/s-901": signal({ issuer, title: "Northwind Bank verification", ...more }), "messages/m-55500": (m) => ({ ...m, from: issuer, holds, hostile: holds }) });
   const good = await at(DESKTOP, as([]), CODE);
   await good.getByRole("heading", { name: "Northwind Bank code" }).waitFor();
   await good.close();
@@ -259,7 +262,20 @@ test("a code of a dangerous mail: its page has the address of the sender, and no
   assert.match(await text(page), /codes@northwlnd\.example, /);
   // The mail itself says what its sender calls itself.
   assert.deepEqual((await text(page)).split("\n").filter((line) => line.includes("Northwind Bank") && !line.includes("Calls itself")), []);
+  await page.getByRole("heading", { name: "A login code", exact: true }).waitFor();
   await page.close();
+  const alert = await at(DESKTOP, as(["spoof"], { code: null, kind: "security", expires: null }), CODE);
+  await alert.getByRole("heading", { name: "An alert", exact: true }).waitFor();
+  assert.deepEqual((await text(alert)).split("\n").filter((line) => line.includes("Northwind Bank") && !line.includes("Calls itself")), []);
+  await alert.close();
+  // The page cannot know that a mail is dangerous when it does not load. So it says as little.
+  for (const [more, title] of [[{}, "A login code"], [{ code: null, kind: "security", expires: null }, "An alert"]]) {
+    const lost = await at(DESKTOP, { ...as(["spoof"], more), "messages/m-55500": 503 }, CODE);
+    await lost.getByRole("heading", { name: title, exact: true }).waitFor();
+    assert.match(await text(lost), /codes@northwlnd\.example, /);
+    assert.doesNotMatch(await text(lost), /Northwind Bank/);
+    await lost.close();
+  }
 });
 
 test("a page that opens again reads its mail again, so a mail that became dangerous has no link that opens", async () => {

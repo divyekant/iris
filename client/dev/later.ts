@@ -3,9 +3,10 @@
 // is away only while its day is after today, nothing new came, and it still waits.
 import type { Decided, DecisionPage, LaterPage, LaterThing } from "../src/api";
 
-/** A thing now: its title, if it waits for the person, and the newest event. The mark grows with each event. */
-export type Seen = { title: string | null; waits: boolean; mark: string | number };
-type Row = { n: number; id: string; until: string; since: string; mark: string | number; ended: boolean; back: boolean };
+/** A thing now: its title, if it waits for the person, and the newest event. The mark grows with each event. `mails`: those of a conversation, and the newest one of a sender. */
+export type Seen = { title: string | null; waits: boolean; mark: string | number; mails?: string[] };
+/** `until` is null for a conversation that is done until a new mail comes (R6-26). */
+type Row = { n: number; id: string; until: string | null; since: string; mark: string | number; ended: boolean; back: boolean };
 type Key = (string | number)[];
 
 export type World = {
@@ -19,6 +20,21 @@ export type World = {
   defer: (id: string, until: string) => boolean | string;
   undefer: (id: string) => boolean;
 };
+
+/** The body of a request as an object. Undefined: it is not JSON, or no object. */
+export function bodyOf(text: string): Record<string, unknown> | undefined {
+  try {
+    const body = JSON.parse(text);
+    return body && typeof body === "object" && !Array.isArray(body) ? body : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** An ID of the kind `p`, as `iris_store::parse_id`: its number is at most the highest `i64`. */
+const isId = (p: "m" | "v", id: unknown): id is string => typeof id === "string" && new RegExp(`^${p}-[1-9]\\d{0,18}$`).test(id) && BigInt(id.slice(2)) < 2n ** 63n;
+/** The IDs of mails (`seen`). The body of a request can hold anything. */
+export const areMails = (list: unknown): list is string[] => Array.isArray(list) && list.every((m) => isId("m", m));
 
 /** A real day, as `iris_changeset::is_date`: `Date` moves a day that is not there, so its text differs. */
 export function isDay(text: unknown): text is string {
@@ -69,15 +85,16 @@ export function laterOf(world: World, seed: Decided[]) {
   const hides = (r: Row) => {
     const seen = r.ended ? undefined : world.look(r.id);
     if (seen && (r.id.startsWith("w-") ? seen.mark !== r.mark : seen.mark > r.mark)) r.ended = true;
-    return !!seen && !r.ended && seen.waits && r.until > world.today();
+    return !!seen && !r.ended && seen.waits && (r.until === null || r.until > world.today());
   };
   const rowOf = (id: string) => rows.find((r) => r.id === id && hides(r));
   /** A decision on the thing ends its row (the triggers of migration 76). */
   const end = (id: string) => rows.filter((r) => r.id === id).forEach((r) => (r.ended = true));
 
+  const dated = () => rows.filter((r): r is Row & { until: string } => !!r.until && hides(r));
   const list = () =>
     [
-      ...rows.filter(hides).map((r) => ({ key: [r.until, 0, r.n], value: { id: r.id, title: world.look(r.id)!.title, until: r.until, since: r.since } as LaterThing })),
+      ...dated().map((r) => ({ key: [r.until, 0, r.n], value: { id: r.id, title: world.look(r.id)!.title, until: r.until, since: r.since } as LaterThing })),
       ...world.deferred().map((t) => ({ key: [t.until, 1, Number(t.id.slice(2))], value: t })),
     ].sort((a, b) => compare(a.key, b.key));
 
@@ -99,13 +116,13 @@ export function laterOf(world: World, seed: Decided[]) {
 
   /** POST /api/later and /api/later/remove, for the text of the body. */
   function post(path: string, text: string): [number, unknown] {
-    let body: { id?: unknown; until?: unknown; record?: unknown } | null;
+    let body: { id?: unknown; until?: unknown; record?: unknown; seen?: unknown } | null;
     try {
       body = JSON.parse(text);
     } catch {
       return [400, { error: "The body is not JSON." }];
     }
-    const { id, until, record: only } = body && typeof body === "object" ? body : {};
+    const { id, until, record: only, seen: saw } = body && typeof body === "object" ? body : {};
     if (typeof id !== "string") return [400, { error: "The body needs id." }];
     if (!/^(v|c|p|g|cs|j|rp|w)-[1-9]\d{0,17}$/.test(id)) return [400, { error: `"${id}" is not a thing that can go to Later` }];
     const missing: [number, unknown] = [404, { error: "Not found." }];
@@ -120,6 +137,7 @@ export function laterOf(world: World, seed: Decided[]) {
     }
     if (!isDay(until)) return [400, { error: "until must be a day (YYYY-MM-DD)" }];
     if (until <= world.today()) return [400, { error: "until must be a day after today" }];
+    if (saw != null && !(areMails(saw) && /^[vp]-/.test(id))) return [400, { error: "seen is for a conversation or a sender, with messages (m-103)" }];
     if (id.startsWith("c-")) {
       const done = world.defer(id, until);
       if (typeof done === "string") return [409, { error: done }];
@@ -128,22 +146,49 @@ export function laterOf(world: World, seed: Decided[]) {
     const seen = world.look(id);
     if (!seen) return missing;
     if (!seen.waits) return [409, { error: "This does not wait for you now. Look at the brief again." }];
-    let row = rowOf(id);
-    const changed = row?.until !== until;
-    if (!row || changed) {
-      end(id);
-      const made: Row = { n: rows.length, id, until, since: new Date().toISOString(), mark: seen.mark, ended: false, back: false };
-      rows.push((row = made));
-      record(() => ({ kind: "later", decision: "later", id, title: world.look(id)?.title ?? null, count: 1, until, undone: made.back, undo: hides(made) ? { path: "/api/later/remove", body: { id, record: made.n + 1 } } : null }), made.since);
-    }
+    if (areMails(saw) && seen.mails?.some((m) => !saw.includes(m))) return [409, { error: "This has a mail that you did not see. Look at it first." }];
+    const changed = rowOf(id)?.until !== until;
+    const row = put(id, until, seen);
     return [200, { id, title: seen.title, until, since: row.since, record: changed ? row.n + 1 : null }];
   }
+  /** The row of the thing until this day. A new one ends the row before it. */
+  function put(id: string, until: string | null, seen: Seen): Row {
+    const row = rowOf(id);
+    if (row?.until === until) return row;
+    end(id);
+    const made: Row = { n: rows.length, id, until, since: new Date().toISOString(), mark: seen.mark, ended: false, back: false };
+    rows.push(made);
+    record(() => ({ kind: "later", decision: until ? "later" : "done", id, title: world.look(id)?.title ?? null, count: 1, until, undone: made.back, undo: hides(made) ? { path: "/api/later/remove", body: { id, record: made.n + 1 } } : null }), made.since);
+    return made;
+  }
+  /** POST /api/items/{id}/done (R6-26), for the text of the body: the conversation is away until a new mail comes. */
+  function done(id: string, text: string): [number, unknown] {
+    const body = bodyOf(text);
+    if (!body) return [400, { error: "The body is not a JSON object." }];
+    const strange = Object.keys(body).find((name) => name !== "seen");
+    if (strange !== undefined) return [400, { error: `unknown field \`${strange}\`` }];
+    const saw = body.seen;
+    if (!areMails(saw)) return [400, { error: "The body needs seen, with messages (m-103)." }];
+    if (!isId("v", id)) return [400, { error: `"${id}" is not a conversation` }];
+    const it = world.look(id);
+    if (!it) return [404, { error: "Not found." }];
+    // It is done already, or it does not wait.
+    if (!it.waits || rowOf(id)?.until === null) return [200, { id, done: false, record: null }];
+    if (it.mails?.some((m) => !saw.includes(m))) return [409, { error: "This conversation has a mail that you did not see. Look at it first." }];
+    return [200, { id, done: true, record: put(id, null, it).n + 1 }];
+  }
+
+  /** How the thing is away now, for its page. */
+  const awayOf = (id: string) => {
+    const row = rowOf(id);
+    return row ? { until: row.until, record: row.n + 1 } : null;
+  };
 
   /** `later` of the brief: the first 20 things, and the days that the client applies itself. */
   const inBrief = () => ({
     ...(later(new URLSearchParams("limit=20"))[1] as LaterPage),
-    away: Object.fromEntries(rows.filter((r) => !r.id.startsWith("v-") && hides(r)).map((r) => [r.id, r.until])),
+    away: Object.fromEntries(dated().filter((r) => !r.id.startsWith("v-")).map((r) => [r.id, r.until])),
   });
 
-  return { later, decisions, post, inBrief, record, end, isAway: (id: string) => !!rowOf(id) };
+  return { later, decisions, post, inBrief, record, end, done, isAway: (id: string) => !!rowOf(id), awayOf };
 }

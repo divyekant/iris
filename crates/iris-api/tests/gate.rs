@@ -1045,6 +1045,70 @@ async fn one_sender_has_its_answer_and_its_mail_also_on_no_list() {
     );
 }
 
+/// Two windows show the same sender. An answer never takes back an answer that
+/// its window did not show, and only the call that changed the answer says so.
+#[tokio::test]
+async fn an_answer_names_the_answer_that_the_person_saw() {
+    let g = Gate::new("was");
+    let s = sample(&g);
+    let page = format!("/api/senders/{}", s.ana);
+    let states = ["waiting", "accepted", "declined"];
+    for now in states {
+        for was in states {
+            for (verb, to) in [
+                ("accept", "accepted"),
+                ("decline", "declined"),
+                ("reopen", "waiting"),
+            ] {
+                // An accepted sender is not at the gate, so only `reopen` can come first.
+                if now == "accepted" && verb == "decline" {
+                    continue;
+                }
+                g.answer(&s.ana, "reopen").await;
+                if now != "waiting" {
+                    let first = if now == "accepted" {
+                        "accept"
+                    } else {
+                        "decline"
+                    };
+                    assert_eq!(g.answer(&s.ana, first).await.1["changed"], true);
+                }
+                let decided = || g.one::<i64>("SELECT count(*) FROM sender_decision");
+                let n = decided();
+                let (code, v) = g.answer(&s.ana, &format!("{verb}?was={was}")).await;
+                let after = g.get(&page).await["answer"].clone();
+                let case = format!("{now}, {verb} from {was}: {v}");
+                if now == to {
+                    assert_eq!(
+                        (code, &v["changed"]),
+                        (StatusCode::OK, &json!(false)),
+                        "{case}"
+                    );
+                    assert_eq!(after, now, "{case}");
+                } else if now == was {
+                    assert_eq!(
+                        (code, &v["changed"]),
+                        (StatusCode::OK, &json!(true)),
+                        "{case}"
+                    );
+                    assert_eq!(after, to, "{case}");
+                } else {
+                    assert_eq!(code, StatusCode::CONFLICT, "{case}");
+                    assert_eq!(after, now, "{case}");
+                }
+                assert_eq!(decided() - n, i64::from(v["changed"] == true), "{case}");
+            }
+        }
+    }
+    for bad in ["accept?was=yes", "accept?was=", "accept?is=waiting"] {
+        assert_eq!(
+            g.answer(&s.ana, bad).await.0,
+            StatusCode::BAD_REQUEST,
+            "{bad}"
+        );
+    }
+}
+
 #[tokio::test]
 async fn trust_takes_a_near_copy_out_of_quarantine_and_reopen_undoes_it() {
     // Issue #49.

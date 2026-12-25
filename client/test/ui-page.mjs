@@ -31,6 +31,7 @@ export async function serve(name) {
     };
     return page;
   };
+  process.env.IRIS_DEV_TODAY = NOW.slice(0, 10);
   const vite = await createServer({
     root: new URL("..", import.meta.url).pathname,
     mode: "fixtures",
