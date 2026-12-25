@@ -51,7 +51,7 @@
 
 {#if out}
   <div class="leaves" bind:this={box}>
-    <Mine title="Your {reply.remind ? 'reminder' : 'reply'} to {reply.names(out.to)}" {note} text={out.body} step={stop}>
+    <Mine title="Your {reply.kind} to {reply.names(out.to)}" {note} text={out.body} step={stop}>
       {#if out.form?.cc.length}<small class="fine muted">Cc {out.form.cc.join(", ")}</small>{/if}
       {#if out.form?.bcc?.length}<small class="fine muted">Bcc {out.form.bcc.join(", ")}</small>{/if}
       {#if out.form?.files?.length}<small class="fine muted">{fileLine(out.form.files)}</small>{/if}

@@ -30,7 +30,7 @@ pub const ALL: [&str; 8] = [V, C, P, G, CS, J, RP, W];
 
 pub struct Later {
     pub store: Arc<Store>,
-    dir: std::path::PathBuf,
+    pub dir: std::path::PathBuf,
 }
 
 impl Drop for Later {

@@ -188,8 +188,8 @@ that takes the decision back now.
 | `item` | the state verb | `ledger.at` of an applied or undone entry that the person decided | `/api/ledger/{id}/undo`, while `ledger_can_undo` has the entry |
 | `sender` | `accept`, `decline`, `trust`, `reopen` | the new table `sender_decision` | `/api/senders/{id}/reopen`, for the newest decision of a sender if it is not `reopen` |
 | `change` | `deny` | `changeset_action.decided_at` of the actions in `denied` with `decided_by = 'person'`, by change and time. An action that the engine denied is not in the list and not in `count` | `null` |
-| `topic` | `accept`, `decline` | `matter.decided_at` of a matter that Iris proposed | `null` |
-| `rule` | `accept`, `dismiss` | `rule_proposal.updated_at` | `/api/policy/remove` for an accepted rule that the active policy has |
+| `topic` | `accept`, `decline` | the new table `matter_decision`: the answer to a matter that Iris or an agent proposed | `null` |
+| `rule` | `accept`, `dismiss` | `rule_proposal.updated_at` | `/api/policy/remove` for an accepted rule that the active policy has, while `policy.toml` is the active policy |
 | `watch` | `close` | the new column `watch.removed_at` | `/api/watches/{id}/restore` |
 | `later` | `later` | `later.since` | `/api/later/remove`, while the thing is away |
 
@@ -198,6 +198,12 @@ that takes the decision back now.
   deletes the rows with the sender. The migration copies each accept, trust and decline
   that `sender` holds, with its stored time. An older reopen has no time, so it is not in
   the list.
+- `matter_decision(id, matter_id, decision, at)` gets one row from a trigger when a proposal
+  becomes `confirmed` or `declined`. `matter` cannot be the source: the delete of a
+  confirmed topic replaces its time, or deletes the row. An accepted topic that the person
+  deleted has `undone: true`, and `id` and `title` are `null` when its row is gone. The
+  migration copies each decision that `matter` holds. For a topic deleted before the
+  migration, that is a `decline` with the time of the delete: the store cannot tell the two.
 - `POST /api/watches/{id}/remove` sets `removed_at` in place of the delete. Each read of
   a watch, the check for new mail and the limit of 100 leave a removed watch out. So a
   removed watch gets no match, and its place is free. `POST /api/watches/{id}/restore`
