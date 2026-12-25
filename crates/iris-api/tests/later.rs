@@ -2,7 +2,7 @@
 //! the person sets a thing of the brief aside until a day.
 
 use iris_api::gate::{answer, gate_page};
-use iris_api::{brief_section, later, remove_later, set_later, Brief, Error};
+use iris_api::{brief_section, later, remove_later, rest, set_later, Brief, Error};
 use iris_changeset::{ActionId, Verb};
 use serde_json::{json, Map, Value};
 
@@ -669,4 +669,111 @@ async fn the_endpoints_set_list_and_remove() {
     }
     let (_, page) = call(&l.store, "GET", "/api/later", "").await;
     assert_eq!(page["count"], json!(1));
+}
+
+/// "Done" on a conversation: it is away with no day, it is not a thing of
+/// Later, and a new mail or the person brings it back.
+#[test]
+fn a_done_conversation_waits_for_a_new_mail() {
+    let l = Later::new("done");
+    let v = || shown(&l.brief(NOW)).contains(&V);
+    let away = || {
+        serde_json::to_value(iris_api::last_decision(&l.store, V, NOW).unwrap().unwrap()).unwrap()
+            ["away"]
+            .clone()
+    };
+    assert_eq!(away(), Value::Null);
+    assert!(rest(&l.store, V, "m-1", NOW).unwrap());
+    assert!(!v());
+    assert_eq!(away(), json!({ "until": null }));
+    let b = l.brief(NOW);
+    assert!(things(&b).is_empty() && b.later.away.is_empty());
+    assert_eq!(later(&l.store, NOW, 50, None).unwrap().count, 0);
+    // The same request again adds no row.
+    assert!(rest(&l.store, V, "m-1", NOW + 1).unwrap());
+    assert_eq!(l.one::<i64>("SELECT count(*) FROM later"), 1);
+    // No day brings it back.
+    assert!(!shown(&l.brief(NOW + 400 * DAY)).contains(&V));
+    // The person does.
+    assert!(remove_later(&l.store, V, NOW).unwrap());
+    assert!(v());
+    assert_eq!(away(), Value::Null);
+    // A mail of another thread does not, a mail of this one does.
+    assert!(rest(&l.store, V, "m-1", NOW).unwrap());
+    l.mail(9, "zoe@fabrikam.example");
+    assert!(!v());
+    l.mail(1, "dee@contoso.example");
+    assert!(v());
+    assert_eq!(away(), Value::Null);
+}
+
+/// A day and "done" take the place of each other, also the other way.
+#[test]
+fn done_and_a_day_replace_each_other() {
+    let l = Later::new("done-day");
+    l.set(V, TOMORROW).unwrap().unwrap();
+    assert!(rest(&l.store, V, "m-1", NOW).unwrap());
+    assert!(things(&l.brief(NOW)).is_empty());
+    l.set(V, TOMORROW).unwrap().unwrap();
+    assert_eq!(things(&l.brief(NOW)), [V]);
+    assert_eq!(
+        l.one::<i64>("SELECT count(*) FROM later WHERE ended_at IS NULL"),
+        1
+    );
+}
+
+/// A mail that the person did not see never goes away with the conversation.
+#[test]
+fn done_refuses_what_the_person_did_not_see() {
+    let l = Later::new("done-refuse");
+    l.mail(1, "dee@contoso.example");
+    let e = |id: &str, last: &str| rest(&l.store, id, last, NOW);
+    assert!(matches!(e(V, "m-1"), Err(Error::Conflict(_))));
+    assert_eq!(l.one::<i64>("SELECT count(*) FROM later"), 0);
+    for (id, last) in [(C, "m-3"), (P, "m-2"), ("v", "m-1"), (V, "4"), (V, "m-2")] {
+        assert!(matches!(e(id, last), Err(Error::Query(_))), "{id} {last}");
+    }
+    assert!(!e("v-99", "m-1").unwrap());
+    assert!(e(V, "m-4").unwrap());
+    // The day that says "no day" is not a day of the person.
+    for day in ["9999-12-31", "9999-12-30"] {
+        let r = l.set(W, day);
+        assert_eq!(r.is_ok(), day == "9999-12-30", "{day}");
+    }
+    // A muted conversation does not wait, so there is nothing to end.
+    let m = Later::new("done-muted");
+    m.exec("UPDATE item SET status = 'muted' WHERE id = 1");
+    assert!(rest(&m.store, V, "m-1", NOW).unwrap());
+    assert_eq!(m.one::<i64>("SELECT count(*) FROM later"), 0);
+    // The person knows their own mail.
+    let o = Later::new("done-own");
+    o.mail(1, "owner@example.com");
+    o.exec("INSERT INTO label(id, account_id, provider_id, name, kind) VALUES (99, 1, 'SENT', 'SENT', 'system')");
+    o.exec("INSERT INTO message_label(message_id, label_id) VALUES (4, 99)");
+    assert!(rest(&o.store, V, "m-1", NOW).unwrap());
+    assert!(!shown(&o.brief(NOW)).contains(&V));
+}
+
+#[tokio::test]
+async fn done_over_http() {
+    let l = Later::new("done-http");
+    let s = &l.store;
+    let (code, b) = call(s, "POST", "/api/items/v-1/done", r#"{"last":"m-1"}"#).await;
+    assert_eq!((code, b), (200, json!({ "id": "v-1" })));
+    let (code, b) = call(s, "GET", "/api/items/v-1/undo", "").await;
+    assert_eq!(
+        (code, b),
+        (200, json!({ "entry": null, "away": { "until": null } }))
+    );
+    for (uri, body, want) in [
+        ("/api/items/v-9/done", r#"{"last":"m-1"}"#, 404),
+        ("/api/items/v-1/done", r#"{}"#, 400),
+        ("/api/items/v-1/done", r#"{"last":"m-1","until":"x"}"#, 400),
+        ("/api/items/c-2/done", r#"{"last":"m-3"}"#, 400),
+    ] {
+        assert_eq!(call(s, "POST", uri, body).await.0, want, "{uri} {body}");
+    }
+    let (code, _) = call(s, "POST", "/api/later/remove", r#"{"id":"v-1"}"#).await;
+    assert_eq!(code, 200);
+    assert!(shown(&l.brief(NOW)).contains(&V));
 }

@@ -112,6 +112,16 @@ CREATE UNIQUE INDEX later_now ON later(kind, row_id) WHERE ended_at IS NULL;
 The rows stay as the record of the decisions. A row holds no text of a mail. There is no
 foreign key: a row whose thing is gone does not wait, so no list of Later shows it.
 
+**Done with a conversation.** A conversation has no verb that ends it: `mute` also hides
+the next mail. So "Done" is a row of `later` with the day `9999-12-31`, which means "until
+a new mail comes". The mark, the triggers and `settle_later` do the rest, so a mail that
+comes after it brings the conversation back. The lists of Later, their counts and the brief
+leave these rows out. `POST /api/later` refuses that day, so no person can set it.
+`POST /api/items/{id}/done {"last"}` adds the row. `last` is the newest mail that the person
+saw. If a newer mail of another person came, the answer is a 409 and nothing is written: a mail that the
+person did not see never goes away. A retry changes nothing. `POST /api/later/remove` takes
+it back, and `GET /api/items/{id}/undo` says how the conversation is away.
+
 A commitment has no row. Its status `deferred` and its field `deferred_until` are the one
 source, as now.
 

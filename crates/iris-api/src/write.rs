@@ -456,6 +456,35 @@ const ANSWERABLE: &str = concat!(
     iris_store::draft_or_copy!("m")
 );
 
+/// If the thread of the conversation `item` has a mail of another person that
+/// the reply form shows below the mail `last`. The person knows their own
+/// mail. `None`: `last` is not a mail of that thread.
+pub(crate) fn mail_after(c: &Connection, item: i64, last: i64) -> iris_store::Result<Option<bool>> {
+    let seen: Option<(i64, Option<i64>)> = c
+        .query_row(
+            "SELECT l.thread_id, l.internal_date
+               FROM item_source os JOIN message om ON om.id = os.message_id
+               JOIN message l ON l.thread_id = om.thread_id
+              WHERE os.item_id = ?1 AND os.role = 'origin' AND l.id = ?2",
+            [item, last],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?;
+    let Some((thread, at)) = seen else {
+        return Ok(None);
+    };
+    Ok(Some(c.query_row(
+        &format!(
+            "SELECT EXISTS (SELECT 1 {ANSWERABLE}
+               AND NOT EXISTS (SELECT 1 FROM message_label ml JOIN label l ON l.id = ml.label_id
+                                WHERE ml.message_id = m.id AND l.provider_id = 'SENT')
+               AND (coalesce(m.internal_date, 0), m.id) > (coalesce(?2, 0), ?3))"
+        ),
+        rusqlite::params![thread, at, last],
+        |r| r.get(0),
+    )?))
+}
+
 /// The conversation above the reply form: the newest [`CONVERSATION`]
 /// answerable mails of the thread, oldest first, and the count of the older
 /// ones. The last mail is the parent. Mail text is data: the client shows it

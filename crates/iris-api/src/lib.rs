@@ -48,7 +48,7 @@ pub use drafts::write_drafts;
 pub use export::{export, Exported};
 pub use jobs::*;
 pub use later::{
-    later, remove_later, set_later, settle_later, Later, LaterPage, Thing, LATER_IN_BRIEF,
+    later, remove_later, rest, set_later, settle_later, Later, LaterPage, Thing, LATER_IN_BRIEF,
 };
 pub use ledger::{
     dismiss_unconfirmed, entry_messages, ledger, undo_entry, unknown_messages, LedgerEntry,
@@ -197,6 +197,7 @@ fn routes(
             "/api/items/{id}/undo",
             get(get_item_undo).post(post_item_undo),
         )
+        .route("/api/items/{id}/done", post(post_done))
         .route("/api/items/{id}/{verb}", post(post_verb))
         .route("/api/search", get(get_search))
         .route("/api/changesets", get(get_changesets))
@@ -820,7 +821,7 @@ async fn post_verb(
 /// The ledger entry of the last decision on the item, if the person can take
 /// it back now.
 async fn get_item_undo(State(s): State<Arc<Store>>, Path(id): Path<String>) -> Result<Response> {
-    Ok(last_decision(&s, &id)?.map_or_else(not_found, |u| Json(u).into_response()))
+    Ok(last_decision(&s, &id, now_ms())?.map_or_else(not_found, |u| Json(u).into_response()))
 }
 
 /// The person takes back a decision on the item. The answer is the item after it.
@@ -1459,6 +1460,25 @@ async fn post_later(
     let b = body(b)?;
     let done = set_later(&s, &b.id, &b.until, now_ms())?;
     Ok(done.map_or_else(not_found, |t| Json(t).into_response()))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DoneBody {
+    last: String,
+}
+
+/// The person is done with a conversation until a new mail comes.
+async fn post_done(
+    State(s): State<Arc<Store>>,
+    Path(id): Path<String>,
+    b: std::result::Result<Json<DoneBody>, JsonRejection>,
+) -> Result<Response> {
+    let b = body(b)?;
+    if !rest(&s, &id, &b.last, now_ms())? {
+        return Ok(not_found());
+    }
+    Ok(Json(serde_json::json!({ "id": id })).into_response())
 }
 
 #[derive(Deserialize)]

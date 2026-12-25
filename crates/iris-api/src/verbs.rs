@@ -95,17 +95,32 @@ fn row(store: &iris_store::Store, id: &str) -> Result<Option<i64>> {
 /// The ledger entry (`l-<n>`) of the last decision on the item `id`, if the
 /// person can take it back now (`iris_apply::last_decision`), in `entry`. The
 /// outer `None`: no item has the ID.
-pub fn last_decision(store: &iris_store::Store, id: &str) -> Result<Option<Undo>> {
+pub fn last_decision(store: &iris_store::Store, id: &str, now: i64) -> Result<Option<Back>> {
     let Some(row) = row(store, id)? else {
         return Ok(None);
     };
-    let entry = store.read(|c| iris_apply::last_decision(c, row))?;
-    Ok(Some(Undo {
+    let (entry, away) = store.read_snapshot(|c| {
+        Ok((
+            iris_apply::last_decision(c, row)?,
+            crate::later::conversation_away(c, row, now)?,
+        ))
+    })?;
+    Ok(Some(Back {
         entry: entry.map(|n| format!("l-{n}")),
+        away,
     }))
 }
 
-/// The answer of `GET /api/items/{id}/undo`, and the body of the POST.
+/// The answer of `GET /api/items/{id}/undo`: the ways back from what the
+/// person did with the item. `away`: the person set the conversation aside,
+/// and `POST /api/later/remove` brings it back.
+#[derive(Debug, Serialize)]
+pub struct Back {
+    pub entry: Option<String>,
+    pub away: Option<crate::later::Away>,
+}
+
+/// The body of `POST /api/items/{id}/undo`.
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Undo {
