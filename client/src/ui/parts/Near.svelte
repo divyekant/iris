@@ -7,19 +7,25 @@
   import { change } from "../motion";
   import Icon from "./Icon.svelte";
   let {
-    title, rows,
+    title, note = "", rows,
   }: {
     /** Fixed words of Iris. */
     title: string;
+    /** A line of Iris below the title. */
+    note?: string;
     rows: NearRow[];
   } = $props();
+  // The arrow stays on the line of the last letter. A letter can be more than one character.
+  const letters = new Intl.Segmenter();
+  const cut = (name: string) => [...letters.segment(name)].at(-1)?.index ?? 0;
 </script>
 
 <section>
   <h2 class="voice">{title}</h2>
+  {#if note}<p class="fine muted">{note}</p>{/if}
   {#each rows as { id, title: name, sub, act } (id)}
     <button type="button" onclick={() => change(act)}>
-      <strong>{name}<Icon name="ahead" size={12} line={2.4} /></strong>
+      <strong>{name.slice(0, cut(name))}<span>{name.slice(cut(name))}<Icon name="ahead" size={12} line={2.4} /></span></strong>
       {#if sub}<small class="fine muted">{sub}</small>{/if}
     </button>
   {/each}
@@ -46,6 +52,9 @@
   strong {
     font-weight: 500;
     line-height: 1.25rem;
+  }
+  span {
+    white-space: nowrap;
   }
   strong :global(svg) {
     display: inline-block;

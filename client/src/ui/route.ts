@@ -36,7 +36,7 @@ const THING = "(?:c|cs|d|f|g|j|l|m|n|p|r|s|v|w)-[1-9]\\d{0,17}";
 // A page is a thing, or a word for a page of Iris. Each other text opens no page.
 const PAGE = new RegExp(
   `^(?:${THING}|write(?:/[td]-[1-9]\\d{0,17})?|give/[cv]-[1-9]\\d{0,17}|bundle/[1-9]\\d{0,9}|job/new|ignored|held|handled|hidden|ask|setup` +
-    `|mode|rules|rule/(?:new|[1-9]\\d{0,9})|accounts|account/(?:new|[1-9]\\d{0,9})|zone|model|measures|type/[a-z_]+)$`,
+    `|mode|rules|rule/(?:new|[1-9]\\d{0,9})|suggested/[1-9]\\d{0,9}|accounts|account/(?:new|[1-9]\\d{0,9})|zone|model|measures|type/[a-z_]+)$`,
 );
 
 const isPlace = (name: string): name is Place => (PLACES as readonly string[]).includes(name);
@@ -113,7 +113,7 @@ export function former({ place, list, page }: Spot): string {
   if (kind === "write") return `#/${page}`;
   if (kind === "type") return `#/records/${rest}`;
   if (kind === "ignored") return "#/brief/declined";
-  if (kind === "rule") return "#/rules";
+  if (kind === "rule" || kind === "suggested") return "#/rules";
   if (kind === "account") return "#/accounts";
   if (kind === "job") return "#/jobs";
   if (["handled", "ask", "setup", "rules", "accounts", "measures"].includes(kind)) return `#/${kind}`;
