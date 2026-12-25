@@ -1,7 +1,7 @@
 // What stands in the brief, and in which group (docs/specs/2026-12-25-new-look.md, "The groups of the
 // brief"). Pure functions: from the answers of the engine to the rows of the list. A thing is in one
 // group only. A source that has more things than it gave says how many.
-import type { Action, Brief, Changeset, DraftView, GatePage, Item, Job, LaterThing, MatterList, Party, Policy, Section, Status } from "../api";
+import type { Action, Brief, Bundle, Changeset, DraftView, GatePage, Item, Job, LaterThing, MatterList, Party, Policy, Section, Status } from "../api";
 import { capital, daysFrom, due, initials, liveCode, money, other, party, PROVIDER, unexpired } from "../format";
 import type { Idle } from "../jobs";
 import type { NoticePage } from "../notices";
@@ -76,7 +76,7 @@ const trouble: FaceLook = { text: "!", square: true, tone: "fix" };
 export const from = (address: { name?: string | null; address?: string | null }): Party => ({ kind: "sender", name: address.name ?? undefined, address: address.address ?? undefined });
 const parts = (...words: (string | undefined | false)[]) => words.filter(Boolean).join(", ");
 const time = (value: string | undefined | null) => (value ? Date.parse(value) || 0 : 0);
-const dueTime = (item: Item | Job) => {
+export const dueTime = (item: Item | Job) => {
   const value = typeof item.due === "string" ? item.due : (item.due?.date ?? item.due?.at);
   return value ? Date.parse(value) || Infinity : Infinity;
 };
@@ -153,6 +153,16 @@ export function row(item: Item, now = new Date()): Thing {
 
 /** What a job wants from the person now. `session`: the last one, when nobody works on it. */
 export const jobVersion = (job: Pick<Job, "updated" | "state">, session?: string): string => (job.state === "working" ? `${job.updated} ${session ?? ""}` : job.updated);
+
+/** The mails that a rule of the person puts together. */
+export function bundle(b: Bundle): Thing {
+  const names = [...new Set(b.items.map((i) => party(i.publisher ?? i.issuer ?? other(i))).filter(Boolean))];
+  return { id: `bundle/${b.rule}`, title: b.name, sub: names.length > 3 ? `${names.slice(0, 2).join(", ")} and ${names.length - 2} more` : list(names), face: { icon: "mail", square: true }, chip: { text: b.count.toLocaleString("en-US"), tone: "plain" } };
+}
+
+/** The day that brings back a thing that the person set aside. The engine opens it a moment after this day starts, so the day can be over here. */
+export const back = (until: string, now: Date): ChipLook | undefined => (daysFrom(until, now) > 0 ? dueChip({ date: until }, now) : { text: "Today" });
+
 /** The words that ask. An agent tells the story first, and the page has all of it. */
 export const asks = (question: string) => question.trim().split(/(?<=[.?!])\s+/).filter((part) => part.endsWith("?")).at(-1) ?? question;
 /** Iris asks this at the due date of each job (`DUE_QUESTION` of iris-job), so the row says which job it is. */
@@ -200,9 +210,7 @@ const ASIDE: Record<string, [sub: string, icon: IconName]> = {
 function aside({ id, title, until, direction }: LaterThing, now: Date): Thing {
   const [kind, n] = id.split("-");
   const [sub, icon] = (direction === "owed_to_you" ? ["You wait for this", "clock"] as const : ASIDE[kind]) ?? ["", "clock"];
-  // The engine opens a commitment a moment after its day starts, so the day can be over here.
-  const chip = daysFrom(until, now) > 0 ? dueChip({ date: until }, now) : { text: "Today" };
-  return { id: kind === "rp" ? `suggested/${n}` : id, title: title || sub, sub: title ? sub : "", face: { icon, square: true }, chip, of: "later" };
+  return { id: kind === "rp" ? `suggested/${n}` : id, title: title || sub, sub: title ? sub : "", face: { icon, square: true }, chip: back(until, now), of: "later" };
 }
 
 /** The sources without what the person set aside. The engine leaves it out of the brief. The other lists still give it, or their answer is older than the brief. */
@@ -329,10 +337,7 @@ export function groups(sources: Sources, now = new Date()): Group[] {
     ...(s.policy?.proposals ?? []).map((p): Thing => ({ id: `suggested/${p.id}`, title: `${p.rule.name}?`, sub: `You ${p.kind === "choices" ? "skipped" : "approved"} this ${things(p.approvals, "time")}`, face: { icon: "rules", square: true } })),
   ];
 
-  const bundles = (brief.bundles ?? []).filter((b) => b.count).map((b): Thing => {
-    const names = [...new Set(b.items.map((i) => party(i.publisher ?? i.issuer ?? other(i))).filter(Boolean))];
-    return { id: `bundle/${b.rule}`, title: b.name, sub: names.length > 3 ? `${names.slice(0, 2).join(", ")} and ${names.length - 2} more` : list(names), face: { icon: "mail", square: true }, chip: { text: b.count.toLocaleString("en-US"), tone: "plain" } };
-  });
+  const bundles = (brief.bundles ?? []).filter((b) => b.count).map(bundle);
   const letters = [...brief.feed.items].sort((a, b) => time(b.published) - time(a.published));
   all["To read"] = [
     ...other2.filter((i) => i.kind !== "security").map(signal),
