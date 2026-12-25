@@ -17,7 +17,6 @@
   const newest = $derived(thread.turns.at(-1));
   const older = $derived(thread.turns.slice(0, -1));
   const mails = $derived(sources(thread.turns));
-  const number = (s: AskSource) => mails.findIndex((m) => m.id === s.message.id) + 1;
   // As the engine counts them: a picture such as 🙂 is one character.
   const size = $derived([...thread.draft.trim()].length);
   const long = $derived(size > LONGEST);
@@ -35,6 +34,17 @@
     }
     seen = newest;
   });
+
+  /** Two marks can stand side by side, or one above the other. A press opens the one that is nearest, and a key opens its own. */
+  function press(e: MouseEvent & { currentTarget: HTMLElement }) {
+    const far = (mark: Element) => {
+      const { x, y, width, height } = mark.getBoundingClientRect();
+      return Math.hypot(e.clientX - x - width / 2, e.clientY - y - height / 2);
+    };
+    const all = [...e.currentTarget.closest("p")!.querySelectorAll<HTMLElement>(".mark")];
+    const mark = e.detail ? all.reduce((a, b) => (far(b) < far(a) ? b : a)) : e.currentTarget;
+    open(mark.dataset.mail!);
+  }
 
   function send() {
     if (long) tell({ text: "This question is too long", about: `Write at most ${LONGEST} characters.`, bad: true });
@@ -55,13 +65,17 @@
   $effect(() => called(newest ? "The answer" : "Ask"));
 </script>
 
+{#snippet number({ message, stranger }: AskSource)}
+  {@const n = mails.findIndex((m) => m.id === message.id) + 1}
+  <button type="button" class="mark" data-mail={message.id} aria-label="Mail {n}: {mails[n - 1].title}{stranger ? '. You do not know this sender' : ''}" onclick={press}>{n}</button>
+{/snippet}
 {#snippet said({ answer, error }: Turn)}
   {#if error}
     <p>{error}</p>
   {:else if answer?.answer == null}
     <p>{answer?.read ? "Your mail does not answer this question." : "Iris found no mail for this question."}</p>
   {:else}
-    <p>{#each saying(answer.answer, answer.sources) as { text, last, marks }, k (k)}{text}{#if marks.length}<span class="whole">{last}{#each marks as mark, m (m)}{@const n = number(mark)}<button type="button" class="mark" aria-label="Mail {n}: {mails[n - 1].title}{mark.stranger ? '. You do not know this sender' : ''}" onclick={() => open(mark.message.id)}>{n}</button>{/each}</span>{/if}{/each}</p>
+    <p>{#each saying(answer.answer, answer.sources) as { text, last, marks }, k (k)}{text}{#if marks.length}<span class="whole">{last}{@render number(marks[0])}</span>{#each marks.slice(1) as mark, m (m)}{@render number(mark)}{/each}{/if}{/each}</p>
   {/if}
   {#if answer?.read}<p class="fine muted">Iris read {answer.read} {answer.read === 1 ? "mail" : "mails"}.{#if cost(answer.cost_micro_usd)}{" "}{cost(answer.cost_micro_usd)}.{/if}</p>{/if}
 {/snippet}
@@ -135,6 +149,13 @@
     line-height: 1;
     vertical-align: 2px;
     transition: background var(--time-fast) var(--ease);
+  }
+  /* Under a finger, two marks side by side are 44px apart. */
+  @media (any-pointer: coarse) {
+    .whole + :global(.mark),
+    .mark + :global(.mark) {
+      margin-left: 20px;
+    }
   }
   .mark:hover {
     background: var(--color-primary);
