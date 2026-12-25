@@ -266,6 +266,8 @@ export class Reply {
 
   /** The mail changed. A new mail gets a new key, and the warnings of the old one are over. */
   #changed(): void {
+    // From the first word on, the account of a new mail is a choice of the person, also when that account cannot send later.
+    if (!this.thread && !this.#account && this.touched) this.#account = this.from;
     const { to, cc, bcc } = this.people;
     // The same text as the old look makes, so that a mail that it kept has its key here too.
     const sig = (parent = "") => JSON.stringify([this.thread ? [this.thread, parent] : this.from, to.list, cc.list, bcc.list, this.files.map((f) => [f.sha256, f.name, f.type]), this.subject, this.#body, this.#target()]);
@@ -342,6 +344,7 @@ export class Reply {
     this.#wrong = "";
     const turn = this.#turn;
     for (const file of files) {
+      if (turn !== this.#turn) break;
       if (file.size > MOST) {
         this.#wrong = `${file.name} is larger than 4 MB. Iris cannot send it.`;
         continue;
@@ -356,7 +359,7 @@ export class Reply {
       } catch (e) {
         if (turn === this.#turn) this.#wrong = `${file.name}: ${own(e)}`;
       } finally {
-        this.adding--;
+        if (turn === this.#turn) this.adding--;
       }
     }
     this.#rest();
@@ -541,7 +544,8 @@ export class Reply {
         void this.at?.start?.again();
       });
     }
-    if (this.opened && !this.opened.change && !state.change) {
+    // The engine knows if the draft can change now. Before it made a draft of this mail, the draft that the person opened is as it was.
+    if (this.opened && !(state.draft ? state.change : this.opened.change)) {
       keep(`${this.#place}.taken`);
       return change(() => (this.over = true));
     }
@@ -576,6 +580,7 @@ export class Reply {
   }
   #empty(): void {
     this.#turn++;
+    this.adding = 0;
     this.people = { to: { list: [], text: "" }, cc: { list: [], text: "" }, bcc: { list: [], text: "" } };
     [this.files, this.subject, this.#body, this.#from, this.#wrote, this.#draft, this.#intent, this.#tried, this.#part] = [[], "", "", undefined, undefined, null, "", undefined, false];
     [this.wide, this.miss, this.#wrong, this.#note] = [false, "", "", ""];

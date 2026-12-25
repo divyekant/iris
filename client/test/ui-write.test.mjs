@@ -7,7 +7,7 @@ import { load, mount, until } from "./mount.mjs";
 Object.defineProperty(globalThis, "sessionStorage", { configurable: true, value: window.sessionStorage });
 Object.assign(globalThis, { history: window.history, location: window.location });
 window.Element.prototype.scrollIntoView ??= () => {}; // happy-dom has none.
-const { forget } = await load("/src/ui/load.svelte.ts");
+const { again, forget } = await load("/src/ui/load.svelte.ts");
 const { nav, open: go } = await load("/src/ui/nav.svelte.ts");
 const { undo, hush } = await load("/src/ui/notice.svelte.ts");
 const store = (place, value) => (value === undefined ? JSON.parse(window.sessionStorage.getItem(`iris.write.${place}`) ?? "null") : window.sessionStorage.setItem(`iris.write.${place}`, JSON.stringify(value)));
@@ -115,6 +115,19 @@ test("an account that cannot send says why, and the words wait behind it", async
   assert.equal(page.field("body").value, "Hello Dana");
 });
 
+test("the account of a mail that you write does not change when it cannot send any more", async () => {
+  engine.accounts[0].state = null;
+  const page = await open();
+  assert.equal(page.field("from").value, "a-1");
+  compose(page);
+  engine.accounts = engine.accounts.map((a) => (a.id === 1 ? { ...a, state: "needs_sign_in" } : a));
+  await again("status");
+  await page.says("Iris cannot send from you@example.com until you sign in again.");
+  assert.equal(page.field("from").value, "a-1");
+  page.type("from", "a-2");
+  assert.equal(page.field("body").value, "Hello Dana");
+});
+
 test("a mail whose account went away keeps its words, and waits for another account", async () => {
   for (const rest of [engine.accounts.filter((a) => a.id !== 3), [engine.accounts[1]]]) {
     let page = await open();
@@ -187,14 +200,20 @@ test("a file that comes after Discard is not in the next mail", async () => {
   let came;
   engine.file = new Promise((done) => (came = done));
   const input = page.target.querySelector("input[type=file]");
-  Object.defineProperty(input, "files", { configurable: true, value: [new window.File(["x"], "offer.pdf")] });
+  Object.defineProperty(input, "files", { configurable: true, value: [new window.File(["x"], "offer.pdf"), new window.File(["y"], "second.pdf")] });
   input.dispatchEvent(new window.Event("change", { bubbles: true }));
   await until(() => sent.some((s) => s.path.startsWith("attachments")));
   await page.press("Discard");
+  // The next mail does not wait for that file.
+  compose(page, "sam@acme.example");
+  await page.press("Send");
+  assert.equal((await until(() => sent.find((s) => s.path === "write"))).body.attachments, undefined);
+  await page.press("Write another mail");
   came([200, { sha256: "bb", name: "offer.pdf", type: "application/pdf", size: 1 }]);
   await new Promise((r) => setTimeout(r, 40));
   page.flushSync();
   assert.ok(!page.target.textContent.includes("offer.pdf"));
+  assert.equal(sent.filter((s) => s.path === "attachments").length, 1);
   assert.equal(store("new"), null);
 });
 
@@ -324,8 +343,9 @@ test("a stop of a draft that became another draft opens that one, with the words
 
 test("a mail of a draft that cannot change shows its end, and no field", async () => {
   engine.accounts[0].state = null;
-  for (const [id, thread, next] of [["d-20", null, "Write another mail"], ["d-21", "t-1", "Write a new reply"]]) {
-    engine.drafts[id] = [200, { ...DRAFT, draft: id, thread, change: null }];
+  // The draft can change when the person opens it, and not any more when its send stops.
+  for (const [id, thread, next, change] of [["d-20", null, "Write another mail", null], ["d-21", "t-1", "Write a new reply", null], ["d-32", null, "Write another mail", "update"], ["d-33", "t-1", "Write a new reply", "update"]]) {
+    engine.drafts[id] = [200, { ...DRAFT, draft: id, thread, change }];
     store(`${id}.taken`, { write: "cs-5", thread: thread ?? "", to: DRAFT.to, subject: "The quote", body: "Hi Sam", form: { account: "a-2", to: DRAFT.to, cc: [], subject: "The quote", body: "Hi Sam", key: "k", sig: "", flags: [] } });
     engine.way = { state: "waiting", draft: id, sending: true, leaves_at: new Date(Date.now() + 60_000).toISOString() };
     const page = await open(`write/${id}`);
