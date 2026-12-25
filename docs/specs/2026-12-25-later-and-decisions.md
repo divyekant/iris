@@ -125,6 +125,11 @@ away. The check reads no date and no order of the mails, because a mail with an 
 come late. A mail that Iris did not read yet counts too. After 3 tries that fail it does not
 count: the brief itself says how many mails Iris could not read. Dangerous mail does not
 count, because the conversation does not show it. A retry changes nothing.
+The page of a conversation shows the newest 20 mails, and says how many are older. It names
+the older ones too, because the person knows that they are there. Each mail that comes after
+the page read its mails shows on the page first, or the count of the older ones goes up.
+The page takes the older ones from the sources of the conversation. A mail that Iris did not
+read yet is no source. So such an older mail stops the answer until Iris read it (#1367).
 `POST /api/later/remove` takes it back, and `GET /api/items/{id}/undo` says how the
 conversation is away.
 
@@ -141,6 +146,9 @@ of the verb has this ledger entry too. The rules are:
 - A conversation with another task that waits stays: it is one row with that task now. The
   answer to the last of them ends it.
 - With no `seen`, the conversation stays: an agent and an old client change the task only.
+- The page of a task shows the conversation of the mail that made the task, and names its
+  mails. A task can have a mail of a second conversation too. The page does not show that
+  conversation, so it has a row of its own in the brief, and no answer to the task ends it.
 - The trigger `later_entry_undone` ends the rows of an entry when the ledger marks the entry
   as undone. So each way to undo the answer brings back both: the undo of the item, the undo
   in the ledger, `/api/later/remove` for a deferred task, and `/api/later/remove` for the

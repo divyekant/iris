@@ -94,7 +94,7 @@ test("the way back holds after a page load, and an address with no trail goes to
   // The title of the page before is not known after a load: the way back has the name of its place.
   await page.locator("main").getByRole("button", { name: "Find" }).click();
   await later(page, "#/find/todo/m-9");
-  await page.locator("main .back").click();
+  await page.locator("main").getByRole("button").click();
   await later(page, "#/find/todo/c-3");
   await list(page, "To do").getByRole("button", { name: "Find" }).click();
   assert.equal(await at(page), "#/find");

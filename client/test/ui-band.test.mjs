@@ -189,7 +189,7 @@ test("a stop that is not complete says what still runs, and asks again by itself
 });
 
 test("while Iris does not answer, the page and the words of the person stay, and all is new when Iris is there again", async () => {
-  const page = await start(DESKTOP, "#/brief/c-1");
+  const page = await start(DESKTOP, "#/brief/p-71");
   await page.locator("main h1").waitFor();
   const title = await page.locator("main h1").innerText();
   await page.locator(".list h1").filter({ hasText: "Nineteen" }).waitFor();

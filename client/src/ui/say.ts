@@ -99,3 +99,6 @@ export function weeks(now: Date, zone: Zone = access.zone, turn = 0): { day: str
 
 /** The title of a topic that Iris suggests, on each list and on its page: a question, because the person decides. */
 export const suggests = (topic: { title: string }): string => `Make “${topic.title}” a topic?`;
+
+/** The mails of a conversation that a page counts and does not show. */
+export const hiddenMails = (n: number): string => `${n === 1 ? "1 more mail is" : `${n} more mails are`} not shown here.`;

@@ -2,7 +2,7 @@
 import { after, test } from "node:test";
 import assert from "node:assert/strict";
 import { createServer } from "vite";
-import { areMails, bodyOf, isDay, laterOf } from "../dev/later.ts";
+import { areMails, bodyOf, isDay, isTakes, laterOf } from "../dev/later.ts";
 
 const vite = await createServer({
   root: new URL("..", import.meta.url).pathname,
@@ -142,6 +142,53 @@ test("Done on a conversation needs each mail that the person saw, as in the engi
   assert.deepEqual([(await newest("later")).decision, (await newest("later")).until], ["done", null]);
   assert.equal((await undoOf(await newest("later")))[0], 200);
   assert.deepEqual(await get("brief"), first);
+});
+
+test("an answer to a task ends the conversation of its mail, and each undo brings back both (R6-26)", async () => {
+  // Maria's task and her conversation come from one mail.
+  await post("senders/p-71/accept");
+  const waits = async () => {
+    const { you_owe, conversations } = await get("brief");
+    return [you_owe.items.some((i) => i.id === "c-401"), conversations.items.some((i) => i.id === "v-402")];
+  };
+  assert.deepEqual(await waits(), [true, true]);
+  // A body can hold any JSON value. A wrong one is a 400, and changes nothing.
+  const values = [null, true, 0, 1.5, "", "m-1x", "v-1", " m-1", "m-01", {}, { toString: null }, { valueOf: 1 }, [], ["m-1"], [null], { seen: ["m-1"] }];
+  const wrong = [...values.slice(0, 11), ...values.map((v) => [v]), ...values.map((v) => ["m-1", v])];
+  for (const seen of wrong) assert.equal((await post("items/c-401/close", { seen }))[0], 400, JSON.stringify(seen));
+  for (const path of ["items/c-401/close", "items/c-401/undo", "brief/bundle-3/skip"]) for (const body of ["{", "null", "[]", "1", '"x"', "true"]) assert.equal((await send(path, body)).status, 400, `${path} ${body}`);
+  assert.deepEqual(await waits(), [true, true]);
+  for (const [verb, more, back] of [
+    ["close", {}, async (entry) => post("items/c-401/undo", { entry })],
+    ["decline", {}, async (entry) => post(`ledger/${entry}/undo`)],
+    ["defer", { date: until }, async () => post("later/remove", { id: "c-401" })],
+    ["close", {}, async () => post("later/remove", { id: "v-402", record: (await get("items/v-402/undo")).away.record })],
+  ]) {
+    const [code, { entry, changed: first }] = await post(`items/c-401/${verb}`, { ...more, seen: ["m-60101"] });
+    assert.deepEqual([code, await waits()], [200, [false, false]], verb);
+    // The same answer again changes nothing. The engine refuses it, except the same day.
+    const [twice, again] = await post(`items/c-401/${verb}`, { ...more, seen: ["m-60101"] });
+    assert.deepEqual([first, twice, again.changed, again.entry], verb === "defer" ? [true, 200, false, entry] : [true, 409, undefined, undefined]);
+    // One press is one decision.
+    assert.equal((await get("decisions")).decisions[0].id, "c-401");
+    assert.equal((await back(entry))[0], 200);
+    assert.deepEqual(await waits(), [true, true], verb);
+  }
+  // A newer answer to the task stands when its conversation comes back.
+  await post("items/c-401/defer", { date: until, seen: ["m-60101"] });
+  const second = new Date(Date.parse(until) + 86_400_000).toISOString().slice(0, 10);
+  await post("items/c-401/defer", { date: second });
+  assert.equal((await post("later/remove", { id: "v-402", record: (await get("items/v-402/undo")).away.record }))[0], 200);
+  assert.deepEqual([await waits(), (await get("items/c-401")).deferred_until], [[false, true], second]);
+  await post("later/remove", { id: "c-401" });
+  assert.deepEqual(await waits(), [true, true]);
+  // A mail that the person did not see, or a client that says nothing: the conversation stays.
+  for (const body of [{ seen: [] }, {}]) {
+    const [, { entry }] = await post("items/c-401/close", body);
+    assert.deepEqual(await waits(), [false, true]);
+    await post("items/c-401/undo", { entry });
+  }
+  await post("senders/p-71/reopen");
 });
 
 test("Later: a wrong body, day or ID is refused as in the engine (R6-41)", async () => {
@@ -425,6 +472,27 @@ test("an answer to a sender names the answer that the person saw, as in the engi
   }
   assert.equal((await post("senders/p-72/accept?was=yes"))[0], 400);
   await post("senders/p-72/reopen");
+});
+
+test("Done with a bundle takes any text of numbers that the engine can have, and no other one (R6-26)", async () => {
+  let seed = 11;
+  const any = (n) => (seed = (seed * 48271) % 2147483647) % n;
+  const high = 2n ** 63n;
+  const seen = { yes: 0, no: 0 };
+  for (let i = 0; i < 3000; i++) {
+    // Numbers of the engine, and at times one part that is not such a number, or too many of them.
+    const parts = Array.from({ length: [any(5) + 1, 1000, 1001][any(20) < 18 ? 0 : any(3)] }, () => String([BigInt(any(5000) + 1), high - 1n][any(9) ? 0 : 1]));
+    const bad = any(2) ? [String(high), "9".repeat(20), "0", "-4", "", " 7", "7 ", "1.5", "1e3", "f-7", "é", "\n"][any(12)] : undefined;
+    if (bad !== undefined) parts[any(parts.length)] = bad;
+    const text = parts.join(",");
+    const good = text === "" || (bad === undefined && parts.length <= 1000);
+    assert.equal(isTakes(text), good, text.slice(0, 80));
+    seen[good ? "yes" : "no"]++;
+  }
+  assert.ok(seen.yes > 500 && seen.no > 500, JSON.stringify(seen));
+  for (const no of [undefined, null, 7, ["7"], {}]) assert.equal(isTakes(no), false);
+  assert.equal((await post("brief/bundle-3/skip", { takes: "7,x" }))[0], 400);
+  assert.equal((await post("brief/bundle-3/skip", {}))[0], 400);
 });
 
 test("the body of a request can be any text: only a JSON object goes on, with the values that it has (R6-26)", () => {
