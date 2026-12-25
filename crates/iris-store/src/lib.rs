@@ -274,6 +274,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("schema_75.sql"),
     include_str!("schema_76.sql"),
     include_str!("schema_77.sql"),
+    include_str!("schema_78.sql"),
 ];
 
 /// The SQLite settings of specification 1, section 5.2, for each connection,
