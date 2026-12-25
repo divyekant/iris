@@ -566,7 +566,7 @@
       <div class="row"><button type="button" class="quiet" onclick={again}>Write another</button></div>
     {:else}
       <!-- The draft can have left all the same. Then Iris offers no second send of it. -->
-      <h2 class="stop">{ws.left === "yes" ? "This mail went out" : ws.left ? "Iris does not know if this mail left" : "This mail did not leave"}</h2>
+      <h2 class="stop">{#if ws.left === "yes"}This mail went out{:else if ws.left}Iris does not know if this mail left{:else}This mail did not leave{/if}</h2>
       <p class="muted">{ws.left === "maybe" ? NO_ANSWER : ws.reason}</p>
       {#if ws.newer_mail}<p class="muted">{NEWER_MAIL}</p>{/if}
       <div class="row">
