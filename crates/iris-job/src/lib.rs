@@ -16,6 +16,9 @@ pub mod cost;
 use std::fmt;
 use std::io::Write;
 
+/// The time format of the job document, for a time that the page compares with an event.
+pub use iris_talk::rfc3339;
+
 use iris_store::{format_id, Kind, Store};
 use rusqlite::{params, Connection, OptionalExtension, Row};
 use serde_json::{Map, Value};
@@ -372,26 +375,38 @@ pub fn check_text(text: &str, max: usize) -> std::result::Result<(), String> {
 }
 
 /// The check of the short answers that an agent offers with a question: at
-/// most [`OPTIONS`], each one line of 1 to [`OPTION_CHARS`] characters, and
-/// no two the same. The page shows each one as a button, so a longer answer
+/// most [`OPTIONS`], each one line of 1 to [`OPTION_CHARS`] characters that a
+/// person can see, and no two that look the same. The page shows each one as a button, so a longer answer
 /// belongs in the question.
 pub fn check_options(options: &[String]) -> std::result::Result<(), String> {
-    // Characters that nobody sees, or that turn the direction of the text:
-    // the person must read on the button what the job gets.
+    // The person must read on the button what the job gets. So this refuses
+    // each character with the Unicode property Default_Ignorable_Code_Point
+    // (nobody sees it; a test compares the list with `regex`), a line break,
+    // a mark that turns the direction of the text, and the empty braille
+    // sign.
     let hidden = |c: char| {
         c.is_control()
-            || matches!(c, '\u{ad}' | '\u{61c}' | '\u{180e}' | '\u{200b}'..='\u{200f}'
-                | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}')
+            || matches!(c, '\u{ad}' | '\u{34f}' | '\u{61c}' | '\u{115f}' | '\u{1160}'
+                | '\u{17b4}' | '\u{17b5}' | '\u{180b}'..='\u{180f}' | '\u{200b}'..='\u{200f}'
+                | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{2800}' | '\u{3164}'
+                | '\u{fe00}'..='\u{fe0f}' | '\u{feff}' | '\u{ffa0}' | '\u{fff0}'..='\u{fff8}'
+                | '\u{1bca0}'..='\u{1bca3}' | '\u{1d173}'..='\u{1d17a}'
+                | '\u{e0000}'..='\u{e0fff}')
     };
     let short = |o: &String| {
         !o.trim().is_empty() && o.chars().count() <= OPTION_CHARS && !o.chars().any(hidden)
     };
     if options.len() > OPTIONS || !options.iter().all(short) {
         return Err(format!(
-            "give at most {OPTIONS} options, each one line of 1 to {OPTION_CHARS} characters"
+            "give at most {OPTIONS} options, each one line of 1 to {OPTION_CHARS} characters, with no hidden character"
         ));
     }
-    if options.len() == 2 && options[0].trim() == options[1].trim() {
+    // A page shows each run of white space as one space.
+    if options.len() == 2
+        && options[0]
+            .split_whitespace()
+            .eq(options[1].split_whitespace())
+    {
         return Err("the two options are the same".into());
     }
     Ok(())
@@ -659,9 +674,7 @@ pub fn answer_in(
 ) -> Result<()> {
     if let Some(a) = asked {
         let j = get_in(c, job)?;
-        if j.question.as_deref() != Some(a.question)
-            || iris_talk::rfc3339(j.updated_ms) != a.updated
-        {
+        if j.question.as_deref() != Some(a.question) || rfc3339(j.updated_ms) != a.updated {
             return Err(Error::Refused("the job asks another question now".into()));
         }
     }
@@ -859,7 +872,7 @@ pub fn events(store: &Store, job: i64) -> Result<Vec<Event>> {
 }
 
 fn time(ms: i64) -> Value {
-    iris_talk::rfc3339(ms).into()
+    rfc3339(ms).into()
 }
 
 fn wait_json(w: Wait) -> Value {

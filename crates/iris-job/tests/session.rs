@@ -439,6 +439,34 @@ fn a_raw_update_succeeds_only_for_one_of_the_five_moves() {
     }
 }
 
+/// The person sees each character of a short answer: none has the Unicode
+/// property for characters that nobody sees.
+#[test]
+fn a_short_answer_has_no_hidden_character() {
+    let unseen =
+        regex::Regex::new(r"^[\p{Default_Ignorable_Code_Point}\p{Bidi_Control}]$").unwrap();
+    let mut count = 0;
+    for c in '\0'..=char::MAX {
+        if unseen.is_match(c.encode_utf8(&mut [0; 4])) {
+            assert!(
+                iris_job::check_options(&[format!("Pa{c}y")]).is_err(),
+                "{c:?}"
+            );
+            count += 1;
+        }
+    }
+    assert!(count > 4000, "{count}");
+    for good in [
+        "Zahlen f\u{fc}r M\u{fc}ller",
+        "\u{306f}\u{3044}",
+        "\u{646}\u{639}\u{645}",
+        "\u{939}\u{93e}\u{901}",
+        "\u{1f44d} Yes",
+    ] {
+        assert!(iris_job::check_options(&[good.into()]).is_ok(), "{good}");
+    }
+}
+
 /// Card R6-27: the short answers of a question stay as the agent gave them,
 /// only on the event of that question, and the document passes the schema.
 /// Each other list is refused, and the session stays open for a new `ask`.
@@ -458,6 +486,9 @@ fn a_question_keeps_its_short_answers() {
         vec!["Pay\u{202e}"],
         vec!["Pay\u{200b}"],
         vec!["Pay", " Pay "],
+        vec!["Pay now", "Pay \u{a0} now"],
+        vec!["Pay", "Pa\u{34f}y"],
+        vec!["\u{2800}"],
     ] {
         refused(session_ask(&store, s, job, "Pay?", &texts(&bad), NOW + 3));
         assert_eq!(get(&store, job).unwrap().state, State::Working, "{bad:?}");
