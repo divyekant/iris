@@ -7,7 +7,7 @@
 <div class="rest">
   <h2 class="voice">This part is not ready yet.</h2>
   <p>The old look of Iris has it.</p>
-  <a class="btn go" href="?look=old{former(nav)}">Open it in the old look</a>
+  <a class="btn go" href="?look=old{nav.old || former(nav)}">Open it in the old look</a>
 </div>
 
 <style>

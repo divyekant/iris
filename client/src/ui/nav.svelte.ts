@@ -12,15 +12,23 @@ type Entry = {
   below: boolean;
   /** Where the person opened this list from, when that was another place. */
   up: string;
+  /** The address of the old look that opened this. A part that is not built yet leads to exactly this address there. Card R6-44 removes it. */
+  old: string;
 };
 
 const here = () => (typeof location === "undefined" ? "" : location.hash);
 function entry(): Entry {
-  const { trail, below, up } = (typeof history === "undefined" ? null : (history.state as Partial<Entry> | null)) ?? {};
-  return { trail: Array.isArray(trail) ? trail.filter((x) => typeof x === "string") : [], below: below === true, up: typeof up === "string" ? up : "" };
+  const { trail, below, up, old } = (typeof history === "undefined" ? null : (history.state as Partial<Entry> | null)) ?? {};
+  return { trail: Array.isArray(trail) ? trail.filter((x) => typeof x === "string") : [], below: below === true, up: typeof up === "string" ? up : "", old: typeof old === "string" ? old : "" };
+}
+/** The page of the address, and its way back. An address that is not one of the new look stays in `old`. */
+function read(): Spot & Entry {
+  const hash = here();
+  const spot = parse(hash);
+  return { ...spot, ...entry(), ...(hash.length > 2 && hash !== address(spot) && { old: hash }) };
 }
 
-export const nav: Spot & Entry = $state({ ...parse(here()), ...entry() });
+export const nav: Spot & Entry = $state(read());
 
 // The title of each page that was open, for the name of the way back.
 const titles: Record<string, string> = $state({});
@@ -33,7 +41,7 @@ function enter(spot: Spot, how: "pushState" | "replaceState", next: Partial<Entr
   if (address(spot) === address(nav)) return;
   if (spot.place !== nav.place) kept[nav.place] = { spot: now(), trail: [...nav.trail], up: nav.up };
   const same = spot.place === nav.place && spot.list === nav.list;
-  const state: Entry = { trail: [], below: false, up: same ? nav.up : "", ...next };
+  const state: Entry = { trail: [], below: false, up: same ? nav.up : "", old: "", ...next };
   history[how](state, "", address(spot));
   change(() => Object.assign(nav, spot, state), way);
 }
@@ -91,16 +99,16 @@ export function backName(): string {
 /** Follow the buttons of the browser, a link, a new address in the address bar, and the Mac app, which sets the address for a notice. */
 export function follow(): void {
   // An address of the old look changes to the address of now.
-  history.replaceState(entry(), "", address(nav));
+  history.replaceState({ ...entry(), old: nav.old }, "", address(nav));
   const arrive = () => {
     // A sign-in address that the person opens in this tab. api.ts loads the page again with the token.
     if (/^#code=/.test(here())) return void followSignIn();
-    const next = entry();
-    const spot = parse(here());
-    history.replaceState(next, "", address(spot));
+    const next = read();
+    const { trail, below, up, old } = next;
+    history.replaceState({ trail, below, up, old }, "", address(next));
     // A new address gives two events. The second one finds the page open already.
-    if (address(spot) === address(nav)) return void Object.assign(nav, next);
-    change(() => Object.assign(nav, spot, next), { from: next.trail.length < nav.trail.length ? "left" : "right" });
+    if (address(next) === address(nav)) return void Object.assign(nav, next);
+    change(() => Object.assign(nav, next), { from: trail.length < nav.trail.length ? "left" : "right" });
   };
   addEventListener("popstate", arrive);
   addEventListener("hashchange", arrive);
