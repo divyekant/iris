@@ -168,15 +168,6 @@
     field-sizing: content;
     resize: none;
   }
-  .end {
-    scroll-margin-bottom: 112px;
-  }
-  /* The bar of the phone. More than its room moves the whole window. */
-  @media (max-width: 880px) {
-    .end {
-      scroll-margin-bottom: var(--room);
-    }
-  }
   .why {
     color: var(--color-error);
   }

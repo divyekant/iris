@@ -67,7 +67,7 @@
 {/snippet}
 
 <!-- The Mac app drags its window by the empty parts that have data-tauri-drag-region. -->
-<div class="app" class:sheet={screen.small && !!nav.page}>
+<div class="app" class:sheet={screen.small && !!nav.page} role={screen.small && !nav.page ? "main" : undefined}>
   <Band />
   {#if !screen.small}
     <nav class="rail" aria-label="Places" data-tauri-drag-region>
@@ -87,7 +87,7 @@
   <!-- The brief waits for the zone by itself: it reads all of its sources at the start, and says "Your brief comes now." -->
   <!-- On the phone, a page is a sheet over the list. The list stays under it, so the way back is there at once. -->
   <section class="list" class:low={!!Foot} aria-label={NAMES[nav.list || nav.place]} inert={screen.small && !!nav.page}>
-    {#key list}<div class="roll" {@attach keep(address({ ...nav, page: "" }))}><div>{#if !zoned() && list !== "brief"}<!-- The zone comes. -->{:else if List}<List />{:else}<NotYet list />{/if}</div></div>{/key}
+    {#key list}<div class="roll" {@attach keep(address({ ...nav, page: "" }), !screen.small && nav.page)}><div>{#if !zoned() && list !== "brief"}<!-- The zone comes. -->{:else if List}<List />{:else}<NotYet list />{/if}</div></div>{/key}
     {#if Foot}<Foot />{/if}
   </section>
   {#if nav.page || !screen.small}
@@ -206,6 +206,10 @@
     overflow: hidden auto;
     scrollbar-width: none;
   }
+  /* A line of Iris in a list has the edge of the title. */
+  .roll > div > :global(.note) {
+    margin: 16px 16px 0 24px;
+  }
   .pane {
     position: relative;
     grid-row: 2;
@@ -227,6 +231,9 @@
     }
     .roll {
       padding-bottom: calc(112px + env(safe-area-inset-bottom));
+    }
+    .roll > div > :global(.note) {
+      margin-left: 20px;
     }
     /* The words fade out before they reach the bar. */
     .list::after,

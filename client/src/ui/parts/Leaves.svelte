@@ -82,15 +82,9 @@
 {/if}
 
 <style>
-  /* Above it stands the strip of the phone, and below it the answers. */
+  /* Above it stands the strip of the phone. */
   .leaves {
-    scroll-margin: 72px 0 112px;
-  }
-  /* The bar of the phone. More than its room moves the whole window. */
-  @media (max-width: 880px) {
-    .leaves {
-      scroll-margin-bottom: var(--room);
-    }
+    scroll-margin-top: 72px;
   }
   small {
     margin-top: 4px;

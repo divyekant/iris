@@ -1,4 +1,4 @@
-<!-- A part of the new look that is not built yet. It leads to the same thing in the old look. Card R6-44 removes it. -->
+<!-- A part of the new look that is not built yet. It leads to the same thing in the old look. Card R6-47 removes it. -->
 <script lang="ts">
   import { nav } from "../nav.svelte.ts";
   import Head from "../parts/Head.svelte";

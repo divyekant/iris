@@ -17,7 +17,7 @@ type Entry = {
   at: number;
   /** Where the person opened this list from, when that was another place. */
   up: string;
-  /** The address of the old look that opened this. A part that is not built yet leads to exactly this address there. Card R6-44 removes it. */
+  /** The address of the old look that opened this. A part that is not built yet leads to exactly this address there. Card R6-47 removes it. */
   old: string;
 };
 
