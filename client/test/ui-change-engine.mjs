@@ -16,7 +16,7 @@ export const tidy = () => [
 export async function engine(page, { mode = "apply", stopped = false, author = { kind: "triage" }, actions = tidy(), why = "Newsletters that you do not open leave the inbox. Receipts get a label. Mail from a person stays.", fail = () => 0, slow = 0 } = {}) {
   const now = Date.now();
   const time = (ms) => new Date(ms).toISOString();
-  const at = { mode, stopped, calls: [], ledger: [], doc: { id: "cs-90", revision: 1, author, why, created: time(now - 3 * HOUR), submitted: time(now - 3 * HOUR), state: "open", actions } };
+  const at = { mode, stopped, calls: [], ledger: [], revisions: [{ revision: 1, why, submitted: time(now - 3 * HOUR) }], doc: { id: "cs-90", revision: 1, author, why, created: time(now - 3 * HOUR), submitted: time(now - 3 * HOUR), state: "open", actions } };
   const { doc } = at;
   const by = (state, rest = {}) => ({ state, by: "person", at: time(Date.now()), ...rest });
   /** What the engine does between two calls. */
@@ -35,6 +35,7 @@ export async function engine(page, { mode = "apply", stopped = false, author = {
     for (const a of doc.actions) if (["proposed", "in_review"].includes(a.decision?.state)) a.decision = { state: "replaced" };
     doc.revision++;
     doc.why = reason;
+    at.revisions.push({ revision: doc.revision, why: reason, submitted: time(Date.now()) });
     doc.actions.push(...next.map((a) => ({ ...a, revision: doc.revision, hash: `${doc.revision}${a.n}`.repeat(32) })));
   };
   const post = (path, body) => {
@@ -92,6 +93,7 @@ export async function engine(page, { mode = "apply", stopped = false, author = {
         return n % 97 === 13 ? { id, gone: true } : { id, thread: `t-${n}`, date: time(now - (n % 50) * 24 * HOUR), from: { name, address: `news@${n % 4}.example` }, subject, labels: ["INBOX"] };
       }) } });
     }
+    if (path === "changesets/cs-90/revisions") return route.fulfill({ json: { revisions: at.revisions } });
     if (path === "changesets/cs-90/would") return route.fulfill({ json: { would: [] } });
     if (path === "changesets/cs-90") {
       await route.fulfill({ json: doc });

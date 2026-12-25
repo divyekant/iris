@@ -1,6 +1,6 @@
 // What the page of a request reads from the engine: the request, what its changes touch, and what Iris did with them.
 import { get, type Action, type Changeset, type Item, type LedgerEntry, type LedgerPage, type Target, type Would } from "../api";
-import { key, shown, targets } from "../review";
+import { key, shown, targets, waits } from "../review";
 import { asked, mailLine, thingLine, type Asked, type Lined } from "./change";
 
 export type Read = Asked & {
@@ -8,6 +8,8 @@ export type Read = Asked & {
   lines: Record<string, Lined[]>;
   /** In observe mode: what a rule of you would decide, by the key of the change. */
   would: Record<string, Would>;
+  /** The reason of each version that has a change which still waits. */
+  reasons: Record<number, string | null>;
 };
 
 // GET /api/messages takes at most 200 IDs.
@@ -63,8 +65,11 @@ export async function load(id: string, had?: Read): Promise<Read> {
   const mine = asked(c).filter((a) => a.decision?.by === "person" && a.ledger).map((a) => a.ledger as string);
   // A hint only. Without it, the page works as before.
   const hints = asked(c).some((a) => a.decision?.state === "proposed") ? get<{ would: Would[] }>(`changesets/${encodeURIComponent(id)}/would`).then((w) => w.would, () => []) : [];
-  const [entries, would, shows] = await Promise.all([history(mine), hints, had?.c.revision === c.revision ? had.lines : first(c)]);
-  return { c, entries, lines: shows, would: Object.fromEntries(would.map((w) => [`${w.revision}.${w.n}`, w])) };
+  // A change of an older version can wait again (spec 2, section 5.5). The reason of the newest version is not about it.
+  const old = asked(c).some((a) => waits(a) && a.revision < c.revision);
+  const reasons = had?.c.revision === c.revision && Object.keys(had.reasons).length ? had.reasons : old ? get<{ revisions: { revision: number; why: string | null }[] }>(`changesets/${encodeURIComponent(id)}/revisions`).then((r) => Object.fromEntries(r.revisions.map((v) => [v.revision, v.why]))) : {};
+  const [entries, would, shows, versions] = await Promise.all([history(mine), hints, had?.c.revision === c.revision ? had.lines : first(c), reasons]);
+  return { c, entries, lines: shows, reasons: versions, would: Object.fromEntries(would.map((w) => [`${w.revision}.${w.n}`, w])) };
 }
 
 /** The decisions of one answer, in batches of the engine (at most 500). Each batch is one transaction. */

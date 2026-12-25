@@ -6,7 +6,7 @@
   import Icon from "./Icon.svelte";
   import type { FaceLook } from "./types";
 
-  let { face, title, sub = "", date, act }: { face: FaceLook; title: string; sub?: string; date?: string | null; act?: () => void } = $props();
+  let { face, title, sub = "", all = [], date, act }: { face: FaceLook; title: string; sub?: string; /** Lines that show in full, such as what a change did. */ all?: string[]; date?: string | null; act?: () => void } = $props();
   // The arrow stays on the line of the last word.
   const cut = $derived(title.lastIndexOf(" ") + 1);
   const short = $derived(title.length - cut <= 24);
@@ -17,6 +17,7 @@
   <span class="words">
     <strong>{title.slice(0, cut)}<span class:short>{title.slice(cut)}{#if act}<Icon name="ahead" size={12} line={2.4} />{/if}</span></strong>
     {#if sub}<small class="fine muted">{sub}</small>{/if}
+    {#each all as text, i (i)}<small class="full fine muted">{text}</small>{/each}
   </span>
   {#if date}<time class="fine muted" datetime={date}>{ago(date)}</time>{/if}
 {/snippet}
@@ -53,6 +54,9 @@
     -webkit-box-orient: vertical;
     -webkit-line-clamp: 2;
     line-clamp: 2;
+  }
+  .full {
+    display: block;
   }
   strong :global(svg) {
     display: inline-block;

@@ -5,7 +5,7 @@
 <script lang="ts">
   import type { Action } from "../../api";
   import { key, targets } from "../../review";
-  import { asks, effect, LOOK, type Lined } from "../change";
+  import { asks, detail, LOOK, type Lined } from "../change";
   import { change } from "../motion";
   import { open } from "../nav.svelte.ts";
   import Btn from "../parts/Btn.svelte";
@@ -14,12 +14,14 @@
   import Switch from "../parts/Switch.svelte";
   import Mails, { MORE } from "./Mails.svelte";
 
-  let { request, action: a, lines = [], on, sign, note = "", quiet = false, flip }: {
+  let { request, action: a, lines = [], from, on, sign, note = "", quiet = false, flip }: {
     /** The ID of the request. */
     request: string;
     action: Action;
     /** The first mails. The others come with a press. */
     lines?: Lined[];
+    /** The reason of the older version that this change comes from. */
+    from?: string | null;
     /** With `flip`: the person takes this change. */
     on?: boolean;
     /** The answer of the person, when the changes got different ones. */
@@ -51,7 +53,8 @@
     </div>
   {/if}
   <div class="under">
-    {#each effect(a) as line, i (i)}<p class="look">{line}</p>{/each}
+    {#if from !== undefined}<p class="look fine muted">It comes from version {a.revision}{from ? `, which said: “${from}”` : "."}</p>{/if}
+    {#each detail(a) as line, i (i)}<p class="look">{line}</p>{/each}
     {#if on !== false}
       {#each a.flags as flag (flag)}{#if LOOK[flag]}<p class="look fine">{LOOK[flag]}</p>{/if}{/each}
       {#if note}<p class="look fine muted">{note}</p>{/if}

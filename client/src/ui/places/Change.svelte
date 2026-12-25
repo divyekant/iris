@@ -7,7 +7,7 @@
   import { held, hold, unhold } from "../hold.svelte.ts";
 
   // What the person does with a request stays when its page closes: the answer that goes out now, and what is not ticked.
-  type Step = { key: string; yes: string[]; no: string[]; words: string; unsure?: boolean; part?: boolean };
+  type Step = { key: string; yes: string[]; no: string[]; words: string; unsure?: boolean; part?: boolean; end?: boolean };
   const steps: Record<string, Step> = $state({});
   const off: Record<string, boolean> = $state({});
   // One key for one text on one version: the engine keeps a text that goes out twice only once.
@@ -21,7 +21,7 @@
   import { HOLD } from "../../act";
   import { own, post, UNREACHABLE, type Action, type Changeset, type Status } from "../../api";
   import { key, mail, shown, waits } from "../../review";
-  import { answer, approve, asked, asks, did, fate, listens, looks, replied, ruled, some, title, wanted, who, type Answer, type Halt } from "../change";
+  import { along, answer, approve, asked, asks, did, detail, ended, fate, listens, looks, nothing, replied, ruled, some, title, wanted, who, type Answer, type Halt } from "../change";
   import { batches, load, type Read } from "../change-read";
   import { live, type Live } from "../load.svelte.ts";
   import { change } from "../motion";
@@ -67,7 +67,9 @@
   // The last read failed, so the page can be old.
   const lost = $derived(!!doc.error || !!access.problem);
 
-  const all = $derived(c ? asked(c) : []);
+  /** The request as the page shows it: the end of a request shows at once, also while it waits for the 5 seconds. */
+  const seen = $derived(c && busy && now.end ? ended(c) : c);
+  const all = $derived(seen ? asked(seen) : []);
   const waiting = $derived(all.filter(waits));
   const halt: Halt = $derived(stop.data?.stopped ? "stopped" : looks(status.data?.mode, waiting.length ? waiting : all) ? "looks" : "");
   const by = $derived(c ? who(c) : "");
@@ -91,10 +93,11 @@
 
   /** The request after the answer that goes out now. */
   function after(r: Read, step: Step): Read {
+    if (step.end) return { ...r, c: ended(r.c) };
     const said = (a: Action): Action => ({ ...a, decision: { by: "person", state: step.yes.includes(key(a)) ? "approved" : step.no.includes(key(a)) ? "denied" : (a.decision?.state ?? "approved") } });
     return { ...r, c: { ...r.c, actions: r.c.actions.map((a) => (waits(a) ? said(a) : a)) } };
   }
-  const result: Answer | null = $derived(!it || asking ? null : busy && (now.yes.length || now.no.length) ? answer(after(it, now), goes?.state === "waits" ? "soon" : halt) : answer(it, halt));
+  const result: Answer | null = $derived(!it || asking ? null : busy && (now.end || now.yes.length || now.no.length) ? answer(after(it, now), goes?.state === "waits" ? "soon" : halt) : answer(it, halt));
 
   /** Do a step of the person once. Its key is new each time, because a request can come back to the person. */
   function run(step: Partial<Step>, work: () => Promise<unknown>, ms: number): Promise<boolean> {
@@ -128,8 +131,8 @@
       }
     }), no.length ? HOLD : 0);
   }
-  /** End the request: no change of it starts any more. */
-  const withdraw = (ms: number) => void run({ no: waiting.map(key) }, () => doc.write(async () => void (await post(`${path}/withdraw`, {}))), ms);
+  /** End the request: no change of it starts any more, also none that a rule allowed. The page shows each one for 5 seconds, with Undo. */
+  const withdraw = () => void run({ end: true }, () => doc.write(async () => void (await post(`${path}/withdraw`, {}))), HOLD);
   /** Take back what Iris did. */
   function back(entries: string[]) {
     void run({}, () => doc.write(async () => {
@@ -160,7 +163,7 @@
   const press: Press | undefined = $derived.by(() => {
     if (goes?.state === "waits") return { label: "Undo", act: undo };
     if (busy || lost || !result?.undo || !it) return undefined;
-    if (result.undo === "stop") return { label: "Take it back", act: () => withdraw(0) };
+    if (result.undo === "stop") return { label: c && along(c).length ? "Take it all back" : "Take it back", act: withdraw };
     return { label: "Undo", act: () => back(result.yes.flatMap((a) => (a.ledger && it.entries[a.ledger]?.can_undo ? a.ledger : []))) };
   });
 
@@ -174,7 +177,7 @@
     if (lost) return { tell: "Iris does not answer, so you cannot decide now.", main: { label: "Try again", act: () => void doc.again() } };
     if (fresh) return { tell: "Your answer is for the newest version only.", main: { label: "Read the new version", tone: "go", act: () => (kept = doc.data) } };
     // The author writes a new version, so the engine takes no approval of this one.
-    if (c.state === "draft") return { tell: `${by} writes a new version. It comes back to your brief.`, no: { label: "No", act: () => withdraw(HOLD) }, main: go?.main };
+    if (c.state === "draft") return { tell: `${by} writes a new version. It comes back to your brief.`, no: { label: "No", act: withdraw }, main: go?.main };
     const no: Press = { label: "No", act: () => decide([]) };
     const it = waiting.length === 1 ? "The change waits" : "The changes wait";
     return {
@@ -185,7 +188,7 @@
         send: { label: "Ask", off: long, act: () => long || void wish() },
         open: { label: "Ask to change", icon: "talk" },
       } : undefined,
-      tell: !chosen.length ? "Nothing changes in your mailbox." : halt === "stopped" ? `${it} until you press Resume.` : halt ? "" : "Approve does it at once. You can undo it later.",
+      tell: !chosen.length ? nothing(c) : halt === "stopped" ? `${it} until you press Resume.` : halt ? "" : "Approve does it at once. You can undo it later.",
       no: chosen.length ? no : undefined,
       main: chosen.length ? { label: approve(chosen.length, waiting.length), tone: "go", act: () => decide(chosen) } : { ...no, tone: "go" },
     };
@@ -195,7 +198,7 @@
   const acted = $derived(!!result?.yes.length);
   const headline = $derived(!result ? "" : !acted ? "This was the request" : goes?.state === "waits" ? "Iris starts with this" : result.undo === "stop" && halt ? "Iris waits with this" : result.yes.every((a) => a.decision?.state === "undone") ? "The changes" : result.yes.some((a) => a.decision?.state === "approved") ? "Iris does this now" : "Iris did this");
   const hint = (a: Action) => ({ approved: "Your rules allow this. Iris does it without a question when it follows them.", denied: "Your rules say no to this.", in_review: "" })[it?.would[key(a)]?.outcome ?? "in_review"];
-  const rules = $derived(c ? ruled(c) : []);
+  const rules = $derived(seen ? ruled(seen) : []);
   const rest = $derived(result ? all.filter((a) => ![...result.yes, ...result.no].some((b) => key(b) === key(a))) : []);
   /** A change that waits no more: what became of it. */
   const decided = (a: Action) => ({ quiet: true, sign: ["denied", "cancelled", "expired"].includes(a.decision?.state ?? "") ? "no" as const : "yes" as const, note: result?.no.some((b) => key(b) === key(a)) ? "" : fate(a) });
@@ -210,12 +213,12 @@
 </script>
 
 {#snippet part(a: Action, rest: { on?: boolean; sign?: "yes" | "no"; quiet?: boolean; flip?: () => void; note?: string } = {})}
-  <Part request={id} action={a} lines={it?.lines[key(a)]} {...rest} />
+  <Part request={id} action={a} lines={it?.lines[key(a)]} from={c && a.revision < c.revision ? (it?.reasons[a.revision] ?? null) : undefined} {...rest} />
 {/snippet}
 
 {#snippet step(a: Action)}
   {@const state = a.decision?.state}
-  <Line face={{ icon: "iris", square: true }} title={state === "applied" ? did(a) : asks(a)} sub={state === "undone" ? "Undone" : state === "failed" ? "It did not work" : some(it?.lines[key(a)] ?? [], (a.targets.items ?? a.resolved.messages).length)} act={entry(a)} />
+  <Line face={{ icon: "iris", square: true }} title={state === "applied" ? did(a) : asks(a)} sub={state === "undone" ? "Undone" : state === "failed" ? "It did not work" : some(it?.lines[key(a)] ?? [], (a.targets.items ?? a.resolved.messages).length)} all={[...detail(a), a.why ?? ""].filter(Boolean)} act={entry(a)} />
 {/snippet}
 
 {#snippet aside()}

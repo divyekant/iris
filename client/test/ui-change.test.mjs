@@ -3,7 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { load } from "./render.mjs";
 
-const { answer, approve, asked, asks, did, effect, fate, looks, mailLine, replied, ruled, some, thingLine, title, wanted, who } = await load("/src/ui/change.ts");
+const { answer, approve, asked, asks, did, detail, fate, looks, mailLine, replied, ruled, some, thingLine, title, wanted, who } = await load("/src/ui/change.ts");
 const { batches, load: read } = await load("/src/ui/change-read.ts");
 (await load("/src/access.svelte.ts")).access.zone = "UTC";
 
@@ -127,14 +127,24 @@ test("each decided change says who decided it and why, also when Iris refused it
     for (const by of ["rule", "person", "policy", "limit", "engine", "author", "expiry"]) assert.ok(fate(act(1, "archive", 1, state, { decision: { state, by } })), `${state} by ${by}`);
 });
 
+test("the page never says that nothing changed when a rule of the same request changed the mailbox", () => {
+  const rule = act(9, "archive", 1, "applied", { decision: { state: "applied", by: "rule", rule: 1 } });
+  const person = (state) => act(1, "archive", 1, state, { decision: { state, by: "person" } });
+  for (const [a, rest] of [[person("denied"), {}], [person("undone"), {}], [act(1, "archive", 1, "expired", { decision: { state: "expired", by: "expiry" } }), {}], [act(1, "archive", 1, "cancelled", { decision: { state: "cancelled", by: "author" } }), { state: "withdrawn", withdrawn_by: "person" }]]) {
+    const text = (actions) => answer({ c: request(actions, rest), entries: {} }, "").text;
+    assert.match(text([a]), /Nothing changes in your mailbox|Your mailbox is as it was/);
+    assert.doesNotMatch(text([a, rule]), /Nothing changes in your mailbox|Your mailbox is as it was/);
+  }
+});
+
 test("each argument of a change is in its words", () => {
   const cases = [["correct", { field: "due.date", value: "2026-12-01" }], ["correct", { field: "amount", value: { value: 12, currency: "EUR" } }], ["close", { reason: "paid by card" }], ["label", { label: "Receipts" }], ["defer", { until: "2026-12-01" }], ["other", { colour: "red" }]];
   for (const [verb, args] of cases) {
     const a = act(1, verb, 0, "in_review", { targets: { items: ["c-1"] }, args });
-    const all = [asks(a), ...effect(a)].join(" ");
+    const all = [asks(a), ...detail(a)].join(" ");
     for (const value of Object.values(args)) assert.ok(all.includes(verb === "defer" ? "Dec 1" : typeof value === "string" ? value : JSON.stringify(value)), all);
   }
-  assert.deepEqual(effect(act(1, "correct", 0, "in_review", { args: cases[0][1] })), ["New value: 2026-12-01"]);
+  assert.deepEqual(detail(act(1, "correct", 0, "in_review", { args: cases[0][1] })), ["New value: 2026-12-01"]);
 });
 
 test("a line of a mail names its sender, and a mail that is gone opens nothing", () => {

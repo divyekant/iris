@@ -29,6 +29,11 @@ async function comes(page, text) {
   for (let i = 0; i < 40 && !(await it.isVisible()); i++) (await page.clock.runFor(500), await new Promise((r) => setTimeout(r, 25)));
   await it.waitFor();
 }
+/** The step goes to the engine a moment after its button goes away. */
+async function until(test) {
+  for (let i = 0; i < 100 && !test(); i++) await new Promise((r) => setTimeout(r, 25));
+  assert.ok(test());
+}
 async function end(page) {
   assert.deepEqual(page.errors, []);
   await page.close();
@@ -94,12 +99,56 @@ test("Iris only looks, or is stopped: the page says what holds the change, and t
     await button(page, "Approve both").click();
     await page.clock.runFor(1000);
     await card(page).getByText(words).waitFor();
+    // The end of a request has no way back, so it waits for 5 seconds too.
     await button(page, "Take it back").click();
-    await page.clock.runFor(1000);
     await says(page, "You took this back");
-    assert.equal(sent("/withdraw").length, 1);
+    await button(page, "Undo").click();
+    await page.clock.runFor(6000);
+    await says(page, "You approved both");
+    assert.equal(sent("/withdraw").length, 0);
+    await button(page, "Take it back").click();
+    await page.clock.runFor(6000);
+    await button(page, "Undo").waitFor({ state: "detached" });
+    await until(() => sent("/withdraw").length === 1);
+    await says(page, "You took this back");
     await end(page);
   }
+});
+
+test("the end of a request also ends what a rule allowed: the button and the page say so before it goes out", async () => {
+  const rule = action(2, "trash", 3000, 1, { decision: { state: "approved", by: "rule", rule: 1 } });
+  const { page, at } = await start(DESKTOP, { stopped: true, actions: [action(1, "archive", 3001, 2), rule] });
+  await button(page, "Approve").click();
+  await comes(page, "“Take it all back” also ends 1 change that your rules allowed.");
+  await button(page, "Take it all back").click();
+  await page.locator("main li", { hasText: "Taken back" }).nth(1).waitFor();
+  assert.equal(at.doc.state, "open", "The page says it before the engine gets it.");
+  await page.clock.runFor(6000);
+  await button(page, "Undo").waitFor({ state: "detached" });
+  await until(() => at.doc.actions.every((a) => a.decision.state === "cancelled"));
+  await end(page);
+});
+
+test("a change of an older version that waits again has the reason of its own version", async () => {
+  const actions = [action(1, "trash", 3000, 1), action(2, "archive", 3001, 2)];
+  const { page, at } = await start(DESKTOP, { ...AGENT, actions, why: "The old reason." });
+  at.revise([action(1, "archive", 3002, 3)], "The new reason.");
+  actions[0].decision = { state: "in_review" };
+  await comes(page, "There is a new version");
+  await button(page, "Read the new version").click();
+  await says(page, "It comes from version 1, which said: “The old reason.”");
+  assert.equal(await page.getByText("It comes from version").count(), 1);
+  await end(page);
+});
+
+test("after the answer, a change still says its new value and its reason", async () => {
+  const actions = [action(1, "correct", 1, 0, { targets: { items: ["c-1"] }, args: { field: "due.date", value: "2031-02-03" }, why: "The mail says so." })];
+  const { page } = await start(DESKTOP, { ...AGENT, actions });
+  await button(page, "Approve").click();
+  await comes(page, /Iris made the change at/);
+  await says(page, "New value: 2031-02-03");
+  await says(page, "The mail says so.");
+  await end(page);
 });
 
 test("a new version while the person reads: no answer for the old one, and the approval names what they saw", async () => {
