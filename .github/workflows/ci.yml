@@ -38,6 +38,9 @@ jobs:
           }
           EOF
           sudo apparmor_parser -r /etc/apparmor.d/iris
+      # The client tests measure the pages. With this font, the letters are the same as in local CI.
+      - name: Install the font of the client
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq fonts-inter
       - name: Every area of starter.json
         run: python3 scripts/local-ci/local_ci.py --ci
       # Local CI has no systemd, so only this step runs the real service
