@@ -7,6 +7,7 @@ import ActivityOutbox from "./places/ActivityOutbox.svelte";
 import Brief from "./places/Brief.svelte";
 import Ask from "./places/Ask.svelte";
 import Change from "./places/Change.svelte";
+import Did from "./places/Did.svelte";
 import Slow from "./places/Slow.svelte";
 import Write from "./places/Write.svelte";
 
@@ -23,6 +24,7 @@ export const LISTS: Record<string, Component | undefined> = {
 export const PAGES: [RegExp, Component<{ id: string }> | Component][] = [
   [/^ask$/, Ask],
   [/^cs-/, Change],
+  [/^l-/, Did],
   [/^slow$/, Slow],
   [/^write/, Write as Component<{ id: string }>],
 ];

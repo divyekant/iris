@@ -28,6 +28,7 @@ mod auth;
 mod decisions;
 mod drafts;
 mod export;
+mod files;
 pub mod gate;
 mod jobs;
 mod later;
@@ -48,13 +49,14 @@ pub use auth::{Auth, CODE_LIFE, SIGN_IN};
 pub use decisions::{decisions, Decided, DecisionPage, WayBack};
 pub use drafts::write_drafts;
 pub use export::{export, Exported};
+pub use files::{mail_file, mail_files, MailFile, MailFiles};
 pub use jobs::*;
 pub use later::{
     later, remove_later, set_later, settle_later, Later, LaterPage, Thing, LATER_IN_BRIEF,
 };
 pub use ledger::{
-    dismiss_unconfirmed, entry_messages, ledger, undo_entry, unknown_messages, LedgerEntry,
-    LedgerPage, Unconfirmed,
+    dismiss_unconfirmed, entry_messages, ledger, ledger_entry, undo_entry, unknown_messages,
+    LedgerEntry, LedgerPage, Unconfirmed,
 };
 pub use matters::{
     confirm_matter, create_matter, decline_matter, delete_matter, edit_matter, matter, matters,
@@ -175,6 +177,7 @@ fn routes(
         .route("/api/brief/{section}", get(get_brief_section))
         .route("/api/handled", get(get_handled))
         .route("/api/ledger", get(get_ledger))
+        .route("/api/ledger/{id}", get(get_ledger_entry))
         .route("/api/ledger/{id}/undo", post(post_undo))
         .route("/api/ledger/{id}/unknown", get(get_unknown))
         .route("/api/ledger/{id}/messages", get(get_entry_messages))
@@ -214,6 +217,8 @@ fn routes(
         .route("/api/messages", get(get_messages))
         .route("/api/messages/{id}", get(get_message))
         .route("/api/messages/{id}/raw", get(get_raw))
+        .route("/api/messages/{id}/files", get(get_files))
+        .route("/api/messages/{id}/files/{index}", get(get_file))
         .route("/api/messages/{id}/release", post(post_release))
         .route("/api/messages/{id}/unrelease", post(post_unrelease))
         .route("/api/measures", get(get_measures))
@@ -412,6 +417,11 @@ async fn get_unknown(
         unknown_messages(&s, &id, q.limit.unwrap_or(50), q.after.as_deref())?
             .map_or_else(not_found, |v| Json(v).into_response()),
     )
+}
+
+/// One ledger entry (card R6-39).
+async fn get_ledger_entry(State(s): State<Arc<Store>>, Path(id): Path<String>) -> Result<Response> {
+    Ok(ledger_entry(&s, &id)?.map_or_else(not_found, |e| Json(e).into_response()))
 }
 
 /// The messages of a ledger entry, with the ones that are back (card R6-42).
@@ -938,6 +948,41 @@ async fn get_raw(State(s): State<Arc<Store>>, Path(id): Path<String>) -> Result<
             header::CONTENT_DISPOSITION,
             format!("attachment; filename=\"{id}.eml\""),
         ),
+    ];
+    Ok((headers, Body::from_stream(parts)).into_response())
+}
+
+/// The files of a mail (card R6-42).
+async fn get_files(State(s): State<Arc<Store>>, Path(id): Path<String>) -> Result<Response> {
+    Ok(mail_files(&s, &id)?.map_or_else(not_found, |v| Json(v).into_response()))
+}
+
+#[derive(Deserialize)]
+struct FileQuery {
+    version: String,
+}
+
+/// One file of a mail. Always a download with no type of the mail: a file
+/// must not run in the origin of Iris.
+async fn get_file(
+    State(s): State<Arc<Store>>,
+    Path((id, index)): Path<(String, String)>,
+    q: std::result::Result<Query<FileQuery>, QueryRejection>,
+) -> Result<Response> {
+    let Some((file, bytes)) = mail_file(&s, &id, &index, &query(q)?.version)? else {
+        return Ok(not_found());
+    };
+    let parts = futures_util::stream::unfold(bytes, |mut b| async move {
+        match b.next_chunk() {
+            Ok(None) => None,
+            Ok(Some(part)) => Some((Ok(Bytes::from(part)), b)),
+            Err(e) => Some((Err(e), b)),
+        }
+    });
+    let headers = [
+        (header::CONTENT_TYPE, "application/octet-stream".to_string()),
+        (header::CONTENT_DISPOSITION, files::disposition(&file.name)),
+        (header::CONTENT_LENGTH, file.size.to_string()),
     ];
     Ok((headers, Body::from_stream(parts)).into_response())
 }

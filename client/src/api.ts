@@ -113,7 +113,27 @@ export type Brief = {
   gate?: GatePage;
   /** The count of senders that you ignored at the gate. */
   declined?: number;
+  /** What you set aside until a day (R6-41): the first 20 things, and the day of each change, job, topic proposal, rule proposal and watch that is away, by ID. */
+  later?: LaterPage & { away: Record<string, string> };
 };
+
+/** One decision of the person (R6-41, GET /api/decisions). `undo` is the POST that takes it back now. */
+export type Decided = {
+  kind: "item" | "sender" | "change" | "topic" | "rule" | "watch" | "later";
+  decision: string;
+  id: string | null;
+  title: string | null;
+  at: string;
+  count: number;
+  until: string | null;
+  undone: boolean;
+  undo: { path: string; body: unknown } | null;
+};
+export type DecisionPage = { decisions: Decided[]; next: string | null };
+
+/** One thing that you set aside: a `v-`, `c-`, `p-`, `g-`, `cs-`, `j-`, `rp-` or `w-` ID, and the day it comes back. */
+export type LaterThing = { id: string; title: string | null; until: string; since: string | null };
+export type LaterPage = { count: number; things: LaterThing[]; next: string | null };
 
 export type Bundle = Section & { rule: number; name: string };
 
@@ -202,6 +222,9 @@ export type Summary = {
   subject: string | null;
   labels: string[];
 };
+
+/** A mail in the list of a change. `hostile`: its name and its subject can mislead the person. */
+export type ListedMail = (Summary & { gone: false; hostile?: boolean }) | { id: string; gone: true };
 
 /** POST /api/ask (card R5-09). `answer` has a mark `[n]` after each fact: the source with that `n`. */
 /** `stranger`: the sender is a stranger, so the text can try to mislead the answer (issue 255). */
@@ -372,7 +395,7 @@ export type LedgerPage = { entries: LedgerEntry[]; next: string | null };
  * GET /api/ledger/{id}/messages: the mails of one entry (card R6-42). `can_undo` is true when
  * `POST /api/ledger/{id}/undo` with `{"messages": [id]}` can take this mail back now.
  */
-export type LedgerMessage = (Summary & { gone: false } | { id: string; gone: true }) & {
+export type LedgerMessage = ListedMail & {
   state: "changed" | "returning" | "back" | "unchanged" | "unknown";
   can_undo: boolean;
 };
@@ -849,6 +872,21 @@ function save(blob: Blob, name: string) {
   link.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
+
+/**
+ * GET /api/messages/{id}/files: the files of a mail (card R6-42). The bytes of one file are at
+ * `messages/{id}/files/{index}?version={version}`: fetch them with the token, as `download` does.
+ */
+export type MailFiles = {
+  /** The content that the list comes from. The download needs it, and answers 409 after a change. */
+  version: string;
+  /** `name` is safe to show and to save. `type` is only what the mail says. `size` is in bytes. */
+  files: { index: number; name: string; type: string; size: number }[];
+  /** True when a limit stopped the list: the mail can have more files. */
+  cut: boolean;
+  /** Why Iris does not give the files (hostile mail, or a link check that waits), or null. */
+  blocked: string | null;
+};
 
 /** Download the original (RFC 5322) of a message. A link cannot send the token, so fetch it and save the blob. */
 export async function download(id: string, keep: (blob: Blob, name: string) => void = save): Promise<void> {
