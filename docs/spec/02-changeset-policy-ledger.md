@@ -960,8 +960,10 @@ history view lists the messages of each such entry, a page at a time
 (`GET /api/ledger/{id}/unknown`), so that the person can check each one
 in the mailbox. A message that Iris still has links to its mail. A message
 whose row is gone (for example, sync saw an IMAP move before the recovery
-listed it) shows as "not in Iris any more", with no link: Iris has no copy
-to show, and the person checks the mailbox. A state verb never stays in the state `writing`, because one transaction
+listed it) shows as "not in Iris any more", with no link in Iris: Iris has no
+copy to show, and the person checks the mailbox. In the new look, each message
+of a Gmail account whose row is there, also a gone one, has a link to its thread
+at Gmail (`gmail` in the answer). A state verb never stays in the state `writing`, because one transaction
 applies it.
 
 ### 7.4 Undo

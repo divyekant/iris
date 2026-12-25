@@ -1,11 +1,23 @@
-<!-- Mails below each other, one line each. A press opens a mail. With `picked`, a press takes it or leaves it, for a step that is only for some of them. -->
+<!-- Mails, or other things that Iris worked on, below each other. A press opens one. With `picked`, a press takes it or leaves it, for a step that is only for some of them. -->
 <script lang="ts" module>
-  import type { ChipLook } from "./types";
-  export type MailRow = { id: string; name: string; sub: string; face: string; when?: string; chip?: ChipLook; /** The mail is not in the mailbox any more, so it has no page. */ gone?: boolean };
+  import type { ChipLook, FaceLook } from "./types";
+  export type MailRow = {
+    id: string;
+    name: string;
+    sub: string;
+    face: FaceLook;
+    when?: string;
+    chip?: ChipLook;
+    /** It has no page, for example a mail that is not in the mailbox any more. */
+    shut?: boolean;
+    /** The mail at Gmail. */
+    href?: string;
+  };
 </script>
 
 <script lang="ts">
   import { change } from "../motion";
+  import Btn from "./Btn.svelte";
   import Chip from "./Chip.svelte";
   import Face from "./Face.svelte";
   import Icon from "./Icon.svelte";
@@ -20,17 +32,20 @@
     /** The step can take this mail. */
     can?: (id: string) => boolean;
   } = $props();
+  // The arrow stays on the line of the last word, when that word is short.
+  const cut = (name: string) => (name.length - name.lastIndexOf(" ") > 16 ? name.length : name.lastIndexOf(" ") + 1);
 </script>
 
 <ul class="parts">
-  {#each rows as { id, name, sub, face, when, chip, gone } (id)}
-    {@const off = picked ? !can(id) : gone}
+  {#each rows as { id, name, sub, face, when, chip, shut, href } (id)}
+    {@const off = picked ? !can(id) : shut}
     <li data-k="m:{id}">
       <button type="button" disabled={off} role={picked ? "checkbox" : undefined} aria-checked={picked ? picked.has(id) : undefined} onclick={() => change(() => act(id))}>
-        {#if picked}<i class:on={picked.has(id)}><Icon name="tick" size={16} line={2.6} /></i>{:else}<Face text={face} icon={gone ? "mail" : undefined} square />{/if}
-        <span class="words"><strong>{name}{#if !off && !picked}<Icon name="ahead" size={12} line={2.4} />{/if}</strong><small class="fine muted">{sub}</small></span>
+        {#if picked}<i class:on={picked.has(id)}><Icon name="tick" size={16} line={2.6} /></i>{:else}<Face {...face} />{/if}
+        <span class="words"><strong>{name.slice(0, cut(name))}<span>{name.slice(cut(name))}{#if !off && !picked}<Icon name="ahead" size={12} line={2.4} />{/if}</span></strong><small class="fine muted">{sub}</small></span>
         {#if chip}<Chip {...chip} />{:else if when}<small class="fine muted">{when}</small>{/if}
       </button>
+      {#if href}<Btn label="Gmail" {href} tiny />{/if}
     </li>
   {/each}
 </ul>
@@ -41,6 +56,9 @@
     border-top: 1px solid var(--tint-line);
   }
   li {
+    display: flex;
+    align-items: center;
+    gap: 12px;
     border-bottom: 1px solid var(--tint-line);
   }
   button {
@@ -54,9 +72,7 @@
   }
   .words > * {
     display: block;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    overflow-wrap: anywhere;
   }
   strong {
     font-weight: 500;
@@ -65,6 +81,9 @@
   }
   button:not(:disabled):hover strong {
     color: var(--color-primary);
+  }
+  strong span {
+    white-space: nowrap;
   }
   strong :global(svg) {
     display: inline-block;
