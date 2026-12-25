@@ -4,7 +4,9 @@ import Activity from "./places/Activity.svelte";
 import ActivityHistory from "./places/ActivityHistory.svelte";
 import ActivityJobs from "./places/ActivityJobs.svelte";
 import ActivityOutbox from "./places/ActivityOutbox.svelte";
+import Find from "./places/Find.svelte";
 import Held from "./places/Held.svelte";
+import Seek from "./places/Seek.svelte";
 import TopicPage from "./places/TopicPage.svelte";
 import Topics from "./places/Topics.svelte";
 import RecordPage from "./places/RecordPage.svelte";
@@ -33,6 +35,7 @@ import Zone from "./places/settings/Zone.svelte";
 /** The lists: "find" is the main list of Find, and "find/todo" is its list "To do". */
 export const LISTS: Record<string, Component | undefined> = {
   brief: Brief,
+  find: Find,
   activity: Activity,
   "activity/jobs": ActivityJobs,
   "activity/outbox": ActivityOutbox,
@@ -40,6 +43,11 @@ export const LISTS: Record<string, Component | undefined> = {
   "find/topics": Topics,
   "find/records": Records,
   settings: Settings,
+};
+
+/** What stands on the bar of the phone while a list shows, such as the field of Find. */
+export const FEET: Record<string, Component | undefined> = {
+  find: Seek,
 };
 
 /** The pages: the first pattern that fits the page word of the address wins. A component gets that word as `id`, if it asks for it. */

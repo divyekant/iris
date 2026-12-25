@@ -2419,6 +2419,8 @@ async fn the_held_list_has_each_hostile_mail_once_newest_first() {
     assert_eq!(all["messages"][6]["received"], Value::Null);
     let (_, one) = get(&store, "/api/messages/m-6").await;
     assert_eq!(received(&one), dates[5]);
+    // The page of a mail says which mailbox has it, with two accounts.
+    assert_eq!(one["account"], "a-1");
     for limit in 1..=7 {
         let mut seen = Vec::new();
         let mut uri = format!("/api/held?limit={limit}");

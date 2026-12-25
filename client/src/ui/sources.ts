@@ -7,8 +7,8 @@ const MINUTE = 60_000;
 export type Source = keyof typeof READ;
 type Answer<K extends Source> = Awaited<ReturnType<(typeof READ)[K]>>;
 
-/** Read one of them for a component, now and each minute. */
-export const source = <K extends Source>(name: K, every: number | (() => number) = MINUTE): Live<Answer<K>> => live<Answer<K>>(name, every, READ[name] as () => Promise<Answer<K>>);
+/** Read one of them for a component, now and each minute. While `every` gives nothing, the component reads nothing. */
+export const source = <K extends Source>(name: K, every: number | (() => number | undefined) = MINUTE): Live<Answer<K>> => live<Answer<K>>(name, every, READ[name] as () => Promise<Answer<K>>);
 
 const ALL = Object.keys(READ) as Source[];
 /** Read all of them again that a view showed before, for example after an answer of the person. */

@@ -231,8 +231,8 @@ test("a part that is not built yet leads to the address of the old look that ope
   await page.reload();
   assert.equal(await door.getAttribute("href"), "?look=old#/brief/declined");
   // The next step in the new look has its own address.
-  await place(page, "Find").click();
-  assert.equal(await door.getAttribute("href"), "?look=old#/ask");
+  await nav(page, "open", "c-3");
+  await page.waitForFunction(() => document.querySelector("main a")?.getAttribute("href") === "?look=old#/item/c-3");
   await page.goBack();
   await page.waitForFunction(() => document.querySelector("main a")?.getAttribute("href") === "?look=old#/brief/declined");
   await page.close();
@@ -338,4 +338,36 @@ test("a title of a row and of the empty page does not end with one lone word", a
   await title.evaluate((e) => ((e.textContent = "Review contract section 4"), (e.style.width = "188px")));
   assert.deepEqual(await lines(title), ["Review contract", "section 4"]);
   await page.close();
+});
+
+test("no page and no list says a time before the zone of the owner is there, and a status that does not come holds nothing back for long", async () => {
+  // It is 5:00 PM of November 16 in Los Angeles, and 1:00 AM of the next day for the owner in London.
+  const now = new Date("2026-11-17T01:00:00Z");
+  for (const hash of ["#/activity/history/l-31", "#/find/m-9107", "#/brief", "#/brief/m-9107"]) {
+    await Promise.all(["zone", "error", "never", ...(hash === "#/brief" ? ["zone, and no brief"] : [])].map(async (end) => {
+      const page = await browser.newPage({ ...DESKTOP, timezoneId: "America/Los_Angeles" });
+      page.setDefaultTimeout(5000);
+      await page.clock.install({ time: now });
+      let go;
+      const held = new Promise((done) => (go = done));
+      await page.route("**/api/status", async (route) => (await held, end.startsWith("zone") ? route.continue() : end === "error" ? route.fulfill({ status: 500, json: { error: "The store is busy." } }) : undefined));
+      if (end === "zone, and no brief") await page.route("**/api/brief", (route) => route.fulfill({ status: 500, json: { error: "The store is busy." } }));
+      await page.goto(`${base}?look=new${hash}`);
+      await places(page).waitFor();
+      // Without the wait for the zone, the other answers are on the page now.
+      await new Promise((done) => setTimeout(done, 500));
+      const text = () => page.locator("main, .list").allInnerTexts().then((all) => all.join(" "));
+      assert.doesNotMatch(await text(), /\d (AM|PM)|Tomorrow|day\b|Nov/i, `${hash} says a time that can be wrong.`);
+      assert.equal(await page.locator("main button, .list button").count(), 0, `${hash} has a step before the zone is there.`);
+      assert.equal((await text()).trim(), hash.startsWith("#/brief") ? "Your brief comes now." : "", `${hash} shows only that it waits.`);
+      go();
+      if (end === "never") await page.clock.runFor(5100);
+      if (end === "zone, and no brief") await page.locator(".list h1", { hasText: "Iris could not load your brief." }).waitFor();
+      else await page.locator("main h1").first().waitFor();
+      await page.locator(".list h1", { hasNotText: "Your brief comes now." }).waitFor();
+      if (end === "zone" && hash.endsWith("l-31")) await page.locator("main", { hasText: "Today, 9:42 AM" }).waitFor();
+      if (end === "zone" && hash.startsWith("#/brief")) await page.locator(".list", { hasText: "Tuesday, November 17" }).waitFor();
+      await page.close();
+    }));
+  }
 });
