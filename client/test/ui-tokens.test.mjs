@@ -37,6 +37,8 @@ for (const name of ["look_dark", "look_light"]) {
     for (const [text, color, part, on] of [
       ...["list", "page", "dock"].flatMap((on) => [["text", "text", "text", on], ["text_muted", "text", "text", on], ["text", "text", "text-strong", on], ["text", "text", "press", on]]),
       ["text", "warning", "warning", "page"], ["text", "error", "error", "page"], ["text", "primary", "mine", "page"], ["text", "primary", "mark", "page"],
+      // The chips of a row, a button that waits, and a step with no way back.
+      ["text", "warning", "warning", "list"], ["error", "error", "error", "list"], ["error", "error", "error", "page"], ["text_muted", "text", "text-strong", "page"],
     ]) {
       const ratio = contrast(colors[text], blend(colors[color], colors[on], tint(part)));
       assert.ok(ratio >= AA, `${text} on tint-${part} over ${on}: ${ratio.toFixed(2)}`);
@@ -74,5 +76,5 @@ test("each token that the new look uses exists, and each font size is from the s
 test("the new look uses no CSS of the old look", () => {
   for (const f of readdirSync(dir, { recursive: true }).filter((f) => /\.(svelte|ts)$/.test(f)))
     for (const [, from] of readFileSync(new URL(f, dir), "utf8").matchAll(/(?:from|import) "((?:\.\.\/)+[^"]+)"/g))
-      assert.doesNotMatch(from, /\.css$|views\/|\.svelte$/, `${f} loads ${from}`);
+      if (!new URL(from, new URL(f, dir)).href.startsWith(dir.href)) assert.doesNotMatch(from, /\.css$|views\/|\.svelte$/, `${f} loads ${from}`);
 });

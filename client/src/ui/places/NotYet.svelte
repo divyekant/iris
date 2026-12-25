@@ -1,14 +1,22 @@
 <!-- A part of the new look that is not built yet. It leads to the same thing in the old look. Card R6-44 removes it. -->
 <script lang="ts">
   import { nav } from "../nav.svelte.ts";
-  import { former } from "../route";
+  import Head from "../parts/Head.svelte";
+  import { former, NAMES } from "../route";
+  import { screen } from "../screen.svelte.ts";
+
+  let { list = false }: { list?: boolean } = $props();
+  const title = $derived(NAMES[nav.list || nav.place]);
 </script>
 
-<div class="rest">
-  <h2 class="voice">This part is not ready yet.</h2>
-  <p>The old look of Iris has it.</p>
-  <a class="btn go" href="?look=old{nav.old || former(nav)}">Open it in the old look</a>
-</div>
+{#if list}<Head {title} />{/if}
+{#if !list || screen.small}
+  <div class="rest">
+    <h2 class="voice">This part is not ready yet.</h2>
+    <p>The old look of Iris has it.</p>
+    <a class="btn go" href="?look=old{nav.old || former(nav)}">Open it in the old look</a>
+  </div>
+{/if}
 
 <style>
   .rest {

@@ -4,6 +4,7 @@ import { followSignIn } from "../api";
 import { change, type Way } from "./motion";
 import { address, NAMES, parse, type Place, type Spot } from "./route";
 import { screen } from "./screen.svelte.ts";
+import { fresh } from "./scroll";
 
 type Entry = {
   /** The addresses of the pages under the open page. */
@@ -54,6 +55,7 @@ export function go(place: Place): void {
 
 /** Open a list. The way up goes back to the place that it was opened from. */
 export function show(list: string, place: Place = nav.place): void {
+  fresh(address({ place, list, page: "" }));
   enter({ place, list, page: "" }, "pushState", { up: place === nav.place ? "" : address(now()) }, { from: "right" });
 }
 
@@ -71,12 +73,14 @@ export const upName = (): string => NAMES[nav.up ? parse(nav.up).place : nav.pla
 /** Open a row of the list. On the desktop the page takes the place of the open one, so a walk through the list adds no history. */
 export function pick(page: string, way?: Way): void {
   const sheet = screen.small && !nav.page;
+  fresh(address({ ...now(), page }));
   enter({ ...now(), page }, sheet ? "pushState" : "replaceState", { below: sheet || (screen.small && nav.below && !nav.trail.length) }, way);
 }
 
 /** Open a page from a page. The way back goes to the page that is open now. */
 export function open(page: string, spot: Partial<Spot> = {}): void {
   const trail = nav.page ? [...nav.trail, address(now())] : [];
+  fresh(address({ ...now(), ...spot, page }));
   enter({ ...now(), ...spot, page }, "pushState", { trail, below: true }, { from: "right" });
 }
 

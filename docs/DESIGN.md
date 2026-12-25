@@ -252,3 +252,11 @@ The browser keeps the choice, and `?look=old` goes back.
 | Addresses | `ui/route.ts` | `parse` reads each address of the new and the old look, and `address` writes one. A new page of Iris needs its word in `PAGE`. |
 | The way | `ui/nav.svelte.ts` | `go` opens a place, `show` a list, `pick` a row of the list, `open` a page from a page, `back` and `up` go back. No view changes the address itself. The name of the way back is the title of the page before (`called`). |
 | Icons | `ui/icons.ts`, `ui/parts/Icon.svelte` | Lines on a 20px grid, in the color of the text. The words beside an icon say what it is, so the icon has no name of its own. |
+| Places | `ui/places.ts` | `LISTS` says which component draws which list. A new view adds its line there. A part that is not built yet shows `NotYet.svelte` with a way to the old look. |
+| Row | `ui/parts/Row.svelte`, `Face.svelte`, `Chip.svelte` | One thing in a list: a face, two lines and a chip. The open row and its page are one surface. A circle is a person, a square is a thing. The chip is bright yellow only for late or trouble (`late`), and dim yellow for today (`soon`). |
+| Group | `ui/parts/Group.svelte`, `Head.svelte` | A title in the voice of Iris and its rows. With an arrow, the title opens the full list. A quiet group is one line until you open it. |
+| Buttons | `ui/parts/Btn.svelte`, `Way.svelte` | `Btn` does something, `Way` goes to another page and has an arrow. Nothing is underlined. A button that waits for words is an outline, and a press says what is missing. |
+| Times | `ui/say.ts` | One form for each kind of time, in the zone of the owner: "9:41 AM", "Yesterday", "Nov 9", "2 days late". |
+
+To see each part in its states, start `pnpm dev --mode fixtures` and open `/dev/parts.html`. `test/ui-page.mjs` has
+the helpers of the browser tests, and `misfits` finds what is too wide or too small to press.

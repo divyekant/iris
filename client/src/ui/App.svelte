@@ -6,15 +6,17 @@
 <script lang="ts">
   import { access } from "../access.svelte.ts";
   import type { IconName } from "./icons";
-  import { back, backName, go, nav, open, up, upName } from "./nav.svelte.ts";
+  import { back, backName, go, nav, open } from "./nav.svelte.ts";
   import Icon from "./parts/Icon.svelte";
+  import { LISTS } from "./places";
   import NotYet from "./places/NotYet.svelte";
-  import { NAMES, PLACES, type Place } from "./route";
+  import { address, NAMES, PLACES, type Place } from "./route";
   import { screen } from "./screen.svelte.ts";
+  import { keep } from "./scroll";
 
-  const [settings, ...first] = [...PLACES].reverse();
-  const top = first.reverse();
-  const title = $derived(NAMES[nav.list || nav.place]);
+  const top = PLACES.filter((name) => name !== "settings");
+  const list = $derived([nav.place, nav.list].filter(Boolean).join("/"));
+  const List = $derived(LISTS[list]);
   // Write is a page over the place, not a place. A reply and a draft have their own addresses.
   const writing = $derived(/^write(\/|$)/.test(nav.page));
   const write = () => writing || open("write");
@@ -48,18 +50,12 @@
       {#each top as name (name)}{@render place(name, "place")}{/each}
       {@render pen("place")}
       <span class="gap" data-tauri-drag-region></span>
-      {@render place(settings, "place")}
+      {@render place("settings", "place")}
     </nav>
   {/if}
   {#if !(screen.small && nav.page)}
-    <section class="list" aria-label={title}>
-      <header class="top" data-tauri-drag-region>
-        {#if nav.list}
-          <button type="button" class="back" onclick={up}><Icon name="back" line={2} /><span>{upName()}</span></button>
-        {/if}
-        <h1 class="voice">{title}</h1>
-      </header>
-      {#if screen.small}<NotYet />{/if}
+    <section class="list" aria-label={NAMES[nav.list || nav.place]}>
+      {#key list}<div class="roll" {@attach keep(address({ ...nav, page: "" }))}><div>{#if List}<List />{:else}<NotYet list />{/if}</div></div>{/key}
     </section>
   {/if}
   {#if nav.page || !screen.small}
@@ -74,7 +70,7 @@
 {#if screen.small}
   <nav class="dock" aria-label="Places">
     {#each top as name (name)}{@render place(name, "tab")}{/each}
-    {@render place(settings, "tab")}
+    {@render place("settings", "tab")}
     {@render pen("tab")}
   </nav>
 {/if}
@@ -174,17 +170,14 @@
   .list {
     grid-row: 2;
     grid-column: 2;
-    overflow: hidden auto;
+    overflow: hidden;
     background: var(--color-list);
   }
-  .top {
-    padding: 24px 16px 8px 24px;
-  }
-  .top h1 {
-    font-size: var(--font-size-4);
-    line-height: 2.25rem;
-    letter-spacing: -0.01em;
-    text-wrap: balance;
+  .roll {
+    height: 100%;
+    padding-bottom: 32px;
+    overflow: hidden auto;
+    scrollbar-width: none;
   }
   .pane {
     grid-row: 2;
@@ -198,28 +191,6 @@
     min-height: 48px;
     padding: 0 8px;
   }
-  .back {
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-    max-width: 100%;
-    min-height: 44px;
-    padding: 0 12px 0 8px;
-    border-radius: var(--radius-full);
-    font-weight: 500;
-    transition: background var(--time-fast) var(--ease);
-  }
-  .back:hover {
-    background: var(--tint-text);
-  }
-  .back span {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .top .back {
-    margin: -12px 0 4px -12px;
-  }
 
   @media (max-width: 880px) {
     .app {
@@ -231,13 +202,14 @@
     .list,
     .pane {
       flex: 1;
-      padding-bottom: calc(96px + env(safe-area-inset-bottom));
+      min-height: 0;
+    }
+    .roll,
+    .pane {
+      padding-bottom: calc(112px + env(safe-area-inset-bottom));
     }
     .band {
       padding: 8px 16px;
-    }
-    .top {
-      padding: 24px 16px 8px 20px;
     }
     .dock {
       position: fixed;
