@@ -126,6 +126,7 @@ async fn a_notice_of_unchecked_mail_shows_no_mail_words() {
     .unwrap();
     let words = |n: &Value| -> Vec<Value> {
         vec![
+            n["checked"].clone(),
             n["title"].clone(),
             n["text"].clone(),
             n["message"]["from"]["name"].clone(),
@@ -140,6 +141,7 @@ async fn a_notice_of_unchecked_mail_shows_no_mail_words() {
     assert_eq!(
         words(shown),
         [
+            json!(false),
             json!(iris_policy::notice::UNCHECKED_TITLE),
             json!(iris_policy::notice::UNCHECKED_TEXT),
             Value::Null,
@@ -160,6 +162,7 @@ async fn a_notice_of_unchecked_mail_shows_no_mail_words() {
     assert_eq!(
         words(&list[0]),
         [
+            json!(true),
             json!("Dr Lee"),
             json!("Results"),
             json!("Dr Lee"),

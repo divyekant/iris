@@ -99,6 +99,9 @@ export function back(): void {
   else enter(parse(last), "replaceState", { trail: nav.trail.slice(0, -1), deep: nav.deep }, { from: "left" });
 }
 
+/** The page is open, or the person went on from it to the open one. Its row stays lit. */
+export const inside = (page: string): boolean => nav.page === page || nav.trail.some((from) => parse(from).page === page);
+
 /** Close the page, and each page under it, so that the list is free. */
 export const shut = (): void => leave({ ...(nav.trail[0] ? parse(nav.trail[0]) : now()), page: "" });
 

@@ -41,6 +41,7 @@ pub use send::{
 };
 pub use state::{
     apply_state, apply_state_in, apply_states, last_decision, undo_defer_in, undo_last_in,
+    undo_skips_in,
 };
 pub use step::{recover_step, step, step_clock, Step};
 pub use stop::{

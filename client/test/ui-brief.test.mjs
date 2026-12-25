@@ -277,7 +277,7 @@ test("the quiet groups: suggestions, bundles and letters", () => {
     policy: { mode: "apply", version: 1, rules: [], error: null, file: { state: "same" }, proposals: [rule(1, "approvals", 14), rule(2, "choices", 5)] },
   };
   assert.deepEqual(all(sources).map((t) => `${t.id} ${t.title} | ${t.sub}${t.chip ? ` | ${t.chip.text}` : ""}`), [
-    "g-1 Topic 1 | These 3 seem to belong together", "g-2 Add 1 mail to Topic 2? | Iris found it in your mail",
+    "g-1 Make “Topic 1” a topic? | These 3 seem to belong together", "g-2 Add 1 mail to Topic 2? | Iris found it in your mail",
     "suggested/1 Archive old newsletters? | You approved this 14 times", "suggested/2 Archive old newsletters? | You skipped this 5 times",
     "bundle/3 Offers | Shop, Rail and 2 more | 1,200", "f-2 Letter 2 | B, 6:00 AM", "f-1 Letter 1 | A, Nov 14",
   ]);

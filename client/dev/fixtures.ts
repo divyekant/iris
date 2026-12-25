@@ -559,7 +559,7 @@ export function withdraw(id: string): Changeset | undefined {
 }
 
 /** Each item of the fixture state, also those of the gate. */
-const everyItem = () => [...items, alexNotes, ...strangers, ...ignored.senders.flatMap((s) => s.items), aside];
+const everyItem = () => [...items, alexNotes, ...strangers, ...ignored.senders.flatMap((s) => s.items), aside, lease];
 /** The state verbs of the person that stand, oldest first, with the state of the item before each one. */
 const verbs: { item: Item; entry: LedgerEntry; before: Pick<Item, "status" | "deferred_until"> }[] = [];
 let lastEntry = 40;
@@ -874,7 +874,7 @@ const lateStart: ReplyStart = {
 
 // Matters: the two examples, with members from the item examples above.
 // g-4 has a signal member and one item that Iris proposes to add (D20, D21).
-const members = (base: object, list: Item[], added: Item[] = []): MatterView => {
+export const members = (base: object, list: Item[], added: Item[] = []): MatterView => {
   const by = (form: string) => list.filter((i) => i.form === form);
   const items = { commitment: by("commitment"), conversation: by("conversation"), record: by("record"), signal: by("signal") };
   const counts = { commitment: items.commitment.length, conversation: items.conversation.length, record: items.record.length, signal: items.signal.length };
@@ -882,9 +882,11 @@ const members = (base: object, list: Item[], added: Item[] = []): MatterView => 
   const extra = added.length ? { additions: added.map((i) => i.id) } : {};
   return { matter: { ...rest, items: list.map((i) => i.id), counts, ...extra }, items, ...(added.length ? { additions: added } : {}) };
 };
+/** A thing of the suggested topic. No other topic has it: a thing is in one topic at most. */
+export const lease = { ...owedToYou, id: "c-340", title: "Signed lease" } as unknown as Item;
 export const matterViews: Record<string, MatterView> = {
   "g-4": members(matterConfirmed, [youOwe, conversation, booking, signal] as unknown as Item[], [payment] as unknown as Item[]),
-  "g-5": members(matterProposed, [receipt, owedToYou] as unknown as Item[]),
+  "g-5": members(matterProposed, [receipt, lease] as unknown as Item[]),
   [matterByHand.id]: members({ ...matterByHand, title: "Kitchen remodel" }, [owedToYou] as unknown as Item[]),
 };
 export const matters: MatterList = { proposed: [matterViews["g-5"].matter], confirmed: [matterViews["g-4"].matter, matterViews[matterByHand.id].matter] };

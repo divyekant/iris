@@ -30,6 +30,10 @@ const KINDS: [&str; 7] = ["v", "cs", "j", "p", "g", "rp", "w"];
 /// Later: [`Later::away`] names those that are away.
 const AWAY_KINDS: &str = "'cs', 'j', 'g', 'rp', 'w'";
 
+/// The day of a conversation that is done: it is away until a new mail
+/// comes ([`rest`]). It is no day of Later, so the lists leave it out.
+pub const NO_DAY: &str = "9999-12-31";
+
 /// One thing that is away.
 #[derive(Debug, Serialize, PartialEq)]
 pub struct Thing {
@@ -207,6 +211,14 @@ fn waits(kind: &str, id: &str, now: i64) -> String {
     }
 }
 
+fn waits_now(c: &Connection, kind: &str, row: i64, now: i64) -> iris_store::Result<bool> {
+    Ok(
+        c.query_row(&format!("SELECT {}", waits(kind, "?1", now)), [row], |r| {
+            r.get(0)
+        })?,
+    )
+}
+
 /// The SQL of each row of `later` whose thing is away now: `until`, `src`,
 /// `row`, `kind`, `row_id` and `since`.
 fn away_sql(now: i64, today: &str) -> String {
@@ -290,7 +302,11 @@ fn read_later(
     after: Option<&[SqlValue]>,
 ) -> iris_store::Result<LaterPage> {
     let today = iris_store::today(c, now)?;
-    let all = format!("{} UNION ALL {}", away_sql(now, &today), deferred_sql());
+    let all = format!(
+        "SELECT * FROM ({}) WHERE until < '{NO_DAY}' UNION ALL {}",
+        away_sql(now, &today),
+        deferred_sql()
+    );
     let count = c.query_row(&format!("SELECT count(*) FROM ({all})"), [], |r| r.get(0))?;
     let seek = if after.is_some() {
         "(until, src, row) > (?1, ?2, ?3)"
@@ -386,6 +402,9 @@ pub fn set_later(store: &Store, id: &str, until: &str, now: i64) -> Result<Optio
     if !iris_changeset::is_date(until) {
         return Err(Error::Query("until must be a day (YYYY-MM-DD)".into()));
     }
+    if until >= NO_DAY {
+        return Err(Error::Query("until is too far away".into()));
+    }
     if kind == "c" {
         return one_write(store, |tx| defer_in(tx, id, row, until, now));
     }
@@ -399,11 +418,7 @@ pub fn set_later(store: &Store, id: &str, until: &str, now: i64) -> Result<Optio
         if !exists(tx, kind, row)? {
             return Ok(Ok(None));
         }
-        let waits: bool =
-            tx.query_row(&format!("SELECT {}", waits(kind, "?1", now)), [row], |r| {
-                r.get(0)
-            })?;
-        if !waits {
+        if !waits_now(tx, kind, row, now)? {
             return Ok(Err(Error::Conflict(
                 "This does not wait for you now. Look at the brief again.".into(),
             )));
@@ -420,15 +435,7 @@ pub fn set_later(store: &Store, id: &str, until: &str, now: i64) -> Result<Optio
             )
             .optional()?;
         if same.is_none() {
-            end(tx, kind, row, now)?;
-            tx.execute(
-                &format!(
-                    "INSERT INTO later(kind, row_id, until, mark, since)
-                     SELECT ?1, ?2, ?3, {}, ?4",
-                    newest(kind, "?2")
-                ),
-                params![kind, row, until, now],
-            )?;
+            put(tx, kind, row, until, now)?;
         }
         Ok(Ok(Some(Thing {
             id: id.into(),
@@ -437,6 +444,77 @@ pub fn set_later(store: &Store, id: &str, until: &str, now: i64) -> Result<Optio
             since: Some(rfc3339(same.unwrap_or(now))),
         })))
     })?
+}
+
+/// A new row for the thing, in place of the one that is not ended.
+fn put(tx: &Connection, kind: &str, row: i64, until: &str, now: i64) -> iris_store::Result<()> {
+    end(tx, kind, row, now)?;
+    tx.execute(
+        &format!(
+            "INSERT INTO later(kind, row_id, until, mark, since) SELECT ?1, ?2, ?3, {}, ?4",
+            newest(kind, "?2")
+        ),
+        params![kind, row, until, now],
+    )?;
+    Ok(())
+}
+
+/// The person is done with the conversation `id` (`v-88`): it is away until
+/// a new mail comes. `seen` has each mail of it that the person saw (`m-103`).
+/// Another mail of another person is [`Error::Conflict`]. Gives true when this
+/// request set it aside, and false when nothing changed: it is done already, or
+/// it does not wait now. `None`: no such conversation exists. [`remove_later`]
+/// takes it back.
+pub fn rest(store: &Store, id: &str, seen: &[String], now: i64) -> Result<Option<bool>> {
+    let Some((Kind::Conversation, row)) = parse_id(id) else {
+        return Err(Error::Query(format!("{id:?} is not a conversation")));
+    };
+    let seen: Vec<i64> = seen
+        .iter()
+        .map(|m| match parse_id(m) {
+            Some((Kind::Message, row)) => Ok(row),
+            _ => Err(Error::Query("seen must hold messages (m-103)".into())),
+        })
+        .collect::<Result<_>>()?;
+    one_write(store, |tx| {
+        if !exists(tx, "v", row)? {
+            return Ok(None);
+        }
+        match away_day(tx, "v", row, now)? {
+            Some(day) if day == NO_DAY => return Ok(Some(false)),
+            Some(_) => {}
+            // It is not in the brief, so there is nothing to end.
+            None if !waits_now(tx, "v", row, now)? => return Ok(Some(false)),
+            None => {}
+        }
+        // A mail that the person did not see never goes away with the conversation.
+        if crate::write::unseen_mail(tx, row, &seen)? {
+            return Err(Error::Conflict(
+                "This conversation has a mail that you did not see. Look at it first.".into(),
+            ));
+        }
+        put(tx, "v", row, NO_DAY, now)?;
+        Ok(Some(true))
+    })
+}
+
+/// How a thing is away now: until a day, or until something new comes.
+#[derive(Debug, Serialize, serde::Deserialize, PartialEq)]
+pub struct Away {
+    pub until: Option<String>,
+}
+
+/// How the thing `row` of `kind` is away at the time `now` (milliseconds), or
+/// `None`. Not for a commitment: its own document says it.
+pub(crate) fn away_now(
+    c: &Connection,
+    kind: &str,
+    row: i64,
+    now: i64,
+) -> iris_store::Result<Option<Away>> {
+    Ok(away_day(c, kind, row, now)?.map(|day| Away {
+        until: (day != NO_DAY).then_some(day),
+    }))
 }
 
 /// The person brings the thing `id` back now. Gives false when no such
@@ -468,10 +546,25 @@ pub fn remove_later(store: &Store, id: &str, now: i64) -> Result<bool> {
 
 /// The row of `later` that hides the thing now, if there is one.
 fn away_row(c: &Connection, kind: &str, row: i64, now: i64) -> iris_store::Result<Option<i64>> {
+    away_of(c, "row", kind, row, now)
+}
+
+/// The day of that row.
+fn away_day(c: &Connection, kind: &str, row: i64, now: i64) -> iris_store::Result<Option<String>> {
+    away_of(c, "until", kind, row, now)
+}
+
+fn away_of<T: rusqlite::types::FromSql>(
+    c: &Connection,
+    column: &str,
+    kind: &str,
+    row: i64,
+    now: i64,
+) -> iris_store::Result<Option<T>> {
     let today = iris_store::today(c, now)?;
     Ok(c.query_row(
         &format!(
-            "SELECT row FROM ({}) WHERE kind = ?1 AND row_id = ?2",
+            "SELECT {column} FROM ({}) WHERE kind = ?1 AND row_id = ?2",
             away_sql(now, &today)
         ),
         params![kind, row],
@@ -567,17 +660,19 @@ fn defer_in(
             date: Some(until.into()),
         };
         let (verb, args, why) = crate::verbs::parse("defer", &body)?;
-        let action =
-            crate::verbs::approve_in(tx, id, verb, &args, &why, now).map_err(|e| match e {
+        let (_, actions) =
+            crate::verbs::approve_in(tx, &[id], verb, &args, &why, now).map_err(|e| match e {
                 iris_changeset::Error::Store(e) => Error::Store(e),
                 e => Error::Conflict(e.to_string()),
             })?;
         use iris_apply::Outcome::{Applied, Denied, Failed};
-        match iris_apply::apply_state_in(tx, action) {
-            Ok(Applied(_)) => {}
-            Err(iris_apply::Error::Store(e)) => return Err(Error::Store(e)),
-            Ok(Failed { error: why, .. } | Denied(why)) => return Err(Error::Conflict(why)),
-            _ => return Err(Error::Conflict("the change did not apply".into())),
+        for action in actions {
+            match iris_apply::apply_state_in(tx, action) {
+                Ok(Applied(_)) => {}
+                Err(iris_apply::Error::Store(e)) => return Err(Error::Store(e)),
+                Ok(Failed { error: why, .. } | Denied(why)) => return Err(Error::Conflict(why)),
+                _ => return Err(Error::Conflict("the change did not apply".into())),
+            }
         }
     }
     let since: Option<Option<i64>> = tx
