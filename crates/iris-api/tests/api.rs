@@ -410,6 +410,40 @@ async fn search_message_and_raw_source() {
     )
     .await;
     assert_eq!(v, json!({ "people": [] }));
+    // Any text of `without`: Ana is left out exactly when one part between
+    // two commas is the address, with spaces around it or in another case.
+    const PARTS: &[(&str, &str)] = &[
+        ("ana@acme.example", "ana@acme.example"),
+        ("ANA@Acme.example", "ANA@Acme.example"),
+        ("ana@", "ana@"),
+        ("x", "x"),
+        (" ", "%20"),
+        ("\t", "%09"),
+        ("%", "%25"),
+        ("é", "%C3%A9"),
+        (",", ","),
+        (",", "%2C"),
+    ];
+    let mut x: u64 = 0x9e37_79b9_7f4a_7c15;
+    let mut next = |n: usize| {
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        (x % n as u64) as usize
+    };
+    let mut left_out = 0;
+    for _ in 0..500 {
+        let (text, sent): (String, String) = (0..next(8)).map(|_| PARTS[next(PARTS.len())]).unzip();
+        let has = text
+            .split(',')
+            .any(|a| a.trim().to_lowercase() == "ana@acme.example");
+        let (code, v) = get(&store, &format!("/api/people?q=al&without={sent}")).await;
+        assert_eq!(code, StatusCode::OK, "{text:?}");
+        let people = v["people"].as_array().unwrap().len();
+        assert_eq!(people, usize::from(!has), "{text:?}");
+        left_out += usize::from(has);
+    }
+    assert!((50..450).contains(&left_out), "{left_out}");
 
     // A search text that is not valid is a 400, with the reason.
     let (code, _) = get(&store, "/api/search?q=from:&open=true").await;

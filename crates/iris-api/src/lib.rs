@@ -973,7 +973,7 @@ async fn get_people(
     q: std::result::Result<Query<PeopleQuery>, QueryRejection>,
 ) -> Result<Response> {
     let q = query(q)?;
-    let without: Vec<&str> = q.without.split(',').collect();
+    let without: Vec<&str> = q.without.split(',').map(str::trim).collect();
     let people: Vec<_> = s
         .read(|c| Ok(iris_senders::find(c, &q.q, &without, MAX_PEOPLE)?))?
         .into_iter()
