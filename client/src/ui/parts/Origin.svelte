@@ -41,7 +41,6 @@
 {/if}
 {#if last}
   <Thread mails={mails.map((mail) => entry(mail, items.flatMap((item) => quotes(item, mail.id)), square, plain, shut))} still={!fresh} />
-  {#if last.text === null}<p class="note">{last.gone ? "This mail left your mailbox more than 30 days ago, so Iris removed its text." : "Iris did not read this mail yet. Open it again in a few minutes."}</p>{/if}
 {/if}
 {#if old && last}<Stale {again} />{/if}
 {#if from.some(({ lost }) => lost === "fails")}

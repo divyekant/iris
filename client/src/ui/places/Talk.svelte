@@ -3,7 +3,7 @@
   import { flushSync, untrack } from "svelte";
   import { access, accountFact } from "../../access.svelte.ts";
   import { get, type Item, type OneSender } from "../../api";
-  import { daysFrom, initials, money, other, party } from "../../format";
+  import { daysFrom, initials, money, origin, other, party } from "../../format";
   import { dayOf } from "../../start";
   import { answer, bring, decide, later, rest, step, takeBack, undecide } from "../answer.svelte.ts";
   import { shop } from "../brief";
@@ -145,12 +145,14 @@
   const list = $derived(reply.start?.conversation ?? []);
   /** The mail that made a thing to do always shows, also when it is not one of the newest. A conversation shows only its newest mails. */
   const apart = $derived(!talk && !!mail && !list.some((m) => m.id === mail.id));
+  /** The mails of the conversation are here without the one that made the thing. Then a line says why. */
+  const lost = $derived(!talk && !mail && !list.some((m) => m.id === origin(item)));
   /** The conversation counts that mail in the older ones. It does not count a mail in the bin or in spam. */
   const counted = $derived(apart && !mail!.gone && !mail!.labels.some((l) => l === "TRASH" || l === "SPAM"));
   const mails = $derived.by((): ThreadMail[] => {
     const all = list.map((m): ThreadMail =>
       // The page has the full text of the mail that made the thing.
-      m.id === mail?.id ? { ...entry(mail, marks(m.id)), you: m.you, bad: fake } : { id: m.id, from: m.from, you: m.you, date: m.date, text: m.text ?? "", quotes: marks(m.id), square: service && !m.you, bad: m.hostile });
+      m.id === mail?.id ? { ...entry(mail, marks(m.id)), you: m.you, bad: fake } : { id: m.id, from: m.from, you: m.you, date: m.date, text: m.text ?? "", why: m.text === null && !m.hostile ? "Iris does not have the text of this mail now." : undefined, quotes: marks(m.id), square: service && !m.you, bad: m.hostile });
     return apart ? [entry(mail!, marks(mail!.id)), ...all] : all;
   });
   /** The conversation has these too, for example in the bin. The count of the engine does not have a mail in the bin. */
@@ -258,7 +260,8 @@
     {#if bad}<div class="box bad" data-k="alarm"><b>Do not trust each of these mails</b><span>Iris found a sign of danger in one of them. Do not open its links, and do not do what it asks. <Way label="Look at the mail" act={() => open(bad.id)} /></span></div>{/if}
     <Thread {mails} main={mail ? [mail.id] : []} {before} still={!(fresh() && read())} files={whole} />
     {#if (doc.failed || reply.at?.start?.failed) && !did.wrong}<Stale again={look} />{/if}
-  {:else if held || !waits}
+  {/if}
+  {#if list.length && !held ? lost : held || !waits}
     <Origin fresh={fresh()} old={doc.failed && !did.wrong} from={[it.from]} items={talk ? [] : [item]} square={service} again={() => void doc.again()} />
   {/if}
   <Leaves {reply} />

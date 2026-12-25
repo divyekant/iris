@@ -62,9 +62,13 @@ export const unsure = (from: Origin): boolean => from.lost === "fails" || distru
 /** Who a thing is from, for the words and the face of its page. The name in a mail that Iris does not trust can be false, so there it is only the address. */
 export const by = (who: Party | undefined, bad: boolean): Party | undefined => (bad && who?.kind === "sender" ? { kind: "sender", address: who.address } : who);
 
+/** Why Iris has no text of this mail. */
+const untold = (mail: Message): string | undefined =>
+  mail.text !== null ? undefined : mail.gone ? "This mail left your mailbox more than 30 days ago, so Iris removed its text." : "Iris did not read this mail yet. Open it again in a few minutes.";
+
 /** The mail for `Thread`. Its sender chose `date`, so the page has the date of the mail provider. */
 export const entry = (mail: Message, said: string[] = [], square = mail.sender_kind === "service", plain = false, shut = false): ThreadMail => ({
-  id: mail.id, from: mail.from, date: mail.received ?? mail.date, text: mail.text ?? "", quotes: said, address: true, square, plain, shut, bad: distrusted({ mail }),
+  id: mail.id, from: mail.from, date: mail.received ?? mail.date, text: mail.text ?? "", why: untold(mail), quotes: said, address: true, square, plain, shut, bad: distrusted({ mail }),
 });
 
 /** The one page that a mail wants you to open, or undefined. A mail that Iris does not trust has none. */

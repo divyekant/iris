@@ -2,7 +2,7 @@
 import { after, test } from "node:test";
 import assert from "node:assert/strict";
 import { createServer } from "vite";
-import { areMails, bodyOf, isDay, laterOf } from "../dev/later.ts";
+import { areMails, bodyOf, isDay, isTakes, laterOf } from "../dev/later.ts";
 
 const vite = await createServer({
   root: new URL("..", import.meta.url).pathname,
@@ -469,6 +469,27 @@ test("an answer to a sender names the answer that the person saw, as in the engi
   }
   assert.equal((await post("senders/p-72/accept?was=yes"))[0], 400);
   await post("senders/p-72/reopen");
+});
+
+test("Done with a bundle takes any text of numbers that the engine can have, and no other one (R6-26)", async () => {
+  let seed = 11;
+  const any = (n) => (seed = (seed * 48271) % 2147483647) % n;
+  const high = 2n ** 63n;
+  const seen = { yes: 0, no: 0 };
+  for (let i = 0; i < 3000; i++) {
+    // Numbers of the engine, and at times one part that is not such a number, or too many of them.
+    const parts = Array.from({ length: [any(5) + 1, 1000, 1001][any(20) < 18 ? 0 : any(3)] }, () => String([BigInt(any(5000) + 1), high - 1n][any(9) ? 0 : 1]));
+    const bad = any(2) ? [String(high), "9".repeat(20), "0", "-4", "", " 7", "7 ", "1.5", "1e3", "f-7", "é", "\n"][any(12)] : undefined;
+    if (bad !== undefined) parts[any(parts.length)] = bad;
+    const text = parts.join(",");
+    const good = text === "" || (bad === undefined && parts.length <= 1000);
+    assert.equal(isTakes(text), good, text.slice(0, 80));
+    seen[good ? "yes" : "no"]++;
+  }
+  assert.ok(seen.yes > 500 && seen.no > 500, JSON.stringify(seen));
+  for (const no of [undefined, null, 7, ["7"], {}]) assert.equal(isTakes(no), false);
+  assert.equal((await post("brief/bundle-3/skip", { takes: "7,x" }))[0], 400);
+  assert.equal((await post("brief/bundle-3/skip", {}))[0], 400);
 });
 
 test("the body of a request can be any text: only a JSON object goes on, with the values that it has (R6-26)", () => {

@@ -561,6 +561,22 @@ test("each mail of a thing left the mailbox: the page says so, and asks for noth
   }
 });
 
+test("the mail of a task has no text or is gone, and later mails are there: a line says why", async () => {
+  // The mail with the task is an older one of the conversation, or the conversation does not have it any more.
+  for (const [over, here, says] of [[{ gone: true }, false, /Iris removed its text/], [{}, true, /Iris did not read this mail yet/], [404, false, /The mail is not in your mailbox any more/], [503, false, /Iris could not get the mail of this/]]) {
+    const world = things();
+    const old = world.mails["t-10"].find((m) => m.id === "m-103");
+    world.items[0].sources = [{ ...world.items[0].sources[0], message: "m-103" }];
+    const late = { ...old, id: "m-104", date: "2026-11-15T21:00:00Z", text: "One more thing about the notice period." };
+    world.mails["t-10"] = here ? [{ ...old, ...over, text: null }, late] : [late];
+    const page = await at(DESKTOP, { ...engine(world), "messages/m-103": typeof over === "number" ? over : { ...old, ...over, text: null } }, "#/brief/c-311");
+    await page.locator("article.page").getByText("One more thing about the notice period.").waitFor();
+    await page.locator("article.page").getByText(says).waitFor();
+    assert.equal(await page.getByText(says).count(), 1);
+    await end(page);
+  }
+});
+
 test("the engine did it and the next read fails: the way back is there all the same", async () => {
   for (const [id, press, back] of [["c-311", "Done", /^items\/c-311\/undo$/], ["v-88", "Done", /^later\/remove$/]]) {
     const page = await start(DESKTOP, id);

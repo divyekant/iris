@@ -2,7 +2,7 @@ import { defineConfig } from "vite";
 import { svelte } from "@sveltejs/vite-plugin-svelte";
 import { act, answer, answerJob, answerSender, jobPost, laterGet, laterPost, laterDone, askAnswer, replyDraft, decide, noticePost, undoPost, outboxPost, zonePost, policyPost, raw, startJob, stopPost, watchPost, withdraw, writePost, writeStop, file, undoDecision, modelPost } from "./dev/fixtures.ts";
 import { skipBundle, unskipBundle } from "./dev/fixtures.ts";
-import { areMails, bodyOf } from "./dev/later.ts";
+import { areMails, bodyOf, isTakes } from "./dev/later.ts";
 import { releasePost } from "./dev/mails.ts";
 import { topicPost } from "./dev/topics.ts";
 import { engineProxy } from "./dev/proxy.ts";
@@ -189,8 +189,8 @@ export default defineConfig(({ mode }) => {
           const bundle = url.match(/^\/(brief\/bundle-(\d+)\/skip|changesets\/(cs-\d+)\/unskip)$/);
           if (bundle && req.method === "POST") {
             answerTo(({ takes }) => {
-              if (bundle[2] && (typeof takes !== "string" || !/^(\d+(,\d+)*)?$/.test(takes))) return [400, { error: "takes must be that of the bundle" }];
-              const done = bundle[2] ? skipBundle(Number(bundle[2]), { takes: String(takes) }) : unskipBundle(bundle[3]) ? {} : undefined;
+              if (bundle[2] && !isTakes(takes)) return [400, { error: "takes must be that of the bundle" }];
+              const done = isTakes(takes) && bundle[2] ? skipBundle(Number(bundle[2]), { takes }) : unskipBundle(bundle[3]) ? {} : undefined;
               return done ? [200, done] : missing;
             });
             return;

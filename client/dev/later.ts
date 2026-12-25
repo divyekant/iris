@@ -37,6 +37,8 @@ export function bodyOf(text: string): Record<string, unknown> | undefined {
 const isId = (p: "m" | "v", id: unknown): id is string => typeof id === "string" && new RegExp(`^${p}-[1-9]\\d{0,18}$`).test(id) && BigInt(id.slice(2)) < 2n ** 63n;
 /** The IDs of mails (`seen`). The body of a request can hold anything. */
 export const areMails = (list: unknown): list is string[] => Array.isArray(list) && list.every((m) => isId("m", m));
+/** What Done with a bundle takes (`takes`): at most 1,000 numbers of letters with a comma between them, or nothing. */
+export const isTakes = (text: unknown): text is string => typeof text === "string" && (!text || (text.split(",").length <= 1000 && areMails(text.split(",").map((n) => `m-${n}`))));
 
 /** A real day, as `iris_changeset::is_date`: `Date` moves a day that is not there, so its text differs. */
 export function isDay(text: unknown): text is string {
