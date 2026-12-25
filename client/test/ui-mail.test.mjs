@@ -26,6 +26,11 @@ test("the sentence that matters has a mark, also over a line end and with other 
     ["İzmir and \u{1f642} Bonn", "\u{1f642} bonn", "İzmir and «\u{1f642} Bonn»"],
     ["One\u0085two\u00a0three", "one two three", "«One\u0085two\u00a0three»"],
   ]) assert.deepEqual(flat(blocks(text, [quote])), [`text: ${want}`], quote);
+  // A quote marks words that the person sees, not the address behind the words of a link.
+  assert.deepEqual(flat(blocks("[Open](https://files.example/review) Please review this. [x](https://a.example/review)", ["review"])), ["text: <Open|https://files.example/review> Please «review» this. <x|https://a.example/review>"]);
+  assert.deepEqual(flat(blocks("[Open](https://files.example/review)", ["review"])), ["text: <Open|https://files.example/review>"]);
+  assert.deepEqual(blocks("[Review it](https://files.example/review)", ["review"])[0].parts[0].said, true);
+  assert.deepEqual(blocks("See https://files.example/review now", ["files.example/review"])[0].parts[1].said, true);
   // A quote that is not in the text marks nothing.
   assert.deepEqual(flat(blocks("Hello", ["not here", "  ", ""])), ["text: Hello"]);
   // A quote that holds a link marks the link.
@@ -40,6 +45,10 @@ test("a link opens only a web page, and says its real site", () => {
     ["Go to https://a.example/b/. Now", [{ text: "Go to " }, { text: "a.example/b", href: "https://a.example/b/", host: "a.example" }, { text: ". Now" }]],
     ["https://wiki.example/Function_(maths)", [{ text: "wiki.example/Function_(maths)", href: "https://wiki.example/Function_(maths)", host: "wiki.example" }]],
     ["(see https://wiki.example/A_(b)_c.)", [{ text: "(see " }, { text: "wiki.example/A_(b)_c", href: "https://wiki.example/A_(b)_c", host: "wiki.example" }, { text: ".)" }]],
+    ["HTTPS://A.example/Path", [{ text: "A.example/Path", href: "https://a.example/Path", host: "a.example" }]],
+    ["https://en.example/Foo_(bar_(baz)). Yes", [{ text: "en.example/Foo_(bar_(baz))", href: "https://en.example/Foo_(bar_(baz))", host: "en.example" }, { text: ". Yes" }]],
+    ["[a](https://en.example/Foo_(bar_(baz)))", [{ text: "a", href: "https://en.example/Foo_(bar_(baz))", host: "en.example" }]],
+    ["https://a.example/x{y}", [{ text: "a.example/x", href: "https://a.example/x", host: "a.example" }, { text: "{y}" }]],
     ["(https://a.example/x)", [{ text: "(" }, { text: "a.example/x", href: "https://a.example/x", host: "a.example" }, { text: ")" }]],
     ["[Bank](https://bank.example@evil.example/x)", [{ text: "Bank", href: "https://bank.example@evil.example/x", host: "evil.example" }]],
     ["[Bank](https://xn--bnk-6na.example/)", [{ text: "Bank", href: "https://xn--bnk-6na.example/", host: "xn--bnk-6na.example" }]],
@@ -113,7 +122,7 @@ test("a link opens the complete address of the mail, also a very long one", () =
   let seed = 11;
   const any = (list) => list[(seed = (seed * 48271) % 2147483647) % list.length];
   for (let i = 0; i < 3000; i++) {
-    const address = `https://a.example/${Array.from({ length: i % 9 }, () => any(["x", "y/", "%20", "(z)", "?q=", "&", "long".repeat(700), "-", "."])).join("")}e`;
+    const address = `https://a.example/${Array.from({ length: i % 9 }, () => any(["x", "y/", "%20", "(z)", "(a(b)c)", "?q=", "&", "long".repeat(700), "-", "."])).join("")}e`;
     const text = any([`[go](${address})`, `(${address})`, `${address}, or`, `"${address}"`, `<${address}>`, `${address}\nnext`]);
     assert.deepEqual(blocks(text).flatMap((b) => b.parts.flatMap((p) => p.href ?? [])), [new URL(address).href], text.slice(0, 200));
   }

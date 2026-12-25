@@ -246,6 +246,13 @@ code {
   font-size: var(--font-size-0);
   line-height: 1.5rem;
 }
+/* Two short fields side by side, when there is room. */
+.pair {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 0 16px;
+}
+
 /* A box in a page: what you must know before you go on. `look`: check this first. `bad`: do not trust this. */
 .box {
   display: grid;
