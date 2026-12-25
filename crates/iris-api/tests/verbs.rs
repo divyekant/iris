@@ -865,6 +865,7 @@ async fn a_bundle_refuses_what_it_does_not_know() {
         ("brief/bundle-3/skip", r#"{"takes":"x"}"#, bad),
         ("brief/bundle-3/skip", r#"{"takes":"1,,2"}"#, bad),
         ("brief/bundle-3/skip", r#"{"takes":"-1"}"#, bad),
+        ("brief/bundle-3/skip", r#"{"takes":"+1"}"#, bad),
         (
             "brief/bundle-3/skip",
             r#"{"takes":"1","newest":"f-1"}"#,

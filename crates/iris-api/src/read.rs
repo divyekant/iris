@@ -1112,20 +1112,27 @@ pub(crate) fn letters_of_bundle(
 /// to [`crate::skip_bundle`]. So "Done" never takes a letter that came into the
 /// bundle after the read, also not an older one that a change of the rules moved.
 fn takes(c: &rusqlite::Connection, rule: u32, now: i64) -> iris_store::Result<String> {
-    let ids = letters_of_bundle(c, rule, None, now)?;
-    Ok(ids.iter().map(i64::to_string).collect::<Vec<_>>().join(","))
+    Ok(rows_text(&letters_of_bundle(c, rule, None, now)?))
 }
 
-/// The rows of a text of [`takes`], or `None` when it is no such text.
+/// Rows as the text of [`takes`]: `14,13,9`. No row is an empty text.
+fn rows_text(ids: &[i64]) -> String {
+    ids.iter().map(i64::to_string).collect::<Vec<_>>().join(",")
+}
+
+/// The rows of a text of [`takes`], or `None` when it is no such text: it has a
+/// number that is no row, more than [`BUNDLE_DONE`] rows, or other writing (`+1`,
+/// `01`, a space). So each text that this takes is one that [`rows_text`] gives.
 pub(crate) fn taken(text: &str) -> Option<Vec<i64>> {
     let ids: Vec<i64> = match text {
         "" => Vec::new(),
         _ => text
             .split(',')
+            .take(BUNDLE_DONE + 1)
             .map(|n| n.parse().ok().filter(|id: &i64| *id > 0))
             .collect::<Option<_>>()?,
     };
-    (ids.len() <= BUNDLE_DONE).then_some(ids)
+    (ids.len() <= BUNDLE_DONE && rows_text(&ids) == text).then_some(ids)
 }
 
 /// The section name of the items that a `hide` rule leaves out of the brief.
@@ -2172,6 +2179,76 @@ mod tests {
         assert_eq!(run.result.as_deref(), Some("ok: done"));
         assert!(run.ended.is_some());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The body of "Done" on a bundle can hold any text. Only a text that the engine
+    /// gives is one: rows with a comma between them, at most `BUNDLE_DONE`.
+    #[test]
+    fn what_done_takes_is_a_text_of_rows_or_nothing() {
+        let mut seed = 7_u64;
+        let mut any = |n: usize| {
+            seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+            usize::try_from(seed >> 33).unwrap() % n
+        };
+        // The grammar in other words than `taken`: digits with no zero before them.
+        let high = i64::MAX.to_string();
+        let row = |n: &str| {
+            !n.is_empty()
+                && !n.starts_with('0')
+                && n.chars().all(|c| c.is_ascii_digit())
+                && (n.len(), n) <= (high.len(), high.as_str())
+        };
+        let parts = [
+            "1",
+            "12",
+            "9007",
+            "+1",
+            "-1",
+            "0",
+            "01",
+            "",
+            " 1",
+            "1 ",
+            "1.5",
+            "1e3",
+            "f-1",
+            "\u{661}",
+            "\0",
+            "9223372036854775807",
+            "9223372036854775808",
+            "99999999999999999999",
+        ];
+        let (mut yes, mut no) = (0, 0);
+        for turn in 0..20_000 {
+            let text = if turn % 2 == 0 {
+                // Rows, and at times one part that is no row.
+                let many = [any(6), BUNDLE_DONE, BUNDLE_DONE + 1]
+                    [if any(200) == 0 { 1 + any(2) } else { 0 }];
+                let mut list: Vec<String> =
+                    (0..many).map(|_| (any(5000) + 1).to_string()).collect();
+                if many > 0 && any(2) == 0 {
+                    let at = any(many);
+                    list[at] = parts[any(parts.len())].to_string();
+                }
+                list.join(",")
+            } else {
+                // Any characters, most of them near the grammar.
+                let near: Vec<char> = "0123456789,,,+- \n\u{e9}\u{ff11}".chars().collect();
+                (0..any(8)).map(|_| near[any(near.len())]).collect()
+            };
+            let list: Vec<&str> = text.split(',').collect();
+            let good =
+                text.is_empty() || (list.len() <= BUNDLE_DONE && list.iter().all(|n| row(n)));
+            let got = taken(&text);
+            assert_eq!(got.is_some(), good, "{text:?}");
+            if let Some(ids) = got {
+                assert_eq!(rows_text(&ids), text);
+                yes += 1;
+            } else {
+                no += 1;
+            }
+        }
+        assert!(yes > 2000 && no > 2000, "{yes} {no}");
     }
 
     #[test]
