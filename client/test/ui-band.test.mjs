@@ -122,10 +122,11 @@ test("a Resume with no answer: the band says neither that Iris is stopped, nor t
   await end(page);
 });
 
-for (const [name, size, place] of [["phone", PHONE, "activity"], ["desktop", DESKTOP, "activity"], ["phone", PHONE, "settings"], ["desktop", DESKTOP, "settings"]])
+for (const [name, size, place] of [["phone", PHONE, "activity"], ["desktop", DESKTOP, "activity"], ["phone", PHONE, "settings/mode"], ["desktop", DESKTOP, "settings/mode"]])
   test(`${name}: Stop is in ${place}, also while a Resume waits for its answer`, async () => {
     const page = await start(size, `#/${place}`);
-    const button = page.locator(".list").getByRole("button", { name: "Stop Iris" });
+    // In the settings, it stands on the page "What Iris may do".
+    const button = page.locator(place === "activity" ? ".list" : ".pane").getByRole("button", { name: "Stop Iris" });
     await button.click();
     await says(page, "Iris is stopped");
     assert.deepEqual([page.at.posts, await button.count()], [["stop"], 0]);
