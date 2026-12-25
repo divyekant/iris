@@ -6,7 +6,7 @@ import { createServer } from "vite";
 export const DESKTOP = { viewport: { width: 1280, height: 800 }, reducedMotion: "reduce" };
 export const PHONE = { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, reducedMotion: "reduce" };
 
-/** Start a browser and a dev server for the test file `name`. `start` opens `path` in a new page. */
+/** Start a browser and a dev server for the test file `name`. `start` opens `path` in a new page. `mode` "apply": Iris follows the rules, where the fixtures only look. */
 export async function serve(name) {
   const browser = await chromium.launch();
   after(() => browser.close());
@@ -26,11 +26,12 @@ export async function serve(name) {
   await first.goto(`${base}?look=new`, { timeout: 60_000 });
   await first.locator("main").first().waitFor({ timeout: 60_000 });
   await first.close();
-  async function start(options, hash = "", path = "?look=new") {
+  async function start(options, hash = "", path = "?look=new", mode = "") {
     const page = await browser.newPage(options);
     page.setDefaultTimeout(5000);
     page.errors = [];
     page.on("pageerror", (e) => page.errors.push(String(e)));
+    if (mode) await page.route("**/api/status", async (route) => route.fulfill({ json: { ...(await (await fetch(route.request().url())).json()), mode } }));
     await page.goto(base + path + hash);
     return page;
   }

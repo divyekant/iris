@@ -556,7 +556,7 @@ export type ReplyStart = {
 
 /** GET /api/write/{cs}: the state of one press of Send (write spec, section 4). */
 export type WriteState =
-  | { state: "saving" }
+  | { state: "saving"; /** The changeset to withdraw, in the answer of `drafts/d-N`. */ write?: string }
   | { state: "waiting"; draft: string; sending: boolean; bcc_check?: string | null; leaves_at: string | null }
   | { state: "review"; draft: string; reason: string | null }
   | { state: "sent"; draft: string }
@@ -580,6 +580,8 @@ export type DraftContent = {
   change: "update" | "new" | null;
   /** Present (true) only when a newer mail in the thread of a reply stops the change. */
   newer_mail?: boolean;
+  /** The state of the newest send of this draft, or null. */
+  send?: WriteState | null;
 };
 
 /** A message summary, or only the ID of a message that is not in the mirror any more. */

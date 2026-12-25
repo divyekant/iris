@@ -2,12 +2,14 @@
 <script lang="ts">
   import type { DraftContent } from "../../api";
   import { initials } from "../../format";
+  import { dock } from "../dock.svelte.ts";
   import { back, open } from "../nav.svelte.ts";
   import Leaves from "../parts/Leaves.svelte";
   import Page from "../parts/Page.svelte";
   import Thread from "../parts/Thread.svelte";
   import type { Bar } from "../parts/types";
   import { replyTo } from "../reply.svelte.ts";
+  import { screen } from "../screen.svelte.ts";
 
   let { thread, draft, every }: { thread: string; draft?: DraftContent; every?: number } = $props();
   // svelte-ignore state_referenced_locally
@@ -24,6 +26,13 @@
     words: reply.words, tell: reply.tell,
     small: reply.words && reply.touched && !reply.words.send.busy ? [{ label: "Discard", icon: "trash", act: discard }] : undefined,
     main: reply.over ? { label: "Write a new reply", tone: "go", act: () => open(`write/${thread}`) } : undefined,
+  });
+  // Who opens a draft wants to change it, so its field on the phone is open from the start.
+  let begun = false;
+  $effect(() => {
+    if (begun || !draft || !screen.small || !dock.bar?.words) return;
+    begun = true;
+    dock.write();
   });
 </script>
 

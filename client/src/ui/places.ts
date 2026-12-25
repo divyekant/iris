@@ -11,6 +11,7 @@ import Ask from "./places/Ask.svelte";
 import Change from "./places/Change.svelte";
 import Check from "./places/Check.svelte";
 import Did from "./places/Did.svelte";
+import Outgoing from "./places/Outgoing.svelte";
 import Write from "./places/Write.svelte";
 import Handled from "./places/Handled.svelte";
 import Hidden from "./places/Hidden.svelte";
@@ -32,6 +33,7 @@ export const PAGES: [RegExp, Component<{ id: string }> | Component][] = [
   [/^cs-/, Change],
   [/^l-/, Did],
   [/^write/, Write as Component<{ id: string }>],
+  [/^d-/, Outgoing as Component<{ id: string }>],
   [/^check$/, Check],
   [/^handled$/, Handled],
   [/^hidden$/, Hidden],

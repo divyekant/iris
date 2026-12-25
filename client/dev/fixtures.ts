@@ -1134,9 +1134,12 @@ export function outbox(): Outbox {
 /** GET /api/drafts/{d-N}: the text of a mail of the outbox. It can change after a cancel. The first one is a reply. */
 function draftOf(id: string): DraftContent | undefined {
   const mail = outboxAll().find((x) => x.draft === id);
+  const send: WriteState = outboxCancelled.has(id)
+    ? { state: "stopped", reason: "Cancelled in the outbox.", draft: id, change: "update" }
+    : Date.parse(mail?.leaves ?? "") < Date.now() ? { state: "sent", draft: id } : { state: "waiting", draft: id, sending: true, leaves_at: mail?.leaves ?? null };
   return mail && {
     draft: id, account: "a-1", thread: id === "d-14" ? "t-8841" : null, to: mail.to ?? [], cc: mail.cc ?? [], bcc: [], subject: mail.subject ?? "",
-    body: "Hi,\n\nthe quote is in the file. It is good until December 1.\n\nThanks", attachments: [], change: outboxCancelled.has(id) ? "update" : null,
+    body: "Hi,\n\nthe quote is in the file. It is good until December 1.\n\nThanks", attachments: [], change: outboxCancelled.has(id) ? "update" : null, send,
   };
 }
 
