@@ -5,7 +5,7 @@ import { load, mount, until } from "./mount.mjs";
 
 const text = (el) => el.textContent.replace(/\s+/g, " ");
 const since = "2026-11-17T09:00:00Z";
-const { act, refresh, reread, stopState, watch } = await load("/src/views/Stop.svelte");
+const { act, refresh, reread, stopState, watch } = await load("/src/stop.svelte.ts");
 
 /**
  * A fake engine. `state` is the stop switch. `hold` keeps the answer of a
