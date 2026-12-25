@@ -5,20 +5,23 @@ import { access } from "../access.svelte.ts";
 const WEEK = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"];
 const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
 const MONTH = "jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?";
-/** Before a day, these say that it is not the next one, or not the end: "last Friday", "since May 1", "last week on Friday". "Next Friday" can be two days. */
+/** These words can move a day by some weeks, from each place in the goal: "Friday in two weeks", "Friday after next", "last week on Friday". */
+const FAR = /(?<![\p{L}\p{N}])(?:weeks?|wks?|weekends?|fortnights?|months?|years?|days|after\s+next|from\s+now)(?![\p{L}\p{N}])/iu;
+/** Before a day, these say that it is not the next one, or not the end: "last Friday", "since May 1". "Next Friday" can be two days. */
 const OTHER = "last|past|previous|prior|next|following|every|each|other|since|after|from|first|second|third|fourth|fifth";
-const SAID = new RegExp(`(?<![\\p{L}\\p{N}])((?:${OTHER})\\s+(?:(?:week|month|year)(?:['’]s)?,?\\s+(?:on\\s+)?)?(?:the\\s+)?)?(?:(today|tonight)|(tomorrow)|(${WEEK.join("|")})|(${MONTH})\\.?\\s+(\\d{1,2})(?:st|nd|rd|th)?|(\\d{1,2})(?:st|nd|rd|th|\\.)?\\s+(?:of\\s+)?(${MONTH}))(?![\\p{L}\\p{N}])(?:\\.?,?\\s+(?:of\\s+|in\\s+)?(\\d{4}(?![\\p{L}\\p{N}])|['’]\\d\\d|(?:next|last)(?![\\p{L}\\p{N}])))?`, "giu");
+const SAID = new RegExp(`(?<![\\p{L}\\p{N}])((?:${OTHER})\\s+(?:the\\s+)?)?(?:(today|tonight)|(tomorrow)|(${WEEK.join("|")})|(${MONTH})\\.?\\s+(\\d{1,2})(?:st|nd|rd|th)?|(\\d{1,2})(?:st|nd|rd|th|\\.)?\\s+(?:of\\s+)?(${MONTH}))(?![\\p{L}\\p{N}])(?:\\.?,?\\s+(?:of\\s+|in\\s+)?(\\d{4}(?![\\p{L}\\p{N}])|['’]\\d\\d|(?:next|last|after|from)(?![\\p{L}\\p{N}])))?`, "giu");
 
 /**
  * The one day that a goal names, as `YYYY-MM-DD`: "today", "Friday", "December 1", "1 Dec". A weekday or a date is the next one
- * from today on, and a year in the words counts. With two different days, with none, or with "last Friday" or "Friday next week", it gives nothing. The page asks before it becomes the due day, so
+ * from today on, and a year in the words counts. With two different days, with none, or with words that can mean another day ("last Friday", "Friday in two weeks"), it gives nothing. The page asks before it becomes the due day, so
  * this does not need to know what the day means.
  */
 export function dayIn(goal: string, now = new Date(), zone: string | null | undefined = access.zone): { said: string; day: string } | undefined {
+  if (FAR.test(goal)) return undefined;
   const start = today(now, zone);
   const all = [...goal.matchAll(SAID)].flatMap((m) => {
     const [said, other, one, next, week, monthA, dayA, dayB, monthB, more] = m;
-    // "Friday next week", "Dec 1 '27": the words say which one, and this does not read them.
+    // "The Friday after", "Dec 1 '27": the words say which one, and this does not read them.
     if (other || (more && !/^\d{4}$/.test(more))) return [{ said, day: "" }];
     const near = one ? 0 : next ? 1 : week ? (WEEK.indexOf(week.toLowerCase()) - plus(start, 0).weekday + 7) % 7 : undefined;
     if (near !== undefined) {
