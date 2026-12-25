@@ -16,7 +16,8 @@
   import Page from "../../parts/Page.svelte";
   import Result from "../../parts/Result.svelte";
   import type { Bar } from "../../parts/types";
-  import { counts, because, KINDS, kindOf, noteOf, sentence } from "../../rules";
+  import { counts, because, KINDS, kindOf, noteOf, runsNow, sentence } from "../../rules";
+  import { stopState } from "../../../stop.svelte.ts";
   import { block } from "../../settings";
   import Lost from "./Lost.svelte";
   import Trouble from "./Trouble.svelte";
@@ -24,6 +25,13 @@
   const policy = live<Policy>("policy", 10_000);
   const now = $derived(policy.data);
   const file = $derived(now?.file);
+  const runs = $derived(runsNow(now?.mode ?? "observe", stopState));
+  const LINE = {
+    observe: "Iris only looks now, so it changes nothing yet. Your brief follows the rules already.",
+    stopped: "Iris is stopped now, so it changes nothing. Your brief still follows the rules.",
+    unknown: "Your brief follows the rules. Iris does not know if the rest is stopped now.",
+    apply: "Iris follows them in each account.",
+  };
   const why = $derived(now ? block(now) : "");
 
   type Answer = Policy & { saved?: string | null };
@@ -74,17 +82,17 @@
   let byFile = $state(false);
 </script>
 
-<Page title="Your rules" voice line={!now?.rules.length ? "" : now.mode === "observe" ? "Iris only looks now, so it changes nothing yet. Your brief follows the rules already." : "Iris follows them in each account."} {bar}>
+<Page title="Your rules" voice line={!now?.rules.length ? "" : LINE[runs]} {bar}>
   <Lost of={policy} what="your rules" />
   {#if now}
     {#if problem}<div class="box bad" role="alert"><b>{problem}</b></div>{/if}
     <Trouble policy={now} />
     {#if filed && !why && filed.version === now.version}<Result title={filed.title} text={filed.text} />{/if}
     {#if now.proposals?.length}
-      <div class="group"><Near title="Iris suggests" note="Iris saw what you say yes to and what you hide. A rule starts only after your yes." rows={now.proposals.map((p) => ({ id: `s${p.id}`, title: p.rule.name, sub: because(p, now.mode), act: () => open(`suggested/${p.id}`) }))} /></div>
+      <div class="group"><Near title="Iris suggests" note="Iris saw what you say yes to and what you hide. A rule starts only after your yes." rows={now.proposals.map((p) => ({ id: `s${p.id}`, title: p.rule.name, sub: because(p, runs), act: () => open(`suggested/${p.id}`) }))} /></div>
     {/if}
     {#each groups as { kind, title, note, rules } (kind)}
-      <div class="group"><Near {title} note={noteOf({ kind, note }, now.mode)} rows={rules.map((r) => ({ id: `${r.id}`, title: r.name, sub: sentence(r), act: () => open(`rule/${r.id}`) }))} /></div>
+      <div class="group"><Near {title} note={noteOf({ kind, note }, runs)} rows={rules.map((r) => ({ id: `${r.id}`, title: r.name, sub: sentence(r), act: () => open(`rule/${r.id}`) }))} /></div>
     {:else}
       {#if why !== "broken"}<p class="lead">You have no rules yet{now.mode === "observe" ? ", and Iris only looks now, so it changes nothing. After you let it follow your rules, a rule lets it make a change by itself, or never." : ", so Iris asks you before each change. With a rule, it makes the change by itself, or never."}</p>{/if}
     {/each}

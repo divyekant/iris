@@ -4,7 +4,7 @@ import type { LedgerEntry, Policy, Proposal, Rule } from "../api";
 import { list } from "../rules";
 import { step } from "./activity";
 import { agoAt } from "./say";
-import { some } from "./settings";
+import { some, type Stop } from "./settings";
 
 /** Each verb of the engine that a rule can have (crates/iris-policy). */
 export const VERBS: Record<string, string> = {
@@ -93,22 +93,28 @@ export function kindOf({ effect, job }: Rule): Kind {
   return job ? "job" : "allowed";
 }
 
-/** What the group says while Iris only looks: it makes no change then, and asks about none. */
-export const noteOf = ({ kind, note }: { kind: Kind; note: string }, mode: Policy["mode"]): string =>
-  mode === "observe" && kind !== "never" && kind !== "brief" ? "Not now, because Iris only looks." : note;
+/** If Iris follows the rules now. "unknown": nobody knows if it is stopped. The brief follows its rules in each case. */
+export type Runs = Policy["mode"] | "stopped" | "unknown";
+export const runsNow = (mode: Policy["mode"], { stopped, known, seen }: Stop): Runs => (mode === "observe" ? mode : !known || !seen ? "unknown" : stopped ? "stopped" : mode);
+const IDLE: Partial<Record<Runs, string>> = { observe: "Not now, because Iris only looks.", stopped: "Not now, because Iris is stopped.", unknown: "Iris does not know if it is stopped now." };
+
+/** What the group says. While Iris only looks or is stopped, it makes no change and asks about none. */
+export const noteOf = ({ kind, note }: { kind: Kind; note: string }, now: Runs): string =>
+  (kind !== "never" && kind !== "brief" && IDLE[now]) || note;
 
 /** What one rule does. A rule that forbids or asks can be for one job, and then the other jobs do not follow it. */
-export function lineOf(rule: Rule, mode: Policy["mode"]): string {
+export function lineOf(rule: Rule, now: Runs): string {
   if (rule.effect === "notify") return "Iris gives you a notice for each new mail like this, but not for a dangerous one";
   const { kind, line } = KINDS.find((k) => k.kind === kindOf(rule))!;
-  return noteOf({ kind, note: rule.job && kind !== "job" ? `${line}, but only in one job` : line }, mode);
+  return noteOf({ kind, note: rule.job && kind !== "job" ? `${line}, but only in one job` : line }, now);
 }
 
 /** What changes when a rule goes. The page says it before you remove the rule. */
-export function without(rule: Rule, mode: Policy["mode"]): string {
+export function without(rule: Rule, now: Runs): string {
   const text = goes(rule);
-  // While Iris only looks, each change waits. Only the rules of the brief count already.
-  return mode === "observe" && kindOf(rule) !== "brief" ? `Iris only looks now. After you let it follow your rules: ${text.charAt(0).toLowerCase()}${text.slice(1)}` : text;
+  // While Iris only looks or is stopped, each change waits. Only the rules of the brief count already.
+  const first = { observe: "Iris only looks now. After you let it follow your rules", stopped: "Iris is stopped now. After you press Resume" }[now as string];
+  return first && kindOf(rule) !== "brief" ? `${first}: ${text.charAt(0).toLowerCase()}${text.slice(1)}` : text;
 }
 function goes(rule: Rule): string {
   const kind = kindOf(rule);
@@ -122,10 +128,16 @@ function goes(rule: Rule): string {
 }
 
 /** Why Iris suggests a rule. */
-export const because = ({ kind, approvals }: Proposal, mode: Policy["mode"]): string =>
+export const because = ({ kind, approvals }: Proposal, now: Runs): string =>
   kind === "choices"
     ? `You hid all ${approvals.toLocaleString("en-US")} things like this. With this rule, they do not come to your brief. You still find them in Activity.`
-    : `You said yes to all ${approvals.toLocaleString("en-US")} changes like this. ${mode === "observe" ? "After you let Iris follow your rules, it does this by itself" : "With this rule, Iris does it by itself"}. ${LIMITS}`;
+    : `You said yes to all ${approvals.toLocaleString("en-US")} changes like this. ${now === "observe" ? "After you let Iris follow your rules, it does this by itself" : `With this rule, Iris does it by itself${now === "stopped" ? " after you press Resume" : ""}`}. ${LIMITS}`;
+
+/** When a new rule starts to count. */
+export function starts(rule: Rule, now: Runs): string {
+  const when = { observe: "after you let it follow your rules", stopped: "after you press Resume", unknown: "while it is not stopped" }[now as string];
+  return `Iris follows it ${(kindOf(rule) !== "brief" && when) || "from now on"}.`;
+}
 
 /** What the rule did, and how it stands now: "Undone. Nov 12". The page of the entry says the rest. */
 export function last(e: LedgerEntry): { id: string; title: string; sub: string } {
@@ -162,6 +174,9 @@ export function changes({ mode, file }: Policy): Change[] {
     ...file.removed.map((r) => ({ tag: "Removed", title: r.name, text: `${without(r, file.mode)} It said: ${whole(r)}` }) as const),
   ];
 }
+
+/** The rule does the same, whatever its number and its name are. The sentence does not say if the rule allows or forbids. */
+export const alike = (a: Rule, b: Rule): boolean => a.effect === b.effect && sentence(a) === sentence(b);
 
 /** The same rule. Its line in the file moves when another rule changes. */
 export const same = (a: Rule, b: Rule): boolean => JSON.stringify({ ...a, line: 0 }) === JSON.stringify({ ...b, line: 0 });

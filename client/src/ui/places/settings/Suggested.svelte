@@ -16,7 +16,8 @@
   import Result from "../../parts/Result.svelte";
   import Way from "../../parts/Way.svelte";
   import type { Bar } from "../../parts/types";
-  import { because, kindOf, sentence } from "../../rules";
+  import { alike, because, kindOf, runsNow, sentence, starts } from "../../rules";
+  import { stopState } from "../../../stop.svelte.ts";
   import { block } from "../../settings";
   import Lost from "./Lost.svelte";
   import Trouble from "./Trouble.svelte";
@@ -31,8 +32,9 @@
   // With no answer to your no, Iris can have another reason to give the suggestion no more. So the page does not say that you decided it.
   const lost = $derived(step?.state === "failed" && !said?.rule);
   // The rule that your yes made, while it is there and says the same. You can remove it, and the file can change it.
-  const mine = $derived(said?.rule && policy.data?.rules.some((r) => r.id === said.rule && r.name === said.proposal.rule.name && sentence(r) === sentence(said.proposal.rule)) ? said.rule : undefined);
+  const mine = $derived(said?.rule && policy.data?.rules.some((r) => r.id === said.rule && r.name === said.proposal.rule.name && alike(r, said.proposal.rule)) ? said.rule : undefined);
   const proposal = $derived(policy.data?.proposals?.find((p) => p.id === number) ?? (lost || (said?.rule && !mine) ? undefined : said?.proposal));
+  const runs = $derived(runsNow(policy.data?.mode ?? "observe", stopState));
   const why = $derived(policy.data ? block(policy.data) : "");
   const no = $derived(!!step && step.state !== "failed");
 
@@ -46,7 +48,7 @@
     const had = policy.data?.rules.map((r) => r.id) ?? [];
     // Another window can add a rule too, so the new rule must be the one that you saw.
     const added = (now: Policy) => {
-      rule = now.rules.find((r) => !had.includes(r.id) && r.name === p.rule.name && sentence(r) === sentence(p.rule))?.id;
+      rule = now.rules.find((r) => !had.includes(r.id) && r.name === p.rule.name && alike(r, p.rule))?.id;
       return !!rule && gone(now);
     };
     let failed = "";
@@ -77,7 +79,7 @@
     return {
       no: { label: "No", off: busy, act: () => refuse(p) },
       main: { label: "Add the rule", tone: "go", off: !!why, busy: busy ? "Iris adds it" : undefined, act: () => void yes(p) },
-      tell: policy.data?.mode === "observe" && kindOf(p.rule) === "allowed" ? "Iris only looks now. It follows this rule after you let it follow your rules." : "You can remove the rule at any time.",
+      tell: runs !== "apply" && kindOf(p.rule) !== "brief" ? starts(p.rule, runs) : "You can remove the rule at any time.",
     };
   });
 </script>
@@ -87,13 +89,13 @@
     <Lost of={policy} what="this suggestion" />
     {#if problem || step?.state === "failed"}<div class="box bad" role="alert"><b>{problem || step?.why}</b></div>{/if}
     {#if mine}
-      <Result title="You added this rule" text={policy.data?.mode === "observe" && kindOf(proposal.rule) === "allowed" ? "Iris follows it after you let it follow your rules." : "Iris follows it from now on."}>
+      <Result title="You added this rule" text={starts(proposal.rule, runs)}>
         <Way label="Look at the rule" act={() => open(`rule/${mine}`)} />
       </Result>
     {:else if no}
       <Result title="You said no to this rule" text="Iris does not suggest it again." undo={step?.state === "waits" ? { label: "Undo", act: () => unhold(key) } : undefined} />
     {:else if policy.data}<Trouble policy={policy.data} first="add this rule" />{/if}
-    <p class="lead">{because(proposal, policy.data?.mode ?? "observe")}</p>
+    <p class="lead">{because(proposal, runs)}</p>
     <h2 class="voice">The rule</h2>
     <p>{sentence(proposal.rule)}</p>
   </Page>

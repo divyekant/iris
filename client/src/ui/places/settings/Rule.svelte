@@ -18,8 +18,9 @@
   import Page from "../../parts/Page.svelte";
   import Result from "../../parts/Result.svelte";
   import Way from "../../parts/Way.svelte";
-  import { last, lineOf, same, sentence, without } from "../../rules";
+  import { last, lineOf, runsNow, same, sentence, without } from "../../rules";
   import { ago } from "../../say";
+  import { stopState } from "../../../stop.svelte.ts";
   import { block } from "../../settings";
   import Lost from "./Lost.svelte";
   import Trouble from "./Trouble.svelte";
@@ -37,7 +38,7 @@
   const gone = $derived(step && step.state !== "failed" && !(step.state === "done" && there));
   // After a removal that failed, a rule that is not there was removed by somebody else, such as the end of its job.
   const rule = $derived(there ?? (gone ? removed[number]?.rule : undefined));
-  const mode = $derived(policy.data?.mode ?? "apply");
+  const runs = $derived(runsNow(policy.data?.mode ?? "observe", stopState));
   const why = $derived(policy.data ? block(policy.data) : "");
   const facts = $derived<Fact[]>(
     rule
@@ -80,18 +81,19 @@
   <Page
     title={rule.name}
     face={{ icon: "rules", square: true }}
-    line={gone ? "A rule that you removed" : lineOf(rule, mode).replace(/\.$/, "")}
+    line={gone ? (step?.state === "done" ? "A rule that you removed" : "Iris removes this rule") : lineOf(rule, runs).replace(/\.$/, "")}
     more={gone || why || asks ? [] : [{ label: "Remove this rule", act: () => (asks = true) }]}
-    bar={asks ? { ask: { title: "Remove this rule?", text: `${without(rule, mode)} To have it back, you write it again.`, no: { label: "Keep it", act: () => (asks = false) }, yes: { label: "Remove it", tone: "danger", act: () => remove(rule) } } } : undefined}
+    bar={asks ? { ask: { title: "Remove this rule?", text: `${without(rule, runs)} To have it back, you write it again.`, no: { label: "Keep it", act: () => (asks = false) }, yes: { label: "Remove it", tone: "danger", act: () => remove(rule) } } } : undefined}
     {aside}
   >
     <Lost of={policy} what="this rule" />
     {#if step?.state === "failed"}<div class="box bad" role="alert"><b>{step.why}</b></div>{/if}
     {#if gone}
-      <Result title="You removed this rule" text={without(rule, mode).replace(/(without) this rule/i, "$1 it")} undo={step?.state === "waits" ? { label: "Undo", act: () => unhold(removed[number].key) } : undefined} />
+      <!-- The rule still counts until the engine removed it. -->
+      <Result title={step?.state === "done" ? "You removed this rule" : "Iris removes this rule"} text={step?.state === "done" ? without(rule, runs).replace(/(without) this rule/i, "$1 it") : "Until then, the rule still counts."} undo={step?.state === "waits" ? { label: "Undo", act: () => unhold(removed[number].key) } : undefined} />
     {:else if policy.data}<Trouble policy={policy.data} first="remove this rule" />{/if}
     <p class="lead">{sentence(rule)}</p>
-    {#if !gone}<p class="note">{without(rule, mode)}</p>{/if}
+    {#if !gone}<p class="note">{without(rule, runs)}</p>{/if}
     {#if rule.effect === "allow"}<Lost of={ledger} what="what it did last" />{/if}
     {#if did.length}
       <div class="did"><Near title="What it did last" rows={did.map((e) => ({ ...last(e), act: () => open(e.id) }))} /></div>

@@ -124,6 +124,11 @@ test("no text says that a rule does more than the engine lets it do", () => {
   assert.equal(why("choices", "apply"), "You hid all 14 things like this. With this rule, they do not come to your brief. You still find them in Activity.");
 });
 
+test("a rule that forbids is not like one that allows the same", () => {
+  assert.equal(words.alike(rule({ id: 1 }), rule({ id: 2, name: "Another", line: 9 })), true);
+  for (const more of [{ effect: "deny" }, { verbs: ["read"] }, { job: "j-1" }, { when: { form: "feed" } }]) assert.equal(words.alike(rule(), rule(more)), false, JSON.stringify(more));
+});
+
 test("while Iris only looks, no text says that it does something by itself", async () => {
   // The first start: no rule, and Iris only looks.
   let page = await start(DESKTOP, "#/settings/rules", { policy: policy({ mode: "observe", rules: [], proposals: [] }) });
@@ -135,6 +140,26 @@ test("while Iris only looks, no text says that it does something by itself", asy
   assert.equal(await page.getByText("Not now, because Iris only looks.").count(), 2);
   assert.equal(await page.getByText("Iris does this by itself").count(), 0);
   await page.close();
+});
+
+test("while Iris is stopped, or nobody knows it, no page says that it follows a rule now", async () => {
+  const rules = [rule({ name: "Mine" }), rule({ id: 5, effect: "review" })];
+  const one = { id: 1, kind: "approvals", approvals: 14, created_at: 1, rule: rule({ id: 7, name: "A new one", verbs: ["read"] }) };
+  for (const [stop, says] of [[{ stopped: true, since: "2026-11-16T08:00:00Z", live: 0, busy: false }, "Not now, because Iris is stopped."], [[500, { error: "The store is busy." }], "Iris does not know if it is stopped now."]]) {
+    let now = policy({ rules, proposals: [one] });
+    const page = await start(DESKTOP, "#/settings/rules", { policy: () => now, stop, "POST policy/accept": () => (now = { ...now, version: now.version + 1, rules: [...rules, one.rule], proposals: [] }) });
+    await page.locator(".pane").getByText(says).first().waitFor();
+    assert.equal(await page.locator(".pane").getByText(says, { exact: true }).count(), 2);
+    assert.equal(await page.locator(".pane").getByText(/Iris follows them|Iris does this by itself/).count(), 0);
+    await page.evaluate(() => (location.hash = "#/settings/rule/20"));
+    await page.getByRole("heading", { name: "Mine" }).waitFor();
+    assert.equal(await page.locator(".pane").getByText(/Iris does this by itself/).count(), 0);
+    await page.evaluate(() => (location.hash = "#/settings/suggested/1"));
+    await pane(page, "Add the rule").click();
+    await page.getByText("You added this rule").waitFor();
+    assert.equal(await page.getByText("Iris follows it from now on.").count(), 0);
+    await page.close();
+  }
 });
 
 test("a yes with a lost answer: the page finds the new rule, or says that it does not know", async () => {
@@ -307,6 +332,9 @@ test("a removed rule waits 5 seconds: Undo sends nothing, and after it there is 
   await pane(page, "Keep it").click();
   await remove();
   await pane(page, "Remove it").click();
+  // The rule still counts until the engine removed it.
+  await page.getByText("Until then, the rule still counts.").waitFor();
+  assert.equal(await page.getByText("You removed this rule").count(), 0);
   await pane(page, "Undo").click();
   await page.clock.fastForward(6000);
   await pane(page, "More").waitFor();
