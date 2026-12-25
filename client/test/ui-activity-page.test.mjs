@@ -398,6 +398,52 @@ test("after 5 minutes away, the rows move one time, when each list answered", as
   await page.close();
 });
 
+test("the reason changes while the Outbox is on its way, at the first look and after 5 minutes away: its mails come with no press", async () => {
+  const LOOKS = "Waits until you choose “Follow my rules”";
+  const answers = {};
+  const page = await start(DESKTOP, "#/settings", answers);
+  const see = (state) => page.evaluate((s) => (Object.defineProperty(document, "visibilityState", { value: s, configurable: true }), document.dispatchEvent(new Event("visibilitychange"))), state);
+  /** From now on, each answer of the Outbox waits for the function that this gives. */
+  const late = async (sends) => {
+    let free;
+    const wait = new Promise((go) => (free = go));
+    await page.route("**/api/outbox**", async (route) => (await wait, route.fulfill({ json: box(...sends) })));
+    return free;
+  };
+  /** Iris only looks from now on (`observe`), or it follows the rules again. The page reads it at the next `beat`. */
+  const goes = async (mode, beat = () => later(page, 5000)) => {
+    answers.status = { ...STATUS, mode };
+    const read = page.waitForResponse("**/api/status");
+    await beat();
+    await (await read).finished();
+    await later(page, 100);
+  };
+  const come = async (name, ids) => {
+    await page.getByRole("heading", { name }).waitFor();
+    await row(page, ids.at(-1)).waitFor();
+    assert.deepEqual([await groups(page), await rows(page), await page.getByRole("button", { name: /Show (it|them)/ }).count()], [[name], ids, 0]);
+  };
+  let free = await late([send(14), send(15)]);
+  await page.evaluate(() => (location.hash = "#/activity/outbox"));
+  await title(page, "Outbox");
+  await goes("observe");
+  assert.deepEqual(await rows(page), []);
+  free();
+  await come(LOOKS, ["d-14", "d-15"]);
+  await goes("apply");
+  await come("Leaves soon", ["d-14", "d-15"]);
+  await see("hidden");
+  await page.clock.fastForward(6 * 60_000);
+  free = await late([send(14), send(15), send(16)]);
+  // The page reads at once when the person comes back. After 5 seconds it would not wait for the Outbox any more.
+  await goes("observe", () => see("visible"));
+  await come(LOOKS, ["d-14", "d-15"]);
+  free();
+  await come(LOOKS, ["d-14", "d-15", "d-16"]);
+  assert.deepEqual(page.errors, []);
+  await page.close();
+});
+
 test("at midnight of the owner each day has its new title, and nothing else moved before", async () => {
   const page = await start(DESKTOP, "#/activity/history", { ledger: { entries: [step(3, { at: "2026-11-17T09:00:00Z" }), step(2, { at: "2026-11-16T09:00:00Z" })], next: null }, "brief/hidden": { count: 0, items: [], next: null } });
   await row(page, "l-3").waitFor();

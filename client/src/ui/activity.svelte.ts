@@ -194,8 +194,8 @@ export class Steady {
     const group = this.groups.find((g) => g.things.some((t) => t.id === nav.page));
     return group && { pages: group.things.filter((t) => !t.calm || t.id === nav.page).map((t) => t.id), name: name(group.name) };
   }
-  /** Bring the new things in. */
-  show = (): void => change(() => this.#take());
+  /** Bring the new things in. A wait for the answers of the lists goes on: what they bring comes in with no press. */
+  show = (): void => change(() => (this.#due ? this.#shown && (this.#shown = this.#now()) : this.#take()));
   /** Read one part more of a list, and show it. The rows that are there stay. */
   more = async (list: Live<unknown>): Promise<void> => {
     await more(list);
