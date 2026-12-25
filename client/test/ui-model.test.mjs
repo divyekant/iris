@@ -36,6 +36,34 @@ test("an amount is read as the person means it, or refused", () => {
   for (const text of ["", "-1", "1,000", "1.000.000", "five", "1e3", "5 EUR", ".5", "5.", "0.0000001", "1 2"]) assert.equal(words.usd(text), undefined, text);
 });
 
+test("each amount that Iris takes is a plain number, and it is the one that the person wrote", () => {
+  // A fixed seed, so a failure comes again.
+  let seed = 7;
+  const next = (n) => (seed = (seed * 48271) % 2147483647) % n;
+  const signs = ["0", "1", "5", "9", ".", ",", " ", "$", "-", "+", "e", "x", "U", "S", "D", "usd", "dollars", "\u0661", "\n"];
+  let taken = 0;
+  for (let i = 0; i < 50_000; i++) {
+    const text = Array.from({ length: next(8) }, () => signs[next(signs.length)]).join("");
+    const amount = words.usd(text);
+    if (amount === undefined) continue;
+    taken++;
+    // The engine takes at most 6 places. The digits are those of the text, and no sign or exponent gets lost.
+    assert.match(amount, /^(0|[1-9]\d*)(\.\d{1,6})?$/, JSON.stringify(text));
+    assert.ok(!/[-+ex\u0661]/.test(text), JSON.stringify(text));
+    assert.equal(Number(amount), Number(text.replace(",", ".").replace(/[^\d.]/g, "")), JSON.stringify(text));
+    assert.equal(words.usd(amount), amount, "The same amount again gives the same text.");
+  }
+  assert.ok(taken > 500, `${taken} amounts`);
+  for (let i = 0; i < 2000; i++) {
+    const n = `${next(100_000)}.${String(next(1_000_000)).padStart(6, "0")}`;
+    for (const text of [n, `$${n}`, `${n} USD`]) assert.equal(Number(words.usd(text)), Number(n), text);
+    // A comma takes 1 or 2 places. With 3, it can be a thousand.
+    const cents = n.slice(0, -4);
+    assert.equal(Number(words.usd(`${cents.replace(".", ",")} usd`)), Number(cents), cents);
+    assert.equal(words.usd(n.slice(0, -3).replace(".", ",")), undefined, n);
+  }
+});
+
 test("Iris starts with the cheapest model of a known price, and offers enough money for the mail that waits", () => {
   assert.equal(words.cheapest(fixtures.models).id, "claude-haiku-5-5");
   assert.equal(words.cheapest([fixtures.models[3]]), undefined);
