@@ -1166,7 +1166,7 @@ export function startJob(): [number, unknown] {
   return [201, jobs["j-12"]];
 }
 /** POST /api/policy/grant, /api/policy/remove and /api/policy/mode on the fixture policy. */
-export function policyPost(path: string, body: { job?: string; verbs?: string[]; id?: number; mode?: Mode; sha256?: string }): [number, unknown] {
+export function policyPost(path: string, body: { job?: string; verbs?: string[]; id?: number; mode?: Mode; sha256?: string; seen?: string }): [number, unknown] {
   const { file } = policy;
   const suggested = policy.proposals?.find((p) => p.id === body.id);
   let saved: string | null = null;
@@ -1183,6 +1183,7 @@ export function policyPost(path: string, body: { job?: string; verbs?: string[];
     policy.rules = [...policy.rules.filter((r) => !file.removed.some((x) => x.id === r.id)).map((r) => after.get(r.id) ?? r), ...file.added];
     [policy.mode, policy.file] = [file.mode, { state: "same" }];
   } else if (path === "/policy/discard") {
+    if (body.seen !== ("sha256" in file ? file.sha256 : file.state)) return [409, { error: "The policy file changed again. Look at the new change." }];
     if (file.state !== "missing") saved = "policy.toml.saved";
     policy.file = { state: "same" };
   } else if ((path === "/policy/accept" || path === "/policy/dismiss") && suggested) {

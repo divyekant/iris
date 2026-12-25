@@ -205,8 +205,8 @@ export type Policy = {
   error: { line: number; message: string } | null;
   file:
     | { state: "same" | "missing" }
-    // `sha256` names the file for a discard. Null: it changed while the engine read it.
-    | { state: "invalid"; error: { line: number; message: string }; sha256?: string | null }
+    // `sha256` names the file for a discard. Null: Iris cannot read it, or it changed during the read.
+    | { state: "invalid"; error: { line: number; message: string }; sha256: string | null }
     | { state: "changed"; sha256: string; text: string; mode: Mode; added: Rule[]; removed: Rule[]; changed: { before: Rule; after: Rule }[] };
 };
 

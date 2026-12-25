@@ -423,6 +423,14 @@ test("the old rules stay, and the page names the copy of your file", async () =>
   }
 });
 
+test("a file that Iris cannot read has no button that takes it away", async () => {
+  const page = await start(DESKTOP, "#/settings/rules", { policy: policy({ file: { state: "invalid", error: { line: 0, message: "cannot read the file" }, sha256: null } }) });
+  await page.locator(".pane").getByText("cannot read the file").waitFor();
+  assert.equal(await pane(page, "Drop my edit").count(), 0);
+  assert.equal(await page.getByText("If you drop your edit").count(), 0);
+  await page.close();
+});
+
 test("rules that Iris cannot use say what to correct", async () => {
   const error = { line: 3, message: "no such verb" };
   const page = await start(DESKTOP, "#/settings/rules", { policy: policy({ error, rules: [], proposals: [] }) });

@@ -247,7 +247,9 @@ async fn a_file_that_is_not_valid_shows_its_line_and_can_be_discarded() {
         .await;
     assert_eq!(code, StatusCode::CONFLICT);
 
-    let (code, v) = d.post("discard", json!({})).await;
+    let (code, v) = d
+        .post("discard", json!({ "seen": v["file"]["sha256"] }))
+        .await;
     assert_eq!(
         (code, v["file"].clone()),
         (StatusCode::OK, json!({ "state": "missing" }))
@@ -270,20 +272,11 @@ async fn a_discard_names_the_file() {
         assert_eq!(v["file"]["state"], state);
         let seen = v["file"]["sha256"].clone();
         d.write("# newer\n");
-        for wrong in [
-            seen.clone(),
-            json!("missing"),
-            json!("unreadable"),
-            json!(""),
-        ] {
+        for wrong in [seen.clone(), json!("missing"), json!("")] {
             let (code, _) = d.post("discard", json!({ "seen": wrong })).await;
             assert_eq!(code, StatusCode::CONFLICT, "{wrong}");
         }
-        for bad in [
-            json!({ "saw": seen }),
-            json!({ "seen": 1 }),
-            json!({ "seen": "x".repeat(200) }),
-        ] {
+        for bad in [json!({}), json!({ "seen": 1 })] {
             let (code, _) = d.post("discard", bad.clone()).await;
             assert_eq!(code, StatusCode::BAD_REQUEST, "{bad}");
         }
@@ -473,7 +466,7 @@ async fn a_policy_writer_that_waits_for_the_lock_stops_no_other_request() {
     let job = iris_job::format_job_id(job);
     let calls: Vec<(&str, Option<Value>)> = vec![
         ("confirm", Some(json!({ "sha256": sha }))),
-        ("discard", None),
+        ("discard", Some(json!({ "seen": "missing" }))),
         ("mode", Some(json!({ "version": null, "mode": "observe" }))),
         ("remove", Some(json!({ "version": null, "id": 1 }))),
         ("accept", Some(json!({ "version": null, "id": 1 }))),

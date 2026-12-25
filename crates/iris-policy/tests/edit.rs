@@ -328,6 +328,11 @@ fn saved(d: Discarded) -> String {
     }
 }
 
+/// Discard the file that is there now.
+fn discard_now(s: &Store) -> Discarded {
+    discard(s, &file_mark(s.dir()).unwrap()).unwrap()
+}
+
 #[test]
 fn a_discard_drops_only_the_file_that_the_person_saw() {
     let (_d, s) = store("discard-seen");
@@ -335,28 +340,30 @@ fn a_discard_drops_only_the_file_that_the_person_saw() {
     let text = format!("version = 0\nmode = \"apply\"\n{}", rule(2));
     std::fs::write(&path, &text).unwrap();
     confirm(&s, &sha256_hex(&text), 1).unwrap();
-    // No file, a valid one, one with an error, one that is not text, one that is too large, and one that nobody can read.
+    // No file, a valid one, one with an error, one that is not text, and two
+    // that are too large and differ only at the end.
     let large = vec![b'#'; 300 * 1024];
-    let files: [Option<&[u8]>; 5] = [
+    let other = [&large[..], b"#"].concat();
+    let files: [Option<&[u8]>; 6] = [
         None,
         Some(b"version = 0\nmode = \"observe\"\n"),
         Some(b"mode = "),
         Some(b"\xff\xfe"),
         Some(&large),
+        Some(&other),
     ];
     let put = |f: Option<&[u8]>| {
         let _ = std::fs::remove_file(&path);
-        let _ = std::fs::remove_dir(&path);
         if let Some(b) = f {
             std::fs::write(&path, b).unwrap();
         }
-        file_mark(s.dir())
+        file_mark(s.dir()).unwrap()
     };
     for (i, seen) in files.iter().enumerate() {
         for (j, now) in files.iter().enumerate() {
             let seen = put(*seen);
             put(*now);
-            let done = discard_seen(&s, &seen).unwrap();
+            let done = discard(&s, &seen).unwrap();
             if i == j {
                 assert!(matches!(done, Discarded::Done { .. }), "{i}: {done:?}");
                 assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
@@ -366,14 +373,14 @@ fn a_discard_drops_only_the_file_that_the_person_saw() {
             }
         }
     }
+    // Nobody can name a file that Iris cannot read, so it stays.
     put(None);
     std::fs::create_dir(&path).unwrap();
-    assert_eq!(file_mark(s.dir()), "unreadable");
-    assert_eq!(discard_seen(&s, "missing").unwrap(), Discarded::FileChanged);
+    assert_eq!(file_mark(s.dir()), None);
+    for seen in ["missing", "", &sha256_hex(&text)] {
+        assert_eq!(discard(&s, seen).unwrap(), Discarded::FileChanged);
+    }
     assert!(path.is_dir());
-    let done = discard_seen(&s, "unreadable").unwrap();
-    assert!(matches!(done, Discarded::Done { .. }), "{done:?}");
-    assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
 }
 
 #[test]
@@ -381,13 +388,13 @@ fn a_discard_keeps_a_copy_and_writes_the_active_text() {
     let (_d, s) = store("discard");
     let path = s.dir().join(FILE);
     // Nothing to discard at the first start with no file.
-    assert_eq!(discard(&s).unwrap(), Discarded::Nothing);
+    assert_eq!(discard_now(&s), Discarded::Nothing);
     assert!(!path.exists());
 
     // A file at the first start: the discard leaves no file, and keeps a copy.
     let edit = format!("version = 0\nmode = \"apply\"\n{}", rule(1));
     std::fs::write(&path, &edit).unwrap();
-    assert_eq!(saved(discard(&s).unwrap()), edit);
+    assert_eq!(saved(discard_now(&s)), edit);
     assert_eq!(file_state(&s).unwrap(), FileState::Missing);
     assert_eq!(s.read(active).unwrap().version, None);
 
@@ -400,15 +407,15 @@ fn a_discard_keeps_a_copy_and_writes_the_active_text() {
     ));
     for bad in ["mode = ", "version = 0\nmode = \"observe\"\n"] {
         std::fs::write(&path, bad).unwrap();
-        assert_eq!(saved(discard(&s).unwrap()), bad);
+        assert_eq!(saved(discard_now(&s)), bad);
         assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
         assert_eq!(file_state(&s).unwrap(), FileState::Same);
     }
-    assert_eq!(discard(&s).unwrap(), Discarded::Nothing);
+    assert_eq!(discard_now(&s), Discarded::Nothing);
 
     // A missing file comes back.
     std::fs::remove_file(&path).unwrap();
-    assert_eq!(discard(&s).unwrap(), Discarded::Done { saved: None });
+    assert_eq!(discard_now(&s), Discarded::Done { saved: None });
     assert_eq!(file_state(&s).unwrap(), FileState::Same);
 }
 

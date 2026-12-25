@@ -246,18 +246,10 @@ fn change_locked(
 /// on disk that the person did not confirm goes away. The file on disk stays
 /// as a copy (`policy.toml.saved-<seconds>`), so that no edit is lost. At the
 /// first start there is no active text, so no file stays.
-pub fn discard(store: &Store) -> Result<Discarded> {
-    drop_file(store, None)
-}
-
-/// [`discard`], but only for the file that the person saw: `seen` is its
-/// [`crate::file_mark`]. Another file stays, and gives
-/// [`Discarded::FileChanged`].
-pub fn discard_seen(store: &Store, seen: &str) -> Result<Discarded> {
-    drop_file(store, Some(seen))
-}
-
-fn drop_file(store: &Store, seen: Option<&str>) -> Result<Discarded> {
+///
+/// `seen` is the [`crate::file_mark`] of the file that the person saw.
+/// Another file stays, and gives [`Discarded::FileChanged`].
+pub fn discard(store: &Store, seen: &str) -> Result<Discarded> {
     let lock = store.backup_lock()?;
     // The write transaction keeps a confirmation or a change out.
     store.write(|tx| {
@@ -273,20 +265,14 @@ fn drop_file(store: &Store, seen: Option<&str>) -> Result<Discarded> {
             Some(v) => crate::version_text(tx, v)?,
             None => None,
         };
+        if crate::file_mark(store.dir()).as_deref() != Some(seen) {
+            return Ok(Discarded::FileChanged);
+        }
         // The write compares the file one more time, after it moved it aside.
         // So a file that comes after this read stays too.
-        let there = std::fs::read(store.dir().join(crate::FILE));
-        let expect = match (seen, &there) {
-            (None, _) => PolicyExpect::Any,
-            (Some(s), Ok(b)) if s == crate::mark(b) => PolicyExpect::Text(b),
-            (Some("missing"), Err(e)) if e.kind() == std::io::ErrorKind::NotFound => {
-                PolicyExpect::Missing
-            }
-            // Nobody can read this file, so nobody can compare it.
-            (Some("unreadable"), Err(e)) if e.kind() != std::io::ErrorKind::NotFound => {
-                PolicyExpect::Any
-            }
-            _ => return Ok(Discarded::FileChanged),
+        let expect = match seen {
+            "missing" => PolicyExpect::Missing,
+            sha => PolicyExpect::Sha256(sha),
         };
         let w = store.write_policy(&lock, expect, text.as_deref().map(str::as_bytes))?;
         Ok(if w.done {

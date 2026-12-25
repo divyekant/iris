@@ -71,7 +71,7 @@
   }
   const copy = (name: string | null | undefined) => (name ? `Iris kept a copy of your file, with the name ${name}.` : "");
   // The engine drops only the file that you saw.
-  const seen = () => ({ seen: file?.state === "missing" ? "missing" : file && "sha256" in file ? (file.sha256 ?? "") : "" });
+  const seen = () => ({ seen: file?.state === "missing" ? "missing" : file && "sha256" in file ? file.sha256 : null });
   const drop = () => send("discard", seen(), (name) => ({ title: "Iris keeps the old rules", text: copy(name) }));
   const again = () => send("discard", seen(), () => ({ title: "The file is there again", text: "It has the rules below." }));
 
@@ -87,7 +87,8 @@
         main: { label: "Use the new rules", tone: "go", busy: busy === "confirm" ? "Iris does it" : undefined, act: () => void send("confirm", { sha256 }, () => ({ title: "Iris uses the new rules now", text: "They are below." })) },
       };
     }
-    if (file.state === "invalid") return { main: { label: "Drop my edit", busy: waits, act: () => void drop() } };
+    // Nobody can name a file that Iris cannot read, so only you can take it away.
+    if (file.state === "invalid" && file.sha256) return { main: { label: "Drop my edit", busy: waits, act: () => void drop() } };
     if (file.state === "missing") return { main: { label: "Write the file again", tone: "go", busy: waits, act: () => void again() } };
   });
 

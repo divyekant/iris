@@ -21,7 +21,7 @@ pub fn policy(store: &Store) -> Result<Value> {
         }
         let before = iris_policy::file_mark(store.dir());
         (active, file) = iris_policy::state(store)?;
-        mark = Some(before).filter(|b| *b == iris_policy::file_mark(store.dir()));
+        mark = before.filter(|b| Some(b) == iris_policy::file_mark(store.dir()).as_ref());
     }
     let file = match file {
         FileState::Same => json!({ "state": "same" }),
@@ -61,13 +61,9 @@ pub fn confirm(store: &Store, sha256: &str, now: i64) -> Result<Value> {
 }
 
 /// Writes the active policy to the file. The engine keeps the old file as
-/// a copy; `saved` is its name. With `seen`, it drops only that file.
-pub fn discard(store: &Store, seen: Option<&str>) -> Result<Value> {
-    let done = match seen {
-        Some(seen) => iris_policy::discard_seen(store, seen)?,
-        None => iris_policy::discard(store)?,
-    };
-    let saved = match done {
+/// a copy; `saved` is its name. It drops only the file `seen`.
+pub fn discard(store: &Store, seen: &str) -> Result<Value> {
+    let saved = match iris_policy::discard(store, seen)? {
         Discarded::Nothing => None,
         Discarded::Done { saved } => saved,
         Discarded::FileChanged => {

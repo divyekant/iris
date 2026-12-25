@@ -1102,30 +1102,10 @@ impl<S: Send + Sync> axum::extract::FromRequest<S> for NoBody {
     }
 }
 
-/// The body of a discard: the file that the person saw, or no body.
-#[derive(Default, Deserialize)]
-#[serde(deny_unknown_fields)]
+/// `seen` names the file that the person saw.
+#[derive(Deserialize)]
 struct DiscardBody {
-    #[serde(default)]
-    seen: Option<String>,
-}
-
-/// The longest body of a discard: `{"seen": "<sha256>"}` with some space.
-const DISCARD_MAX: usize = 128;
-
-impl<S: Send + Sync> axum::extract::FromRequest<S> for DiscardBody {
-    type Rejection = Error;
-
-    async fn from_request(req: axum::extract::Request, _: &S) -> Result<Self> {
-        let refused = || Error::Query("the body is {} or {\"seen\"}".into());
-        let b = axum::body::to_bytes(req.into_body(), DISCARD_MAX)
-            .await
-            .map_err(|_| refused())?;
-        if b.is_empty() {
-            return Ok(DiscardBody::default());
-        }
-        serde_json::from_slice(&b).map_err(|_| refused())
-    }
+    seen: String,
 }
 
 /// True for zero bytes, and for the empty JSON object.
@@ -1174,9 +1154,10 @@ async fn post_confirm(
 
 async fn post_discard(
     State(s): State<Arc<Store>>,
-    DiscardBody { seen }: DiscardBody,
+    b: std::result::Result<Json<DiscardBody>, JsonRejection>,
 ) -> Result<Response> {
-    let v = blocking(move || policy::discard(&s, seen.as_deref())).await?;
+    let b = body(b)?;
+    let v = blocking(move || policy::discard(&s, &b.seen)).await?;
     Ok(Json(v).into_response())
 }
 

@@ -20,8 +20,7 @@ pub use active::{
     FileState,
 };
 pub use edit::{
-    change, discard, discard_seen, edit_text, end_grants, grant_rule, Change, Discarded, Edited,
-    DEFAULT_TEXT,
+    change, discard, edit_text, end_grants, grant_rule, Change, Discarded, Edited, DEFAULT_TEXT,
 };
 pub use eval::{
     Action, Attention, Decision, Item, Message, Outcome, MARKED_REASON, WARNING_REASON,
@@ -297,32 +296,19 @@ pub fn load(data_dir: &Path) -> Result<Option<Loaded>, Error> {
 }
 
 /// Names what `policy.toml` holds now, so that a discard drops only the file
-/// that the person saw: `missing`, `unreadable`, or the hash of the bytes. For
-/// a valid file it is [`Loaded::sha256`]. A file larger than the limit is
-/// never valid, so the hash of its first bytes names it.
-pub fn file_mark(data_dir: &Path) -> String {
-    use std::io::Read;
-    let mut bytes = Vec::new();
-    let read = std::fs::File::open(data_dir.join(FILE))
-        .and_then(|f| f.take(MAX_BYTES as u64 + 1).read_to_end(&mut bytes));
-    match read {
-        Ok(_) => mark(&bytes),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => "missing".into(),
-        Err(_) => "unreadable".into(),
+/// that the person saw: `missing`, or the hash of all its bytes. For a valid
+/// file it is [`Loaded::sha256`]. `None`: Iris cannot read the file.
+pub fn file_mark(data_dir: &Path) -> Option<String> {
+    match iris_store::file_sha256(&data_dir.join(FILE)) {
+        Ok(sha) => Some(sha),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Some("missing".into()),
+        Err(_) => None,
     }
-}
-
-pub(crate) fn mark(bytes: &[u8]) -> String {
-    hex(&bytes[..bytes.len().min(MAX_BYTES + 1)])
 }
 
 /// The SHA-256 hash of a policy text, in lower-case hex.
 pub fn sha256_hex(text: &str) -> String {
-    hex(text.as_bytes())
-}
-
-fn hex(bytes: &[u8]) -> String {
-    Sha256::digest(bytes)
+    Sha256::digest(text.as_bytes())
         .iter()
         .map(|b| format!("{b:02x}"))
         .collect()

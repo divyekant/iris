@@ -33,7 +33,7 @@
       {#if policy.error}<span>{at(policy.error)}. Correct it in the file policy.toml. Then say yes to the change here.</span>{/if}
       {#if file.state === "invalid"}
         <span class="error">{at(file.error)}</span>
-        {#if !policy.error}<span>Iris uses your old rules, below, until you correct the file. If you drop your edit, Iris keeps a copy of it.</span>{/if}
+        {#if !policy.error}<span>Iris uses your old rules, below, until you correct the file.{file.sha256 ? " If you drop your edit, Iris keeps a copy of it." : ""}</span>{/if}
       {:else if file.state === "changed"}
         {#if !policy.error}<span>Iris uses the old rules, below, until you say yes.</span>{/if}
         <ul>
