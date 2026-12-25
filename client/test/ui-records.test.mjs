@@ -140,6 +140,8 @@ test("Show more shows older things, also when many new ones came in", async () =
   await page.route("**/api/items?form=record&type=receipt*", async (r) => {
     const q = new URL(r.request().url()).searchParams;
     const from = q.get("before") ? ids.indexOf(q.get("before")) + 1 : 0;
+    // As the engine: below a thing that is not there any more, there is nothing.
+    if (q.get("before") && !from) return r.fulfill(json({ items: [], next: null }));
     const some = ids.slice(from, from + Number(q.get("limit")));
     const [one] = (await (await r.fetch({ url: r.request().url().replace(/&before=[^&]*/, "") })).json()).items;
     return r.fulfill(json({ items: some.map((id) => ({ ...one, id })), next: from + some.length < ids.length ? some.at(-1) : null }));
@@ -147,16 +149,16 @@ test("Show more shows older things, also when many new ones came in", async () =
   await page.evaluate(() => (location.hash = "#/find/records/type/receipt"));
   await page.waitForFunction(() => document.querySelectorAll("main tbody tr").length === 12);
   await button(page, "Show more").focus();
-  ids = [...Array.from({ length: 60 }, (_, i) => `r-9${i}`), ...ids];
+  ids = [...Array.from({ length: 900 }, (_, i) => `r-9${i}`), ...ids];
   await page.keyboard.press("Enter");
-  await page.waitForFunction(() => document.querySelectorAll("main tbody tr").length === 122);
-  await page.locator("main tbody tr").nth(72).locator("button:focus").waitFor();
-  // All the old ones are gone: a press reads some more, and not the whole mailbox.
+  await page.waitForFunction(() => document.querySelectorAll("main tbody tr").length === 62);
+  await page.locator("main tbody tr").nth(12).locator("button:focus").waitFor();
+  // The old ones are gone, so nobody knows the place of the last one: the list starts again at the newest thing.
   await page.reload();
   await page.waitForFunction(() => document.querySelectorAll("main tbody tr").length === 12);
   ids = Array.from({ length: 2000 }, (_, i) => `r-8${i}`);
   await button(page, "Show more").click();
-  await page.waitForFunction(() => document.querySelectorAll("main tbody tr").length === 262);
+  await page.waitForFunction(() => document.querySelectorAll("main tbody tr").length === 62);
   assert.deepEqual(page.errors, []);
   await page.close();
 });
@@ -224,6 +226,10 @@ test("an empty list, a list that does not come and a page that fails have their 
   code = 200;
   await button(page, "Try again").click();
   await page.getByText("There is nothing here yet.").waitFor();
+  // A type with one thing has its count, too.
+  await page.route("**/api/records", (r) => r.fulfill(json({ receipt: 1 })));
+  await page.reload();
+  await page.locator(".row", { hasText: /1\. Newest: \w/ }).waitFor();
   await page.evaluate(() => (location.hash = "#/find/records/r-404"));
   await page.getByRole("heading", { name: "Iris does not have this thing." }).waitFor();
   await page.close();

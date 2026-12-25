@@ -33,7 +33,7 @@
   <Group title="From your mail">
     {#each list.data as { type, count, newest } (type)}
       <Row
-        id={type} title={kindOf(type).name} sub={count === 1 && newest ? newest : `${count.toLocaleString("en-US")}${newest ? `. Newest: ${newest}` : ""}`}
+        id={type} title={kindOf(type).name} sub="{count.toLocaleString("en-US")}{newest ? `. Newest: ${newest}` : ""}"
         face={{ icon: kindOf(type).icon, square: true }} on={inside(page(type))} act={() => pick(page(type))}
       />
     {/each}

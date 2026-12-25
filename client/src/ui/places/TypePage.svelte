@@ -4,7 +4,7 @@
   import { get, own, type Item, type Page as Items } from "../../api";
   import { addPage, capital, count } from "../../format";
   import { live, type Live } from "../load.svelte.ts";
-  import { missing, reach, STEP } from "../more";
+  import { reach, STEP } from "../more";
   import { change } from "../motion";
   import { open } from "../nav.svelte.ts";
   import Btn from "../parts/Btn.svelte";
@@ -19,16 +19,23 @@
   const type = id.slice("type/".length);
   const kind = kindOf(type);
   const FIRST = 12;
-  /** The first things of now: as many as the page had, or `STEP` below the `old` ones. Each read starts at the newest one, also for more of them, because things come and go. */
-  async function read(old?: ReadonlySet<string>): Promise<Items> {
-    // The person comes back to as many things as this page had.
-    const first = Math.max(FIRST, thing.data?.items.length ?? 0);
+  const page = (limit: number, before: string | null) => get<Items>(`items?form=record&type=${type}&limit=${limit}${before ? `&before=${encodeURIComponent(before)}` : ""}`);
+  /** The first `want` things of now. The person comes back to as many as this page had. */
+  async function read(want = Math.max(FIRST, thing.data?.items.length ?? 0)): Promise<Items> {
     let list: Items = { items: [], next: null };
     do {
-      const page = await get<Items>(`items?form=record&type=${type}&limit=${Math.min(200, missing(list.items, first, old))}${list.next ? `&before=${encodeURIComponent(list.next)}` : ""}`);
-      list = { items: addPage(list.items, page.items), next: page.next };
-    } while (list.next && missing(list.items, first, old));
+      const { items, next } = await page(Math.min(200, want - list.items.length), list.next);
+      list = { items: addPage(list.items, items), next };
+    } while (list.next && list.items.length < want);
     return list;
+  }
+  /** The things below the last one that the page has. What came in the meantime stands above, and the next read shows it. */
+  async function older(): Promise<Items> {
+    const now = thing.data;
+    if (!now?.next) return read();
+    const { items, next } = await page(STEP, now.next);
+    // Nothing, but there was more: the last one is not there any more, so nobody knows its place.
+    return items.length ? { items: addPage(now.items, items), next } : read(now.items.length + STEP);
   }
   // svelte-ignore state_referenced_locally
   const thing: Live<Items> = live(`items/${id}`, 60_000, () => read());
@@ -41,11 +48,11 @@
   async function more() {
     if (busy) return;
     const from = document.activeElement;
-    const old = new Set(items.map((item) => item.id));
+    let old = new Set<string>();
     busy = true;
     problem = "";
     try {
-      await thing.write(() => read(old));
+      await thing.write(() => ((old = new Set(items.map((item) => item.id))), older()));
     } catch (e) {
       problem = own(e) || "Iris could not read more. Try again.";
     }
