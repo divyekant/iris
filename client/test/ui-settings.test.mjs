@@ -8,7 +8,7 @@ import * as fixtures from "../dev/fixtures.ts";
 
 const words = await load("/src/ui/settings.ts");
 const start = await settings("ui-settings");
-const RUNS = { stopped: false, known: true, live: 0, busy: false };
+const RUNS = { stopped: false, known: true, seen: true, live: 0, busy: false };
 
 test("the row of the rules says how many there are, or what needs you", () => {
   assert.deepEqual(words.rulesRow(policy()), { sub: "8 rules" });
@@ -39,11 +39,13 @@ test("the title and the first row never say more than Iris does", () => {
   // Iris does not ask about what a rule forbids, so no text says that it asks each time.
   for (const rules of [[], quiet, [{ ...quiet[0], effect: "deny" }]]) assert.deepEqual(says({ rules }), ["Iris changes nothing without your yes.", "Only what you say yes to"]);
   assert.deepEqual(says({ error: { line: 1, message: "no" } }), ["Settings", "Nothing, until you correct your rules"]);
-  assert.deepEqual(says({}, { stopped: true, known: true }), ["Settings", "Nothing, until you press Resume"]);
+  assert.deepEqual(says({}, { ...RUNS, stopped: true }), ["Settings", "Nothing, until you press Resume"]);
   // A job or a change that still runs after a Stop: "nothing" is not true yet.
   for (const more of [{ live: 1 }, { busy: true }])
-    assert.deepEqual(words.modeRow(policy(), { ...RUNS, stopped: true, ...more }), { sub: "The stop is not complete", needs: true });
-  assert.deepEqual(says({}, { stopped: false, known: false }), ["Settings", "Iris does not know if it is stopped"]);
+    assert.deepEqual(words.modeRow(policy(), { ...RUNS, stopped: true, ...more }), { sub: "The stop is not complete" });
+  // Before the first answer, nobody knows if Iris is stopped.
+  assert.deepEqual(says({}, { ...RUNS, seen: false }), ["Settings", "\u00a0"]);
+  assert.deepEqual(says({}, { ...RUNS, known: false }), ["Settings", "Iris does not know if it is stopped"]);
   assert.equal(words.headline(undefined, RUNS), "Settings");
   // While a Stop or a Resume waits for its answer, the engine can have done it already.
   assert.deepEqual(says({}, { ...RUNS, known: false, busyAction: "stop" }), ["Settings", "Iris stops now"]);
@@ -184,7 +186,7 @@ test("one button stops Iris, and the same place resumes it", async () => {
   await page.keyboard.press("Enter");
   await button("Resume").waitFor();
   await page.getByText("The stop is not complete. 2 jobs still run. A change of your mailbox still runs. Press “Stop again” in a moment.").waitFor();
-  await row(page, /^What Iris may do The stop is not complete Needs you$/).waitFor();
+  await row(page, /^What Iris may do The stop is not complete$/).waitFor();
   assert.equal(await page.evaluate(() => document.activeElement.textContent), "Resume", "The keyboard stays on the button.");
   await page.keyboard.press("Enter");
   await button("Stop Iris").waitFor();
@@ -280,6 +282,19 @@ test("the words about the “Never” rules stand only beside the mode that uses
   assert.equal(await never.count(), 1);
   assert.match(await never.innerText(), /Iris makes the changes that your rules allow/);
   await page.close();
+});
+
+test("no word says that Iris follows the rules before the first answer about Stop", async () => {
+  for (const answer of [{ stopped: true, since: "2026-11-16T08:00:00Z", live: 0, busy: false }, [500, { error: "The store is busy." }]]) {
+    let give;
+    const page = await start(DESKTOP, "#/settings/mode", { stop: () => new Promise((done) => (give = () => done(answer))) });
+    await row(page, /^Your rules 8 rules$/).waitFor();
+    assert.equal(await page.locator(".list h1").textContent(), "Settings");
+    assert.equal(await page.locator(".list").getByText("It follows your rules").count(), 0);
+    give();
+    await row(page, Array.isArray(answer) ? /^What Iris may do Iris does not know if it is stopped$/ : /^What Iris may do Nothing, until you press Resume$/).waitFor();
+    await page.close();
+  }
 });
 
 test("after a failed read, the list and the page say that they can be old", async () => {
