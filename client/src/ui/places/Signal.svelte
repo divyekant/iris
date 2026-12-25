@@ -1,6 +1,6 @@
 <!-- A login code (large, to copy with one press) or an alert (`s-`). -->
 <script lang="ts">
-  import { access } from "../../access.svelte.ts";
+  import { accountFact } from "../../access.svelte.ts";
   import { quiet } from "../../act";
   import { watch } from "../../clock";
   import { liveCode, origin, party } from "../../format";
@@ -54,7 +54,7 @@
   const when = $derived(it?.from.mail?.received ?? it?.from.mail?.date ?? item?.created);
   const line = $derived([party(who), agoAt(when, now)].filter(Boolean).join(", "));
   const facts = $derived([
-    ...(item?.account && access.accounts[item.account] ? [{ name: "Account", value: access.accounts[item.account] }] : []),
+    ...accountFact(item?.account),
     ...(it?.from.mail?.from.address ? [{ name: "From", value: it.from.mail.from.address }] : []),
   ]);
   const seen = $derived(copied(code));
