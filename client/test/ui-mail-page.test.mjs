@@ -34,6 +34,8 @@ test("a mail shows its words, who has it and what Iris found in it, and Reply op
   await button(page, "Show each address").click();
   await page.getByText("person40@northwind.example").waitFor();
   assert.equal(await button(page, "Show each address").count(), 0);
+  // The person has two accounts, and a mail to a list of people does not say which one has it.
+  assert.equal(await page.locator("dl > div", { hasText: "Account" }).innerText(), "Account\nnorthwind");
   await button(page, "Reply").click();
   await page.waitForFunction(() => location.hash === "#/find/write/t-9107");
   await page.goBack();
