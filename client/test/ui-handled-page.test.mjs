@@ -56,12 +56,13 @@ test("what Iris did by the rules, day by day, and each change that started has i
 });
 
 test("an action that waits gets its page when Iris starts it, and a new one waits for a press", async () => {
-  const [first, late] = [action(1, { state: "approved", ledger: null }), action(2, { state: "denied", ledger: null, messages: 2 })];
+  const [first, late] = [action(1, { state: "approved", ledger: null }), action(2, { state: "denied", ledger: null, messages: 2, rule: 1, reason: "Rule 1 (Block shops) denies archive." })];
   const answers = { "brief/hidden": { count: 0, items: [], next: null }, handled: { count: 2, next: null, actions: [late, first] } };
   const page = await start(DESKTOP, "#/activity/handled", answers);
   // No action is done, so the page does not say that Iris handled mail.
   await title(page, "What your rules decided");
   await page.locator("[data-k='m:cs-1/1/1']").waitFor();
+  assert.equal((await rows(page))[0], "Archive 2 mails | Your rule “Block shops”, 7:00 AM | Not done");
   const row = (id) => page.locator(`[data-k='m:${id}'] button`);
   assert.equal(await row("cs-1/1/1").isDisabled(), true);
   answers.handled = { count: 3, next: null, actions: [action(3, { messages: 7 }), late, { ...first, ledger: "l-1" }] };
@@ -76,14 +77,28 @@ test("an action that waits gets its page when Iris starts it, and a new one wait
   await end(page);
 });
 
+const id = (a) => Number(a.changeset.slice(3));
+/** GET /api/handled over the actions of `all`, in parts. */
+const paged = (all) => (q) => {
+  const rest = all().filter((a) => id(a) < Number(q.get("after") ?? 1e9));
+  const actions = rest.slice(0, Number(q.get("limit")));
+  return { count: all().length, actions, next: rest.length > actions.length ? String(id(actions.at(-1))) : null };
+};
+
 test("new actions push a row off the end of the answer, and the row still gets its new state", async () => {
-  let all = Array.from({ length: 60 }, (_, n) => action(60 - n, n === 49 ? { state: "approved", ledger: null } : {}));
-  const page = await start(DESKTOP, "#/activity/handled", { handled: (q) => ({ count: all.length, next: "x", actions: all.slice(0, Number(q.get("limit"))) }) });
+  const waits = (n) => action(n, { state: "approved", ledger: null });
+  let all = Array.from({ length: 60 }, (_, n) => (n === 48 || n === 49 ? waits(60 - n) : action(60 - n)));
+  const page = await start(DESKTOP, "#/activity/handled", { handled: paged(() => all) });
   await button(page, "Show more").click();
   await page.locator("[data-k='m:cs-11/1/1']").waitFor();
-  all = [action(61), action(62), ...all.map((a) => ({ ...a, state: "applied", ledger: `l-${a.changeset.slice(3)}` }))];
-  await page.clock.runFor(21_000);
+  // Two come in, two older ones leave, so the count stays. Of the last two rows of the page, one starts and one waits for the person.
+  all = [action(62), action(61), ...all.filter((a) => id(a) > 2 && id(a) !== 12).map((a) => (id(a) === 11 ? action(11) : a))];
+  await page.clock.runFor(11_000);
   await page.locator("[data-k='m:l-11']").waitFor();
+  const left = page.locator("[data-k='m:cs-12/1/1']");
+  assert.match(await left.innerText(), /Your rules do not decide this any more/);
+  assert.equal(await left.getByText("Waits").count(), 0);
+  assert.equal((await rows(page)).filter((r) => r.startsWith("Archived")).length, 49);
   await end(page);
 });
 
@@ -108,6 +123,26 @@ test("what the rules hide: with one rule it stands beside the page, and with mor
   await title(other, "2 things hidden from your brief");
   assert.deepEqual(await rows(other), ["DW | Dana Whitfield | Review contract section 4. Your rule “Hide Acme Deals”", "AC | Alex Chen | SDK examples. Your rule “Quiet: shops”"]);
   await end(other);
+});
+
+test("a thing that a rule does not hide any more says so, and a new one waits for a press", async () => {
+  const [a, b, c] = fixtures.hidden;
+  const answers = { "brief/hidden": { count: 2, items: [b, c], next: null } };
+  const page = await start(DESKTOP, "#/activity/hidden", answers);
+  await title(page, "2 things hidden from your brief");
+  answers["brief/hidden"] = { count: 2, items: [a, c], next: null };
+  await page.clock.runFor(11_000);
+  await title(page, "1 thing hidden from your brief");
+  assert.match((await rows(page))[0], /Your rules do not hide this any more$/);
+  assert.equal((await rows(page)).length, 2);
+  await page.getByRole("button", { name: "1 new thing came in. Show it" }).click();
+  await title(page, "2 things hidden from your brief");
+  await page.locator(`[data-k='m:${a.id}']`).waitFor();
+  assert.equal(await page.getByText("do not hide this").count(), 0);
+  answers["brief/hidden"] = { count: 0, items: [], next: null };
+  await page.clock.runFor(11_000);
+  await title(page, "Your rules hide nothing now.");
+  await end(page);
 });
 
 test("one mail to check opens at Gmail, and I looked at it takes it out of the brief", async () => {

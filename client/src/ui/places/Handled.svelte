@@ -15,7 +15,7 @@
   const [list, kept] = [handled(), hidden()];
   const time = clock(() => 30_000);
   // A row keeps its place while its state changes, and a new one waits for a press.
-  const board = new Steady([list, kept], time, () => decided(list.data?.actions ?? [], kept.data?.count, time.now), () => true);
+  const board = new Steady([list, kept], time, () => decided(list.data?.actions ?? [], kept.data?.count, time.now));
   let long = $state(false);
   const days = $derived(board.groups.filter((g) => g.name !== KEPT));
   const all = $derived(days.reduce((n, g) => n + g.things.length, 0));
@@ -24,7 +24,7 @@
     return days.map(({ name, things }) => {
       const rows = things.slice(0, left);
       left -= rows.length;
-      return { name, rows: rows.map((t) => handledRow(t.did!)) };
+      return { name, rows: rows.map((t) => handledRow(t.did!, t.calm)) };
     }).filter((g) => g.rows.length);
   });
   const none = $derived(board.empty && board.current);

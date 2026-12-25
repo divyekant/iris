@@ -1,6 +1,6 @@
 // What stands in Activity: the jobs, the mails that leave, and what Iris did (card R6-39). Pure
 // functions: from the answers of the engine to the rows of the lists.
-import type { HandledAction, Job, JobPage, JobState, LedgerEntry, Outbox, OutboxSend } from "../api";
+import type { HandledAction, Item, Job, JobPage, JobState, LedgerEntry, Outbox, OutboxSend } from "../api";
 import { capital, daysFrom, PROVIDER } from "../format";
 import { idle } from "../jobs";
 import { FLAGS } from "../review";
@@ -8,8 +8,8 @@ import { change, question, stalled, type Change, type Thing } from "./brief";
 import { agentName, ago, clockTime, dueChip, number, shortDay } from "./say";
 import type { FaceLook } from "./parts/types";
 
-/** A row. `job`: the job that asks, because one job can have two requests. `did`: the action of a rule that it shows. */
-export type Row = Thing & { job?: string; did?: HandledAction };
+/** A row. `job`: the job that asks, because one job can have two requests. `did`: the action of a rule that it shows. `item`: what a rule hides. */
+export type Row = Thing & { job?: string; did?: HandledAction; item?: Item };
 /** The rows under one title. `asks`: each row of it waits for the person. */
 export type Group = { name: string; things: Row[]; asks?: boolean };
 
@@ -154,7 +154,7 @@ export function did(e: LedgerEntry): string {
 
 /** The name that a rule had when it decided (spec 2, section 6.3). The engine writes "Rule 5 (Old newsletters) allows archive." */
 export const rule = (e: { reason: string | null; rule: number | null }): string => {
-  const name = /^Rule \d+ \((.+)\) allows [a-z_]+\.$/.exec(e.reason ?? "")?.[1];
+  const name = /^Rule \d+ \((.+)\) (?:allows|denies) [a-z_]+\.$/.exec(e.reason ?? "")?.[1];
   return name ? `Your rule “${name}”` : `Your rule ${e.rule ?? ""}`.trim();
 };
 /** Who decided it. */

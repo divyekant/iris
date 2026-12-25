@@ -122,10 +122,14 @@ const HANDLED: Partial<Record<HandledAction["state"], ChipLook>> = {
   undone: { text: "Undone", tone: "plain" },
   denied: { text: "Not done", tone: "plain" },
 };
-/** A change that a rule decided, with only its time, because the day stands above it. It has a page after Iris started it. */
-export function handledRow(a: HandledAction): MailRow {
+/**
+ * A change that a rule decided, with only its time, because the day stands above it. It has a page after Iris started it.
+ * `left`: it is not in the list of now, for example because a new rule asks the person first.
+ */
+export function handledRow(a: HandledAction, left = false): MailRow {
   const done = a.state === "applied" || a.state === "undone";
   const e = { verb: a.verb, args: a.args, messages: a.messages, changed: a.messages, items: a.items ?? 0, title: a.title ?? null, mail: null, skipped: 0, state: done ? "applied" : "writing" } as unknown as LedgerEntry;
+  if (left) return { id: `${a.changeset}/${a.revision}/${a.n}`, name: did(e), sub: "Your rules do not decide this any more", face: { icon: "iris", square: true }, shut: true };
   // An approved action with an entry of the ledger is at work. A failed one can have changed some of its mails.
   const [chip, note]: [ChipLook | undefined, string] = !a.ledger || (a.state !== "approved" && a.state !== "failed") ? [HANDLED[a.state], ""] : a.state === "approved" ? [{ text: "Started", tone: "plain" }, ""] : [HANDLED.failed, `Some ${a.items ? "things" : "mails"} can have changed. `];
   return { id: a.ledger ?? `${a.changeset}/${a.revision}/${a.n}`, name: did(e), sub: `${note}${rule(a)}${a.at ? `, ${clockTime(a.at)}` : ""}`, face: { icon: "iris", square: true }, chip, shut: !a.ledger };
@@ -151,9 +155,9 @@ export function hides(item: Item): string {
 }
 /** The newer things that can be the same as `item`. They are not in the list, so each one stands under it (specification 1, section 7.5). */
 export const twinRows = (item: Item, ids: string[] = []): MailRow[] => ids.map((id) => ({ id, name: "Maybe the same thing again", sub: `Like “${item.title}”`, face: { icon: "mail", square: true } }));
-/** A thing that a rule keeps out of the brief. `why`: the rule stands in the row, because the things have more than one rule. */
-export function hiddenRow(item: Item, why: boolean): MailRow {
+/** A thing that a rule keeps out of the brief. `why`: the rule stands in the row, because the things have more than one rule. `left`: it is in the brief again, or it ended. */
+export function hiddenRow(item: Item, why: boolean, left = false): MailRow {
   const who = other(item);
   const name = who ? party(who) : item.title;
-  return { id: item.id, name, sub: [who && item.title, why && hides(item)].filter(Boolean).join(". "), face: { text: initials(who), square: true } };
+  return { id: item.id, name, sub: [who && item.title, left ? "Your rules do not hide this any more" : why && hides(item)].filter(Boolean).join(". "), face: { text: initials(who), square: true } };
 }
