@@ -16,7 +16,7 @@ jobs:
     # Not `ubuntu-latest`: the sandbox tests need the AppArmor profile of
     # `bwrap` that this image has. Ubuntu 24.04 does not have it.
     runs-on: ubuntu-26.04
-    timeout-minutes: 60
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
       # The runner image has rustup (stable), node and python3.
@@ -41,7 +41,11 @@ jobs:
       # The client tests measure the pages. With this font, the letters are the same as in local CI.
       - name: Install the font of the client
         run: sudo apt-get update -qq && sudo apt-get install -y -qq fonts-inter
+      # One area at a time. The client tests wait for a browser, and the tests of
+      # the engine beside them made some of these waits too long.
       - name: Every area of starter.json
+        env:
+          LOCAL_CI_WORKERS: "1"
         run: python3 scripts/local-ci/local_ci.py --ci
       # Local CI has no systemd, so only this step runs the real service
       # manager (issue #80).
