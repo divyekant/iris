@@ -14,8 +14,9 @@ use serde::Serialize;
 
 use crate::{rfc3339, Error, Result};
 
-/// The header of each request of the web client: the local date of the
-/// person, `YYYY-MM-DD`.
+/// The header of each request of the web client while the person is active:
+/// the date of the browser, `YYYY-MM-DD`. It says that the person is active.
+/// The day that counts is the one of the owner ([`day_of_use`]).
 pub const DAY: &str = "x-iris-day";
 
 /// The number of the newest days of use that [`measures`] gives.
@@ -23,6 +24,9 @@ pub const DAYS: u32 = 28;
 
 #[derive(Debug, Serialize, PartialEq)]
 pub struct Measures {
+    /// Today in the time zone of the owner, `YYYY-MM-DD`. The client counts
+    /// its days back from it, so it never needs the zone or its own clock.
+    pub today: String,
     /// The newest days of use, the newest first. A day with no row is a
     /// day on which the person did not use the web client.
     pub days: Vec<Day>,
@@ -213,6 +217,7 @@ pub fn measures(store: &Store, rss_kib: Option<i64>) -> Result<Measures> {
             },
         )?;
         Ok(Measures {
+            today: iris_store::today(c, crate::now_ms())?,
             days,
             first_brief,
             mirror,
@@ -284,16 +289,10 @@ fn brief_seconds(ms: i64) -> i64 {
     (ms.max(0) + 999) / 1000
 }
 
-/// Count one use of the web client on `day` (the local date of the person,
-/// `YYYY-MM-DD`), and the open of the source mail `open` (an `m-` ID). A
-/// second count of the same use or open on the same day changes nothing,
-/// so a retry is safe. `now_ms` is the time of the engine. The day must be
-/// the date of the engine in UTC, or the day before or after it: the time
-/// zone of the person moves the date by at most one day.
-pub fn count_use(store: &Store, day: &str, open: Option<&str>, now_ms: i64) -> Result<()> {
-    let open = open
-        .map(|id| crate::read::row_of(id, iris_store::Kind::Message))
-        .transpose()?;
+/// True when `day` is a date (`YYYY-MM-DD`), and it is the date of `now_ms`
+/// in UTC, or the day before or after it: a time zone moves the date by at
+/// most one day.
+fn near(c: &rusqlite::Connection, day: &str, now_ms: i64) -> rusqlite::Result<bool> {
     let digits = day.len() == 10
         && day.bytes().enumerate().all(|(i, b)| {
             if i == 4 || i == 7 {
@@ -302,22 +301,49 @@ pub fn count_use(store: &Store, day: &str, open: Option<&str>, now_ms: i64) -> R
                 b.is_ascii_digit()
             }
         });
-    let near = digits
-        && store.read(|c| {
-            Ok(c.query_row(
-                "SELECT date(?1) IS ?1
-                   AND ?1 BETWEEN date(?2 / 1000, 'unixepoch', '-1 day')
-                              AND date(?2 / 1000, 'unixepoch', '+1 day')",
-                params![day, now_ms],
-                |r| r.get::<_, bool>(0),
-            )?)
-        })?;
-    if !near {
-        return Err(Error::Query(format!(
-            "the day must be a date (YYYY-MM-DD) of today: {day}"
-        )));
+    if !digits {
+        return Ok(false);
     }
-    store.write(|tx| {
+    c.query_row(
+        "SELECT date(?1) IS ?1
+           AND ?1 BETWEEN date(?2 / 1000, 'unixepoch', '-1 day')
+                      AND date(?2 / 1000, 'unixepoch', '+1 day')",
+        params![day, now_ms],
+        |r| r.get(0),
+    )
+}
+
+/// The day that a request with the day `sent` counts: the day of `now_ms` in
+/// the time zone of the owner ([`iris_store::today`]), as in
+/// [`Measures::today`]. The browser can have another date, and it does not
+/// know the zone of the owner before its first status. `None` when `sent` is
+/// no day near `now_ms`.
+fn day_of_use(
+    c: &rusqlite::Connection,
+    sent: &str,
+    now_ms: i64,
+) -> rusqlite::Result<Option<String>> {
+    if near(c, sent, now_ms)? {
+        iris_store::today(c, now_ms).map(Some)
+    } else {
+        Ok(None)
+    }
+}
+
+/// Count one use of the web client on `day` (the date of the owner,
+/// `YYYY-MM-DD`), and the open of the source mail `open` (an `m-` ID). A
+/// second count of the same use or open on the same day changes nothing,
+/// so a retry is safe. `now_ms` is the time of the engine. The day must be
+/// the date of `now_ms` in UTC, or the day before or after it.
+pub fn count_use(store: &Store, day: &str, open: Option<&str>, now_ms: i64) -> Result<()> {
+    let open = open
+        .map(|id| crate::read::row_of(id, iris_store::Kind::Message))
+        .transpose()?;
+    // One transaction of the writer, so the count waits for no reader.
+    let counted = store.write(|tx| {
+        if !near(tx, day, now_ms)? {
+            return Ok(false);
+        }
         tx.execute(
             "INSERT INTO use_day(day) VALUES (?1) ON CONFLICT DO NOTHING",
             [day],
@@ -328,8 +354,13 @@ pub fn count_use(store: &Store, day: &str, open: Option<&str>, now_ms: i64) -> R
                 params![day, message],
             )?;
         }
-        Ok(())
+        Ok(true)
     })?;
+    if !counted {
+        return Err(Error::Query(format!(
+            "the day must be a date (YYYY-MM-DD) of today: {day}"
+        )));
+    }
     Ok(())
 }
 
@@ -356,50 +387,82 @@ impl Counter {
             day: Arc::default(),
         }
     }
-}
 
-/// Count the measures of each request of the web client that has the
-/// header [`DAY`]: a use of that day before the request runs (so a read of
-/// the measures includes it), and an open when `GET /api/messages/{id}`
-/// (the mail view) answers with success. A day that [`count_use`] refuses
-/// counts nothing, and the request runs as usual: the measures never stop
-/// the web client.
-pub async fn count(State(c): State<Counter>, req: Request, next: Next) -> Response {
-    let day = req
-        .headers()
-        .get(DAY)
-        .and_then(|v| v.to_str().ok())
-        .map(str::to_owned);
-    let open = (req.method() == Method::GET)
-        .then(|| req.uri().path().strip_prefix("/api/messages/"))
-        .flatten()
-        .filter(|id| !id.contains('/'))
-        .map(str::to_owned);
-    // A read of the measures always counts its own day, unless the store
-    // has that day already: it must not pass a count that another request
-    // has not written yet. The count is idempotent.
-    let reads_measures = req.uri().path() == "/api/measures";
-    if let Some(day) = &day {
+    fn days(&self) -> std::sync::MutexGuard<'_, Days> {
+        self.day.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Count a use of `day`, if no request counted it yet. With
+    /// `reads_measures`, it waits for the count of another request too: a
+    /// read of the measures must not pass a count that is not written yet.
+    /// The count is idempotent.
+    pub fn count_day(&self, day: &str, reads_measures: bool) {
         // The lock is held only to read and change the state, never during
         // a store call (#700). One request counts each day that is not
         // counted yet. Another request of that day skips the count while
         // the first one counts it, and does not wait for the store. A
-        // request of another day counts its own.
+        // request of another day counts its own: two requests can have two
+        // days at midnight, or when the owner changes the time zone.
         let (first, mine) = {
-            let mut d = c.day.lock().unwrap_or_else(|e| e.into_inner());
-            let first = d.last != *day && d.counting.insert(day.clone());
-            (first, first || d.last != *day && reads_measures)
+            let mut d = self.days();
+            let first = d.last != day && d.counting.insert(day.to_owned());
+            (first, first || d.last != day && reads_measures)
         };
         if mine {
-            let ok = count_use(&c.store, day, None, crate::now_ms()).is_ok();
-            let mut d = c.day.lock().unwrap_or_else(|e| e.into_inner());
+            let ok = count_use(&self.store, day, None, crate::now_ms()).is_ok();
+            let mut d = self.days();
             if first {
                 d.counting.remove(day);
             }
             if ok {
-                d.last = day.clone();
+                d.last = day.to_owned();
             }
         }
+    }
+}
+
+/// Count the measures of each request of the web client that has the header
+/// [`DAY`]: a use of its day ([`day_of_use`]), and an open when
+/// `GET /api/messages/{id}` (the mail view) answers with success. A day that
+/// is not near today counts nothing, and the request runs as usual: the
+/// measures never stop the web client.
+///
+/// The use counts before the request runs. So a read of the measures
+/// includes its own use, and the day is the day on which the person acted,
+/// also when the request ends after midnight or changes the time zone.
+///
+/// Long reads can hold each reader of the store. So a change never waits for
+/// a reader to count: when none is free, it takes the writer. A change needs
+/// one of the two itself.
+///
+/// `POST /api/stop` counts nothing at all: nothing comes before Stop. The
+/// page with Stop reads before, and that read counts.
+pub async fn count(State(c): State<Counter>, req: Request, next: Next) -> Response {
+    let read = req.method() == Method::GET;
+    let path = req.uri().path();
+    let now = crate::now_ms();
+    let open = read
+        .then(|| path.strip_prefix("/api/messages/"))
+        .flatten()
+        .filter(|id| !id.contains('/'))
+        .map(str::to_owned);
+    let sent = req.headers().get(DAY).and_then(|v| v.to_str().ok());
+    let day = sent
+        .filter(|_| read || path != "/api/stop")
+        .and_then(|sent| {
+            let day = |c: &rusqlite::Connection| Ok(day_of_use(c, sent, now)?);
+            let found = if read {
+                c.store.read(day)
+            } else {
+                match c.store.try_read(day) {
+                    Ok(None) => c.store.write(|tx| day(tx)),
+                    found => found.map(Option::flatten),
+                }
+            };
+            found.ok().flatten()
+        });
+    if let Some(day) = &day {
+        c.count_day(day, path == "/api/measures");
     }
     let res = next.run(req).await;
     if let (Some(day), Some(id)) = (day, open) {

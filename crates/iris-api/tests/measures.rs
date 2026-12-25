@@ -21,7 +21,10 @@ const NOON: i64 = 1_794_830_400_000;
 fn store(name: &str) -> Arc<Store> {
     let dir = std::env::temp_dir().join(format!("iris-api-measures-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
-    Arc::new(Store::open(&dir).unwrap())
+    let s = Store::open(&dir).unwrap();
+    // The day of a use is in the zone of the owner. The computer of the test can have another one.
+    s.set_time_zone(Some("UTC")).unwrap();
+    Arc::new(s)
 }
 
 async fn call(store: &Arc<Store>, req: Request<Body>) -> (StatusCode, Value) {
@@ -177,6 +180,110 @@ async fn use_and_open_count_on_the_day_of_the_person() {
     assert_eq!(got[0], json!({"day": day, "opens": 2}));
     assert_eq!(got[1], json!({"day": "2020-01-31", "opens": 30}));
     assert_eq!(got[27]["day"], "2020-01-05");
+}
+
+/// Invariant: a use and an open count on the day of the owner, whatever the
+/// date of the browser is. The first request of a page load comes before the
+/// client knows the zone, and the zone can change since the last visit.
+#[tokio::test]
+async fn a_use_counts_on_the_day_of_the_owner_and_not_of_the_browser() {
+    // These two zones are 26 hours apart, so they never have the same date.
+    for (name, zone, hours) in [
+        ("east", "Pacific/Kiritimati", 14),
+        ("west", "Etc/GMT+12", -12),
+    ] {
+        let s = store(&format!("zone-{name}"));
+        two_messages(&s);
+        s.set_time_zone(Some(zone)).unwrap();
+        for sent in [-1, 0, 1] {
+            let sent = iris_api::rfc3339(now() + sent * 86_400_000)[..10].to_string();
+            for uri in ["/api/status", "/api/messages/m-1", "/api/measures"] {
+                assert_eq!(visit(&s, uri, Some(&sent)).await, StatusCode::OK);
+            }
+        }
+        let owner = iris_api::rfc3339(now() + hours * 3_600_000)[..10].to_string();
+        assert_eq!(get(&s).await["today"], owner, "{zone}");
+        assert_eq!(days(&s), vec![(owner, 1)], "{zone}");
+    }
+}
+
+/// The web client: many requests to one router, so to one counter.
+struct Client(axum::Router, Arc<Auth>);
+
+impl Client {
+    fn new(s: &Arc<Store>) -> Self {
+        let auth = Arc::new(Auth::new("127.0.0.1:4800".parse().unwrap()).unwrap());
+        Self(iris_api::router(s.clone(), auth.clone()), auth)
+    }
+
+    /// One request of an active person.
+    async fn send(&self, method: &str, uri: &str, body: Option<Value>) -> StatusCode {
+        let mut req = Request::builder()
+            .method(method)
+            .uri(uri)
+            .header(iris_api::measures::DAY, today())
+            .header("host", "127.0.0.1:4800")
+            .header("authorization", self.1.bearer());
+        if body.is_some() {
+            req = req.header("content-type", "application/json");
+        }
+        let body = body.map_or(Body::empty(), |b| Body::from(b.to_string()));
+        let res = self.0.clone().oneshot(req.body(body).unwrap()).await;
+        res.unwrap().status()
+    }
+}
+
+/// A change of the person with no effect on the zone.
+const CHANGE: &str = "/api/notices/n-1/done";
+
+/// Invariant: each day on which the person is active counts, also when the
+/// person only makes a change and reads nothing after it. Stop alone counts
+/// nothing: it must not wait for the measures.
+#[tokio::test]
+async fn a_change_with_no_read_after_it_is_a_use() {
+    for (name, uri, want) in [
+        ("done", CHANGE, vec![(today(), 0)]),
+        ("stop", "/api/stop", vec![]),
+    ] {
+        let s = store(&format!("change-{name}"));
+        Client::new(&s).send("POST", uri, None).await;
+        assert_eq!(days(&s), want, "{name}");
+    }
+}
+
+/// Invariant: a use counts on the day that the owner has at the start of the
+/// request, whoever changed the time zone before it: the web client or
+/// `iris zone`. The change of the zone itself starts in the old zone.
+#[tokio::test]
+async fn a_change_after_a_change_of_the_zone_counts_on_the_new_day() {
+    // These two zones never have the same date.
+    let (east, west) = ("Pacific/Kiritimati", "Etc/GMT+12");
+    for (name, old, new) in [("to-east", west, east), ("to-west", east, west)] {
+        let s = store(name);
+        let day = |zone| {
+            s.set_time_zone(Some(zone)).unwrap();
+            let day = s.read(|c| Ok(iris_store::today(c, now())?)).unwrap();
+            (day, 0)
+        };
+        let (on_new, on_old) = (day(new), day(old));
+        let client = Client::new(&s);
+        // The counter knows the old day.
+        client.send("GET", "/api/status", None).await;
+        let zone = client.send("POST", "/api/zone", Some(json!({ "zone": new })));
+        assert_eq!(zone.await, StatusCode::OK);
+        assert_eq!(days(&s), vec![on_old.clone()], "{name}");
+        client.send("POST", CHANGE, None).await;
+        let mut both = vec![on_old.clone(), on_new];
+        both.sort();
+        assert_eq!(days(&s), both, "{name}");
+        // Then `iris zone` sets the old zone again. With no rows left, the
+        // next change must count on the old day.
+        s.write(|tx| Ok(tx.execute("DELETE FROM use_day", [])?))
+            .unwrap();
+        s.set_time_zone(Some(old)).unwrap();
+        client.send("POST", CHANGE, None).await;
+        assert_eq!(days(&s), vec![on_old], "{name}");
+    }
 }
 
 /// Invariant: the opens of a day are the distinct mails that the person

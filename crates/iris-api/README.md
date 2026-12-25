@@ -312,10 +312,18 @@ engine computes them from the store. Nothing leaves the machine.
   before migration 59 has no record and counts in neither field (issue
   1059). The target is zero.
 
+- `today`: the day of the owner, `YYYY-MM-DD`, in the time zone of
+  `iris zone` or else of the computer. Each day of `days` is a day in that
+  zone. The client counts the days back from `today`.
+
 Each request of the web client while the person is active (an input of the
 person in the last 5 minutes) has the header `x-iris-day: YYYY-MM-DD`, the
-local date of the person. A poll of a tab that nobody uses has no header.
-The API counts the measures from it:
+date of the browser. A poll of a tab that nobody uses has no header. The
+header says only that the person is active. The API counts on the day of the
+owner (`today`), because the browser can have another date. (Before
+`today` was in the answer, it counted on the date of the browser, and those
+rows stay as they are.) `POST /api/stop` counts nothing, so that nothing comes
+before Stop:
 
 - The first request of a day counts a use of that day, before the request
   runs. So a read of the measures already has the day.
@@ -323,8 +331,8 @@ The API counts the measures from it:
   that mail on that day. A mail counts once for each day, so a repeated
   request changes nothing.
 
-The day must be the date of the engine in UTC, or the day before or after
-it. A request with no header, or with another day, counts nothing and runs
+The date of the header must be the date of the engine in UTC, or the day before
+or after it. A request with no header, or with another day, counts nothing and runs
 as usual.
 
 ## State verbs

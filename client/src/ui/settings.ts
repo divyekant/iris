@@ -110,8 +110,8 @@ export function dollars(usd: string): string {
   return `${(Math.floor(n * 100 + 1e-6) / 100).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} USD`;
 }
 
-export function measuresRow(measures: Measures, now = new Date()): Said {
-  const { opens } = lead(measures, now);
+export function measuresRow(measures: Measures): Said {
+  const { opens } = lead(measures);
   return { sub: opens ? `You opened ${some(opens, "mail")} today` : "You opened no mail today" };
 }
 

@@ -838,7 +838,8 @@ async function call(path: string, accept: string, body?: unknown): Promise<Respo
   // A failed sign-in does not stop a token that this page has from an earlier sign-in.
   const signInError = await ready.then(() => null, (e: Error) => e);
   const headers: Record<string, string> = { accept };
-  // While the person is active, the local day: the engine counts it as a day of use, and a mail view as an open.
+  // While the person is active, the day: the engine counts it as a day of use, and a mail view as an open. The engine
+  // takes the day in the zone of the owner, because this page does not know that zone before the first status.
   if (active()) headers["x-iris-day"] = localDay();
   const sent = token;
   if (sent) headers.authorization = `Bearer ${sent}`;

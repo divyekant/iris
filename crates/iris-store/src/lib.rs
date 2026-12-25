@@ -570,6 +570,15 @@ impl Store {
         f(&conn)
     }
 
+    /// Run `f` as [`Store::read`] does, but only when a read connection is
+    /// free now. `None` when both are busy.
+    pub fn try_read<T>(&self, f: impl FnOnce(&Connection) -> Result<T>) -> Result<Option<T>> {
+        let conn = self.readers[1]
+            .try_lock()
+            .or_else(|_| self.readers[0].try_lock());
+        conn.ok().map(|c| f(&c)).transpose()
+    }
+
     /// Run `f` in one read transaction: all its statements see the same
     /// snapshot. Use it for each answer that puts together two reads, for
     /// example a page of a list and the count of the list.

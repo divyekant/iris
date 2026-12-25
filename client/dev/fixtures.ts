@@ -1443,6 +1443,7 @@ export function modelPost(path: string, body: { provider?: "anthropic" | "local"
 
 /** GET /api/measures in the fixture state: two weeks of use, with two days off. */
 export const measures: Measures = {
+  today: "2026-11-16",
   days: [
     ["2026-11-16", 2], ["2026-11-15", 0], ["2026-11-14", 1], ["2026-11-13", 2], ["2026-11-11", 1], ["2026-11-10", 3],
     ["2026-11-09", 0], ["2026-11-08", 2], ["2026-11-07", 1], ["2026-11-05", 3], ["2026-11-04", 2], ["2026-11-03", 4],
