@@ -66,10 +66,12 @@ pub fn files(raw: &mut (impl Read + Seek)) -> io::Result<Files> {
 /// The raw message without the middle of each long base64 run. `mail-parser`
 /// reads one slice, and a raw message can have tens of MB.
 ///
-/// A run has only the characters of base64, and single line ends. A MIME
-/// boundary has `--`, a header field has `:`, a folded line starts with a
-/// space or a tab, and an empty line ends the run. So the bytes that go out
-/// have no MIME structure, and the parser finds the same parts.
+/// A run starts at the start of a line, and has only the characters of base64
+/// and single line ends. The first other character ends it, and the rest of
+/// that line stays. So the outline keeps each byte after the `:` of a header
+/// field, each folded line (it starts with a space or a tab), each byte after
+/// the `--` of a MIME boundary, and each empty line. The parser and the
+/// limits of the MIME fields see the same structure as in the full message.
 struct Outline {
     bytes: Vec<u8>,
     /// The place in `bytes` and the length of each dropped range.
@@ -88,6 +90,8 @@ impl Outline {
         let mut buf = vec![0; READ];
         // The start of the run in `bytes`, and its dropped bytes.
         let (mut run, mut dropped, mut prev) = (0, 0u64, 0u8);
+        // True for the rest of a line that has a character of no run.
+        let mut kept = false;
         loop {
             let n = match raw.read(&mut buf) {
                 Ok(0) => break,
@@ -97,11 +101,13 @@ impl Outline {
             };
             for &b in &buf[..n] {
                 let after_b64 = mime::is_b64(prev) || prev == b'=';
-                let in_run = match b {
-                    b'\r' => after_b64,
-                    b'\n' => after_b64 || prev == b'\r',
-                    _ => mime::is_b64(b) || b == b'=',
-                };
+                let in_run = !kept
+                    && match b {
+                        b'\r' => after_b64,
+                        b'\n' => after_b64 || prev == b'\r',
+                        _ => mime::is_b64(b) || b == b'=',
+                    };
+                kept = !in_run && b != b'\n';
                 // A line end that is not after a line of base64 ends the
                 // run, and so does the empty line after `\r\n`.
                 if !in_run {
@@ -408,11 +414,20 @@ mod tests {
 
     fn part(r: &mut Rng, depth: usize, eol: &str) -> String {
         if depth < 3 && r.next(3) == 0 {
-            let b = format!("b{}-{depth}", r.next(1000));
+            // A hostile message can have a long boundary, and a long line with no
+            // field after it.
+            let long = r.next(6) == 0;
+            let b = format!(
+                "b{}{depth}{}",
+                r.next(1000),
+                "B".repeat([0, 6000][long as usize])
+            );
+            let line = [String::new(), format!("{}{eol}", "A".repeat(17_000))];
             let sub = r.pick(&["mixed", "alternative", "related"]);
             let mut out = format!("Content-Type: multipart/{sub}; boundary=\"{b}\"{eol}{eol}");
             for _ in 0..=r.next(4) {
-                out += &format!("--{b}{eol}{}{eol}", part(r, depth + 1, eol));
+                let line = &line[long as usize];
+                out += &format!("--{b}{eol}{line}{}{eol}", part(r, depth + 1, eol));
             }
             if r.next(5) > 0 {
                 out += &format!("--{b}--{eol}");
@@ -430,7 +445,13 @@ mod tests {
             "application/pdf",
             "text/calendar",
         ]);
-        let name = r.pick(&["", "", "; name=\"a.pdf\"", "; name=\"../b/c d.png\""]);
+        let long = [9000, 20_000][r.next(2)];
+        let name = match r.next(12) {
+            0..=5 => String::new(),
+            6..=8 => "; name=\"a.pdf\"".into(),
+            9 | 10 => "; name=\"../b/c d.png\"".into(),
+            _ => format!(";{eol} name={}", "A".repeat(long)),
+        };
         let enc = r.pick(&["base64", "quoted-printable", "7bit"]);
         let mut out = format!(
             "Content-Type: {kind}{name}{eol}Content-Transfer-Encoding: {enc}{eol}{}{eol}",
@@ -525,6 +546,26 @@ mod tests {
             let f = &got.list[0];
             assert_eq!((f.name.as_str(), f.size), ("big.pdf", data.len() as u64));
             assert!(read(f, raw.as_bytes()) == data);
+        }
+    }
+
+    /// A MIME field over its limit stops the parse, as for the clean text, also
+    /// if its value looks like base64.
+    #[test]
+    fn a_long_mime_field_gives_no_file() {
+        for fold in ["", "\r\n ", "\r\n\t"] {
+            for (len, files_in_list) in [(15_000, 1), (20_000, 0), (200_000, 0)] {
+                let raw = format!(
+                    "Content-Type: application/pdf;{fold}name={}\r\n\r\nabc",
+                    "A".repeat(len)
+                );
+                let got = files(&mut Cursor::new(raw.as_bytes())).unwrap();
+                assert_eq!(
+                    (got.list.len(), got.cut),
+                    (files_in_list, files_in_list == 0),
+                    "{fold:?} {len}"
+                );
+            }
         }
     }
 
