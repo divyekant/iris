@@ -579,9 +579,42 @@ async fn lists_each_action_that_a_rule_decided() {
         .map(|a| a["state"].as_str().unwrap())
         .collect();
     assert_eq!(states, ["undone", "failed", "approved"]);
+    // The oldest action got its decision last, so it is the first one, on each page size.
+    let list = |p: &Value| -> Vec<String> {
+        p["actions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|a| a["changeset"].as_str().unwrap().to_string())
+            .collect()
+    };
+    let mut want = list(&p);
+    let old = want.pop().unwrap();
+    s.write(|tx| {
+        tx.execute_batch("DROP TRIGGER action_decision")?;
+        Ok(tx.execute(
+            "UPDATE changeset_action SET decided_at = ?1 WHERE changeset_id = ?2 AND n = 1",
+            rusqlite::params![NOW + 86_400_000, old[3..].parse::<i64>().unwrap()],
+        )?)
+    })
+    .unwrap();
+    want.insert(0, old);
+    let (mut got, mut after) = (Vec::new(), String::new());
+    loop {
+        let (_, p) = get(&s, &format!("/api/handled?limit=1{after}")).await;
+        got.extend(list(&p));
+        match p["next"].as_str() {
+            Some(n) => after = format!("&after={n}"),
+            None => break,
+        }
+    }
+    assert_eq!(got, want);
     for bad in [
         "/api/handled?after=x",
         "/api/handled?after=01",
+        "/api/handled?after=7",
+        "/api/handled?after=7-01",
+        "/api/handled?after=-7-1",
         "/api/handled?limit=0",
     ] {
         assert_eq!(get(&s, bad).await.0, StatusCode::BAD_REQUEST, "{bad}");
