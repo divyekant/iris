@@ -1665,3 +1665,26 @@ fn the_upgrade_resets_each_live_spam_message() {
     assert_eq!(state(ids[1]), (Some(5), 1, Some(9), 0), "gone SPAM");
     assert_eq!(state(ids[2]), (Some(5), 1, Some(9), 0), "no SPAM");
 }
+
+/// Two reads of one `read_snapshot` agree, also when a write commits between
+/// them. A new read sees the write.
+#[test]
+fn a_snapshot_does_not_see_a_later_write() {
+    let dir = std::env::temp_dir().join(format!("iris-store-snapshot-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let store = Store::open(&dir).unwrap();
+    let count = |c: &rusqlite::Connection| -> i64 {
+        c.query_row("SELECT count(*) FROM account", [], |r| r.get(0))
+            .unwrap()
+    };
+    let both = store
+        .read_snapshot(|c| {
+            let first = count(c);
+            store.add_account("gmail", "owner@example.com")?;
+            Ok((first, count(c)))
+        })
+        .unwrap();
+    assert_eq!(both, (0, 0));
+    assert_eq!(store.read(|c| Ok(count(c))).unwrap(), 1);
+    let _ = std::fs::remove_dir_all(&dir);
+}

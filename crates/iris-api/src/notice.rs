@@ -48,7 +48,7 @@ pub fn notices(store: &Store, limit: u32, after: Option<&str>) -> Result<NoticeL
         Some(Some((Kind::Notice, row))) => row,
         Some(_) => return Err(Error::Query("after is not the next value of a page".into())),
     };
-    Ok(store.read(|c| {
+    Ok(store.read_snapshot(|c| {
         let mut page = iris_policy::notice::before(c, before, i64::from(limit) + 1)?;
         let more = page.len() > limit as usize;
         page.truncate(limit as usize);
@@ -79,7 +79,7 @@ pub struct NoticePage {
 /// notices, and
 /// the largest row ID of all notices. One snapshot.
 pub fn notices_after(store: &Store, after: i64, limit: i64) -> Result<NoticePage> {
-    Ok(store.read(|c| {
+    Ok(store.read_snapshot(|c| {
         let page = iris_policy::notice::after(c, after, limit)?;
         let rows: Vec<i64> = page.iter().map(|n| n.id).collect();
         let (open, max) = iris_policy::notice::counts(c)?;

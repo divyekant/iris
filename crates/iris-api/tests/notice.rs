@@ -236,3 +236,47 @@ async fn the_pages_give_each_open_notice_once() {
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// The count and the page come from one snapshot, also while the engine
+/// adds notices and the person marks them done.
+#[test]
+fn the_count_fits_the_page_while_notices_change() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let dir = std::env::temp_dir().join(format!("iris-api-notice-snap-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let s = Store::open(&dir).unwrap();
+    s.write(|tx| {
+        Ok(tx.execute_batch(
+            "INSERT INTO notice(message_id, rule, rule_name, policy_version, title, text, created_at)
+             WITH RECURSIVE n(m) AS (SELECT 1 UNION ALL SELECT m + 1 FROM n WHERE m < 40)
+             SELECT m, 7, 'Clinic', 1, 'Dr Lee', 'Results', 0 FROM n",
+        )?)
+    })
+    .unwrap();
+    let stop = AtomicBool::new(false);
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            let mut m = 41;
+            while !stop.load(Ordering::Relaxed) {
+                s.write(|tx| {
+                    tx.execute(
+                        "INSERT INTO notice(message_id, rule, rule_name, policy_version, title, text, created_at)
+                         VALUES (?1, 7, 'Clinic', 1, 'Dr Lee', 'Results', 0)",
+                        [m],
+                    )?;
+                    Ok(())
+                })
+                .unwrap();
+                iris_api::notice_done(&s, &format!("n-{m}"), 1).unwrap();
+                m += 1;
+            }
+        });
+        let bad = (0..2000).find_map(|_| {
+            let page = iris_api::notices(&s, 200, None).unwrap();
+            (page.count != page.notices.len() as i64).then_some((page.count, page.notices.len()))
+        });
+        stop.store(true, Ordering::Relaxed);
+        assert_eq!(bad, None);
+    });
+    let _ = std::fs::remove_dir_all(&dir);
+}
