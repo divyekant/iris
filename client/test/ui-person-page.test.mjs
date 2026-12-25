@@ -374,6 +374,40 @@ test("an answer that fails after the person went on has a way back to the thing"
   await page.close();
 });
 
+test("another window gave the same answer first: the list has no Undo for it, and never takes it back", async () => {
+  for (const [label, verb, says] of [["Accept", "accept", "Accepted. New mail comes to your brief."], ["Ask again", "reopen", "This person waits for your answer in your brief."]]) {
+    const page = await at(DESKTOP, {}, "#/brief/ignored");
+    const other = (verb) => page.request.post(new URL(`/api/senders/p-74/${verb}`, page.url()).href, { data: {} });
+    const line = page.locator("article.page li");
+    const press = line.getByRole("button", { name: new RegExp(`^${label}`) });
+    await press.waitFor();
+    await other(verb);
+    await press.click();
+    await line.getByText(says).waitFor();
+    await page.waitForFunction(() => !document.querySelector("article.page li [aria-disabled=true]"));
+    assert.equal(await line.getByRole("button", { name: /^(Undo|Accept|Ask again)/ }).count(), 0, label);
+    // The page of the person is the way on.
+    await other("reopen");
+    await other("decline");
+    await page.close();
+  }
+  // Another window takes back the answer of this one, and asks again. Undo of this window stops there.
+  const page = await at(DESKTOP, {}, "#/brief/ignored");
+  const line = page.locator("article.page li");
+  await line.getByRole("button", { name: /^Accept/ }).click();
+  await line.getByRole("button", { name: /^Undo/ }).waitFor();
+  await page.waitForFunction(() => !document.querySelector("article.page li [aria-disabled=true]"));
+  const other = (verb) => page.request.post(new URL(`/api/senders/p-74/${verb}`, page.url()).href, { data: {} });
+  await other("reopen");
+  await line.getByRole("button", { name: /^Undo/ }).click();
+  await line.getByText("This person waits for your answer in your brief.").waitFor();
+  await page.waitForFunction(() => !document.querySelector("article.page li [aria-disabled=true]"));
+  assert.deepEqual([writes(page).map((w) => w.split("/").at(-1).split(" ")[0]), await line.getByRole("button", { name: /^Undo/ }).count()], [["accept", "reopen"], 0]);
+  await other("decline");
+  assert.deepEqual(page.errors, []);
+  await page.close();
+});
+
 test("the list says what is true after a way back that stopped in the middle", async () => {
   const page = await at(PHONE, {}, "#/brief/declined");
   const line = page.locator("article.page li");
