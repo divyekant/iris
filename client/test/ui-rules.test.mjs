@@ -139,7 +139,8 @@ test("after an edit of a rule, its page shows no change of the text before the e
   now = policy({ rules: [rule({ id: 5, verbs: ["archive"] })] });
   entries = [];
   await page.evaluate(() => (location.hash = "#/settings/rule/5"));
-  await page.locator(".pane .lead").waitFor();
+  // Until the page reads the rules, it shows the text before the edit with its own history.
+  await page.locator(".pane .lead", { hasText: "Archive:" }).waitFor();
   assert.equal(await rows.count(), 0);
   answer();
   await page.close();
