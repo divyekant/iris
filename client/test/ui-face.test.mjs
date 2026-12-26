@@ -116,3 +116,26 @@ test("the page of a mail that came has the face of the newest read: the mail, an
     await page.close();
   }
 });
+
+test("a dangerous mail has the same face in the list of the dangerous mails and on its page, also from a service", async () => {
+  // Iris knows the address of the first mail as a service. The others keep the kind that the engine gives.
+  let known;
+  const kind = (m) => (m.id === (known ??= m.id) ? { ...m, sender_kind: "service" } : m);
+  const page = await at(DESKTOP, { held: (all) => ({ ...all, messages: all.messages.map(kind) }) }, "#/find/held");
+  const rows = page.locator("main .list .face");
+  await rows.nth(1).waitFor();
+  page.answers[`messages/${known}`] = kind;
+  const look = (face) => face.evaluate((el) => [el.innerText, el.classList.contains("square")].join());
+  const list = [await look(rows.nth(0)), await look(rows.nth(1))];
+  assert.deepEqual(list.map((face) => face.split(",")[1]), ["true", "false"]);
+  for (const [n, row] of list.entries()) {
+    await rows.nth(n).click();
+    const mail = page.locator("main [data-mail] .face");
+    await mail.waitFor();
+    assert.equal(await look(mail), row, `mail ${n + 1}`);
+    await page.goBack();
+    await rows.nth(1).waitFor();
+  }
+  assert.deepEqual(page.errors, []);
+  await page.close();
+});

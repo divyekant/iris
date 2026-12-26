@@ -4,6 +4,7 @@
   import { get, own, type Summary } from "../../api";
   import { capital, count } from "../../format";
   import { live, type Live } from "../load.svelte.ts";
+  import { firm } from "../mail";
   import { reach, STEP } from "../more";
   import { open } from "../nav.svelte.ts";
   import Btn from "../parts/Btn.svelte";
@@ -66,7 +67,7 @@
     {/if}
     <div class="list" bind:this={list}>
       {#each mails.messages as mail (mail.id)}
-        <Old from={mail.from} bad date={mail.received} text={mail.subject || "No subject"} act={() => open(mail.id)} />
+        <Old from={mail.from} square={firm(mail)} bad date={mail.received} text={mail.subject || "No subject"} act={() => open(mail.id)} />
       {/each}
     </div>
     {#if left}<p class="note"><Btn label="Show {Math.min(left, STEP)} more" busy={busy ? "One moment" : ""} act={more} /></p>{/if}
