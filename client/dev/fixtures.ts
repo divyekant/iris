@@ -478,7 +478,10 @@ export function askAnswer(question: string): AskAnswer {
 const itemPage = (list: Item[], next: string | null = null) => ({
   items: list,
   next,
-  mailed: Object.fromEntries(list.map((i) => [i.id, (summaryOf(i.sources.find((s) => s.role === "origin")?.message ?? "") as { date?: string }).date ?? i.created])),
+  mailed: Object.fromEntries(list.map((i) => {
+    const mail = summaryOf(i.sources.find((s) => s.role === "origin")?.message ?? "");
+    return [i.id, ("gone" in mail ? null : mail.received) ?? i.created];
+  })),
 });
 
 /** A summary for each fixture message ID. The triage IDs get a newsletter head. */
