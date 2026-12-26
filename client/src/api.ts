@@ -8,7 +8,7 @@ import { active, localDay } from "./measures";
 
 export type Party = { kind: "self" | "sender"; sender?: string; name?: string; address?: string };
 export type Money = { value: string; currency: string };
-export type Source = { message: string; thread: string; role: "origin" | "update" | "evidence"; quote?: string };
+type Source = { message: string; thread: string; role: "origin" | "update" | "evidence"; quote?: string };
 
 export type Item = {
   id: string;
@@ -59,7 +59,7 @@ export type Item = {
 
 // A matter: mail that belongs together, as Iris proposes it and the person decides it
 // (docs/spec/schema/matter.schema.json).
-export type MatterForm = "commitment" | "conversation" | "record" | "signal";
+type MatterForm = "commitment" | "conversation" | "record" | "signal";
 export type Matter = {
   id: string;
   title: string;
@@ -228,9 +228,7 @@ export type Address = { name?: string | null; address?: string | null };
 export type Summary = {
   id: string;
   thread: string;
-  /** The date of the header. The sender chooses it, so no page of the new look shows it. */
-  date: string | null;
-  /** The date of the mail provider: the day when the mail came. */
+  /** The date of the mail provider: the day when the mail came. The engine also gives `date`, the date of the header, but the sender chooses that one, so no page shows it. */
   received: string | null;
   from: Address;
   subject: string | null;
@@ -460,24 +458,11 @@ export type OutboxSend = {
 /** GET /api/outbox: the send switch and each send that waits. Only `iris sending on|off` changes the switch. */
 export type Outbox = { sending: { on: boolean; since: string | null }; count: number; sends: OutboxSend[]; next: string | null };
 
-/** The whole outbox: each page of GET /api/outbox, so no send that can leave is hidden. */
-/** The words of a reply draft whose thread has a newer mail (draft change spec, section 5). */
-export const NEWER_MAIL = "A new mail came into this thread. Write a new reply.";
-
 /** GET /api/people: a person that you know. The name can be missing. */
 export type Known = { address: string; name: string | null };
 
 /** The words of a stopped write that can have left (`left: "maybe"`): the send has no definite end. */
 export const NO_ANSWER = "Iris began to send it and got no answer. Look for it in your sent mail before you write it again.";
-
-/**
- * The start of #/write/d-N (issue 941): the form of a draft that can change,
- * under its thread for a reply. A draft that cannot change opens no form
- * (`closed`): the view says why and links to a new mail or a new reply.
- */
-export type ChangeStart =
-  | ({ change: DraftContent } & ({ thread: string; reply: ReplyStart } | { accounts: Status["accounts"] }))
-  | { closed: DraftContent };
 
 /**
  * Why no press can change this draft now, or undefined while one can. No argument: the engine does not have the draft
@@ -501,54 +486,6 @@ export function shutBy(draft?: Pick<DraftContent, "change" | "send" | "newer_mai
 /** The session storage place of a form of the write view: a draft link (`d-N`), a reply (`t-N`) or `new`. */
 export const writePlace = (of: string) => `iris.write.${of}`;
 
-/** True while the write view keeps a write that the engine took from the place `place`: the write can still leave. */
-export function keepsWrite(place: string): boolean {
-  try {
-    const v = JSON.parse(globalThis.sessionStorage?.getItem(`${place}.taken`) ?? "null");
-    return !!v && typeof v.write === "string";
-  } catch {
-    return false;
-  }
-}
-
-export async function loadChange(id: string): Promise<ChangeStart> {
-  // A write of this draft link that can still leave shows its state (issue 1098). It
-  // needs only its own record: a missing draft or reply start does not hide it. Such a
-  // start has no conversation and no change, so no form follows the write.
-  const kept = keepsWrite(writePlace(id));
-  const only = (d: DraftContent): ChangeStart => ({ accounts: [], change: { ...d, change: null } });
-  // Only a definite answer ends a read for a kept write: 404 (no such draft now) or
-  // 409 (no mail to reply to). Another error shows, and the next open reads again.
-  const gone = (e: unknown, status: number) => kept && (e as { status?: number }).status === status;
-  let change: DraftContent;
-  try {
-    change = await get<DraftContent>(`drafts/${encodeURIComponent(id)}`);
-  } catch (e) {
-    if (!gone(e, 404)) throw e;
-    // The draft of a "new" change can lose its form (Iris does not write it) while the new draft waits.
-    return only({ draft: id, account: "", thread: null, to: [], cc: [], bcc: [], subject: "", body: "", attachments: [], change: null });
-  }
-  if (!change.change && !kept) return { closed: change };
-  if (change.thread) {
-    try {
-      return { thread: change.thread, reply: await get<ReplyStart>(`threads/${encodeURIComponent(change.thread)}/reply`), change };
-    } catch (e) {
-      // With no mail to reply to (its parent can be in Trash now), the engine
-      // offers no change of the reply.
-      if (!gone(e, 409)) throw e;
-      return only(change);
-    }
-  }
-  try {
-    return { accounts: (await get<Status>("status")).accounts, change };
-  } catch (e) {
-    // The accounts serve only the form after the write (issue 1112): a kept write shows
-    // with no form after it, and the next open reads the accounts again.
-    if (!kept) throw e;
-    return only(change);
-  }
-}
-
 export async function loadOutbox(): Promise<Outbox> {
   const first = await get<Outbox>("outbox");
   const sends = [...first.sends];
@@ -570,7 +507,7 @@ export type ItemSummary = { text: string; based_on: string; created: string; mod
 /** GET /api/threads/{t}/reply: the start values of a reply (write spec, section 5). */
 export type ReplyStart = {
   account: string;
-  parent: { id: string; from: Address; date: string | null; text: string | null };
+  parent: { id: string; from: Address; text: string | null };
   to: string[];
   cc: string[];
   /** The other people of the parent for reply all (issue #455): not in `to`, never the account. An older engine sends none. */
@@ -584,8 +521,7 @@ export type ReplyStart = {
     from: Address;
     /** As in a `Summary`. */
     sender_kind?: Summary["sender_kind"];
-    /** As in a `Summary`: the new look shows `received`. */
-    date: string | null;
+    /** As in a `Summary`. */
     received: string | null;
     to: string | null;
     you: boolean;
@@ -633,7 +569,7 @@ export type DraftContent = {
 export type Target = (Summary & { gone?: false }) | { id: string; gone: true };
 
 /** The mail of a wait: the newest one that the agent of the job can read. `subject` is null when it can read none of the conversation: then `id` is the thread, and there is nothing to open. */
-export type WaitMail = Target | { id: string; gone: false; subject: null };
+type WaitMail = Target | { id: string; gone: false; subject: null };
 
 /** A job of an agent (card R4-01, docs/spec/schema/job.schema.json). */
 export type JobState = "working" | "waiting" | "needs_you" | "done";
@@ -679,7 +615,7 @@ export type JobSession = {
   ended: string | null;
 };
 /** One thread or item in the scope of a job (decision D25): the mail that the agent reads. `id` is null for a row that the page cannot name. */
-export type ScopeRef = {
+type ScopeRef = {
   id: string | null;
   kind: "thread" | "item";
   label: string | null;
@@ -688,7 +624,7 @@ export type ScopeRef = {
   newest?: string | null;
 };
 /** What the sessions of the agent `iris` on a job cost, in USD as text. */
-export type JobCost = { limit_usd: string; cost_usd: string; unknown_usd: string; left_usd: string; calls: number; sessions: number };
+type JobCost = { limit_usd: string; cost_usd: string; unknown_usd: string; left_usd: string; calls: number; sessions: number };
 export type JobDetail = {
   job: Job & { events: JobEvent[] };
   changesets: JobChangeset[];
@@ -826,18 +762,9 @@ export async function followSignIn(
 // Read the code before the first view reads the hash.
 signIn().catch(() => {});
 
-/** Number the requests of a view. A request applies its answer only while it is the newest. */
-export function newest(): () => () => boolean {
-  let last = 0;
-  return () => {
-    const mine = ++last;
-    return () => mine === last;
-  };
-}
-
 /** The browser limit of all keepalive bodies in flight is 64 KiB: keep a margin for others. */
-export const KEEPALIVE_MAX = 60 * 1024;
-export const keepable = (json: string) => new TextEncoder().encode(json).length <= KEEPALIVE_MAX;
+const KEEPALIVE_MAX = 60 * 1024;
+const keepable = (json: string) => new TextEncoder().encode(json).length <= KEEPALIVE_MAX;
 
 // Each request of each view goes through here, so the access state covers every path.
 async function call(path: string, accept: string, body?: unknown): Promise<Response> {
@@ -910,7 +837,7 @@ function takeStatus(n: number, s: Status): boolean {
 }
 
 /** The answer of `POST /api/zone`: the time zone fields of the status. */
-export type Zone = Pick<Status, "time_zone" | "time_zone_set">;
+type Zone = Pick<Status, "time_zone" | "time_zone_set">;
 
 /**
  * Set the time zone of the owner (issue 891): an IANA name, or null for the zone of the machine that

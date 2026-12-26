@@ -67,8 +67,3 @@ The Mac app and older bookmarks use these addresses.
 
 Mail text is data. The client shows it as text and never renders the HTML of a
 mail.
-
-## The old client
-
-The client of before is in `src/App.svelte` and `src/views/`, with `src/tokens.css`. `?look=old` in
-the address starts it, and `src/look.ts` keeps the choice. Card R6-47 deletes it.

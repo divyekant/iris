@@ -55,8 +55,6 @@ test("byThread keeps the order of the list and groups each run of one thread", (
   const list = [m("m-1", "t-1", "A"), m("m-2", "t-1", "Re: A"), m("m-3", "t-2", null)];
   const groups = s.byThread(list);
   assert.deepEqual(groups.map((g) => [g.thread, g.subject, g.messages.map((x) => x.id)]), [["t-1", "A", ["m-1", "m-2"]], ["t-2", "(no subject)", ["m-3"]]]);
-  assert.equal(s.reads(list), "3 messages in 2 threads");
-  assert.equal(s.reads([list[0]]), "1 message in 1 thread");
 });
 
 test("subjectOf names an empty or blank subject (no subject), as the workspace does (#413)", () => {
@@ -121,4 +119,12 @@ test("with no owner zone, endOfDay refuses a day that the browser zone skipped (
   } finally {
     process.env.TZ = zone;
   }
+});
+
+test("keepDue keeps the instant of an unchanged day", () => {
+  assert.equal(s.keepDue(undefined, ""), null);
+  assert.equal(s.keepDue("2026-11-20T08:00:00.000Z", ""), null);
+  assert.equal(s.keepDue("2026-11-20T08:00:00.000Z", "2026-11-20"), "2026-11-20T08:00:00.000Z");
+  assert.equal(s.keepDue("2026-11-20T08:00:00.000Z", "2026-11-21"), s.endOfDay("2026-11-21"));
+  assert.equal(s.keepDue(undefined, "2026-11-21"), s.endOfDay("2026-11-21"));
 });

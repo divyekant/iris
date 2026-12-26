@@ -1,4 +1,4 @@
-// The page "Write" of the new look in headless Chromium, on the phone and the desktop.
+// The page "Write" of Iris in headless Chromium, on the phone and the desktop.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { DESKTOP, misfits, PHONE, serve } from "./ui-page.mjs";

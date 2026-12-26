@@ -1,4 +1,4 @@
-// How the new look says a time: one form for each kind, on each page. Iris speaks English, so the
+// How Iris says a time: one form for each kind, on each page. Iris speaks English, so the
 // words are English in each browser. The day is the day of the owner (access.zone).
 import { access } from "../access.svelte.ts";
 import { first, nextWeek, plus, today } from "../act";

@@ -42,7 +42,7 @@ async function start(options, engine, id = "l-31", one = false) {
     const status = await (await route.fetch()).json();
     return route.fulfill({ json: { ...status, accounts: status.accounts.slice(0, 1) } });
   });
-  await page.goto(`${base}?look=new#/history/${id}`);
+  await page.goto(`${base}#/history/${id}`);
   // The page knows the accounts after this answer.
   await page.waitForLoadState("networkidle");
   await page.locator(".page h1, .detail h1, article h1").first().waitFor();

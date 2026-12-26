@@ -1,4 +1,4 @@
-// The settings of the new look: the words of each row, and the pages "What Iris may do" and "Time zone".
+// The settings of Iris: the words of each row, and the pages "What Iris may do" and "Time zone".
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { load } from "./render.mjs";

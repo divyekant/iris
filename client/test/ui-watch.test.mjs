@@ -1,4 +1,4 @@
-// What Iris watches for, in the new look: the row in Find, the start, the stop and its way back, and the page of a watch
+// What Iris watches for: the row in Find, the start, the stop and its way back, and the page of a watch
 // in headless Chromium (docs/specs/2026-11-16-watch.md and docs/specs/2026-12-25-new-look.md, "Find").
 import { test } from "node:test";
 import assert from "node:assert/strict";

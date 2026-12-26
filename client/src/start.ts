@@ -67,13 +67,6 @@ export function byThread(messages: StartMessage[]): { thread: string; subject: s
   return out;
 }
 
-/** "3 messages in 2 threads". */
-export function reads(messages: StartMessage[]): string {
-  const threads = new Set(messages.map((m) => m.thread)).size;
-  const n = (k: number, one: string) => `${k} ${one}${k === 1 ? "" : "s"}`;
-  return `${n(messages.length, "message")} in ${n(threads, "thread")}`;
-}
-
 /** The groups of verbs that the job page offers as grants. */
 export const GRANTS = [
   { key: "tidy", title: "Tidy the mail", note: "Archive, add or remove labels, mark as read or unread, move back to the inbox", verbs: ["archive", "label", "unlabel", "read", "unread", "inbox"] },
@@ -123,15 +116,4 @@ export function keepDue(old: string | undefined, field: string, zone: string | n
   if (!field) return null;
   if (old && dayOf(old, zone) === field) return old;
   return endOfDay(field, zone);
-}
-
-/** The threads of the messages of a search, in the order of the list: one line for each thread, with the subject of its first hit. */
-export function threadsOf(messages: Summary[]): { thread: string; subject: string; hits: number }[] {
-  const out = new Map<string, { thread: string; subject: string; hits: number }>();
-  for (const m of messages) {
-    const t = out.get(m.thread);
-    if (t) t.hits++;
-    else out.set(m.thread, { thread: m.thread, subject: subjectOf(m), hits: 1 });
-  }
-  return [...out.values()];
 }

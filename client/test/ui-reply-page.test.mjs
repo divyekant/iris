@@ -95,18 +95,3 @@ test("a new load of the page keeps the words, the people, the files and the key 
   assert.deepEqual(page.errors, []);
   await page.close();
 });
-
-test("the old look and the new look keep one mail at one place", async () => {
-  const page = await open(DESKTOP, "#/write/t-8841", "?look=old");
-  // The first load of the old look builds it, and another build can run at the same time.
-  await page.locator("textarea").fill("Words of the old look", { timeout: 30_000 });
-  await page.goto(new URL("/dev/parts.html#/brief/c-841", page.url()).href);
-  const words = page.getByRole("textbox", { name: "Reply to Priya Raman" });
-  await words.waitFor();
-  assert.equal(await words.inputValue(), "Words of the old look");
-  await words.fill("Words of the new look");
-  await page.goto(new URL("/?look=old#/write/t-8841", page.url()).href);
-  await page.locator("textarea").waitFor();
-  assert.equal(await page.locator("textarea").inputValue(), "Words of the new look");
-  await page.close();
-});

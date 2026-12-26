@@ -39,7 +39,7 @@ async function start(options, engine = {}, { kept = "", hash = "", still = false
   if (kept) await page.addInitScript((word) => localStorage.getItem("iris.first") ?? localStorage.setItem("iris.first", word), kept);
   // `still`: the time of the page stands, and only the test moves it on.
   if (still) await page.clock.install({ time: READY }), await page.clock.pauseAt(Date.parse(READY) + 1000);
-  await page.goto(`${base}?look=new${hash}`);
+  await page.goto(`${base}${hash}`);
   page.done = async () => (assert.deepEqual(page.errors, []), await page.unrouteAll({ behavior: "ignoreErrors" }), await context.close());
   return page;
 }

@@ -1,4 +1,4 @@
-// The addresses of the new look: #/<place>[/<list>][/<page>] (docs/specs/2026-12-25-new-look.md).
+// The addresses of Iris: #/<place>[/<list>][/<page>] (docs/specs/2026-12-25-new-look.md).
 // An address of the old look opens the page that has the same thing now.
 
 export const PLACES = ["brief", "find", "activity", "settings"] as const;

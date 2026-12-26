@@ -1,4 +1,4 @@
-// What reads the mail, in the new look: the test before the save, the key that never comes back, and the money.
+// What reads the mail: the test before the save, the key that never comes back, and the money.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
