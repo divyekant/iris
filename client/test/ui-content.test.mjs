@@ -47,7 +47,7 @@ test("a mail marks the sentence that matters, and a mail that lies has no link",
   assert.match(await page.locator("[data-mail=m-5]").innerText(), /in the shared folder\s+files\.example\.com/);
   const bad = page.locator("[data-mail=m-6]");
   assert.equal(await bad.locator("a, button").count(), 0);
-  assert.match(await bad.innerText(), /^S\s+security@examp1e-bank\.test[^]*Calls itself “Example Bank”/);
+  assert.match(await bad.innerText(), /^E\s+security@examp1e-bank\.test[^]*Calls itself “Example Bank”/);
   assert.match(await bad.innerText(), /Sign in now \(this link goes to examp1e-bank\.test\) to open it again/);
   await page.close();
 });
