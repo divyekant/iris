@@ -10,7 +10,7 @@ const brief = await load("/src/ui/brief.ts");
 const find = await load("/src/ui/find.ts");
 const did = await load("/src/ui/did.ts");
 const change = await load("/src/ui/change.ts");
-const { start } = await serve("ui-face");
+const { start, at } = await serve("ui-face");
 
 const NOW = new Date("2026-11-16T09:05:00Z");
 const mail = (sender_kind, from = { name: "Harbor Clinic", address: "no-reply@clinic.example" }) => ({ id: "m-1", thread: "t-1", date: NOW.toISOString(), from, subject: "Hello", labels: ["INBOX"], sender_kind });
@@ -77,4 +77,30 @@ test("each thing of the brief has the face of its row on its page and at its mai
   }
   assert.ok([...seen].some((face) => face.endsWith("true")) && [...seen].some((face) => face.endsWith("false")), "the brief of the fixtures has companies and people");
   await page.close();
+});
+
+test("the page of a mail that came has the face of the newest read: the mail, and then the list when it changes", async () => {
+  const kinds = { list: "stranger", mail: "service" };
+  const of = (kind) => (m) => m && { ...m, sender_kind: kinds[kind] };
+  const answers = {
+    watches: (all) => all.map((w) => ({ ...w, message: of("list")(w.message) })),
+    "notices/n-4": (n) => ({ ...n, message: of("list")(n.message) }),
+    messages: ({ messages }) => ({ messages: messages.map(of("list")) }),
+    "messages/m-90": of("mail"),
+    "messages/m-1": of("mail"),
+  };
+  for (const id of ["w-3", "n-4"]) {
+    kinds.list = "stranger";
+    const page = await at(DESKTOP, answers, `#/brief/${id}`);
+    const square = (yes) => page.waitForFunction((yes) => {
+      const all = [...document.querySelectorAll("main .face")];
+      return all.length === 2 && all.every((face) => face.classList.contains("square") === yes);
+    }, yes, { timeout: 10_000 }).catch(() => assert.fail(`${id}: not two ${yes ? "squares, but the mail is newer" : "circles, but the list is newer"}`));
+    await square(true);
+    kinds.list = "person";
+    await page.clock.runFor(61_000);
+    await square(false);
+    assert.deepEqual(page.errors, []);
+    await page.close();
+  }
 });
