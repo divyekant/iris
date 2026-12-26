@@ -288,6 +288,7 @@ mod tests {
             id: "m-1".into(),
             thread: "t-1".into(),
             date: Some("2026-11-16T00:00:00Z".into()),
+            received: None,
             from: iris_api::Address {
                 name: Some("Dana\nm-2  2026-11-16".into()),
                 address: Some("dana@example.test".into()),

@@ -481,16 +481,14 @@ fn grant_list(c: &Connection, row: i64) -> rusqlite::Result<Vec<i64>> {
 }
 
 /// `{"messages": [...]}`: the summary of each of `ids`, in order, with
-/// `received` (the date of the mail provider, because the sender chooses
-/// `date`) and `readable`.
+/// `readable`.
 fn preview(c: &Connection, ids: impl IntoIterator<Item = i64>) -> iris_store::Result<Value> {
     let mut messages = Vec::new();
     for m in ids {
-        let Some((summary, more)) = message_row(c, m)? else {
+        let Some((summary, _)) = message_row(c, m)? else {
             continue;
         };
         let mut v = serde_json::to_value(summary).map_err(std::io::Error::other)?;
-        v["received"] = more.received.into();
         v["readable"] = iris_workspace::readable(c, m)?.into();
         messages.push(v);
     }

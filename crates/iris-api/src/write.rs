@@ -674,6 +674,7 @@ fn conversation(c: &Connection, thread: i64) -> rusqlite::Result<(Vec<Value>, i6
             "from": m.summary.from,
             "sender_kind": m.summary.sender_kind,
             "date": m.summary.date,
+            "received": m.summary.received,
             "to": m.to,
             // The label `SENT` says that the person wrote the mail (section 5).
             "you": you,
