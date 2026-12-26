@@ -111,7 +111,9 @@
   async function look() {
     if (busy) return;
     [busy, pressed] = ["in", "look"];
-    await Promise.all([thing.again(), files.again()]);
+    // The files show when they come. A step on the mail does not wait for them.
+    void files.again();
+    await thing.again();
     busy = "";
     await follow();
   }

@@ -20,7 +20,7 @@ const look = async (page) => {
   await page.getByText("Iris reads this mail again now.").waitFor();
   await button(page, "Look again").click();
 };
-const at = (page) => page.evaluate(() => document.activeElement?.className);
+const at = async (page) => (await page.still(), page.evaluate(() => document.activeElement?.className));
 
 test("a mail shows its words, who has it and what Iris found in it, and Reply opens the reply", async () => {
   const page = await start(DESKTOP, "m-9107");
