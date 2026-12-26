@@ -13,6 +13,21 @@ const list = (page, name) => page.getByRole("region", { name, exact: true });
 const nav = (page, call, ...args) => page.evaluate(async ([call, args]) => (await import("/src/ui/nav.svelte.ts"))[call](...args), [call, args]);
 const later = (page, hash) => page.waitForFunction((h) => location.hash === h, hash);
 
+test("a browser that kept the choice of the old look, and an address that asks for it, open Iris", async () => {
+  for (const [kept, path] of [["old", ""], ["old", "?look=old"], ["", "?look=old"]]) {
+    const context = await browser.newContext(DESKTOP);
+    if (kept) await context.addInitScript(() => (localStorage["iris.look"] = localStorage["iris.look.2"] = "old"));
+    const page = await context.newPage();
+    const errors = [];
+    page.on("pageerror", (e) => errors.push(String(e)));
+    await page.goto(`${base}${path}#/brief`);
+    await places(page).waitFor({ timeout: 10_000 });
+    await list(page, "Brief").waitFor();
+    assert.deepEqual(errors, []);
+    await context.close();
+  }
+});
+
 test("desktop: the four places and Write, with the open place marked", async () => {
   const page = await start(DESKTOP);
   await places(page).waitFor();
