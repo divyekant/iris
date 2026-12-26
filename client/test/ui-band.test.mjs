@@ -19,7 +19,7 @@ async function start(options = DESKTOP, hash = "#/brief", at = {}) {
     const name = new URL(route.request().url()).pathname.replace(/^\/api\//, "");
     at.asked[name] = (at.asked[name] ?? 0) + 1;
     if (at.away || name === at.cut) return route.abort();
-    if (name === at.hung) return;
+    if (name === at.hung) return void (at.keep = route);
     if (at.cut && name === "stop") await new Promise((done) => setTimeout(done, 50));
     if (route.request().method() === "POST") {
       // The form of the AI asks for the names of the models. It changes nothing.
@@ -256,6 +256,43 @@ test("Iris is there again, and one read has no end: the band stays for 5 seconds
   // The band asks again each 5 seconds, and then the read holds it for 5 seconds.
   assert.ok(seconds.length >= 5 && seconds.length <= 10, `The band showed in the seconds ${seconds}.`);
   await page.locator("article h1").waitFor();
+  await end(page);
+});
+
+test("Iris is there again, and only the read of the stop has no end: the band goes away all the same", async () => {
+  const page = await start(DESKTOP, "#/find/records/r-2005");
+  page.at.away = true;
+  await page.clock.runFor(30_000);
+  await says(page, "Iris does not answer.");
+  Object.assign(page.at, { away: false, hung: "stop" });
+  // The list reads by its clock, one time each minute.
+  await page.clock.runFor(61_000);
+  await page.clock.runFor(11_000);
+  await page.waitForFunction(() => !document.querySelector(".band"));
+  await end(page);
+});
+
+test("a read that fails late: the page reads all again 5 seconds after the failure, and not at once", async () => {
+  const thing = "items/r-2005";
+  const page = await start(DESKTOP, "#/find/records/r-2005", { cut: thing });
+  await says(page, "Iris does not answer.");
+  await page.clock.pauseAt(new Date(Date.parse(NOW) + 75_000));
+  await page.still();
+  const { at } = page;
+  Object.assign(at, { cut: "", hung: thing });
+  while (!at.keep) await page.clock.runFor(1000);
+  // The read is open for 8 seconds, and then it fails. An answer about the stop comes at once after that.
+  await page.clock.runFor(8000);
+  await at.keep.abort();
+  await says(page, "Iris does not answer.");
+  await page.evaluate(async () => (await import("/src/stop.svelte.ts")).refresh());
+  const had = at.asked[thing];
+  await page.clock.runFor(4000);
+  assert.equal(at.asked[thing], had, "The page read it again at once.");
+  at.hung = "";
+  await page.clock.runFor(2000);
+  assert.ok(at.asked[thing] > had, "The page still looks if the thing comes.");
+  await page.waitForFunction(() => !document.querySelector(".band"));
   await end(page);
 });
 

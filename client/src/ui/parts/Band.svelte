@@ -41,27 +41,26 @@
   });
   onMount(() => void check());
   // Iris is there again, or it runs again: each page shows the state of now. One read can fail each time while the others
-  // work. Then Iris is there again after each read, so the next look comes 5 seconds after the last one, and not at once.
+  // work. Then Iris is there again after each read, so a look comes 5 seconds after the last failure at the earliest.
   // The band stays until a look finds no read that fails.
   let old = { problem: "", stopped: false };
-  let looked = -Infinity;
+  let failed = 0;
   let soon: ReturnType<typeof setTimeout> | undefined;
   function look() {
     clearTimeout(soon);
     soon = undefined;
-    looked = performance.now();
-    void Promise.all([patient(wake()), check()]).then(() => {
+    void patient(Promise.all([wake(), check()])).then(() => {
       if (!soon) held = "";
     });
   }
   $effect(() => {
     const now = { problem: access.problem, stopped: stopState.stopped };
+    if (now.problem && !old.problem) failed = performance.now();
     if (!now.problem && (old.problem || old.stopped !== now.stopped))
       untrack(() => {
-        held = old.problem;
-        const wait = old.stopped === now.stopped ? looked + 5000 - performance.now() : 0;
-        if (wait > 0) soon ??= setTimeout(look, wait);
-        else look();
+        held = old.problem || held;
+        if (old.stopped !== now.stopped) look();
+        else soon ??= setTimeout(look, failed + 5000 - performance.now());
       });
     old = now;
   });
