@@ -13,6 +13,7 @@ export const stopState: Shared = $state({ stopped: false, since: null, live: 0, 
 
 // The number of the newest read. Only the newest read changes the state.
 let newest = 0;
+let last: Promise<void> | undefined;
 // The count of Stop and Resume requests with no answer yet. A write can
 // commit before its answer comes, so while one is open nothing is known.
 let open = 0;
@@ -28,15 +29,20 @@ function show(n: number, a: Answer) {
   if (known) stopState.error = "";
 }
 
-/** Read the state from the engine. With no answer, the state is not known. */
+/** Read the state from the engine. With no answer, the state is not known. It ends when no newer read is open. */
 export async function reread() {
   const n = ++newest;
-  try {
-    show(n, await read<Answer>("stop"));
-  } catch {
-    // The access state shows the failure of the engine above each view.
-    if (n === newest) stopState.known = false;
-  }
+  const mine = read<Answer>("stop").then(
+    (a) => show(n, a),
+    () => {
+      // The access state shows the failure of the engine above each view.
+      if (n === newest) stopState.known = false;
+    },
+  );
+  last = mine;
+  await mine;
+  // Another part of the page can read it at the same time. Only the newest read says the state.
+  if (last !== mine) await last;
 }
 
 /** The action to try again while the state is not known. */

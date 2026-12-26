@@ -8,7 +8,7 @@
   import { loadOutbox, UNREACHABLE, type Outbox } from "../../api";
   import { copyText } from "../../format";
   import { act, pending, refresh, stopState } from "../../stop.svelte.ts";
-  import { live, wake } from "../load.svelte.ts";
+  import { lacks, live, wake } from "../load.svelte.ts";
   import { change } from "../motion";
   import { tell } from "../notice.svelte.ts";
   import { screen } from "../screen.svelte.ts";
@@ -22,16 +22,19 @@
   const mails = $derived(outbox.data && !outbox.data.next ? outbox.data.sends.filter((s) => s.leaves && s.readable && !s.bcc_check).length : undefined);
   // How many reads in a row got an answer that does not say if Iris is stopped.
   let misses = $state(0);
-  // Iris is there again, and the reads after that did not end yet: the band stays until it knows the next one.
+  // The last problem, until the page read all again after it.
   let held = $state("");
+  let looking = $state(false);
   const away = $derived(access.problem === UNREACHABLE);
-  const next = $derived(trouble({ problem: access.problem || held, stop: stopState, wanted: stopState.known ? "" : pending(), lost: misses > 1, mails }));
+  const problem = $derived(access.problem || held || (lacks() ? UNREACHABLE : ""));
+  const next = $derived(trouble({ problem, stop: stopState, wanted: stopState.known ? "" : pending(), lost: misses > 1, mails }));
 
-  let asks: Promise<void> | undefined;
-  /** Ask the engine if Iris is stopped. One question at a time. */
-  const check = (): Promise<void> => (asks ??= refresh().then(() => {
+  let asks: Promise<string> | undefined;
+  /** Ask the engine if Iris is stopped, and give the problem when no answer came. One question at a time. */
+  const check = (): Promise<string> => (asks ??= refresh().then(() => {
     misses = stopState.known || access.problem ? 0 : misses + 1;
     asks = undefined;
+    return stopState.known ? "" : access.problem;
   }));
   const every = $derived(away || (!stopState.known && !access.problem) ? 5000 : stopState.stopped && (stopState.live || stopState.busy) ? 2000 : 30_000);
   const seen = () => document.visibilityState !== "hidden" && void check();
@@ -40,31 +43,31 @@
     return () => clearInterval(timer);
   });
   onMount(() => void check());
-  // Iris is there again, or it runs again: each page shows the state of now. One read can fail each time while the others
-  // work. Then Iris is there again after each read, so a look comes 5 seconds after the last failure at the earliest.
-  // The band stays until a look finds no read that fails.
-  let old = { problem: "", stopped: false };
-  let failed = 0;
-  let soon: ReturnType<typeof setTimeout> | undefined;
-  function look() {
-    clearTimeout(soon);
-    soon = undefined;
-    void patient(Promise.all([wake(), check()])).then(() => {
-      if (!soon) held = "";
-    });
+  // Iris was away, so the page can be old: it reads all again. The band stays until that ended, and as long as a thing of
+  // the page got no answer. One read can fail each time while the others work, so there are 5 seconds between two looks.
+  let nth = 0;
+  let rest = 0;
+  async function look() {
+    const mine = ++nth;
+    looking = true;
+    const done = await patient(Promise.all([check(), wake()]));
+    if (mine !== nth) return;
+    [looking, held, rest] = [false, access.problem || (done?.[0] ?? ""), performance.now() + 5000];
   }
   $effect(() => {
-    const now = { problem: access.problem, stopped: stopState.stopped };
-    if (now.problem && !old.problem) failed = performance.now();
-    if (!now.problem && (old.problem || old.stopped !== now.stopped))
-      untrack(() => {
-        held = old.problem || held;
-        if (old.stopped !== now.stopped) look();
-        else soon ??= setTimeout(look, failed + 5000 - performance.now());
-      });
-    old = now;
+    if (access.problem) held = access.problem;
+    else if (problem && !looking) {
+      const timer = setTimeout(look, rest - performance.now());
+      return () => clearTimeout(timer);
+    }
   });
-  $effect(() => () => clearTimeout(soon));
+  // After a Stop and a Resume, each page shows the state of now at once.
+  let stopped = false;
+  $effect(() => {
+    if (stopped === stopState.stopped) return;
+    stopped = stopState.stopped;
+    if (!access.problem) untrack(() => void look());
+  });
 
   // What the person sees. It changes with a motion, after the page of now is drawn.
   let shown = $state.raw<Trouble | null>(null);
