@@ -2,9 +2,10 @@
 // (docs/specs/2026-12-25-new-look.md, "Addresses").
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { load } from "./render.mjs";
 
-const { address, former, parse } = await load("/src/ui/route.ts");
+const { address, NAMES, parse, PLACES } = await load("/src/ui/route.ts");
 const oldRoute = await load("/src/route.ts");
 
 test("an address of the new look says the place, the list and the page", () => {
@@ -18,7 +19,7 @@ test("an address of the new look says the place, the list and the page", () => {
     ["#/find/todo/c-4", "find", "todo", "c-4"],
     ["#/find/c-4", "find", "", "c-4"],
     ["#/activity/outbox/s-7", "activity", "outbox", "s-7"],
-    ["#/settings/rule/new", "settings", "", "rule/new"],
+    ["#/settings/rule/3", "settings", "", "rule/3"],
   ]) {
     assert.deepEqual(parse(hash), { place, list, page }, hash);
     assert.equal(address(parse(hash)), hash);
@@ -53,13 +54,8 @@ test("a text that is no address opens the nearest list and never a page", () => 
     ["#/%", "#/brief"], ["#/nothing", "#/brief"], ["#/constructor", "#/brief"], ["#/__proto__/x", "#/brief"], ["#/brief/constructor", "#/brief"],
     ["#/find/toString", "#/find"], ["#/find/todo/%3Cscript%3E", "#/find/todo"], ["#/brief/c-0", "#/brief"], [`#/brief/${long}`, "#/brief"],
     ["#/item/c-4/job/x", "#/brief/give/c-4"], ["#/jobs/j-1/x", "#/activity/jobs"], ["#/brief/c-4/x", "#/brief"], ["#/brief/c-4%2Fx", "#/brief"],
-    ["#/settings/rule/0", "#/settings"], ["#code=abc", "#/brief"],
+    ["#/settings/rule/0", "#/settings"], ["#/settings/rule/new", "#/settings"], ["#code=abc", "#/brief"],
   ]) assert.equal(address(parse(hash)), to, hash);
-});
-
-test("an address of one thing in the old look comes back to the same thing from the fallback", () => {
-  for (const hash of ["#/item/c-4", "#/item/v-4", "#/item/f-4", "#/item/r-4", "#/item/s-4", "#/item/c-4/job", "#/mail/m-4", "#/matters/g-4", "#/jobs/j-4", "#/write/t-4", "#/write/d-4", "#/records/receipt", "#/brief/bundle/3"])
-    assert.equal(former(parse(hash)), hash);
 });
 
 test("the address of a spot reads back as the same spot", () => {
@@ -74,15 +70,16 @@ test("the address of a spot reads back as the same spot", () => {
   }
 });
 
-test("a part that is not built yet leads to the same thing in the old look", () => {
-  for (const [from, to] of [
-    ["#/brief", "#/brief"], ["#/brief/c-4", "#/item/c-4"], ["#/brief/v-4", "#/item/v-4"], ["#/brief/m-4", "#/mail/m-4"], ["#/brief/give/c-4", "#/item/c-4/job"],
-    ["#/find", "#/ask"], ["#/find/topics/g-4", "#/matters/g-4"], ["#/find/todo", "#/commitments"], ["#/activity/jobs/j-1", "#/jobs/j-1"], ["#/activity", "#/handled"],
-    ["#/brief/write/t-4", "#/write/t-4"], ["#/brief/write", "#/write"], ["#/brief/ignored", "#/brief/declined"], ["#/settings/rule/new", "#/rules"], ["#/brief/cs-3", "#/review"],
-    ["#/brief/r-3", "#/item/r-3"], ["#/brief/d-9", "#/write/d-9"], ["#/activity/history/l-4", "#/history"], ["#/brief/p-2", "#/brief/strangers"], ["#/brief/edit/j-2", "#/jobs/j-2"], ["#/brief/reads/j-2", "#/jobs/j-2"], ["#/brief/suggested/2", "#/rules"], ["#/brief/check", "#/history"], ["#/activity/history/hidden", "#/handled"], ["#/activity/outbox/d-9", "#/outbox"], ["#/activity/d-9", "#/outbox"], ["#/brief/slow", "#/brief"], ["#/activity/job/new", "#/jobs"],
-    ["#/find/records/type/receipt", "#/records/receipt"], ["#/settings", "#/accounts"], ["#/brief/setup", "#/setup"], ["#/brief/bundle/3", "#/brief/bundle/3"],
-  ]) {
-    assert.equal(former(parse(from)), to, from);
-    assert.notEqual(to === "#/brief" ? "brief" : oldRoute.parse(to).view, "home", to);
-  }
+test("each list and each page that an address can open has its view", async () => {
+  const { LISTS, PAGES } = await load("/src/ui/places.ts");
+  const source = readFileSync(new URL("../src/ui/route.ts", import.meta.url), "utf8");
+  // Each word of the two patterns of route.ts, alone and with each kind of end that a page has.
+  const words = new Set(source.split("const THING")[1].split("const isPlace")[0].match(/[a-z]+/g));
+  const ends = ["", "-3", "/3", "/new", "/receipt", ...["t", "d", "c", "v", "j"].map((kind) => `/${kind}-3`)];
+  const pages = [...words].flatMap((word) => ends.map((end) => word + end)).filter((page) => parse(`#/find/${page}`).page === page);
+  assert.ok(pages.length > 40, String(pages.length));
+  // The frame itself opens the first start (`App.svelte`), and `ui-start-page.test.mjs` tests it.
+  assert.deepEqual(pages.filter((page) => !PAGES.some(([fits]) => fits.test(page))), ["setup"]);
+  const lists = PLACES.flatMap((place) => ["", ...Object.keys(NAMES)].map((list) => parse(`#/${place}/${list}`)).filter((spot) => spot.place === place && !spot.page));
+  assert.deepEqual(lists.map((spot) => (spot.list ? `${spot.place}/${spot.list}` : spot.place)).filter((name) => !LISTS[name]), []);
 });

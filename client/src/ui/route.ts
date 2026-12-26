@@ -36,7 +36,7 @@ const THING = "(?:c|cs|d|f|g|j|l|m|n|p|r|s|v|w)-[1-9]\\d{0,17}";
 // A page is a thing, or a word for a page of Iris. Each other text opens no page.
 const PAGE = new RegExp(
   `^(?:${THING}|write(?:/[td]-[1-9]\\d{0,17})?|give/[cv]-[1-9]\\d{0,17}|(?:bundle|suggested)/[1-9]\\d{0,9}|job/new|(?:edit|reads)/j-[1-9]\\d{0,17}|check|slow|ignored|held|handled|hidden|ask|setup` +
-    `|mode|rules|rule/(?:new|[1-9]\\d{0,9})|accounts|account/(?:new|[1-9]\\d{0,9})|zone|model|measures|type/[a-z_]+)$`,
+    `|mode|rules|rule/[1-9]\\d{0,9}|accounts|account/(?:new|[1-9]\\d{0,9})|zone|model|measures|type/[a-z_]+)$`,
 );
 
 const isPlace = (name: string): name is Place => (PLACES as readonly string[]).includes(name);
@@ -103,32 +103,3 @@ export function parse(hash: string): Spot {
 
 /** The address of a spot. */
 export const address = ({ place, list, page }: Spot): string => `#/${[place, list, page].filter(Boolean).join("/")}`;
-
-/** The address of a spot in the old look. Card R6-47 removes it together with the old look. */
-export function former({ place, list, page }: Spot): string {
-  const [kind = "", rest = ""] = page.split("/");
-  const thing = /^[a-z]+(?=-)/.exec(kind)?.[0] ?? "";
-  if (kind === "edit" || kind === "reads") return `#/jobs/${rest}`;
-  if (kind === "give") return `#/item/${rest}/job`;
-  if (kind === "bundle") return `#/brief/bundle/${rest}`;
-  if (kind === "write") return `#/${page}`;
-  if (kind === "type") return `#/records/${rest}`;
-  if (kind === "ignored") return "#/brief/declined";
-  if (kind === "rule" || kind === "suggested") return "#/rules";
-  if (kind === "check") return "#/history";
-  if (kind === "hidden") return "#/handled";
-  // A mail that waits to leave: the old Outbox has its Cancel.
-  if (place === "activity" && thing === "d") return "#/outbox";
-  if (kind === "account") return "#/accounts";
-  if (kind === "job") return "#/jobs";
-  if (["handled", "ask", "setup", "rules", "accounts", "measures"].includes(kind)) return `#/${kind}`;
-  const things: Record<string, string> = { c: "item", v: "item", f: "item", r: "item", s: "item", m: "mail", d: "write", g: "matters", j: "jobs" };
-  // The old look shows a change, a step of the history and a new sender only in their lists.
-  const places: Record<string, string> = { cs: "review", l: "history", p: "brief/strangers" };
-  if (thing) return Object.hasOwn(things, thing) ? `#/${things[thing]}/${kind}` : `#/${Object.hasOwn(places, thing) ? places[thing] : "brief"}`;
-  const lists: Record<string, string> = {
-    topics: "matters", todo: "commitments", conversations: "conversations", records: "records", reading: "feed", alerts: "signals",
-    jobs: "jobs", outbox: "outbox", history: "history",
-  };
-  return `#/${lists[list] ?? { brief: "brief", find: "ask", activity: "handled", settings: "accounts" }[place]}`;
-}

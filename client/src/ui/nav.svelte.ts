@@ -17,20 +17,16 @@ type Entry = {
   at: number;
   /** Where the person opened this list from, when that was another place. */
   up: string;
-  /** The address of the old look that opened this. A part that is not built yet leads to exactly this address there. Card R6-47 removes it. */
-  old: string;
 };
 
 const here = () => (typeof location === "undefined" ? "" : location.hash);
 function entry(): Entry {
-  const { trail, below, deep, at, up, old } = (typeof history === "undefined" ? null : (history.state as Partial<Entry> | null)) ?? {};
-  return { trail: Array.isArray(trail) ? trail.filter((x) => typeof x === "string") : [], below: below === true, deep: Number.isInteger(deep) ? Number(deep) : 0, at: Number.isInteger(at) ? Number(at) : 0, up: typeof up === "string" ? up : "", old: typeof old === "string" ? old : "" };
+  const { trail, below, deep, at, up } = (typeof history === "undefined" ? null : (history.state as Partial<Entry> | null)) ?? {};
+  return { trail: Array.isArray(trail) ? trail.filter((x) => typeof x === "string") : [], below: below === true, deep: Number.isInteger(deep) ? Number(deep) : 0, at: Number.isInteger(at) ? Number(at) : 0, up: typeof up === "string" ? up : "" };
 }
-/** The page of the address, and its way back. An address that is not one of the new look stays in `old`. */
+/** The page of the address, and its way back. */
 function read(): Spot & Entry {
-  const hash = here();
-  const spot = parse(hash);
-  return { ...spot, ...entry(), ...(hash.length > 2 && hash !== address(spot) && { old: hash }) };
+  return { ...parse(here()), ...entry() };
 }
 
 export const nav: Spot & Entry = $state(read());
@@ -46,7 +42,7 @@ function enter(spot: Spot, how: "pushState" | "replaceState", next: Partial<Entr
   if (address(spot) === address(nav)) return;
   if (spot.place !== nav.place) kept[nav.place] = { spot: now(), trail: [...nav.trail], up: nav.up };
   const same = spot.place === nav.place && spot.list === nav.list;
-  const state: Entry = { trail: [], below: false, deep: 0, at: nav.at + (how === "pushState" ? 1 : 0), up: same ? nav.up : "", old: "", ...next };
+  const state: Entry = { trail: [], below: false, deep: 0, at: nav.at + (how === "pushState" ? 1 : 0), up: same ? nav.up : "", ...next };
   history[how](state, "", address(spot));
   change(() => Object.assign(nav, spot, state), way);
 }
@@ -133,21 +129,21 @@ export function backName(): string {
 /** Follow the buttons of the browser, a link, a new address in the address bar, and the Mac app, which sets the address for a notice. */
 export function follow(): void {
   // An address of the old look changes to the address of now.
-  history.replaceState({ ...entry(), old: nav.old }, "", address(nav));
+  history.replaceState(entry(), "", address(nav));
   const arrive = ({ type }: Event) => {
     // A sign-in address that the person opens in this tab. api.ts loads the page again with the token.
     if (/^#code=/.test(here())) return void followSignIn();
     let next = read();
     // The end of a jump is a `popstate`. A late `hashchange` belongs to the step before it.
     if (goal && type === "popstate") {
-      if (address(goal) !== address(next)) next = { ...goal, trail: [], below: false, deep: 0, at: next.at, up: "", old: "" };
+      if (address(goal) !== address(next)) next = { ...goal, trail: [], below: false, deep: 0, at: next.at, up: "" };
       goal = null;
     }
     if (history.state === null) next.at = nav.at + 1;
     // Forward from another page than the one under this page: the person closed that one, and its entry shows the list now.
     if (next.at > nav.at && address(nav) !== next.trail.at(-1)) next.below = false;
-    const { trail, below, deep, at, up, old } = next;
-    history.replaceState({ trail, below, deep, at, up, old }, "", address(next));
+    const { trail, below, deep, at, up } = next;
+    history.replaceState({ trail, below, deep, at, up }, "", address(next));
     // A new address gives two events. The second one finds the page open already.
     if (address(next) === address(nav)) return void Object.assign(nav, next);
     change(() => Object.assign(nav, next), { from: trail.length < nav.trail.length ? "left" : "right" });

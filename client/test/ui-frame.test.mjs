@@ -13,21 +13,22 @@ const list = (page, name) => page.getByRole("region", { name, exact: true });
 const nav = (page, call, ...args) => page.evaluate(async ([call, args]) => (await import("/src/ui/nav.svelte.ts"))[call](...args), [call, args]);
 const later = (page, hash) => page.waitForFunction((h) => location.hash === h, hash);
 
-test("the parameter starts the new look, the browser keeps it, and the old look stays the default", async () => {
+test("the new look is the default, the parameter starts the old one, and the browser keeps it", async () => {
   const context = await browser.newContext(DESKTOP);
   const page = await context.newPage();
-  await page.goto(base + "#/brief");
-  await page.getByRole("navigation", { name: "Views" }).waitFor();
   const loaded = async () => (await page.evaluate(() => performance.getEntriesByType("resource").map((r) => new URL(r.name).pathname))).filter((p) => p.startsWith("/src/"));
-  assert.ok(!(await loaded()).some((p) => p.startsWith("/src/ui/")), "The old look loads no file of the new one.");
-  await page.goto(base + "?look=new#/brief");
+  await page.goto(base + "#/brief");
   await places(page).waitFor();
   assert.ok(!(await loaded()).some((p) => p.startsWith("/src/views/") || p === "/src/tokens.css"), "The new look loads no view of the old one.");
+  await page.goto(base + "?look=old#/brief");
+  const old = page.getByRole("navigation", { name: "Views" });
+  await old.waitFor();
+  assert.ok(!(await loaded()).some((p) => p.startsWith("/src/ui/")), "The old look loads no file of the new one.");
   await page.goto("about:blank");
   await page.goto(base);
+  await old.waitFor();
+  await page.goto(base + "?look=new");
   await places(page).waitFor();
-  await page.goto(base + "?look=old");
-  await page.getByRole("navigation", { name: "Views" }).waitFor();
   await context.close();
 });
 
@@ -214,17 +215,6 @@ test("an address that the Mac app or a link sets opens its page, and a sign-in a
   assert.deepEqual(codes, ["abc"], "Two events trade the code one time.");
   await places(page).waitFor();
   assert.deepEqual(page.errors, []);
-  await page.close();
-});
-
-test("the page of a new rule is not built, and leads to the rules of the old look", async () => {
-  const page = await start(DESKTOP, "#/settings/rules");
-  const leads = () => page.waitForFunction(() => document.querySelector("main .door a")?.getAttribute("href") === "?look=old#/rules");
-  // By a step in the new look, and after a page load.
-  await nav(page, "open", "rule/new");
-  await leads();
-  await page.reload();
-  await leads();
   await page.close();
 });
 
