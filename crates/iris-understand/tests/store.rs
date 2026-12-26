@@ -2154,6 +2154,9 @@ fn a_refused_correction_writes_nothing() {
         (&id, "sources.0.quote", json!("x")),
         (&id, "derived", json!({"by": "person"})),
         (&id, "ready", json!(["draft"])),
+        // Each value is a valid one: only the engine sets these fields.
+        (&id, "account", json!("a-1")),
+        (&id, "service", json!(true)),
         (&id, "", json!("x")),
         (&id, "due..date", json!("2026-01-09")),
         (&id, "due.date", json!("Friday")),
