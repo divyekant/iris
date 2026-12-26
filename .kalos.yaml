@@ -3,13 +3,13 @@ extends: minimal
 
 tokens:
   colors:
-    primary: "#a394ff"
+    primary: "#a998ff"
     neutral: "slate"
     semantic:
-      success: "#5fd38d"
-      warning: "#f2b84b"
-      error: "#f47c7c"
-      info: "#a394ff"
+      success: "#a998ff"
+      warning: "#f9cc4b"
+      error: "#ff9d94"
+      info: "#a998ff"
   typography:
     font_family: "Inter, system-ui, sans-serif"
     mono_font_family: "'SF Mono', 'Cascadia Mono', 'Menlo', monospace"
@@ -45,45 +45,6 @@ brands:
   palettes:
     dark:
       colors:
-        primary: "#a394ff"
-        background: "#0e0f14"
-        background_elevated: "#15161d"
-        background_surface: "#1c1e27"
-        text: "#e7e8ee"
-        text_muted: "#a4a7b5"
-        text_faint: "#8c8fa0"
-        border: "#2c2e3b"
-        border_subtle: "rgba(255,255,255,0.06)"
-        success: "#5fd38d"
-        warning: "#f2b84b"
-        error: "#f47c7c"
-        info: "#a394ff"
-        unread: "#a394ff"
-        on_primary: "#0e0f14"
-      typography:
-        font_family: "Inter, system-ui, sans-serif"
-    light:
-      colors:
-        primary: "#5b47d6"
-        background: "#f7f7fa"
-        background_elevated: "#ffffff"
-        background_surface: "#eeeef4"
-        text: "#1b1c24"
-        text_muted: "#555867"
-        text_faint: "#62657a"
-        border: "#dcdde6"
-        border_subtle: "rgba(0,0,0,0.06)"
-        success: "#15703a"
-        warning: "#b7750c"
-        error: "#c0262d"
-        info: "#5b47d6"
-        unread: "#5b47d6"
-        on_primary: "#ffffff"
-      typography:
-        font_family: "Inter, system-ui, sans-serif"
-    # The client (docs/specs/2026-12-25-new-look.md). The project site and the start pages of the Mac app use the two palettes above. Card R6-51 gives these ones the names dark and light.
-    look_dark:
-      colors:
         primary: "#a998ff"
         on_primary: "#130e2a"
         rail: "#0d0b18"
@@ -100,7 +61,7 @@ brands:
         info: "#a998ff"
       typography:
         font_family: "Inter, system-ui, sans-serif"
-    look_light:
+    light:
       colors:
         primary: "#5340cf"
         on_primary: "#ffffff"

@@ -1,8 +1,9 @@
 /* Iris project pages (GitHub Pages). Colors are the dark brand tokens of
-   .kalos.yaml and docs/DESIGN.md: background, text, text-muted, primary,
-   background-surface and border. */
-:root { --bg: #0e0f14; --text: #e7e8ee; --muted: #a4a7b5; --link: #a394ff;
-  --surface: #1c1e27; --line: #2c2e3b; }
+   .kalos.yaml and docs/DESIGN.md: page, text, text-muted and primary. The other
+   two are tints of the text color, as in client/src/ui/tokens.css. */
+:root { --bg: #14121f; --text: #f1eefc; --muted: #b9b3d4; --link: #a998ff;
+  --surface: color-mix(in srgb, var(--text) 7%, transparent);
+  --line: color-mix(in srgb, var(--text) 12%, transparent); }
 body { margin: 0; background: var(--bg); color: var(--text);
   font: 16px/1.5 Inter, system-ui, sans-serif; }
 main { max-width: 40rem; margin: 0 auto; padding: 32px 16px; }

@@ -14,7 +14,7 @@ A change that adds a part adds its row here.
 
 | Part | File | Rules |
 |---|---|---|
-| Tokens | `ui/tokens.css` | The palettes `look_dark` and `look_light` of `.kalos.yaml`. A size is a multiple of 4px, except a line (1 to 3px). A tint is one color of the palette over another one. `ui-tokens.test.mjs` checks the values, the contrast, the sizes and the names. |
+| Tokens | `ui/tokens.css` | The palettes `dark` and `light` of `.kalos.yaml`. A size is a multiple of 4px, except a line (1 to 3px). A tint is one color of the palette over another one. `ui-tokens.test.mjs` checks the values, the contrast, the sizes and the names. |
 | Base | `ui/base.css` | The reset and the shared classes: `voice`, `muted`, `fine`, `unseen`, and `btn` with `go` (the next step, at most one on a page) and `tiny` (32px high, with a 44px target). All other CSS is in the part that it draws. |
 | Frame | `ui/App.svelte` | Desktop: the rail (88px), the list (376 to 480px) and the page. Phone (880px or less): the list, and the page as a sheet over it, with one bar at the bottom. The list stays under the sheet, so the way back is there at once. Nobody can press it there (`inert`). The open place and its list are one surface. The empty parts of the rail and of the head of the list drag the window of the Mac app. |
 | Addresses | `ui/route.ts` | `parse` reads each address, also one of the look before December 2026, and `address` writes one. A new page of Iris needs its word in `PAGE`. |
@@ -126,8 +126,10 @@ Each palette has at most 12 colors. A tint is one color of the palette over anot
 (`--tint-*`), so it adds no color. `client/test/ui-tokens.test.mjs` checks the count, and the
 contrast of each text on each surface and on each tint.
 
-The project site and the two start pages of the Mac app (`apps/mac/ui/`) still use the
-palettes `dark` and `light` of `.kalos.yaml`. Card R6-51 gives them the colors of the client.
+The project site and the two start pages of the Mac app (`apps/mac/ui/`) have a copy of the
+values that they use, because they do not load the client. `client/index.html` has copies too: the mark
+in the tab, which is the icon of the Mac app, and the color of the list for the bar of the browser on a phone. The same
+test checks the copies.
 
 ## Type
 
@@ -150,16 +152,16 @@ The project site is the static HTML in `docs/` (`index.html`, `privacy.html`
 and the builder guide in `docs/guide/`). GitHub Pages serves it from
 `develop` `/docs`. `docs/site.css` holds its styles. The site has no script.
 
-The site uses only the palette `dark` of `.kalos.yaml`. Each site variable is a token of it:
+The site uses only the palette `dark` of `.kalos.yaml`. Each site variable is a token or a tint of it:
 
 | Site variable | Token | Use |
 |---|---|---|
-| `--bg` | `background` | Page background |
+| `--bg` | `page` | Page background |
 | `--text` | `text` | Main text, the current page in the menu |
 | `--muted` | `text-muted` | The date of the privacy policy |
 | `--link` | `primary` | Links, the line of a caution |
-| `--surface` | `background-surface` | Code blocks, field names |
-| `--line` | `border` | Lines between table rows |
+| `--surface` | `--tint-text` | Code blocks, field names |
+| `--line` | `--tint-line` | Lines between table rows |
 
 Site parts:
 

@@ -8,7 +8,7 @@ import { contrast, blend, cssPalette, kalosPalette } from "./palette.mjs";
 const css = readFileSync(new URL("../src/ui/tokens.css", import.meta.url), "utf8");
 const AA = 4.5;
 
-for (const name of ["look_dark", "look_light"]) {
+for (const name of ["dark", "light"]) {
   const colors = cssPalette(css, name);
 
   test(`${name} in tokens.css agrees with .kalos.yaml`, () => {
@@ -45,6 +45,28 @@ for (const name of ["look_dark", "look_light"]) {
     }
   });
 }
+
+// The project site and the start pages of the Mac app do not load the client, so each one has a copy of the values.
+test("the project site and the Mac app have the colors of the client", () => {
+  const [dark, light] = ["dark", "light"].map((name) => cssPalette(css, name));
+  const read = (path) => readFileSync(new URL(`../../${path}`, import.meta.url), "utf8");
+  const values = (text) => Object.fromEntries([...text.matchAll(/--([\w-]+):\s*(#\w+);/g)].map(([, key, value]) => [key.replace(/^color-/, "").replaceAll("-", "_"), value]));
+  assert.deepEqual(values(read("docs/site.css")), { bg: dark.page, text: dark.text, muted: dark.text_muted, link: dark.primary });
+  for (const page of ["index", "missing"]) {
+    const [first, second] = read(`apps/mac/ui/${page}.html`).split("@media (prefers-color-scheme: light)");
+    for (const [text, palette] of [[first, dark], [second, light]]) {
+      const { primary, on_primary, page, text: ink, text_muted } = palette;
+      assert.deepEqual(values(text), { primary, on_primary, page, text: ink, text_muted });
+    }
+  }
+});
+
+test("the bar of the browser has the color of the list, and the mark in the tab has the colors of Iris", () => {
+  const html = readFileSync(new URL("../index.html", import.meta.url), "utf8");
+  const [dark, light] = ["dark", "light"].map((name) => cssPalette(css, name));
+  assert.deepEqual([...html.matchAll(/name="theme-color" content="(#\w+)"( media="[^"]+")?/g)].map((m) => [m[1], !!m[2]]), [[light.list, true], [dark.list, false]]);
+  assert.deepEqual([...new Set([...html.matchAll(/'%23(\w+)'/g)].map((m) => `#${m[1]}`))].sort(), [dark.page, dark.primary].sort());
+});
 
 const dir = new URL("../src/ui/", import.meta.url);
 const files = readdirSync(dir, { recursive: true }).filter((f) => /\.(svelte|css)$/.test(f));
