@@ -191,9 +191,12 @@ test("a possible duplicate says so in the table, also when the older one is on t
       await page.waitForFunction((n) => document.querySelectorAll("main tbody tr").length === n, n);
     }
     assert.deepEqual(await marked(), ["r:r-300", "r:r-288", "r:r-250"]);
-    // The mark is not in the name of the button, and a press on it opens the thing.
-    await page.locator("main tbody tr small").first().click();
-    await page.getByText("A receipt, from your mail").waitFor();
+    // The button covers its line, so a press on the mark opens the thing.
+    const mark = page.locator("main tbody tr small").first();
+    await mark.scrollIntoViewIfNeeded();
+    const { x, y, width, height } = await mark.boundingBox();
+    await page.mouse.click(x + width / 2, y + height / 2);
+    await page.waitForFunction(() => location.hash.endsWith("/r-300"));
     assert.deepEqual(page.errors, []);
     await page.close();
   }
