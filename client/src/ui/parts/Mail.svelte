@@ -43,7 +43,7 @@
   // One or two links alone on a line are the next step of the mail. More of them are a menu.
   const doors = $derived(list.map(door).filter((d) => d !== null));
   const big = (part: Part | null) => !!part && !plain && doors.length <= 2;
-  const who = $derived(sender(from, you, bad));
+  const who = $derived(sender(from, you, bad, square));
 </script>
 
 <!-- The real site of a link stands beside its words, also on a phone. -->

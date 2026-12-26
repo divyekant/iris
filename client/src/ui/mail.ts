@@ -1,6 +1,7 @@
 // The clean text of a mail (docs/specs/2026-11-16-clean-text.md) as blocks for the page. The text is
 // data from outside: this file reads it with fixed rules, loses no word, and never gives HTML.
 
+import type { Party } from "../api";
 import { initials } from "../format";
 
 /** Some words of a mail. `said`: the sentence that matters. `href`: a page outside Iris, and `host` is its site. A dangerous mail has the site only. */
@@ -192,9 +193,11 @@ export function door(block: Block): Part | null {
 export type From = { name?: string | null; address?: string | null };
 
 /** How a mail shows its sender. A name proves nothing in a dangerous mail, so there the address is the name. */
-export function sender(from: From, you = false, bad = false): { name: string; note: string; face: string } {
+export function sender(from: From, you = false, bad = false, square = false): { name: string; note: string; face: string } {
   const { name, address } = from;
   if (you && !bad) return { name: "You", note: "", face: initials({ kind: "self" }) };
-  if (bad) return { name: address || "Unknown sender", note: name && name !== address ? `Calls itself “${name}”` : "", face: initials({ kind: "sender", address: address ?? undefined }) };
-  return { name: name || address || "Unknown sender", note: name && address ? address : "", face: initials({ kind: "sender", name: name ?? undefined, address: address ?? undefined }) };
+  if (bad) return { name: address || "Unknown sender", note: name && name !== address ? `Calls itself “${name}”` : "", face: letters({ kind: "sender", address: address ?? undefined }, square) };
+  return { name: name || address || "Unknown sender", note: name && address ? address : "", face: letters({ kind: "sender", name: name ?? undefined, address: address ?? undefined }, square) };
 }
+/** The letters of a face. With no name, the face of a thing (a square) has the letter of its site, because each "no-reply" looks the same. */
+export const letters = (p: Party | undefined, square: boolean): string => (square && !p?.name && p?.address?.split("@")[1]?.[0]?.toUpperCase()) || initials(p);

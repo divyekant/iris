@@ -1,7 +1,7 @@
 // The text of a mail as blocks (client/src/ui/mail.ts). The text comes from outside.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { load } from "./render.mjs";
+import { load, render } from "./render.mjs";
 
 const { blocks, door, page, plain, sender, site } = await load("/src/ui/mail.ts");
 const flat = (list) => list.map((b) => `${b.kind}: ${b.parts.map((p) => (p.said ? `«${p.text}»` : p.href ? `<${p.text}|${p.href}>` : p.text)).join("")}`);
@@ -89,7 +89,18 @@ test("a dangerous mail has no address to open, and its name is its address", () 
   assert.deepEqual(sender(bank), { name: "Example Bank", note: "help@evil.example", face: "EB" });
   assert.deepEqual(sender({ address: "help@evil.example" }), { name: "help@evil.example", note: "", face: "H" });
   assert.equal(sender({}, false, true).name, "Unknown sender");
+  // The face of a thing: with no name to trust, the letter of the site.
+  assert.deepEqual([sender(bank, false, false, true), sender(bank, false, true, true), sender({ address: "no-reply@shop.example" }, false, false, true)].map((x) => x.face), ["EB", "E", "S"]);
   assert.equal(plain("# Hi\n\n[Sign in](https://evil.example/x) now"), "Hi Sign in now");
+});
+
+test("a company with no name has the letter of its site: in the row of a change, at an open mail and at an older one", async () => {
+  const from = { name: null, address: "no-reply@shop.example" };
+  assert.deepEqual((await load("/src/ui/did.ts")).mailRow({ id: "m-1", gone: false, date: null, from, subject: "Hi", state: "changed" }).face, { text: "S", square: true });
+  for (const part of ["Mail", "Old"]) {
+    const letters = async (square) => /class="face[^>]*>\s*(?:<!--.*?-->)*([^<]*)/.exec(await render(`/src/ui/parts/${part}.svelte`, { from, text: "Hello", square, act: () => {} }))?.[1];
+    assert.deepEqual([await letters(true), await letters(false)], ["S", "NR"], part);
+  }
 });
 
 test("no word of a mail gets lost, and no address opens that is not a web page", () => {

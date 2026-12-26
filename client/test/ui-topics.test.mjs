@@ -197,7 +197,9 @@ test("in the brief, the row says the answer and keeps its place, Undo brings the
   await row.click();
   await button(page, "Make this topic").click();
   await row.getByText("You made this topic").waitFor();
+  // After an answer, "Next" is calm on each page.
   await button(page, "Next").waitFor();
+  assert.equal(await page.locator("main .btn.go").count(), 0);
   await status(page, "You made this topic").getByRole("button", { name: "Undo" }).click();
   await row.getByText("seem to belong together").waitFor();
   await button(page, "No").click();

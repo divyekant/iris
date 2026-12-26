@@ -456,6 +456,36 @@ test("the same words in the 5 seconds after a stop keep the watch, and start no 
   await page.close();
 });
 
+test("a mail that Iris watched for has the face of its row, and Done is the next step, as on the page of a notice", async () => {
+  const page = await start(DESKTOP, "#/brief/w-3");
+  const look = (face) => face.evaluate((el) => [el.innerText, el.classList.contains("square")]);
+  const rows = { "#/brief/w-3": ["Brief", /Your visa application: decision/], "#/find/w-3": ["Find", /visa from:consulate/] };
+  const faces = async (hash, wanted) => {
+    await page.goto(page.url().replace(/#.*/, hash));
+    await page.locator("main .came").waitFor();
+    const mine = page.getByRole("region", { name: rows[hash][0], exact: true }).getByRole("button", { name: rows[hash][1] });
+    for (const face of [mine.locator(".face"), page.locator("main .face").first(), page.locator("main .came .face")]) assert.deepEqual(await look(face), [wanted, true], hash);
+  };
+  for (const hash of Object.keys(rows)) await faces(hash, "CV");
+  await page.locator("main .btn.go").getByText("Done", { exact: true }).waitFor();
+  // A sender with no name.
+  const from = { name: null, address: "no-reply@embassy.example" };
+  await page.route("**/api/watches", async (route) => route.fulfill({ json: (await (await fetch(route.request().url())).json()).map((w) => (w.id === "w-3" ? { ...w, message: { ...w.message, from } } : w)) }));
+  await page.reload();
+  for (const hash of Object.keys(rows)) await faces(hash, "E");
+  await page.unroute("**/api/watches");
+  // The mail left the mailbox.
+  await page.route("**/api/watches", async (route) => route.fulfill({ json: (await (await fetch(route.request().url())).json()).map((w) => (w.id === "w-3" ? { ...w, message: null } : w)) }));
+  await page.reload();
+  await page.locator("main").getByText("It is not in your mailbox any more.").waitFor();
+  await page.locator("main .btn.go").getByText("Done", { exact: true }).waitFor();
+  // A watch that waits needs nothing from the person.
+  await page.goto(page.url().replace(/#.*/, "#/find/w-1"));
+  await page.locator("main").getByRole("button", { name: "Stop watching" }).waitFor();
+  assert.equal(await page.locator("main .btn.go").count(), 0);
+  await page.close();
+});
+
 test("Done with a mail that came: its row in the brief gets quiet, and Undo brings it back", async () => {
   const page = await start(DESKTOP, "#/brief/w-3");
   await page.clock.install();

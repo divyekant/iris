@@ -8,7 +8,7 @@
   let {
     from, you = false, date, text, square = false, bad = false, act,
   }: { from: From; you?: boolean; date?: string | null; text: string; square?: boolean; bad?: boolean; act: () => void } = $props();
-  const who = $derived(sender(from, you, bad));
+  const who = $derived(sender(from, you, bad, square));
 </script>
 
 <button type="button" class="old muted" onclick={() => change(act)}>

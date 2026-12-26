@@ -96,7 +96,7 @@ export function mailRow(m: LedgerMessage, now = new Date()): MailRow {
 function line(m: ListedMail, now: Date): MailRow {
   if (m.gone) return { id: m.id, shut: true, name: "This mail is not in Iris any more", sub: "It was moved or deleted", face: { icon: "mail", square: true } };
   // Iris never repeats the words of a dangerous mail: not its name, and not its subject.
-  const who = sender(m.from, false, m.hostile);
+  const who = sender(m.from, false, m.hostile, true);
   return { id: m.id, name: who.name, sub: m.hostile ? "This mail looks dangerous" : m.subject?.trim() || "(no subject)", face: { text: who.face, square: true }, when: ago(m.date, now) };
 }
 

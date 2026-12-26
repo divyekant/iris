@@ -41,8 +41,8 @@ export function walk(step: 1 | -1): void {
 /** After an answer: go on with the next thing, or close the page when this was the last one. */
 export const goOn = (): void => (near(1) ? walk(1) : shut());
 
-/** The step of a page that is answered: "Next", while another thing waits. */
-export const next = () => (near(1) ? { main: { label: "Next", tone: "go" as const, act: goOn } } : undefined);
+/** The step of a page that is answered: "Next", while another thing waits. It is calm: the person did what the page asked. */
+export const next = () => (near(1) ? { main: { label: "Next", act: goOn } } : undefined);
 
 /** Where the person is on this way, or null when there is only one thing. */
 export function spot(): { name?: string; text: string; done: boolean } | null {
