@@ -218,17 +218,6 @@ test("an address that the Mac app or a link sets opens its page, and a sign-in a
   await page.close();
 });
 
-test("the page of a new rule is not built, and leads to the rules of the old look", async () => {
-  const page = await start(DESKTOP, "#/settings/rules");
-  const leads = () => page.waitForFunction(() => document.querySelector("main .door a")?.getAttribute("href") === "?look=old#/rules");
-  // By a step in the new look, and after a page load.
-  await nav(page, "open", "rule/new");
-  await leads();
-  await page.reload();
-  await leads();
-  await page.close();
-});
-
 test("phone: one part at a time, and the bar with the places", async () => {
   const page = await start(PHONE, "#/find/todo");
   await list(page, "To do").waitFor();

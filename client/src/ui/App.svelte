@@ -19,7 +19,6 @@
   import Icon from "./parts/Icon.svelte";
   import Notice from "./parts/Notice.svelte";
   import { FEET, LISTS, PAGES } from "./places";
-  import NotYet from "./places/NotYet.svelte";
   import Rest from "./places/Rest.svelte";
   import Start from "./places/Start.svelte";
   import { address, NAMES, PLACES, type Place } from "./route";
@@ -105,12 +104,12 @@
     <!-- The brief waits for the zone by itself: it reads all of its sources at the start, and says "Your brief comes now." -->
     <!-- On the phone, a page is a sheet over the list. The list stays under it, so the way back is there at once. -->
     <section class="list" class:low={!!Foot} aria-label={NAMES[nav.list || nav.place]} inert={screen.small && !!nav.page}>
-      {#key list}<div class="roll" {@attach keep(address({ ...nav, page: "" }), !screen.small && nav.page)}><div>{#if !zoned() && list !== "brief"}<!-- The zone comes. -->{:else if List}<List />{:else}<NotYet list />{/if}</div></div>{/key}
+      {#key list}<div class="roll" {@attach keep(address({ ...nav, page: "" }), !screen.small && nav.page)}><div>{#if !zoned() && list !== "brief"}<!-- The zone comes. -->{:else if List}<List />{/if}</div></div>{/key}
       {#if Foot}<Foot />{/if}
     </section>
     {#if nav.page || !screen.small}
       <!-- Each page starts new. What must stay, such as the words of the person, is not in the component. -->
-      <main class="pane" bind:this={pane} {@attach screen.small && swipe}>{#key address(nav)}{#if !zoned()}<!-- The zone comes. -->{:else if View}<View id={nav.page} />{:else if List && !nav.page}<Rest />{:else}<NotYet />{/if}{/key}</main>
+      <main class="pane" bind:this={pane} {@attach screen.small && swipe}>{#key address(nav)}{#if !zoned()}<!-- The zone comes. -->{:else if View}<View id={nav.page} />{:else}<Rest />{/if}{/key}</main>
     {/if}
   {/if}
   <Notice />
