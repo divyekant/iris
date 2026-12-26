@@ -6,7 +6,6 @@
   import { from, shop } from "../brief";
   import { danger } from "../danger";
   import { live, moment } from "../load.svelte.ts";
-  import { sender } from "../mail";
   import { open } from "../nav.svelte.ts";
   import Btn from "../parts/Btn.svelte";
   import Facts from "../parts/Facts.svelte";
@@ -25,8 +24,8 @@
   const now = $derived(mail.since > opened ? mail.data : undefined);
   const alarm = $derived(now && danger(now));
   const bad = $derived(!!alarm?.held);
-  // Its row in the brief has the same face. The name of a dangerous mail proves nothing, so that one gets the face of its address.
-  const face = $derived(bad ? { text: sender(message.from, false, true).face, square: true } : shop(from(message.from)));
+  // Its row in the brief and in Find has the same face. The name of a dangerous mail proves nothing, so that one gets the face of its address.
+  const face = $derived(shop(from(bad ? { address: message.from.address } : message.from)));
 </script>
 
 <Page {face} line="You asked Iris to watch for this mail" title={message.subject || "(no subject)"} chip={alarm?.held ? (alarm.waits ? { text: "Iris checks it", tone: "plain" } : { text: "Dangerous", tone: "bad" }) : undefined} bar={{ main: done }}>

@@ -10,6 +10,7 @@ import { list } from "../rules";
 import type { Watch } from "../watches";
 import { agentName, ago, clockTime, dueChip, number, suggests } from "./say";
 import type { IconName } from "./icons";
+import { letters } from "./mail";
 import type { ChipLook, FaceLook } from "./parts/types";
 
 /** The answers of the engine (read.ts). A source that did not answer yet, or that failed, is not there. */
@@ -78,8 +79,8 @@ const grouped = (rows: (name: GroupName) => Thing[], rest: Rest[]): Group[] =>
 
 const things = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString("en-US")} ${n === 1 ? one : many}`;
 const face = (p: Party | undefined): FaceLook => ({ text: initials(p) });
-/** A sender that is a thing and not a person: a shop, a bank, a letter. With no name, its site gives the letter, because each "no-reply" looks the same. */
-export const shop = (p: Party | undefined): FaceLook => ({ text: (!p?.name && p?.address?.split("@")[1]?.[0]?.toUpperCase()) || initials(p), square: true });
+/** A sender that is a thing and not a person: a shop, a bank, a letter. */
+export const shop = (p: Party | undefined): FaceLook => ({ text: letters(p, true), square: true });
 const trouble: FaceLook = { text: "!", square: true, tone: "fix" };
 export const from = (address: { name?: string | null; address?: string | null }): Party => ({ kind: "sender", name: address.name ?? undefined, address: address.address ?? undefined });
 const parts = (...words: (string | undefined | false)[]) => words.filter(Boolean).join(", ");

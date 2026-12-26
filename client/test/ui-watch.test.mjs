@@ -459,11 +459,21 @@ test("the same words in the 5 seconds after a stop keep the watch, and start no 
 test("a mail that Iris watched for has the face of its row, and Done is the next step, as on the page of a notice", async () => {
   const page = await start(DESKTOP, "#/brief/w-3");
   const look = (face) => face.evaluate((el) => [el.innerText, el.classList.contains("square")]);
-  const mine = page.getByRole("region", { name: "Brief", exact: true }).getByRole("button", { name: /Your visa application: decision/ });
-  await page.locator("main .came").waitFor();
-  assert.deepEqual(await look(page.locator("main .face").first()), await look(mine.locator(".face")));
-  assert.deepEqual(await look(page.locator("main .came .face")), await look(mine.locator(".face")));
+  const rows = { "#/brief/w-3": ["Brief", /Your visa application: decision/], "#/find/w-3": ["Find", /visa from:consulate/] };
+  const faces = async (hash, wanted) => {
+    await page.goto(page.url().replace(/#.*/, hash));
+    await page.locator("main .came").waitFor();
+    const mine = page.getByRole("region", { name: rows[hash][0], exact: true }).getByRole("button", { name: rows[hash][1] });
+    for (const face of [mine.locator(".face"), page.locator("main .face").first(), page.locator("main .came .face")]) assert.deepEqual(await look(face), [wanted, true], hash);
+  };
+  for (const hash of Object.keys(rows)) await faces(hash, "CV");
   await page.locator("main .btn.go").getByText("Done", { exact: true }).waitFor();
+  // A sender with no name.
+  const from = { name: null, address: "no-reply@embassy.example" };
+  await page.route("**/api/watches", async (route) => route.fulfill({ json: (await (await fetch(route.request().url())).json()).map((w) => (w.id === "w-3" ? { ...w, message: { ...w.message, from } } : w)) }));
+  await page.reload();
+  for (const hash of Object.keys(rows)) await faces(hash, "E");
+  await page.unroute("**/api/watches");
   // The mail left the mailbox.
   await page.route("**/api/watches", async (route) => route.fulfill({ json: (await (await fetch(route.request().url())).json()).map((w) => (w.id === "w-3" ? { ...w, message: null } : w)) }));
   await page.reload();

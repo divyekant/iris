@@ -89,6 +89,8 @@ test("a dangerous mail has no address to open, and its name is its address", () 
   assert.deepEqual(sender(bank), { name: "Example Bank", note: "help@evil.example", face: "EB" });
   assert.deepEqual(sender({ address: "help@evil.example" }), { name: "help@evil.example", note: "", face: "H" });
   assert.equal(sender({}, false, true).name, "Unknown sender");
+  // The face of a thing: with no name to trust, the letter of the site.
+  assert.deepEqual([sender(bank, false, false, true), sender(bank, false, true, true), sender({ address: "no-reply@shop.example" }, false, false, true)].map((x) => x.face), ["EB", "E", "S"]);
   assert.equal(plain("# Hi\n\n[Sign in](https://evil.example/x) now"), "Hi Sign in now");
 });
 

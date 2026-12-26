@@ -6,7 +6,7 @@ import { get, type AskSource, type DatedMail, type Item, type Matter, type Page,
 import { unexpired } from "../format";
 import { parts, type Turn } from "../ask.svelte.ts";
 import type { Watch } from "../watches";
-import { row, type Thing } from "./brief";
+import { from, row, shop, type Thing } from "./brief";
 import { sender } from "./mail";
 import { byMail, dated, type Mailed } from "./mailed";
 import { ago, suggests } from "./say";
@@ -115,12 +115,12 @@ export function dayWord(value: string | null, now = new Date()): string {
   return day === "Today" || day === "Yesterday" ? day.toLowerCase() : day;
 }
 
-/** The row of a watch: what Iris watches for, and since when, or when the mail came. */
+/** The row of a watch: what Iris watches for, and since when, or when the mail came. Then the row has the face of the sender, as its page and the row in the brief. */
 export const watchRow = (watch: Watch, now = new Date()): Thing => ({
   id: watch.id,
   title: watch.text,
   sub: watch.state === "arrived" ? `The mail came ${dayWord(watch.arrived, now)}`.trim() : `Since ${dayWord(watch.created, now)}`,
-  face: { icon: "bell", square: true },
+  face: watch.message ? shop(from(watch.message.from)) : { icon: "bell", square: true },
 });
 
 /** What a watch finds. It takes the words as they are, but the search takes "vis" for "visa" too, so the row says it. */
