@@ -10,6 +10,7 @@
   import { capital } from "../../format";
   import { danger } from "../danger";
   import { live } from "../load.svelte.ts";
+  import { firm } from "../mail";
   import { change } from "../motion";
   import { open } from "../nav.svelte.ts";
   import { tell } from "../notice.svelte.ts";
@@ -181,7 +182,7 @@
     {/if}
 
     <!-- The day when the mail came. The sender chooses the other date, so it is never here. -->
-    <Thread mails={[{ id, from: mail.from, you: sent && !alarm.held, date: mail.received, text: mail.text ?? "", quotes: mail.quotes, address: true, square: mail.sender_kind === "service", bad: alarm.held }]} />
+    <Thread mails={[{ id, from: mail.from, you: sent && !alarm.held, date: mail.received, text: mail.text ?? "", quotes: mail.quotes, address: true, square: firm(mail), bad: alarm.held }]} />
     {#if mail.text === null}
       <div class="box">{mail.gone ? "This mail left your mailbox more than 30 days ago, so Iris removed its text. What Iris found in this mail stays." : "Iris did not read this mail yet. Open it again in a few minutes."}</div>
     {:else if !mail.text.trim()}

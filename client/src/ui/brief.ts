@@ -2,7 +2,7 @@
 // brief"). Pure functions: from the answers of the engine to the rows of the list. A thing is in one
 // group only. A source that has more things than it gave says how many.
 import type { Action, Brief, Bundle, Changeset, DraftView, GatePage, Item, Job, LaterThing, MatterList, Party, Policy, Section, Status } from "../api";
-import { capital, daysFrom, due, initials, liveCode, money, other, party, PROVIDER, unexpired } from "../format";
+import { capital, daysFrom, due, liveCode, money, other, party, PROVIDER, unexpired } from "../format";
 import type { Idle } from "../jobs";
 import type { NoticePage } from "../notices";
 import { mail, verb, waits } from "../review";
@@ -10,7 +10,7 @@ import { list } from "../rules";
 import type { Watch } from "../watches";
 import { agentName, ago, clockTime, dueChip, number, suggests } from "./say";
 import type { IconName } from "./icons";
-import { letters } from "./mail";
+import { face, firm } from "./mail";
 import type { ChipLook, FaceLook } from "./parts/types";
 
 /** The answers of the engine (read.ts). A source that did not answer yet, or that failed, is not there. */
@@ -78,9 +78,10 @@ const grouped = (rows: (name: GroupName) => Thing[], rest: Rest[]): Group[] =>
   }).filter((g) => g.things.length || g.rest.length);
 
 const things = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString("en-US")} ${n === 1 ? one : many}`;
-const face = (p: Party | undefined): FaceLook => ({ text: initials(p) });
 /** A sender that is a thing and not a person: a shop, a bank, a letter. */
-export const shop = (p: Party | undefined): FaceLook => ({ text: letters(p, true), square: true });
+export const shop = (p: Party | undefined): FaceLook => face(p, true);
+/** The face of the thing `item`. A letter, an alert and a receipt come from a thing. For a thing to do and for a conversation, the engine knows who the other side is. */
+export const faceOf = (item: Item, who = other(item)): FaceLook => face(who, item.service || !["commitment", "conversation"].includes(item.form));
 const trouble: FaceLook = { text: "!", square: true, tone: "fix" };
 export const from = (address: { name?: string | null; address?: string | null }): Party => ({ kind: "sender", name: address.name ?? undefined, address: address.address ?? undefined });
 const parts = (...words: (string | undefined | false)[]) => words.filter(Boolean).join(", ");
@@ -132,7 +133,7 @@ function commitment(item: Item, now: Date): Thing {
   const sub = parts(who && party(who), money(item.amount).replace(" ", "\u00a0"));
   const chip = dueChip(item.due, now);
   const mine = item.direction === "you_owe";
-  return { id: item.id, title: item.title, sub: ready(item) ? [sub, mine ? "Draft ready" : "Reminder ready"].filter(Boolean).join(". ") : sub, face: face(who), chip: mine ? chip : calm(chip), of: mine ? "todo" : "promised" };
+  return { id: item.id, title: item.title, sub: ready(item) ? [sub, mine ? "Draft ready" : "Reminder ready"].filter(Boolean).join(". ") : sub, face: faceOf(item), chip: mine ? chip : calm(chip), of: mine ? "todo" : "promised" };
 }
 
 /**
@@ -143,7 +144,7 @@ export const root = (item: Item): string | undefined => item.sources.find((x) =>
 const mailsOf = (...items: Item[]) => [...new Set(items.flatMap((i) => i.sources.map((x) => x.message)))];
 function conversation(item: Item): Thing {
   const { latest } = item;
-  return { id: item.id, title: item.title, holds: mailsOf(item), sub: latest ? `${party(latest.from)}: ${latest.snippet}` : party(other(item)), said: !!latest, face: face(other(item)), of: "conversations" };
+  return { id: item.id, title: item.title, holds: mailsOf(item), sub: latest ? `${party(latest.from)}: ${latest.snippet}` : party(other(item)), said: !!latest, face: faceOf(item), of: "conversations" };
 }
 
 /** If a letter of the row is still in the bundle. The engine knows which ones: `takes` of now can leave out an older one. */
@@ -311,13 +312,15 @@ export function groups(sources: Sources, now = new Date()): Group[] {
   for (const w of s.watches ?? []) {
     if (w.state !== "arrived") continue;
     const m = w.message;
-    arrive(w.id, m, w.arrived, () => (m ? { id: w.id, title: m.subject || "(no subject)", sub: parts(party(from(m.from)), ago(m.date, now)), face: shop(from(m.from)) } : { id: w.id, title: `A mail with “${w.text}” came`, sub: "It is not in your mailbox any more", face: { icon: "bell", square: true } }));
+    arrive(w.id, m, w.arrived, () => (m ? { id: w.id, title: m.subject || "(no subject)", sub: parts(party(from(m.from)), ago(m.date, now)), face: face(from(m.from), firm(m)) } : { id: w.id, title: `A mail with “${w.text}” came`, sub: "It is not in your mailbox any more", face: { icon: "bell", square: true } }));
   }
   for (const n of s.notices?.notices ?? []) {
     if (n.job) continue; // See above.
     const m = n.message;
     const sender = m ? from(m.from) : from({ name: n.title });
-    arrive(n.id, m, n.created, () => ({ id: n.id, title: (n.checked === false ? n.title : n.text) || "(no subject)", sub: parts(party(sender), ago(m?.date ?? n.created, now)), face: shop(sender), of: "notices" }));
+    // A mail that is gone does not say who sent it.
+    const square = !m || firm(m);
+    arrive(n.id, m, n.created, () => ({ id: n.id, title: (n.checked === false ? n.title : n.text) || "(no subject)", sub: parts(party(sender), ago(m?.date ?? n.created, now)), face: face(sender, square), of: "notices" }));
   }
 
   // A code or an alert that is over is not there, also when the engine did not say it yet.

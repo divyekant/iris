@@ -12,7 +12,7 @@
 </script>
 
 <button type="button" class="old muted" onclick={() => change(act)}>
-  <Face text={who.face} {square} />
+  <Face {...who.face} />
   <span class="words fine"><b>{who.name}</b>{plain(text)}</span>
   {#if date}<time class="fine" datetime={date}>{ago(date)}</time>{/if}
 </button>

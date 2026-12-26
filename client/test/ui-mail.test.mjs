@@ -85,18 +85,18 @@ test("a dangerous mail has no address to open, and its name is its address", () 
   assert.deepEqual(got.flatMap((b) => b.parts), [{ text: "Your account is closed." }, { text: "Sign in", host: "evil.example" }, { text: "evil.example/y", host: "evil.example" }]);
   assert.deepEqual(got.map(door), [null, null, null]);
   const bank = { name: "Example Bank", address: "help@evil.example" };
-  assert.deepEqual(sender(bank, false, true), { name: "help@evil.example", note: "Calls itself “Example Bank”", face: "H" });
-  assert.deepEqual(sender(bank), { name: "Example Bank", note: "help@evil.example", face: "EB" });
-  assert.deepEqual(sender({ address: "help@evil.example" }), { name: "help@evil.example", note: "", face: "H" });
+  assert.deepEqual(sender(bank, false, true), { name: "help@evil.example", note: "Calls itself “Example Bank”", face: { text: "H" } });
+  assert.deepEqual(sender(bank), { name: "Example Bank", note: "help@evil.example", face: { text: "EB" } });
+  assert.deepEqual(sender({ address: "help@evil.example" }), { name: "help@evil.example", note: "", face: { text: "H" } });
   assert.equal(sender({}, false, true).name, "Unknown sender");
   // The face of a thing: with no name to trust, the letter of the site.
-  assert.deepEqual([sender(bank, false, false, true), sender(bank, false, true, true), sender({ address: "no-reply@shop.example" }, false, false, true)].map((x) => x.face), ["EB", "E", "S"]);
+  assert.deepEqual([sender(bank, false, false, true), sender(bank, false, true, true), sender({ address: "no-reply@shop.example" }, false, false, true)].map((x) => x.face), ["EB", "E", "S"].map((text) => ({ text, square: true })));
   assert.equal(plain("# Hi\n\n[Sign in](https://evil.example/x) now"), "Hi Sign in now");
 });
 
 test("a company with no name has the letter of its site: in the row of a change, at an open mail and at an older one", async () => {
   const from = { name: null, address: "no-reply@shop.example" };
-  assert.deepEqual((await load("/src/ui/did.ts")).mailRow({ id: "m-1", gone: false, date: null, from, subject: "Hi", state: "changed" }).face, { text: "S", square: true });
+  assert.deepEqual((await load("/src/ui/did.ts")).mailRow({ id: "m-1", gone: false, date: null, from, subject: "Hi", sender_kind: "service", state: "changed" }).face, { text: "S", square: true });
   for (const part of ["Mail", "Old"]) {
     const letters = async (square) => /class="face[^>]*>\s*(?:<!--.*?-->)*([^<]*)/.exec(await render(`/src/ui/parts/${part}.svelte`, { from, text: "Hello", square, act: () => {} }))?.[1];
     assert.deepEqual([await letters(true), await letters(false)], ["S", "NR"], part);

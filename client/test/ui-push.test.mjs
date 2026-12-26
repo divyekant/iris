@@ -68,7 +68,7 @@ test("a push sends the newest mail of the row. When another one came, the row co
   const world = things();
   const page = await start(engine(world), "v-88");
   const [first] = world.mails["t-11"];
-  world.mails["t-11"].push({ ...first, id: "m-112" });
+  page.meanwhile = () => world.mails["t-11"].push({ ...first, id: "m-112" });
   await page.push(row(page, "v-88"), 140, 0);
   await says(page, "Dinner on Thursday?");
   assert.deepEqual(await wrote(page, 1), ["items/v-88/done m-111"]);
@@ -83,7 +83,7 @@ test("a push sends the newest mail of the row. When another one came, the row co
 test("the conversation has a mail that the brief does not know: the task ends, and the conversation is a row of its own", async () => {
   const world = things();
   const page = await start(engine(world), "c-311");
-  world.mails["t-10"].push({ ...world.mails["t-10"][0], id: "m-104" });
+  page.meanwhile = () => world.mails["t-10"].push({ ...world.mails["t-10"][0], id: "m-104" });
   await page.push(row(page, "c-311"), 140, 0);
   await says(page, "Done", "Review contract section 4");
   assert.deepEqual(await wrote(page, 1), ["items/c-311/close m-103,m-101,m-102"]);
@@ -230,7 +230,7 @@ test("a mail came after the person saw the row: Later does not hide it, and the 
   const world = things();
   const page = await start(engine(world), "v-88");
   const [first] = world.mails["t-11"];
-  world.mails["t-11"].push({ ...first, id: "m-112", text: "Or is Friday better?" });
+  page.meanwhile = () => world.mails["t-11"].push({ ...first, id: "m-112", text: "Or is Friday better?" });
   await page.push(row(page, "v-88"), -140, 0);
   await notice(page).waitFor();
   await row(page, "v-88").waitFor();
@@ -315,6 +315,23 @@ test("each kind of row has the steps of its page, and each step has its way back
   await row(page, "p-73").waitFor();
   // What another page decides does not move.
   for (const id of ["rules", "j-16", "cs-77"]) assert.equal(await row(page, id).evaluate((e) => e.classList.contains("swipes")), false, id);
+  await end(page);
+});
+
+test("Undo before the lists were read again: the row comes back to its place, and it is not new", async () => {
+  const page = await start({}, "s-901");
+  // The brief that Iris reads after Done comes late, so the person presses Undo first.
+  let late;
+  page.answers.brief = (b) => new Promise((go) => (late = () => go(b)));
+  await page.push(row(page, "s-901"), 140, 0);
+  await says(page, "Done");
+  while (!late) await new Promise((next) => setTimeout(next, 20));
+  await button(page, "Undo").tap();
+  assert.equal((await wrote(page, 2)).length, 2);
+  delete page.answers.brief;
+  late();
+  await row(page, "s-901").waitFor({ timeout: 5000 });
+  assert.equal(await page.locator('[data-k="b:news"]').count(), 0);
   await end(page);
 });
 

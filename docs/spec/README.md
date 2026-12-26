@@ -18,15 +18,16 @@ This folder holds the specifications of Iris and the open model.
 
 ## Status
 
-Version 1.5 of the open model is stable. Each JSON document that Iris
-writes has the `model` value `iris/1.5`. Version 1.1 adds the optional
+Version 1.6 of the open model is stable. Each JSON document that Iris
+writes has the `model` value `iris/1.6`. Version 1.1 adds the optional
 field `account` to each item. Version 1.2 adds signal members, the
 authors `agent` and `person`, and additions to the matter, and the optional
 fields `withdrawn_by` and `comments` to each changeset. Version 1.3 adds
 the `drafts` target of a `draft` action (a change of a draft). Version 1.4
 adds the value `summary` of the `ready` field of an item. Version 1.5 adds
-the field `options` to an event of a job. Each document
-of version 1.0 to 1.4 stays valid. The policy file (TOML) has no `model` value: its
+the field `options` to an event of a job. Version 1.6 adds the optional
+field `service` to a commitment and to a conversation. Each document
+of version 1.0 to 1.5 stays valid. The policy file (TOML) has no `model` value: its
 integer `version` is `1` (`0` has the same meaning). A minor version of version 1 only adds to the model, and
 a change that is not an addition is version 2. Specification 4 gives the
 rules: [04-open-model-versions.md](04-open-model-versions.md).

@@ -1,8 +1,9 @@
 // The page of one change that Iris made: who did it, what stands on its card, and its mails (card R6-39).
 import type { HandledAction, Item, LedgerEntry, LedgerMessage, LedgerUnknown, ListedMail } from "../api";
-import { capital, initials, other, party } from "../format";
+import { capital, other, party } from "../format";
 import { day, did, keptRow, nothing, rule, things, who, type Group } from "./activity";
-import { sender } from "./mail";
+import { faceOf } from "./brief";
+import { firm, sender } from "./mail";
 import type { MailRow } from "./parts/Mails.svelte";
 import type { ChipLook } from "./parts/types";
 import { agentName, ago, clockTime } from "./say";
@@ -96,8 +97,8 @@ export function mailRow(m: LedgerMessage, now = new Date()): MailRow {
 function line(m: ListedMail, now: Date): MailRow {
   if (m.gone) return { id: m.id, shut: true, name: "This mail is not in Iris any more", sub: "It was moved or deleted", face: { icon: "mail", square: true } };
   // Iris never repeats the words of a dangerous mail: not its name, and not its subject.
-  const who = sender(m.from, false, m.hostile, true);
-  return { id: m.id, name: who.name, sub: m.hostile ? "This mail looks dangerous" : m.subject?.trim() || "(no subject)", face: { text: who.face, square: true }, when: ago(m.date, now) };
+  const who = sender(m.from, false, m.hostile, firm(m));
+  return { id: m.id, name: who.name, sub: m.hostile ? "This mail looks dangerous" : m.subject?.trim() || "(no subject)", face: who.face, when: ago(m.date, now) };
 }
 
 // A change that Iris could not confirm.
@@ -157,5 +158,5 @@ export const twinRows = (item: Item, ids: string[] = []): MailRow[] => ids.map((
 export function hiddenRow(item: Item, why: boolean): MailRow {
   const who = other(item);
   const name = who ? party(who) : item.title;
-  return { id: item.id, name, sub: [who && item.title, why && hides(item)].filter(Boolean).join(". "), face: { text: initials(who), square: true } };
+  return { id: item.id, name, sub: [who && item.title, why && hides(item)].filter(Boolean).join(". "), face: faceOf(item) };
 }

@@ -52,12 +52,12 @@ export function settle(page: string, said: string, side: "done" | "later", work:
 
 /**
  * The person takes the answer back. `work` ends when the engine did that. The thing is at its place then. If it fails, the answer stays.
- * An answer of an earlier visit is not here any more. So the thing gets one for this moment: then the list knows that the
- * person brought it back, and it is not new.
+ * The thing gets an answer of its own for this moment, also when the one of before is not here any more: then the list knows
+ * that the person brought it back, and it is not new. It has no `at`, so a list from before the way back cannot end it.
  */
 export function unsettle(page: string, work: Promise<unknown>): void {
-  const had = Object.hasOwn(answers, page);
-  if (!had) change(() => (answers[page] = { said: "Comes back", told: [], aside: false }));
+  const was: Answer | undefined = answers[page];
+  change(() => (answers[page] = { ...(was ?? { said: "Comes back", told: [], aside: false }), at: undefined }));
   const mine = answers[page];
   const end = () => answers[page] === mine && change(() => delete answers[page]);
   work.then(
@@ -68,7 +68,9 @@ export function unsettle(page: string, work: Promise<unknown>): void {
     async (e: unknown) => {
       if (silence(e)) await patient(refresh());
       // A list that has the thing again says that the engine took the answer back.
-      if (!had || (silence(e) && find(known(), [page]))) end();
+      if (!was || (silence(e) && find(known(), [page]))) end();
+      // The answer stays, and a list from before this moment can still be without it.
+      else mine.at = moment();
     },
   );
 }

@@ -16,7 +16,7 @@ export const things = () => ({
     talk("v-87", "Contract draft v3", dana, "t-10", "m-101", { latest: { at: "2026-11-15T15:20:00Z", from: dana, snippet: "Hi, version 3 is here." }, messages: 3, sources: [origin("m-101", "t-10", "Contract draft v3"), ...["m-102", "m-103"].map((message) => ({ message, thread: "t-10", role: "update" }))] }),
     talk("v-88", "Dinner on Thursday?", sam, "t-11", "m-111", { latest: { at: "2026-11-15T19:12:00Z", from: sam, snippet: "Are you free for dinner on Thursday?" } }),
     task("c-207", "SDK examples", you, { direction: "owed_to_you", owner: alex, due: { date: "2026-11-13" }, sources: [origin("m-121", "t-12", "I will send the SDK examples by Friday.")], account: "a-2" }),
-    task("c-300", "Pay the cloud invoice", cloud, { kind: "payment", due: { date: "2026-11-20" }, amount: { value: "312.77", currency: "USD" }, sources: [origin("m-131", "t-13", "The amount is 312.77 USD, due on November 20.")], account: "a-2" }),
+    task("c-300", "Pay the cloud invoice", cloud, { service: true, kind: "payment", due: { date: "2026-11-20" }, amount: { value: "312.77", currency: "USD" }, sources: [origin("m-131", "t-13", "The amount is 312.77 USD, due on November 20.")], account: "a-2" }),
   ],
   mails: {
     "t-10": [

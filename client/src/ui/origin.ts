@@ -4,7 +4,7 @@ import { get, type Item, type ListedMail, type Message, type Party } from "../ap
 import { origin } from "../format";
 import { danger } from "./danger";
 import { moment, type Live } from "./load.svelte.ts";
-import { blocks, type Part } from "./mail";
+import { blocks, firm, type Part } from "./mail";
 import { tell } from "./notice.svelte.ts";
 import type { ThreadMail } from "./parts/Thread.svelte";
 import { patient } from "./sources";
@@ -27,7 +27,7 @@ export function opened(doc: Pick<Live<unknown>, "since" | "failed">): () => bool
  * the mail left the mailbox, and while Iris still looks at its links. When the engine does not say it, the read
  * fails: then the page says that it can be old. A mail that does not come in 5 seconds stops nothing: the page shows the
  * thing without it, and the next read has the mail when it came since then. A page that has the mail keeps it, with what the
- * engine said about it a moment ago: so a danger that Iris knows stays on the page.
+ * engine said about it a moment ago: so a danger that Iris knows stays on the page, and the face says who the sender is now.
  */
 export function reader(): (id: string | undefined) => Promise<Origin> {
   const mails = new Map<string, { mail: Message; is: "gone" | boolean; at: number }>();
@@ -37,6 +37,8 @@ export function reader(): (id: string | undefined) => Promise<Origin> {
     const list = had && (await patient(get<{ messages: ListedMail[] }>(`messages?ids=${id}`)));
     if (had && !list) throw new Error("Iris got no answer about this mail.");
     const now = list?.messages[0];
+    // Iris can learn since then that a company sent the mail. The list says so, and the face follows with no new read.
+    if (had && now && !now.gone && now.sender_kind && now.sender_kind !== had.mail.sender_kind) had.mail = { ...had.mail, sender_kind: now.sender_kind };
     const is = now?.gone ? "gone" : !!now?.held;
     if (had && !danger(had.mail).waits && is === had.is) return { mail: had.mail };
     const at = moment();
@@ -72,7 +74,7 @@ const untold = (mail: Message): string | undefined =>
   mail.text !== null ? undefined : mail.gone ? "This mail left your mailbox more than 30 days ago, so Iris removed its text." : "Iris did not read this mail yet. Open it again in a few minutes.";
 
 /** The mail for `Thread`. Its sender chose `date`, so the page has the date of the mail provider. */
-export const entry = (mail: Message, said: string[] = [], square = mail.sender_kind === "service", plain = false, shut = false): ThreadMail => ({
+export const entry = (mail: Message, said: string[] = [], square = firm(mail), plain = false, shut = false): ThreadMail => ({
   id: mail.id, from: mail.from, date: mail.received ?? mail.date, text: mail.text ?? "", why: untold(mail), quotes: said, address: true, square, plain, shut, bad: distrusted({ mail }),
 });
 

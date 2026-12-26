@@ -1,8 +1,9 @@
 <!-- A reply on a page of its own: the conversation, and the field for your words. -->
 <script lang="ts">
   import type { DraftContent } from "../../api";
-  import { initials } from "../../format";
+  import { from } from "../brief";
   import { dock } from "../dock.svelte.ts";
+  import { face, firm } from "../mail";
   import { back, open } from "../nav.svelte.ts";
   import Leaves from "../parts/Leaves.svelte";
   import Mine from "../parts/Mine.svelte";
@@ -16,7 +17,7 @@
   // svelte-ignore state_referenced_locally
   const reply = replyTo(thread, { draft, every });
   const { start } = $derived(reply);
-  const mails = $derived((start?.conversation ?? []).map((m) => ({ id: m.id, from: m.from, you: m.you, date: m.date, text: m.text ?? "Iris has not read this mail yet.", bad: m.hostile })));
+  const mails = $derived((start?.conversation ?? []).map((m) => ({ id: m.id, from: m.from, you: m.you, date: m.date, text: m.text ?? "Iris has not read this mail yet.", square: firm(m) && !m.you, bad: m.hostile })));
   const title = $derived(start?.topic.replace(/^(\s*re\s*:\s*)+/i, "") || (start ? "No subject" : reply.tell ? "Iris cannot open this conversation." : ""));
   const who = $derived(start?.parent.from);
   function discard() {
@@ -38,7 +39,7 @@
 </script>
 
 <Page
-  {title} voice={!start} face={who && { text: initials({ kind: "sender", name: who.name ?? undefined, address: who.address ?? undefined }) }}
+  {title} voice={!start} face={who && face(from(who), firm(start?.conversation.at(-1)))}
   line={start ? reply.who : reply.tell} bar={start ? bar : reply.retry && { main: reply.retry }}
 >
   {#if mails.length}<Thread {mails} before={start?.earlier} />{/if}

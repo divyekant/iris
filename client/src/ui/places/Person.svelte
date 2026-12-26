@@ -3,8 +3,9 @@
   import { answerSender, get, type OneSender } from "../../api";
   import { answer, bring, later, step, takeBack } from "../answer.svelte.ts";
   import { find, from } from "../brief";
-  import { addPage, initials } from "../../format";
+  import { addPage } from "../../format";
   import { live } from "../load.svelte.ts";
+  import { face } from "../mail";
   import { open } from "../nav.svelte.ts";
   import { opened, reader, type Origin as Mail } from "../origin";
   import Facts from "../parts/Facts.svelte";
@@ -100,7 +101,7 @@
 {/snippet}
 
 {#if it}
-  <Page {title} face={{ text: initials(from(it)), tone: said === "waiting" ? "new" : undefined }} {line} {chip} {more} {bar} {aside}>
+  <Page {title} face={{ ...face(from(it), it.kind === "service"), tone: said === "waiting" ? "new" : undefined }} {line} {chip} {more} {bar} {aside}>
     {#if yes}
       <Result title={said === "trusted" ? `You said that ${one} is safe` : `You accepted ${one}`} text="New mail from {one} comes to your brief." undo={did.back ? { label: "Undo", act: undo } : undefined} />
     {:else if said === "declined"}

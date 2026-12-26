@@ -33,7 +33,8 @@ const MEMBER_FORMS: [(&str, Kind); 4] = [
 fn select(filter: &str, order: &str, ready: &str) -> String {
     format!(
         "SELECT m.id, m.title, m.status, m.model, m.prompt, m.created_at, m.updated_at,
-                m.decided_at, item.id, item.form, item.status, item.doc, {MATTER}, m.author{ready}
+                m.decided_at, item.id, item.form, item.status, item.doc, {MATTER},
+                m.author AS author{ready}
            FROM matter m
            LEFT JOIN matter_item mi ON mi.matter_id = m.id AND CASE m.status
                 WHEN 'proposed' THEN mi.item_id IN
@@ -65,7 +66,7 @@ fn load(
         let id: i64 = r.get(0)?;
         if last != Some(id) {
             last = Some(id);
-            let author: String = r.get(14)?;
+            let author: String = r.get("author")?;
             let derived = if author == "model" {
                 json!({"by": "model", "model": r.get::<_, String>(3)?,
                        "prompt": r.get::<_, String>(4)?})
