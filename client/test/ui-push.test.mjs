@@ -318,6 +318,23 @@ test("each kind of row has the steps of its page, and each step has its way back
   await end(page);
 });
 
+test("Undo before the lists were read again: the row comes back to its place, and it is not new", async () => {
+  const page = await start({}, "s-901");
+  // The brief that Iris reads after Done comes late, so the person presses Undo first.
+  let late;
+  page.answers.brief = (b) => new Promise((go) => (late = () => go(b)));
+  await page.push(row(page, "s-901"), 140, 0);
+  await says(page, "Done");
+  while (!late) await new Promise((next) => setTimeout(next, 20));
+  await button(page, "Undo").tap();
+  assert.equal((await wrote(page, 2)).length, 2);
+  delete page.answers.brief;
+  late();
+  await row(page, "s-901").waitFor({ timeout: 5000 });
+  assert.equal(await page.locator('[data-k="b:news"]').count(), 0);
+  await end(page);
+});
+
 test("a notice that another window did already has no Undo here", async () => {
   const page = await start({ "POST notices/n-4/done": { done: "n-4", changed: false } }, "n-4");
   await page.push(row(page, "n-4"), 140, 0);
