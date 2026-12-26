@@ -246,7 +246,7 @@ test("one read that never gets an answer: the band stays, and the page reads all
     await page.still();
     Object.assign(at, more, more.late && { cut: "", hung: thing });
     const seconds = [];
-    for (let second = 1, had = at.asked[thing]; second <= 30; second++) {
+    for (let second = 1, had = at.asked[thing]; second <= 40; second++) {
       await page.clock.runFor(1000);
       if (at.keep && second === seconds.at(-1) + more.late) at.keep = void (await at.keep.abort());
       await page.still();

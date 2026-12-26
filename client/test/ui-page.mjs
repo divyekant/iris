@@ -16,7 +16,8 @@ const wait = (ms) => new Promise((done) => setTimeout(done, ms));
  * Follow the requests of `page`, so that a test waits for the end of each one. `page.still` ends when none is open. `runFor`
  * waits for that before and after it moves the clock: else the page gives up on an answer that is on its way.
  * A request that a handler of a test keeps is not open, because the test holds its answer. It is open again when the handler
- * gives it to the engine or to the page. So there is no guess with a time.
+ * gives it to the engine or to the page. So there is no guess with a time. A handler that needs the answer of the engine
+ * reads it with `route.fetch`: only then this function knows that the handler waits for the engine, and not for the test.
  */
 async function follow(page) {
   const open = new Set();
@@ -74,8 +75,14 @@ async function follow(page) {
       calm = open.size ? 0 : calm + 1;
     }
   };
-  const reload = page.reload.bind(page);
-  page.reload = async (options) => (await reload(options), await page.still());
+  for (const name of ["goto", "reload"]) {
+    const load = page[name].bind(page);
+    page[name] = async (...how) => {
+      const answer = await load(...how);
+      await page.still();
+      return answer;
+    };
+  }
   const run = page.clock.runFor.bind(page.clock);
   page.clock.runFor = async (ms) => {
     await ended();
@@ -84,14 +91,15 @@ async function follow(page) {
     await wait(20);
     await ended();
   };
+  // `page.route` makes the answer of each handler late. This one is for a request that no other handler takes.
   if (LATE) await page.route("**/api/**", (at) => at.continue());
 }
 
 /**
  * Start a browser and a dev server for the test file `name`. `start` opens `path` in a new page (`mode` "apply": Iris
  * follows the rules, where the fixtures only look). `at` opens it with a fixed clock and an engine that the test can change.
- * A page puts together the answers of more than one request, so both end when the page has no open request (`follow`).
- * A `page.reload` ends in the same way.
+ * A page puts together the answers of more than one request, so `page.goto` and `page.reload` end when the page has no open
+ * request (`follow`).
  * To find a test that reads the page too early, run it with IRIS_LATE=400: each answer then comes up to 400 ms late.
  */
 export async function serve(name) {
@@ -135,12 +143,11 @@ export async function serve(name) {
     const page = await browser.newPage(options);
     page.errors = [];
     page.on("pageerror", (e) => page.errors.push(String(e)));
-    if (mode) await page.route("**/api/status", async (route) => route.fulfill({ json: { ...(await (await fetch(route.request().url())).json()), mode } }));
+    if (mode) await page.route("**/api/status", async (route) => route.fulfill({ json: { ...(await (await route.fetch()).json()), mode } }));
     // A handler of `route` can still read an answer when the test ends. That is no failure of a test.
     const close = page.close.bind(page);
     page.close = async () => (await page.unrouteAll({ behavior: "ignoreErrors" }), await close());
     await page.goto(base + path + hash);
-    await page.still();
     return page;
   }
   /**
@@ -177,7 +184,6 @@ export async function serve(name) {
       return route.fulfill(typeof json === "number" ? { status: json, json: { error: "The store is busy." } } : { json });
     });
     await page.goto(`${base}?look=new${hash}`);
-    await page.still();
     return page;
   }
   return { browser, base, start, at };

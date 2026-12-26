@@ -470,12 +470,12 @@ test("a mail that Iris watched for has the face of its row, and Done is the next
   await page.locator("main .btn.go").getByText("Done", { exact: true }).waitFor();
   // A sender with no name.
   const from = { name: null, address: "no-reply@embassy.example" };
-  await page.route("**/api/watches", async (route) => route.fulfill({ json: (await (await fetch(route.request().url())).json()).map((w) => (w.id === "w-3" ? { ...w, message: { ...w.message, from } } : w)) }));
+  await page.route("**/api/watches", async (route) => route.fulfill({ json: (await (await route.fetch()).json()).map((w) => (w.id === "w-3" ? { ...w, message: { ...w.message, from } } : w)) }));
   await page.reload();
   for (const hash of Object.keys(rows)) await faces(hash, "E");
   await page.unroute("**/api/watches");
   // The mail left the mailbox.
-  await page.route("**/api/watches", async (route) => route.fulfill({ json: (await (await fetch(route.request().url())).json()).map((w) => (w.id === "w-3" ? { ...w, message: null } : w)) }));
+  await page.route("**/api/watches", async (route) => route.fulfill({ json: (await (await route.fetch()).json()).map((w) => (w.id === "w-3" ? { ...w, message: null } : w)) }));
   await page.reload();
   await page.locator("main").getByText("It is not in your mailbox any more.").waitFor();
   await page.locator("main .btn.go").getByText("Done", { exact: true }).waitFor();
