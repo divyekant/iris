@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { load, until } from "./mount.mjs";
 
 const { Live } = await load("/src/ui/load.svelte.ts");
-const { words, began, drop } = await load("/src/ui/words.svelte.ts");
+const { words } = await load("/src/ui/words.svelte.ts");
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 test("a late answer never puts back an older state", async () => {
@@ -144,11 +144,7 @@ test("each answer with the state of now ends an old failure, also the answer to 
 
 test("the words of the person stay with their thing", async () => {
   const field = words("c-4");
-  assert.deepEqual([field.text, began("c-4")], ["", false]);
+  assert.equal(field.text, "");
   field.text = "Hi Dana";
-  assert.deepEqual([words("c-4").text, began("c-4"), words("c-5").text], ["Hi Dana", true, ""]);
-  field.text = "  ";
-  assert.equal(began("c-4"), false);
-  drop("c-4");
-  assert.equal(words("c-4").text, "");
+  assert.deepEqual([words("c-4").text, words("c-5").text], ["Hi Dana", ""]);
 });

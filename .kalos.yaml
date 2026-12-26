@@ -81,7 +81,7 @@ brands:
         on_primary: "#ffffff"
       typography:
         font_family: "Inter, system-ui, sans-serif"
-    # The new look (docs/specs/2026-12-25-new-look.md). Card R6-47 gives these palettes the names dark and light.
+    # The client (docs/specs/2026-12-25-new-look.md). The project site and the start pages of the Mac app use the two palettes above. Card R6-51 gives these ones the names dark and light.
     look_dark:
       colors:
         primary: "#a998ff"

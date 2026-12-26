@@ -1,6 +1,6 @@
 import { access } from "./access.svelte.ts";
 import { startOfNextDay, today } from "./act";
-import type { Account, Brief, Item, MatterForm, Money, Party, Section, Status } from "./api";
+import type { Account, Item, Money, Party, Status } from "./api";
 
 export function party(p: Party | undefined): string {
   if (!p) return "";
@@ -14,11 +14,6 @@ export function initials(p: Party | undefined): string {
   if (!p || p.kind === "self") return "Y";
   const words = (p.name || name.split("@")[0]).split(/[\s._-]+/).filter(Boolean);
   return words.slice(0, 2).map((w) => w[0].toUpperCase()).join("") || "?";
-}
-
-/** A key for a party that two senders with the same name do not share. */
-export function partyKey(p: Party | undefined): string {
-  return p?.sender ?? p?.address ?? party(p);
 }
 
 export function money(m: Money | undefined): string {
@@ -66,13 +61,8 @@ export function due(item: Item, now = new Date(), zone: string | null | undefine
   return { text: `due ${words}`, tone: days <= 2 ? "soon" : "" };
 }
 
-/** The commitments of `items` that are due in 2 days or less, or late, on the day of `now` in the time zone of the owner. */
-export function dueSoon(items: Item[], now = new Date(), zone: string | null | undefined = access.zone): Item[] {
-  return items.filter((item) => !!due(item, now, zone)?.tone);
-}
-
 /** Time left until a date-time, as words: "in 9 minutes". Null after the time. */
-export function timeLeft(value: string | undefined, now = new Date()): string | null {
+function timeLeft(value: string | undefined, now = new Date()): string | null {
   if (!value) return null;
   const ms = Date.parse(value) - now.getTime();
   if (!(ms > 0)) return null;
@@ -98,17 +88,6 @@ export function nextExpiry(items: Item[], now: Date): string | undefined {
     .map((i) => i.expires)
     .filter((e): e is string => !!e)
     .sort((a, b) => Date.parse(a) - Date.parse(b))[0];
-}
-
-/**
- * The Signals of the brief at `now` (spec 1 section 8): a signal leaves at its expiry, and a live
- * login code shows at the top, not in the rows. `next` is the first expiry still to come.
- */
-export function signals(section: Section, now: Date) {
-  const live = unexpired(section.items, now);
-  const codes = live.filter((i) => liveCode(i, now));
-  const next = nextExpiry(live, now);
-  return { codes, rows: live.filter((i) => !codes.includes(i)), count: section.count - (section.items.length - live.length), next };
 }
 
 /** The origin source of an item: the message that made it (spec 1 section 6.1). */
@@ -161,24 +140,12 @@ const WORDS = ["no", "one", "two", "three", "four", "five", "six", "seven", "eig
 export const count = (n: number, one: string, many: string) => `${WORDS[n] ?? n.toLocaleString("en-US")} ${n === 1 ? one : many}`;
 export const capital = (s: string) => s[0].toUpperCase() + s.slice(1);
 
-/** The members of a matter by form: "Two records, one conversation". */
-export function matterCounts(counts: Partial<Record<MatterForm, number>>): string {
-  const forms: MatterForm[] = ["record", "conversation", "commitment", "signal"];
-  const text = forms.filter((f) => (counts[f] ?? 0) > 0).map((f) => count(counts[f] ?? 0, f, `${f}s`)).join(", ");
-  return text ? capital(text) : "No items now";
-}
-
 /** The start of the next local day, as an ISO date-time: the first midnight of the owner or of the browser. */
 export function nextDay(now = new Date(), zone: string | null | undefined = access.zone): string {
   const browser = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1).getTime();
   // No zone, or an unknown zone: the midnight of the browser.
   const owner = startOfNextDay(now, zone) ?? browser;
   return new Date(Math.min(browser, owner)).toISOString();
-}
-
-export function greeting(now = new Date()): string {
-  const h = now.getHours();
-  return h < 5 ? "Good evening." : h < 12 ? "Good morning." : h < 18 ? "Good afternoon." : "Good evening.";
 }
 
 /** Copy a text. Returns false when the browser refuses, so the view can say so. */
@@ -190,26 +157,6 @@ export async function copyText(text: string, clipboard: Pick<Clipboard, "writeTe
   } catch {
     return false;
   }
-}
-
-/** The first lines of the brief: what needs you, in words. */
-export const NOTHING = "Nothing needs you now.";
-
-export function summary(brief: Brief): string {
-  // Use the section counts, not the items: the API gives at most 200 items of a section.
-  const talks = brief.conversations.count;
-  const parts = [];
-  const review = brief.review?.actions ?? 0;
-  if (review) parts.push(`${capital(count(review, "change waits", "changes wait"))} for your review.`);
-  if (brief.you_owe.count) parts.push(`You owe ${count(brief.you_owe.count, "thing", "things")}.`);
-  if (brief.owed_to_you.count) parts.push(`${capital(count(brief.owed_to_you.count, "thing is", "things are"))} owed to you.`);
-  if (talks) parts.push(`${capital(count(talks, "conversation waits", "conversations wait"))} for you.`);
-  // An API with the stranger gate counts the senders that wait for an answer.
-  const gate = brief.gate?.count;
-  const odd = brief.strangers.count;
-  if (gate) parts.push(`${capital(count(gate, "sender that you do not know waits", "senders that you do not know wait"))} for an answer.`);
-  else if (odd && gate === undefined) parts.push(`${capital(count(odd, "item is from a sender", "items are from senders"))} you do not know.`);
-  return parts.length ? parts.join(" ") : NOTHING;
 }
 
 /** The accounts whose first sync is not complete (spec 1 section 4.2): the brief then covers only the mail fetched so far. */
@@ -264,27 +211,11 @@ export function accountNames(accounts: Pick<Account, "id" | "address">[]): Recor
   return Object.fromEntries(accounts.map((a, i) => [`a-${a.id}`, pick(lower[i])]));
 }
 
-/** The home view: the setup flow until there is something to show, then the brief. */
-export function home(status: Status, view: "home" | "brief" = "home"): "setup" | "brief" {
-  if (status.accounts.length === 0) return "setup";
-  // The Brief link of the header opens the brief also while the first sync has no understood mail.
-  if (view === "brief") return "brief";
-  const ready = status.accounts.some((a) => a.mirror_ready_at);
-  // Spec 1 section 4.2: the first brief shows during the first sync, from the mail fetched so far.
-  return ready || status.messages.understood > 0 ? "brief" : "setup";
-}
-
 /** Add a next page to a list. Keyset paging can repeat an item, and a keyed list must not show an ID twice. */
 export function addPage<T extends { id: string }>(items: T[], more: T[]): T[] {
   const seen = new Set(items.map((i) => i.id));
   return [...items, ...more.filter((i) => !seen.has(i.id))];
 }
-
-/**
- * True when no model is set and the understanding step marked live mail as waiting for one (issue 740):
- * only the fixed rules read mail. Drafts and gone mail never count (the engine gives `waits_model`).
- */
-export const needsModel = (status: Status | null): boolean => status?.model === false && (status.waits_model ?? 0) > 0;
 
 /** The size of a file in short words: "820 B", "12 KB", "2.4 MB". */
 export function bytes(n: number): string {

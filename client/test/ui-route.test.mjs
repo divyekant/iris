@@ -1,4 +1,4 @@
-// The addresses of the new look, and the way from each address of the old look
+// The addresses of Iris, and the way from each address of the old look
 // (docs/specs/2026-12-25-new-look.md, "Addresses").
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -6,9 +6,8 @@ import { readFileSync } from "node:fs";
 import { load } from "./render.mjs";
 
 const { address, NAMES, parse, PLACES } = await load("/src/ui/route.ts");
-const oldRoute = await load("/src/route.ts");
 
-test("an address of the new look says the place, the list and the page", () => {
+test("an address says the place, the list and the page", () => {
   for (const [hash, place, list, page] of [
     ["#/brief", "brief", "", ""],
     ["#/brief/c-4", "brief", "", "c-4"],
@@ -39,13 +38,6 @@ test("each address of the old look opens the same thing", () => {
     ["#/rules", "#/settings/rules"], ["#/accounts", "#/settings/accounts"], ["#/measures", "#/settings/measures"], ["#/setup", "#/brief/setup"],
     ["#/write", "#/brief/write"], ["#/write/t-4", "#/brief/write/t-4"], ["#/write/d-9", "#/brief/write/d-9"],
   ]) assert.equal(address(parse(from)), to, from);
-});
-
-test("each view of the old look has an address in the new look", () => {
-  // The menu of the old look names each of its views.
-  const views = [...oldRoute.NAV, ...oldRoute.MORE.flatMap((g) => g.views)].map(([link]) => link);
-  assert.ok(views.length > 12);
-  for (const link of views) if (link !== "#/brief" && link !== "#/review") assert.notEqual(address(parse(link)), "#/brief", link);
 });
 
 test("a text that is no address opens the nearest list and never a page", () => {

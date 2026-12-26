@@ -1,4 +1,4 @@
-// The topics in the new look (src/ui/places/Topics.svelte, TopicPage.svelte), on the fixtures dev server.
+// The topics (src/ui/places/Topics.svelte, TopicPage.svelte), on the fixtures dev server.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { DESKTOP, held, misfits, PHONE, serve } from "./ui-page.mjs";

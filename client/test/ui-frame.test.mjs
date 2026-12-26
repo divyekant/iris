@@ -1,4 +1,4 @@
-// The frame of the new look in headless Chromium, on the fixtures dev server: the places, the
+// The frame of Iris in headless Chromium, on the fixtures dev server: the places, the
 // addresses, the way back, and the two layouts (docs/specs/2026-12-25-new-look.md, "The frame").
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -13,23 +13,19 @@ const list = (page, name) => page.getByRole("region", { name, exact: true });
 const nav = (page, call, ...args) => page.evaluate(async ([call, args]) => (await import("/src/ui/nav.svelte.ts"))[call](...args), [call, args]);
 const later = (page, hash) => page.waitForFunction((h) => location.hash === h, hash);
 
-test("the new look is the default, the parameter starts the old one, and the browser keeps it", async () => {
-  const context = await browser.newContext(DESKTOP);
-  const page = await context.newPage();
-  const loaded = async () => (await page.evaluate(() => performance.getEntriesByType("resource").map((r) => new URL(r.name).pathname))).filter((p) => p.startsWith("/src/"));
-  await page.goto(base + "#/brief");
-  await places(page).waitFor();
-  assert.ok(!(await loaded()).some((p) => p.startsWith("/src/views/") || p === "/src/tokens.css"), "The new look loads no view of the old one.");
-  await page.goto(base + "?look=old#/brief");
-  const old = page.getByRole("navigation", { name: "Views" });
-  await old.waitFor();
-  assert.ok(!(await loaded()).some((p) => p.startsWith("/src/ui/")), "The old look loads no file of the new one.");
-  await page.goto("about:blank");
-  await page.goto(base);
-  await old.waitFor();
-  await page.goto(base + "?look=new");
-  await places(page).waitFor();
-  await context.close();
+test("a browser that kept the choice of the old look, and an address that asks for it, open Iris", async () => {
+  for (const [kept, path] of [["old", ""], ["old", "?look=old"], ["", "?look=old"]]) {
+    const context = await browser.newContext(DESKTOP);
+    if (kept) await context.addInitScript(() => (localStorage["iris.look"] = localStorage["iris.look.2"] = "old"));
+    const page = await context.newPage();
+    const errors = [];
+    page.on("pageerror", (e) => errors.push(String(e)));
+    await page.goto(`${base}${path}#/brief`);
+    await places(page).waitFor({ timeout: 10_000 });
+    await list(page, "Brief").waitFor();
+    assert.deepEqual(errors, []);
+    await context.close();
+  }
 });
 
 test("desktop: the four places and Write, with the open place marked", async () => {
@@ -418,7 +414,7 @@ test("another page of Iris does not stop the hold of a final step, and a reload 
 test("with no open page, the iris stands in the middle, above its words", async () => {
   for (const width of [900, 1280, 1920]) {
     const page = await browser.newPage({ viewport: { width, height: 800 }, reducedMotion: "reduce" });
-    await page.goto(`${base}?look=new#/activity/jobs`);
+    await page.goto(`${base}#/activity/jobs`);
     await page.getByRole("heading", { level: 1, name: "Pick one on the left." }).waitFor();
     const [room, eye, words] = await page.locator(".rest").evaluate((rest) => [rest, rest.querySelector(".eye"), rest.querySelector("h1")].map((e) => {
       const at = e.getBoundingClientRect();
@@ -431,7 +427,7 @@ test("with no open page, the iris stands in the middle, above its words", async 
 
 test("a title of a row and of the empty page does not end with one lone word", async () => {
   const page = await browser.newPage({ viewport: { width: 900, height: 800 }, reducedMotion: "reduce" });
-  await page.goto(`${base}?look=new#/activity/jobs`);
+  await page.goto(`${base}#/activity/jobs`);
   const words = page.getByRole("heading", { level: 1, name: "Pick one on the left." });
   await words.waitFor();
   /** The lines of this text, as the browser draws them. */
@@ -470,7 +466,7 @@ test("no page and no list says a time before the zone of the owner is there, and
       const gate = held(new Promise((done) => (go = done)));
       await page.route("**/api/status", async (route) => (await gate, end.startsWith("zone") ? route.continue() : end === "error" ? route.fulfill({ status: 500, json: { error: "The store is busy." } }) : undefined));
       if (end === "zone, and no brief") await page.route("**/api/brief", (route) => route.fulfill({ status: 500, json: { error: "The store is busy." } }));
-      await page.goto(`${base}?look=new${hash}`);
+      await page.goto(`${base}${hash}`);
       await places(page).waitFor();
       // Without the wait for the zone, the other answers are on the page now.
       await new Promise((done) => setTimeout(done, 500));

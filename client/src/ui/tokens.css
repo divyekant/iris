@@ -1,5 +1,5 @@
 /*
- * Design tokens of the new look, from .kalos.yaml (palettes `look_dark` and `look_light`).
+ * Design tokens of Iris, from .kalos.yaml (palettes `look_dark` and `look_light`).
  * docs/specs/2026-12-25-new-look.md gives the use of each color. test/ui-tokens.test.mjs checks
  * the values, the count of colors and the contrast. Dark is the default. The light palette applies
  * when the system asks for light.

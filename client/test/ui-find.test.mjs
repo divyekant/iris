@@ -1,4 +1,4 @@
-// Find in the new look: what a text means, the rows of its results, and the view in headless
+// Find: what a text means, the rows of its results, and the view in headless
 // Chromium (docs/specs/2026-12-25-new-look.md, "Find").
 import { test } from "node:test";
 import assert from "node:assert/strict";

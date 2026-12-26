@@ -1,4 +1,4 @@
-// What the `ui-*` tests of the settings share: a page of the new look, with answers of the engine that the test chooses.
+// What the `ui-*` tests of the settings share: a page of Iris, with answers of the engine that the test chooses.
 import * as fixtures from "../dev/fixtures.ts";
 import { serve } from "./ui-page.mjs";
 
@@ -12,7 +12,7 @@ export const row = (page, name) => page.locator(".list").getByRole("button", { n
 export async function settings(name) {
   const { start: open } = await serve(name);
   /**
-   * Open the new look at `hash`. `api` answers for the engine: a path such as "policy" or "POST policy/mode", and
+   * Open Iris at `hash`. `api` answers for the engine: a path such as "policy" or "POST policy/mode", and
    * its answer, a pair of a status and an answer, or a function of the body and the address that gives one. Each POST is in `page.sent`,
    * but not the test of the saved key that Settings starts by itself, except when the test answers it.
    */
@@ -32,7 +32,7 @@ export async function settings(name) {
       await route.fulfill({ status, json });
     });
     if (options.clock) await page.clock.install();
-    await page.goto(new URL(`/?look=new${hash}`, page.url()).href);
+    await page.goto(new URL(`/${hash}`, page.url()).href);
     return page;
   };
 }

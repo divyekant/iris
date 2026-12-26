@@ -1,4 +1,4 @@
-// The rules in the words of the new look (spec 2 section 6.2): one sentence for each rule, and what
+// The rules in the words of Iris (spec 2 section 6.2): one sentence for each rule, and what
 // changes without it. The name of a rule is text of the person or of Iris, so it is not in here.
 import type { LedgerEntry, Policy, Proposal, Rule } from "../api";
 import { list } from "../rules";

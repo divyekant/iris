@@ -16,7 +16,7 @@ async function start(options, rules, where = "job/new", now = NOW) {
   page.on("pageerror", (e) => page.errors.push(String(e)));
   await page.clock.install({ time: now });
   const at = await engine(page, { doc: null, ...rules });
-  await page.goto(`${base}?look=new#/brief/${where}`);
+  await page.goto(`${base}#/brief/${where}`);
   await page.getByRole("heading", { level: 1, name: "New job" }).waitFor();
   return { page, at, paths: () => at.calls.map(([path]) => path) };
 }
@@ -184,7 +184,7 @@ test("a thing that has a job opens it, and a thing that Iris does not have says 
   await end(page);
   const other = await browser.newPage(DESKTOP);
   await engine(other, { fail: ({ path }) => (path.startsWith("items/c-9") ? 404 : 0) });
-  await other.goto(`${base}?look=new#/brief/give/c-9`);
+  await other.goto(`${base}#/brief/give/c-9`);
   await other.getByText("Iris does not have this any more.").waitFor();
   await other.close();
 });

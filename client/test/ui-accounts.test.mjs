@@ -1,4 +1,4 @@
-// The accounts in the new look: how the copy goes, the commands of a sign-in, and the removal of an account.
+// The accounts: how the copy goes, the commands of a sign-in, and the removal of an account.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { load } from "./render.mjs";

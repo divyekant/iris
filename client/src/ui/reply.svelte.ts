@@ -899,6 +899,6 @@ export function mailOf(draft?: DraftContent, { every = 2000 } = {}): Reply {
   const accounts = $derived(having(at.status.data));
   // It leaves from the first account that can send.
   const account = $derived((accounts.find((a) => a.state !== "read_only" && a.state !== "needs_sign_in") ?? accounts[0])?.id);
-  const start = $derived<ReplyStart | undefined>(account === undefined ? undefined : { account: `a-${account}`, parent: { id: "", from: {}, date: null, text: null }, to: [], cc: [], subject: "", topic: "", conversation: [], earlier: 0 });
+  const start = $derived<ReplyStart | undefined>(account === undefined ? undefined : { account: `a-${account}`, parent: { id: "", from: {}, text: null }, to: [], cc: [], subject: "", topic: "", conversation: [], earlier: 0 });
   return seat(writePlace(draft?.draft ?? "new"), every, at, () => new Reply("", false, draft), () => start);
 }

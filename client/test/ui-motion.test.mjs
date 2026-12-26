@@ -1,4 +1,4 @@
-// The motion of the new look in headless Chromium, on the page dev/parts.html of the dev server.
+// The motion of Iris in headless Chromium, on the page dev/parts.html of the dev server.
 // A test stops the clock of all animations, so it sees the same frame on each computer.
 import { test } from "node:test";
 import assert from "node:assert/strict";

@@ -201,10 +201,6 @@ The web client has four places:
 | Activity | What Iris and your agents do and did, with Undo, the Outbox, and Stop |
 | Settings | What Iris may do, your rules, the accounts, the AI, and how much Iris helps |
 
-To see the client of before, add `?look=old` to the address: `http://127.0.0.1:4800/?look=old`.
-The browser keeps this choice until you open the address with `?look=new`. A later
-release removes the old client.
-
 ## Read the mirror
 
 These commands read the store. Add `--json` to get the JSON of the local API: one JSON document for one

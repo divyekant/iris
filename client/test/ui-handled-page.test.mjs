@@ -30,7 +30,7 @@ async function start(options, hash, answers) {
     const body = typeof answer === "function" ? answer(url.searchParams) : path === "brief" ? { ...fixtures.brief, ...answer } : answer;
     return route.fulfill({ status: body.error ? 500 : 200, json: body });
   });
-  await page.goto(`${base}?look=new${hash}`);
+  await page.goto(`${base}${hash}`);
   return page;
 }
 const button = (page, name) => page.getByRole("button", { name, exact: true });

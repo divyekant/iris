@@ -1,4 +1,4 @@
-// Receipts and files in the new look (src/ui/records.ts, src/ui/places/Records.svelte, TypePage.svelte, RecordPage.svelte), and "Add to a topic".
+// Receipts and files (src/ui/records.ts, src/ui/places/Records.svelte, TypePage.svelte, RecordPage.svelte), and "Add to a topic".
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { load } from "./mount.mjs";

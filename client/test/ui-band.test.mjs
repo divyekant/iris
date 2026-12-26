@@ -1,4 +1,4 @@
-// The band of the new look in a browser (client/src/ui/parts/Band.svelte): Iris is stopped, and Iris does not answer.
+// The band of Iris in a browser (client/src/ui/parts/Band.svelte): Iris is stopped, and Iris does not answer.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { atPress, DESKTOP, held, misfits, PHONE, serve } from "./ui-page.mjs";
@@ -35,7 +35,7 @@ async function start(options = DESKTOP, hash = "#/brief", at = {}) {
     if (name === "outbox") return route.fulfill({ json: { sending: { on: true, since: NOW }, count: at.sends.length, sends: at.sends, next: null } });
     return route.continue();
   });
-  await page.goto(`${base}?look=new${hash}`);
+  await page.goto(`${base}${hash}`);
   await page.locator(".list h1").waitFor();
   return page;
 }

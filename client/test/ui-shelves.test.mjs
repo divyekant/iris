@@ -1,4 +1,4 @@
-// The full lists of Find in the new look: what stands on each shelf, and the lists in headless
+// The full lists of Find: what stands on each shelf, and the lists in headless
 // Chromium (docs/specs/2026-12-25-new-look.md, "Find").
 import { test } from "node:test";
 import assert from "node:assert/strict";

@@ -1,5 +1,5 @@
-// Checks the design tokens of the new look (src/ui/tokens.css) against .kalos.yaml, the
-// contrast of each text on each surface, and the sizes in the CSS of the new look.
+// Checks the design tokens of Iris (src/ui/tokens.css) against .kalos.yaml, the
+// contrast of each text on each surface, and the sizes in the CSS of Iris.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
@@ -53,7 +53,7 @@ const styles = (f) => {
   return (f.endsWith(".css") ? text : (text.match(/<style>([\s\S]*)<\/style>/)?.[1] ?? "")).replace(/\/\*[\s\S]*?\*\//g, "");
 };
 
-test("each size in the CSS of the new look is on the grid", () => {
+test("each size in the CSS of Iris is on the grid", () => {
   assert.ok(files.length > 3);
   for (const f of files)
     for (const [text, size] of styles(f).matchAll(/(?<![\w.#-])(\d*\.?\d+)px/g)) {
@@ -63,18 +63,11 @@ test("each size in the CSS of the new look is on the grid", () => {
     }
 });
 
-test("each token that the new look uses exists, and each font size is from the scale", () => {
+test("each token that the client uses exists, and each font size is from the scale", () => {
   const known = new Set([...css.matchAll(/(--[\w-]+):/g)].map((m) => m[1]));
   for (const f of files) {
     const own = new Set([...styles(f).matchAll(/(--[\w-]+):/g)].map((m) => m[1]));
     for (const [, name] of styles(f).matchAll(/var\((--[\w-]+)/g)) assert.ok(known.has(name) || own.has(name), `${f}: ${name}`);
     if (f !== "tokens.css") for (const [text] of styles(f).matchAll(/font-size: [^;]+/g)) assert.match(text, /var\(--font-size-/, f);
   }
-});
-
-// The two looks have tokens with the same name. A build with both in one page would mix them.
-test("the new look uses no CSS of the old look", () => {
-  for (const f of readdirSync(dir, { recursive: true }).filter((f) => /\.(svelte|ts)$/.test(f)))
-    for (const [, from] of readFileSync(new URL(f, dir), "utf8").matchAll(/(?:from|import) "((?:\.\.\/)+[^"]+)"/g))
-      if (!new URL(from, new URL(f, dir)).href.startsWith(dir.href)) assert.doesNotMatch(from, /\.css$|views\/|\.svelte$/, `${f} loads ${from}`);
 });

@@ -527,3 +527,18 @@ test("the body of a request can be any text: only a JSON object goes on, with th
   }
   assert.ok(Object.values(seen).every((n) => n > 200), JSON.stringify(seen));
 });
+
+test("a list has the time when the mail of each thing came, as the search has it, and not the time when Iris made the thing", async () => {
+  const mails = new Map((await get("search?q=")).messages.map((m) => [m.id, m.received]));
+  let other = 0;
+  for (const form of ["commitment", "feed", "signal", "conversation", "record"]) {
+    const { items, mailed } = await get(`items?form=${form}`);
+    for (const item of items) {
+      const came = mails.get(item.sources.find((s) => s.role === "origin")?.message);
+      if (!came) continue;
+      assert.equal(mailed[item.id], came, item.id);
+      if (item.created !== came) other++;
+    }
+  }
+  assert.ok(other > 0, "no thing of the fixtures is newer than its mail");
+});

@@ -25,7 +25,7 @@ edit an old entry. If a decision changes, add a new entry that names the old one
 - Effect: This decision replaces the palette, the top bar, the tabs and the menu of
   D13. The voice font and the type scale stay. The new client grew next to the old
   one until each function had its place. It is the default since card R6-44, and
-  `?look=old` starts the old one until card R6-47 deletes it.
+  card R6-47 deleted the old one.
 - Options not chosen: a change of the old views in place, one large PR, the View
   Transitions API and a component library. The spec gives the reasons.
 - Number: the table of D12 has the choices D1 to D38, so the next free number is D39.
