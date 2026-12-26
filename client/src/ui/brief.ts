@@ -36,6 +36,8 @@ export type Thing = {
   id: string;
   title: string;
   sub: string;
+  /** Who must do it, or waits for it: the full name. No code cuts a name out of `sub`. */
+  who?: string;
   /** The second line is a sentence of a mail. */
   said?: boolean;
   /** What Iris says about the row itself, on a line of its own. */
@@ -130,12 +132,12 @@ function troubles({ brief, status, policy }: Sources): Thing[] {
 const ready = (item: Item) => item.ready?.includes("draft");
 
 function commitment(item: Item, now: Date): Thing {
-  const who = other(item);
+  const who = party(other(item));
   // The amount and its currency stay on one line.
-  const sub = parts(who && party(who), money(item.amount).replace(" ", "\u00a0"));
+  const sub = parts(who, money(item.amount).replace(" ", "\u00a0"));
   const chip = dueChip(item.due, now);
   const mine = item.direction === "you_owe";
-  return { id: item.id, title: item.title, sub: ready(item) ? [sub, mine ? "Draft ready" : "Reminder ready"].filter(Boolean).join(". ") : sub, face: faceOf(item), chip: mine ? chip : calm(chip), of: mine ? "todo" : "promised" };
+  return { id: item.id, title: item.title, who, sub: ready(item) ? [sub, mine ? "Draft ready" : "Reminder ready"].filter(Boolean).join(". ") : sub, face: faceOf(item), chip: mine ? chip : calm(chip), of: mine ? "todo" : "promised" };
 }
 
 /**
@@ -510,8 +512,7 @@ export function sum({ name, things: [first], count }: Group): string {
   if (!first) return "";
   if (name === "Later" && count > 1) return `${count.toLocaleString("en-US")} things come back`;
   const late = name === "You wait for" && first.chip && / late$/.test(first.chip.text);
-  const who = first.sub.split(/[.,]/)[0];
-  if (late && who) return `${who} is ${first.chip?.text}`;
+  if (late && first.who) return `${first.who} is ${first.chip?.text}`;
   return count > 1 ? `${first.title.replace(/\?$/, "")}, and ${count - 1} more` : first.title;
 }
 

@@ -5,6 +5,7 @@ import { DESKTOP, misfits, NEVER, PHONE, serve } from "./ui-page.mjs";
 
 const { at } = await serve("person");
 const MARIA = "#/brief/p-71";
+const MAIL = "maria@brightpath.example";
 const button = (page, name) => page.getByRole("button", { name, exact: true });
 /** The buttons of the answers, from left to right, and "go" for the violet one. */
 const steps = (page) => page.locator(".answers .btn, .dock .btn").evaluateAll((all) => all.map((b) => [b.textContent.trim(), b.classList.contains("go") ? "go" : ""]));
@@ -12,6 +13,8 @@ const row = (page, id) => page.locator(`.list [data-k="r:${id}"]`);
 const count = (page) => page.locator(".list .eye text").first().textContent();
 const counts = (page, n) => page.waitForFunction((n) => document.querySelector(".list .eye text")?.textContent === n, n);
 const text = (page) => page.locator("article.page").innerText();
+/** The line above the name of the sender. */
+const above = (page) => page.locator("article.page .who .line").innerText();
 const writes = (page) => page.sent.map(([name, body]) => [name, ...Object.values(body ?? {})].join(" "));
 /** Another person has the name of a person that you know. */
 const twin = (s) => ({ ...s, name: "Dana Whitfield", address: "dana.whitfield@mailbox.example", known_as: "dana@northwind.example" });
@@ -24,6 +27,7 @@ for (const [name, size] of [["desktop", DESKTOP], ["phone", PHONE]]) {
     assert.deepEqual(await steps(page), [["Later", ""], ["Ignore", ""], ["Accept", "go"]]);
     await button(page, "Accept").click();
     await page.getByText("You accepted this sender", { exact: true }).waitFor();
+    assert.equal(await above(page), MAIL);
     assert.match(await row(page, "p-71").innerText(), /\nAccepted$/);
     assert.equal(await count(page), "18");
     await button(page, "Undo").waitFor();
@@ -44,6 +48,7 @@ for (const [name, size] of [["desktop", DESKTOP], ["phone", PHONE]]) {
     await button(page, "Ignore").click();
     await page.getByText("You ignored this sender", { exact: true }).waitFor();
     assert.match(await text(page), /The sender does not see that\./);
+    assert.equal(await above(page), MAIL);
     assert.match(await row(page, "p-71").innerText(), /\nIgnored$/);
     await button(page, "Undo").click();
     await button(page, "Ignore").waitFor();
@@ -345,6 +350,9 @@ test("a sentence of Iris has no word of the name that a sender chose: it can be 
   const page = await at(DESKTOP, {}, "#/brief/p-73");
   await page.getByRole("heading", { name: "billing@vendorhub.example" }).waitFor();
   assert.match(await text(page), /Accept lets this address into your brief\. Ignore keeps it out\./);
+  await button(page, "Accept").click();
+  await page.getByText("You accepted this address", { exact: true }).waitFor();
+  assert.equal(await above(page), "", "The title says the address already.");
   await page.close();
 });
 
@@ -391,7 +399,7 @@ test("a sender that you trust after a hold has its way back", async () => {
   let answer = "trusted";
   const page = await at(DESKTOP, { "senders/p-71": (s) => ({ ...s, kind: answer ? "person" : "hostile", answer }), "POST senders/p-71/reopen": () => ((answer = null), {}) }, MARIA);
   await page.getByText("You said that this sender is safe", { exact: true }).waitFor();
-  assert.match(await text(page), /maria@/);
+  assert.equal(await above(page), MAIL);
   await button(page, "Undo").click();
   await page.getByText("Iris keeps this address out of your brief").waitFor();
   assert.equal(await button(page, "Undo").count(), 0);
