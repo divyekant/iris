@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { load } from "./render.mjs";
-import { DESKTOP, misfits, PHONE } from "./ui-page.mjs";
+import { atPress, DESKTOP, misfits, PHONE } from "./ui-page.mjs";
 import { policy, row, settings } from "./ui-settings.mjs";
 import * as fixtures from "../dev/fixtures.ts";
 
@@ -209,7 +209,7 @@ test("when Iris does not know if it is stopped, the page says so and looks again
   await button("Stop Iris").click();
   await page.getByRole("status").filter({ hasText: "Iris did not answer the Stop. Try again" }).waitFor();
   // The Stop came through, although its answer was lost.
-  answer = { stopped: true, since: "2026-11-17T10:00:00Z", live: 0, busy: false };
+  await atPress(page, () => (answer = { stopped: true, since: "2026-11-17T10:00:00Z", live: 0, busy: false }));
   await button("Check again").focus();
   await page.keyboard.press("Enter");
   await button("Resume").waitFor();

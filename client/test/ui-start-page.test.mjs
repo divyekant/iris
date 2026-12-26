@@ -1,7 +1,7 @@
 // The first start (client/src/ui/places/Start.svelte) in a browser, with an engine that the test moves on.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { DESKTOP, misfits, PHONE, serve } from "./ui-page.mjs";
+import { atPress, DESKTOP, misfits, PHONE, serve } from "./ui-page.mjs";
 
 const { browser, base } = await serve("ui-start-page");
 const READY = "2026-11-16T08:00:00Z";
@@ -260,7 +260,7 @@ test("when a read fails after the first one, the step says that it can be old, a
     await page.getByText("This page can be old").waitFor();
     await page.getByText("Iris could not read how far the copy is again. The store is busy.").waitFor();
     if (kept === "read") assert.equal(await page.getByLabel("API key").inputValue(), "sk-test");
-    page.engine.broken = false;
+    await atPress(page, () => (page.engine.broken = false));
     await press(page, "Try again");
     await page.getByText("This page can be old").waitFor({ state: "detached" });
     await page.done();

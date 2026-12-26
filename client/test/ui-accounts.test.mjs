@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { load } from "./render.mjs";
-import { DESKTOP, misfits, PHONE } from "./ui-page.mjs";
+import { atPress, DESKTOP, misfits, PHONE } from "./ui-page.mjs";
 import { row, settings } from "./ui-settings.mjs";
 import * as fixtures from "../dev/fixtures.ts";
 
@@ -160,7 +160,7 @@ test("a refused removal gives the reason, and a lost answer is not called remove
   assert.equal(page.sent.length, 3);
   assert.deepEqual(page.sent.at(-1), ["accounts/1/remove", { address: "you@example.com" }]);
   // The removal came through: the next status ends the doubt.
-  now = status(work);
+  await atPress(page, () => (now = status(work)));
   await pane(page, "Check again").click();
   await page.getByText("You removed this account").waitFor();
   assert.equal(await page.getByRole("alert").count(), 0);
