@@ -175,7 +175,12 @@ test("the list of the files has no answer: after Look again, a step on the mail 
   await button(page, "Let it in").click();
   await done.waitFor();
   assert.ok(kept.length, "The page asked for the files.");
-  await Promise.all(kept.map((r) => r.abort()));
+  await Promise.all(kept.map((r) => r.continue()));
+  await page.unroute("**/api/messages/m-9101/files");
+  // The next tests need the mail as it was.
+  await done.getByRole("button", { name: "Undo" }).click();
+  await look(page);
+  await button(page, "Let it in").waitFor();
   await page.close();
 });
 
