@@ -38,7 +38,7 @@ export function reader(): (id: string | undefined) => Promise<Origin> {
     if (had && !list) throw new Error("Iris got no answer about this mail.");
     const now = list?.messages[0];
     // Iris can learn since then that a company sent the mail. The list says so, and the face follows with no new read.
-    if (had && now && !now.gone && now.sender_kind !== had.mail.sender_kind) had.mail = { ...had.mail, sender_kind: now.sender_kind };
+    if (had && now && !now.gone && now.sender_kind && now.sender_kind !== had.mail.sender_kind) had.mail = { ...had.mail, sender_kind: now.sender_kind };
     const is = now?.gone ? "gone" : !!now?.held;
     if (had && !danger(had.mail).waits && is === had.is) return { mail: had.mail };
     const at = moment();
