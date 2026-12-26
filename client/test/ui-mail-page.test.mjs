@@ -161,6 +161,24 @@ test("spam and a mail that left the mailbox have no step that cannot work", asyn
   await gone.close();
 });
 
+test("the list of the files has no answer: after Look again, a step on the mail works all the same", async () => {
+  const page = await start(PHONE, "m-9101");
+  await button(page, "Let it in").click();
+  const done = page.getByRole("status").filter({ hasText: "You let this mail in" });
+  await done.waitFor();
+  await done.getByRole("button", { name: "Undo" }).click();
+  await page.getByText("Iris reads this mail again now.").waitFor();
+  await page.still();
+  const kept = [];
+  await page.route("**/api/messages/m-9101/files", (r) => void kept.push(r));
+  await button(page, "Look again").click();
+  await button(page, "Let it in").click();
+  await done.waitFor();
+  assert.ok(kept.length, "The page asked for the files.");
+  await Promise.all(kept.map((r) => r.abort()));
+  await page.close();
+});
+
 test("a mail whose links Iris did not check yet has no link and no reply", async () => {
   const page = await start(DESKTOP, "m-9109");
   assert.match(await page.locator(".box.look").innerText(), /^Iris checks this mail\nIris did not check its links yet\. They stay closed until Iris knows that they are safe\.$/);

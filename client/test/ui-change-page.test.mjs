@@ -63,12 +63,14 @@ test("a part: a no is final, so the answer waits for 5 seconds, also when the pe
   assert.equal(await label.getAttribute("aria-checked"), "false", "The person keeps what they chose.");
   await button(page, "Approve 1 of 2").click();
   await button(page, "Find").click();
-  await page.clock.runFor(2000);
+  await page.clock.runFor(1000);
   await button(page, "Brief").click();
   await says(page, "You approved a part");
   await button(page, "Undo").waitFor();
-  await page.clock.runFor(4000);
-  await button(page, "Undo").waitFor({ state: "detached" });
+  assert.equal(sent("/decide").length, 0, "The answer waits.");
+  await page.clock.runFor(4500);
+  // The other part then has an Undo of its own, when Iris made that change.
+  await until(() => sent("/decide").length);
   await comes(page, /Iris made the change at/);
   assert.deepEqual(sent("/decide").map(([, { actions }]) => actions.map((a) => a.approve)), [[true, false]]);
   await end(page);
