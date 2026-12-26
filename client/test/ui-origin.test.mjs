@@ -3,7 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { load } from "./mount.mjs";
 
-const { reader } = await load("/src/ui/origin.ts");
+const { entry, reader } = await load("/src/ui/origin.ts");
 
 test("a slow answer of an earlier request never takes the place of a later mail", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
@@ -51,4 +51,22 @@ test("a mail that the page has stays when a new read of it fails, with the dange
     fails = false;
     assert.deepEqual(await read("m-1"), { mail: { ...mail, holds } }, "The next read that works counts.");
   }
+});
+
+test("a mail that the page has gets the face of its sender of now, with no second read of the mail", async (t) => {
+  const was = globalThis.fetch;
+  t.after(() => (globalThis.fetch = was));
+  const json = (body) => new Response(JSON.stringify(body), { headers: { "content-type": "application/json" } });
+  const mail = { id: "m-1", from: { name: "Northwind", address: "billing@northwind.example" }, text: "Hi.", gone: false, hostile: [], holds: [], released: [], items: [] };
+  let kind = "stranger";
+  let reads = 0;
+  globalThis.fetch = async (url) => (String(url).includes("messages?ids=") ? json({ messages: [{ id: "m-1", gone: false, held: false, sender_kind: kind }] }) : (reads++, json({ ...mail, sender_kind: kind })));
+  const read = reader();
+  const square = async () => entry((await read("m-1")).mail).square;
+  assert.equal(await square(), false);
+  kind = "service";
+  assert.equal(await square(), true, "Iris knows now that a company sent the mail.");
+  kind = "person";
+  assert.equal(await square(), false);
+  assert.equal(reads, 1, "The engine counts each read of the mail as an open.");
 });
