@@ -50,7 +50,7 @@
 {#snippet words(parts: Part[])}{#each parts as p, i (i)}{@const real = site(p)}{#if p.href}<a class:said={p.said} href={still ? undefined : p.href} target="_blank" rel="noreferrer">{p.text}<Icon name="outside" size={12} line={2.2} /></a>{#if real}{" "}<small class="fine muted">{real}</small>{/if}{:else if p.said}<mark>{p.text}</mark>{:else}{p.text}{#if real}{" "}<small class="fine muted">(this link goes to {real})</small>{/if}{/if}{/each}{/snippet}
 
 <article class="mail">
-  <Face text={who.face} {square} />
+  <Face {...who.face} />
   <header class="muted">
     <b><Name text={who.name} /></b>
     {#if date}<time class="fine" datetime={date}>{agoAt(date)}</time>{/if}

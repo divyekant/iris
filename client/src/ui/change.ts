@@ -1,10 +1,11 @@
 // The words of a request to change your mailbox (`cs-`): what it asks, what you answered, and what Iris did
 // (docs/spec/02-changeset-policy-ledger.md, section 5). Pure functions, so the tests need no page.
 import type { Action, Changeset, Item, LedgerEntry, Target } from "../api";
-import { capital, daysFrom, initials, other, party } from "../format";
+import { capital, daysFrom, other, party } from "../format";
 import { key, mail, shown, waits } from "../review";
+import { faceOf } from "./brief";
 import { type Letter, writes } from "./letter";
-import { sender } from "./mail";
+import { firm, sender } from "./mail";
 import type { FaceLook } from "./parts/types";
 import { clockTime, shortDay } from "./say";
 
@@ -253,13 +254,13 @@ export type Lined = { id: string; title: string; sub: string; address?: string; 
 const gone = (id: string, title: string): Lined => ({ id, title, sub: "", face: { icon: "mail", square: true }, gone: true });
 export function mailLine(m: Target): Lined {
   if (m.gone) return gone(m.id, "A mail that is not in your mailbox any more");
-  const from = sender(m.from);
-  return { id: m.id, title: from.name, sub: m.subject || "No subject", address: m.from.address ?? undefined, date: m.date, face: { text: from.face } };
+  const from = sender(m.from, false, false, firm(m));
+  return { id: m.id, title: from.name, sub: m.subject || "No subject", address: m.from.address ?? undefined, date: m.date, face: from.face };
 }
 export function thingLine(id: string, item: Item | null): Lined {
   if (!item || item.status === "gone") return gone(id, "A thing that is not in Iris any more");
   const from = other(item);
-  return { id, title: item.title, sub: from ? party(from) : "", face: { text: initials(from) } };
+  return { id, title: item.title, sub: from ? party(from) : "", face: faceOf(item) };
 }
 /** The senders of a change in a few words: "Market Morning, Mail Weekly and more". */
 export function some(lines: Lined[], total: number): string {

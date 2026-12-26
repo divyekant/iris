@@ -4,7 +4,7 @@ import { get, type Item, type ListedMail, type Message, type Party } from "../ap
 import { origin } from "../format";
 import { danger } from "./danger";
 import { moment, type Live } from "./load.svelte.ts";
-import { blocks, type Part } from "./mail";
+import { blocks, firm, type Part } from "./mail";
 import { tell } from "./notice.svelte.ts";
 import type { ThreadMail } from "./parts/Thread.svelte";
 import { patient } from "./sources";
@@ -72,7 +72,7 @@ const untold = (mail: Message): string | undefined =>
   mail.text !== null ? undefined : mail.gone ? "This mail left your mailbox more than 30 days ago, so Iris removed its text." : "Iris did not read this mail yet. Open it again in a few minutes.";
 
 /** The mail for `Thread`. Its sender chose `date`, so the page has the date of the mail provider. */
-export const entry = (mail: Message, said: string[] = [], square = mail.sender_kind === "service", plain = false, shut = false): ThreadMail => ({
+export const entry = (mail: Message, said: string[] = [], square = firm(mail), plain = false, shut = false): ThreadMail => ({
   id: mail.id, from: mail.from, date: mail.received ?? mail.date, text: mail.text ?? "", why: untold(mail), quotes: said, address: true, square, plain, shut, bad: distrusted({ mail }),
 });
 

@@ -3,9 +3,10 @@
   import { untrack } from "svelte";
   import type { Message, Summary } from "../../api";
   import type { Watch } from "../../watches";
-  import { from, shop } from "../brief";
+  import { from } from "../brief";
   import { danger } from "../danger";
   import { live, moment } from "../load.svelte.ts";
+  import { face, firm } from "../mail";
   import { open } from "../nav.svelte.ts";
   import Btn from "../parts/Btn.svelte";
   import Facts from "../parts/Facts.svelte";
@@ -25,12 +26,12 @@
   const alarm = $derived(now && danger(now));
   const bad = $derived(!!alarm?.held);
   // Its row in the brief and in Find has the same face. The name of a dangerous mail proves nothing, so that one gets the face of its address.
-  const face = $derived(shop(from(bad ? { address: message.from.address } : message.from)));
+  const look = $derived(face(from(bad ? { address: message.from.address } : message.from), firm(message)));
 </script>
 
-<Page {face} line="You asked Iris to watch for this mail" title={message.subject || "(no subject)"} chip={alarm?.held ? (alarm.waits ? { text: "Iris checks it", tone: "plain" } : { text: "Dangerous", tone: "bad" }) : undefined} bar={{ main: done }}>
+<Page face={look} line="You asked Iris to watch for this mail" title={message.subject || "(no subject)"} chip={alarm?.held ? (alarm.waits ? { text: "Iris checks it", tone: "plain" } : { text: "Dangerous", tone: "bad" }) : undefined} bar={{ main: done }}>
   {#if now?.text != null}
-    <div class="came"><Mail square from={message.from} date={message.date} text={now.text} {bad} address still={mail.failed} /></div>
+    <div class="came"><Mail square={firm(message)} from={message.from} date={message.date} text={now.text} {bad} address still={mail.failed} /></div>
   {:else if now}
     <p class="note">Iris does not have the words of this mail any more.</p>
   {/if}

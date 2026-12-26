@@ -3,13 +3,14 @@
   import { flushSync, untrack } from "svelte";
   import { access, accountFact } from "../../access.svelte.ts";
   import { get, type Item, type OneSender } from "../../api";
-  import { daysFrom, initials, money, origin, other, party } from "../../format";
+  import { daysFrom, money, origin, other, party } from "../../format";
   import { canStart, dayOf } from "../../start";
   import { answer, bring, decide, later, rest, step, takeBack, undecide } from "../answer.svelte.ts";
-  import { shop } from "../brief";
+  import { faceOf } from "../brief";
   import { dock } from "../dock.svelte.ts";
   import { joining } from "../join.svelte.ts";
   import { live, type Live } from "../load.svelte.ts";
+  import { firm } from "../mail";
   import { change } from "../motion";
   import { open } from "../nav.svelte.ts";
   import { by, distrusted, entry, leave, opened, quotes, unsure, way } from "../origin";
@@ -138,7 +139,8 @@
   // svelte-ignore state_referenced_locally
   live(`threads/${thread}/reply`, 60_000);
   const mail = $derived(it.from.mail);
-  const service = $derived(mail?.sender_kind === "service");
+  /** A company or a service wrote the mail that made the thing. It seldom reads an answer. */
+  const service = $derived(firm(mail));
   /** Iris does not trust the mail that made the thing, so it never repeats its words. The conversation can know it later than the mail, or without it. */
   const fake = $derived(distrusted(it.from) || !!reply.start?.conversation.some((m) => m.id === origin(item) && m.hostile));
   /** The newest mail, which a reply answers. */
@@ -157,7 +159,7 @@
   const mails = $derived.by((): ThreadMail[] => {
     const all = list.map((m): ThreadMail =>
       // The page has the full text of the mail that made the thing.
-      m.id === mail?.id ? { ...entry(mail, marks(m.id)), you: m.you, bad: fake } : { id: m.id, from: m.from, you: m.you, date: m.date, text: m.text ?? "", why: m.text === null && !m.hostile ? "Iris does not have the text of this mail now." : undefined, quotes: marks(m.id), square: service && !m.you, bad: m.hostile });
+      m.id === mail?.id ? { ...entry(mail, marks(m.id)), you: m.you, bad: fake } : { id: m.id, from: m.from, you: m.you, date: m.date, text: m.text ?? "", why: m.text === null && !m.hostile ? "Iris does not have the text of this mail now." : undefined, quotes: marks(m.id), square: firm(m) && !m.you, bad: m.hostile });
     return apart ? [entry(mail!, marks(mail!.id)), ...all] : all;
   });
   /** The conversation has these too, for example in the bin. The count of the engine does not have a mail in the bin. */
@@ -184,7 +186,7 @@
   const dim = $derived(fake || (unsure(it.from) && !list.some((m) => m.id === origin(item))));
   const who = $derived(by(other(item), dim));
   const name = $derived(party(who));
-  const call = $derived(service ? name : calls(who?.name ?? null) || name);
+  const call = $derived(item.service ? name : calls(who?.name ?? null) || name);
   const line = $derived(talk ? (item.your_turn && !said ? `${name} waits for you` : `A conversation with ${name}`) : said || !name ? name || "To do" : owed ? `${name} promised this` : `${name} waits for this`);
   // The sender of a mail that Iris does not trust can put a false name in the title.
   const title = $derived(!dim ? item.title : talk ? "A conversation" : owed ? "A promise" : "Something to do");
@@ -251,12 +253,12 @@
 {#snippet topics(close: () => void)}<AddTopic {join} {close} />{/snippet}
 {#snippet aside()}
   {#if facts.length}<Facts {facts} />{/if}
-  {#if others.length}<Near title="{service ? 'From' : 'With'} {call}" rows={others.map((i) => ({ id: i.id, title: i.title, sub: sub(i), act: () => open(i.id) }))} />{/if}
+  {#if others.length}<Near title="{item.service ? 'From' : 'With'} {call}" rows={others.map((i) => ({ id: i.id, title: i.title, sub: sub(i), act: () => open(i.id) }))} />{/if}
 {/snippet}
 
 {#snippet whole(m: string)}{#if cut.includes(m)}<p class="note"><Way label="Read the whole mail" act={() => open(m)} /></p>{/if}{/snippet}
 
-<Page {title} face={service ? shop(who) : { text: initials(who) }} {line} {chip} {more} {bar} aside={facts.length || others.length ? aside : undefined}>
+<Page {title} face={faceOf(item, who)} {line} {chip} {more} {bar} aside={facts.length || others.length ? aside : undefined}>
   {#if result}<Result {...result} {undo} />{/if}
   {#if did.wrong}<p class="box look" role="alert">{did.wrong}</p>{/if}
   {#each twins as twin (twin)}<p class="note">Maybe the same thing came again. <Way label="Look at the new one" act={() => open(twin)} /></p>{/each}
@@ -271,7 +273,7 @@
     {#if (doc.failed || reply.at?.start?.failed) && !did.wrong}<Stale again={look} />{/if}
   {/if}
   {#if list.length && !held ? lost : held || !waits}
-    <Origin fresh={fresh()} old={doc.failed && !did.wrong} from={[it.from]} items={talk ? [] : [item]} square={service} before={said || list.length ? 0 : missing} again={() => void doc.again()} />
+    <Origin fresh={fresh()} old={doc.failed && !did.wrong} from={[it.from]} items={talk ? [] : [item]} before={said || list.length ? 0 : missing} again={() => void doc.again()} />
   {/if}
   <Leaves {reply} />
 </Page>

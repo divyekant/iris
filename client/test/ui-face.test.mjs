@@ -1,0 +1,76 @@
+// The face of who sent a thing in the new look (docs/DESIGN.md, "Faces"): a square is a company or a service, and a circle
+// is a person. The engine knows which one it is, and each list, the page and the mail show the same face.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { load } from "./render.mjs";
+import { DESKTOP, serve } from "./ui-page.mjs";
+
+const fx = await load("/dev/fixtures.ts");
+const brief = await load("/src/ui/brief.ts");
+const find = await load("/src/ui/find.ts");
+const did = await load("/src/ui/did.ts");
+const change = await load("/src/ui/change.ts");
+const { start } = await serve("ui-face");
+
+const NOW = new Date("2026-11-16T09:05:00Z");
+const mail = (sender_kind, from = { name: "Harbor Clinic", address: "no-reply@clinic.example" }) => ({ id: "m-1", thread: "t-1", date: NOW.toISOString(), from, subject: "Hello", labels: ["INBOX"], sender_kind });
+/** The face of this mail in each list that has a row for a mail. */
+const lists = (m) => {
+  const sources = { brief: { ...fx.answer("/brief"), signals: { count: 0, items: [] }, conversations: { count: 0, items: [] }, you_owe: { count: 0, items: [] }, owed_to_you: { count: 0, items: [] } } };
+  const row = (more, id) => brief.groups({ ...sources, ...more }, NOW).flatMap((g) => g.things).find((t) => t.id === id).face;
+  return {
+    find: find.mailRow(m, false, NOW).face,
+    watch: find.watchRow({ id: "w-1", text: "hello", state: "arrived", arrived: m.date, message: m }, NOW).face,
+    "watch in the brief": row({ watches: [{ id: "w-1", text: "hello", state: "arrived", arrived: m.date, message: m }] }, "w-1"),
+    "notice in the brief": row({ notices: { count: 1, next: null, notices: [{ id: "n-1", title: m.from.name, text: m.subject, created: m.date, checked: true, message: m }] } }, "n-1"),
+    "mail of a change": did.mailRow({ ...m, gone: false, state: "changed" }, NOW).face,
+    "mail of a request": change.mailLine({ ...m, gone: false }).face,
+  };
+};
+
+test("a mail has a square from a company or a service and a circle from each other sender, in each list", () => {
+  for (const kind of ["service", "person", "stranger", "hostile"]) {
+    for (const [list, face] of Object.entries(lists(mail(kind)))) assert.deepEqual(face, kind === "service" ? { text: "HC", square: true } : { text: "HC" }, `${kind}: ${list}`);
+  }
+  // With no name, a square has the letter of its site.
+  for (const [list, face] of Object.entries(lists(mail("service", { name: null, address: "no-reply@clinic.example" })))) assert.deepEqual(face, { text: "C", square: true }, list);
+  // A dangerous mail keeps the shape of its sender. Its name says nothing, so it has the letters of its address.
+  assert.deepEqual(find.mailRow(mail("hostile"), true, NOW).face, { text: "NR", tone: "new" });
+  assert.deepEqual(find.mailRow(mail("service"), true, NOW).face, { text: "C", square: true, tone: "new" });
+  // Your own mail has your face, also when Iris knows your address as a service.
+  assert.deepEqual(find.mailRow({ ...mail("service"), labels: ["SENT"] }, false, NOW).face, find.mailRow({ ...mail("person"), labels: ["SENT"] }, false, NOW).face);
+});
+
+test("a task and a conversation have a square when a company or a service is on the other side, in each list", () => {
+  const item = (form) => fx.items.find((i) => i.form === form);
+  const faces = (it) => [brief.row(it, NOW).face, did.hiddenRow(it, true).face, change.thingLine(it.id, it).face, brief.faceOf(it)];
+  for (const form of ["commitment", "conversation"]) {
+    const { service: _, ...person } = item(form);
+    for (const face of faces(person)) assert.ok(face.text && !face.square, form);
+    for (const face of faces({ ...person, service: true })) assert.ok(face.text && face.square, form);
+  }
+  // A letter and an alert come from a thing in each case.
+  for (const form of ["feed", "signal"]) for (const face of faces(item(form))) assert.ok(face.text && face.square, form);
+});
+
+test("each thing of the brief has the face of its row on its page and at its mail", async () => {
+  const page = await start(DESKTOP, "#/brief");
+  const list = page.getByRole("region", { name: "Brief", exact: true });
+  await list.locator(".slide").first().waitFor();
+  const look = (face) => face.evaluate((el) => [el.innerText, el.classList.contains("square")].join());
+  // The mail of one notice is gone, so its page has no mail.
+  const gone = fx.notices.filter((n) => !n.message).map((n) => n.id);
+  const ids = await list.locator(".slide").evaluateAll((all) => all.map((el) => el.dataset.k.slice(2)).filter((id) => /^[cvnw]-/.test(id)));
+  const seen = new Set();
+  for (const id of ids.filter((id) => !gone.includes(id))) {
+    const row = await look(list.locator(`[data-k="r:${id}"] .face`));
+    await page.goto(page.url().replace(/#.*/, `#/brief/${id}`));
+    const main = page.locator("main");
+    await main.locator("[data-mail] .face, .came .face").last().waitFor();
+    assert.equal(await look(main.locator(".face").first()), row, `the page of ${id}`);
+    const mails = await main.locator("[data-mail] .face, .came .face").evaluateAll((all) => all.map((el) => [el.innerText, el.classList.contains("square")].join()));
+    for (const mail of mails) if (mail.split(",")[0] === row.split(",")[0]) assert.equal(mail, row, `the mail of ${id}`) ?? seen.add(row);
+  }
+  assert.ok([...seen].some((face) => face.endsWith("true")) && [...seen].some((face) => face.endsWith("false")), "the brief of the fixtures has companies and people");
+  await page.close();
+});

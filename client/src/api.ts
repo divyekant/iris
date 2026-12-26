@@ -53,6 +53,8 @@ export type Item = {
   matter?: string | null;
   /** The account (the mailbox) of the item (`a-2`). Open model 1.1. */
   account?: string;
+  /** The other side of a commitment or of a conversation is a company or a service. Open model 1.6. */
+  service?: true;
 };
 
 // A matter: mail that belongs together, as Iris proposes it and the person decides it
@@ -230,6 +232,8 @@ export type Summary = {
   from: Address;
   subject: string | null;
   labels: string[];
+  /** The kind of the From sender (spec 1 section 6.7). */
+  sender_kind?: "person" | "service" | "stranger" | "hostile";
 };
 
 /**
@@ -262,8 +266,6 @@ export type Message = Summary & {
   hostile: string[];
   /** Why Iris keeps the mail out now: marks that the person did not release, "spam", "sender", "check" (its link check waits) or "other". Empty: Iris does not hold it. */
   holds: string[];
-  /** The kind of the From sender (spec 1 section 6.7). */
-  sender_kind?: "person" | "service" | "stranger" | "hostile";
   /** The sender when only its look-alike domain makes it hostile: you can trust it (issue #49). */
   /** The trust offer: a sender that only the near-copy rule makes hostile (issue 49). */
   near_copy?: { sender: string; of: string } | null;
@@ -582,6 +584,8 @@ export type ReplyStart = {
   conversation: {
     id: string;
     from: Address;
+    /** As in a `Summary`. */
+    sender_kind?: Summary["sender_kind"];
     date: string | null;
     to: string | null;
     you: boolean;

@@ -1,6 +1,6 @@
 // Answers of the local API, made from the examples of docs/spec/schema/examples.
 // The dev server (`pnpm dev --mode fixtures`) and the tests use them. They are not in the build.
-import type { DatedMail, DraftContent, Outbox, Action, AskAnswer, DraftView, Brief, GateAnswer, GatePage, GateSender, Changeset, HandledPage, Item, ItemSummary, LedgerEntry, LedgerMessage, LedgerPage, LaterThing, Decided, Job, JobDetail, Matter, MatterList, MatterView, Message, Policy, ReplyStart, Rule, Status, Summary, Target, WriteState, Mode } from "../src/api";
+import type { Address, DatedMail, DraftContent, Outbox, Action, AskAnswer, DraftView, Brief, GateAnswer, GatePage, GateSender, Changeset, HandledPage, Item, ItemSummary, LedgerEntry, LedgerMessage, LedgerPage, LaterThing, Decided, Job, JobDetail, Matter, MatterList, MatterView, Message, Policy, ReplyStart, Rule, Status, Summary, Target, WriteState, Mode } from "../src/api";
 import { laterOf, type Seen } from "./later.ts";
 import type { MailFiles, OneSender } from "../src/api";
 import type { Measures } from "../src/measures";
@@ -268,7 +268,7 @@ export function undoPost(id: string, text: string): [number, unknown] {
 export function message(id: string): Message | undefined {
   if (SPECIAL[id]) return SPECIAL[id];
   const told = notices.find((n) => n.message?.id === id)?.message;
-  if (told) return { ...told, account: "a-1", received: told.date, to: "you@example.com", cc: null, text: NOTICE_MAIL[id], gone: false, hostile: [], holds: [], sender_kind: "service", items: [] };
+  if (told) return { ...told, account: "a-1", received: told.date, to: "you@example.com", cc: null, text: NOTICE_MAIL[id], gone: false, hostile: [], holds: [], sender_kind: firm(told.from.address) ? "service" : "person", items: [] };
   const asks = senders.find((s) => s.items.some((i) => i.sources.some((x) => x.message === id)));
   if (asks) {
     const from = { name: asks.name, address: asks.address };
@@ -277,7 +277,7 @@ export function message(id: string): Message | undefined {
   const item = items.find((i) => i.sources.some((s) => s.message === id));
   if (!item) return askMail(id);
   const source = item.sources.find((s) => s.message === id)!;
-  const by = item.issuer ?? item.publisher;
+  const by = item.issuer ?? item.publisher ?? side(item);
   return {
     id,
     thread: source.thread,
@@ -908,7 +908,24 @@ export function stopPost(path: string): [number, unknown] | undefined {
   return undefined;
 }
 
-export function answer(path: string): unknown {
+export const answer = (path: string): unknown => known(reply(path));
+
+/** The companies and services of the fixtures. */
+const FIRMS = /^(visa|crew|hello|trips|billing|results|alerts|statements|newsletter|email|news|digest|deals|orders|tickets|service|events|no-reply)@|^legal@lease\./;
+const firm = (address?: string | null) => FIRMS.test(address ?? "");
+/** The other side of a thing to do or of a conversation. */
+const side = ({ owner, counterparty, latest, participants = [] }: Partial<Item>) => [owner, counterparty, latest?.from, ...participants].find((p) => p?.kind === "sender");
+/** As the engine: each mail has the kind of its sender, and a thing to do and a conversation say if a company or a service is on the other side. */
+function known<T>(data: T): T {
+  if (!data || typeof data !== "object") return data;
+  const it = data as { id?: string; form?: string; thread?: string; from?: Address; sender_kind?: string; service?: true };
+  if (it.from && String(it.id).startsWith("m-")) it.sender_kind ??= firm(it.from.address) ? "service" : "person";
+  if ((it.form === "commitment" || it.form === "conversation") && firm(side(data as Partial<Item>)?.address)) it.service = true;
+  for (const part of Object.values(data)) known(part);
+  return data;
+}
+
+function reply(path: string): unknown {
   const url = new URL(path, "http://local/");
   const q = url.searchParams;
   const [name, id] = url.pathname.slice(1).split("/");

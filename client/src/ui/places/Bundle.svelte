@@ -28,7 +28,7 @@
   import { tick } from "svelte";
   import { addPage, other, party } from "../../format";
   import { answer, step, takeBack } from "../answer.svelte.ts";
-  import { shop } from "../brief";
+  import { faceOf } from "../brief";
   import { live } from "../load.svelte.ts";
   import { open } from "../nav.svelte.ts";
   import Btn from "../parts/Btn.svelte";
@@ -109,7 +109,7 @@
       <ul bind:this={list}>
         {#each items as item (item.id)}
           {@const who = item.publisher ?? item.issuer ?? other(item)}
-          <li data-k="l:{item.id}"><Line face={shop(who)} title={party(who) || item.title} sub={party(who) ? item.title : ""} date={item.published ?? item.latest?.at ?? item.created} act={() => open(item.id)} /></li>
+          <li data-k="l:{item.id}"><Line face={faceOf(item, who)} title={party(who) || item.title} sub={party(who) ? item.title : ""} date={item.published ?? item.latest?.at ?? item.created} act={() => open(item.id)} /></li>
         {/each}
       </ul>
       {#if it.count > items.length}<p class="note"><Btn label={it.count - items.length > MORE ? "Show more" : `Show all ${it.count.toLocaleString("en-US")}`} busy={busy ? "Loading" : ""} tiny act={() => void grow()} /></p>{/if}

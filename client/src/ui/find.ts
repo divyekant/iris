@@ -6,8 +6,8 @@ import { get, type AskSource, type DatedMail, type Item, type Matter, type Page,
 import { unexpired } from "../format";
 import { parts, type Turn } from "../ask.svelte.ts";
 import type { Watch } from "../watches";
-import { from, row, shop, type Thing } from "./brief";
-import { sender } from "./mail";
+import { from, row, type Thing } from "./brief";
+import { face, firm, sender } from "./mail";
 import { byMail, dated, type Mailed } from "./mailed";
 import { ago, suggests } from "./say";
 import { items as count } from "./topic";
@@ -50,12 +50,12 @@ export type Hits = { messages: DatedMail[]; hostile?: string[]; watch?: string |
 
 /** The row of a mail. A dangerous mail says so, and shows its address, because its name proves nothing. */
 export function mailRow(mail: Summary & Partial<DatedMail>, bad = false, now = new Date()): Thing {
-  const who = sender(mail.from, mail.labels.includes("SENT"), bad);
+  const who = sender(mail.from, mail.labels.includes("SENT"), bad, firm(mail));
   return {
     id: mail.id,
     title: mail.subject || "(no subject)",
     sub: [who.name, ago(mail.received === undefined ? mail.date : mail.received, now)].filter(Boolean).join(", "),
-    face: { text: who.face, ...(bad && { square: true, tone: "new" as const }) },
+    face: bad ? { ...who.face, tone: "new" } : who.face,
     chip: bad ? { text: "Dangerous", tone: "bad" } : undefined,
   };
 }
@@ -120,7 +120,7 @@ export const watchRow = (watch: Watch, now = new Date()): Thing => ({
   id: watch.id,
   title: watch.text,
   sub: watch.state === "arrived" ? `The mail came ${dayWord(watch.arrived, now)}`.trim() : `Since ${dayWord(watch.created, now)}`,
-  face: watch.message ? shop(from(watch.message.from)) : { icon: "bell", square: true },
+  face: watch.message ? face(from(watch.message.from), firm(watch.message)) : { icon: "bell", square: true },
 });
 
 /** What a watch finds. It takes the words as they are, but the search takes "vis" for "visa" too, so the row says it. */
