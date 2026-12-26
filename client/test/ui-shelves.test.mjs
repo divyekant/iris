@@ -49,13 +49,55 @@ async function seen(name, items, { rows = {}, dates, brief } = {}) {
   }
 }
 
-test("a thing that can be the same as an older one says so, and the older one does not", async () => {
-  const items = [todo(1), todo(2, "open", { twin: "c-1" }), todo(3, "done", { twin: "c-1" }), alert(4), alert(5, "active", { twin: "s-4" })];
-  const { close } = engine(items);
-  const all = [...groups(await read("todo", {}, NOW), NOW), ...groups(await read("alerts", {}, NOW).finally(close), NOW)].flatMap((g) => g.things);
-  const again = all.filter((t) => t.sub === "Maybe the same thing again").map((t) => t.id);
-  assert.deepEqual(again.sort(), ["c-2", "c-3", "s-5"]);
-  assert.equal(all.length, 5);
+test("a thing that can be the same as an older one says so, and its row keeps the rest. The older one says nothing", async () => {
+  const letter = (n, more) => ({ ...base(n, "feed", "new", { publisher: dana, published: "2026-11-12T08:00:00Z" }), ...more });
+  const due = { due: { date: "2026-11-20", strict: false } };
+  // One pair for each kind of row: the person, the amount, the date, the day of the mail and the end of a code.
+  const pairs = {
+    todo: [["open", due], ["open", { direction: "owed_to_you", owner: dana, ...due }], ["open", { amount: { value: "12.50", currency: "EUR" } }], ["deferred", { deferred_until: "2026-12-01" }], ["done"], ["declined"], ["cancelled"]].map(([status, more]) => (n, twin) => todo(n, status, { ...more, twin })),
+    conversations: [(n, twin) => ({ ...base(n, "conversation", "active", { participants: [dana], latest: { message: `m-${n}`, at: "2026-11-17T08:00:00Z", from: dana, snippet: "Is Friday fine?" } }), twin })],
+    reading: [(n, twin) => letter(n, { twin }), (n, twin) => letter(n, { status: "read", twin })],
+    alerts: [(n, twin) => alert(n, "active", { twin }), (n, twin) => alert(n, "active", { kind: "code", code: "482913", expires: "2026-11-17T09:50:00Z", twin })],
+  };
+  const list = async (name, items) => {
+    const { close } = engine(items);
+    return groups(await read(name, {}, NOW).finally(close), NOW).flatMap((g) => g.things);
+  };
+  for (const [name, kinds] of Object.entries(pairs)) {
+    const items = kinds.flatMap((make, k) => [make(2 * k + 1), make(2 * k + 2, make(2 * k + 1).id)]);
+    const things = await list(name, items);
+    assert.equal(things.length, items.length, name);
+    assert.deepEqual(things.filter((t) => t.note === "Maybe the same thing again").map((t) => t.id).sort(), items.filter((i) => i.twin).map((i) => i.id).sort(), name);
+    const bare = await list(name, items.map(({ twin, ...i }) => i));
+    assert.deepEqual(bare.filter((t) => !t.sub || t.note), [], `${name}: each row has its second line`);
+    assert.deepEqual(things.map(({ note, ...t }) => t), bare, `${name}: the mark takes nothing from the row`);
+  }
+});
+
+test("the mark of a possible duplicate stands under the person or the day of its row", async () => {
+  for (const view of [DESKTOP, PHONE, { ...PHONE, viewport: { width: 320, height: 640 } }]) {
+    const page = await start(view, "#/find");
+    let twin;
+    // The engine names the second thing of each page as the same as the first one.
+    await page.route("**/api/items?*", async (r) => {
+      const body = await (await r.fetch()).json();
+      const [one, two] = body.items;
+      if (two && new URL(r.request().url()).searchParams.get("status") === "open") {
+        twin = two.id;
+        body.duplicates = { [one.id]: [two.id] };
+      }
+      await r.fulfill({ json: body });
+    });
+    await page.evaluate(() => (location.hash = "#/find/todo"));
+    await page.getByText("Maybe the same thing again").first().waitFor();
+    const row = page.locator(`[data-k="r:${twin}"]`);
+    const [sub, note, ...more] = await row.locator("small").evaluateAll((all) => all.map((el) => [el.innerText, el.scrollWidth <= el.clientWidth]));
+    assert.ok(sub[0] && sub[0] !== note[0] && !more.length, JSON.stringify(sub));
+    assert.deepEqual(note, ["Maybe the same thing again", true]);
+    assert.deepEqual(await misfits(page), []);
+    assert.deepEqual(page.errors, []);
+    await page.close();
+  }
 });
 
 test("To do: the first date first, no date at the end, and what is over by its mail", async () => {

@@ -234,7 +234,8 @@ export function grown(old: Answer, fresh: Answer, title: string, now = new Date(
 const ENDS: Record<string, string> = { declined: "You said no", cancelled: "Not needed" };
 /** The row of a thing on its shelf. */
 function thing(item: Listed, mailed: Mailed, now: Date): Thing {
-  if (item.again) return { ...thing({ ...item, again: false }, mailed, now), sub: AGAIN, said: false };
+  // The mark has a line of its own, so the row keeps its person, its day and its chip.
+  if (item.again) return { ...thing({ ...item, again: false }, mailed, now), note: AGAIN };
   if (item.status === "deferred") return { ...row(item, now), chip: back(item.deferred_until ?? "", now) };
   const it = row(dated(item, mailed), now);
   if (item.form === "signal" && !it.code) return { ...it, sub: [it.sub, ago(mailDate(item, mailed), now)].filter(Boolean).join(", ") };

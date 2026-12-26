@@ -38,6 +38,8 @@ export type Thing = {
   sub: string;
   /** The second line is a sentence of a mail. */
   said?: boolean;
+  /** What Iris says about the row itself, on a line of its own. */
+  note?: string;
   face: FaceLook;
   chip?: ChipLook;
   /** A login code, to copy from the row. */
