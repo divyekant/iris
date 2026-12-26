@@ -1,7 +1,7 @@
 // The pages of a login code, of an alert (Signal.svelte) and of a notice (NoticePage.svelte) in a browser, on the fixtures.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { DESKTOP, misfits, NEVER, PHONE, serve } from "./ui-page.mjs";
+import { DESKTOP, held, misfits, NEVER, PHONE, serve } from "./ui-page.mjs";
 
 const { at } = await serve("notice");
 const CODE = "#/brief/s-901";
@@ -198,7 +198,7 @@ test("an answer that fails comes back, and the page says why", async () => {
 
 test("a press on Done while Undo still runs counts a moment later", async () => {
   let free;
-  const slow = new Promise((ok) => (free = ok));
+  const slow = held(new Promise((ok) => (free = ok)));
   const page = await at(DESKTOP, { "POST notices/n-4/reopen": async (it) => (await slow, it) }, NOTICE);
   await button(page, "Done").click();
   await button(page, "Undo").click();
@@ -310,7 +310,7 @@ test("a notice says which mailbox has its mail, and the line above the title doe
 /** Hold each answer of the engine for this path until the test lets it go. */
 async function hold(page, path) {
   let go;
-  const free = new Promise((ok) => (go = ok));
+  const free = held(new Promise((ok) => (go = ok)));
   await page.route(`**/api/${path}`, async (route) => (await free, await route.fallback()));
   return go;
 }

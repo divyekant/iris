@@ -1,4 +1,5 @@
 // The new look in headless Chromium, on the fixtures dev server: what the `ui-*` browser tests share.
+import { AsyncLocalStorage } from "node:async_hooks";
 import { after } from "node:test";
 import { chromium } from "playwright-core";
 import { createServer } from "vite";
@@ -12,12 +13,24 @@ export const NEVER = "no answer comes";
 const LATE = Number(process.env.IRIS_LATE ?? 0);
 const wait = (ms) => new Promise((done) => setTimeout(done, ms));
 
+// For the code of one handler: `hold` says that its request waits for the test, and gives the function that ends this.
+const handler = new AsyncLocalStorage();
 /**
- * Follow the requests of `page`, so that a test waits for the end of each one. `page.still` ends when none is open. `runFor`
- * waits for that before and after it moves the clock: else the page gives up on an answer that is on its way.
- * A request that a handler of a test keeps is not open, because the test holds its answer. It is open again when the handler
- * gives it to the engine or to the page. So there is no guess with a time. A handler that needs the answer of the engine
- * reads it with `route.fetch`: only then this function knows that the handler waits for the engine, and not for the test.
+ * A promise that the test ends by itself. A handler that waits for it holds its answer, so `page.still` does not wait for
+ * that request in the meantime. Each other wait of a handler has its own end, and `page.still` waits for it.
+ */
+export const held = (promise) => ({
+  then(done, failed) {
+    const free = handler.getStore()?.();
+    return promise.finally(() => free?.()).then(done, failed);
+  },
+});
+
+/**
+ * Follow the requests of `page`, so that a test waits for the end of each one. `page.still` ends when none is open. A step
+ * of the clock waits for that before and after it: else the page gives up on an answer that is on its way.
+ * A request is open until the page has its answer. Only a test can hold it: its handler waits for a promise of `held`, or
+ * ends with no answer. The request is open again when the test gives the answer. So there is no guess with a time.
  */
 async function follow(page) {
   const open = new Set();
@@ -37,6 +50,8 @@ async function follow(page) {
     open.clear();
   });
   for (const end of ["requestfinished", "requestfailed"]) page.on(end, (request) => (mine.delete(request), open.delete(request)));
+  // The routes that got an answer from their handler.
+  const answered = new WeakSet();
   const known = new WeakSet();
   const watch = (route) => {
     if (known.has(route)) return;
@@ -45,24 +60,27 @@ async function follow(page) {
     const go = Object.fromEntries(["fetch", "continue", "fulfill", "abort", "fallback"].map((name) => [name, route[name].bind(route)]));
     for (const name of Object.keys(go))
       route[name] = async (options) => {
+        if (name !== "fetch") answered.add(route);
         add(request);
         // A late answer has the world as it was when the engine got the request.
         const late = LATE && request.method() === "GET" && (name === "fulfill" || (name === "continue" && !options));
         const answer = late && name === "continue" ? { response: await go.fetch() } : options;
         if (late) await wait(Math.random() * LATE);
-        const end = await go[late ? "fulfill" : name](answer);
-        if (name === "fetch") open.delete(request);
-        return end;
+        return go[late ? "fulfill" : name](answer);
       };
   };
   const route = page.route.bind(page);
-  page.route = (url, handler, options) =>
-    route(url, (at, request) => {
+  page.route = (url, act, options) =>
+    route(url, async (at, request) => {
       watch(at);
-      open.delete(request);
-      return handler(at, request);
+      answered.delete(at);
+      const hold = () => (open.delete(request), () => add(request));
+      await handler.run(hold, async () => act(at, request));
+      if (!answered.has(at)) hold();
     }, options);
   const ended = async () => {
+    // A handler that the test let go on a moment ago opens its request again now.
+    await wait(0);
     for (const end = Date.now() + 30_000; open.size; await wait(10))
       if (Date.now() > end) throw new Error(`No answer in 30 seconds: ${[...open].map((r) => `${r.method()} ${r.url()}`).join(", ")}`);
   };
@@ -85,14 +103,16 @@ async function follow(page) {
       return answer;
     };
   }
-  const run = page.clock.runFor.bind(page.clock);
-  page.clock.runFor = async (ms) => {
-    await ended();
-    await run(ms);
-    // The page sends its requests now.
-    await wait(20);
-    await ended();
-  };
+  for (const name of ["runFor", "fastForward", "pauseAt"]) {
+    const move = page.clock[name].bind(page.clock);
+    page.clock[name] = async (time) => {
+      await ended();
+      await move(time);
+      // The page sends its requests now.
+      await wait(20);
+      await ended();
+    };
+  }
   // `page.route` makes the answer of each handler late. This one is for a request that no other handler takes.
   if (LATE) await page.route("**/api/**", (at) => at.continue());
 }

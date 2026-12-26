@@ -1,7 +1,7 @@
 // The page of a sender that you do not know (Person.svelte) and the list of the senders that you ignored (Ignored.svelte), in a browser on the fixtures.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { DESKTOP, misfits, NEVER, PHONE, serve } from "./ui-page.mjs";
+import { DESKTOP, held, misfits, NEVER, PHONE, serve } from "./ui-page.mjs";
 
 const { at } = await serve("person");
 const MARIA = "#/brief/p-71";
@@ -213,7 +213,7 @@ test("a mail came after the page: Later does not hide it, and the page says why"
 
 test("a mail that came during a read is not in the answer: Later names what the page showed at the press", async () => {
   let open;
-  const shut = new Promise((next) => (open = next));
+  const shut = held(new Promise((next) => (open = next)));
   let [reads, came] = [0, false];
   const page = await at(DESKTOP, { "senders/p-71": async (p) => (reads++ && (await shut), { ...p, newest: came ? p.newest : "m-60100" }) }, MARIA);
   await button(page, "Later").waitFor();
@@ -424,7 +424,7 @@ test("an answer that fails comes back, and the page says why", async () => {
 
 test("an answer that fails after the person went on has a way back to the thing", async () => {
   let end;
-  const slow = new Promise((ok) => (end = ok));
+  const slow = held(new Promise((ok) => (end = ok)));
   const page = await at(DESKTOP, { "POST senders/p-71/accept": async () => (await slow, 500) }, MARIA);
   await button(page, "Accept").click();
   await button(page, "Next").click();

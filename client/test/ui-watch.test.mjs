@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { load } from "./render.mjs";
-import { DESKTOP, serve } from "./ui-page.mjs";
+import { DESKTOP, held, serve } from "./ui-page.mjs";
 
 const { dayWord, watchHint, watchRow } = await load("/src/ui/find.ts");
 const { factDay } = await load("/src/ui/say.ts");
@@ -148,7 +148,7 @@ test("a second watch starts after the first one, also when the first one is slow
   await row(page, /invoice from:dana/).waitFor();
   const made = [];
   let free;
-  const wait = new Promise((done) => (free = done));
+  const wait = held(new Promise((done) => (free = done)));
   await page.route(/api\/watches$/, async (route) => {
     if (route.request().method() === "POST") (made.push(route.request().postDataJSON().text), await wait);
     await route.continue();
@@ -172,7 +172,7 @@ test("a second watch starts after the first one, also when the first one is slow
 test("words that Iris watches for already start no second watch, also before Iris read its list", async () => {
   const page = await start(DESKTOP, "#/settings");
   let [made, free] = [0, null];
-  const wait = new Promise((done) => (free = done));
+  const wait = held(new Promise((done) => (free = done)));
   await page.route(/api\/watches$/, async (route) => {
     if (route.request().method() !== "GET") made += 1;
     await wait;
@@ -216,7 +216,7 @@ test("other words for the same search get the watch that is there, also while it
   assert.deepEqual(await watches(), before);
   // The stop is on its way when the person asks again: a new watch comes after it.
   let free;
-  const wait = new Promise((done) => (free = done));
+  const wait = held(new Promise((done) => (free = done)));
   await page.route("**/api/watches/*/remove", async (route) => (await wait, route.continue()));
   const id = await page.evaluate(() => location.hash.split("/").at(-1));
   await main.getByRole("button", { name: "Stop watching" }).click();
@@ -355,7 +355,7 @@ test("the page of a watch shows no older answer of its mail, because that one ca
   };
   const back = () => page.goto(page.url().replace(/#.*/, "#/find/w-3"));
   await away();
-  [holds, wait] = [["spam"], new Promise((done) => (free = done))];
+  [holds, wait] = [["spam"], held(new Promise((done) => (free = done)))];
   await back();
   await main.getByRole("heading", { name: "Your visa application: decision" }).waitFor();
   assert.equal(await link.count(), 0);

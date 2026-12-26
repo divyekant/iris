@@ -1,7 +1,7 @@
 // The page of something to read (Read.svelte) and of a bundle (Bundle.svelte), in a browser on the fixtures.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { DESKTOP, misfits, NEVER, PHONE, serve } from "./ui-page.mjs";
+import { DESKTOP, held, misfits, NEVER, PHONE, serve } from "./ui-page.mjs";
 
 const { at } = await serve("read");
 const MAIL = "#/brief/f-5001";
@@ -211,7 +211,7 @@ test("a rule puts an older thing in the bundle after the page: Done leaves it, a
 
 test("a letter that came during a read stays: Done takes what the bundle had at the press", async () => {
   let open;
-  const shut = new Promise((next) => (open = next));
+  const shut = held(new Promise((next) => (open = next)));
   const items = letters(3);
   const answers = engine(items);
   let reads = 0;

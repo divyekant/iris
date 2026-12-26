@@ -1,7 +1,7 @@
 // The page "The AI does not answer" (client/src/ui/places/Slow.svelte) in a browser.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { DESKTOP, misfits, PHONE, serve } from "./ui-page.mjs";
+import { DESKTOP, held, misfits, PHONE, serve } from "./ui-page.mjs";
 
 const { browser, base } = await serve("slow");
 const NOW = "2026-11-16T09:05:00Z";
@@ -45,7 +45,7 @@ test("the quiet line opens the page, and the page says when Iris tries again", a
 
 test("the quiet line does not wait for the brief", async () => {
   const page = await browser.newPage({ ...DESKTOP, timezoneId: "Europe/London" });
-  await page.route("**/api/**", (route) => (new URL(route.request().url()).pathname === "/api/status" ? route.fallback() : new Promise(() => {})));
+  await page.route("**/api/**", (route) => (new URL(route.request().url()).pathname === "/api/status" ? route.fallback() : held(new Promise(() => {}))));
   // Only the status answers, and it has no row of its own for the list.
   await page.route("**/api/status", async (route) => {
     const now = await (await route.fetch()).json();

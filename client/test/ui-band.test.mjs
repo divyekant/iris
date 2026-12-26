@@ -1,7 +1,7 @@
 // The band of the new look in a browser (client/src/ui/parts/Band.svelte): Iris is stopped, and Iris does not answer.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { atPress, DESKTOP, misfits, PHONE, serve } from "./ui-page.mjs";
+import { atPress, DESKTOP, held, misfits, PHONE, serve } from "./ui-page.mjs";
 
 const { browser, base, start: open } = await serve("band");
 const NOW = "2026-11-16T09:05:00Z";
@@ -85,7 +85,7 @@ test("a stop at the terminal shows in 30 seconds, and a resume there takes the b
 test("a stop with no answer is not a stop: the band says so until a read shows it", async () => {
   const page = await start(DESKTOP);
   let answer;
-  page.at.slow = new Promise((done) => (answer = done));
+  page.at.slow = held(new Promise((done) => (answer = done)));
   page.at.fails = { stop: 500 };
   await stop(page);
   await says(page, "Iris stops now. This can take 20 seconds.");
@@ -106,7 +106,7 @@ test("a Resume with no answer: the band says neither that Iris is stopped, nor t
   const page = await start(DESKTOP, "#/brief", { stopped: true });
   await says(page, "No job runs");
   let answer;
-  page.at.slow = new Promise((done) => (answer = done));
+  page.at.slow = held(new Promise((done) => (answer = done)));
   page.at.fails = { resume: 500 };
   await press(page, "Resume");
   await says(page, "Iris starts again now.");
@@ -154,7 +154,7 @@ for (const [name, size, place] of [["phone", PHONE, "activity"], ["desktop", DES
     await says(page, "Iris is stopped");
     assert.deepEqual([page.at.posts, await button.count()], [["stop"], 0]);
     let answer;
-    page.at.slow = new Promise((done) => (answer = done));
+    page.at.slow = held(new Promise((done) => (answer = done)));
     await press(page, "Resume");
     await says(page, "Iris starts again now.");
     await button.waitFor();

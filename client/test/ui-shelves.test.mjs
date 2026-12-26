@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { load } from "./render.mjs";
-import { DESKTOP, misfits, PHONE, serve } from "./ui-page.mjs";
+import { DESKTOP, held, misfits, PHONE, serve } from "./ui-page.mjs";
 
 const { FIRST, groups, grown, read } = await load("/src/ui/shelves.ts");
 const { access } = await load("/src/access.svelte.ts");
@@ -343,7 +343,7 @@ test("Show more on two groups, one after the other: each group gets its own rows
   const seen = () => side.locator(".row").allInnerTexts();
   const before = await seen();
   let free;
-  slow = new Promise((done) => (free = done));
+  slow = held(new Promise((done) => (free = done)));
   for (const n of [1, 0]) await buttons.nth(n).click();
   free();
   await page.waitForFunction(() => document.querySelectorAll(".list .row").length === 60);
@@ -496,7 +496,7 @@ test("Show more while Iris reads the list again: the next rows come after the ro
   const shown = () => side.locator(".row").allInnerTexts();
   await side.getByRole("button", { name: /Task 12/ }).waitFor();
   // Another tab did the first two things. Iris reads the list again, and the answer is slow.
-  [first, slow] = [3, new Promise((done) => (free = done))];
+  [first, slow] = [3, held(new Promise((done) => (free = done)))];
   const asked = page.waitForRequest("**/api/items?*");
   await page.evaluate(() => window.dispatchEvent(new Event("focus")));
   await asked;

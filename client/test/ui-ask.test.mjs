@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { load } from "./render.mjs";
-import { DESKTOP, misfits, PHONE, serve } from "./ui-page.mjs";
+import { DESKTOP, held, misfits, PHONE, serve } from "./ui-page.mjs";
 
 const { saying, sources } = await load("/src/ui/find.ts");
 const { start } = await serve("ui-ask");
@@ -160,7 +160,7 @@ test("one question at a time, and at most 500 characters", async () => {
   const page = await start(DESKTOP, "#/find/ask");
   const main = page.locator("main");
   let free;
-  const wait = new Promise((done) => (free = done));
+  const wait = held(new Promise((done) => (free = done)));
   const asked = await engine(page, async (route) => {
     await wait;
     await route.fulfill({ json: { answer: "Yes.", sources: [], read: 1, cost_micro_usd: null } });
@@ -231,7 +231,7 @@ test("phone: Enter keeps the next question in the open field while Iris reads", 
   const page = await start(PHONE, "#/find/ask");
   const main = page.locator("main");
   let free;
-  const wait = new Promise((done) => (free = done));
+  const wait = held(new Promise((done) => (free = done)));
   await page.route("**/api/ask", async (route) => (await wait, route.continue()));
   await ask(page, "When does my flight leave?", undefined, true);
   await main.getByText("Iris reads your mail").waitFor();

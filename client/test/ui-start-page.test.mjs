@@ -1,7 +1,7 @@
 // The first start (client/src/ui/places/Start.svelte) in a browser, with an engine that the test moves on.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { atPress, DESKTOP, misfits, PHONE, serve } from "./ui-page.mjs";
+import { atPress, DESKTOP, held, misfits, PHONE, serve } from "./ui-page.mjs";
 
 const { browser, base } = await serve("ui-start-page");
 const READY = "2026-11-16T08:00:00Z";
@@ -285,7 +285,7 @@ test("a browser that has its brief never sees a step, also not for a moment", as
 test("a status that takes long gives way to the frame, and the first start goes on when it comes", async () => {
   for (const kept of ["", "begun", "read"]) {
     let come;
-    const page = await start(DESKTOP, { ...connected, late: new Promise((done) => (come = done)) }, { kept, still: true });
+    const page = await start(DESKTOP, { ...connected, late: held(new Promise((done) => (come = done))) }, { kept, still: true });
     if (kept) await page.locator(".start").waitFor();
     await page.clock.fastForward(4000);
     assert.equal(await page.locator(".rail, .list").count(), 0);

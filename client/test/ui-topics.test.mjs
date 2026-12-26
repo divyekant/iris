@@ -1,7 +1,7 @@
 // The topics in the new look (src/ui/places/Topics.svelte, TopicPage.svelte), on the fixtures dev server.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { DESKTOP, misfits, PHONE, serve } from "./ui-page.mjs";
+import { DESKTOP, held, misfits, PHONE, serve } from "./ui-page.mjs";
 
 const { start: opens, at } = await serve("ui-topics");
 /** Open an address of the topics. The clock of the page stands still until `runFor`, so nobody waits 5 seconds. */
@@ -406,7 +406,7 @@ test("while a slow Save runs, nothing changes the edit, and a failure gives it b
   let answer, title;
   const page = await start(DESKTOP, "g-78", async (p) => {
     await p.route("**/api/matters/g-78", (r) => r.fulfill(json(now)));
-    await p.route("**/api/matters/g-78/edit", (r) => new Promise((go) => ((title = r.request().postDataJSON().title), (answer = (body, code) => go(r.fulfill(json(body, code)))))));
+    await p.route("**/api/matters/g-78/edit", (r) => held(new Promise((go) => ((title = r.request().postDataJSON().title), (answer = (body, code) => go(r.fulfill(json(body, code))))))));
   });
   const name = page.getByRole("textbox", { name: "Name" });
   const save = async () => {
