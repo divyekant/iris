@@ -78,7 +78,7 @@ export function modeRow(policy: Policy, stop: Stop): Said {
 export function headline(policy: Policy | undefined, { stopped, known, seen }: Stop): string {
   if (!policy || policy.error || stopped || !known || !seen) return "Settings";
   return {
-    nothing: "Iris only looks. It changes nothing.",
+    nothing: "Iris only looks. It\u00a0changes\u00a0nothing.",
     asks: "Iris changes nothing without your yes.",
     follows: "Iris follows your rules, and asks where they do not decide.",
   }[does(policy)];

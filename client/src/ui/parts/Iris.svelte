@@ -76,7 +76,7 @@
       <g style="transform: rotate({turns[i].toFixed(1)}deg)"><path class="petal" d={petal(60, look === "corner" ? 3.4 : p.on ? 6.5 : 6)} style="transform: scale({long(p).toFixed(2)})" /></g>
     {/each}
     <circle r={look === "corner" ? 16 : 18} class="hole" />
-    <text class="voice" text-anchor="middle" y={look === "corner" ? 6.5 : 8.5} font-size={(look === "corner" ? 18 : 24) * (count > 999 ? 0.6 : count > 99 ? 0.75 : 1)}>{count.toLocaleString("en-US")}</text>
+    <text class="voice" class:wide={count > 99} text-anchor="middle" y={look === "corner" ? 6.5 : 8.5} font-size={(look === "corner" ? 18 : 24) * (count > 999 ? 0.6 : count > 99 ? 0.75 : 1)}>{count.toLocaleString("en-US")}</text>
   </svg>
 {/if}
 
@@ -93,6 +93,17 @@
     left: max(168px, calc(100vw - 224px));
     width: 320px;
     height: 320px;
+  }
+  /* The side of a small phone would cut the number. The title says it too. */
+  @media (max-width: 352px) {
+    .corner text {
+      display: none;
+    }
+  }
+  @media (max-width: 368px) {
+    .corner .wide {
+      display: none;
+    }
   }
   /* The page around it says how large it is. */
   .large {

@@ -8,15 +8,16 @@
     find: ["Ask your mail.", "For example: When does my flight leave?"],
     activity: ["What can Iris do for you?", "Iris can book a dentist, ask for a late reply or tidy your mail. It asks you before each change."],
   };
+  const PICK: [title: string, line: string] = ["Pick one on the left.", "It opens here."];
   // When nothing needs the person, the brief says so. Before Iris knows it, there are no words.
   const [title, line] = $derived.by(() => {
     if (nav.place === "brief" && !waits.count) return waits.count === 0 ? ["The rest can wait.", "You can close this page now."] : [];
-    return (!nav.list && WORDS[nav.place]) || ["Pick one on the left.", "It opens here."];
+    return (!nav.list && WORDS[nav.place]) || PICK;
   });
 </script>
 
 <div class="rest" data-k="rest">
-  <div>
+  <div class:pick={title === PICK[0]}>
     <Iris />
     {#if title}
       <h1 class="voice">{title}</h1>
@@ -38,6 +39,10 @@
     display: block;
     width: min(400px, 64cqw, 48cqh);
     margin: 0 auto;
+  }
+  /* A list with no row has nothing to pick, so the iris stands alone. */
+  :global(.app:not(:has(.list .row))) .pick > :not(:global(.eye)) {
+    visibility: hidden;
   }
   h1 {
     margin: 16px 0 8px;

@@ -536,6 +536,17 @@ test("the brief counts only the mails that Iris changed today, and not what wait
   }
 });
 
+test("the side of a phone never cuts the number in the iris", async () => {
+  for (const [width, count, shown] of [[320, 88, 0], [352, 88, 0], [354, 88, 1], [368, 1200, 0], [369, 1200, 1], [390, 1200, 1]]) {
+    const page = await start({ ...PHONE, viewport: { width, height: 700 } }, { ...none, brief: { ...calm, you_owe: { count, items: [todo(1)] } } });
+    await page.locator(".hero .eye").waitFor();
+    const number = page.locator(".hero .eye text").filter({ visible: true });
+    assert.equal(await number.count(), shown, `${width}px`);
+    if (shown) assert.ok(await number.evaluate((e) => e.getBoundingClientRect().right <= innerWidth), `${width}px`);
+    await page.close();
+  }
+});
+
 test("while the first copy runs, the brief says how far it is", async () => {
   const status = (s) => ({ ...s, messages: { ...s.messages, total: 38204, fetched: 12480 }, accounts: [{ ...s.accounts[0], mirror_ready_at: null }] });
   const page = await start(DESKTOP, { ...owe(1), status, brief: { ...calm, oldest_fetched: "2026-10-03", you_owe: { count: 1, items: [todo(1)] } } });
