@@ -20,8 +20,22 @@ const wait = (ms) => new Promise((done) => setTimeout(done, ms));
  */
 async function follow(page) {
   const open = new Set();
-  page.on("request", (request) => open.add(request));
-  for (const end of ["requestfinished", "requestfailed"]) page.on(end, (request) => open.delete(request));
+  // A page that loads again ends its requests, and Chromium does not always say so. A handler can still answer one later.
+  let mine = new WeakSet();
+  let loads = false;
+  const add = (request) => mine.has(request) && open.add(request);
+  page.on("request", (request) => {
+    if (request.isNavigationRequest()) loads = true;
+    mine.add(request);
+    add(request);
+  });
+  page.on("framenavigated", (frame) => {
+    // An address that changes only after the # loads nothing.
+    if (!loads || frame !== page.mainFrame()) return;
+    [loads, mine] = [false, new WeakSet()];
+    open.clear();
+  });
+  for (const end of ["requestfinished", "requestfailed"]) page.on(end, (request) => (mine.delete(request), open.delete(request)));
   const known = new WeakSet();
   const watch = (route) => {
     if (known.has(route)) return;
@@ -30,7 +44,7 @@ async function follow(page) {
     const go = Object.fromEntries(["fetch", "continue", "fulfill", "abort", "fallback"].map((name) => [name, route[name].bind(route)]));
     for (const name of Object.keys(go))
       route[name] = async (options) => {
-        open.add(request);
+        add(request);
         // A late answer has the world as it was when the engine got the request.
         const late = LATE && request.method() === "GET" && (name === "fulfill" || (name === "continue" && !options));
         const answer = late && name === "continue" ? { response: await go.fetch() } : options;
