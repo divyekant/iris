@@ -19,6 +19,7 @@ async function start(options = DESKTOP, hash = "#/brief", at = {}) {
     const name = new URL(route.request().url()).pathname.replace(/^\/api\//, "");
     at.asked[name] = (at.asked[name] ?? 0) + 1;
     if (at.away || name === at.cut) return route.abort();
+    if (name === at.hung) return;
     if (at.cut && name === "stop") await new Promise((done) => setTimeout(done, 50));
     if (route.request().method() === "POST") {
       // The form of the AI asks for the names of the models. It changes nothing.
@@ -40,7 +41,8 @@ async function start(options = DESKTOP, hash = "#/brief", at = {}) {
 }
 const state = ({ stopped, live, busy }) => ({ stopped, since: stopped ? "2026-11-16T09:02:00Z" : null, live, busy });
 const band = (page) => page.locator(".band:not(.ghost .band)");
-const words = (page) => band(page).locator("p").innerText().then((t) => t.replace(/\s+/g, " "));
+// The count of the mails that leave comes with its own read.
+const words = async (page) => (await page.still(), (await band(page).locator("p").innerText()).replace(/\s+/g, " "));
 const press = (page, name) => band(page).getByRole("button", { name }).click();
 /** Press Stop as another part of the page does. */
 const stop = (page) => page.evaluate(async () => void (await import("/src/stop.svelte.ts")).act("stop"));
@@ -233,6 +235,27 @@ test("one read that never gets an answer: the band stays, and the page reads all
   await page.clock.runFor(5000);
   await page.locator("article h1").waitFor();
   await page.waitForFunction(() => !document.querySelector(".band"));
+  await end(page);
+});
+
+test("Iris is there again, and one read has no end: the band stays for 5 seconds more, and then the page shows what it had", async () => {
+  const page = await start(DESKTOP, "#/find/records/r-2005");
+  await page.locator("article h1").waitFor();
+  page.at.away = true;
+  await page.clock.runFor(30_000);
+  await says(page, "Iris does not answer.");
+  await page.clock.pauseAt(new Date(Date.parse(NOW) + 75_000));
+  await page.still();
+  Object.assign(page.at, { away: false, hung: "items/r-2005" });
+  const seconds = [];
+  for (let second = 1; second <= 15; second++) {
+    await page.clock.runFor(1000);
+    await page.still();
+    if (await band(page).count()) seconds.push(second);
+  }
+  // The band asks again each 5 seconds, and then the read holds it for 5 seconds.
+  assert.ok(seconds.length >= 5 && seconds.length <= 10, `The band showed in the seconds ${seconds}.`);
+  await page.locator("article h1").waitFor();
   await end(page);
 });
 
