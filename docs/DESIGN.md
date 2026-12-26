@@ -129,13 +129,14 @@ contrast of each text on each surface and on each tint.
 The project site and the two start pages of the Mac app (`apps/mac/ui/`) have a copy of the
 values that they use, because they do not load the client. `client/index.html` has copies too: the mark
 in the tab, which is the icon of the Mac app, and the color of the list for the bar of the browser on a phone. The same
-test checks the copies.
+test checks the copies. `client/test/mac-pages.test.mjs` opens the start pages in a browser: it checks that their voice font
+loads, and that the icon of the Mac app has the two colors `page` and `primary`.
 
 ## Type
 
 - Font: `Inter, system-ui, sans-serif`. Mono font: `'SF Mono', 'Cascadia Mono', 'Menlo', monospace`.
 - Voice font: `'Hedvig Letters Serif', ui-serif, Georgia, serif` (`--font-family-voice`, decision D13). Iris speaks in it: the opening of the brief, the title of a view (`h1`) and the name of a section (`h2`). Only fixed words of the program use it. Words from a mail, from a model or from you (the subject of a mail, the title of an item, the name of a matter, the goal of a job) stay in the main font, so a mail can never look as if Iris speaks. A name inside a sentence of Iris stays in the voice font. Controls use the main font. The font has one weight, so size and space give the order, not bold.
-- The voice font is in the program: two `woff2` files in `client/src/fonts/`, 31 KB in total, with their license (SIL Open Font License 1.1). A browser loads the second file only for the extended Latin letters. No font comes from another server.
+- The voice font is in the program: two `woff2` files in `client/src/fonts/`, 31 KB in total, with their license (SIL Open Font License 1.1). A browser loads the second file only for the extended Latin letters. The Mac app has a copy of the first file (22 KB) for its two start pages. No font comes from another server.
 - Scale: 1.2, from a 16px base: 11.1, 13.3, 16, 19.2, 23, 27.6 and 33.2px. At most 3 font families.
 
 ## Sizes
