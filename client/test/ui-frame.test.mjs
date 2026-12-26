@@ -13,21 +13,22 @@ const list = (page, name) => page.getByRole("region", { name, exact: true });
 const nav = (page, call, ...args) => page.evaluate(async ([call, args]) => (await import("/src/ui/nav.svelte.ts"))[call](...args), [call, args]);
 const later = (page, hash) => page.waitForFunction((h) => location.hash === h, hash);
 
-test("the parameter starts the new look, the browser keeps it, and the old look stays the default", async () => {
+test("the new look is the default, the parameter starts the old one, and the browser keeps it", async () => {
   const context = await browser.newContext(DESKTOP);
   const page = await context.newPage();
-  await page.goto(base + "#/brief");
-  await page.getByRole("navigation", { name: "Views" }).waitFor();
   const loaded = async () => (await page.evaluate(() => performance.getEntriesByType("resource").map((r) => new URL(r.name).pathname))).filter((p) => p.startsWith("/src/"));
-  assert.ok(!(await loaded()).some((p) => p.startsWith("/src/ui/")), "The old look loads no file of the new one.");
-  await page.goto(base + "?look=new#/brief");
+  await page.goto(base + "#/brief");
   await places(page).waitFor();
   assert.ok(!(await loaded()).some((p) => p.startsWith("/src/views/") || p === "/src/tokens.css"), "The new look loads no view of the old one.");
+  await page.goto(base + "?look=old#/brief");
+  const old = page.getByRole("navigation", { name: "Views" });
+  await old.waitFor();
+  assert.ok(!(await loaded()).some((p) => p.startsWith("/src/ui/")), "The old look loads no file of the new one.");
   await page.goto("about:blank");
   await page.goto(base);
+  await old.waitFor();
+  await page.goto(base + "?look=new");
   await places(page).waitFor();
-  await page.goto(base + "?look=old");
-  await page.getByRole("navigation", { name: "Views" }).waitFor();
   await context.close();
 });
 

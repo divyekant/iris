@@ -192,6 +192,19 @@ and opens nothing. `iris serve` also prints one sign-in address at start. A
 program can exchange the code for a token with `POST /api/session`
 (`crates/iris-api/README.md`).
 
+The web client has four places:
+
+| Place | What it has |
+|---|---|
+| Brief | Each thing that needs you: mail that waits, changes to approve, questions of jobs, new people |
+| Find | Search, questions about your mail, topics, and receipts and files |
+| Activity | What Iris and your agents do and did, with Undo, the Outbox, and Stop |
+| Settings | What Iris may do, your rules, the accounts, the AI, and how much Iris helps |
+
+To see the client of before, add `?look=old` to the address: `http://127.0.0.1:4800/?look=old`.
+The browser keeps this choice until you open the address with `?look=new`. A later
+release removes the old client.
+
 ## Read the mirror
 
 These commands read the store. Add `--json` to get the JSON of the local API: one JSON document for one
@@ -285,9 +298,10 @@ a message cannot send commands to your terminal.
 ## Agents that do a job
 
 A job gives one goal and its threads to an agent (release 4). To make a job,
-open an item in the web client, press "Handle this", and type the goal. The
-address of the job page ends with the job ID, for example `#/jobs/j-1`. Then start a session of an
-agent with this command:
+open a thing to do or a conversation in the web client. Then press "More" and
+"Give this to Iris", and type the goal. The address of the job page ends with
+the job ID, for example `#/brief/j-1`. Then start a session of an agent with
+this command:
 
 ```bash
 iris job run --agent iris <job ID>
@@ -475,7 +489,7 @@ iris write t-42 --intent "yes, Friday at 10"
 The model reads the thread and up to 8 of your sent messages (mail to the
 same person first), and writes the reply in their style. The command saves
 the draft and prints it. It sends nothing. When you open the reply to the
-same thread in the web client (`#/write/t-42`), the reply box shows the saved
+same thread in the web client (`#/brief/write/t-42`), the reply box shows the saved
 draft. If a newer mail came into the thread, the draft does not show. The call uses the same budget as
 understanding. If the answer of the model is not a valid draft, Iris asks
 the model one more time. Iris makes no draft for a thread with hostile mail, or for a

@@ -66,7 +66,7 @@ async function serve(launch = () => chromium.launch()) {
   });
   after(() => vite.close());
   await vite.listen();
-  return { base: vite.resolvedUrls.local[0], browser };
+  return { base: vite.resolvedUrls.local[0] + "?look=old", browser };
 }
 
 test("a browser that does not start names the fix and leaves no server open", async () => {

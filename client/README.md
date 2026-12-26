@@ -35,29 +35,36 @@ serves a fallback page that tells you to build the client.
 
 ## Design tokens
 
-`src/tokens.css` holds the design tokens from `.kalos.yaml`: the dark and light
-palettes, the type scale (1.2 from 16px), the 4px spacing, the radii and the
-transitions. The dark palette is the default. The light palette applies when
-the system asks for light.
+`src/ui/tokens.css` holds the tokens from `.kalos.yaml`: the palettes `look_dark` and
+`look_light`, the type scale (1.2 from 16px), the 4px spacing, the radii and the
+transitions. The palette follows the system.
 
-If you change a color in `.kalos.yaml`, change the same value in
-`src/tokens.css`. `test/tokens.test.mjs` fails if the two files do not agree,
-or if a text color has a contrast below 4.5 (WCAG AA) on a background color.
+If you change a color in `.kalos.yaml`, change the same value in `src/ui/tokens.css`.
+`test/ui-tokens.test.mjs` fails if the two files do not agree, or if a text color has a
+contrast below 4.5 (WCAG AA) on its background. `docs/DESIGN.md` has the rules of each part.
 
-## Views
+## Places and pages
 
-The release 1 views read the local API of the engine (`crates/iris-api`).
-Routes are in the hash, for example `#/brief` and `#/mail/m-55210`.
+The client is in `src/ui/`. It reads the local API of the engine (`crates/iris-api`).
+The address is `#/<place>[/<list>][/<page>]`, and `src/ui/route.ts` reads and writes it.
+`src/ui/places.ts` says which component draws each list and each page.
 
-| Route | View | Card |
-|---|---|---|
-| `#/` | Setup flow until the mirror is ready, then the brief | R1-18, R1-19 |
-| `#/brief/<section>` | All items of one section of the brief, 50 for each page | R1-19 |
-| `#/commitments`, `#/conversations`, `#/feed`, `#/signals` | The list of one form | R1-20, R1-21 |
-| `#/records`, `#/records/<type>` | One table for each record type | R1-21 |
-| `#/item/<id>` | One item with its sources | R1-20 |
-| `#/mail/<id>` | One source mail as clean text | R1-22 |
-| `#/measures` | The open count of source mail | R1-22 |
+| Address | What it shows |
+|---|---|
+| `#/brief` | Each thing that needs you, in groups |
+| `#/find`, `#/find/topics`, `#/find/todo`, `#/find/conversations`, `#/find/records`, `#/find/reading`, `#/find/alerts` | Search and questions, and the full lists |
+| `#/activity`, `#/activity/jobs`, `#/activity/outbox`, `#/activity/history` | What Iris does now and did before |
+| `#/settings/<page>` | `mode`, `rules`, `accounts`, `zone`, `model`, `measures` |
+| `#/<place>/<id>` | One thing beside its list, for example `#/brief/c-311` or `#/find/m-55210` |
+| `#/<place>/write`, `#/<place>/write/<id>` | A new mail, a reply (`t-42`) or a draft (`d-7`) |
+
+An address of the old client, for example `#/mail/m-55210`, opens the page of the same thing.
+The Mac app and older bookmarks use these addresses.
 
 Mail text is data. The client shows it as text and never renders the HTML of a
-mail. The open count stays in the storage of the browser.
+mail.
+
+## The old client
+
+The client of before is in `src/App.svelte` and `src/views/`, with `src/tokens.css`. `?look=old` in
+the address starts it, and `src/look.ts` keeps the choice. Card R6-47 deletes it.
