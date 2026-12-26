@@ -1,4 +1,4 @@
-// If all agent work is stopped, and the two steps Stop and Resume (card R4-11). Both looks use it.
+// If all agent work is stopped, and the two steps Stop and Resume (card R4-11).
 import { barred, get as read, post, own } from "./api";
 
 type Answer = { stopped: boolean; since: string | null; live?: number; busy?: boolean; resumed?: boolean };
