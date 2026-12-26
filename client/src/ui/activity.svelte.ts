@@ -44,7 +44,7 @@ export const ledger = (): Live<LedgerPage> =>
 /** One change, as the list has it: its page shows it at once. */
 export const inList = (id: string): LedgerEntry | undefined => steps?.data?.entries.find((e) => e.id === id);
 /** The person changed something on a page, so the row in the list reads its words again. */
-export const changed = (): void => steps?.tick();
+export const changed = (): void => void steps?.tick();
 
 /** The mails of one change. */
 export const mailsOf = (id: string): Live<LedgerMessages> =>

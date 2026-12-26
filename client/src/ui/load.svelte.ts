@@ -81,9 +81,9 @@ export class Live<T> {
     return this.#chain;
   }
 
-  /** A read by the clock. It does nothing while another step runs or waits. */
-  tick(): void {
-    if (!this.#waits) void this.again();
+  /** A read by the clock. It does nothing while another step runs or waits. It ends with the last step. */
+  tick(): Promise<unknown> {
+    return this.#waits ? this.quiet() : this.again();
   }
 
   /**
@@ -144,7 +144,7 @@ export function live<T>(path: string, every: number | (() => number | undefined)
     thing.readers++;
     void thing.again();
     // A page that nobody sees reads nothing. It reads again when the person comes back.
-    const seen = () => document.visibilityState === "visible" && thing.tick();
+    const seen = () => document.visibilityState === "visible" && void thing.tick();
     const timer = ms ? setInterval(seen, ms) : undefined;
     if (ms) document.addEventListener("visibilitychange", seen);
     // Another window can lie over this one, and then the page stays visible.
@@ -163,10 +163,8 @@ export function live<T>(path: string, every: number | (() => number | undefined)
 /** Read these things again, if somebody saw them before. */
 export const again = (...paths: string[]): Promise<unknown> => Promise.all(paths.map((path) => kept.get(path)?.again()));
 
-/** Read each thing again that the person sees now, for example when the engine is there again. */
-export function wake(): void {
-  for (const thing of kept.values()) if (thing.readers) thing.tick();
-}
+/** Read each thing again that the person sees now, for example when the engine is there again. It ends when each one is read. */
+export const wake = (): Promise<unknown> => Promise.all([...kept.values()].filter((thing) => thing.readers).map((thing) => thing.tick()));
 
 /** The last answer for `path`, if somebody saw it. With `before`: only when its read started before this `moment`. */
 export function last(path: string, before = Infinity): unknown {

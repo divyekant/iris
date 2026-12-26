@@ -22,7 +22,7 @@
   const mails = $derived(outbox.data && !outbox.data.next ? outbox.data.sends.filter((s) => s.leaves && s.readable && !s.bcc_check).length : undefined);
   // How many reads in a row got an answer that does not say if Iris is stopped.
   let misses = $state(0);
-  // Iris is there again, and the first read did not end yet: the band stays until it knows the next one.
+  // Iris is there again, and the reads after that did not end yet: the band stays until it knows the next one.
   let held = $state("");
   const away = $derived(access.problem === UNREACHABLE);
   const next = $derived(trouble({ problem: access.problem || held, stop: stopState, wanted: stopState.known ? "" : pending(), lost: misses > 1, mails }));
@@ -31,7 +31,6 @@
   /** Ask the engine if Iris is stopped. One question at a time. */
   const check = (): Promise<void> => (asks ??= refresh().then(() => {
     misses = stopState.known || access.problem ? 0 : misses + 1;
-    held = "";
     asks = undefined;
   }));
   const every = $derived(away || (!stopState.known && !access.problem) ? 5000 : stopState.stopped && (stopState.live || stopState.busy) ? 2000 : 30_000);
@@ -43,7 +42,7 @@
   onMount(() => void check());
   // Iris is there again, or it runs again: each page shows the state of now. One read can fail each time while the others
   // work. Then Iris is there again after each read, so the next look comes 5 seconds after the last one, and not at once.
-  // The band stays until then.
+  // The band stays until a look finds no read that fails.
   let old = { problem: "", stopped: false };
   let looked = -Infinity;
   let soon: ReturnType<typeof setTimeout> | undefined;
@@ -51,8 +50,9 @@
     clearTimeout(soon);
     soon = undefined;
     looked = performance.now();
-    wake();
-    void check();
+    void Promise.all([patient(wake()), check()]).then(() => {
+      if (!soon) held = "";
+    });
   }
   $effect(() => {
     const now = { problem: access.problem, stopped: stopState.stopped };

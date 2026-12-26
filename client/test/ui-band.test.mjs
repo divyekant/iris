@@ -19,6 +19,7 @@ async function start(options = DESKTOP, hash = "#/brief", at = {}) {
     const name = new URL(route.request().url()).pathname.replace(/^\/api\//, "");
     at.asked[name] = (at.asked[name] ?? 0) + 1;
     if (at.away || name === at.cut) return route.abort();
+    if (at.cut && name === "stop") await new Promise((done) => setTimeout(done, 50));
     if (route.request().method() === "POST") {
       // The form of the AI asks for the names of the models. It changes nothing.
       if (name !== "model/list") at.posts.push(name);
@@ -209,22 +210,29 @@ test("while Iris does not answer, the page and the words of the person stay, and
   await end(page);
 });
 
-test("one read that never gets an answer does not start all the other reads again without an end", async () => {
+test("one read that never gets an answer: the band stays, and the page reads all again each 5 seconds and not at once", async () => {
   const thing = "items/r-2005";
+  // Each other read works, so Iris is there again after each read that fails. The answer about the stop comes last.
   const page = await start(DESKTOP, "#/find/records/r-2005", { cut: thing });
-  // Each other read works, so Iris is there again after each read that fails.
-  const count = () => Object.values(page.at.asked).reduce((all, n) => all + n, 0);
+  await says(page, "Iris does not answer.");
   await page.still();
-  await page.clock.runFor(5000);
-  const before = [page.at.asked[thing], count()];
-  await new Promise((done) => setTimeout(done, 1000));
-  await page.clock.runFor(10_000);
-  const after = [page.at.asked[thing], count()];
-  assert.ok(after[0] > before[0], "The page still looks if the thing comes.");
-  assert.ok(after[0] - before[0] <= 6 && after[1] - before[1] <= 150, `In 11 seconds: ${after[0] - before[0]} reads of the thing, ${after[1] - before[1]} of all`);
+  // After the read that comes each minute by itself, and before the next one.
+  await page.clock.pauseAt(new Date(Date.parse(NOW) + 75_000));
+  await page.still();
+  const seconds = [];
+  for (let second = 1, had = page.at.asked[thing]; second <= 20; second++) {
+    await page.clock.runFor(1000);
+    await page.still();
+    if (page.at.asked[thing] > had) seconds.push(second);
+    had = page.at.asked[thing];
+    assert.equal(await band(page).filter({ hasText: "Iris does not answer." }).count(), 1, `The band went away in second ${second}.`);
+  }
+  assert.ok(seconds.length >= 3, "The page still looks if the thing comes.");
+  for (const [i, second] of seconds.entries()) if (i) assert.ok(second - seconds[i - 1] >= 5, `The page read the thing in the seconds ${seconds}.`);
   page.at.cut = "";
-  await page.clock.runFor(60_000);
+  await page.clock.runFor(5000);
   await page.locator("article h1").waitFor();
+  await page.waitForFunction(() => !document.querySelector(".band"));
   await end(page);
 });
 
