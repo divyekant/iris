@@ -74,6 +74,8 @@ async function follow(page) {
       calm = open.size ? 0 : calm + 1;
     }
   };
+  const reload = page.reload.bind(page);
+  page.reload = async (options) => (await reload(options), await page.still());
   const run = page.clock.runFor.bind(page.clock);
   page.clock.runFor = async (ms) => {
     await ended();
@@ -89,6 +91,7 @@ async function follow(page) {
  * Start a browser and a dev server for the test file `name`. `start` opens `path` in a new page (`mode` "apply": Iris
  * follows the rules, where the fixtures only look). `at` opens it with a fixed clock and an engine that the test can change.
  * A page puts together the answers of more than one request, so both end when the page has no open request (`follow`).
+ * A `page.reload` ends in the same way.
  * To find a test that reads the page too early, run it with IRIS_LATE=400: each answer then comes up to 400 ms late.
  */
 export async function serve(name) {
