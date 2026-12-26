@@ -66,6 +66,9 @@ test("the fixture server gives the original of a mail", () => {
   assert.match(source, /^From: Priya Raman <priya@northwind\.example>\r\n/);
   assert.match(source, /\r\nSubject: Q4 numbers for the board\r\n/);
   assert.equal(fx.raw("m-0"), undefined);
+  // The original has the date that the sender wrote. The mail came five years before it.
+  assert.match(fx.raw("m-9102"), /\r\nDate: Wed, 01 Jan 2031 00:00:00 GMT\r\n/);
+  assert.equal(fx.message("m-9102").received, "2026-11-16T17:02:00.000Z");
 });
 
 test("each measure says when it has no data, and the sentence names a missed target", async () => {

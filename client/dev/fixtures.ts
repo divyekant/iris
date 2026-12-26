@@ -5,7 +5,7 @@ import { laterOf, type Seen } from "./later.ts";
 import type { MailFiles, OneSender } from "../src/api";
 import type { Measures } from "../src/measures";
 import { counts, kept, records } from "./records.ts";
-import { held, SPECIAL, trust } from "./mails.ts";
+import { held, SPECIAL, type Sent, trust } from "./mails.ts";
 import type { ModelSetting } from "../src/ui/settings";
 import youOwe from "../../docs/spec/schema/examples/commitment-you-owe.json" with { type: "json" };
 import owedToYou from "../../docs/spec/schema/examples/commitment-owed-to-you.json" with { type: "json" };
@@ -266,7 +266,7 @@ export function undoPost(id: string, text: string): [number, unknown] {
   return done ? [200, done] : [409, { error: "This change has no undo now." }];
 }
 
-export function message(id: string): Message | undefined {
+export function message(id: string): Sent | undefined {
   if (SPECIAL[id]) return SPECIAL[id];
   const told = notices.find((n) => n.message?.id === id)?.message;
   if (told) return { ...told, account: "a-1", to: "you@example.com", cc: null, text: NOTICE_MAIL[id], gone: false, hostile: [], holds: [], sender_kind: firm(told.from.address) ? "service" : "person", items: [] };
@@ -299,7 +299,7 @@ export function message(id: string): Message | undefined {
   };
 }
 
-/** The original source of a fixture message (RFC 5322), for /api/messages/<id>/raw. */
+/** The original source of a fixture message (RFC 5322), for /api/messages/<id>/raw. Its `Date` is the one that the sender wrote. */
 export function raw(id: string): string | undefined {
   const m = message(id);
   if (!m) return undefined;
@@ -307,7 +307,7 @@ export function raw(id: string): string | undefined {
     `From: ${m.from.name} <${m.from.address}>`,
     `To: ${m.to ?? ""}`,
     `Subject: ${m.subject}`,
-    `Date: ${new Date(m.received ?? 0).toUTCString()}`,
+    `Date: ${new Date(m.date ?? m.received ?? 0).toUTCString()}`,
     `Message-ID: <${id}@fixtures.example>`,
     "Content-Type: text/plain; charset=utf-8",
     "",
