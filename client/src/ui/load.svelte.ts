@@ -1,12 +1,18 @@
 // What a view reads from the engine. A page shows at once what it showed the last time, then the
 // answer of now. The reads and the writes of one thing run in one queue, so a late answer never
 // puts back an older state (docs/specs/2026-12-25-new-look.md, "Side by side until the switch").
+import { SvelteSet } from "svelte/reactivity";
 import { get, own, silence } from "../api";
 import { change } from "./motion";
 
 let moments = 0;
 /** A number for now. It is higher than each one before. */
 export const moment = (): number => ++moments;
+
+// The things that the person sees now, and whose last read got no answer.
+const lost = new SvelteSet<Live<unknown>>();
+/** The last read of a thing on this page got no answer. */
+export const lacks = (): boolean => lost.size > 0;
 
 export class Live<T> {
   /** The last answer, or undefined before the first one. */
@@ -65,14 +71,18 @@ export class Live<T> {
   }
 
   async #load(from: number): Promise<void> {
+    let silent = false;
     try {
       this.#good(await this.read(), from);
     } catch (e) {
+      silent = silence(e);
       this.status = (e as { status?: number }).status ?? 0;
       this.error = own(e);
       this.failed = true;
       this.ready = true;
     }
+    if (silent && this.readers) lost.add(this as Live<unknown>);
+    else lost.delete(this as Live<unknown>);
     this.reads++;
   }
 
@@ -81,9 +91,9 @@ export class Live<T> {
     return this.#chain;
   }
 
-  /** A read by the clock. It does nothing while another step runs or waits. */
-  tick(): void {
-    if (!this.#waits) void this.again();
+  /** A read by the clock. It does nothing while another step runs or waits. It ends with the last step. */
+  tick(): Promise<unknown> {
+    return this.#waits ? this.quiet() : this.again();
   }
 
   /**
@@ -144,7 +154,7 @@ export function live<T>(path: string, every: number | (() => number | undefined)
     thing.readers++;
     void thing.again();
     // A page that nobody sees reads nothing. It reads again when the person comes back.
-    const seen = () => document.visibilityState === "visible" && thing.tick();
+    const seen = () => document.visibilityState === "visible" && void thing.tick();
     const timer = ms ? setInterval(seen, ms) : undefined;
     if (ms) document.addEventListener("visibilitychange", seen);
     // Another window can lie over this one, and then the page stays visible.
@@ -152,6 +162,7 @@ export function live<T>(path: string, every: number | (() => number | undefined)
     return () => {
       thing.users--;
       thing.readers--;
+      if (!thing.readers) lost.delete(thing as Live<unknown>);
       clearInterval(timer);
       document.removeEventListener("visibilitychange", seen);
       window.removeEventListener("focus", seen);
@@ -163,10 +174,8 @@ export function live<T>(path: string, every: number | (() => number | undefined)
 /** Read these things again, if somebody saw them before. */
 export const again = (...paths: string[]): Promise<unknown> => Promise.all(paths.map((path) => kept.get(path)?.again()));
 
-/** Read each thing again that the person sees now, for example when the engine is there again. */
-export function wake(): void {
-  for (const thing of kept.values()) if (thing.readers) thing.tick();
-}
+/** Read each thing again that the person sees now, for example when the engine is there again. It ends when each one is read. */
+export const wake = (): Promise<unknown> => Promise.all([...kept.values()].filter((thing) => thing.readers).map((thing) => thing.tick()));
 
 /** The last answer for `path`, if somebody saw it. With `before`: only when its read started before this `moment`. */
 export function last(path: string, before = Infinity): unknown {

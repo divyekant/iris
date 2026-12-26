@@ -1,7 +1,7 @@
 // The push of a row of the brief on the phone (push.ts), in a browser: Done to the right, Later to the left, and the way back.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { DESKTOP, finger, NEVER, PHONE, serve } from "./ui-page.mjs";
+import { DESKTOP, finger, held, NEVER, PHONE, serve } from "./ui-page.mjs";
 import { engine, things } from "./ui-todo-engine.mjs";
 
 const { at } = await serve("push");
@@ -322,7 +322,7 @@ test("Undo before the lists were read again: the row comes back to its place, an
   const page = await start({}, "s-901");
   // The brief that Iris reads after Done comes late, so the person presses Undo first.
   let late;
-  page.answers.brief = (b) => new Promise((go) => (late = () => go(b)));
+  page.answers.brief = (b) => held(new Promise((go) => (late = () => go(b))));
   await page.push(row(page, "s-901"), 140, 0);
   await says(page, "Done");
   while (!late) await new Promise((next) => setTimeout(next, 20));

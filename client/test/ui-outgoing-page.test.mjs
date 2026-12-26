@@ -37,7 +37,7 @@ for (const [name, options] of [["desktop", DESKTOP], ["small phone", SMALL]]) {
     const page = await start(options, "#/activity", undefined, "apply");
     let gone = false;
     await page.route("**/api/drafts/d-16", async (route) => {
-      const draft = await (await fetch(route.request().url())).json();
+      const draft = await (await route.fetch()).json();
       const send = { state: "waiting", draft: "d-16", sending: true, leaves_at: new Date(Date.now() + 60_000).toISOString() };
       await route.fulfill({ json: { ...draft, ...(gone ? { change: null, send } : { change: "update", send: null }) } });
     });

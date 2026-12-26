@@ -20,7 +20,7 @@ const look = async (page) => {
   await page.getByText("Iris reads this mail again now.").waitFor();
   await button(page, "Look again").click();
 };
-const at = (page) => page.evaluate(() => document.activeElement?.className);
+const at = async (page) => (await page.still(), page.evaluate(() => document.activeElement?.className));
 
 test("a mail shows its words, who has it and what Iris found in it, and Reply opens the reply", async () => {
   const page = await start(DESKTOP, "m-9107");
@@ -159,6 +159,29 @@ test("spam and a mail that left the mailbox have no step that cannot work", asyn
   await gone.getByText("This mail left your mailbox more than 30 days ago, so Iris removed its text.").waitFor();
   assert.deepEqual([await button(gone, "Reply").count(), await button(gone, "More").count()], [0, 0]);
   await gone.close();
+});
+
+test("the list of the files has no answer: after Look again, a step on the mail works all the same", async () => {
+  const page = await start(PHONE, "m-9101");
+  await button(page, "Let it in").click();
+  const done = page.getByRole("status").filter({ hasText: "You let this mail in" });
+  await done.waitFor();
+  await done.getByRole("button", { name: "Undo" }).click();
+  await page.getByText("Iris reads this mail again now.").waitFor();
+  await page.still();
+  const kept = [];
+  await page.route("**/api/messages/m-9101/files", (r) => void kept.push(r));
+  await button(page, "Look again").click();
+  await button(page, "Let it in").click();
+  await done.waitFor();
+  assert.ok(kept.length, "The page asked for the files.");
+  await Promise.all(kept.map((r) => r.continue()));
+  await page.unroute("**/api/messages/m-9101/files");
+  // The next tests need the mail as it was.
+  await done.getByRole("button", { name: "Undo" }).click();
+  await look(page);
+  await button(page, "Let it in").waitFor();
+  await page.close();
 });
 
 test("a mail whose links Iris did not check yet has no link and no reply", async () => {

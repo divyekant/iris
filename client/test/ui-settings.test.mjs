@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { load } from "./render.mjs";
-import { atPress, DESKTOP, misfits, PHONE } from "./ui-page.mjs";
+import { atPress, DESKTOP, held, misfits, PHONE } from "./ui-page.mjs";
 import { policy, row, settings } from "./ui-settings.mjs";
 import * as fixtures from "../dev/fixtures.ts";
 
@@ -289,7 +289,7 @@ test("the words about the “Never” rules stand only beside the mode that uses
 test("no word says that Iris follows the rules before the first answer about Stop", async () => {
   for (const answer of [{ stopped: true, since: "2026-11-16T08:00:00Z", live: 0, busy: false }, [500, { error: "The store is busy." }]]) {
     let give;
-    const page = await start(DESKTOP, "#/settings/mode", { stop: () => new Promise((done) => (give = () => done(answer))) });
+    const page = await start(DESKTOP, "#/settings/mode", { stop: () => held(new Promise((done) => (give = () => done(answer)))) });
     await row(page, /^Your rules 8 rules$/).waitFor();
     assert.equal(await page.locator(".list h1").textContent(), "Settings");
     assert.equal(await page.locator(".list").getByText("It follows your rules").count(), 0);

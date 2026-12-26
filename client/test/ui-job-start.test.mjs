@@ -539,7 +539,7 @@ test("a second try after a lost answer keeps the moment that the person saw, unt
     let bad = "down";
     let at = "2026-11-17T15:00:00Z";
     const { page, at: engine } = await start(DESKTOP, { fail: ({ path, sends }) => (sends && path === "jobs" ? bad : 0) }, "give/c-311");
-    await page.route("**/api/items/c-311", async (route) => route.fulfill({ json: { ...(await (await fetch(route.request().url())).json()), due: { at, strict: false } } }));
+    await page.route("**/api/items/c-311", async (route) => route.fulfill({ json: { ...(await (await route.fetch()).json()), due: { at, strict: false } } }));
     await page.reload();
     await goal(page).fill("Send my comments.");
     await button(page, "Start the job").click();

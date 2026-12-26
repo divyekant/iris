@@ -84,7 +84,8 @@ test("a row that the list of now does not have says no old words, and each read 
   await page.getByText("Pay the invoice").waitFor();
   // The action goes to the review, and a first sync brings a lot of new ones.
   all = Array.from({ length: 900 }, (_, n) => action(1000 - n));
-  await page.clock.runFor(31_000);
+  // Three times, because a read by the clock waits for the read before it.
+  for (let i = 0; i < 3; i++) await page.clock.runFor(10_500);
   await page.getByText("This moved or changed").waitFor();
   assert.equal(await page.getByText("Pay the invoice").count() + await page.getByText("Waits", { exact: true }).count(), 0);
   assert.equal((await rows(page)).filter((r) => r.startsWith("Arch")).length, 0);

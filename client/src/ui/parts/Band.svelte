@@ -8,7 +8,7 @@
   import { loadOutbox, UNREACHABLE, type Outbox } from "../../api";
   import { copyText } from "../../format";
   import { act, pending, refresh, stopState } from "../../stop.svelte.ts";
-  import { live, wake } from "../load.svelte.ts";
+  import { lacks, live, wake } from "../load.svelte.ts";
   import { change } from "../motion";
   import { tell } from "../notice.svelte.ts";
   import { screen } from "../screen.svelte.ts";
@@ -22,16 +22,17 @@
   const mails = $derived(outbox.data && !outbox.data.next ? outbox.data.sends.filter((s) => s.leaves && s.readable && !s.bcc_check).length : undefined);
   // How many reads in a row got an answer that does not say if Iris is stopped.
   let misses = $state(0);
-  // Iris is there again, and the first read did not end yet: the band stays until it knows the next one.
+  // The last problem, until the page read all again after it.
   let held = $state("");
+  let looking = $state(false);
   const away = $derived(access.problem === UNREACHABLE);
-  const next = $derived(trouble({ problem: access.problem || held, stop: stopState, wanted: stopState.known ? "" : pending(), lost: misses > 1, mails }));
+  const problem = $derived(access.problem || held || stopState.problem || (lacks() ? UNREACHABLE : ""));
+  const next = $derived(trouble({ problem, stop: stopState, wanted: stopState.known ? "" : pending(), lost: misses > 1, mails }));
 
   let asks: Promise<void> | undefined;
   /** Ask the engine if Iris is stopped. One question at a time. */
   const check = (): Promise<void> => (asks ??= refresh().then(() => {
-    misses = stopState.known || access.problem ? 0 : misses + 1;
-    held = "";
+    misses = stopState.known || problem ? 0 : misses + 1;
     asks = undefined;
   }));
   const every = $derived(away || (!stopState.known && !access.problem) ? 5000 : stopState.stopped && (stopState.live || stopState.busy) ? 2000 : 30_000);
@@ -41,12 +42,31 @@
     return () => clearInterval(timer);
   });
   onMount(() => void check());
-  // Iris is there again, or it runs again: each page shows the state of now.
-  let old = { problem: "", stopped: false };
+  // Iris was away, so the page can be old: it reads all again. The band stays until that ended, and as long as a thing of
+  // the page got no answer. One read can fail each time while the others work, so there are 5 seconds between two looks.
+  // A read with no answer is not sent again while it is open (issue 1272).
+  let nth = 0;
+  let rest = 0;
+  async function look() {
+    const mine = ++nth;
+    looking = true;
+    await patient(Promise.all([wake(), check()]));
+    if (mine !== nth) return;
+    [looking, held, rest] = [false, access.problem, performance.now() + 5000];
+  }
   $effect(() => {
-    const now = { problem: access.problem, stopped: stopState.stopped };
-    if (!now.problem && (old.problem || old.stopped !== now.stopped)) untrack(() => ((held = old.problem), wake(), void check()));
-    old = now;
+    if (access.problem) held = access.problem;
+    else if (problem && !looking) {
+      const timer = setTimeout(look, rest - performance.now());
+      return () => clearTimeout(timer);
+    }
+  });
+  // After a Stop and a Resume, each page shows the state of now at once.
+  let stopped = false;
+  $effect(() => {
+    if (stopped === stopState.stopped) return;
+    stopped = stopState.stopped;
+    if (!access.problem) untrack(() => void look());
   });
 
   // What the person sees. It changes with a motion, after the page of now is drawn.

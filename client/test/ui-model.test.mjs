@@ -3,7 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { load } from "./render.mjs";
-import { DESKTOP, misfits, PHONE } from "./ui-page.mjs";
+import { DESKTOP, held, misfits, PHONE } from "./ui-page.mjs";
 import { row, settings } from "./ui-settings.mjs";
 import * as fixtures from "../dev/fixtures.ts";
 
@@ -183,7 +183,7 @@ test("your own server: Iris shows its models, asks for one, and needs no money",
 test("another server has models of its own, and a late answer of the old one changes nothing", async () => {
   const lists = { "http://localhost:1/v1": ["one"], "http://localhost:2/v1": ["two", "three"] };
   let hold;
-  const slow = new Promise((done) => (hold = done));
+  const slow = held(new Promise((done) => (hold = done)));
   const page = await start(DESKTOP, "#/settings/model", engine({ provider: "local", model: "one", base_url: "http://localhost:1/v1", has_key: false, price_in: null, price_out: null }, {
     "POST model/list": async ({ base_url }) => {
       if (base_url.includes(":1/")) await slow;
@@ -527,7 +527,7 @@ test("a model that you type while the list is on its way stays, and Iris saves n
   const model = page.getByLabel("Model", { exact: true }).first();
   await model.waitFor();
   let give;
-  answer = new Promise((done) => (give = () => done({ models: fixtures.models, prices_from: "2026-12-22" })));
+  answer = held(new Promise((done) => (give = () => done({ models: fixtures.models, prices_from: "2026-12-22" }))));
   await pane(page, "Test and save").click();
   await model.fill("claude-mine");
   give();
@@ -614,7 +614,7 @@ test("the price that Iris counts with is there to correct, also when Anthropic d
 
 test("the cost of the model before this one never takes the place of the new cost", async () => {
   const gives = [];
-  const page = await start(DESKTOP, "#/settings/model", engine({ budget_left: "-0.02" }, { "POST model/estimate": () => new Promise((done) => gives.push(done)) }));
+  const page = await start(DESKTOP, "#/settings/model", engine({ budget_left: "-0.02" }, { "POST model/estimate": () => held(new Promise((done) => gives.push(done))) }));
   const until = async (n) => { while (gives.length < n) await page.waitForTimeout(20); };
   await until(1);
   // The person takes another model while Iris still counts for the first one.
@@ -750,7 +750,7 @@ test("the cost follows the model, also when another window changes the model whi
 test("an amount that you type while Iris approves another one stays", async () => {
   let give;
   const api = engine({ budget_left: "5" }, { "POST model/estimate": { messages: 5, recent: 5, cost: "2", code: "code-1" } });
-  const page = await start(DESKTOP, "#/settings/model", { ...api, "POST model/budget": (body) => new Promise((done) => (give = () => done(api["POST model/budget"](body)))) });
+  const page = await start(DESKTOP, "#/settings/model", { ...api, "POST model/budget": (body) => held(new Promise((done) => (give = () => done(api["POST model/budget"](body))))) });
   const left = page.locator('[data-k="f:Money left"] button');
   const field = page.getByLabel("Iris may spend", { exact: true });
   await left.click();
@@ -857,7 +857,7 @@ test("a price that you type stays with its model", async () => {
 
 test("an answer about the key before says nothing about a key that Iris saved after it", async () => {
   const gives = [];
-  const page = await start(DESKTOP, "#/settings/model", engine({ budget_left: "5" }, { "POST model/list": () => new Promise((done) => gives.push(done)) }));
+  const page = await start(DESKTOP, "#/settings/model", engine({ budget_left: "5" }, { "POST model/list": () => held(new Promise((done) => gives.push(done))) }));
   while (!gives.length) await page.waitForTimeout(20);
   await page.getByLabel("API key").fill(KEY);
   await pane(page, "Test and save").click();
@@ -888,7 +888,7 @@ test("a long look at other pages keeps the test of the key with its setting", as
 test("while Iris saves, Cancel does nothing: the change can be there already", async () => {
   let give;
   const api = engine({ budget_left: "5" }, { "POST model/estimate": { messages: 5, recent: 5, cost: "2", code: "code-1" } });
-  const slow = (path) => (body) => new Promise((done) => (give = () => done(api[path](body))));
+  const slow = (path) => (body) => held(new Promise((done) => (give = () => done(api[path](body)))));
   const page = await start(DESKTOP, "#/settings/model", { ...api, "POST model": slow("POST model"), "POST model/budget": slow("POST model/budget") });
   const field = page.getByLabel("Model", { exact: true }).first();
   const other = await field.evaluate((s) => [...s.options].find((o) => o.value !== s.value && o.value !== "claude-next").value);
@@ -913,7 +913,7 @@ test("while Iris saves, Cancel does nothing: the change can be there already", a
 test("one press sends the words of that moment, and a later change waits for the next press", async () => {
   let give;
   const api = engine({ budget_left: "5" });
-  const page = await start(DESKTOP, "#/settings/model", { ...api, "POST model": (body) => new Promise((done) => (give = () => done(api["POST model"](body)))) });
+  const page = await start(DESKTOP, "#/settings/model", { ...api, "POST model": (body) => held(new Promise((done) => (give = () => done(api["POST model"](body))))) });
   const field = page.getByLabel("Model", { exact: true }).first();
   const limit = page.getByLabel("Iris may spend on one job");
   await field.selectOption(await field.evaluate((s) => [...s.options].find((o) => o.value !== s.value && o.value !== "claude-next").value));

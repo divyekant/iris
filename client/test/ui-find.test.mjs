@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { load } from "./render.mjs";
-import { DESKTOP, misfits, PHONE, serve } from "./ui-page.mjs";
+import { DESKTOP, held, misfits, PHONE, serve } from "./ui-page.mjs";
 
 const { isQuestion, lately, mailRow, newest, topics, wanted } = await load("/src/ui/find.ts");
 const { access } = await load("/src/access.svelte.ts");
@@ -268,7 +268,7 @@ test("a question that fails before or after the next one does not come back in t
   const page = await start(DESKTOP, "#/find");
   const main = page.locator("main");
   let fail = () => {};
-  const wait = new Promise((done) => (fail = done));
+  const wait = held(new Promise((done) => (fail = done)));
   await page.route(/api\/ask$/, async (route) => {
     const { question } = route.request().postDataJSON();
     if (!question.includes("first")) return route.fulfill({ json: { answer: "Here it is.", sources: [], read: 1, cost_micro_usd: 1_000 } });
@@ -328,6 +328,8 @@ test("a list that Iris could not read again stays, and says that it can be old",
   await list(page).getByText("Iris could not read your topics again, so they can be old. The store is busy.").waitFor();
   await list(page).getByText("Iris could not read again what it watches for, so this can be old. The store is busy.").waitFor();
   await field(page).fill("");
+  // Another list can still wait for its answer, which is a failure too.
+  await page.still();
   bad = false;
   await list(page).getByRole("button", { name: "Try again" }).click();
   await list(page).getByText(/can be old/).waitFor({ state: "detached" });
@@ -376,7 +378,8 @@ test("a code in Find has its copy button, and goes away at its minute", async ()
   // The time of the code ends while Iris still reads it, and before the next look at the clock (30 seconds).
   await page.route("**/api/items?form=conversation*", async (route) => {
     await page.waitForResponse(/items\?limit=30/);
-    await page.clock.runFor(20_000);
+    // The clock waits for each open request, so the test says that it holds this one.
+    await held(page.clock.runFor(20_000));
     await route.fulfill({ json: { items: [], next: null } });
   });
   await page.route("**/api/items?limit=30", async (route) => {
@@ -407,9 +410,9 @@ test("a question has the answer first, and Enter asks it one time", async () => 
   const main = page.locator("main");
   const asked = [];
   let free;
-  const wait = new Promise((done) => (free = done));
+  const wait = held(new Promise((done) => (free = done)));
   let go;
-  const later = new Promise((done) => (go = done));
+  const later = held(new Promise((done) => (go = done)));
   await page.route("**/api/ask", async (route) => {
     asked.push(route.request().postDataJSON().question);
     const n = asked.length;
@@ -472,7 +475,7 @@ test("a question has the answer first, and Enter asks it one time", async () => 
 test("one request at a time, and always the words of now", async () => {
   const page = await start(DESKTOP, "#/find");
   let free;
-  const first = new Promise((done) => (free = done));
+  const first = held(new Promise((done) => (free = done)));
   const asked = await hold(page, async (route) => {
     if (asked.length === 1) await first;
     await route.continue();

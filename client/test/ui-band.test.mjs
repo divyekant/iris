@@ -1,7 +1,7 @@
 // The band of the new look in a browser (client/src/ui/parts/Band.svelte): Iris is stopped, and Iris does not answer.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { atPress, DESKTOP, misfits, PHONE, serve } from "./ui-page.mjs";
+import { atPress, DESKTOP, held, misfits, PHONE, serve } from "./ui-page.mjs";
 
 const { browser, base, start: open } = await serve("band");
 const NOW = "2026-11-16T09:05:00Z";
@@ -18,7 +18,9 @@ async function start(options = DESKTOP, hash = "#/brief", at = {}) {
     const { at } = page;
     const name = new URL(route.request().url()).pathname.replace(/^\/api\//, "");
     at.asked[name] = (at.asked[name] ?? 0) + 1;
-    if (at.away) return route.abort();
+    if (at.after === name) await new Promise((done) => setTimeout(done, 50));
+    if (at.away || name === at.cut) return route.abort();
+    if (name === at.hung) return void (at.keep = route);
     if (route.request().method() === "POST") {
       // The form of the AI asks for the names of the models. It changes nothing.
       if (name !== "model/list") at.posts.push(name);
@@ -39,7 +41,8 @@ async function start(options = DESKTOP, hash = "#/brief", at = {}) {
 }
 const state = ({ stopped, live, busy }) => ({ stopped, since: stopped ? "2026-11-16T09:02:00Z" : null, live, busy });
 const band = (page) => page.locator(".band:not(.ghost .band)");
-const words = (page) => band(page).locator("p").innerText().then((t) => t.replace(/\s+/g, " "));
+// The count of the mails that leave comes with its own read.
+const words = async (page) => (await page.still(), (await band(page).locator("p").innerText()).replace(/\s+/g, " "));
 const press = (page, name) => band(page).getByRole("button", { name }).click();
 /** Press Stop as another part of the page does. */
 const stop = (page) => page.evaluate(async () => void (await import("/src/stop.svelte.ts")).act("stop"));
@@ -82,7 +85,7 @@ test("a stop at the terminal shows in 30 seconds, and a resume there takes the b
 test("a stop with no answer is not a stop: the band says so until a read shows it", async () => {
   const page = await start(DESKTOP);
   let answer;
-  page.at.slow = new Promise((done) => (answer = done));
+  page.at.slow = held(new Promise((done) => (answer = done)));
   page.at.fails = { stop: 500 };
   await stop(page);
   await says(page, "Iris stops now. This can take 20 seconds.");
@@ -103,7 +106,7 @@ test("a Resume with no answer: the band says neither that Iris is stopped, nor t
   const page = await start(DESKTOP, "#/brief", { stopped: true });
   await says(page, "No job runs");
   let answer;
-  page.at.slow = new Promise((done) => (answer = done));
+  page.at.slow = held(new Promise((done) => (answer = done)));
   page.at.fails = { resume: 500 };
   await press(page, "Resume");
   await says(page, "Iris starts again now.");
@@ -122,6 +125,26 @@ test("a Resume with no answer: the band says neither that Iris is stopped, nor t
   await end(page);
 });
 
+test("another part of the page reads the state while a Resume reads it: the note comes all the same", async () => {
+  const page = await start(DESKTOP, "#/brief", { stopped: true });
+  await says(page, "Iris is stopped");
+  await page.evaluate(async () => {
+    const { refresh } = await import("/src/stop.svelte.ts");
+    const { fetch } = window;
+    let more = 0;
+    window.fetch = (path, init) => {
+      if (path === "/api/resume") more = 2;
+      // The read at the end of the Resume. Two others start after it, each one before the answer to the one before.
+      // Only the answer to the newest one counts, and it comes last.
+      else if (path === "/api/stop" && more) return (setTimeout(() => void refresh(), 20 * more--), fetch(path, init).then((a) => new Promise((done) => setTimeout(() => done(a), 60))));
+      return fetch(path, init);
+    };
+  });
+  await press(page, "Resume");
+  await page.getByText("Iris runs again").waitFor();
+  await end(page);
+});
+
 for (const [name, size, place] of [["phone", PHONE, "activity"], ["desktop", DESKTOP, "activity"], ["phone", PHONE, "settings/mode"], ["desktop", DESKTOP, "settings/mode"]])
   test(`${name}: Stop is in ${place}, also while a Resume waits for its answer`, async () => {
     const page = await start(size, `#/${place}`);
@@ -131,7 +154,7 @@ for (const [name, size, place] of [["phone", PHONE, "activity"], ["desktop", DES
     await says(page, "Iris is stopped");
     assert.deepEqual([page.at.posts, await button.count()], [["stop"], 0]);
     let answer;
-    page.at.slow = new Promise((done) => (answer = done));
+    page.at.slow = held(new Promise((done) => (answer = done)));
     await press(page, "Resume");
     await says(page, "Iris starts again now.");
     await button.waitFor();
@@ -208,6 +231,61 @@ test("while Iris does not answer, the page and the words of the person stay, and
   assert.equal(page.at.asked.outbox, undefined, "Iris was never stopped, so the band does not read the Outbox.");
   await end(page);
 });
+
+test("one read that never gets an answer: the band stays, and the page reads all again after 5 seconds and not at once", async () => {
+  const thing = "items/r-2005";
+  // Each other read works, so Iris is there again after each read that fails. The answer about the stop comes after the
+  // failure, or before it. Or the read is open for 8 seconds before it fails.
+  for (const more of [{ after: "stop" }, { after: thing }, { late: 8 }]) {
+    const page = await start(DESKTOP, "#/find/records/r-2005", { cut: thing });
+    const { at } = page;
+    await says(page, "Iris does not answer.");
+    await page.still();
+    // After the read that comes each minute by itself, and before the next one.
+    await page.clock.pauseAt(new Date(Date.parse(NOW) + 75_000));
+    await page.still();
+    Object.assign(at, more, more.late && { cut: "", hung: thing });
+    const seconds = [];
+    for (let second = 1, had = at.asked[thing]; second <= 40; second++) {
+      await page.clock.runFor(1000);
+      if (at.keep && second === seconds.at(-1) + more.late) at.keep = void (await at.keep.abort());
+      await page.still();
+      if (at.asked[thing] > had) seconds.push(second);
+      had = at.asked[thing];
+      assert.equal(await band(page).filter({ hasText: "Iris does not answer." }).count(), 1, `The band went away in second ${second}.`);
+    }
+    assert.ok(seconds.length >= 3, `The page still looks if the thing comes: ${seconds}.`);
+    for (const [i, second] of seconds.entries()) if (i) assert.ok(second - seconds[i - 1] >= 5, `The page read the thing in the seconds ${seconds}.`);
+    Object.assign(at, { cut: "", hung: "", after: "" });
+    await at.keep?.abort();
+    for (let second = 0; second < 11; second++) await page.clock.runFor(1000);
+    await page.locator("article h1").waitFor();
+    assert.equal(await band(page).count(), 0);
+    await end(page);
+  }
+});
+
+for (const thing of ["items/r-2005", "stop"])
+  test(`${thing}: the read fails, and the next one has no end: the band stays until an answer comes, and the other things are read again`, async () => {
+    const page = await start(DESKTOP, "#/find/records/r-2005", { cut: thing });
+    await says(page, "Iris does not answer.");
+    await page.clock.pauseAt(new Date(Date.parse(NOW) + 75_000));
+    await page.still();
+    Object.assign(page.at, { cut: "", hung: thing });
+    const had = page.at.asked.records;
+    for (let second = 1; second <= 25; second++) {
+      await page.clock.runFor(1000);
+      await page.still();
+      assert.equal(await band(page).count(), 1, `The band went away in second ${second}.`);
+    }
+    assert.ok(page.at.asked.records >= had + 2, `The list was read ${page.at.asked.records - had} times.`);
+    page.at.hung = "";
+    await page.at.keep.abort();
+    for (let second = 0; second < 11; second++) await page.clock.runFor(1000);
+    await page.locator("article h1").waitFor();
+    assert.equal(await band(page).count(), 0);
+    await end(page);
+  });
 
 test("a step that needs the engine is not violet while Iris does not answer, and a step that needs none is", async () => {
   const page = await open(DESKTOP, "#/brief/c-3", "dev/parts.html");

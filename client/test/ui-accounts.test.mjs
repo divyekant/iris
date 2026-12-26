@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { load } from "./render.mjs";
-import { atPress, DESKTOP, misfits, PHONE } from "./ui-page.mjs";
+import { atPress, DESKTOP, held, misfits, PHONE } from "./ui-page.mjs";
 import { row, settings } from "./ui-settings.mjs";
 import * as fixtures from "../dev/fixtures.ts";
 
@@ -105,7 +105,7 @@ test("a removal waits 5 seconds for Undo, and only the status says that the mail
   let answer;
   const page = await start({ ...DESKTOP, clock: true }, "#/settings/account/1", {
     status: () => now,
-    "POST accounts/1/remove": () => new Promise((done) => (answer = () => done(now))),
+    "POST accounts/1/remove": () => held(new Promise((done) => (answer = () => done(now)))),
   });
   await remove(page);
   await pane(page, "Undo").click();
@@ -255,7 +255,7 @@ test("the steps to add an account come after the first answer, and a page with n
   assert.equal(await page.getByText("Get the file").count(), 0);
   // The next answer is slow, and no step shows before it.
   let give;
-  answer = new Promise((done) => (give = done));
+  answer = held(new Promise((done) => (give = done)));
   await pane(page, "Try again").click();
   while (!give) await page.waitForTimeout(20);
   assert.equal(await page.getByText("Get the file").count(), 0);

@@ -1,7 +1,7 @@
 // The pages of a thing to do, of a promise and of a conversation (Todo.svelte, Talk.svelte), in a browser.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { DESKTOP, misfits, NEVER, NOW, PHONE, serve } from "./ui-page.mjs";
+import { DESKTOP, held, misfits, NEVER, NOW, PHONE, serve } from "./ui-page.mjs";
 import { engine, things } from "./ui-todo-engine.mjs";
 
 const { at } = await serve("todo");
@@ -368,7 +368,7 @@ test("a link of an older read does not open before the engine says the mails of 
   await page.getByText("Your invoice for October is ready.").waitFor();
   let go;
   const reply = page.answers["threads/t-11/reply"];
-  page.answers["threads/t-11/reply"] = () => new Promise((ok) => (go = () => ok(reply())));
+  page.answers["threads/t-11/reply"] = () => held(new Promise((ok) => (go = () => ok(reply()))));
   await page.evaluate(() => (location.hash = "#/brief/v-88"));
   await page.locator(".mail a", { hasText: "the menu" }).waitFor();
   assert.equal(await page.locator(".mail a[href]").count(), 0);
@@ -562,7 +562,7 @@ test("a page load with no brief and no mail of the task: Done still ends the con
   // The conversation has more mails than the engine gives, and the list waits for its brief when the page asks.
   let asked = 0;
   let free;
-  const gate = new Promise((go) => (free = go));
+  const gate = held(new Promise((go) => (free = go)));
   const page = await at(PHONE, { ...answers, "messages/m-103": 503, brief: async (b) => (asked++ || (await gate), answers.brief(b)), "threads/t-10/reply": () => ({ ...reply(), earlier: 2, conversation: reply().conversation.slice(-1) }) }, "#/brief/c-311");
   await button(page, "Done").click();
   await page.getByText("You marked this as done").waitFor();
@@ -590,7 +590,7 @@ test("a mail that came during a read is not in the answer, before the page shows
     await button(page, "Done").waitFor();
     const gate = () => {
       let open;
-      const shut = new Promise((next) => (open = next));
+      const shut = held(new Promise((next) => (open = next)));
       return { shut, open };
     };
     const [item, mails] = [gate(), gate()];
@@ -656,8 +656,8 @@ test("the answers come with the mails, because an answer names the mails that th
   const world = engine();
   const reply = world["threads/t-10/reply"];
   let go;
-  const held = new Promise((next) => (go = next));
-  const page = await at(DESKTOP, { ...world, "threads/t-10/reply": async () => (await held, reply()) }, "#/brief/c-311");
+  const gate = held(new Promise((next) => (go = next)));
+  const page = await at(DESKTOP, { ...world, "threads/t-10/reply": async () => (await gate, reply()) }, "#/brief/c-311");
   await page.getByRole("heading", { name: "Review contract section 4" }).waitFor();
   await wait(() => page.came.has("messages/m-103"));
   assert.equal(await page.locator(".thread, .mail").count(), 0);

@@ -1,7 +1,7 @@
 // The topics in the new look (src/ui/places/Topics.svelte, TopicPage.svelte), on the fixtures dev server.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { DESKTOP, misfits, PHONE, serve } from "./ui-page.mjs";
+import { DESKTOP, held, misfits, PHONE, serve } from "./ui-page.mjs";
 
 const { start: opens, at } = await serve("ui-topics");
 /** Open an address of the topics. The clock of the page stands still until `runFor`, so nobody waits 5 seconds. */
@@ -234,7 +234,7 @@ test("a suggested topic takes the name and the items of the person, and its row 
   await status(page, "You made this topic").getByRole("button", { name: "Open this topic" }).waitFor();
   assert.equal(await button(page, "Undo").count(), 0);
   assert.deepEqual([sent.length, sent[0][0], sent[0][1].title, sent[0][1].items.length], [1, "matters/g-5/confirm", "The office", 1]);
-  await page.locator(".row", { hasText: "You made this topic" }).waitFor();
+  await page.locator(".row", { hasText: "You made this topic" }).filter({ hasText: "The office" }).waitFor();
   assert.equal((await rows(page))[0][0], "The office");
   await button(page, "Open this topic").click();
   await page.getByText("Your topic. One item since").waitFor();
@@ -406,7 +406,7 @@ test("while a slow Save runs, nothing changes the edit, and a failure gives it b
   let answer, title;
   const page = await start(DESKTOP, "g-78", async (p) => {
     await p.route("**/api/matters/g-78", (r) => r.fulfill(json(now)));
-    await p.route("**/api/matters/g-78/edit", (r) => new Promise((go) => ((title = r.request().postDataJSON().title), (answer = (body, code) => go(r.fulfill(json(body, code)))))));
+    await p.route("**/api/matters/g-78/edit", (r) => held(new Promise((go) => ((title = r.request().postDataJSON().title), (answer = (body, code) => go(r.fulfill(json(body, code))))))));
   });
   const name = page.getByRole("textbox", { name: "Name" });
   const save = async () => {

@@ -94,7 +94,7 @@ for (const [name, options] of [["desktop", DESKTOP], ["phone", PHONE]]) {
     await page.getByText("so the board sees the trend").last().waitFor();
     for (const [state, words] of [["read_only", /but it cannot send from it/], ["needs_sign_in", /until you sign in again/]]) {
       await page.route("**/api/status", async (route) => {
-        const body = await (await fetch(route.request().url())).json();
+        const body = await (await route.fetch()).json();
         await route.fulfill({ json: { ...body, accounts: body.accounts.map((a) => ({ ...a, state })) } });
       });
       await page.reload();

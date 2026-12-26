@@ -3,7 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { load } from "./render.mjs";
-import { DESKTOP, misfits, PHONE } from "./ui-page.mjs";
+import { DESKTOP, held, misfits, PHONE } from "./ui-page.mjs";
 import { policy, row, settings } from "./ui-settings.mjs";
 import * as fixtures from "../dev/fixtures.ts";
 
@@ -129,7 +129,7 @@ test("after an edit of a rule, its page shows no change of the text before the e
   await rows.nth(1).waitFor();
   // The edit comes, and the engine did not answer yet about the new text.
   let answer;
-  wait = new Promise((done) => (answer = done));
+  wait = held(new Promise((done) => (answer = done)));
   now = policy({ version: 5, rules: [rule({ id: 5, verbs: ["read"] })] });
   entries = [did("l-4")];
   await page.clock.fastForward(31_000);
@@ -138,7 +138,7 @@ test("after an edit of a rule, its page shows no change of the text before the e
   await rows.first().waitFor();
   assert.equal(await rows.count(), 1);
   // Another window edits the rule two times between two reads. The text is the same as before, and its history is a new one.
-  wait = new Promise((done) => (answer = done));
+  wait = held(new Promise((done) => (answer = done)));
   now = { ...now, version: 7 };
   entries = [];
   await page.clock.fastForward(31_000);
@@ -148,7 +148,7 @@ test("after an edit of a rule, its page shows no change of the text before the e
   await page.clock.fastForward(31_000);
   await rows.first().waitFor();
   // The page opens again after one more edit: the answer that it still has is of the old text.
-  wait = new Promise((done) => (answer = done));
+  wait = held(new Promise((done) => (answer = done)));
   await page.evaluate(() => (location.hash = "#/settings/rules"));
   await page.getByRole("heading", { name: "Your rules", exact: true }).waitFor();
   now = policy({ version: 8, rules: [rule({ id: 5, verbs: ["archive"] })] });
@@ -314,7 +314,7 @@ test("a history of the rule that Iris could not read says so, and you can try ag
 
 test("No waits while Iris adds the rule", async () => {
   let give;
-  const page = await start({ ...DESKTOP, clock: true }, "#/settings/suggested/1", { "POST policy/accept": () => new Promise((done) => (give = () => done([409, { error: "The rules changed." }]))) });
+  const page = await start({ ...DESKTOP, clock: true }, "#/settings/suggested/1", { "POST policy/accept": () => held(new Promise((done) => (give = () => done([409, { error: "The rules changed." }])))) });
   await pane(page, "Add the rule").click();
   while (!give) await page.waitForTimeout(20);
   await pane(page, "No").click({ force: true });
@@ -429,7 +429,7 @@ test("an edit of a rule around the read of its history shows no change of the ot
   const [old, next] = [policy({ version: 1, rules: [rule({ id: 5 })] }), policy({ version: 2, rules: [rule({ id: 5, verbs: ["read"] })] })];
   // The engine has the old text until it gives the history, and the new one right after it. The next answer about the history does not come.
   let now = old;
-  const page = await start({ ...DESKTOP, clock: true }, "#/settings/rule/5", { policy: () => now, ledger: () => (now === old ? ((now = next), { entries: [did], next: null }) : new Promise(() => {})) });
+  const page = await start({ ...DESKTOP, clock: true }, "#/settings/rule/5", { policy: () => now, ledger: () => (now === old ? ((now = next), { entries: [did], next: null }) : held(new Promise(() => {}))) });
   await page.locator(".pane .lead").waitFor();
   await page.clock.fastForward(31_000);
   await page.locator(".pane .lead", { hasText: "Mark as read:" }).waitFor();

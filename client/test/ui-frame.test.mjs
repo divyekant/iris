@@ -2,7 +2,7 @@
 // addresses, the way back, and the two layouts (docs/specs/2026-12-25-new-look.md, "The frame").
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { DESKTOP, misfits, PHONE, serve } from "./ui-page.mjs";
+import { DESKTOP, held, misfits, PHONE, serve } from "./ui-page.mjs";
 
 const { browser, base, start } = await serve("ui-frame");
 const at = (page) => page.evaluate(() => location.hash);
@@ -264,8 +264,9 @@ test("on the smallest phone, each name and each button still reads well", async 
   assert.deepEqual([await way(person), await misfits(person)], [0, []]);
   await rules.getByRole("button", { name: "Use the new rules" }).waitFor();
   assert.ok((await way(rules)) >= 36);
-  // A long name ends with three dots.
+  // A long name ends with three dots, when the count stands beside it.
   await table.getByRole("heading", { name: "Receipts", exact: true }).waitFor();
+  await table.locator(".strip").getByText("1 of 7").waitFor();
   assert.ok((await way(table)) > 60);
   assert.ok(await table.locator(".strip .back span").evaluate((e) => e.scrollWidth > e.clientWidth));
   // Each of the two lines of a button stands in its middle.
@@ -466,8 +467,8 @@ test("no page and no list says a time before the zone of the owner is there, and
       await page.addInitScript(() => localStorage.setItem("iris.first", "done"));
       await page.clock.install({ time: now });
       let go;
-      const held = new Promise((done) => (go = done));
-      await page.route("**/api/status", async (route) => (await held, end.startsWith("zone") ? route.continue() : end === "error" ? route.fulfill({ status: 500, json: { error: "The store is busy." } }) : undefined));
+      const gate = held(new Promise((done) => (go = done)));
+      await page.route("**/api/status", async (route) => (await gate, end.startsWith("zone") ? route.continue() : end === "error" ? route.fulfill({ status: 500, json: { error: "The store is busy." } }) : undefined));
       if (end === "zone, and no brief") await page.route("**/api/brief", (route) => route.fulfill({ status: 500, json: { error: "The store is busy." } }));
       await page.goto(`${base}?look=new${hash}`);
       await places(page).waitFor();

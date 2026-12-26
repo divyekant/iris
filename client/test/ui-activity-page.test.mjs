@@ -1,7 +1,7 @@
 // The lists of Activity in headless Chromium (card R6-39), with a fixed clock on the fixtures dev server.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { DESKTOP, misfits, PHONE, serve } from "./ui-page.mjs";
+import { DESKTOP, held, misfits, PHONE, serve } from "./ui-page.mjs";
 
 const { browser, base } = await serve("ui-activity-page");
 const NOW = new Date("2026-11-17T10:00:00Z");
@@ -372,7 +372,7 @@ test("after 5 minutes away, the rows move one time, when each list answered", as
   // The Outbox and the history have new things. The history answers first, and the Outbox waits.
   answers.ledger = { entries: [step(2), step(1)], next: null };
   let free;
-  const wait = new Promise((go) => (free = go));
+  const wait = held(new Promise((go) => (free = go)));
   await page.route("**/api/outbox**", async (route) => (await wait, route.fulfill({ json: box(send(16), send(14), send(15)) })));
   const read = page.waitForResponse("**/api/ledger?**");
   await see("visible");
@@ -405,7 +405,7 @@ test("the reason changes while the Outbox is on its way, at the first look and a
   /** From now on, each answer of the Outbox waits for the function that this gives. */
   const late = async (sends) => {
     let free;
-    const wait = new Promise((go) => (free = go));
+    const wait = held(new Promise((go) => (free = go)));
     await page.route("**/api/outbox**", async (route) => (await wait, route.fulfill({ json: box(...sends) })));
     return free;
   };

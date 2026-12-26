@@ -32,6 +32,10 @@ serves a fallback page that tells you to build the client.
    sends the token in the `Authorization` header. The dev proxy sends the
    `Host` of the engine, and the `Origin` of the engine for the dev page only.
 3. Before a commit, run `npm run lint` (type check) and `npm test` (a test build in `.test-build` and the tests).
+   To find a browser test that reads the page too early, run its file with late answers:
+   `IRIS_LATE=400 node --test test/ui-brief-page.test.mjs`. Each answer then comes up to 400 ms late.
+   A page test waits until each request has its answer. If a handler of a test waits for a promise that the test ends,
+   put the promise in `held` (`test/ui-page.mjs`). Else the test stops with "No answer in 30 seconds".
 
 ## Design tokens
 

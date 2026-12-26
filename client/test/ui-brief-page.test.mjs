@@ -1,7 +1,7 @@
 // The list of the brief in a browser (client/src/ui/places/Brief.svelte), on the fixtures.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { DESKTOP, misfits, NEVER, NOW, PHONE, serve } from "./ui-page.mjs";
+import { DESKTOP, held, misfits, NEVER, NOW, PHONE, serve } from "./ui-page.mjs";
 
 const { browser, base, at } = await serve("brief");
 const MINUTE = 60_000;
@@ -170,7 +170,7 @@ test("what the person set aside is in Later at once, and Undo puts it back at it
   const call = (name, ...more) => page.evaluate(async ([name, more]) => (await import("/src/ui/settled.svelte.ts"))[name]("c-2", ...more, Promise.resolve()), [name, more]);
   // The brief answers after the person went on.
   let late;
-  const slow = new Promise((ok) => (late = ok));
+  const slow = held(new Promise((ok) => (late = ok)));
   const later = aside(owe(1, 3), [2, "2026-11-19"]);
   page.answers = { ...later, brief: async () => (await slow, later.brief) };
   await call("settle", "Back on Thursday", "later");
@@ -399,7 +399,7 @@ test("when the brief itself is slow, the other sources show, and the brief does 
   const people = { count: 1, senders: [{ id: "p-1", name: "Person 1", address: "p1@x.example", count: 0, items: [] }], next: null };
   for (const gate of [people, none.gate]) {
     let come;
-    const brief = new Promise((ok) => (come = ok));
+    const brief = held(new Promise((ok) => (come = ok)));
     const page = await start(PHONE, { ...none, gate, brief: () => brief });
     await page.getByText("Your brief comes now.").waitFor();
     // On a busy computer the people can come after the 5 seconds that the page waits. Then they are new, and wait for a press.
