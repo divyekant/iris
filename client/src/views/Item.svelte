@@ -111,7 +111,7 @@
 
 <article>
   <p class="form">{FORMS[item.form]}{item.form === "record" && item.type ? `: ${item.type}` : ""}</p>
-  <h1>{item.title}</h1>
+  <h1 class="theirs">{item.title}</h1>
 
   {#if summary}
     <section class="summary" aria-label="Summary by Iris">

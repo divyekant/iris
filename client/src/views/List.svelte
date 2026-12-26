@@ -12,9 +12,11 @@
 
   // `more` is the API path of the list. `cursor` names the parameter that takes `next`:
   // `before` for the lists of a form, `after` for the sections of the brief. Send `next` back unchanged.
+  // `theirs`: a person wrote the title (the name of a rule), so it is not in the voice of Iris.
   // `expiring`: the Signals section of the brief, where a signal leaves at its expiry (spec 1 section 8).
   let {
     title,
+    theirs = false,
     page,
     more = "",
     cursor = "before",
@@ -24,6 +26,7 @@
     now: start = new Date(),
   }: {
     title: string;
+    theirs?: boolean;
     page: Page;
     more?: string;
     cursor?: "before" | "after";
@@ -75,7 +78,7 @@
   }
 </script>
 
-<h1>{title}</h1>
+<h1 class:theirs>{title}</h1>
 {#if shown.length === 0}
   <p class="empty">Nothing here now.</p>
 {:else}

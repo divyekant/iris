@@ -299,7 +299,6 @@ async fn a_route_with_no_body_refuses_a_body() {
         for uri in [
             "/api/senders/p-999/accept",
             "/api/changesets/x-999/withdraw",
-            "/api/policy/discard",
             "/api/notices/n-999/done",
             "/api/watches/w-999/remove",
         ] {
@@ -463,7 +462,6 @@ async fn a_route_with_no_body_stops_the_read_early() {
         "/api/matters/g-1/decline",
         "/api/senders/p-999/accept",
         "/api/changesets/x-999/withdraw",
-        "/api/policy/discard",
         "/api/notices/n-999/done",
         "/api/watches/w-999/remove",
     ] {

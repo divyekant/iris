@@ -462,7 +462,9 @@ fn a_large_document_streams_and_a_stalled_reader_frees_its_slot() {
     use std::time::Duration;
     let limits = socket::Limits {
         read_wait: Duration::from_secs(5),
-        write_wait: Duration::from_millis(300),
+        // The deadline is for a whole answer. A debug build needs about
+        // 0.3 seconds for the large document.
+        write_wait: Duration::from_secs(1),
         connections: 1,
     };
     let (store, d) = engine_with("large", limits);
@@ -1111,7 +1113,14 @@ fn session_mode_uses_only_the_session_socket() {
         "{out:?}"
     );
     // `ask` sends the question and prints the state (issue #586).
-    let out = iris(&["ask", "Which date works?"]);
+    let out = iris(&[
+        "ask",
+        "Which date works?",
+        "--option",
+        "Friday",
+        "--option",
+        "Next week",
+    ]);
     assert_eq!(out.status.code(), Some(0), "{out:?}");
     assert!(
         String::from_utf8_lossy(&out.stdout)
@@ -1128,7 +1137,7 @@ fn session_mode_uses_only_the_session_socket() {
             r#"show {"id":"c-1"}"#,
             r#"list {"form":"commitment"}"#,
             r#"wait {"reply":"t-5","until":"2030-01-02","why":"Dana reads it."}"#,
-            r#"ask {"question":"Which date works?"}"#,
+            r#"ask {"options":["Friday","Next week"],"question":"Which date works?"}"#,
         ]
     );
     assert!(!data.exists(), "the command made the data folder");

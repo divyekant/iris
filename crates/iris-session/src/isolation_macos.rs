@@ -42,8 +42,10 @@ pub struct Proc {
     pub coalition: u64,
     /// True if the status is `SSTOP`.
     pub stopped: bool,
-    /// The unique ID of the process in this boot (`p_uniqueid`).
-    pub unique: u64,
+    /// The version of the process ID (`p_idversion`): one counter of 32 bits
+    /// for all processes, so a reused ID has another version. An `exec`
+    /// changes it.
+    pub version: i32,
 }
 
 /// The process facts and the signals that the macOS sandbox uses.
@@ -58,8 +60,9 @@ pub trait Sys: Send + Sync {
     /// `(tasks_started, tasks_exited)` of the coalition `cid`, or `None` if
     /// the coalition is gone (`ESRCH`).
     fn counts(&self, cid: u64) -> io::Result<Option<(u64, u64)>>;
-    /// Sends `sig` to `pid`.
-    fn signal(&self, pid: i32, sig: i32) -> io::Result<()>;
+    /// Sends `sig` to the process with the ID `pid` and the version
+    /// `version`, and to no other process: `ESRCH` if it is gone.
+    fn signal(&self, pid: i32, version: i32, sig: i32) -> io::Result<()>;
     /// Runs `argv` with no input and no output, and gives its exit code.
     /// It kills the program and gives an error after `wait`.
     fn run(&self, argv: &[OsString], wait: Duration) -> io::Result<i32>;
@@ -220,7 +223,7 @@ impl Seatbelt {
     }
 
     /// Removes the files of an ended session: the private home and `/tmp`,
-    /// the record, the stop journal, the stop lock and the job definition.
+    /// the record, the stop lock and the job definition.
     /// The reap calls it only after `stop` returned `Ok` and `ended` is
     /// true.
     pub fn remove_files(&self, session: i64) -> io::Result<()> {
@@ -230,6 +233,7 @@ impl Seatbelt {
                 _ => {}
             }
         }
+        // An earlier version of Iris wrote "stops".
         for ext in ["sandbox", "stops", "stop.lock", "plist", "hold"] {
             match fs::remove_file(self.file(session, ext)) {
                 Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
@@ -263,79 +267,43 @@ impl Seatbelt {
         })
     }
 
-    fn read_journal(&self, session: i64) -> io::Result<Vec<i32>> {
-        match fs::read_to_string(self.file(session, "stops")) {
-            Ok(t) => {
-                parse_journal(&t).ok_or_else(|| io::Error::other("the stop journal is not valid"))
-            }
-            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Vec::new()),
-            Err(e) => Err(e),
-        }
-    }
-
-    /// Appends `pid` to the journal, with `fsync`, before its `SIGSTOP`.
-    fn journal(&self, session: i64, pid: i32) -> io::Result<()> {
-        let mut f = OpenOptions::new()
-            .append(true)
-            .create(true)
-            .mode(0o600)
-            .open(self.file(session, "stops"))?;
-        writeln!(f, "{pid}")?;
-        f.sync_all()
-    }
-
-    /// Resolves each entry of the journal (spec, "Recovery of the journal")
-    /// and keeps only the entries that are not resolved. Gives their count.
-    fn recover(&self, session: i64, cid: Option<u64>) -> io::Result<usize> {
-        let entries = self.read_journal(session)?;
-        if entries.is_empty() {
-            return Ok(0);
-        }
-        let mut left: Vec<i32> = Vec::new();
-        for pid in entries {
-            if !left.contains(&pid) && !self.resolved(pid, cid) {
-                left.push(pid);
-            }
-        }
-        let tmp = self.file(session, "stops.tmp");
-        let mut f = OpenOptions::new()
-            .write(true)
-            .create(true)
-            .truncate(true)
-            .mode(0o600)
-            .open(&tmp)?;
-        for pid in &left {
-            writeln!(f, "{pid}")?;
-        }
-        f.sync_all()?;
-        fs::rename(&tmp, self.file(session, "stops"))?;
-        File::open(&self.sessions)?.sync_all()?;
-        Ok(left.len())
-    }
-
-    /// The table of the spec. The process that has the ID now is the one
-    /// that Iris can have stopped.
-    fn resolved(&self, pid: i32, cid: Option<u64>) -> bool {
-        // A read that fails leaves the entry.
-        let ok = |p: io::Result<Option<Proc>>| match p {
-            Ok(p) => p.is_none_or(|p| Some(p.coalition) == cid || !p.stopped),
-            Err(_) => false,
+    /// An earlier version of Iris wrote a journal of the process IDs that it
+    /// stopped, and could stop a process outside the session. Let each such
+    /// process run again, then remove the journal. An error keeps the journal,
+    /// so the stop fails and the next one tries again.
+    fn resume_old_stops(&self, session: i64, cid: u64) -> io::Result<()> {
+        let file = self.file(session, "stops");
+        let text = match fs::read_to_string(&file) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+            r => r?,
         };
-        let first = self.sys.proc(pid);
-        if first.is_err() {
-            return false;
+        let pids = parse_journal(&text)
+            .ok_or_else(|| io::Error::other("the stop journal is not valid"))?;
+        // A stopped process outside the session, as Iris can have left it.
+        let other = |pid| -> io::Result<Option<Proc>> {
+            Ok(self
+                .sys
+                .proc(pid)?
+                .filter(|p| p.stopped && p.coalition != cid))
+        };
+        for pid in pids {
+            if let Some(p) = other(pid)? {
+                self.sys.signal(pid, p.version, libc::SIGCONT)?;
+                if other(pid)?.is_some() {
+                    return Err(io::Error::other(format!(
+                        "the process {pid} of the stop journal does not run again"
+                    )));
+                }
+            }
         }
-        if ok(first) {
-            return true;
-        }
-        self.sys.signal(pid, libc::SIGCONT).is_ok() && ok(self.sys.proc(pid))
+        fs::remove_file(&file)
     }
 
     /// One scan of the freeze: it stops each member of `cid` that runs.
-    /// Gives the frozen set (process ID to unique ID) when the scan finds
+    /// Gives the frozen set (process ID to version) when the scan finds
     /// each live member stopped, their count equals the live count of the
     /// coalition, and no task started during the scan. Else `None`.
-    fn freeze(&self, session: i64, cid: u64) -> io::Result<Option<BTreeMap<i32, u64>>> {
+    fn freeze(&self, cid: u64) -> io::Result<Option<BTreeMap<i32, i32>>> {
         let Some((started, _)) = self.sys.counts(cid)? else {
             return Ok(Some(BTreeMap::new()));
         };
@@ -351,18 +319,13 @@ impl Seatbelt {
                 continue;
             }
             if p.stopped {
-                frozen.insert(pid, p.unique);
+                frozen.insert(pid, p.version);
                 continue;
             }
             settled = false;
-            self.journal(session, pid)?;
-            let _ = self.sys.signal(pid, libc::SIGSTOP);
-            // The ID can have gone to a process of another coalition
-            // between the reads: let that process run again.
-            let now = self.sys.proc(pid).ok().flatten().map(|q| q.coalition);
-            if now != Some(cid) {
-                let _ = self.sys.signal(pid, libc::SIGCONT);
-            }
+            // An error means that the process is gone or ran an `exec`: the
+            // next scan reads it again.
+            let _ = self.sys.signal(pid, p.version, libc::SIGSTOP);
         }
         let Some((now, exited)) = self.sys.counts(cid)? else {
             return Ok(Some(BTreeMap::new()));
@@ -371,19 +334,10 @@ impl Seatbelt {
         Ok((settled && now == started && frozen.len() as u64 == live).then_some(frozen))
     }
 
-    /// `SIGKILL` to each member of the frozen set that is still stopped, in
-    /// the coalition and the same process.
-    fn kill(&self, cid: u64, frozen: &BTreeMap<i32, u64>) {
-        for (&pid, &unique) in frozen {
-            let same = self
-                .sys
-                .proc(pid)
-                .ok()
-                .flatten()
-                .is_some_and(|p| p.stopped && p.coalition == cid && p.unique == unique);
-            if same {
-                let _ = self.sys.signal(pid, libc::SIGKILL);
-            }
+    /// `SIGKILL` to each member of the frozen set.
+    fn kill(&self, frozen: &BTreeMap<i32, i32>) {
+        for (&pid, &version) in frozen {
+            let _ = self.sys.signal(pid, version, libc::SIGKILL);
         }
     }
 
@@ -422,33 +376,24 @@ impl Seatbelt {
             return Ok(());
         }
         let end = Instant::now() + wait;
-        // A journal of an earlier boot names processes that are gone: its
-        // IDs now belong to other processes, so it is removed, not
-        // resolved. Without a record no freeze ran, so no journal is valid.
         let boot = self.sys.boot_time()?;
         let Some(rec) = rec.filter(|r| r.boot == boot) else {
-            match fs::remove_file(self.file(session, "stops")) {
-                Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
-                _ => {}
-            }
             // A shim that ended after the bootstrap and before the record
             // can leave the job loaded: remove it, with no signal.
             return self.bootout(session, end);
         };
-        self.recover(session, cid)?;
+        self.resume_old_stops(session, rec.coalition)?;
         // 1. The job, inside the time limit of the stop.
         self.bootout(session, end)?;
         // 2. Freeze, then kill, until the coalition holds no process.
         let mut ended = self.coalition_ended(&rec)?;
         while !ended && Instant::now() < end {
-            if let Some(frozen) = self.freeze(session, rec.coalition)? {
-                self.kill(rec.coalition, &frozen);
+            if let Some(frozen) = self.freeze(rec.coalition)? {
+                self.kill(&frozen);
             }
             std::thread::sleep(SCAN_PAUSE);
             ended = self.coalition_ended(&rec)?;
         }
-        // 3. The journal again, then the result.
-        let left = self.recover(session, Some(rec.coalition))?;
         if !ended {
             let live = match self.sys.counts(rec.coalition) {
                 Ok(Some((s, e))) => s.saturating_sub(e).to_string(),
@@ -458,19 +403,14 @@ impl Seatbelt {
                 "the session still has {live} live processes"
             )));
         }
-        if left > 0 {
-            return Err(io::Error::other(format!(
-                "{left} processes that the stop froze are not resolved"
-            )));
-        }
         Ok(())
     }
 }
 
 impl Isolation for Seatbelt {
     /// In 5 seconds: `sandbox-exec` runs `/usr/bin/true` with the profile
-    /// of a test session, the GUI domain of launchd exists, and the
-    /// counters of the coalition of this process give a result.
+    /// of a test session, the GUI domain of launchd exists, a signal to one
+    /// exact process works, and the counters of the coalition of this process give a result.
     fn check(&self) -> Result<(), String> {
         let end = Instant::now() + CHECK_WAIT;
         let left = || end.saturating_duration_since(Instant::now());
@@ -507,6 +447,12 @@ impl Isolation for Seatbelt {
             .ok()
             .flatten()
             .ok_or("the coalition of this process cannot be read")?;
+        // The signal 0 sends nothing: it only proves that the call works.
+        if let Err(e) = self.sys.signal(std::process::id() as i32, me.version, 0) {
+            return Err(format!(
+                "this macOS cannot send a signal to one exact process: {e}"
+            ));
+        }
         match self.sys.counts(me.coalition) {
             Ok(Some(_)) => {}
             Ok(None) => return Err("the coalition of this process is gone".into()),
@@ -611,7 +557,7 @@ fn sandbox_args(paths: &Paths, ports: &[u16]) -> Vec<OsString> {
     a
 }
 
-/// The stop journal: one process ID (greater than 0) on each line, each
+/// The stop journal of an earlier version: one process ID (greater than 0) on each line, each
 /// line with its end. A last line with no end is a write that a crash cut:
 /// it was not synced, so no `SIGSTOP` followed it, and it is left out.
 /// `None` for each other text.
@@ -712,6 +658,9 @@ pub fn profile(p: &Paths, ports: &[u16]) -> (String, Vec<(String, PathBuf)>) {
     for n in SYSCTL_NAMES {
         s.push_str(&format!(" (sysctl-name \"{n}\")"));
     }
+    // The `sysctl` command asks for the name and the format of a setting
+    // first (issue #671). These two give no value of a setting.
+    s.push_str(" (sysctl-name-prefix \"sysctl.name.\") (sysctl-name-prefix \"sysctl.oidfmt.\")");
     s.push_str(")\n");
     let mut reads: Vec<String> = SYSTEM_READS
         .iter()

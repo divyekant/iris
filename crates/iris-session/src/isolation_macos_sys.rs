@@ -128,17 +128,20 @@ impl Sys for MacSys {
     }
 
     fn proc(&self, pid: i32) -> io::Result<Option<Proc>> {
-        let Some(c) = pidinfo::<[u64; 5]>(pid, PIDCOALITIONINFO)? else {
+        // The version comes first. If the ID goes to another process before
+        // the second read, the version is of the process that is gone, so a
+        // signal reaches no process.
+        let Some(info) = pidinfo::<BsdInfoUniq>(pid, PIDT_BSDINFOWITHUNIQID)? else {
             return Ok(None);
         };
-        let Some(info) = pidinfo::<BsdInfoUniq>(pid, PIDT_BSDINFOWITHUNIQID)? else {
+        let Some(c) = pidinfo::<[u64; 5]>(pid, PIDCOALITIONINFO)? else {
             return Ok(None);
         };
         let coalition = c[0];
         Ok(Some(Proc {
             coalition,
             stopped: info.bsd.pbi_status == libc::SSTOP,
-            unique: info.uniq.unique,
+            version: info.uniq.idversion,
         }))
     }
 
@@ -158,16 +161,30 @@ impl Sys for MacSys {
         }
     }
 
-    fn signal(&self, pid: i32, sig: i32) -> io::Result<()> {
+    fn signal(&self, pid: i32, version: i32, sig: i32) -> io::Result<()> {
         // A process ID of 0 or less names a group: never send to it.
         if pid <= 0 {
             return Err(io::Error::other("not a single process"));
         }
-        // SAFETY: kill has no memory arguments.
-        if unsafe { libc::kill(pid, sig) } != 0 {
-            return Err(io::Error::last_os_error());
+        // An earlier macOS does not have the call. A link to it would stop
+        // each start of `iris` there, so the lookup is at run time.
+        // SAFETY: the name is a C string.
+        let f = unsafe { libc::dlsym(libc::RTLD_DEFAULT, c"proc_signal_with_audittoken".as_ptr()) };
+        if f.is_null() {
+            return Err(io::ErrorKind::Unsupported.into());
         }
-        Ok(())
+        // SAFETY: the type of `<libproc.h>`. The call reads one
+        // `audit_token_t` (8 integers) and gives an error number.
+        let f: extern "C" fn(*const [u32; 8], c_int) -> c_int = unsafe { std::mem::transmute(f) };
+        // The kernel reads the ID and its version (`<bsm/libbsm.h>`).
+        let mut token = [0u32; 8];
+        token[5] = pid as u32;
+        token[7] = version as u32;
+        match f(&token, sig) {
+            0 => Ok(()),
+            e if e > 0 => Err(io::Error::from_raw_os_error(e)),
+            _ => Err(io::Error::last_os_error()),
+        }
     }
 
     fn uid(&self) -> u32 {

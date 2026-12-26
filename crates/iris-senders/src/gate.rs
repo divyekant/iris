@@ -66,6 +66,18 @@ impl Row {
     }
 }
 
+/// The yes of the person to the sender `id` that `reopen` takes back:
+/// `accepted` or `trusted`.
+pub fn accepted(conn: &Connection, id: i64) -> rusqlite::Result<Option<&'static str>> {
+    Ok(row(conn, id)?.filter(Row::accepted).map(|r| {
+        if r.basis.as_deref() == Some(TRUSTED) {
+            "trusted"
+        } else {
+            "accepted"
+        }
+    }))
+}
+
 fn row(conn: &Connection, id: i64) -> rusqlite::Result<Option<Row>> {
     conn.query_row(
         "SELECT address, kind, decided_by, basis, declined_at IS NOT NULL
@@ -106,6 +118,15 @@ fn refuse(conn: &Connection, row: &Row) -> rusqlite::Result<Option<Answer>> {
     Ok((now != Kind::Stranger).then_some(Answer::NotStranger(Some(now))))
 }
 
+/// Keep the record of an answer that changed the sender `id` (migration 77).
+fn record(conn: &Connection, id: i64, decision: &str, now_ms: i64) -> rusqlite::Result<()> {
+    conn.execute(
+        "INSERT INTO sender_decision(sender_id, decision, at) VALUES (?1, ?2, ?3)",
+        params![id, decision, now_ms],
+    )?;
+    Ok(())
+}
+
 /// Accept the sender `id`: the kind becomes `person`, decided by the person.
 /// `at_gate`: the sender waits at the gate, or is on the list of declined
 /// senders. A sender accepted at the gate gives `Done` again with no change.
@@ -130,6 +151,7 @@ pub fn accept(conn: &Connection, id: i64, now_ms: i64, at_gate: bool) -> rusqlit
           WHERE id = ?1",
         params![id, ACCEPTED, now_ms],
     )?;
+    record(conn, id, "accept", now_ms)?;
     let mut ch = Changes {
         domains: vec![domain_of(&row.addr).to_string()],
         ..Changes::default()
@@ -157,6 +179,9 @@ pub fn decline(conn: &Connection, id: i64, now_ms: i64, at_gate: bool) -> rusqli
         "UPDATE sender SET declined_at = coalesce(declined_at, ?2) WHERE id = ?1",
         params![id, now_ms],
     )?;
+    if !row.declined {
+        record(conn, id, "decline", now_ms)?;
+    }
     Ok(Answer::Done { rerun: Vec::new() })
 }
 
@@ -186,6 +211,7 @@ pub fn trust(conn: &Connection, id: i64, now_ms: i64) -> rusqlite::Result<Answer
           WHERE id = ?1",
         params![id, TRUSTED, now_ms],
     )?;
+    record(conn, id, "trust", now_ms)?;
     // The sender is no more hostile: its mail is understood again. Its
     // domain is no reference of the near-copy rule (`known_domains`), so no
     // other row changes.
@@ -202,6 +228,9 @@ pub fn reopen(conn: &Connection, id: i64, now_ms: i64) -> rusqlite::Result<Answe
         return Ok(Answer::NoSender);
     };
     conn.execute("UPDATE sender SET declined_at = NULL WHERE id = ?1", [id])?;
+    if row.declined || row.accepted() {
+        record(conn, id, "reopen", now_ms)?;
+    }
     let mut ch = Changes::default();
     if row.accepted() {
         // The engine owns the row again. `recheck` compares the old kind with

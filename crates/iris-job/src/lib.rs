@@ -11,8 +11,13 @@
 //! the job row. So no caller can make a move that the spec does not allow,
 //! and this crate does not check the moves again.
 
+pub mod cost;
+
 use std::fmt;
 use std::io::Write;
+
+/// The time format of the job document, for a time that the page compares with an event.
+pub use iris_talk::rfc3339;
 
 use iris_store::{format_id, Kind, Store};
 use rusqlite::{params, Connection, OptionalExtension, Row};
@@ -129,6 +134,9 @@ pub struct Event {
     pub by: By,
     pub wait: Option<Wait>,
     pub question: Option<String>,
+    /// The short answers that the agent offers with the question. Empty
+    /// for none.
+    pub options: Vec<String>,
     pub answer: Option<String>,
     pub end: Option<End>,
     pub why: Option<String>,
@@ -190,8 +198,18 @@ pub fn create_in(c: &Connection, goal: &str, due_ms: Option<i64>, now_ms: i64) -
     Ok(c.last_insert_rowid())
 }
 
-/// Make a job from a typed goal with the request ID `request` of the
-/// start form (decision D25). A request ID that has a job gives that job
+/// The job that the start form with the request ID `request` made.
+pub fn job_of_request_in(c: &Connection, request: &str) -> Result<Option<i64>> {
+    Ok(c.query_row(
+        "SELECT job_id FROM job_request WHERE request = ?1",
+        [request],
+        |r| r.get(0),
+    )
+    .optional()?)
+}
+
+/// Make a job with the request ID `request` of the start form
+/// (decision D25). A request ID that has a job gives that job
 /// and makes no job, so a retry after a lost answer makes one job. Gives
 /// the job and `true` when this call made it.
 pub fn create_for_request_in(
@@ -201,14 +219,7 @@ pub fn create_for_request_in(
     request: &str,
     now_ms: i64,
 ) -> Result<(i64, bool)> {
-    let have: Option<i64> = c
-        .query_row(
-            "SELECT job_id FROM job_request WHERE request = ?1",
-            [request],
-            |r| r.get(0),
-        )
-        .optional()?;
-    if let Some(job) = have {
+    if let Some(job) = job_of_request_in(c, request)? {
         return Ok((job, false));
     }
     let job = create_in(c, goal, due_ms, now_ms)?;
@@ -217,6 +228,22 @@ pub fn create_for_request_in(
         params![request, job],
     )?;
     Ok((job, true))
+}
+
+/// Refuses a job that is not `working`, or that an agent had already. A
+/// start form uses it to end its own start: it must change nothing for an
+/// agent that another client started since the form read the job.
+pub fn unstarted_in(c: &Connection, job: i64) -> Result<()> {
+    let j = get_in(c, job)?;
+    let had: bool = c.query_row(
+        "SELECT EXISTS (SELECT 1 FROM job_session WHERE job_id = ?1)",
+        [job],
+        |r| r.get(0),
+    )?;
+    if had || !matches!(j.state, State::Working) {
+        return Err(Error::Refused("This job started already.".into()));
+    }
+    Ok(())
 }
 
 /// The person changes the goal and the due date of an open job (decision
@@ -255,6 +282,7 @@ pub fn edit_in(
 struct Move<'a> {
     wait: Option<Wait>,
     question: Option<&'a str>,
+    options: &'a [String],
     answer: Option<&'a str>,
     end: Option<End>,
     why: Option<&'a str>,
@@ -274,15 +302,25 @@ fn add_event(c: &Connection, job: i64, state: State, by: By, m: Move, now_ms: i6
     let Some((current, updated)) = found else {
         return Err(Error::NotFound);
     };
-    let now_ms = if current == State::NeedsYou.as_str() {
+    let now_ms = if state != State::Working {
+        // A move that ends the session of the job is later than each earlier
+        // move, also when the clock goes back or gives the same millisecond
+        // twice. So the end of a session names one move, and a move of an
+        // agent names its session.
+        now_ms.max(updated.saturating_add(1))
+    } else if current == State::NeedsYou.as_str() {
         now_ms.max(updated)
     } else {
         now_ms
     };
+    let options = match m.options {
+        [] => None,
+        o => Some(serde_json::to_string(o).map_err(std::io::Error::other)?),
+    };
     c.execute(
         "INSERT INTO job_event
-           (job_id, at, state, by, wait_thread, wait_until, question, answer, end_kind, why)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+           (job_id, at, state, by, wait_thread, wait_until, question, answer, end_kind, why, options)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
         params![
             job,
             now_ms,
@@ -294,6 +332,7 @@ fn add_event(c: &Connection, job: i64, state: State, by: By, m: Move, now_ms: i6
             m.answer,
             m.end.map(End::as_str),
             m.why,
+            options,
         ],
     )?;
     Ok(())
@@ -360,6 +399,49 @@ pub fn check_text(text: &str, max: usize) -> std::result::Result<(), String> {
     Ok(())
 }
 
+/// The check of the short answers that an agent offers with a question: at
+/// most [`OPTIONS`], each one line of 1 to [`OPTION_CHARS`] characters that a
+/// person can see, and no two that look the same. The page shows each one as a button, so a longer answer
+/// belongs in the question.
+pub fn check_options(options: &[String]) -> std::result::Result<(), String> {
+    // The person must read on the button what the job gets. So this refuses
+    // each character with the Unicode property Default_Ignorable_Code_Point
+    // (nobody sees it; a test compares the list with `regex`), a line break,
+    // a mark that turns the direction of the text, and the empty braille
+    // sign.
+    let hidden = |c: char| {
+        c.is_control()
+            || matches!(c, '\u{ad}' | '\u{34f}' | '\u{61c}' | '\u{115f}' | '\u{1160}'
+                | '\u{17b4}' | '\u{17b5}' | '\u{180b}'..='\u{180f}' | '\u{200b}'..='\u{200f}'
+                | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{2800}' | '\u{3164}'
+                | '\u{fe00}'..='\u{fe0f}' | '\u{feff}' | '\u{ffa0}' | '\u{fff0}'..='\u{fff8}'
+                | '\u{1bca0}'..='\u{1bca3}' | '\u{1d173}'..='\u{1d17a}'
+                | '\u{e0000}'..='\u{e0fff}')
+    };
+    let short = |o: &String| {
+        !o.trim().is_empty() && o.chars().count() <= OPTION_CHARS && !o.chars().any(hidden)
+    };
+    if options.len() > OPTIONS || !options.iter().all(short) {
+        return Err(format!(
+            "give at most {OPTIONS} options, each one line of 1 to {OPTION_CHARS} characters, with no hidden character"
+        ));
+    }
+    // A page shows each run of white space as one space.
+    if options.len() == 2
+        && options[0]
+            .split_whitespace()
+            .eq(options[1].split_whitespace())
+    {
+        return Err("the two options are the same".into());
+    }
+    Ok(())
+}
+
+/// The most short answers of one question.
+pub const OPTIONS: usize = 2;
+/// The most characters of one short answer.
+pub const OPTION_CHARS: usize = 24;
+
 /// Refuses unless `session` is a session of `job` that did not end.
 fn open_in(c: &Connection, session: i64, job: i64) -> Result<()> {
     let open: bool = c.query_row(
@@ -388,11 +470,12 @@ pub fn session_ask(
     session: i64,
     job: i64,
     question: &str,
+    options: &[String],
     now_ms: i64,
 ) -> Result<()> {
     transaction(store, |c| {
         open_in(c, session, job)?;
-        ask_in(c, job, question, None, now_ms)
+        ask_options_in(c, job, question, options, None, now_ms)
     })
 }
 
@@ -427,17 +510,29 @@ pub fn ask_in(
     why: Option<&str>,
     now_ms: i64,
 ) -> Result<()> {
-    // A question is later than each earlier event of its job, so the
-    // `updated` time of a job in `needs_you` names one question: an answer
-    // binds to it ([`Asked`]), even when the clock gives the same
-    // millisecond twice.
-    let at = now_ms.max(get_in(c, job)?.updated_ms.saturating_add(1));
+    ask_options_in(c, job, question, &[], why, now_ms)
+}
+
+/// [`ask_in`] with the short answers `options` ([`check_options`]).
+fn ask_options_in(
+    c: &Connection,
+    job: i64,
+    question: &str,
+    options: &[String],
+    why: Option<&str>,
+    now_ms: i64,
+) -> Result<()> {
+    check_options(options).map_err(Error::Refused)?;
+    // [`add_event`] makes a question later than each earlier event of its
+    // job, so the `updated` time of a job in `needs_you` names one question:
+    // an answer binds to it ([`Asked`]).
     let m = Move {
         question: Some(question),
+        options,
         why,
         ..Move::default()
     };
-    add_event(c, job, State::NeedsYou, By::Agent, m, at)
+    add_event(c, job, State::NeedsYou, By::Agent, m, now_ms)
 }
 
 /// The engine (a reply or the end of the wait) or the person ends the wait.
@@ -602,9 +697,7 @@ pub fn answer_in(
 ) -> Result<()> {
     if let Some(a) = asked {
         let j = get_in(c, job)?;
-        if j.question.as_deref() != Some(a.question)
-            || iris_talk::rfc3339(j.updated_ms) != a.updated
-        {
+        if j.question.as_deref() != Some(a.question) || rfc3339(j.updated_ms) != a.updated {
             return Err(Error::Refused("the job asks another question now".into()));
         }
     }
@@ -641,11 +734,9 @@ pub fn finish_in(
         why,
         ..Move::default()
     };
-    // The end is never before the newest event: an ask can set the time of
-    // the job 1 ms after the clock, an answer keeps it, and a clock can go
-    // back. The move to `done` must not fail for that (#356).
-    let at = now_ms.max(get_in(c, job)?.updated_ms);
-    add_event(c, job, State::Done, by, m, at)
+    // [`add_event`] makes the end later than each earlier event, so a clock
+    // that goes back does not fail it (#356).
+    add_event(c, job, State::Done, by, m, now_ms)
 }
 
 const JOB_COLUMNS: &str =
@@ -700,6 +791,10 @@ fn event_of(r: &Row) -> rusqlite::Result<Event> {
         answer: r.get(6)?,
         end: named_opt(r, 7, End::parse)?,
         why: r.get(8)?,
+        options: match r.get::<_, Option<String>>(9)? {
+            None => Vec::new(),
+            Some(t) => serde_json::from_str(&t).map_err(|_| bad(9, &t))?,
+        },
     })
 }
 
@@ -750,7 +845,8 @@ pub fn page_in(
 /// Call `f` for each event of `job`, in order.
 fn each_event(c: &Connection, job: i64, mut f: impl FnMut(Event) -> Result<()>) -> Result<()> {
     let mut q = c.prepare(
-        "SELECT at, state, by, wait_thread, wait_until, question, answer, end_kind, why
+        "SELECT at, state, by, wait_thread, wait_until, question, answer, end_kind, why,
+                options
          FROM job_event WHERE job_id = ?1 ORDER BY id",
     )?;
     let mut rows = q.query([job])?;
@@ -797,7 +893,7 @@ pub fn events(store: &Store, job: i64) -> Result<Vec<Event>> {
 }
 
 fn time(ms: i64) -> Value {
-    iris_talk::rfc3339(ms).into()
+    rfc3339(ms).into()
 }
 
 fn wait_json(w: Wait) -> Value {
@@ -821,6 +917,9 @@ fn event_json(e: &Event) -> Value {
         if let Some(v) = v {
             m.insert(key.into(), v.as_str().into());
         }
+    }
+    if !e.options.is_empty() {
+        m.insert("options".into(), e.options.clone().into());
     }
     if let Some(end) = e.end {
         m.insert("end".into(), end.as_str().into());
@@ -1241,7 +1340,8 @@ pub fn reap_in(c: &Connection, session: i64, now_ms: i64) -> Result<()> {
         "reaped_at IS NULL AND ended_at IS NOT NULL",
         &[&now_ms],
     )?;
-    must(done, "a session is reaped once, after its end")
+    must(done, "a session is reaped once, after its end")?;
+    cost::close_in(c, session)
 }
 
 /// One session by row ID.

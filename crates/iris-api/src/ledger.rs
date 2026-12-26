@@ -20,6 +20,15 @@ pub struct LedgerEntry {
     /// `writing`, `applied`, `failed` or `undone`.
     pub state: String,
     pub at: String,
+    /// The mailbox that the entry changed (`a-1`). One entry changes one
+    /// mailbox. `None` for a state verb, which changes no mailbox, and for
+    /// an entry of migration 11 (a change from before the ledger, which no
+    /// release made).
+    pub account: Option<String>,
+    /// The address of that account, if the person removed it from Iris, also
+    /// while Iris still deletes its mail. The ledger keeps what Iris changed
+    /// in it.
+    pub account_removed: Option<String>,
     /// Why the entry failed, or why the engine could not confirm each message.
     pub error: Option<String>,
     /// The messages of the entry, and the messages that Gmail confirmed.
@@ -28,6 +37,10 @@ pub struct LedgerEntry {
     /// The messages whose change the recovery cannot confirm
     /// (`ledger_message.listed = 'unknown'`, section 7.3).
     pub unknown: i64,
+    /// The messages of `changed` that an undo of the entry brought back
+    /// (view `ledger_message_back`, card R6-42). Less than `changed` after an
+    /// undo of a part of the entry, or an undo that skipped messages.
+    pub returned: i64,
     /// The items of a state verb, and the title of the first item.
     pub items: i64,
     pub title: Option<String>,
@@ -41,7 +54,8 @@ pub struct LedgerEntry {
     /// action, else of the revision of the action.
     pub reason: Option<String>,
     pub why: Option<String>,
-    /// True when an undo can start now (view `ledger_can_undo`).
+    /// True when an undo can start now (view `ledger_can_undo`). Also true
+    /// while the undo of some messages is open, if another message is free.
     pub can_undo: bool,
     /// True while an undo of the entry waits to apply or applies.
     pub undo_open: bool,
@@ -198,15 +212,30 @@ const UNDONE: &str = "(SELECT u.ledger_id FROM ledger_undo u WHERE u.action_id =
 /// message that the undone entry changed (also one that is gone now,
 /// because submit leaves it out of the undo), and each item of a state
 /// entry. Step 2 (the `archive` of the undo of `trash`): each such message
-/// that had no `INBOX` before the entry. NULL for an entry that is no undo.
+/// that had no `INBOX` before the entry. A part undo tries only the messages
+/// of its part. NULL for an entry that is no undo.
 const TRIED: &str = "(SELECT (SELECT count(*) FROM ledger_message lm
                 WHERE lm.ledger_id = u.ledger_id AND lm.done = 1
+                  AND (NOT EXISTS (SELECT 1 FROM ledger_undo_part WHERE action_id = u.action_id)
+                       OR EXISTS (SELECT 1 FROM ledger_undo_part p
+                                  WHERE p.action_id = u.action_id AND p.message_id = lm.message_id))
                   AND (u.step = 1 OR NOT EXISTS (SELECT 1 FROM json_each(lm.pre) WHERE value = 'INBOX')))
                + CASE WHEN u.step = 1
                       THEN (SELECT count(*) FROM action_item ai JOIN ledger le ON le.id = u.ledger_id
                             WHERE ai.action_id = le.action_id)
                       ELSE 0 END
          FROM ledger_undo u WHERE u.action_id = a.id)";
+
+/// The title of the first item of the action `a`, or NULL. The title of an
+/// item of hostile mail is not shown (issue 112).
+pub(crate) fn title_sql() -> String {
+    format!(
+        "(SELECT CASE WHEN json_type(i.doc, '$.title') = 'text' THEN substr(json_extract(i.doc, '$.title'), 1, 2000) END
+         FROM action_item ai JOIN item i ON i.id = ai.item_id
+         WHERE ai.action_id = a.id AND NOT {} ORDER BY ai.item_id LIMIT 1)",
+        iris_store::from_hostile_mail!("i")
+    )
+}
 
 /// The entry query. `{args}` is [`ARGS`]. Each text has at most 2,000
 /// characters (`substr(x, 1, 2000)`), so a page of 200 entries stays small
@@ -217,9 +246,7 @@ const ENTRY: &str = "SELECT l.id, a.verb, {args}, l.state, l.at, substr(l.error,
         (SELECT count(*) FROM ledger_message lm WHERE lm.ledger_id = l.id AND lm.done = 1),
         (SELECT count(*) FROM ledger_message lm WHERE lm.ledger_id = l.id AND lm.listed = 'unknown'),
         (SELECT count(*) FROM action_item ai WHERE ai.action_id = a.id),
-        (SELECT CASE WHEN json_type(i.doc, '$.title') = 'text' THEN substr(json_extract(i.doc, '$.title'), 1, 2000) END
-         FROM action_item ai JOIN item i ON i.id = ai.item_id
-         WHERE ai.action_id = a.id AND NOT {hostile} ORDER BY ai.item_id LIMIT 1),
+        {title},
         a.changeset_id, c.author_kind, substr(c.author_name, 1, 2000), substr(c.author_job, 1, 2000),
         substr(j.goal, 1, 2000), a.decided_by, a.rule, a.policy, substr(a.reason, 1, 2000),
         substr(coalesce(a.why, (SELECT r.why FROM changeset_revision r
@@ -238,19 +265,29 @@ const ENTRY: &str = "SELECT l.id, a.verb, {args}, l.state, l.at, substr(l.error,
         coalesce({tried}, 0),
         EXISTS (SELECT 1 FROM ledger_can_undo v WHERE v.ledger_id = {undone}),
         a.id,
-        json_valid(l.ops) AND json_extract(l.ops, '$.call') IS 'drafts.update'
+        json_valid(l.ops) AND json_extract(l.ops, '$.call') IS 'drafts.update',
+        -- An entry with no undo ends after one lookup.
+        CASE WHEN EXISTS (SELECT 1 FROM ledger_undo u WHERE u.ledger_id = l.id)
+             THEN (SELECT count(*) FROM ledger_message_back lm
+                   WHERE lm.ledger_id = l.id AND lm.done = 1 AND lm.back = 1)
+             ELSE 0 END,
+        l.account_id,
+        -- A removed account has the address `removed:<id>:<address>` after the person added the address again.
+        (SELECT CASE WHEN ac.address LIKE 'removed:%'
+                     THEN substr(ac.address, length('removed:' || ac.id || ':') + 1)
+                     ELSE ac.address END
+         FROM account ac WHERE ac.id = l.account_id AND ac.state IN ('removing', 'removed'))
      FROM ledger l
      JOIN changeset_action a ON a.id = l.action_id
      JOIN changeset c ON c.id = a.changeset_id
      LEFT JOIN job j ON c.author_job = 'j-' || j.id";
 
 fn entry_sql(tail: &str) -> String {
-    // The title of an item of hostile mail is not shown (issue 112).
     let entry = ENTRY
         .replace("{tried}", TRIED)
         .replace("{undone}", UNDONE)
         .replace("{args}", ARGS)
-        .replace("{hostile}", iris_store::from_hostile_mail!("i"));
+        .replace("{title}", &title_sql());
     format!("{entry} {tail}")
 }
 
@@ -263,6 +300,10 @@ fn entry(r: &rusqlite::Row) -> rusqlite::Result<LedgerEntry> {
         args: serde_json::from_str(&r.get::<_, String>(2)?).unwrap_or(Value::Null),
         state: r.get(3)?,
         at: crate::rfc3339(r.get(4)?),
+        account: r
+            .get::<_, Option<i64>>(31)?
+            .map(|a| iris_store::format_id(iris_store::Kind::Account, a)),
+        account_removed: r.get(32)?,
         error: r.get(5)?,
         messages: r.get(6)?,
         changed: r.get(7)?,
@@ -290,14 +331,22 @@ fn entry(r: &rusqlite::Row) -> rusqlite::Result<LedgerEntry> {
         retry: r.get(27)?,
         mail: None,
         change: r.get(29)?,
+        returned: r.get(30)?,
         action: r.get(28)?,
     })
 }
 
 /// The ledger entries, newest first. `after` is the `next` value of the
 /// page before. Keyset on the row ID: a row ID never changes, so a page
-/// does not repeat or skip an entry.
-pub fn ledger(store: &Store, limit: u32, after: Option<&str>) -> Result<LedgerPage> {
+/// does not repeat or skip an entry. With `rule`, only the entries that this
+/// rule decided with what it does now ([`iris_policy::rule_since`]),
+/// in each state: the entry says if it failed or was undone.
+pub fn ledger(
+    store: &Store,
+    limit: u32,
+    after: Option<&str>,
+    rule: Option<u32>,
+) -> Result<LedgerPage> {
     if !(1..=crate::MAX_LIMIT).contains(&limit) {
         return Err(Error::Query(format!(
             "limit must be 1 to {}",
@@ -309,9 +358,18 @@ pub fn ledger(store: &Store, limit: u32, after: Option<&str>) -> Result<LedgerPa
         Some(t) => crate::review::parse_after(t)
             .ok_or_else(|| Error::Query(format!("after {t} is not the next value of a page")))?,
     };
-    let mut entries: Vec<LedgerEntry> = store.read(|c| {
-        let mut st = c.prepare_cached(&entry_sql("WHERE l.id < ?1 ORDER BY l.id DESC LIMIT ?2"))?;
-        let rows = st.query_map(params![before, limit + 1], entry)?;
+    // One snapshot: the entries are of the text that `since` found.
+    let mut entries: Vec<LedgerEntry> = store.read_snapshot(|c| {
+        let since = match rule {
+            None => None,
+            Some(id) => iris_policy::rule_since(c, id)?,
+        };
+        let mut st = c.prepare_cached(&entry_sql(
+            "WHERE l.id < ?1 AND (?3 IS NULL OR (a.decided_by = 'rule' AND a.rule = ?3 AND a.policy >= ?4))
+             ORDER BY l.id DESC LIMIT ?2",
+        ))?;
+        // With no version, no entry matches: `policy >= NULL` is not true.
+        let rows = st.query_map(params![before, limit + 1, rule, since], entry)?;
         let rows: Vec<LedgerEntry> = rows.collect::<rusqlite::Result<_>>()?;
         Ok(rows.into_iter().map(|e| with_mail(c, e)).collect())
     })?;
@@ -329,24 +387,69 @@ fn one(c: &Connection, id: i64) -> rusqlite::Result<Option<LedgerEntry>> {
         .map(|e| with_mail(c, e)))
 }
 
+/// The ledger entry `id` (`l-<n>`), as [`ledger`] gives it, or `None` when
+/// no entry has the ID. The page of one entry reads it, because an old entry
+/// is far behind the first page of the list (card R6-39).
+pub fn ledger_entry(store: &Store, id: &str) -> Result<Option<LedgerEntry>> {
+    let Some(n) = parse_id(id) else {
+        return Ok(None);
+    };
+    Ok(store.read(|c| Ok(one(c, n)?))?)
+}
+
 /// The row ID of `l-<n>`, only in its canonical form.
-fn parse_id(id: &str) -> Option<i64> {
+pub(crate) fn parse_id(id: &str) -> Option<i64> {
     id.strip_prefix("l-").and_then(crate::review::parse_after)
 }
 
+/// The row ID of an `m-<n>` ID.
+fn message_id(id: &str) -> Result<i64> {
+    match iris_store::parse_id(id) {
+        Some((iris_store::Kind::Message, row)) => Ok(row),
+        _ => Err(Error::Query(format!("not a message ID: {id:?}"))),
+    }
+}
+
 /// Start the undo of the entry `id` (`l-<n>`), approved by the person
-/// (section 7.4). The engine applies it at its next step. Gives the entry
+/// (section 7.4). `messages` (1 to [`crate::MAX_LIMIT`] `m-<n>` IDs) limits
+/// it to these messages of the entry (card R6-42); `None` is the whole
+/// entry. A message that is back, or that an open undo has, needs no undo:
+/// if that is each message, nothing is written, and the answer is the entry.
+/// The engine applies the undo at its next step. Gives the entry
 /// after the start, or `None` when no entry has the ID. An entry with no
 /// undo now (for example, an open undo, or no changed message) is
 /// [`Error::Conflict`] with the reason, and nothing is written.
-pub fn undo_entry(store: &Store, id: &str, now_ms: i64) -> Result<Option<LedgerEntry>> {
+pub fn undo_entry(
+    store: &Store,
+    id: &str,
+    messages: Option<&[String]>,
+    now_ms: i64,
+) -> Result<Option<LedgerEntry>> {
+    let part = match messages {
+        None => None,
+        Some(ids) if (1..=crate::MAX_LIMIT as usize).contains(&ids.len()) => Some(
+            ids.iter()
+                .map(|id| message_id(id))
+                .collect::<Result<Vec<i64>>>()?,
+        ),
+        Some(_) => {
+            return Err(Error::Query(format!(
+                "messages must have 1 to {} IDs",
+                crate::MAX_LIMIT
+            )))
+        }
+    };
     let Some(n) = parse_id(id) else {
         return Ok(None);
     };
     if store.read(|c| Ok(one(c, n)?))?.is_none() {
         return Ok(None);
     }
-    match iris_apply::undo(store, n, now_ms) {
+    let undo = match part {
+        None => iris_apply::undo(store, n, now_ms),
+        Some(part) => iris_apply::undo_messages(store, n, &part, now_ms),
+    };
+    match undo {
         Ok(_) => {}
         Err(iris_apply::Error::Store(e)) => return Err(Error::Store(e)),
         Err(iris_apply::Error::Undo(why)) => return Err(Error::Conflict(why)),
@@ -393,7 +496,9 @@ pub fn dismiss_unconfirmed(store: &Store, ids: &[String], now: i64) -> Result<us
 /// each one in the mailbox. Each message has the form of `GET
 /// /api/messages`. `after` is the `next` value of the page before (an
 /// `m-<n>` ID): a keyset on the message row ID, so a page does not repeat
-/// or skip a message. Gives `None` when no entry has the ID.
+/// or skip a message. `gmail` is the account and the Gmail ID of the
+/// thread, because Gmail opens a mail in its thread. It is null for another
+/// provider. Gives `None` when no entry has the ID.
 pub fn unknown_messages(
     store: &Store,
     id: &str,
@@ -411,10 +516,7 @@ pub fn unknown_messages(
     };
     let after = match after {
         None => 0,
-        Some(a) => match iris_store::parse_id(a) {
-            Some((iris_store::Kind::Message, row)) => row,
-            _ => return Err(Error::Query(format!("not a message ID: {a:?}"))),
-        },
+        Some(a) => message_id(a)?,
     };
     let rows = store.read(|c| {
         if !c.query_row(
@@ -447,14 +549,103 @@ pub fn unknown_messages(
         .map(|&r| iris_store::format_id(iris_store::Kind::Message, r))
         .collect::<Vec<_>>()
         .join(",");
-    let messages = if ids.is_empty() {
+    let mut messages = if ids.is_empty() {
         Vec::new()
     } else {
         crate::review::messages_by_id(store, &ids)?
     };
+    store.read(|c| {
+        let mut st = c.prepare(
+            "SELECT a.address, t.provider_id FROM message m
+             JOIN account a ON a.id = m.account_id JOIN thread t ON t.id = m.thread_id
+             WHERE m.id = ?1 AND a.provider = 'gmail'",
+        )?;
+        for (message, row) in messages.iter_mut().zip(&rows) {
+            message["gmail"] = st
+                .query_row([row], |r| {
+                    Ok(serde_json::json!({
+                        "account": r.get::<_, String>(0)?,
+                        "thread": r.get::<_, String>(1)?,
+                    }))
+                })
+                .optional()?
+                .into();
+        }
+        Ok(())
+    })?;
     Ok(Some(
         serde_json::json!({ "messages": messages, "next": next }),
     ))
+}
+
+/// A page of the messages of the entry `id` (`l-<n>`), in the order of the
+/// message row ID (card R6-42). Each message has the form of `GET
+/// /api/messages`, with `state` and `can_undo`:
+///
+/// - `changed`: the change stands. `can_undo` is true when an undo of this
+///   message can start now ([`undo_entry`] with `messages`).
+/// - `returning`: an open undo of the entry has the message.
+/// - `back`: an undo of the entry brought the message back.
+/// - `unknown`: the recovery cannot confirm the change (section 7.3).
+/// - `unchanged`: the entry did not change the message.
+///
+/// `after` is the `next` value of the page before. Gives `None` when no
+/// entry has the ID.
+pub fn entry_messages(
+    store: &Store,
+    id: &str,
+    limit: u32,
+    after: Option<&str>,
+) -> Result<Option<Value>> {
+    if !(1..=crate::MAX_LIMIT).contains(&limit) {
+        return Err(Error::Query(format!(
+            "limit must be 1 to {}",
+            crate::MAX_LIMIT
+        )));
+    }
+    let Some(n) = parse_id(id) else {
+        return Ok(None);
+    };
+    let after = after.map_or(Ok(0), message_id)?;
+    Ok(store.read(|c| {
+        // One snapshot for the entry, its messages and their labels.
+        let tx = c.unchecked_transaction()?;
+        let undoable: Option<bool> = tx
+            .query_row(
+                "SELECT state IN ('applied', 'failed') AND undo = 'inverse' FROM ledger WHERE id = ?1",
+                [n],
+                |r| r.get(0),
+            )
+            .optional()?;
+        let Some(undoable) = undoable else {
+            return Ok(None);
+        };
+        let mut st = tx.prepare(
+            "SELECT lm.message_id,
+                    CASE WHEN lm.done = 0 THEN CASE WHEN lm.listed IS 'unknown' THEN 'unknown' ELSE 'unchanged' END
+                         WHEN lm.back = 1 THEN 'back'
+                         WHEN lm.open = 1 THEN 'returning'
+                         ELSE 'changed' END
+             FROM ledger_message_back lm
+             WHERE lm.ledger_id = ?1 AND lm.message_id > ?2
+             ORDER BY lm.message_id LIMIT ?3",
+        )?;
+        let mut rows: Vec<(i64, String)> = st
+            .query_map(params![n, after, limit + 1], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<rusqlite::Result<_>>()?;
+        let next = (rows.len() > limit as usize).then(|| {
+            rows.truncate(limit as usize);
+            iris_store::format_id(iris_store::Kind::Message, rows[rows.len() - 1].0)
+        });
+        let mut messages = Vec::with_capacity(rows.len());
+        for (row, state) in rows {
+            let mut m = crate::review::message_or_gone(&tx, row)?;
+            m["can_undo"] = (undoable && state == "changed" && m["gone"] == false).into();
+            m["state"] = state.into();
+            messages.push(m);
+        }
+        Ok(Some(serde_json::json!({ "messages": messages, "next": next })))
+    })?)
 }
 
 /// The line of the brief (specification 2, section 7.3): the newest
@@ -465,14 +656,15 @@ pub fn unknown_messages(
 /// state counts, `undone` too: an undo restores only the confirmed
 /// messages. `messages` counts the messages of these entries only, so the
 /// line is the entries that it lists, and one dismissal of them covers
-/// the line. `more` counts the other such entries: they show in the next
-/// line.
+/// the line. `more` counts the other such entries, and `older` counts their
+/// messages: they show in the next line.
 #[derive(Debug, Default, Serialize, PartialEq)]
 pub struct Unconfirmed {
     pub messages: i64,
     /// At most [`crate::MAX_LIMIT`] entries, as `l-<n>`, newest first.
     pub entries: Vec<String>,
     pub more: i64,
+    pub older: i64,
     /// The messages that the recovery listed `unknown` in entries whose
     /// recovery did not end yet (`writing`): for example, a later read of
     /// the recovery failed, and it waits to try again. The line warns of
@@ -503,14 +695,16 @@ pub(crate) fn unconfirmed(c: &Connection) -> rusqlite::Result<Unconfirmed> {
         ))?
         .query_map([crate::MAX_LIMIT], |r| Ok((r.get(0)?, r.get(1)?)))?
         .collect::<rusqlite::Result<_>>()?;
-    let all: i64 = c.query_row(
-        &format!("SELECT count(DISTINCT lm.ledger_id) {open}"),
+    let (all, unknown): (i64, i64) = c.query_row(
+        &format!("SELECT count(DISTINCT lm.ledger_id), count(*) {open}"),
         [],
-        |r| r.get(0),
+        |r| Ok((r.get(0)?, r.get(1)?)),
     )?;
+    let messages = rows.iter().map(|r| r.1).sum();
     Ok(Unconfirmed {
-        messages: rows.iter().map(|r| r.1).sum(),
+        messages,
         more: all - rows.len() as i64,
+        older: unknown - messages,
         entries: rows.iter().map(|r| format!("l-{}", r.0)).collect(),
         waiting,
     })

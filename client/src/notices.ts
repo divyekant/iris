@@ -15,21 +15,27 @@ export type Notice = {
   /** The subject, or the goal of the job, one line. */
   text: string;
   created: string;
+  /** False: a model is set, and it did not read the mail. Then `title` and `text` are words of Iris. An older engine leaves it out. */
+  checked?: boolean;
   /** The mail. Null for a job notice, and when the mail left the mailbox. */
   message: Summary | null;
 };
 
-/** The notices that are not done, newest first. An engine from before R5-08 has no route (404): no notices. */
+/** One page of the notices. `count` is the count of all open notices. `next` is the `after` value of the next page. */
+export type NoticePage = { count: number; notices: Notice[]; next: string | null };
+
+/** The newest notices that are not done, newest first. An engine from before R5-08 has no route (404): no notices. */
 export async function loadNotices(): Promise<Notice[]> {
   try {
-    return await get<Notice[]>("notices");
+    return (await get<NoticePage>("notices")).notices;
   } catch (e) {
     if ((e as { status?: number }).status === 404) return [];
     throw e;
   }
 }
 
-export const doneNotice = (id: string) => post<{ done: string }>(`notices/${encodeURIComponent(id)}/done`, {});
+/** `changed`: this call did it. False: it was done already, for example in another window. */
+export const doneNotice = (id: string) => post<{ done: string; changed: boolean }>(`notices/${encodeURIComponent(id)}/done`, {});
 
 /** The engine adds notices each 10 seconds. */
 export const NOTICE_POLL = 10_000;

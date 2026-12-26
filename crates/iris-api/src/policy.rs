@@ -11,11 +11,24 @@ use serde_json::{json, Value};
 /// them. `crates/iris-api/README.md` gives the format.
 pub fn policy(store: &Store) -> Result<Value> {
     // One read of both, so that the rules and the file state agree (#816).
-    let (active, file) = iris_policy::state(store)?;
+    let (mut active, mut file) = iris_policy::state(store)?;
+    // An error does not hold the file that it is about. So the mark counts
+    // only when it is the same before and after the read.
+    let mut mark = None;
+    for _ in 0..3 {
+        if !matches!(file, FileState::Invalid(_)) || mark.is_some() {
+            break;
+        }
+        let before = iris_policy::file_mark(store.dir());
+        (active, file) = iris_policy::state(store)?;
+        mark = before.filter(|b| Some(b) == iris_policy::file_mark(store.dir()).as_ref());
+    }
     let file = match file {
         FileState::Same => json!({ "state": "same" }),
         FileState::Missing => json!({ "state": "missing" }),
-        FileState::Invalid(e) => json!({ "state": "invalid", "error": error(&e) }),
+        FileState::Invalid(e) => {
+            json!({ "state": "invalid", "error": error(&e), "sha256": mark })
+        }
         FileState::Changed(l) => {
             let mut v = difference(&active.policy, &l.policy);
             v["state"] = json!("changed");
@@ -27,6 +40,7 @@ pub fn policy(store: &Store) -> Result<Value> {
     Ok(json!({
         "mode": active.policy.mode.name(),
         "version": active.version,
+        "sha256": active.sha256,
         "next_id": store.read(iris_policy::next_rule_id)?,
         "rules": active.policy.rules.iter().map(rule).collect::<Vec<_>>(),
         "proposals": proposals(store)?,
@@ -48,9 +62,9 @@ pub fn confirm(store: &Store, sha256: &str, now: i64) -> Result<Value> {
 }
 
 /// Writes the active policy to the file. The engine keeps the old file as
-/// a copy; `saved` is its name.
-pub fn discard(store: &Store) -> Result<Value> {
-    let saved = match iris_policy::discard(store)? {
+/// a copy; `saved` is its name. It drops only the file `seen`.
+pub fn discard(store: &Store, seen: &str) -> Result<Value> {
+    let saved = match iris_policy::discard(store, seen)? {
         Discarded::Nothing => None,
         Discarded::Done { saved } => saved,
         Discarded::FileChanged => {

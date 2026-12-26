@@ -298,7 +298,9 @@ decides.
 
 - The matter view of a confirmed matter: Rename, Remove on each member,
   Delete matter (with a confirm step: Delete, or Keep; there is no Undo
-  after the delete, because a declined matter does not change), and a part "Iris thinks these belong here"
+  after the delete, because a declined matter does not change. The new look
+  holds the confirmed delete for 5 seconds, with "Undo", and then sends it:
+  `docs/specs/2026-12-25-new-look.md`), and a part "Iris thinks these belong here"
   with Add and Not this for each addition.
 - The brief: a confirmed matter with additions shows one line, "Add 1 item
   to Tokyo trip?", that opens the matter view.

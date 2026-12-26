@@ -119,8 +119,8 @@
       "paths": [
         "scripts/probes/**"
       ],
-      "check": "python3 -m py_compile scripts/probes/macos-sandbox-probe.py",
-      "test": "python3 scripts/probes/macos-sandbox-probe.py --self-check",
+      "check": "python3 -m py_compile scripts/probes/macos-sandbox-probe.py scripts/probes/job-agents.py",
+      "test": "python3 scripts/probes/macos-sandbox-probe.py --self-check && python3 scripts/probes/job-agents.py --self-check",
       "tools": [
         "python3 --version"
       ]

@@ -327,6 +327,28 @@ fn same_as_an_existing_item_adds_nothing() {
 }
 
 #[test]
+fn a_model_cannot_set_a_field_of_the_engine() {
+    let mut items = task();
+    let fields = [
+        ("matter", json!("g-1")),
+        ("account", json!("a-9")),
+        ("service", json!(true)),
+        ("ready", json!(["draft"])),
+        ("attention", json!({"level": "now", "reason": "x"})),
+    ];
+    for (field, value) in fields.clone() {
+        items[0][field] = value;
+    }
+    let m = Fake::with(vec![answer(items)]);
+    let (_, d) = run(ASK, Kind::Person, &[], &[], Some(&m));
+    let d = d.unwrap();
+    assert_eq!(d.drafts.len(), 1);
+    for (field, _) in fields {
+        assert_eq!(d.drafts[0].item.get(field), None, "{field}");
+    }
+}
+
+#[test]
 fn the_engine_sets_statuses_and_parties() {
     // An old code from the model is expired; a feed follows UNREAD.
     let raw = "From: Bank <no-reply@bank.example>\nList-Id: <b.example>\nSubject: News and a code\n\nRead the news. Code 7731.\n";

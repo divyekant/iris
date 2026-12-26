@@ -107,6 +107,8 @@ struct Store {
     /// True: a `sendMail` copy waits in `late` until `deliver_copies`.
     hold_copies: bool,
     late: Vec<Vec<u8>>,
+    /// The categories that are not in the master list.
+    unlisted: Vec<String>,
     requests: Vec<String>,
     running: usize,
     most_running: usize,
@@ -157,6 +159,7 @@ impl Store {
             sent: Vec::new(),
             hold_copies: false,
             late: Vec::new(),
+            unlisted: Vec::new(),
             requests: Vec::new(),
             running: 0,
             most_running: 0,
@@ -419,6 +422,12 @@ impl FakeGraph {
         self.change(id, |m| m.read = read)
     }
 
+    /// The master category list does not have `name`, as for a category that
+    /// another app set through the API.
+    pub fn unlist_category(&self, name: &str) {
+        self.store.lock().unwrap().unlisted.push(name.to_string());
+    }
+
     pub fn set_categories(&self, id: &str, categories: &[&str]) -> bool {
         self.change(id, |m| {
             m.categories = categories.iter().map(|c| c.to_string()).collect()
@@ -641,7 +650,8 @@ async fn me(State(s): State<Shared>) -> Response {
         .into_response()
 }
 
-/// The master list: each category of a message that is not deleted.
+/// The master list: each category of a message that is not deleted, but not
+/// the names of [`FakeGraph::unlist_category`].
 async fn categories(State(s): State<Shared>) -> Response {
     let s = s.lock().unwrap();
     let names: std::collections::BTreeSet<&str> = s
@@ -649,6 +659,7 @@ async fn categories(State(s): State<Shared>) -> Response {
         .iter()
         .filter(|m| !m.deleted)
         .flat_map(|m| m.categories.iter().map(String::as_str))
+        .filter(|c| !s.unlisted.iter().any(|u| u == c))
         .collect();
     let value: Vec<Value> = names
         .iter()

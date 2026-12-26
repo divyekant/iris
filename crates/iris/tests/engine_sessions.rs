@@ -716,7 +716,14 @@ fn a_slow_rebuild_does_not_hold_a_stop_of_another_job() {
         });
     }
     let stopped = rx.recv_timeout(Duration::from_secs(20));
-    let a_reaped = session(&f.store, a).unwrap().reaped_ms.is_some();
+    // The stop comes back at the reap of B. A can need one more turn.
+    let end = Instant::now() + Duration::from_secs(20);
+    let reaped = || session(&f.store, a).unwrap().reaped_ms.is_some();
+    while !reaped() && Instant::now() < end {
+        s.turn(now());
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let a_reaped = reaped();
     let built_early = !marker.exists();
     drop(held);
     assert_eq!(stopped.expect("the stop came back").unwrap(), (b, Ok(())));
@@ -1348,6 +1355,13 @@ fn an_answer_starts_a_session_with_the_answer() {
         serde_json::json!({ "question": "x".repeat(2001) }),
         // Over the limit before any trim (the review of PR #575).
         serde_json::json!({ "question": format!(" {} ", "x".repeat(1999)) }),
+        // The options of card R6-27: the session stays open, so the agent asks again.
+        serde_json::json!({ "question": "Which?", "options": "Pay" }),
+        serde_json::json!({ "question": "Which?", "options": null }),
+        serde_json::json!({ "question": "Which?", "options": [] }),
+        serde_json::json!({ "question": "Which?", "options": [7] }),
+        serde_json::json!({ "question": "Which?", "options": ["Pay", "Ask", "Wait"] }),
+        serde_json::json!({ "question": "Which?", "options": ["Pay", " "] }),
     ] {
         let v = ask(&f, "ask", bad).unwrap();
         assert_eq!(v["code"], 2, "{v}");
@@ -1355,13 +1369,15 @@ fn an_answer_starts_a_session_with_the_answer() {
     let v = ask(
         &f,
         "ask",
-        serde_json::json!({ "question": "  Which card do I use?" }),
+        serde_json::json!({ "question": "  Which card do I use?", "options": ["The blue one"] }),
     )
     .unwrap();
     assert_eq!(v["ok"], true, "{v}");
     assert_eq!(v["result"]["state"], "needs_you", "{v}");
     let row = until(&s, &f, first, |r| r.reaped_ms.is_some());
     assert_eq!(row.end, Some(EndReason::JobState));
+    let event = iris_job::events(&f.store, f.job).unwrap().pop().unwrap();
+    assert_eq!(event.options, ["The blue one"]);
     // No session starts before the answer.
     s.wake(now());
     assert_eq!(last_session(&f.store, f.job).unwrap().unwrap().id, first);

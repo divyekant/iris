@@ -141,9 +141,9 @@ fn applied(
         )?;
         tx.execute(
             "INSERT INTO ledger(action_id, account_id, ops, state, undo, at)
-             VALUES (?1, 1, '{\"call\":\"batchModify\",\"add\":[],\"remove\":[\"INBOX\"],\"calls\":1}',
+             VALUES (?1, (SELECT account_id FROM message WHERE id = ?3), '{\"call\":\"batchModify\",\"add\":[],\"remove\":[\"INBOX\"],\"calls\":1}',
                      'writing', 'inverse', ?2)",
-            params![a, NOW],
+            params![a, NOW, messages[0]],
         )?;
         let l = tx.last_insert_rowid();
         for m in messages {
@@ -165,6 +165,10 @@ const PERSON: &str = "decided_by = 'person', decided_at = 1";
 const RULE: &str = "decided_by = 'rule', rule = 2, policy = 1, reason = 'Rule 2 (Tidy) allows archive.', decided_at = 1";
 
 async fn call(store: &Arc<Store>, post: bool, uri: &str) -> (StatusCode, Value) {
+    call_body(store, post, uri, "").await
+}
+
+async fn call_body(store: &Arc<Store>, post: bool, uri: &str, body: &str) -> (StatusCode, Value) {
     let auth = Arc::new(Auth::new("127.0.0.1:4800".parse().unwrap()).unwrap());
     let req = if post {
         Request::post(uri)
@@ -173,7 +177,7 @@ async fn call(store: &Arc<Store>, post: bool, uri: &str) -> (StatusCode, Value) 
     }
     .header("host", "127.0.0.1:4800")
     .header("authorization", auth.bearer())
-    .body(Body::empty())
+    .body(Body::from(body.to_string()))
     .unwrap();
     let res = iris_api::router(store.clone(), auth)
         .oneshot(req)
@@ -236,10 +240,191 @@ async fn lists_each_entry_newest_first() {
     assert_eq!(p2["entries"][0]["id"], format!("l-{mine}"));
     assert_eq!(p2["next"], Value::Null);
 
-    for bad in ["after=0", "after=01", "after=x", "limit=0", "limit=201"] {
+    for bad in [
+        "after=0",
+        "after=01",
+        "after=x",
+        "limit=0",
+        "limit=201",
+        "rule=x",
+    ] {
         let (code, _) = call(&s, false, &format!("/api/ledger?{bad}")).await;
         assert_eq!(code, StatusCode::BAD_REQUEST, "{bad}");
     }
+}
+
+/// The entries of one rule in each state, and not those of the person or of
+/// another rule. The pages work the same.
+#[tokio::test]
+async fn lists_the_entries_of_one_rule() {
+    let dir = temp("rule");
+    let s = store(&dir);
+    s.write(|tx| {
+        tx.execute(
+            "INSERT INTO job(goal, created_at, state, updated_at) VALUES ('Tidy', 0, 'working', 0)",
+            [],
+        )?;
+        Ok(())
+    })
+    .unwrap();
+    let ids = |p: &Value| -> Vec<String> {
+        p["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|e| e["id"].as_str().unwrap().to_string())
+            .collect()
+    };
+    let rule = |version: i64| RULE.replace("policy = 1", &format!("policy = {version}"));
+    policy(&s, &["\"archive\""], "");
+    let old = archived(&s, "agent", &[1], &rule(2));
+    let undone = archived(&s, "agent", &[2], &rule(2));
+    archived(&s, "person", &[3], PERSON);
+    // The undo of the second entry: the person decided it, and not the rule.
+    call(&s, true, &format!("/api/ledger/l-{undone}/undo")).await;
+    undo_applied(&s, undone, &[(2, true, None)]);
+    let failed = unconfirmed_by(&s, &[1], &[3], &[], true, &rule(2));
+    let (_, p) = call(&s, false, "/api/ledger?rule=2").await;
+    assert_eq!(
+        ids(&p),
+        [
+            format!("l-{failed}"),
+            format!("l-{undone}"),
+            format!("l-{old}")
+        ]
+    );
+    assert_eq!(p["entries"][0]["state"], "failed");
+    assert_eq!(p["entries"][1]["returned"], 1);
+    let (_, p1) = call(&s, false, "/api/ledger?rule=2&limit=2").await;
+    assert_eq!(ids(&p1), [format!("l-{failed}"), format!("l-{undone}")]);
+    let next = p1["next"].as_str().unwrap();
+    let (_, p2) = call(
+        &s,
+        false,
+        &format!("/api/ledger?rule=2&limit=2&after={next}"),
+    )
+    .await;
+    assert_eq!(ids(&p2), [format!("l-{old}")]);
+    assert_eq!(p2["next"], Value::Null);
+    let (_, none) = call(&s, false, "/api/ledger?rule=3").await;
+    assert_eq!(ids(&none), Vec::<String>::new());
+
+    // The entries name version 2. A new name and another rule in the file
+    // change nothing for the rule, and an edit of what it does ends the list.
+    policy(&s, &["\"archive\"", "\"read\""], "Another name");
+    let (_, p) = call(&s, false, "/api/ledger?rule=2").await;
+    assert_eq!(ids(&p).len(), 3);
+    policy(&s, &["\"read\"", "\"read\""], "");
+    let (_, p) = call(&s, false, "/api/ledger?rule=2").await;
+    assert_eq!(ids(&p), Vec::<String>::new());
+    let new = archived(&s, "agent", &[1], &rule(4));
+    let (_, p) = call(&s, false, "/api/ledger?rule=2").await;
+    assert_eq!(ids(&p), [format!("l-{new}")]);
+    // The first text again: the entries before the edit do not come back.
+    policy(&s, &["\"archive\""], "");
+    let (_, p) = call(&s, false, "/api/ledger?rule=2").await;
+    assert_eq!(ids(&p), Vec::<String>::new());
+    // A rule that is gone has no entries.
+    policy(&s, &[], "");
+    let (_, p) = call(&s, false, "/api/ledger?rule=2").await;
+    assert_eq!(ids(&p), Vec::<String>::new());
+}
+
+/// The list never mixes two texts of a rule, also while the policy changes.
+#[tokio::test]
+async fn the_entries_of_a_rule_are_of_one_text() {
+    let dir = temp("rule-race");
+    let s = store(&dir);
+    s.write(|tx| {
+        tx.execute(
+            "INSERT INTO job(goal, created_at, state, updated_at) VALUES ('Tidy', 0, 'working', 0)",
+            [],
+        )?;
+        Ok(())
+    })
+    .unwrap();
+    let writer = {
+        let s = s.clone();
+        std::thread::spawn(move || {
+            // Each version has another text, so each one starts a new list.
+            for version in 2..60 {
+                let verb = ["\"archive\"", "\"read\""][version % 2];
+                policy(&s, &[verb], "");
+                let by = RULE.replace("policy = 1", &format!("policy = {version}"));
+                archived(&s, "agent", &[1], &by);
+            }
+        })
+    };
+    while !writer.is_finished() {
+        let (_, p) = call(&s, false, "/api/ledger?rule=2").await;
+        let entries = p["entries"].as_array().unwrap();
+        assert!(
+            entries.iter().all(|e| e["policy"] == entries[0]["policy"]),
+            "{p}"
+        );
+    }
+    writer.join().unwrap();
+}
+
+/// Confirm a policy: the rule 2 with the first of `verbs`, the rule 3 with
+/// the second one, and so on. `name` is the name of each rule.
+fn policy(s: &Store, verbs: &[&str], name: &str) {
+    let name = if name.is_empty() { "Tidy" } else { name };
+    let mut text = String::from("version = 0\nmode = \"apply\"\n");
+    for (id, verb) in (2..).zip(verbs) {
+        text += &format!(
+            "[[rule]]\nid = {id}\nname = \"{name}\"\neffect = \"allow\"\nverbs = [{verb}]\nwhen = {{ form = \"feed\" }}\nby = \"person\"\nadded = 2026-11-10\n"
+        );
+    }
+    iris_policy::parse(&text).unwrap();
+    s.write(|tx| {
+        tx.execute(
+            "INSERT INTO policy_version(text, sha256, confirmed_at) VALUES (?1, 'x', 1)",
+            [&text],
+        )?;
+        Ok(())
+    })
+    .unwrap();
+}
+
+/// An entry names the mailbox that it changed, so the page of the change can say
+/// it with two accounts (issue 1290).
+#[tokio::test]
+async fn an_entry_names_its_mailbox() {
+    let dir = temp("account");
+    let s = store(&dir);
+    let b = s.add_account("gmail", "work@example.com").unwrap();
+    s.write(|tx| {
+        tx.execute("UPDATE message SET account_id = ?1 WHERE id = 3", [b])?;
+        Ok(())
+    })
+    .unwrap();
+    let first = archived(&s, "person", &[1, 2], PERSON);
+    let second = archived(&s, "person", &[3], PERSON);
+    let (_, p) = call(&s, false, "/api/ledger").await;
+    assert_eq!(p["entries"][0]["id"], format!("l-{second}"));
+    assert_eq!(p["entries"][0]["account"], format!("a-{b}"));
+    assert_eq!(p["entries"][1]["id"], format!("l-{first}"));
+    assert_eq!(p["entries"][1]["account"], "a-1");
+    assert!(p["entries"][0]["account_removed"].is_null());
+
+    // The person removes the account. The entry stays, and it names the
+    // mailbox: while Iris deletes the mail, after that, and after the person
+    // adds the same address again.
+    let removed = async || {
+        let (_, p) = call(&s, false, "/api/ledger").await;
+        assert_eq!(p["entries"][0]["account"], format!("a-{b}"));
+        assert_eq!(p["entries"][0]["account_removed"], "work@example.com");
+        assert!(p["entries"][1]["account_removed"].is_null());
+    };
+    s.remove_account("work@example.com", NOW).unwrap();
+    removed().await;
+    s.delete_removed(None, &mut |_| Ok(()), &mut |_| Ok(()))
+        .unwrap();
+    removed().await;
+    s.save_account_secret("gmail", "work@example.com", None, b"test", "active")
+        .unwrap();
+    removed().await;
 }
 
 /// An undo starts one time: the entry shows the open undo, a second undo
@@ -579,6 +764,8 @@ async fn a_state_verb_names_its_item() {
     let (_, p) = call(&s, false, "/api/ledger").await;
     let e = &p["entries"][0];
     assert_eq!(e["verb"], "close");
+    // A state verb changes no mailbox.
+    assert_eq!(e["account"], Value::Null);
     assert_eq!(e["state"], "applied");
     assert_eq!(e["items"], 1);
     assert_eq!(e["title"], doc["title"]);
@@ -595,6 +782,23 @@ async fn a_state_verb_names_its_item() {
     }
     assert_eq!(e["messages"], 0);
     assert_eq!(e["can_undo"], true);
+    // When a rule decided it, the list of handled actions names the item too.
+    s.write(|tx| {
+        tx.execute_batch("DROP TRIGGER action_decision")?;
+        tx.execute_batch(&format!("UPDATE changeset_action SET {RULE}"))?;
+        Ok(())
+    })
+    .unwrap();
+    let (_, p) = call(&s, false, "/api/handled").await;
+    let h = &p["actions"][0];
+    assert_eq!(h["verb"], "close");
+    assert_eq!(h["ledger"], e["id"]);
+    assert_eq!(h["items"], 1);
+    assert_eq!(h["title"], doc["title"]);
+    s.write(|tx| Ok(tx.execute_batch(HOSTILE[0].0)?)).unwrap();
+    let (_, p) = call(&s, false, "/api/handled").await;
+    assert_eq!(p["actions"][0]["title"], Value::Null);
+    s.write(|tx| Ok(tx.execute_batch(HOSTILE[0].1)?)).unwrap();
     let undo = format!("/api/ledger/{}/undo", e["id"].as_str().unwrap());
     let (code, _) = call(&s, true, &undo).await;
     assert_eq!(code, StatusCode::OK);
@@ -924,6 +1128,18 @@ fn unconfirmed(s: &Store, unknown: &[i64], done: &[i64]) -> i64 {
 /// check yet. With `end` false, the entry stays in `writing`: its recovery
 /// did not end.
 fn unconfirmed_in(s: &Store, unknown: &[i64], done: &[i64], pending: &[i64], end: bool) -> i64 {
+    unconfirmed_by(s, unknown, done, pending, end, PERSON)
+}
+
+/// As `unconfirmed_in`, with the decision `by` ([`PERSON`] or [`RULE`]).
+fn unconfirmed_by(
+    s: &Store,
+    unknown: &[i64],
+    done: &[i64],
+    pending: &[i64],
+    end: bool,
+    by: &str,
+) -> i64 {
     let all: Vec<i64> = unknown.iter().chain(done).chain(pending).copied().collect();
     s.write(|tx| {
         tx.execute("INSERT INTO changeset(author_kind, created_at) VALUES ('person', 0)", [])?;
@@ -947,7 +1163,7 @@ fn unconfirmed_in(s: &Store, unknown: &[i64], done: &[i64], pending: &[i64], end
             params![cs, NOW],
         )?;
         tx.execute(
-            &format!("UPDATE changeset_action SET state = 'approved', {PERSON} WHERE id = ?1"),
+            &format!("UPDATE changeset_action SET state = 'approved', {by} WHERE id = ?1"),
             [a],
         )?;
         tx.execute(
@@ -1032,7 +1248,7 @@ async fn the_brief_shows_unconfirmed_messages_until_dismissed() {
     assert_eq!(code, StatusCode::OK);
     assert_eq!(
         brief["unconfirmed"],
-        json!({"messages": 2, "entries": [format!("l-{first}")], "more": 0, "waiting": 0})
+        json!({"messages": 2, "entries": [format!("l-{first}")], "more": 0, "older": 0, "waiting": 0})
     );
 
     // The line showed `first`. A later failure comes before the dismissal.
@@ -1046,7 +1262,7 @@ async fn the_brief_shows_unconfirmed_messages_until_dismissed() {
     let (_, brief) = call(&s, false, "/api/brief").await;
     assert_eq!(
         brief["unconfirmed"],
-        json!({"messages": 1, "entries": [format!("l-{second}")], "more": 0, "waiting": 0})
+        json!({"messages": 1, "entries": [format!("l-{second}")], "more": 0, "older": 0, "waiting": 0})
     );
     // A second dismissal of the same entry changes nothing.
     let (_, b) = dismiss(&s, json!({"entries": [format!("l-{first}")]})).await;
@@ -1065,7 +1281,7 @@ async fn the_brief_shows_unconfirmed_messages_until_dismissed() {
     let (_, brief) = call(&s, false, "/api/brief").await;
     assert_eq!(
         brief["unconfirmed"],
-        json!({"messages": 0, "entries": [], "more": 0, "waiting": 0})
+        json!({"messages": 0, "entries": [], "more": 0, "older": 0, "waiting": 0})
     );
 }
 
@@ -1078,20 +1294,22 @@ async fn one_dismissal_ends_a_full_line() {
     let dir = temp("unconfirmed-full");
     let s = store(&dir);
     let max = iris_api::MAX_LIMIT as usize;
-    let ids: Vec<i64> = (0..=max).map(|_| unconfirmed(&s, &[1, 2], &[])).collect();
+    // The oldest change has another count of mails than the others.
+    let mut ids = vec![unconfirmed(&s, &[1, 2, 3], &[])];
+    ids.extend((0..max).map(|_| unconfirmed(&s, &[1, 2], &[])));
     let (_, brief) = call(&s, false, "/api/brief").await;
     let line = &brief["unconfirmed"];
     let shown: Vec<Value> = line["entries"].as_array().unwrap().clone();
     assert_eq!(shown.len(), max);
     assert_eq!(line["messages"], 2 * max as i64);
-    assert_eq!(line["more"], 1);
+    assert_eq!((&line["more"], &line["older"]), (&json!(1), &json!(3)));
     assert_eq!(shown[0], format!("l-{}", ids[max]));
     let (code, b) = dismiss(&s, json!({ "entries": shown })).await;
     assert_eq!((code, b), (StatusCode::OK, json!({"dismissed": max})));
     let (_, brief) = call(&s, false, "/api/brief").await;
     assert_eq!(
         brief["unconfirmed"],
-        json!({"messages": 2, "entries": [format!("l-{}", ids[0])], "more": 0, "waiting": 0})
+        json!({"messages": 3, "entries": [format!("l-{}", ids[0])], "more": 0, "older": 0, "waiting": 0})
     );
 }
 
@@ -1111,7 +1329,7 @@ async fn a_removed_account_has_no_unconfirmed_line() {
         let (_, brief) = call(&s, false, "/api/brief").await;
         assert_eq!(
             brief["unconfirmed"],
-            json!({"messages": 0, "entries": [], "more": 0, "waiting": 0}),
+            json!({"messages": 0, "entries": [], "more": 0, "older": 0, "waiting": 0}),
             "{state}"
         );
     }
@@ -1131,7 +1349,7 @@ async fn the_line_waits_for_the_end_of_the_recovery() {
     let (_, brief) = call(&s, false, "/api/brief").await;
     assert_eq!(
         brief["unconfirmed"],
-        json!({"messages": 0, "entries": [], "more": 0, "waiting": 1})
+        json!({"messages": 0, "entries": [], "more": 0, "older": 0, "waiting": 1})
     );
     let (_, b) = dismiss(&s, json!({"entries": [format!("l-{l}")]})).await;
     assert_eq!(b, json!({"dismissed": 0}));
@@ -1148,7 +1366,7 @@ async fn the_line_waits_for_the_end_of_the_recovery() {
     let (_, brief) = call(&s, false, "/api/brief").await;
     assert_eq!(
         brief["unconfirmed"],
-        json!({"messages": 2, "entries": [format!("l-{l}")], "more": 0, "waiting": 0})
+        json!({"messages": 2, "entries": [format!("l-{l}")], "more": 0, "older": 0, "waiting": 0})
     );
 }
 
@@ -1187,12 +1405,33 @@ async fn an_undone_entry_keeps_its_line() {
     let (_, brief) = call(&s, false, "/api/brief").await;
     assert_eq!(
         brief["unconfirmed"],
-        json!({"messages": 1, "entries": [format!("l-{l}")], "more": 0, "waiting": 0})
+        json!({"messages": 1, "entries": [format!("l-{l}")], "more": 0, "older": 0, "waiting": 0})
     );
     let (_, b) = dismiss(&s, json!({"entries": [format!("l-{l}")]})).await;
     assert_eq!(b, json!({"dismissed": 1}));
     let (_, brief) = call(&s, false, "/api/brief").await;
     assert_eq!(brief["unconfirmed"]["entries"], json!([]));
+}
+
+/// Card R6-39: the page of one entry reads it by its ID, also when newer
+/// entries are before it. It is the same entry as in the list.
+#[tokio::test]
+async fn one_entry_is_the_entry_of_the_list() {
+    let dir = temp("one-entry");
+    let s = store(&dir);
+    let old = archived(&s, "agent", &[1, 2], PERSON);
+    let new = archived(&s, "person", &[3], PERSON);
+    let (_, list) = call(&s, false, "/api/ledger").await;
+    for (n, l) in [new, old].into_iter().enumerate() {
+        let (code, e) = call(&s, false, &format!("/api/ledger/l-{l}")).await;
+        assert_eq!(code, StatusCode::OK);
+        assert_eq!(e, list["entries"][n]);
+        assert_eq!(e["id"], format!("l-{l}"));
+    }
+    for id in ["l-999", "l-0", "l-01", "l-+1", "m-1", "1", "unconfirmed"] {
+        let (code, _) = call(&s, false, &format!("/api/ledger/{id}")).await;
+        assert_eq!(code, StatusCode::NOT_FOUND, "{id}");
+    }
 }
 
 /// Issue #216: the person can read which messages of an entry the
@@ -1216,6 +1455,24 @@ async fn an_entry_lists_its_unconfirmed_messages() {
     assert_eq!(ids(&all), ["m-1", "m-2"]);
     assert_eq!(all["next"], Value::Null);
     assert_eq!(all["messages"][0]["subject"], "Hi");
+    // The way to the mail at Gmail (card R6-39). Gmail opens the thread, and a reply
+    // has another ID than its thread. Another provider has no way.
+    s.write(|tx| {
+        Ok(tx.execute(
+            "UPDATE thread SET provider_id = 'first' WHERE id = (SELECT thread_id FROM message WHERE id = 2)",
+            [],
+        )?)
+    })
+    .unwrap();
+    let (_, all) = call(&s, false, &format!("/api/ledger/l-{l}/unknown")).await;
+    assert_eq!(
+        all["messages"][1]["gmail"],
+        json!({"account": "owner@example.com", "thread": "first"})
+    );
+    s.write(|tx| Ok(tx.execute("UPDATE account SET provider = 'outlook'", [])?))
+        .unwrap();
+    let (_, other) = call(&s, false, &format!("/api/ledger/l-{l}/unknown")).await;
+    assert_eq!(other["messages"][1]["gmail"], Value::Null);
 
     let (_, first) = call(&s, false, &format!("/api/ledger/l-{l}/unknown?limit=1")).await;
     assert_eq!(ids(&first), ["m-1"]);
@@ -1240,4 +1497,264 @@ async fn an_entry_lists_its_unconfirmed_messages() {
     assert_eq!(code, StatusCode::BAD_REQUEST);
     let (code, _) = call(&s, false, "/api/ledger/l-999/unknown").await;
     assert_eq!(code, StatusCode::NOT_FOUND);
+}
+
+/// Card R6-42: the undo of one message, what the entry and its messages say
+/// before, during and after it, and the same press again.
+#[tokio::test]
+async fn an_undo_of_one_message_keeps_the_others() {
+    let dir = temp("part");
+    let s = store(&dir);
+    let l = archived(&s, "person", &[1, 2, 3], PERSON);
+    let undo = format!("/api/ledger/l-{l}/undo");
+    let states = |p: &Value| -> Vec<(String, bool)> {
+        p["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|m| {
+                let state = m["state"].as_str().unwrap().to_string();
+                (state, m["can_undo"].as_bool().unwrap())
+            })
+            .collect()
+    };
+    let of = |v: &[(&str, bool)]| -> Vec<(String, bool)> {
+        v.iter().map(|(s, c)| (s.to_string(), *c)).collect()
+    };
+    let list = format!("/api/ledger/l-{l}/messages");
+    let (code, p) = call(&s, false, &list).await;
+    assert_eq!(code, StatusCode::OK);
+    assert_eq!(states(&p), of(&[("changed", true); 3]));
+    assert_eq!(p["messages"][0]["id"], "m-1");
+    assert_eq!(p["messages"][0]["subject"], "Hi");
+    assert_eq!(p["messages"][0]["gone"], false);
+
+    let (code, e) = call_body(&s, true, &undo, r#"{"messages":["m-2"]}"#).await;
+    assert_eq!(code, StatusCode::OK, "{e}");
+    assert_eq!((&e["undo_open"], &e["returned"]), (&json!(true), &json!(0)));
+    // Two messages are free, so the entry can still start an undo.
+    assert_eq!(e["can_undo"], true);
+    let (_, p) = call(&s, false, &list).await;
+    assert_eq!(
+        states(&p),
+        of(&[("changed", true), ("returning", false), ("changed", true)])
+    );
+
+    let u = undo_applied(&s, l, &[(2, true, None)]);
+    let (_, p) = call(&s, false, &list).await;
+    assert_eq!(
+        states(&p),
+        of(&[("changed", true), ("back", false), ("changed", true)])
+    );
+    // The same press again gives the entry, and writes nothing.
+    let count = || {
+        s.read(|c| Ok(c.query_row("SELECT count(*) FROM changeset", [], |r| r.get::<_, i64>(0))?))
+            .unwrap()
+    };
+    let n = count();
+    let (code, e) = call_body(&s, true, &undo, r#"{"messages":["m-2"]}"#).await;
+    assert_eq!(code, StatusCode::OK);
+    assert_eq!(
+        (&e["returned"], &e["changed"], &e["can_undo"], &e["state"]),
+        (&json!(1), &json!(3), &json!(true), &json!("applied"))
+    );
+    assert_eq!(count(), n);
+    let (_, p) = call(&s, false, "/api/ledger").await;
+    let part = &p["entries"][0];
+    assert_eq!(part["id"], format!("l-{u}"));
+    assert_eq!((&part["tried"], &part["skipped"]), (&json!(1), &json!(0)));
+
+    // A page ends at `limit`, and `after` starts the next one.
+    let (_, one) = call(&s, false, &format!("{list}?limit=2")).await;
+    assert_eq!(one["next"], "m-2");
+    let (_, two) = call(&s, false, &format!("{list}?limit=2&after=m-2")).await;
+    assert_eq!(two["messages"][0]["id"], "m-3");
+    assert_eq!(two["next"], Value::Null);
+
+    // The undo of the entry takes the rest. Then no message is free.
+    call_body(&s, true, &undo, r#"{"messages":["m-1"]}"#).await;
+    let (code, e) = call(&s, true, &undo).await;
+    assert_eq!((code, &e["can_undo"]), (StatusCode::OK, &json!(false)));
+    let (_, p) = call(&s, false, &list).await;
+    assert_eq!(
+        states(&p),
+        of(&[("returning", false), ("back", false), ("returning", false)])
+    );
+    assert_eq!(call(&s, true, &undo).await.0, StatusCode::CONFLICT);
+}
+
+/// A wrong body is a 400, and never the undo of the whole entry. A message
+/// that the entry did not change, or that is gone, is a 409.
+#[tokio::test]
+async fn a_wrong_part_never_undoes_the_entry() {
+    let dir = temp("part-wrong");
+    let s = store(&dir);
+    let l = archived(&s, "person", &[1, 2], PERSON);
+    let undo = format!("/api/ledger/l-{l}/undo");
+    s.write(|tx| {
+        tx.execute("UPDATE message SET gone_at = 1 WHERE id = 2", [])?;
+        Ok(())
+    })
+    .unwrap();
+    let many: Vec<String> = (1..=201).map(|m| format!("m-{m}")).collect();
+    let many = json!({ "messages": many }).to_string();
+    let long = format!(r#"{{"messages":["{}"]}}"#, "m".repeat(9000));
+    for (body, want) in [
+        (r#"{"messages":[]}"#, 400),
+        (r#"{"messages":null}"#, 400),
+        (r#"{"message":["m-1"]}"#, 400),
+        (r#"{"messages":["m-1"],"all":true}"#, 400),
+        (r#"{"messages":["1"]}"#, 400),
+        (r#"{"messages":["t-1"]}"#, 400),
+        (r#"["m-1"]"#, 400),
+        ("null", 400),
+        (&many, 400),
+        (&long, 400),
+        (r#"{"messages":["m-1","m-3"]}"#, 409),
+        (r#"{"messages":["m-1","m-2"]}"#, 409),
+    ] {
+        let (code, v) = call_body(&s, true, &undo, body).await;
+        assert_eq!(code.as_u16(), want, "{body:.60}: {v}");
+    }
+    let (_, p) = call(&s, false, "/api/ledger").await;
+    assert_eq!(p["entries"][0]["undo_open"], false);
+    let list = format!("/api/ledger/l-{l}/messages");
+    let (_, p) = call(&s, false, &list).await;
+    assert_eq!(
+        p["messages"][1],
+        json!({"id": "m-2", "gone": true, "state": "changed", "can_undo": false})
+    );
+    for (uri, want) in [
+        ("/api/ledger/l-99/messages".to_string(), 404),
+        ("/api/ledger/x/messages".to_string(), 404),
+        (format!("{list}?limit=0"), 400),
+        (format!("{list}?after=l-1"), 400),
+    ] {
+        assert_eq!(call(&s, false, &uri).await.0.as_u16(), want, "{uri}");
+    }
+    let (code, _) = call_body(&s, true, &undo, "{}").await;
+    assert_eq!(code, StatusCode::OK);
+}
+
+/// Each way in which a mail is hostile shows in the list of the entry, so
+/// the page does not repeat the name that the mail gives itself.
+#[tokio::test]
+async fn the_mails_of_an_entry_say_which_ones_are_hostile() {
+    let dir = temp("hostile-mails");
+    let s = store(&dir);
+    let l = archived(&s, "person", &[1, 2], PERSON);
+    s.put_labels(1, &[("SPAM", "SPAM", "system")]).unwrap();
+    let hostile = || async {
+        let (_, p) = call(&s, false, &format!("/api/ledger/l-{l}/messages")).await;
+        [
+            p["messages"][0]["hostile"].clone(),
+            p["messages"][1]["hostile"].clone(),
+        ]
+    };
+    assert_eq!(hostile().await, [json!(false), json!(false)]);
+    for (set, clear) in HOSTILE {
+        s.write(|tx| Ok(tx.execute_batch(set)?)).unwrap();
+        assert_eq!(hostile().await, [json!(true), json!(false)], "{set}");
+        s.write(|tx| Ok(tx.execute_batch(clear)?)).unwrap();
+        assert_eq!(hostile().await, [json!(false), json!(false)], "{clear}");
+    }
+}
+
+/// An action that a rule decided names its entry of the ledger, so the page
+/// of handled actions can open the change (card R6-39).
+#[tokio::test]
+async fn a_handled_action_names_its_entry() {
+    let dir = temp("handled-entry");
+    let s = store(&dir);
+    archived(&s, "person", &[3], PERSON);
+    let l = archived(&s, "agent", &[1, 2], RULE);
+    let (code, p) = call(&s, false, "/api/handled").await;
+    assert_eq!(code, StatusCode::OK);
+    assert_eq!(p["count"], 1);
+    assert_eq!(p["actions"][0]["ledger"], format!("l-{l}"));
+    assert_eq!(p["actions"][0]["messages"], 2);
+    assert_eq!(p["actions"][0]["items"], 0);
+    assert_eq!(p["actions"][0]["title"], Value::Null);
+}
+
+/// `handled.today` of the brief is the count of the mails that a rule
+/// changed today, in the time zone of the owner. A mail that waits, that did
+/// not change or that an undo brought back is not in it, and a mail with two
+/// changes counts once (issue #1315).
+#[tokio::test]
+async fn the_brief_counts_the_mails_that_the_rules_changed_today() {
+    let dir = temp("handled-today");
+    let s = store(&dir);
+    let today = |now: i64| {
+        let b = iris_api::brief(&s, now).unwrap();
+        serde_json::to_value(&b.handled).unwrap()["today"].clone()
+    };
+    let sql = |sql: &str| s.write(|tx| Ok(tx.execute_batch(sql)?)).unwrap();
+    assert_eq!(today(NOW), 0);
+    // The person decided it, so it is not the work of a rule.
+    archived(&s, "person", &[3], PERSON);
+    assert_eq!(today(NOW), 0);
+    // Two changes of message 1 are one mail.
+    let l = archived(&s, "agent", &[1, 2], RULE);
+    archived(&s, "agent", &[1], RULE);
+    assert_eq!(today(NOW), 2);
+    // Kyiv is at UTC+2: its day is from 22:00 to 22:00 UTC. NOW is 00:00 UTC.
+    // Each change is of the day in which it started, also when it ends after midnight.
+    sql("INSERT OR REPLACE INTO owner_setting(id, time_zone) VALUES (1, 'Europe/Kyiv')");
+    let hour = 3_600_000;
+    assert_eq!(today(NOW + 22 * hour - 1), 2);
+    assert_eq!(today(NOW + 22 * hour), 0);
+    // An undo brings message 2 back.
+    let (code, _) = call(&s, true, &format!("/api/ledger/l-{l}/undo")).await;
+    assert_eq!(code, StatusCode::OK);
+    undo_applied(&s, l, &[(1, false, Some("skipped")), (2, true, None)]);
+    assert_eq!(today(NOW), 1);
+    // A change that failed for message 2 and not for message 3.
+    let l = unconfirmed(&s, &[2], &[3]);
+    assert_eq!(today(NOW), 1);
+    sql(&format!(
+        "DROP TRIGGER action_decision;
+         UPDATE changeset_action SET {RULE}
+         WHERE id = (SELECT action_id FROM ledger WHERE id = {l})"
+    ));
+    assert_eq!(today(NOW), 2);
+    // An approved change that waits is in `count`, and it changed nothing.
+    let before = iris_api::brief(&s, NOW).unwrap().handled.count;
+    s.write(|tx| {
+        tx.execute_batch(
+            "INSERT INTO changeset(author_kind, created_at) VALUES ('person', 0);
+             INSERT INTO changeset_action(changeset_id, revision, n, verb, targets, args)
+             VALUES (last_insert_rowid(), 1, 1, 'archive', '{\"messages\":[\"m-2\"]}', '{}');
+             INSERT INTO action_message(action_id, message_id) VALUES (last_insert_rowid(), 2);",
+        )?;
+        let a: i64 = tx.query_row("SELECT max(id) FROM changeset_action", [], |r| r.get(0))?;
+        let (_, h) = iris_changeset::hash(tx, a).unwrap();
+        tx.execute(
+            "UPDATE changeset_action SET hash = ?2 WHERE id = ?1",
+            params![a, h],
+        )?;
+        tx.execute(
+            "UPDATE changeset SET why = 'Tidy up.', submitted_at = ?1 WHERE submitted_at IS NULL",
+            [NOW],
+        )?;
+        tx.execute(
+            &format!("UPDATE changeset_action SET state = 'approved', {RULE} WHERE id = ?1"),
+            [a],
+        )?;
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(iris_api::brief(&s, NOW).unwrap().handled.count, before + 1);
+    assert_eq!(today(NOW), 2);
+    // The clock of the computer was wrong for the newest entry (message 3): the
+    // IDs are not in the order of time.
+    for wrong in [-72 * hour, 72 * hour] {
+        sql(&format!(
+            "DROP TRIGGER IF EXISTS ledger_change;
+             UPDATE ledger SET at = {} WHERE id = {l}",
+            NOW + wrong
+        ));
+        assert_eq!(today(NOW), 1);
+        assert_eq!(today(NOW + wrong), 1);
+    }
 }

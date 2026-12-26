@@ -14,11 +14,14 @@ futures-util = { version = "0.3", default-features = false }
 http-body = "1"
 iris-apply = { version = "0.0.0", path = "../iris-apply" }
 iris-changeset = { version = "0.0.0", path = "../iris-changeset" }
+iris-clean = { version = "0.0.0", path = "../iris-clean" }
 iris-compose = { version = "0.0.0", path = "../iris-compose" }
 iris-job = { version = "0.0.0", path = "../iris-job" }
 iris-matters = { version = "0.0.0", path = "../iris-matters" }
 iris-policy = { version = "0.0.0", path = "../iris-policy" }
 iris-senders = { version = "0.0.0", path = "../iris-senders" }
+iris-setting = { version = "0.0.0", path = "../iris-setting" }
+iris-model = { version = "0.0.0", path = "../iris-model" }
 iris-store = { version = "0.0.0", path = "../iris-store" }
 iris-triage = { version = "0.0.0", path = "../iris-triage" }
 iris-understand = { version = "0.0.0", path = "../iris-understand" }
@@ -32,7 +35,6 @@ tokio = { version = "1", default-features = false, features = ["rt", "sync"] }
 
 [dev-dependencies]
 jiff = { version = "=1.0.2", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo", "tzdb-concatenated"] }
-iris-model = { version = "0.0.0", path = "../iris-model" }
 iris-spec = { version = "0.0.0", path = "../iris-spec" }
 iris-observe = { version = "0.0.0", path = "../iris-observe" }
 iris-web = { version = "0.0.0", path = "../iris-web" }

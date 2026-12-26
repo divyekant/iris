@@ -4,7 +4,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { load } from "./mount.mjs";
 
-const { chips, unique } = await load("/src/chips.ts");
+const { chips, named, unique } = await load("/src/chips.ts");
 
 /** A small xorshift generator: the same seed gives the same cases. */
 function rng(seed) {
@@ -50,4 +50,29 @@ test("each address comes once, in the order of its first entry, and the open end
 test("a paste of the same address two times gives one chip", () => {
   assert.deepEqual(chips([], "a@example.com,a@example.com,A@EXAMPLE.COM ", false), [["a@example.com"], ""]);
   assert.deepEqual(chips([], '"Shah, Priya" <priya@example.com>, Sam Okafor <sam@okafor.example>'), [["priya@example.com", "sam@okafor.example"], ""]);
+});
+
+test("a name stays one text with its spaces, and each other text is a list of addresses", () => {
+  const r = rng(0x1234567);
+  const PIECES = ["Dana", "Åsa", "李", "O'Neil", "-", ".", '"', "<", ">", " ", "  ", "\t", "\n", "@", ",", ";", "x@y.z"];
+  for (let n = 0; n < 5000; n++) {
+    const list = Array.from({ length: r.below(4) }, () => r.pick(POOL));
+    const text = Array.from({ length: r.below(7) }, () => r.pick(PIECES)).join("");
+    const end = r.below(2) === 0;
+    const [out, rest] = named(list, text, end);
+    const say = JSON.stringify({ list, text, end });
+    if (/[@,;]/.test(text)) assert.deepEqual([out, rest], chips(list, text, end), say);
+    else if (end && text.trim()) assert.deepEqual([out, rest], [unique([...list, text.trim()]), ""], say);
+    else assert.deepEqual([out, rest], [unique(list), text.trimStart()], say);
+  }
+});
+
+test("addresses that the person types letter by letter give the same chips as a paste", () => {
+  const r = rng(0xabcdef);
+  for (let n = 0; n < 500; n++) {
+    const text = Array.from({ length: 1 + r.below(4) }, () => r.pick(POOL.filter((a) => a.includes("@"))) + r.pick(SEPS)).join("");
+    let [list, field] = [[], ""];
+    for (const letter of text) [list, field] = named(list, field + letter);
+    assert.deepEqual([list, field.trim()], [named([], text)[0], ""], JSON.stringify(text));
+  }
 });

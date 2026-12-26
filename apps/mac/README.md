@@ -6,7 +6,8 @@ and shows the notices of Iris on the Mac. The design is in
 
 - The app does not hold an engine. It uses the engine that
   `iris service install` starts, in the default data folder
-  `~/Library/Application Support/iris`.
+  `~/Library/Application Support/iris`. For another data folder, see
+  [Use another data folder](#use-another-data-folder).
 - The app signs in with a new one-time code from the engine socket. You do
   not need the log of the service.
 - Close the window: Iris stays in the menu bar. A dot on the icon shows
@@ -32,12 +33,26 @@ The app builds on macOS only. CI has no macOS job: CI tests
    ```
 
 3. Copy `target/release/bundle/macos/Iris.app` to `/Applications`, then open
-   it. Do not open the app from the build folder or from a download folder:
-   in a temporary or translocated folder, macOS does not know the app by its
-   ID, so the notices show with no click action.
+   it.
 
 The build makes an app with an ad-hoc signature. It is not notarized
 (issue #542).
+
+## Use another data folder
+
+1. Set the folder. Use an absolute path:
+
+   ```bash
+   defaults write io.github.divyekant.iris.app data /path/to/iris-data
+   ```
+
+2. Quit Iris from its menu bar menu, then open it again.
+
+To use the default folder again, delete the setting:
+
+```bash
+defaults delete io.github.divyekant.iris.app data
+```
 
 ## Files
 

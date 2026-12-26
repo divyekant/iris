@@ -9,21 +9,8 @@
 
 {#each access.locked as a (a.address)}
   {@const s = signIn(a)}
-  <div class="locked" role="alert">
-    <p>
-      {s.who} stopped the sign-in of {a.address}. Iris copies no new mail from this account until you sign in again.
-      On the machine that runs Iris, run <code>{s.command}</code> {s.detail}.
-    </p>
-  </div>
+  <p class="say warning locked" role="alert">
+    {s.who} stopped the sign-in of {a.address}. Iris copies no new mail from this account until you sign in again.
+    On the machine that runs Iris, run <code>{s.command}</code> {s.detail}.
+  </p>
 {/each}
-
-<style>
-  .locked {
-    margin-bottom: var(--space-8);
-    border-left: 4px solid var(--color-warning);
-    padding-left: var(--space-3);
-  }
-  .locked p {
-    margin: 0;
-  }
-</style>

@@ -1,0 +1,120 @@
+/*
+ * Design tokens of the new look, from .kalos.yaml (palettes `look_dark` and `look_light`).
+ * docs/specs/2026-12-25-new-look.md gives the use of each color. test/ui-tokens.test.mjs checks
+ * the values, the count of colors and the contrast. Dark is the default. The light palette applies
+ * when the system asks for light.
+ */
+
+/* The font of the voice of Iris: Hedvig Letters Serif (SIL Open Font License, src/fonts/OFL.txt).
+   The program embeds the files, so no request leaves the machine. */
+@font-face {
+  font-family: 'Hedvig Letters Serif';
+  font-display: swap;
+  src: url('../fonts/hedvig-letters-serif-latin-400-normal.woff2') format('woff2');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: 'Hedvig Letters Serif';
+  font-display: swap;
+  src: url('../fonts/hedvig-letters-serif-latin-ext-400-normal.woff2') format('woff2');
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+20A0-20AB, U+20AD-20C4, U+2113;
+}
+
+:root {
+  /* Dock.svelte and screen.svelte.ts set these two: the room of the bar of the phone, and the height of its keyboard. */
+  --room: 0px;
+  --keys: 0px;
+  /* A field on the bar (FEET in places.ts) stands this high. With the keyboard open, it stands on the keyboard, and the bar is behind that. */
+  --low: max(calc(var(--room) - 24px), calc(var(--keys) + 8px));
+  /* The room of the name of a line, such as "To". Letter.svelte makes it wider. */
+  --label: 40px;
+
+  /* Fonts. The voice font is only for fixed words of Iris. */
+  --font-family: Inter, system-ui, sans-serif;
+  --font-family-mono: 'SF Mono', 'Cascadia Mono', 'Menlo', monospace;
+  --font-family-voice: 'Hedvig Letters Serif', ui-serif, Georgia, serif;
+
+  /* Type scale: ratio 1.2 from a 16px base. Detail, text, title of a part, title of a page, a sentence of Iris, one large fact. */
+  --font-size--1: 0.8333rem;
+  --font-size-0: 1rem;
+  --font-size-1: 1.2rem;
+  --font-size-3: 1.728rem;
+  --font-size-4: 2.0736rem;
+  --font-size-6: 2.986rem;
+
+  /* Radii: a mark, a card, a sheet, and full for all that you press. */
+  --radius-sm: 4px;
+  --radius-md: 8px;
+  --radius-lg: 12px;
+  --radius-xl: 16px;
+  --radius-full: 9999px;
+
+  /* Motion: an answer to a press, a thing that finds its place, a page that crosses the screen. One curve. */
+  --time-fast: 120ms;
+  --time-move: 200ms;
+  --time-far: 400ms;
+  --ease: cubic-bezier(0.32, 0.72, 0, 1);
+
+  /* The smallest touch target. */
+  --size-touch: 44px;
+
+  /* Tints: one color of the palette over another one. They add no color to the palette. */
+  --tint-text: color-mix(in srgb, var(--color-text) 7%, transparent);
+  --tint-text-strong: color-mix(in srgb, var(--color-text) 14%, transparent);
+  --tint-press: color-mix(in srgb, var(--color-text) 21%, transparent);
+  --tint-line: color-mix(in srgb, var(--color-text) 12%, transparent);
+  --tint-warning: color-mix(in srgb, var(--color-warning) 24%, transparent);
+  --tint-error: color-mix(in srgb, var(--color-error) 14%, transparent);
+  /* The words of the person, and the card that says what the person decided. */
+  --tint-mine: color-mix(in srgb, var(--color-primary) 24%, var(--color-page));
+  /* The sentence that matters in a mail. */
+  --tint-mark: color-mix(in srgb, var(--color-primary) 32%, transparent);
+  /* The rays of the iris, on the list. */
+  --ray: color-mix(in srgb, var(--color-primary) 80%, var(--color-list));
+  --ray-inner: color-mix(in srgb, var(--color-primary) 50%, var(--color-text));
+}
+
+/* palette: look_dark */
+:root {
+  color-scheme: dark;
+  --color-primary: #a998ff;
+  --color-on-primary: #130e2a;
+  --color-rail: #0d0b18;
+  --color-rail-text: #f1eefc;
+  --color-list: #241b54;
+  --color-page: #14121f;
+  --color-dock: #0c0a17;
+  --color-text: #f1eefc;
+  --color-text-muted: #b9b3d4;
+  --color-warning: #f9cc4b;
+  --color-on-warning: #251a00;
+  --color-error: #ff9d94;
+  /* A field on the page: a tint in the dark palette, white with an edge in the light one. */
+  --field: var(--tint-text);
+  --field-open: var(--tint-text-strong);
+  --field-edge: transparent;
+  --shadow: 0 12px 40px rgb(0 0 0 / 0.45);
+}
+
+/* palette: look_light */
+@media (prefers-color-scheme: light) {
+  :root {
+    color-scheme: light;
+    --color-primary: #5340cf;
+    --color-on-primary: #ffffff;
+    --color-rail: #2b2068;
+    --color-rail-text: #ffffff;
+    --color-list: #e2dcff;
+    --color-page: #ffffff;
+    --color-dock: #ffffff;
+    --color-text: #1a1533;
+    --color-text-muted: #524b74;
+    --color-warning: #f9cc4b;
+    --color-on-warning: #251a00;
+    --color-error: #9c1a12;
+    --field: var(--color-page);
+    --field-open: var(--color-page);
+    --field-edge: color-mix(in srgb, var(--color-text) 36%, transparent);
+    --shadow: 0 12px 40px rgb(43 32 104 / 0.22);
+  }
+}

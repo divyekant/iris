@@ -200,7 +200,17 @@ async fn pages_the_jobs_of_a_state_newest_first() {
 async fn one_job_with_its_changesets_and_the_mail_of_its_waits() {
     let dir = temp("one");
     let s = store(&dir);
+    // The newest mail of the thread is dangerous.
+    s.write(|tx| {
+        tx.execute_batch(
+            "UPDATE message SET understood_at = 1;
+             UPDATE message SET hostile = '[\"dmarc\"]' WHERE id = 2;",
+        )?;
+        Ok(())
+    })
+    .unwrap();
     let job = iris_job::create(&s, "Get the contract.", None, NOW).unwrap();
+    iris_job::add_scope(&s, job, iris_job::Ref::Thread(1), By::Person, NOW).unwrap();
     let id = iris_job::format_job_id(job);
     let other = iris_job::create(&s, "Another goal.", None, NOW).unwrap();
     let until = |d| Wait {
@@ -255,19 +265,39 @@ async fn one_job_with_its_changesets_and_the_mail_of_its_waits() {
     let f = iris_changeset::format_changeset_id;
     assert_eq!(cs, [f(sooner), f(later)], "the first submit first");
     let c = &v["changesets"][0];
+    assert_eq!(c["agent"], "Claude Code");
     assert_eq!(c["why"], "Old news.");
     // The policy of the first start proposes the action: it waits for you.
     assert_eq!(c["state"], "open");
-    assert_eq!(c["at"], iris_api::rfc3339(NOW + 10));
+    assert_eq!(c["at"], iris_job::rfc3339(NOW + 10));
     assert_eq!(c["actions"], json!({ "proposed": 1 }));
 
     let threads = v["threads"].as_object().unwrap();
     assert_eq!(threads.len(), 2, "{threads:?}");
-    // The newest message of the thread.
-    assert_eq!(threads["t-1"]["id"], "m-2");
-    assert_eq!(threads["t-1"]["subject"], "Re: The contract");
+    // The newest message that the agent can read, with the name of the thread:
+    // the page never says the words of dangerous mail, and opens none.
+    assert_eq!(threads["t-1"]["id"], "m-1");
+    assert_eq!(threads["t-1"]["subject"], "The contract");
     assert_eq!(threads["t-1"]["gone"], false);
     assert_eq!(threads["t-99"], json!({ "id": "t-99", "gone": true }));
+
+    let sql = "UPDATE message SET hostile = '[\"dmarc\"]' WHERE id = 1";
+    s.write(|tx| Ok(tx.execute(sql, [])?)).unwrap();
+    let (_, v) = get(&s, &format!("/api/jobs/{id}")).await;
+    // The agent can read none of them, so the entry names no message.
+    assert_eq!(
+        v["threads"]["t-1"],
+        json!({ "id": "t-1", "gone": false, "subject": null })
+    );
+    let sql = "UPDATE message SET hostile = NULL WHERE id = 1";
+    s.write(|tx| Ok(tx.execute(sql, [])?)).unwrap();
+
+    // Sync moved the first message to another thread. The job keeps it.
+    let sql = "UPDATE message SET thread_id = (SELECT thread_id FROM message WHERE id = 3)
+               WHERE id = 1";
+    s.write(|tx| Ok(tx.execute(sql, [])?)).unwrap();
+    let (_, v) = get(&s, &format!("/api/jobs/{id}")).await;
+    assert_eq!(v["threads"]["t-1"]["subject"], "The contract");
 
     // The other job has its own changeset and no wait.
     let (_, v) = get(&s, &format!("/api/jobs/j-{other}")).await;
@@ -335,11 +365,14 @@ impl<F: FnMut()> std::io::Write for OnFirst<F> {
 async fn one_job_is_one_read_of_the_store() {
     let dir = temp("snapshot");
     let s = store(&dir);
+    s.write(|tx| Ok(tx.execute("UPDATE message SET understood_at = 1", [])?))
+        .unwrap();
     let job = iris_job::create(&s, "Get the contract.", None, NOW).unwrap();
     let until = Wait {
         thread: Some(1),
         until_ms: NOW + DAY,
     };
+    iris_job::add_scope(&s, job, iris_job::Ref::Thread(1), By::Person, NOW).unwrap();
     wait(&s, job, until, None, NOW + 1).unwrap();
     let id = iris_job::format_job_id(job);
     let s2 = s.clone();
@@ -561,6 +594,118 @@ async fn one_job_names_its_newest_session() {
     assert_eq!(v["session"]["id"], iris_job::format_session_id(second));
     assert_eq!(v["session"]["end"], "launch_failed");
     assert_eq!(v["session"]["exit"], Value::Null);
+}
+
+/// Card R6-27: a step of a job can be of an agent before the newest one. The
+/// session that the step ended names its agent, so the clock decides nothing:
+/// here each step has one millisecond, and then the clock goes back.
+#[tokio::test]
+async fn one_job_names_the_agent_of_each_step_on_any_clock() {
+    let dir = temp("agents");
+    let s = store(&dir);
+    let job = iris_job::create(&s, "Get the contract.", None, NOW).unwrap();
+    let other = iris_job::create(&s, "Book the room.", None, NOW).unwrap();
+    let uri = format!("/api/jobs/{}", iris_job::format_job_id(job));
+    assert_eq!(get(&s, &uri).await.1["agents"], json!([]));
+
+    let open = |job, agent, at| {
+        let id = iris_job::register(&s, job, agent, at).unwrap();
+        iris_job::start(&s, id, at).unwrap();
+        id
+    };
+    let ask = |job, agent, at| {
+        let id = open(job, agent, at);
+        iris_job::session_ask(&s, id, job, "Which one?", &[], at).unwrap();
+        iris_job::reap(&s, id, at).unwrap();
+        iris_job::answer(&s, job, "This one", None, at).unwrap();
+    };
+    let order = ["codex", "iris", "codex", "claude-code"];
+    for (i, agent) in order.into_iter().enumerate() {
+        ask(job, agent, NOW - 1000 * i64::from(i > 1));
+        ask(other, "other", NOW);
+        // A session that ended with no step of its agent names nothing.
+        let id = open(job, "nobody", NOW);
+        iris_job::end(&s, id, iris_job::EndReason::Exit, Some(0), NOW).unwrap();
+        iris_job::reap(&s, id, NOW).unwrap();
+    }
+    // The engine asks at the due date, on a clock that went back to the time of
+    // the last step of an agent. That move is of no agent.
+    open(job, "nobody", NOW);
+    iris_job::edit(&s, job, "Get the contract.", Some(NOW - 5000), NOW).unwrap();
+    let last = iris_job::events(&s, job).unwrap();
+    let last = last.iter().rfind(|e| e.question.is_some()).unwrap().at_ms;
+    assert_eq!(iris_job::move_due(&s, last).unwrap().moved.len(), 1);
+
+    let v = get(&s, &uri).await.1;
+    let steps: Vec<&Value> = v["job"]["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|e| e["by"] == "agent")
+        .map(|e| &e["at"])
+        .collect();
+    let agents = v["agents"].as_array().unwrap();
+    assert_eq!(v["job"]["state"], "needs_you");
+    assert_eq!(agents.iter().map(|a| &a["at"]).collect::<Vec<_>>(), steps);
+    assert_eq!(
+        agents.iter().map(|a| &a["agent"]).collect::<Vec<_>>(),
+        order
+    );
+}
+
+/// Before schema 79, two moves of one job could have one time. Then the time
+/// names an agent only if one agent took each of these steps.
+#[tokio::test]
+async fn an_old_step_with_the_time_of_another_agent_names_nobody() {
+    let dir = temp("agents-old");
+    let s = store(&dir);
+    let job = iris_job::create(&s, "Get the contract.", None, NOW).unwrap();
+    let order = ["codex", "iris", "codex", "codex", "claude-code"];
+    for (i, agent) in order.into_iter().enumerate() {
+        let at = NOW + 1000 * (i as i64 + 1);
+        let id = iris_job::register(&s, job, agent, at).unwrap();
+        iris_job::start(&s, id, at).unwrap();
+        iris_job::session_ask(&s, id, job, "Which one?", &[], at).unwrap();
+        iris_job::reap(&s, id, at).unwrap();
+        iris_job::answer(&s, job, "This one", None, at).unwrap();
+    }
+    // The rows as an old Iris wrote them: the steps 1 and 2 have one time, and
+    // the steps 3 and 4 have one time.
+    s.write(|tx| {
+        tx.execute_batch(
+            "DROP TRIGGER job_event_update;
+             DROP TRIGGER job_session_update;",
+        )?;
+        let ends: Vec<i64> = tx
+            .prepare("SELECT ended_at FROM job_session ORDER BY id")?
+            .query_map([], |r| r.get(0))?
+            .collect::<rusqlite::Result<_>>()?;
+        for (from, to) in [(ends[1], ends[0]), (ends[3], ends[2])] {
+            tx.execute("UPDATE job_event SET at = ?2 WHERE at = ?1", [from, to])?;
+            tx.execute(
+                "UPDATE job_session SET ended_at = ?2 WHERE ended_at = ?1",
+                [from, to],
+            )?;
+        }
+        Ok(())
+    })
+    .unwrap();
+
+    let v = get(&s, &format!("/api/jobs/{}", iris_job::format_job_id(job)))
+        .await
+        .1;
+    let steps: Vec<&Value> = v["job"]["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|e| e["by"] == "agent")
+        .map(|e| &e["at"])
+        .collect();
+    assert_eq!((steps.len(), steps[0], steps[2]), (5, steps[1], steps[3]));
+    assert_eq!(
+        v["agents"],
+        json!([{ "at": steps[2], "agent": "codex" }, { "at": steps[4], "agent": "claude-code" }])
+    );
 }
 
 /// Issue 791: the list gives the newest session of each working job of the

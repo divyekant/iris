@@ -1174,3 +1174,55 @@ fn while_stopped_only_the_person_changes_an_item() {
         json!("deferred")
     );
 }
+
+/// The two steps in a transaction of the caller (Later, card R6-41): the
+/// apply of a `defer`, and the undo of each `defer` of the commitment. An
+/// `Err` of the caller leaves nothing.
+#[test]
+fn a_defer_and_its_undo_run_in_one_transaction() {
+    let b = setup("defer-in", "open", None);
+    let before = b.plain();
+    let undo = || {
+        let mut why = None;
+        let done = b.store.write(|tx| {
+            iris_apply::undo_defer_in(tx, 1, now())?.map_err(|e| {
+                why = Some(e);
+                iris_store::Error::Query(String::new())
+            })
+        });
+        (done.is_ok(), why)
+    };
+    // A commitment that is not deferred stays as it is.
+    assert_eq!(undo(), (true, None));
+    for date in ["2099-01-05", "2099-02-05"] {
+        let a = b.approved(Verb::Defer, json!({ "date": date }));
+        let apply = |ok: bool| {
+            b.store.write(|tx| {
+                let done = iris_apply::apply_state_in(tx, a).unwrap();
+                assert!(matches!(done, Outcome::Applied(_)));
+                ok.then_some(())
+                    .ok_or(iris_store::Error::Query(String::new()))
+            })
+        };
+        apply(false).unwrap_err();
+        assert_ne!(b.doc()["deferred_until"], json!(date));
+        apply(true).unwrap();
+        assert_eq!(b.doc()["deferred_until"], json!(date));
+    }
+    assert_eq!(undo(), (true, None));
+    assert_eq!(b.plain(), before);
+
+    // The older entry holds one more item: its undo would put it back too.
+    let older = b.approved(Verb::Defer, json!({ "date": "2099-01-05" }));
+    apply_state(&b.store, older).unwrap();
+    let newer = b.approved(Verb::Defer, json!({ "date": "2099-02-05" }));
+    apply_state(&b.store, newer).unwrap();
+    let exec = |sql: &str| b.store.write(|tx| Ok(tx.execute(sql, [])?)).unwrap();
+    exec("DROP TRIGGER action_item_insert");
+    exec(&format!("INSERT INTO action_item VALUES ({older}, 2)"));
+    let state = || (b.doc(), b.one("SELECT count(*) FROM changeset"));
+    let deferred = state();
+    let (ok, why) = undo();
+    assert!(!ok && why.unwrap().contains("together with others"));
+    assert_eq!(state(), deferred, "the undo of the newer entry rolled back");
+}

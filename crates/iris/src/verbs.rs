@@ -95,7 +95,7 @@ pub fn show(store: &Store, id: &str, as_json: bool) -> Output {
         let mut out = String::new();
         let s = &m.summary;
         let _ = writeln!(out, "ID:      {} (thread {})", s.id, s.thread);
-        let _ = writeln!(out, "Date:    {}", s.date.as_deref().unwrap_or("-"));
+        let _ = writeln!(out, "Date:    {}", s.received.as_deref().unwrap_or("-"));
         let _ = writeln!(out, "From:    {}", address(&s.from));
         let _ = writeln!(out, "To:      {}", field(m.to.as_deref().unwrap_or("-")));
         if let Some(cc) = &m.cc {
@@ -166,7 +166,8 @@ pub fn watch(store: &Store, command: &crate::WatchCommand) -> Output {
             Ok(out)
         }
         crate::WatchCommand::Remove { id } => {
-            if iris_api::remove_watch(store, id).map_err(err)? {
+            // The tool `watch_remove` of an agent runs this verb too.
+            if iris_api::remove_watch(store, id, None).map_err(err)? {
                 Ok(format!("{} removed.\n", field(id)))
             } else {
                 Err(format!("no watch has the ID {}", field(id)))
@@ -220,7 +221,10 @@ fn summary_line(m: &iris_api::MessageSummary) -> String {
     format!(
         "{}  {}  {}  {}",
         m.id,
-        m.date.as_deref().map_or("-", |d| d.get(..10).unwrap_or(d)),
+        // The sender chooses `date`.
+        m.received
+            .as_deref()
+            .map_or("-", |d| d.get(..10).unwrap_or(d)),
         address(&m.from),
         field(m.subject.as_deref().unwrap_or("-"))
     )
@@ -286,17 +290,20 @@ mod tests {
         let m = iris_api::MessageSummary {
             id: "m-1".into(),
             thread: "t-1".into(),
-            date: Some("2026-11-16T00:00:00Z".into()),
+            date: Some("2031-01-01T00:00:00Z".into()),
+            received: Some("2026-11-16T00:00:00Z".into()),
             from: iris_api::Address {
                 name: Some("Dana\nm-2  2026-11-16".into()),
                 address: Some("dana@example.test".into()),
             },
             subject: Some("Hello\r\nm-3  fake\u{2028}line\tx".into()),
             labels: vec![],
+            sender_kind: "person".into(),
         };
         let line = super::summary_line(&m);
         assert_eq!(line.lines().count(), 1, "{line:?}");
-        assert!(line.starts_with("m-1  "), "{line:?}");
+        // The day when the mail came, not the date that its sender wrote.
+        assert!(line.starts_with("m-1  2026-11-16  "), "{line:?}");
         assert_eq!(
             super::field("a\nb\r\tc\u{2028}d\u{2029}e\x1b"),
             "a b  c d e"

@@ -183,6 +183,10 @@ def isolated_env(root: Path, area: str, workers: int,
     home = root / ".local-ci" / "home"
     home.mkdir(parents=True, exist_ok=True)
     env = {k: os.environ[k] for k in KEEP_ENV if k in os.environ}
+    if sys.platform == "darwin":
+        # A Unix socket path has at most 103 bytes on macOS. The default TMPDIR
+        # (/var/folders/...) makes the socket paths of the tests longer.
+        env["TMPDIR"] = "/tmp"
     return {**env, **network_env(), **FIXED_ENV, "HOME": str(home),
             **area_env(root, extra or {}),
             "LOCAL_CI_AREA": area, "LOCAL_CI_WORKERS": str(workers)}

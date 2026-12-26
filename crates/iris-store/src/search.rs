@@ -7,15 +7,17 @@
 //! becomes one FTS5 string in quotes, so no text of a person or an agent can
 //! be an FTS5 operator.
 
+use std::collections::BTreeSet;
+
 use rusqlite::types::Value;
 use rusqlite::Connection;
 
-use crate::{Error, Result};
+use crate::{index_tokens, Error, Result};
 
 const FILTERS: [&str; 6] = ["from", "to", "after", "before", "label", "form"];
 const FORMS: [&str; 5] = ["commitment", "conversation", "record", "feed", "signal"];
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Filter {
     From(String),
     To(String),
@@ -31,10 +33,61 @@ pub struct Query {
     /// Words and phrases, as the person wrote them.
     terms: Vec<String>,
     filters: Vec<Filter>,
+    /// The last term is the start of a word: see [`Query::parse_open`].
+    open: bool,
+}
+
+/// What a search looks for, without the way in which a person wrote it: two
+/// searches with the same key find the same messages. A message must have
+/// each phrase and pass each filter, so their order and a second copy do not
+/// count. The words are those of the index, so capital letters, accents and
+/// marks do not count there. The filters compare as [`Query::run`] does: only
+/// the capital letters A to Z of a name do not count, and a label counts as it
+/// is, because it can be an ID of the provider.
+#[derive(Debug, PartialEq, Eq, PartialOrd, Ord, Default)]
+pub(crate) struct Key {
+    phrases: BTreeSet<Vec<String>>,
+    filters: BTreeSet<Filter>,
 }
 
 impl Query {
+    /// Each word finds only the same word.
     pub fn parse(text: &str) -> Result<Query> {
+        Ok(Query {
+            open: false,
+            ..Query::parse_open(text)?
+        })
+    }
+
+    /// What this search looks for, to compare it with another one.
+    pub(crate) fn key(&self, c: &Connection) -> Result<Key> {
+        let mut key = Key::default();
+        for term in &self.terms {
+            let words: Vec<String> = index_tokens(c, term)?.into_iter().map(|t| t.word).collect();
+            key.phrases.insert(words);
+        }
+        // The index ignores a term with marks only, but not when it is alone.
+        if key.phrases.len() > 1 {
+            key.phrases.remove(&Vec::new());
+        }
+        for filter in &self.filters {
+            key.filters.insert(match filter {
+                Filter::From(v) => Filter::From(v.to_ascii_lowercase()),
+                Filter::To(v) => Filter::To(v.to_ascii_lowercase()),
+                other => other.clone(),
+            });
+        }
+        Ok(key)
+    }
+
+    /// [`Query::parse`] for a text that the person still types: a text that
+    /// ends with a letter or a digit of a word also finds the longer words
+    /// that start with it. All other text at the end, such as a space or a
+    /// quote, ends the word. A phrase in quotes and a filter value are never
+    /// open.
+    pub fn parse_open(text: &str) -> Result<Query> {
+        // SQLite ends the text of an FTS5 query at a NUL. Here it is a space.
+        let text = text.replace('\0', " ");
         let mut q = Query::default();
         let mut rest = text.trim_start();
         while !rest.is_empty() {
@@ -44,12 +97,14 @@ impl Query {
             });
             let Some((name, tail)) = filter else {
                 // A word, a phrase, or a word with an unknown filter name.
-                let (token, _, tail) = next_token(rest);
+                let (token, quoted, tail) = next_token(rest);
+                q.open = !quoted && tail.is_empty() && token.ends_with(in_word);
                 rest = tail.trim_start();
                 q.terms.push(token);
                 continue;
             };
             let (value, _, tail) = next_token(tail);
+            q.open = false;
             rest = tail.trim_start();
             if value.is_empty() {
                 return Err(Error::Query(format!("the filter {name}: has no value")));
@@ -76,13 +131,19 @@ impl Query {
     }
 
     /// The FTS5 query: each term as one string in quotes. An FTS5 string ends
-    /// at a `"`, and `""` is a `"` inside the string.
+    /// at a `"`, and `""` is a `"` inside the string. A `*` after the last
+    /// string (outside the quotes) finds each word that starts with it.
     fn fts(&self) -> Option<String> {
-        let parts: Vec<String> = self
+        let mut parts: Vec<String> = self
             .terms
             .iter()
             .map(|t| format!("\"{}\"", t.replace('"', "\"\"")))
             .collect();
+        if self.open {
+            if let Some(last) = parts.last_mut() {
+                last.push('*');
+            }
+        }
         (!parts.is_empty()).then(|| parts.join(" "))
     }
 
@@ -150,21 +211,27 @@ impl Query {
     /// `link_check` row (so the hostile checks ran), and mail that you got
     /// (`not_received!` in `lib.rs`: not hostile, no label `SENT`, not a
     /// draft or a copy).
+    /// It passes over each mail that gave a notice for the search of the row `watch`
+    /// already (`watch_mail`).
     /// The lowest row ID is the first arrival.
     pub(crate) fn first_arrival(
         &self,
         conn: &Connection,
+        watch: i64,
         after: i64,
         since: i64,
     ) -> Result<Option<i64>> {
         let (mut sql, mut args) = self.select(None);
         args.push(after.into());
         args.push(since.into());
-        let (a, s) = (args.len() - 1, args.len());
+        args.push(watch.into());
+        let (a, s, w) = (args.len() - 2, args.len() - 1, args.len());
         sql.push_str(&format!(
             " AND m.id > ?{a} AND m.internal_date >= ?{s}
               AND EXISTS (SELECT 1 FROM body b WHERE b.message_id = m.id)
               AND NOT {not_received}
+              AND NOT EXISTS (SELECT 1 FROM watch_mail k JOIN watch w ON w.search = k.search
+                               WHERE w.id = ?{w} AND k.message_id = m.id)
              ORDER BY m.id LIMIT 1",
             not_received = not_received!(),
         ));
@@ -243,6 +310,12 @@ fn like(v: &str) -> Value {
     format!("%{esc}%").into()
 }
 
+/// A character of a word: a letter, a digit, or an accent that stands after
+/// its letter (`e` and U+0301).
+fn in_word(c: char) -> bool {
+    c.is_alphanumeric() || ('\u{300}'..='\u{36f}').contains(&c)
+}
+
 /// Take one token: a string in quotes (the quotes removed), or the text up
 /// to the next space. Gives the token, if it was in quotes, and the rest.
 fn next_token(text: &str) -> (String, bool, &str) {
@@ -307,6 +380,62 @@ pub fn day_ms(text: &str) -> Result<i64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The texts of one group are the same search, and each two groups are
+    /// two searches.
+    #[test]
+    fn a_key_is_what_the_index_reads() {
+        let groups: [&[&str]; 18] = [
+            &[
+                "visa decision",
+                " VISA\tDecision visa ",
+                "\"visa\"decision",
+                "visa, decision!",
+            ],
+            &[
+                "\"visa decision\"",
+                "visa-decision",
+                "\"Visa  decision",
+                "visa.decision",
+            ],
+            &["\"decision visa\""],
+            &[
+                "\u{e9}mile",
+                "\u{c9}MILE",
+                "emile",
+                "e\u{301}mile",
+                "(\u{c9}mile)",
+            ],
+            &["from:ana", "from:Ana from:\"ANA\"", "from:ana"],
+            &["from:ana -", "from:ana , ;"],
+            &["FROM:ana", "\"from ana\""],
+            &["to:ana"],
+            // LIKE ignores the case of A to Z only.
+            &["from:\u{c9}mile", "from:\u{c9}MILE"],
+            &["from:\u{e9}mile"],
+            &["from:\"Ana Lee\"", "from:\"ana lee"],
+            &["from:Ana Lee", "lee from:ana"],
+            // A label can be an ID of the provider.
+            &["visa label:Label_5", "label:\"Label_5\" VISA"],
+            &["visa label:label_5"],
+            &[
+                "form:record after:2026-01-31",
+                "after:2026-01-31 form:RECORD",
+            ],
+            &["form:record before:2026-01-31"],
+            &["!", "\"\"", "- ,"],
+            &[""],
+        ];
+        let c = Connection::open_in_memory().unwrap();
+        let key = |text: &str| Query::parse(text).unwrap().key(&c).unwrap();
+        for (i, group) in groups.iter().enumerate() {
+            for text in *group {
+                for (j, other) in groups.iter().enumerate() {
+                    assert_eq!(key(text) == key(other[0]), i == j, "{text:?} {other:?}");
+                }
+            }
+        }
+    }
 
     #[test]
     fn parses_terms_and_filters() {

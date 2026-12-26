@@ -1,5 +1,5 @@
-import { mount } from "svelte";
-import "./tokens.css";
-import App from "./App.svelte";
+import { look } from "./look";
 
-mount(App, { target: document.getElementById("app")! });
+// Each look has its own files in the build, so the browser loads only one of them.
+if (look(location.search, () => localStorage) === "new") import("./ui/start");
+else import("./old");

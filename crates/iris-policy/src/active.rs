@@ -232,6 +232,29 @@ pub fn next_rule_id(conn: &Connection) -> Result<u32> {
     )?)
 }
 
+/// The first policy version from which the active rule `id` does what it does
+/// now ([`Rule::does_the_same`]). A person can edit a rule in the file and
+/// keep its ID, so a decision before this version is of another text. `None`
+/// if the active policy does not have the rule, or if Iris cannot read it.
+pub fn rule_since(conn: &Connection, id: u32) -> Result<Option<i64>> {
+    let mut st =
+        conn.prepare_cached("SELECT version, text FROM policy_version ORDER BY version DESC")?;
+    let mut rows = st.query([])?;
+    let mut now: Option<crate::Rule> = None;
+    let mut since = None;
+    while let Some(row) = rows.next()? {
+        let then = parse(&row.get::<_, String>(1)?)
+            .ok()
+            .and_then(|p| p.rules.into_iter().find(|r| r.id == id));
+        let Some(then) = then else { break };
+        if !now.get_or_insert_with(|| then.clone()).does_the_same(&then) {
+            break;
+        }
+        since = Some(row.get(0)?);
+    }
+    Ok(since)
+}
+
 /// The text of a confirmed version, so that the ledger and the review can
 /// show the rule that decided. `None` if there is no such version.
 pub fn version_text(conn: &Connection, version: i64) -> Result<Option<String>> {

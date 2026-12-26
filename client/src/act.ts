@@ -89,7 +89,7 @@ export function startOfNextDay(now: Date, zone?: string | null): number | null {
 }
 
 /** The day `days` after `date` (`YYYY-MM-DD`), and its weekday (0 is Sunday). */
-function plus(date: string, days: number): { date: string; weekday: number } {
+export function plus(date: string, days: number): { date: string; weekday: number } {
   const [y, m, d] = date.split("-").map(Number);
   const t = new Date(0);
   // Not Date.UTC(y, ...): it maps the years 0 to 99 to 1900 to 1999.

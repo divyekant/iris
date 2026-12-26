@@ -85,19 +85,42 @@ export const href = {
   change: (draft: string) => `#/write/${encodeURIComponent(draft)}`,
 };
 
+/** The main views: the top bar on a wide screen, the tabs on a phone. */
 export const NAV = [
   ["#/brief", "Brief"],
   ["#/matters", "Matters"],
   ["#/ask", "Ask"],
   ["#/review", "Review"],
-  // The first view of More on a phone: a reply starts from its thread.
-  ["#/write", "Write"],
-  ["#/outbox", "Outbox"],
-  ["#/history", "History"],
-  ["#/jobs", "Jobs"],
-  ["#/commitments", "Commitments"],
-  ["#/conversations", "Conversations"],
-  ["#/records", "Records"],
-  ["#/feed", "Feed"],
-  ["#/signals", "Signals"],
+] as const;
+
+/** The other views, in the groups of the More menu: address, name, and what the view is for. */
+export const MORE = [
+  {
+    name: "At work",
+    views: [
+      // The first view of More on a phone. On a wide screen, the top bar has it as a button.
+      ["#/write", "Write", "Start a new mail"],
+      ["#/outbox", "Outbox", "Mail that leaves in a minute"],
+      ["#/jobs", "Jobs", "What your agents work on"],
+      ["#/history", "History", "What Iris did, with Undo"],
+    ],
+  },
+  {
+    name: "Your mail as state",
+    views: [
+      ["#/commitments", "Commitments", "What you owe and are owed"],
+      ["#/conversations", "Conversations", "The threads with people"],
+      ["#/records", "Records", "Receipts, bookings, tickets"],
+      ["#/feed", "Feed", "To read when you choose"],
+      ["#/signals", "Signals", "Codes and short alerts"],
+    ],
+  },
+  {
+    name: "Iris",
+    views: [
+      ["#/rules", "Rules", "What Iris can do by itself"],
+      ["#/accounts", "Accounts", "Your mailboxes and time zone"],
+      ["#/measures", "Measures", "How well Iris works for you"],
+    ],
+  },
 ] as const;

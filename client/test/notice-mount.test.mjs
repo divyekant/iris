@@ -76,7 +76,7 @@ test("the Rules screen has a group for notify rules", async () => {
 
 test("with the props of App, the notices load from the engine, and a later poll adds new ones", async () => {
   let list = copy(fx.notices).slice(1, 2);
-  const asked = serve((path) => (path === "notices" ? [200, list] : [404, {}]));
+  const asked = serve((path) => (path === "notices" ? [200, { count: list.length, notices: list, next: null }] : [404, {}]));
   const view = await mount("/src/views/Notices.svelte", {});
   try {
     await until(() => cards(view).length === 1);
@@ -145,7 +145,7 @@ test("a job notice opens the job and never says that a mail left", async () => {
   try {
     const [j, g] = cards(view);
     assert.equal(j.querySelector("a").getAttribute("href"), "#/jobs/j-7");
-    assert.match(text(j), /Job due j-7: Renew the passport\./);
+    assert.match(text(j), /j-7: Renew the passport\. Job due/);
     assert.doesNotMatch(text(j), /left your mailbox/);
     // A notice by rule whose mail is gone still says so.
     assert.equal(g.querySelector("a"), null);

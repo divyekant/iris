@@ -15,6 +15,7 @@
 //! `sync_log`, keeps it as "known, not fetched", and continues. The verify
 //! step finds such a message and fetches it again.
 
+use std::collections::BTreeSet;
 use std::fmt;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
@@ -338,7 +339,7 @@ fn first_steps(
 
     // Step 2 on each call: a label made after the last call must be known
     // before a message that has it is saved.
-    save_labels(store, mail, account, token, false)?;
+    save_labels(store, mail, account, token, &[], false)?;
 
     if step == STEP_LIST {
         list(store, mail, account, token)?;
@@ -372,7 +373,7 @@ fn resync_steps(
         }
     };
     // Step 2 on each call, as in the first sync.
-    save_labels(store, mail, account, token, true)?;
+    save_labels(store, mail, account, token, &[], true)?;
 
     if step == RESYNC_LIST {
         // Step 3. A list that stopped starts again, so its marks go first.
@@ -493,9 +494,9 @@ fn come_back(store: &Store, account: i64) -> Result<()> {
     }
 }
 
-/// Step 5 of the full resync: a message of the mirror that the list does
-/// not have is gone only if Gmail gives HTTP 404 for it. Else its labels
-/// come from the answer.
+/// Step 5 of the full resync, and the end of a [`Provider::lists_all`] sync:
+/// a message of the mirror that the list does not have is gone only if the
+/// provider gives HTTP 404 for it. Else its labels come from the answer.
 fn check_unlisted(
     store: &Store,
     mail: &dyn Provider,
@@ -524,7 +525,15 @@ fn check_unlisted(
         after = last.0;
         for (id, provider_id) in rows {
             match mail.minimal(token, &provider_id) {
-                Ok(m) => store.write(|tx| set_labels(tx, account, id, &m.label_ids, Op::Set))?,
+                Ok(m) => {
+                    // No page named this message, so no page added a label
+                    // that only this message has (issue #656).
+                    let missing = unknown_labels(store, account, &m.label_ids)?;
+                    if !missing.is_empty() {
+                        save_labels(store, mail, account, token, &missing, false)?;
+                    }
+                    store.write(|tx| set_labels(tx, account, id, &m.label_ids, Op::Set))?
+                }
                 Err(iris_provider::Error::NotFound) => {
                     done.gone += mark_gone(store, account, &[provider_id])?;
                 }
@@ -539,8 +548,9 @@ fn check_unlisted(
 }
 
 /// Step 7 of the full resync, and step 4 of verify: mark in `sync_seen` the
-/// labels of each listed message, from one list for each label (section
-/// 4.10). A list that stopped starts again from no labels.
+/// labels of each listed message, from one list with all label sets
+/// ([`Provider::labelled`]) or from one list for each label (section 4.10).
+/// A list that stopped starts again from no labels.
 fn label_sets(
     store: &Store,
     mail: &dyn Provider,
@@ -555,10 +565,32 @@ fn label_sets(
         )?;
         Ok(())
     })?;
-    for label in labels {
-        list_pages(store, mail, account, token, Some(label), Mark::Label(label))?;
+    let Some(mut page) = mail.labelled(token, None)? else {
+        for label in labels {
+            list_pages(store, mail, account, token, Some(label), Mark::Label(label))?;
+        }
+        return Ok(());
+    };
+    loop {
+        store.write(|tx| {
+            // A message that moved during the list can be on two pages: the
+            // later page has its later labels.
+            let mut set = tx.prepare_cached(
+                "UPDATE sync_seen SET labels = ?3 WHERE account_id = ?1 AND message_id = ?2",
+            )?;
+            for m in &page.messages {
+                let labels = serde_json::Value::from(m.label_ids.clone()).to_string();
+                set.execute(params![account, m.id, labels])?;
+            }
+            Ok(())
+        })?;
+        let Some(next) = page.next_page_token else {
+            return Ok(());
+        };
+        page = mail.labelled(token, Some(&next))?.ok_or(Error::BadState(
+            "the provider stopped its list of label sets",
+        ))?;
     }
-    Ok(())
 }
 
 /// Save the step.
@@ -585,7 +617,79 @@ fn begin(store: &Store, account: i64, kind: &str, start: &str, step: i64) -> Res
     Ok(())
 }
 
-/// Save each label of `labels.list` with its name. With `delete`, also
+/// Each of `labels` that the store does not have.
+fn unknown_labels(store: &Store, account: i64, labels: &[String]) -> Result<Vec<String>> {
+    Ok(store.read(|c| {
+        let mut st = c.prepare_cached(
+            "SELECT EXISTS (SELECT 1 FROM label WHERE account_id = ?1 AND provider_id = ?2)",
+        )?;
+        let mut missing = Vec::new();
+        for l in labels {
+            if !st.query_row(params![account, l], |r| r.get::<_, bool>(0))? {
+                missing.push(l.clone());
+            }
+        }
+        Ok(missing)
+    })?)
+}
+
+/// The label IDs that `changes` name, each one time.
+fn labels_of<'c>(changes: impl IntoIterator<Item = &'c Change>) -> Vec<String> {
+    let mut ids = BTreeSet::new();
+    for change in changes {
+        if let Change::Added(m) = change {
+            ids.extend(m.label_ids.iter().cloned());
+        }
+    }
+    ids.into_iter().collect()
+}
+
+/// The labels of the mailbox, with each label that only a message names
+/// ([`Provider::labels_with`]): a message of the mirror that is not gone, or
+/// the caller with `named` (a change that the mirror does not have yet, or the
+/// label of an undo).
+pub fn label_list(
+    store: &Store,
+    mail: &dyn Provider,
+    account: i64,
+    token: &str,
+    named: &[String],
+) -> iris_provider::Result<Vec<iris_provider::Label>> {
+    let store_error = |e: iris_store::Error| iris_provider::Error::Transport(e.to_string());
+    let mut mirror: Vec<String> = store
+        .read(|c| {
+            let mut st = c.prepare_cached("SELECT provider_id FROM label WHERE account_id = ?1")?;
+            let rows = st.query_map([account], |r| r.get(0))?;
+            Ok(rows.collect::<rusqlite::Result<_>>()?)
+        })
+        .map_err(store_error)?;
+    mirror.extend(named.iter().cloned());
+    let failed = std::cell::RefCell::new(None);
+    let used = |id: &str| {
+        named.iter().any(|n| n == id)
+            || store
+                .read(|c| {
+                    Ok(c.query_row(
+                        "SELECT EXISTS (SELECT 1 FROM label l JOIN message_label ml ON ml.label_id = l.id
+                           JOIN message m ON m.id = ml.message_id AND m.gone_at IS NULL
+                         WHERE l.account_id = ?1 AND l.provider_id = ?2)",
+                        params![account, id],
+                        |r| r.get(0),
+                    )?)
+                })
+                .unwrap_or_else(|e| {
+                    failed.borrow_mut().get_or_insert(e);
+                    true
+                })
+    };
+    let labels = mail.labels_with(token, &mirror, &used)?;
+    match failed.into_inner() {
+        Some(e) => Err(store_error(e)),
+        None => Ok(labels),
+    }
+}
+
+/// Save each label of [`label_list`] with its name. With `delete`, also
 /// delete each label row, and its `message_label` rows, that the answer
 /// does not have (specification 1, section 4.3).
 fn save_labels(
@@ -593,9 +697,10 @@ fn save_labels(
     mail: &dyn Provider,
     account: i64,
     token: &str,
+    named: &[String],
     delete: bool,
 ) -> Result<()> {
-    let labels = mail.labels(token)?;
+    let labels = label_list(store, mail, account, token, named)?;
     store.write(|tx| {
         let mut put = tx.prepare_cached(
             "INSERT INTO label(account_id, provider_id, name, kind) VALUES (?1, ?2, ?3, ?4)
@@ -632,6 +737,14 @@ fn save_labels(
 /// call applies the same records again from the old history ID, and gets
 /// the same mirror: each record sets a state, and a later record of a
 /// message sets its later state.
+///
+/// The IDs of [`Change::Left`] wait in `sync_seen` for the last page, on
+/// disk, so memory stays flat with any number of them (issue #761). If the
+/// provider gives the full mailbox in place of the changes
+/// ([`Provider::lists_all`]), the pages name each message in `sync_seen`, and
+/// the sync then reads each other message of the mirror by ID: it was
+/// deleted after the list of the first sync or of the full resync (issue
+/// #654).
 fn incremental(
     store: &Store,
     mail: &dyn Provider,
@@ -641,12 +754,23 @@ fn incremental(
     done: &mut Done,
 ) -> Result<String> {
     let mut page_token: Option<String> = None;
+    let all = mail.lists_all(from);
+    if all {
+        // An ID of an earlier list would hide a deleted message.
+        store.write(|tx| {
+            tx.execute("DELETE FROM sync_seen WHERE account_id = ?1", [account])?;
+            Ok(())
+        })?;
+    }
+    let mut left = false;
     loop {
         let page = mail.changes(token, from, page_token.as_deref())?;
         // After history.list: Gmail makes no history record for a new name
         // or a delete of a label. A label that a record of this page names
         // was made before this call.
-        save_labels(store, mail, account, token, true)?;
+        let named = labels_of(page.history.iter().flat_map(|h| &h.changes));
+        save_labels(store, mail, account, token, &named, true)?;
+        left |= mark_page(store, account, &page, all)?;
         for record in &page.history {
             for change in &record.changes {
                 apply(store, mail, account, token, change, done)?;
@@ -655,6 +779,12 @@ fn incremental(
         match page.next_page_token {
             Some(t) => page_token = Some(t),
             None => {
+                if left {
+                    read_left(store, mail, account, token, done)?;
+                }
+                if all {
+                    check_unlisted(store, mail, account, token, done)?;
+                }
                 let now = now_ms();
                 store.write(|tx| {
                     tx.execute(
@@ -669,6 +799,83 @@ fn incremental(
                 })?;
                 return Ok(page.cursor);
             }
+        }
+    }
+}
+
+/// The prefix of a `sync_seen` row that holds the ID of a [`Change::Left`].
+const LEFT_MARK: &str = "left:";
+
+/// Save the IDs of [`Change::Left`] of `page` for [`read_left`]. With `all`,
+/// also save each other ID of the page as listed. Gives true if the page has
+/// a [`Change::Left`].
+fn mark_page(
+    store: &Store,
+    account: i64,
+    page: &iris_provider::HistoryPage,
+    all: bool,
+) -> Result<bool> {
+    let mut left = false;
+    let mut ids = Vec::new();
+    for change in page.history.iter().flat_map(|h| &h.changes) {
+        match change {
+            Change::Left(id) => {
+                left = true;
+                ids.push(format!("{LEFT_MARK}{id}"));
+            }
+            Change::Added(m) if all => ids.push(m.id.clone()),
+            _ => {}
+        }
+    }
+    if !ids.is_empty() {
+        store.write(|tx| {
+            let mut put = tx.prepare_cached(
+                "INSERT INTO sync_seen(account_id, message_id, labels) VALUES (?1, ?2, '[]')
+                 ON CONFLICT(account_id, message_id) DO NOTHING",
+            )?;
+            for id in &ids {
+                put.execute(params![account, id])?;
+            }
+            Ok(())
+        })?;
+    }
+    Ok(left)
+}
+
+/// Read each message of a [`Change::Left`] by ID, after the last page, and
+/// apply its state now. So a message that moved more than one time in the
+/// sync ends in its last folder.
+fn read_left(
+    store: &Store,
+    mail: &dyn Provider,
+    account: i64,
+    token: &str,
+    done: &mut Done,
+) -> Result<()> {
+    let mut after = LEFT_MARK.to_string();
+    loop {
+        let ids: Vec<String> = store.read(|c| {
+            let mut st = c.prepare_cached(
+                // `;` is the character after `:`.
+                "SELECT message_id FROM sync_seen
+                 WHERE account_id = ?1 AND message_id > ?2 AND message_id < 'left;'
+                 ORDER BY message_id LIMIT ?3",
+            )?;
+            let rows = st.query_map(params![account, after, CHUNK as i64], |r| r.get(0))?;
+            Ok(rows.collect::<rusqlite::Result<_>>()?)
+        })?;
+        let Some(last) = ids.last() else {
+            return Ok(());
+        };
+        after = last.clone();
+        let changes = ids
+            .iter()
+            .map(|id| mail.after_left(token, &id[LEFT_MARK.len()..]))
+            .collect::<iris_provider::Result<Vec<_>>>()?;
+        // A message can be in a folder that is newer than the last page.
+        save_labels(store, mail, account, token, &labels_of(&changes), true)?;
+        for change in &changes {
+            apply(store, mail, account, token, change, done)?;
         }
     }
 }
@@ -698,6 +905,8 @@ fn apply(
         Change::Added(m) => (m, &m.label_ids, Op::Set),
         Change::LabelsAdded(m, l) => (m, l, Op::Add),
         Change::LabelsRemoved(m, l) => (m, l, Op::Remove),
+        // `read_left` reads it after the last page.
+        Change::Left(_) => return Ok(()),
     };
     let row: Option<i64> = store.read(|c| {
         Ok(c.query_row(

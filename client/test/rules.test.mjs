@@ -60,10 +60,12 @@ test("a changed file shows its difference, and blocks the changes from here unti
 });
 
 test("a file that is not valid shows its line, and an active text that is not valid says that Iris applies nothing", async () => {
-  const bad = { ...same, file: { state: "invalid", error: { line: 22, message: 'the effect "hid" is not known' } } };
+  const bad = { ...same, file: { state: "invalid", error: { line: 22, message: 'the effect "hid" is not known' }, sha256: "2".repeat(64) } };
   const t = text(await render("/src/views/Rules.svelte", { policy: bad }));
   assert.match(t, /Your policy file has an error Line 22: the effect "hid" is not known/);
   assert.match(t, /Discard the file/);
+  // Nobody can name a file that Iris cannot read.
+  assert.doesNotMatch(text(await render("/src/views/Rules.svelte", { policy: { ...bad, file: { ...bad.file, sha256: null } } })), /Discard the file/);
   const broken = { ...same, error: { line: 3, message: "mode is not known" } };
   assert.match(text(await render("/src/views/Rules.svelte", { policy: broken })), /error on line 3: mode is not known .* Iris applies nothing/);
 });

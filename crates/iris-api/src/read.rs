@@ -1,7 +1,7 @@
 //! The read functions of the local API. The HTTP handlers and the read verbs
 //! of the `iris` program call the same functions, so both give the same data.
 
-use std::path::PathBuf;
+use std::{collections::BTreeMap, path::PathBuf};
 
 use iris_store::{format_id, parse_id, Kind, Store};
 use rusqlite::{params, types::Value as SqlValue, Connection, OptionalExtension};
@@ -81,6 +81,10 @@ pub struct Status {
     /// No model call runs before it, unless the person asks for a try now
     /// (`POST /api/model/try`, issue #136).
     pub model_retry_at: Option<String>,
+    /// True while the last call with this key and model failed. It stays
+    /// true after the wait (`model_retry_at`). A call that works, a new key
+    /// or a new model ends it, so `false` does not prove that a call worked.
+    pub model_fails: bool,
 }
 
 #[derive(Debug, Serialize, PartialEq)]
@@ -157,16 +161,30 @@ pub struct Address {
 pub struct MessageSummary {
     pub id: String,
     pub thread: String,
+    /// The date of the header. The sender chooses it, so a screen shows
+    /// `received`.
     pub date: Option<String>,
+    /// The date of the mail provider. `None` when the provider gave none.
+    /// Each list has it, so a list and the page of the mail show the same day
+    /// (issue #1372).
+    pub received: Option<String>,
     pub from: Address,
     pub subject: Option<String>,
     pub labels: Vec<String>,
+    /// The kind of the sender row of the `From` address: `person`,
+    /// `service`, `stranger` or `hostile` (specification 1, section 6.7). A
+    /// sender with no row or no kind yet is a `stranger`. A hostile sender can
+    /// send a message with no hostile mark. Each list has it, so a list shows a
+    /// company and a person as the page of the mail does (issue #1402).
+    pub sender_kind: String,
 }
 
 #[derive(Debug, Serialize, PartialEq)]
 pub struct Message {
     #[serde(flatten)]
     pub summary: MessageSummary,
+    /// The account that has the message (`a-1`).
+    pub account: String,
     pub to: Option<String>,
     pub cc: Option<String>,
     /// The clean text (specification 1, section 7.2). `None` before the
@@ -174,13 +192,15 @@ pub struct Message {
     /// text, never as markup.
     pub text: Option<String>,
     pub gone: bool,
+    /// Iris reads the message now, for the first time or again: its marks can
+    /// be of an older content. A release is not possible until that ends
+    /// (`iris_understand::store::release`).
+    pub reading: bool,
     /// The hostile marks of the message (specification 1, section 6.7).
     pub hostile: Vec<String>,
-    /// The kind of the sender row of the `From` address: `person`,
-    /// `service`, `stranger` or `hostile` (specification 1, section 6.7). A
-    /// sender with no row or no kind yet is a `stranger`. A hostile sender can
-    /// send a message with no hostile mark.
-    pub sender_kind: String,
+    /// Why Iris keeps the message out now, with no reason that the person
+    /// released. Empty: the message is not held. See [`holds`].
+    pub holds: Vec<String>,
     /// The trust offer: the sender row of `sender_kind` when only the
     /// near-copy rule makes it hostile, so the person can trust it (`POST
     /// /api/senders/{id}/trust`, issue #49). `None` for each other sender.
@@ -215,10 +235,18 @@ pub struct Section {
     pub count: i64,
     pub items: Vec<Value>,
     /// Possible duplicates (specification 1, section 7.5): for an item of
-    /// `items`, the IDs of the newer items with `duplicate_of` set to it. The
-    /// brief shows the pair once, so the newer items are not in `items`.
+    /// `items`, the IDs of the newer items with `duplicate_of` set to it, or to
+    /// one of these. The brief shows them once, so the newer items are not in
+    /// `items`.
     #[serde(skip_serializing_if = "serde_json::Map::is_empty")]
     pub duplicates: serde_json::Map<String, Value>,
+    /// For each signal of `items`, the date of the mail that made it, also when
+    /// the mail left the mailbox. When the store does not have the mail any
+    /// more: the time when Iris made the signal. The document of a
+    /// signal has only the time when Iris made it, and Iris does not read the
+    /// mails of different threads in the order of their dates.
+    #[serde(skip_serializing_if = "serde_json::Map::is_empty")]
+    pub mailed: serde_json::Map<String, Value>,
 }
 
 /// A count of messages, in total and for each verb of their actions.
@@ -237,6 +265,29 @@ pub struct Handled {
     pub count: i64,
     /// The count of messages of each verb.
     pub verbs: serde_json::Map<String, Value>,
+    /// The mails of the changes of today ([`changed_today`]).
+    pub today: i64,
+}
+
+/// The count of the mails that an action of a rule changed, for each change that
+/// started on the day of `now` in the time zone of the owner. A change belongs
+/// to the day of its entry (`ledger.at`), as in the ledger list, so the count
+/// agrees with the group "Today" of Activity. A change that starts before
+/// midnight and ends after it belongs to the day before. `verbs` also counts
+/// the actions that wait, that a rule refused and that failed (issue #1315).
+/// Here a mail counts one time, only when the provider confirmed its change,
+/// and only while no undo brought it back. The order of the entry IDs is not
+/// the order of time, because the clock of the computer can go back.
+fn changed_today(c: &Connection, now: i64) -> rusqlite::Result<i64> {
+    let day = iris_store::day_of(c, now)?;
+    c.query_row(
+        "SELECT count(DISTINCT lm.message_id) FROM ledger l
+         JOIN changeset_action a ON a.id = l.action_id AND a.decided_by = 'rule'
+         JOIN ledger_message_back lm ON lm.ledger_id = l.id AND lm.done = 1 AND lm.back = 0
+         WHERE l.at >= ?1 AND l.at < ?2",
+        [day.start, day.end],
+        |r| r.get(0),
+    )
 }
 
 /// The message counts of each verb of the actions that `filter` selects
@@ -311,6 +362,8 @@ pub struct Brief {
     /// The open changesets and their actions that wait for a person
     /// (specification 2, section 5.5).
     pub review: crate::review::Review,
+    /// The things that the person set aside until a day (card R6-41).
+    pub later: crate::later::Later,
 }
 
 /// The items of one `bundle` rule: the count, and the newest
@@ -320,6 +373,8 @@ pub struct Bundle {
     pub rule: u32,
     /// The name of the rule in the active policy.
     pub name: String,
+    /// What "Done" takes: the `takes` of [`crate::SkipBody`].
+    pub takes: String,
     #[serde(flatten)]
     pub section: Section,
 }
@@ -333,6 +388,18 @@ pub struct Page {
     pub items: Vec<Value>,
     /// The `before` value of the next page, or `None` on the last page.
     pub next: Option<String>,
+    /// For each item, the date that orders the list without `latest`: the
+    /// date that the mail provider gives to the origin message, also after
+    /// the mail left the mailbox (when the store does not have the message any
+    /// more: the time when Iris made the item). The sender chooses the
+    /// date of the header, so a list by date must not use that one.
+    pub mailed: serde_json::Map<String, Value>,
+    /// Possible duplicates (specification 1, section 7.5): for an item, the
+    /// IDs of the newer items of this page with `duplicate_of` set to it. The
+    /// brief shows such a pair once. This list has each of them, so a screen
+    /// can say which one is there again (issue #1331).
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub duplicates: BTreeMap<String, Vec<Value>>,
 }
 
 /// A filter of [`items`]. Each field that is `None` matches each item.
@@ -344,6 +411,9 @@ pub struct Filter<'a> {
     pub kind: Option<&'a str>,
     /// Give only items older than this item ID.
     pub before: Option<&'a str>,
+    /// Order conversations by the date of their latest message. Only for the
+    /// form `conversation`.
+    pub latest: bool,
 }
 
 pub fn status(store: &Store) -> Result<Status> {
@@ -407,6 +477,7 @@ pub fn status(store: &Store) -> Result<Status> {
         let model_retry_at = iris_understand::batch::retry_after(c)?
             .filter(|&t| t > now)
             .map(rfc3339);
+        let model_fails = iris_understand::batch::failing(c)?;
         let (time_zone, time_zone_set) = zone_of(c)?;
         Ok(Status {
             mode: iris_policy::active(c)?.policy.mode.name(),
@@ -417,6 +488,7 @@ pub fn status(store: &Store) -> Result<Status> {
             time_zone,
             time_zone_set,
             model_retry_at,
+            model_fails,
         })
     })?;
     settle_runs(store, &mut status.accounts)?;
@@ -482,6 +554,133 @@ pub fn search(store: &Store, text: &str, limit: u32) -> Result<Vec<MessageSummar
     Ok(store.read(|c| Ok(summaries(c, &ids)?))?)
 }
 
+/// The answer of `GET /api/search`.
+#[derive(Debug, Serialize)]
+pub struct Found {
+    pub messages: Vec<MessageSummary>,
+    /// The IDs of the hits that are hostile mail (`hostile_mail!`). A screen
+    /// must not show the name that such a sender gives itself.
+    pub hostile: Vec<String>,
+    /// The watch that waits for the same search. An add of a watch for this
+    /// text gives this one.
+    pub watch: Option<String>,
+}
+
+/// [`search`] for the screen, with the hits that are hostile mail and the
+/// watch for this search. With `open`, the person still types: the last word
+/// can be the start of a word. A watch takes the full words.
+pub fn find(store: &Store, text: &str, open: bool, limit: u32) -> Result<Found> {
+    check_limit(limit)?;
+    let ids = match open {
+        true => store.search_open(text, limit)?,
+        false => store.search(text, limit)?,
+    };
+    // One snapshot: a hit and its danger are of the same moment.
+    Ok(store.read_snapshot(|c| {
+        let mut st = c.prepare_cached(concat!(
+            "SELECT EXISTS (SELECT 1 FROM message m
+               WHERE m.id = ?1 AND m.gone_at IS NULL AND ",
+            iris_store::hostile_mail!(),
+            ")"
+        ))?;
+        let mut hostile = Vec::new();
+        for id in &ids {
+            if st.query_row([id], |r| r.get(0))? {
+                hostile.push(format!("m-{id}"));
+            }
+        }
+        let messages = summaries(c, &ids)?;
+        let watch = iris_store::waiting_watch(c, text)?.map(|id| format!("w-{id}"));
+        Ok(Found {
+            messages,
+            hostile,
+            watch,
+        })
+    })?)
+}
+
+/// One page of [`held`].
+#[derive(Debug, Serialize)]
+pub struct HeldList {
+    /// The count of all hostile mail that is not gone, of any age.
+    pub count: i64,
+    pub messages: Vec<MessageSummary>,
+    /// The `after` value of the next page (an `m-` ID), or `None` on the last
+    /// page.
+    pub next: Option<String>,
+}
+
+/// The messages that are not gone, with no mark in `hostile` when the person
+/// released each one: the engine takes the marks away only when it reads the
+/// message again. [`iris_store::hostile_mail!`] reads its rows as `m`.
+const NOT_RELEASED: &str = "(SELECT id, internal_date,
+    CASE WHEN released IS NOT NULL AND json_valid(hostile) AND NOT EXISTS (
+        SELECT 1 FROM json_each(message.hostile) h
+         WHERE h.value NOT IN (SELECT value FROM json_each(message.released)))
+      THEN '[]' ELSE hostile END AS hostile
+  FROM message WHERE gone_at IS NULL) m";
+
+/// The hostile mail that is not gone, newest first (card R6-38): the mail
+/// that `hostile` of the brief counts, with no limit of 7 days. A mail that
+/// the person released is not there, and a mail that only waits for its link
+/// check is not known to be hostile. The order is `received`, because the sender
+/// chooses the date of the header. `after` is the `next` value of the page before. That mail can
+/// leave the list (it is gone, or the person released it), and the next page
+/// still starts after its place.
+pub fn held(store: &Store, limit: u32, after: Option<&str>) -> Result<HeldList> {
+    check_limit(limit)?;
+    let bad = || Error::Query("after is not the next value of a page".into());
+    let after = match after.map(parse_id) {
+        None => None,
+        Some(Some((Kind::Message, row))) => Some(row),
+        Some(_) => return Err(bad()),
+    };
+    store.read_snapshot(|c| {
+        let place = |row| {
+            c.query_row(
+                "SELECT coalesce(internal_date, 0), id FROM message WHERE id = ?1",
+                [row],
+                |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?)),
+            )
+            .optional()
+        };
+        let (date, id) = match after {
+            None => (i64::MAX, i64::MAX),
+            Some(row) => match place(row)? {
+                Some(place) => place,
+                None => return Ok(Err(bad())),
+            },
+        };
+        let count = c.query_row(
+            &format!(
+                "SELECT count(*) FROM {NOT_RELEASED} WHERE {}",
+                iris_store::hostile_mail!()
+            ),
+            [],
+            |r| r.get(0),
+        )?;
+        let mut st = c.prepare(&format!(
+            "SELECT m.id FROM {NOT_RELEASED}
+             WHERE (coalesce(m.internal_date, 0), m.id) < (?1, ?2) AND {}
+             ORDER BY coalesce(m.internal_date, 0) DESC, m.id DESC LIMIT ?3",
+            iris_store::hostile_mail!()
+        ))?;
+        let mut page: Vec<i64> = st
+            .query_map(params![date, id, i64::from(limit) + 1], |r| r.get(0))?
+            .collect::<rusqlite::Result<_>>()?;
+        let more = page.len() > limit as usize;
+        page.truncate(limit as usize);
+        Ok(Ok(HeldList {
+            count,
+            messages: summaries(c, &page)?,
+            next: page
+                .last()
+                .filter(|_| more)
+                .map(|&row| format_id(Kind::Message, row)),
+        }))
+    })?
+}
+
 /// The summaries of the messages `ids`, in order. A message that the sync
 /// marked gone after the search is left out.
 pub(crate) fn summaries(c: &Connection, ids: &[i64]) -> rusqlite::Result<Vec<MessageSummary>> {
@@ -502,14 +701,56 @@ pub fn message(store: &Store, id: &str) -> Result<Option<Message>> {
     Ok(store.read(|c| Ok(message_in(c, row)?))?)
 }
 
+/// The reasons that hold message `row` now: each mark of `hostile` that the
+/// person did not release, `spam` for the label `SPAM` (also before the
+/// engine sets the mark), `sender` for a `hostile` sender, and `check` while
+/// the message waits for its link check. A reason that has no name here is
+/// `other`, so the list is empty only when no gate of hostile mail
+/// ([`iris_store::hostile_mail!`], [`iris_store::may_be_hostile!`]) holds the
+/// message, or when the person released each mark that holds it.
+fn holds(
+    c: &Connection,
+    row: i64,
+    m: &Message,
+    sender_kind: &str,
+) -> rusqlite::Result<Vec<String>> {
+    let (held, spam, check): (bool, bool, bool) = c
+        .prepare_cached(concat!(
+            "SELECT ",
+            iris_store::hostile_mail!(),
+            " OR ",
+            iris_store::may_be_hostile!(),
+            ", EXISTS (SELECT 1 FROM message_label ml JOIN label l ON l.id = ml.label_id
+                 WHERE ml.message_id = m.id AND l.provider_id = 'SPAM'),
+               EXISTS (SELECT 1 FROM link_check lc WHERE lc.message_id = m.id)
+             FROM message m WHERE m.id = ?1"
+        ))?
+        .query_row([row], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+    let mut all = m.hostile.clone();
+    if spam && !all.iter().any(|mark| mark == "spam") {
+        all.push("spam".into());
+    }
+    if sender_kind == "hostile" {
+        all.push("sender".into());
+    }
+    if check {
+        all.push("check".into());
+    }
+    if held && all.is_empty() {
+        all.push("other".into());
+    }
+    all.retain(|reason| !m.released.contains(reason));
+    Ok(all)
+}
+
 /// One message by its row ID, in the transaction of `c`.
 pub(crate) fn message_in(c: &Connection, row: i64) -> rusqlite::Result<Option<Message>> {
     let Some((summary, mut more)) = message_row(c, row)? else {
         return Ok(None);
     };
-    more.sender_kind = sender_kind(c, summary.from.address.as_deref())?;
     more.near_copy = near_copy(c, summary.from.address.as_deref())?;
     more.trusted_sender = trusted_sender(c, summary.from.address.as_deref())?;
+    more.holds = holds(c, row, &more, &summary.sender_kind)?;
     // The same items as `GET /api/items/{id}` shows: none of hostile mail.
     let mut st = c.prepare_cached(concat!(
         "SELECT i.id, i.form FROM item_source s JOIN item i ON i.id = s.item_id
@@ -568,7 +809,7 @@ pub fn item(store: &Store, id: &str) -> Result<Option<Value>> {
 }
 
 /// The items that match `filter`, newest first by the date of the origin
-/// message. Items with the status
+/// message, or of the latest message with `latest`. Items with the status
 /// `gone` are left out, unless the filter asks for that status.
 pub fn items(store: &Store, filter: &Filter, limit: u32) -> Result<Page> {
     if let Some(form) = filter.form {
@@ -593,6 +834,9 @@ pub fn items(store: &Store, filter: &Filter, limit: u32) -> Result<Page> {
             return Err(Error::Query(format!("unknown record type {kind}")));
         }
     }
+    if filter.latest && filter.form != Some("conversation") {
+        return Err(Error::Query("sort needs form=conversation".into()));
+    }
     check_limit(limit)?;
     let before = match filter.before {
         // The cursor is an item ID of the form of the filter.
@@ -611,15 +855,19 @@ pub fn items(store: &Store, filter: &Filter, limit: u32) -> Result<Page> {
     // Newest by the date of the origin message: the first sync fetches newest
     // first, so the row order is not the mail order.
     let date = |t: &str| {
-        format!(
-            "coalesce((SELECT m.internal_date FROM item_source s JOIN message m ON m.id = s.message_id
-               WHERE s.item_id = {t}.id AND s.role = 'origin'), {t}.created_at)"
-        )
+        if filter.latest {
+            format!("coalesce(unixepoch(json_extract({t}.doc, '$.latest.at'), 'subsec'), 0)")
+        } else {
+            mailed_sql(t)
+        }
     };
     let (outer, inner) = (date("item"), date("i"));
     let items = store.read(|c| {
         let mut st = c.prepare(&format!(
-            "SELECT id, form, status, doc, {MATTER}, {ready} FROM item
+            "SELECT id, form, status, doc, {MATTER}, {ready}, {mailed} AS mailed,
+                    (SELECT o.id FROM item o WHERE o.id = item.duplicate_of
+                       AND o.status != 'gone' AND NOT {hostile}) AS original
+             FROM item
              WHERE (?1 IS NULL OR form = ?1)
                AND (status = ?2 OR (?2 IS NULL AND status != 'gone'))
                AND (?3 IS NULL OR json_extract(doc, '$.type') = ?3)
@@ -627,11 +875,20 @@ pub fn items(store: &Store, filter: &Filter, limit: u32) -> Result<Page> {
                AND (?4 IS NULL OR ({outer}, id) <
                     (SELECT {inner}, i.id FROM item i WHERE i.id = ?4))
              ORDER BY {outer} DESC, id DESC LIMIT ?5",
-            ready = ready_columns(c)?
+            ready = ready_columns(c)?,
+            mailed = mailed_sql("item"),
+            hostile = iris_store::from_hostile_mail!("o")
         ))?;
         let rows = st.query_map(
             params![filter.form, filter.status, filter.kind, before, limit + 1],
-            ready_doc_of,
+            |r| {
+                // A pair has one form.
+                let form: String = r.get("form")?;
+                let original = r
+                    .get::<_, Option<i64>>("original")?
+                    .and_then(|row| item_id(row, &form));
+                Ok((ready_doc_of(r)?, r.get::<_, i64>("mailed")?, original))
+            },
         )?;
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
     })?;
@@ -640,11 +897,38 @@ pub fn items(store: &Store, filter: &Filter, limit: u32) -> Result<Page> {
         items.truncate(limit as usize);
         items
             .last()
-            .and_then(|d| d["id"].as_str().map(str::to_string))
+            .and_then(|(d, ..)| d["id"].as_str().map(str::to_string))
     } else {
         None
     };
-    Ok(Page { items, next })
+    let mailed = items
+        .iter()
+        .filter_map(|(d, at, _)| Some((d["id"].as_str()?.to_string(), rfc3339(*at).into())))
+        .collect();
+    let mut duplicates = BTreeMap::<_, Vec<_>>::new();
+    for (doc, _, original) in &items {
+        if let Some(original) = original {
+            let all = duplicates.entry(original.clone()).or_default();
+            all.push(doc["id"].clone());
+        }
+    }
+    let items = items.into_iter().map(|(d, ..)| d).collect();
+    Ok(Page {
+        items,
+        next,
+        mailed,
+        duplicates,
+    })
+}
+
+/// The date of the origin message of the item row `t`, also when the message
+/// left the mailbox (`gone_at`), or the time when Iris made the item when the
+/// store does not have the message any more (milliseconds since the Unix epoch).
+fn mailed_sql(t: &str) -> String {
+    format!(
+        "coalesce((SELECT m.internal_date FROM item_source s JOIN message m ON m.id = s.message_id
+           WHERE s.item_id = {t}.id AND s.role = 'origin'), {t}.created_at)"
+    )
 }
 
 /// The kind of the sender row of the `p-` ID at the JSON path `path` of the
@@ -783,6 +1067,18 @@ fn tails(now: i64) -> String {
     format!("({all}) AND NOT ({})", heads(now))
 }
 
+/// The step of a recursive query from the item row `{of}.id` to each possible
+/// duplicate of it that shows in the same row of the brief: `d` is that item.
+/// `tails` is [`tails`]. A duplicate can have a duplicate too, and the row has
+/// all of them. A page and "Done" on a bundle both use this step, so "Done"
+/// takes no item that the page does not have.
+fn twins_of(of: &str, tails: &str) -> String {
+    format!(
+        "JOIN item d ON d.duplicate_of = {of}.id
+           AND EXISTS (SELECT 1 FROM item WHERE id = d.id AND ({tails}))"
+    )
+}
+
 /// The filter and the order of the bundle of rule `rule`: newest first.
 fn bundle_sql(now: i64, rule: u32) -> (String, String) {
     (
@@ -793,6 +1089,65 @@ fn bundle_sql(now: i64, rule: u32) -> (String, String) {
         ),
         "created_at DESC, id DESC".to_string(),
     )
+}
+
+/// The most letters that one "Done" on a bundle takes. The text of [`takes`] is then
+/// at most about 10 KB.
+pub const BUNDLE_DONE: usize = 1000;
+
+/// The rows of the letters (`feed`) of the bundle of `rule`, in the order of the
+/// bundle, at most [`BUNDLE_DONE`]. A possible duplicate shows in the row of its
+/// original, so it comes with it. `only`: no letter that is not one of these.
+pub(crate) fn letters_of_bundle(
+    c: &rusqlite::Connection,
+    rule: u32,
+    only: Option<&[i64]>,
+    now: i64,
+) -> iris_store::Result<Vec<i64>> {
+    let (filter, order) = bundle_sql(now, rule);
+    let twins = twins_of("done", &tails(now));
+    let mut st = c.prepare(&format!(
+        "WITH RECURSIVE
+           done(id, place) AS (
+             SELECT id, place FROM
+               (SELECT id, form, row_number() OVER (ORDER BY {order}) AS place FROM item WHERE {filter})
+              WHERE form = 'feed'
+             UNION
+             SELECT d.id, done.place FROM done {twins})
+         SELECT item.id FROM done JOIN item ON item.id = done.id
+          WHERE item.form = 'feed' AND (?1 IS NULL OR item.id IN (SELECT value FROM json_each(?1)))
+          ORDER BY done.place, done.id LIMIT {BUNDLE_DONE}"
+    ))?;
+    let only = only.map(|ids| serde_json::json!(ids).to_string());
+    let ids = st.query_map([only], |r| r.get(0))?;
+    Ok(ids.collect::<rusqlite::Result<_>>()?)
+}
+
+/// What "Done" takes of the bundle as it is now: a text that the client gives back
+/// to [`crate::skip_bundle`]. So "Done" never takes a letter that came into the
+/// bundle after the read, also not an older one that a change of the rules moved.
+fn takes(c: &rusqlite::Connection, rule: u32, now: i64) -> iris_store::Result<String> {
+    Ok(rows_text(&letters_of_bundle(c, rule, None, now)?))
+}
+
+/// Rows as the text of [`takes`]: `14,13,9`. No row is an empty text.
+fn rows_text(ids: &[i64]) -> String {
+    ids.iter().map(i64::to_string).collect::<Vec<_>>().join(",")
+}
+
+/// The rows of a text of [`takes`], or `None` when it is no such text: it has a
+/// number that is no row, more than [`BUNDLE_DONE`] rows, or other writing (`+1`,
+/// `01`, a space). So each text that this takes is one that [`rows_text`] gives.
+pub(crate) fn taken(text: &str) -> Option<Vec<i64>> {
+    let ids: Vec<i64> = match text {
+        "" => Vec::new(),
+        _ => text
+            .split(',')
+            .take(BUNDLE_DONE + 1)
+            .map(|n| n.parse().ok().filter(|id: &i64| *id > 0))
+            .collect::<Option<_>>()?,
+    };
+    (ids.len() <= BUNDLE_DONE && rows_text(&ids) == text).then_some(ids)
 }
 
 /// The section name of the items that a `hide` rule leaves out of the brief.
@@ -811,7 +1166,7 @@ fn hidden_sql(now: i64) -> (String, String) {
 }
 
 /// The rule of a bundle section name: `bundle-3` is rule 3.
-fn bundle_rule(name: &str) -> Option<u32> {
+pub(crate) fn bundle_rule(name: &str) -> Option<u32> {
     let n = name.strip_prefix("bundle-")?;
     // Only the canonical form, so one bundle has one cursor name.
     n.parse().ok().filter(|r: &u32| r.to_string() == n)
@@ -1032,11 +1387,26 @@ fn read_section(
         .collect::<rusqlite::Result<Vec<_>>>()?
         .into_iter()
         .unzip();
+    let mut mailed = serde_json::Map::new();
+    let mut st = c.prepare(&format!(
+        "SELECT {} FROM item WHERE id = ?1 AND form = 'signal'",
+        mailed_sql("item")
+    ))?;
+    for id in items.iter().filter_map(|doc| doc["id"].as_str()) {
+        let Some((_, row)) = parse_id(id) else {
+            continue;
+        };
+        if let Some(at) = st.query_row([row], |r| r.get(0)).optional()? {
+            mailed.insert(id.to_string(), rfc3339(at).into());
+        }
+    }
     let mut duplicates = serde_json::Map::new();
     // A possible duplicate whose original is in the same place shows with
     // the original, not as a line of its own.
     let mut st = c.prepare(&format!(
-        "SELECT id, form FROM item WHERE duplicate_of = ?1 AND ({tails}) ORDER BY id"
+        "WITH RECURSIVE twin(id) AS (VALUES (?1) UNION SELECT d.id FROM twin {})
+         SELECT id, form FROM item WHERE id IN (SELECT id FROM twin) AND id != ?1 ORDER BY id",
+        twins_of("twin", tails)
     ))?;
     for doc in &items {
         let Some(id) = doc["id"].as_str() else {
@@ -1059,21 +1429,22 @@ fn read_section(
             count,
             items,
             duplicates,
+            mailed,
         },
         page_keys,
     ))
 }
 
-/// The count of each record type that is not gone and whose head matches
-/// `cond`. A possible duplicate pair counts once (specification 1, section
-/// 7.5).
-fn count_records(c: &Connection, cond: &str) -> iris_store::Result<serde_json::Map<String, Value>> {
+/// The count of each record type of the records that match `filter`.
+fn count_records(
+    c: &Connection,
+    filter: &str,
+) -> iris_store::Result<serde_json::Map<String, Value>> {
     let mut records = serde_json::Map::new();
     let mut st = c.prepare(&format!(
         "SELECT json_extract(doc, '$.type'), count(*) FROM item
-         WHERE {} AND {cond}
-         GROUP BY 1 ORDER BY 1",
-        head(RECORD)
+         WHERE {filter}
+         GROUP BY 1 ORDER BY 1"
     ))?;
     for row in st.query_map([], |r| {
         Ok((r.get::<_, Option<String>>(0)?, r.get::<_, i64>(1)?))
@@ -1085,23 +1456,26 @@ fn count_records(c: &Connection, cond: &str) -> iris_store::Result<serde_json::M
 }
 
 /// The count of each record type that is not gone, also of the records
-/// that a rule hides or bundles: the counts of the Records view.
+/// that a rule hides or bundles: the counts of the Records view. Its tables
+/// come from [`items`], which gives each record of a possible duplicate pair,
+/// so each one counts here.
 pub fn records(store: &Store) -> Result<serde_json::Map<String, Value>> {
-    Ok(store.read(|c| count_records(c, "1"))?)
+    Ok(store.read(|c| count_records(c, RECORD))?)
 }
 
 pub fn brief(store: &Store, now: i64) -> Result<Brief> {
     let [you_owe, owed, conversations, feed, signals, strangers] = section_sql(now);
     let tails = tails(now);
-    let brief = store.read(|c| {
+    let brief = store.read_snapshot(|c| {
         let section =
             |sql: &(String, String)| read_section(c, sql, &tails, MAX_LIMIT, None).map(|(s, _)| s);
-        let records = count_records(c, SHOWN)?;
-        // The same definition as the items that the reads hide (issue 112).
+        // A possible duplicate pair counts once (specification 1, section 7.5).
+        let records = count_records(c, &format!("{} AND {SHOWN}", head(RECORD)))?;
+        // The same mails as in `held`, so that the brief never leads to an
+        // empty list.
         let hostile = c.query_row(
-            concat!(
-                "SELECT count(*) FROM message m
-                 WHERE m.gone_at IS NULL AND m.internal_date >= ?1 AND ",
+            &format!(
+                "SELECT count(*) FROM {NOT_RELEASED} WHERE m.internal_date >= ?1 AND {}",
                 iris_store::hostile_mail!()
             ),
             [now - 7 * DAY_MS],
@@ -1141,14 +1515,10 @@ pub fn brief(store: &Store, now: i64) -> Result<Brief> {
         let mut bundles = Vec::new();
         for rule in rules {
             let (section, _) = read_section(c, &bundle_sql(now, rule), &tails, BUNDLE_ITEMS, None)?;
-            let name = policy
-                .rules
-                .iter()
-                .find(|r| r.id == rule)
-                .map_or_else(|| format!("Rule {rule}"), |r| r.name.clone());
             bundles.push(Bundle {
                 rule,
-                name,
+                name: rule_name(&policy, rule),
+                takes: takes(c, rule, now)?,
                 section,
             });
         }
@@ -1156,7 +1526,7 @@ pub fn brief(store: &Store, now: i64) -> Result<Brief> {
         Ok(Brief {
             you_owe: section(&you_owe)?,
             owed_to_you: section(&owed)?,
-            conversations: section(&conversations)?,
+            conversations: section(&not_later(c, now, conversations)?)?,
             records,
             feed: section(&feed)?,
             signals: section(&signals)?,
@@ -1167,17 +1537,38 @@ pub fn brief(store: &Store, now: i64) -> Result<Brief> {
             not_understood,
             unconfirmed: crate::ledger::unconfirmed(c)?,
             oldest_fetched,
-            proposal: Some(verb_counts(c, TRIAGE_OPEN)?),
+            proposal: Some(verb_counts(
+                c,
+                &format!(
+                    "{TRIAGE_OPEN} AND {}",
+                    crate::later::not_away("cs", "c.id", &iris_store::today(c, now)?)
+                ),
+            )?),
             handled: Handled {
                 count: hidden + by_rule.count,
                 verbs: by_rule.verbs,
+                today: changed_today(c, now)?,
             },
             bundles,
             hidden,
-            review: crate::review::review_counts(c)?,
+            review: crate::review::review_counts(c, now)?,
+            later: crate::later::in_brief(c, now)?,
         })
     })?;
     Ok(brief)
+}
+
+/// The section `sql` of the conversations with no conversation that the
+/// person set aside until a later day (card R6-41). [`needs_you_sql`] keeps
+/// these conversations, so a summary stays ready for Later.
+fn not_later(
+    c: &Connection,
+    now: i64,
+    (filter, order): (String, String),
+) -> iris_store::Result<(String, String)> {
+    let today = iris_store::today(c, now)?;
+    let shown = crate::later::not_away("v", "item.id", &today);
+    Ok((format!("({filter}) AND {shown}"), order))
 }
 
 /// One page of a list section of the brief.
@@ -1189,6 +1580,30 @@ pub struct SectionPage {
     /// `encode_cursor`) with the section name and the sort keys of the
     /// last item, not an item ID. `None` on the last page.
     pub next: Option<String>,
+    /// Only on a page of a bundle.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bundle: Option<BundleState>,
+}
+
+/// A bundle, also when nothing is in it.
+#[derive(Debug, Serialize, PartialEq)]
+pub struct BundleState {
+    /// The name of its rule, as in [`Bundle`].
+    pub name: String,
+    /// The changeset of the last `skip` of the bundle, while the person can
+    /// take it back.
+    pub undo: Option<String>,
+    /// As in [`Bundle`].
+    pub takes: String,
+}
+
+/// The name of the rule `rule`, or `Rule <id>` when the policy has no such rule.
+fn rule_name(policy: &iris_policy::Policy, rule: u32) -> String {
+    policy
+        .rules
+        .iter()
+        .find(|r| r.id == rule)
+        .map_or_else(|| format!("Rule {rule}"), |r| r.name.clone())
 }
 
 /// One page of the list section `name` (one of [`SECTIONS`], or
@@ -1206,7 +1621,7 @@ pub fn brief_section(
     after: Option<&str>,
 ) -> Result<Option<SectionPage>> {
     check_limit(limit)?;
-    let sql = &match (SECTIONS.iter().position(|n| *n == name), bundle_rule(name)) {
+    let sql = match (SECTIONS.iter().position(|n| *n == name), bundle_rule(name)) {
         (Some(index), _) => section_sql(now)[index].clone(),
         (None, Some(rule)) => bundle_sql(now, rule),
         (None, None) if name == HIDDEN => hidden_sql(now),
@@ -1216,24 +1631,33 @@ pub fn brief_section(
         .map(|token| decode_cursor(token, name, sort_keys(&sql.1).len()))
         .transpose()?;
     let rule = bundle_rule(name);
-    let read = store.read(|c| {
+    let read = store.read_snapshot(|c| {
+        let sql = match name {
+            "conversations" => &not_later(c, now, sql.clone())?,
+            _ => &sql,
+        };
         let page = read_section(c, sql, &tails(now), limit + 1, after.as_deref())?;
+        let Some(r) = rule else {
+            return Ok(Some((page, None)));
+        };
+        let policy = iris_policy::active(c)?.policy;
         // A bundle is there while the active policy has its `bundle` rule,
         // or while an item is in it (until the next attention refresh).
-        let known = |r: u32| -> iris_store::Result<bool> {
-            Ok(page.0.count > 0
-                || iris_policy::active(c)?
-                    .policy
-                    .rules
-                    .iter()
-                    .any(|x| x.id == r && x.effect == iris_policy::Effect::Bundle))
+        let of_policy = policy
+            .rules
+            .iter()
+            .any(|x| x.id == r && x.effect == iris_policy::Effect::Bundle);
+        if page.0.count == 0 && !of_policy {
+            return Ok(None);
+        }
+        let state = BundleState {
+            name: rule_name(&policy, r),
+            undo: crate::verbs::bundle_done(c, r)?,
+            takes: takes(c, r, now)?,
         };
-        Ok(match rule {
-            Some(r) if !known(r)? => None,
-            _ => Some(page),
-        })
+        Ok(Some((page, Some(state))))
     })?;
-    let Some((mut section, mut page_keys)) = read else {
+    let Some(((mut section, mut page_keys), bundle)) = read else {
         return Ok(None);
     };
     let more = section.items.len() > limit as usize;
@@ -1244,20 +1668,20 @@ pub fn brief_section(
         .iter()
         .filter_map(|d| d["id"].as_str())
         .collect();
-    section
-        .duplicates
-        .retain(|k, _| shown.contains(&k.as_str()));
+    // The page read one item more than `limit`. Each map has only the items of the page.
+    let in_page = |k: &String, _: &mut Value| shown.contains(&k.as_str());
+    section.duplicates.retain(in_page);
+    section.mailed.retain(in_page);
     let next = more
         .then(|| page_keys.last().map(|k| encode_cursor(name, k)))
         .flatten();
-    Ok(Some(SectionPage { section, next }))
+    Ok(Some(SectionPage {
+        section,
+        next,
+        bundle,
+    }))
 }
 
-/// The kind of the sender row of `address`, or `stranger` with no row or no
-/// kind. Rows can differ only in case: the most cautious kind wins.
-/// shortcut: the case-insensitive match scans the sender table, one scan
-/// for each message detail and never for a search (about 4 ms for 100,000
-/// senders). Add a `lower(address)` index to the store if it shows in a profile.
 /// True if the message has the label `SENT`: the owner sent it.
 pub(crate) fn is_sent(c: &Connection, message: i64) -> rusqlite::Result<bool> {
     c.query_row(
@@ -1268,20 +1692,33 @@ pub(crate) fn is_sent(c: &Connection, message: i64) -> rusqlite::Result<bool> {
     )
 }
 
-pub(crate) fn sender_kind(c: &Connection, address: Option<&str>) -> rusqlite::Result<String> {
+/// The kind of the sender row of an address, as SQL: `stranger` for a row with
+/// no kind, and no row with no sender row. Rows can differ only in case: the
+/// most cautious kind wins. Each face asks this one query, so a mail and the
+/// thing that it made show the same face. It uses the index
+/// `sender_address_nocase`.
+macro_rules! sender_kind_of {
+    ($address:literal) => {
+        concat!(
+            "SELECT coalesce(kind, 'stranger') AS k FROM sender WHERE address = ",
+            $address,
+            " COLLATE NOCASE
+             ORDER BY CASE k WHEN 'hostile' THEN 0 WHEN 'stranger' THEN 1
+                      WHEN 'service' THEN 2 WHEN 'person' THEN 3 ELSE 4 END
+             LIMIT 1"
+        )
+    };
+}
+
+/// The kind of the sender row of `address` ([`sender_kind_of`]), or `stranger`
+/// with no row. Each mail of a list asks this.
+fn sender_kind(c: &Connection, address: Option<&str>) -> rusqlite::Result<String> {
     let Some(address) = address else {
         return Ok("stranger".into());
     };
     let kind: Option<String> = c
-        .query_row(
-            // A row with no kind is a stranger.
-            "SELECT coalesce(kind, 'stranger') AS k FROM sender WHERE address = ?1 COLLATE NOCASE
-             ORDER BY CASE k WHEN 'hostile' THEN 0 WHEN 'stranger' THEN 1
-                      WHEN 'service' THEN 2 WHEN 'person' THEN 3 ELSE 4 END
-             LIMIT 1",
-            [address],
-            |r| r.get(0),
-        )
+        .prepare_cached(sender_kind_of!("?1"))?
+        .query_row([address], |r| r.get(0))
         .optional()?;
     Ok(kind.unwrap_or_else(|| "stranger".into()))
 }
@@ -1340,7 +1777,8 @@ pub(crate) fn message_row(
         .query_row(
             "SELECT m.thread_id, coalesce(h.date, m.internal_date), h.from_name, h.from_addr,
                     h.subject, h.to_addrs, h.cc_addrs, b.text, m.gone_at IS NOT NULL, m.hostile,
-                    m.released
+                    m.released, m.gone_at IS NULL AND m.understood_at IS NULL,
+                    m.internal_date, m.account_id
              FROM message m LEFT JOIN header h ON h.message_id = m.id
              LEFT JOIN body b ON b.message_id = m.id WHERE m.id = ?1",
             [row],
@@ -1352,23 +1790,27 @@ pub(crate) fn message_row(
                         id: format_id(Kind::Message, row),
                         thread: format_id(Kind::Thread, r.get(0)?),
                         date: r.get::<_, Option<i64>>(1)?.map(rfc3339),
+                        received: r.get::<_, Option<i64>>(12)?.map(rfc3339),
                         from: Address {
                             name: r.get(2)?,
                             address: r.get(3)?,
                         },
                         subject: r.get(4)?,
                         labels: Vec::new(),
+                        sender_kind: String::new(),
                     },
                     Message {
                         summary: empty_summary(),
+                        account: format_id(Kind::Account, r.get(13)?),
                         to: r.get(5)?,
                         cc: r.get(6)?,
                         text: r.get(7)?,
                         gone: r.get(8)?,
+                        reading: r.get(11)?,
                         hostile: hostile
                             .and_then(|h| serde_json::from_str(&h).ok())
                             .unwrap_or_default(),
-                        sender_kind: String::new(),
+                        holds: Vec::new(),
                         near_copy: None,
                         released: released
                             .and_then(|h| serde_json::from_str(&h).ok())
@@ -1390,6 +1832,7 @@ pub(crate) fn message_row(
     summary.labels = st
         .query_map([row], |r| r.get(0))?
         .collect::<rusqlite::Result<_>>()?;
+    summary.sender_kind = sender_kind(c, summary.from.address.as_deref())?;
     Ok(Some((summary, more)))
 }
 
@@ -1398,22 +1841,40 @@ fn empty_summary() -> MessageSummary {
         id: String::new(),
         thread: String::new(),
         date: None,
+        received: None,
         from: Address {
             name: None,
             address: None,
         },
         subject: None,
         labels: Vec::new(),
+        sender_kind: String::new(),
     }
 }
 
-/// The columns `matter` and `account` of an item row: the row ID of the
-/// confirmed matter that keeps the item, or NULL, and the row ID of the
-/// account of the item. The query must name the table `item`.
-pub(crate) const MATTER: &str = "(SELECT mi.matter_id FROM matter_item mi
+/// The columns `matter`, `account` and `service` of an item row: the row ID of
+/// the confirmed matter that keeps the item, or NULL, the row ID of the
+/// account of the item, and if the other side of a commitment or of a
+/// conversation is a company or a service now (the kind of its address, as
+/// for a mail: [`sender_kind_of`]).
+/// The other side of a conversation is the sender of the newest mail, or the
+/// first other participant when the owner wrote that mail. The query must name
+/// the table `item`.
+pub(crate) const MATTER: &str = concat!(
+    "(SELECT mi.matter_id FROM matter_item mi
       JOIN matter m ON m.id = mi.matter_id
      WHERE mi.item_id = item.id AND mi.kept = 1 AND m.status = 'confirmed') AS matter,
-     item.account_id AS account";
+     item.account_id AS account,
+     EXISTS (SELECT 1 FROM sender o WHERE (",
+    sender_kind_of!("o.address"),
+    ") = 'service' AND o.id = CAST(substr(CASE item.form
+       WHEN 'commitment' THEN coalesce(json_extract(item.doc, '$.counterparty.sender'),
+                                       json_extract(item.doc, '$.owner.sender'))
+       WHEN 'conversation' THEN coalesce(json_extract(item.doc, '$.latest.from.sender'),
+         (SELECT json_extract(p.value, '$.sender') FROM json_each(item.doc, '$.participants') p
+           WHERE json_extract(p.value, '$.kind') = 'sender' ORDER BY p.key LIMIT 1))
+       END, 3) AS INTEGER)) AS service"
+);
 
 /// The SQL of the thread of the origin message of the outer `item` row.
 const ORIGIN_THREAD: &str =
@@ -1504,9 +1965,9 @@ pub fn summary(store: &Store, id: &str, now: i64) -> Result<Option<Value>> {
     })?)
 }
 
-/// The document of an item row (id, form, status, doc, and the column
+/// The document of an item row (id, form, status, doc, and the columns
 /// [`MATTER`] by name). The row is the true copy of the ID, the status,
-/// the matter and the account, so they replace the values of the document. A stored `ready`
+/// the matter, the account and `service`, so they replace the values of the document. A stored `ready`
 /// is removed: only [`ready_doc_of`] sets it, from the store. Each output of
 /// an item (the API, the read verbs, the export) uses this function.
 pub(crate) fn doc_of(r: &rusqlite::Row) -> rusqlite::Result<Value> {
@@ -1535,7 +1996,13 @@ pub(crate) fn doc_at(r: &rusqlite::Row, at: usize) -> rusqlite::Result<Value> {
         );
         let account: i64 = r.get("account")?;
         map.insert("account".into(), format_id(Kind::Account, account).into());
-        // `account` is a field of model 1.1: the document claims that version.
+        // The kind of a sender can change, so a stored value is never shown.
+        if r.get::<_, bool>("service")? {
+            map.insert("service".into(), true.into());
+        } else {
+            map.remove("service");
+        }
+        // `service` is a field of model 1.6: the document claims that version.
         map.insert("model".into(), iris_store::MODEL.into());
     }
     Ok(doc)
@@ -1760,6 +2227,76 @@ mod tests {
         assert_eq!(run.result.as_deref(), Some("ok: done"));
         assert!(run.ended.is_some());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The body of "Done" on a bundle can hold any text. Only a text that the engine
+    /// gives is one: rows with a comma between them, at most `BUNDLE_DONE`.
+    #[test]
+    fn what_done_takes_is_a_text_of_rows_or_nothing() {
+        let mut seed = 7_u64;
+        let mut any = |n: usize| {
+            seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+            usize::try_from(seed >> 33).unwrap() % n
+        };
+        // The grammar in other words than `taken`: digits with no zero before them.
+        let high = i64::MAX.to_string();
+        let row = |n: &str| {
+            !n.is_empty()
+                && !n.starts_with('0')
+                && n.chars().all(|c| c.is_ascii_digit())
+                && (n.len(), n) <= (high.len(), high.as_str())
+        };
+        let parts = [
+            "1",
+            "12",
+            "9007",
+            "+1",
+            "-1",
+            "0",
+            "01",
+            "",
+            " 1",
+            "1 ",
+            "1.5",
+            "1e3",
+            "f-1",
+            "\u{661}",
+            "\0",
+            "9223372036854775807",
+            "9223372036854775808",
+            "99999999999999999999",
+        ];
+        let (mut yes, mut no) = (0, 0);
+        for turn in 0..20_000 {
+            let text = if turn % 2 == 0 {
+                // Rows, and at times one part that is no row.
+                let many = [any(6), BUNDLE_DONE, BUNDLE_DONE + 1]
+                    [if any(200) == 0 { 1 + any(2) } else { 0 }];
+                let mut list: Vec<String> =
+                    (0..many).map(|_| (any(5000) + 1).to_string()).collect();
+                if many > 0 && any(2) == 0 {
+                    let at = any(many);
+                    list[at] = parts[any(parts.len())].to_string();
+                }
+                list.join(",")
+            } else {
+                // Any characters, most of them near the grammar.
+                let near: Vec<char> = "0123456789,,,+- \n\u{e9}\u{ff11}".chars().collect();
+                (0..any(8)).map(|_| near[any(near.len())]).collect()
+            };
+            let list: Vec<&str> = text.split(',').collect();
+            let good =
+                text.is_empty() || (list.len() <= BUNDLE_DONE && list.iter().all(|n| row(n)));
+            let got = taken(&text);
+            assert_eq!(got.is_some(), good, "{text:?}");
+            if let Some(ids) = got {
+                assert_eq!(rows_text(&ids), text);
+                yes += 1;
+            } else {
+                no += 1;
+            }
+        }
+        assert!(yes > 2000 && no > 2000, "{yes} {no}");
     }
 
     #[test]

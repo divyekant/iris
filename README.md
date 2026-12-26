@@ -192,6 +192,19 @@ and opens nothing. `iris serve` also prints one sign-in address at start. A
 program can exchange the code for a token with `POST /api/session`
 (`crates/iris-api/README.md`).
 
+The web client has four places:
+
+| Place | What it has |
+|---|---|
+| Brief | Each thing that needs you: mail that waits, changes to approve, questions of jobs, new people |
+| Find | Search, questions about your mail, topics, and receipts and files |
+| Activity | What Iris and your agents do and did, with Undo, the Outbox, and Stop |
+| Settings | What Iris may do, your rules, the accounts, the AI, and how much Iris helps |
+
+To see the client of before, add `?look=old` to the address: `http://127.0.0.1:4800/?look=old`.
+The browser keeps this choice until you open the address with `?look=new`. A later
+release removes the old client.
+
 ## Read the mirror
 
 These commands read the store. Add `--json` to get the JSON of the local API: one JSON document for one
@@ -285,17 +298,40 @@ a message cannot send commands to your terminal.
 ## Agents that do a job
 
 A job gives one goal and its threads to an agent (release 4). To make a job,
-open an item in the web client, press "Handle this", and type the goal. The
-address of the job page ends with the job ID, for example `#/jobs/j-1`. Then start a session of an
-agent with this command:
+open a thing to do or a conversation in the web client. Then press "More" and
+"Give this to Iris", and type the goal. The address of the job page ends with
+the job ID, for example `#/brief/j-1`. Then start a session of an agent with
+this command:
+
+```bash
+iris job run --agent iris <job ID>
+```
+
+The agent `iris` is a part of Iris. It needs no other program and no sandbox. It
+uses your Anthropic API key (`iris model set anthropic <model>` stores it) and
+can do only the actions of Iris on the mail of the job. The mail that it reads
+goes to Anthropic. Each job has a spending limit, 1 USD by default. Iris starts
+no call that can cost more than the rest of the limit. The job then asks you.
+
+| Command | Does |
+|---|---|
+| `iris model jobs` | Shows the model of the agent `iris` and the limit of each new job. |
+| `iris model jobs --model <id> --limit-usd <n>` | Changes one or both. The limit is from 0.01 to 100 USD. |
+| `iris job limit <job ID> --usd <n>` | Changes the limit of one job. |
+| `iris job session <job ID>` | Shows the last session, its model and the cost of the job. |
+
+The first model is `claude-opus-5-6`. Anthropic keeps the data of this model for
+30 days. If your organization has zero data retention, use `claude-opus-5-5`.
+
+To use another agent tool in place of `iris`, give its name:
 
 ```bash
 iris job run --agent claude-code <job ID>
 ```
 
 `iris job session <job ID>` shows the state of the last session. Its log is
-`sessions/<session>.log` in the data folder. The session runs in a sandbox
-with only the workspace of the job and no login file of yours. It gets only
+`sessions/<session>.log` in the data folder. The session of another agent tool
+runs in a sandbox with only the workspace of the job and no login file of yours. It gets only
 the variables and the hosts of its adapter:
 
 | Agent | Program | Variables | Hosts |
@@ -321,7 +357,8 @@ allow_hosts = ["api.example.com"]
 max_minutes = 60
 ```
 
-Iris adds the fixed prompt as the last argument of `command`.
+Iris adds the fixed prompt as the last argument of `command`. The name `iris`
+is not free. The time limit is also the limit of the agent `iris`.
 
 CAUTION: The agent can read each file in a read path and send it to its
 hosts. List only folders of programs. Do not list a folder with keys,
@@ -347,7 +384,8 @@ read_paths = ["/home/me/.nvm/versions/node/v22.11.0", "/home/me/tools"]
 - On Linux, a folder in a read path needs a kernel that permits an
   overlay in a user namespace (Linux 5.11 or later). If the system limits
   user namespaces to programs with an AppArmor profile (Ubuntu 24.04 and
-  later), give the `iris` program a profile with `userns`, as for `bwrap`.
+  later), give the `iris` program a profile with `userns`, as for `bwrap`
+  (`docs/DEPLOYMENT.md`, "AppArmor on Ubuntu 24.04 and later").
   Else a session with a read path folder does not start. A socket that a
   program makes in the folder during a session is not reachable from the
   session.
@@ -422,11 +460,21 @@ understood is not read again, so a second run makes no model call.
 | Command | Does |
 |---|---|
 | `iris model set local <base-url> <model>` | Uses a model server on this machine, for example `http://localhost:11434/v1`. No key, no cost. |
-| `iris model set anthropic <model> --price-in <usd> --price-out <usd>` | Uses Anthropic. Reads the API key from standard input. The prices are USD for each million tokens. |
+| `iris model set anthropic <model>` | Uses Anthropic, for example with `claude-opus-5-6`. The first time, it reads the API key from standard input. Later, it uses the stored key. `--new-key` reads a new key. |
+| `iris model key` | Changes only the API key. The model and the budget stay. |
+| `iris model list` | The models of the provider that is set, with the prices that Iris knows. |
 | `iris model show` | The model, the prices and the budget that is left. It never shows the key. |
 | `iris understand --estimate` | The count of messages, the tokens and the cost. It makes no call. It prints an approval code. |
 | `iris understand --approve <code> --budget <usd>` | Sets the budget. It needs a terminal and asks you to type the budget again. |
 | `iris understand` | Reads the messages that are not understood yet, inside the budget. |
+
+Iris asks Anthropic if the key and the model are valid before it saves them.
+This request has no mail text and no cost. `--no-check` skips it. If Anthropic
+gives no answer, Iris saves the settings and tells you.
+
+Iris fills in the price of the current Anthropic models. For another model or
+another price, give `--price-in <usd>` and `--price-out <usd>`, in USD for each
+million tokens. A change to a local model deletes the stored API key.
 
 A hosted model makes no call before you approve a budget. Each
 `iris model set` clears the budget, so a new estimate and a new approval are
@@ -441,7 +489,7 @@ iris write t-42 --intent "yes, Friday at 10"
 The model reads the thread and up to 8 of your sent messages (mail to the
 same person first), and writes the reply in their style. The command saves
 the draft and prints it. It sends nothing. When you open the reply to the
-same thread in the web client (`#/write/t-42`), the reply box shows the saved
+same thread in the web client (`#/brief/write/t-42`), the reply box shows the saved
 draft. If a newer mail came into the thread, the draft does not show. The call uses the same budget as
 understanding. If the answer of the model is not a valid draft, Iris asks
 the model one more time. Iris makes no draft for a thread with hostile mail, or for a

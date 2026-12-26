@@ -146,12 +146,9 @@ A change is one of:
   (`GET /me/messages/{id}?$select=...`), also when a round gave it as
   `Message`: HTTP 404 means gone, and a message gives its folder now. The
   read comes after the last round, so a message that moves again after a
-  later round listed it gets the folder of its last move (#665). Known
-  limit with its own issue (#761): the provider keeps at most 1,000
-  removed IDs for this read (section 3.1). Past that number, a removed
-  message gets its read after the page of its round, and a message that
-  moves again into a folder whose round ended keeps its older folder
-  until the next sync. The message stays in the mirror until a read by ID
+  later round listed it gets the folder of its last move (#665). This
+  holds for any number of removed messages: the sync keeps their IDs in
+  the store (#761). The message stays in the mirror until a read by ID
   gives 404.
 
 Commit: the new delta links of a sync become durable only in the same
@@ -184,24 +181,25 @@ rules:
 - The cursor is JSON: `{"v":1,"links":{"<folder id>":"<deltaLink>"}}`.
   `profile` gives the cursor with no links, because Graph has no cheap
   cursor of now. The next `changes` then runs a new round of each
-  folder: each message gives `Change::Added` with its labels now. Known
-  limit with its own issue: a message that is deleted after the list of
-  a first sync or a full resync, and before its first `changes`, stays in
-  the mirror until the next verify finds it (an extra message starts a
-  full resync).
+  folder: each message gives `Change::Added` with its labels now, and no
+  round gives a removal. For such a cursor, `lists_all` is true. Then the
+  sync writes each ID of the pages to `sync_seen`, and after the last page
+  it reads each other message of the mirror by ID: 404 marks it gone, a
+  message gives its labels now. So a message that is deleted after the
+  list of a first sync or a full resync, and before the round of its
+  folder, is gone at the end of the same sync (#654). A delete after the
+  page of that round gives `Removed` in the next sync. If the sync stops before its end, the next call starts the
+  rounds and the list of IDs again.
 - `changes` gives one delta page of one folder for each call. The page
   token holds the folder IDs of the call, the folder of the next page,
-  its `nextLink`, the delta links of the folders whose round ended, and
-  the IDs of the `Removed` items. After the round of the last folder,
-  each next call reads at most 50 of these IDs by ID: a message gives
-  `Change::Added` with its labels now (a move), 404 gives
-  `Change::Deleted`. The sync applies the changes in order, so this
-  `Added` is the last state of the message. The page token keeps at most
-  1,000 IDs. A `Removed` past that number gets its read in the same call,
-  as before #665. Known limit with its own issue (#761): in such a large
-  sync, a message that moves again after a later round listed it keeps
-  the older folder until the next sync. The last page gives the new cursor, so the sync stores all
-  links in one transaction with the last changes.
+  its `nextLink`, and the delta links of the folders whose round ended.
+  A `Removed` item gives `Change::Left` with the ID. The sync keeps these
+  IDs in `sync_seen` (`left:<id>`), so memory and the page token stay
+  small. After the last page, the sync calls `after_left` for each ID, 64
+  for each write: a message gives `Change::Added` with its labels now (a
+  move), 404 gives `Change::Deleted`. This is the last state of the
+  message. The last page gives the new cursor. The sync stores all links
+  in one transaction after these reads.
 - `messages` with no label lists all mail of all folders, newest first:
   `GET /me/messages` with `$orderby=receivedDateTime desc`, so that the
   first sync fetches the newest threads first (spec 1 section 4.2). The
@@ -212,14 +210,22 @@ rules:
 - `messages` with a folder label lists that one folder with a delta
   round with no link. For another label (`UNREAD`, `STARRED`, a
   category) it reads all folders that way and keeps the messages that
-  have the label. These lists are in folder order; the label lists of
-  the sync need no order. Known limit with its own issue: each such
-  label list of a full resync or a verify reads the whole mailbox.
+  have the label. These lists are in folder order.
+- `labelled` reads all folders one time that way and gives each message
+  with all its labels. A full resync and a verify use it in place of one
+  list for each label, so their cost does not grow with the count of
+  labels (#657). A message that moves during the list can be on two
+  pages: the later page has its later labels.
 - `labels` gives the system labels, the folder labels of section 6 and
   one label for each category of the master list
-  (`/me/outlook/masterCategories`, page by page). Known limit with its own issue: a
-  category that a message has, but the master list does not, is not
-  mirrored.
+  (`/me/outlook/masterCategories`, page by page). Another app can set a
+  category that the master list does not have. `labels_with` adds each such
+  category while a message of the mirror, or a change of the page, has it
+  (#656). The sync, the verify and the apply use `labels_with`. When the last
+  message loses the category, the sync that applies the change keeps the
+  label row with no message, and the sync after it deletes the row. The
+  label list comes before the changes of a page, and a second list in each
+  sync costs two more calls to Graph.
 - `minimal` and `raw` read the message by ID for its labels, its thread
   and its time. `raw` then streams `$value`. The time is
   `receivedDateTime`, else `createdDateTime` (a draft can have no
@@ -421,9 +427,12 @@ section 4 on these rules:
   archive. `untrash` moves it to the inbox, only from `deleteditems`.
   Each move has `If-Match` on the etag of the check read (A17).
 - `create_label` gives a definite refusal: Iris makes no category,
-  because the master list needs `MailboxSettings.ReadWrite` and a
-  category that is not on the list is not mirrored. The person makes the
-  category in Outlook first. Known limit with its own issue.
+  because a write of the master list needs `MailboxSettings.ReadWrite`,
+  and Outlook shows a category that is not on the list with no color. The
+  person makes the category in Outlook first. Known limit with its own
+  issue. A category that a message has already is not a new one, on the
+  list or not (section 3.1): `label` and `unlabel` can use it, and the undo
+  of its last `unlabel` puts it back.
 - `moves_folders()` of the provider trait is true for Outlook. After a
   successful `modify` that changes `INBOX` (a move) on such a provider, the apply
   reads the labels of each message (`minimal`) and writes them to the
@@ -647,7 +656,8 @@ reconciles with reads: not JSON, another shape, another state, above
 | A message moves during the round of a folder | `Removed` in one folder, `Message` in the other | fake move |
 | A message moves after the round of its new folder | `Removed` only; the read by ID finds the new folder, and the message stays | fake move between rounds |
 | A message moves again after a later round listed it | the read by ID after the last round gives the folder of the last move | fake move between pages |
-| More than 1,000 removals in one sync | the first 1,000 get the read after the last round; each other one gets its read after its page and can keep an older folder until the next sync (#761) | fake mass move |
+| More than 1,000 removals in one sync | each one gets its read after the last round (#761) | fake mass move with a second move |
+| A message is deleted after the list of a first sync or a full resync | the first `changes` names it on no page; the read by ID gives 404, and the message is gone (#654) | fake delete during the fetch |
 | A folder of the mirror is not in the folder list | its link goes; each of its messages is read by ID: 404 is gone, else its new folder | fake folder delete |
 | An Outlook message with a forged `Authentication-Results: mx.google.com; dmarc=pass` | the header counts as absent; DMARC is unknown | unit test of the parser with the provider `outlook` |
 | A search folder in the folder list | left out with its children; its messages come from their real folders | fake search folder |

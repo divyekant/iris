@@ -6,12 +6,12 @@
 <script lang="ts">
   import { average, bars, lead, rows, shortDay, type Measures } from "../measures";
 
-  let { measures, now = new Date() }: { measures: Measures; now?: Date } = $props();
+  let { measures }: { measures: Measures } = $props();
 
-  let shown = $derived(bars(measures, now));
+  let shown = $derived(bars(measures));
   let max = $derived(Math.max(1, ...shown.map((b) => b.opens ?? 0)));
-  let opening = $derived(lead(measures, now));
-  let mean = $derived(average(measures, now));
+  let opening = $derived(lead(measures));
+  let mean = $derived(average(measures));
   let label = $derived(
     `Source mail opened each day: ${shown.map((b) => `${shortDay(b.day)}, ${b.opens === null ? "no use" : b.opens}`).join("; ")}.`,
   );
@@ -48,7 +48,7 @@
 </section>
 
 <ul class="rows">
-  {#each rows(measures, now) as row (row.name)}
+  {#each rows(measures) as row (row.name)}
     <li>
       <span class="dot {row.tone}" role="img" aria-label={TONE[row.tone]}></span>
       <span class="name">{row.name}</span>

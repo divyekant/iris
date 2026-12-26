@@ -21,6 +21,8 @@ Use only the files of this folder and the iris command.";
 pub const FILE: &str = "agents.toml";
 
 const BUILT_IN: [&str; 2] = ["claude-code", "codex"];
+/// The agent of Iris (`crates/iris-agent`). It has no adapter.
+pub const IRIS_AGENT: &str = "iris";
 const MAX_COMMAND: usize = 32;
 const MAX_PASS_ENV: usize = 32;
 const MAX_HOSTS: usize = 16;
@@ -206,6 +208,9 @@ fn check_agent(name: &str, raw: RawAgent, table: usize) -> Result<Custom, (usize
             table,
             format!("the agent name {name} is a built-in adapter"),
         ));
+    }
+    if name == IRIS_AGENT {
+        return Err((table, format!("the agent name {name} is the agent of Iris")));
     }
     let at = raw.command.span().start;
     let command = raw.command.into_inner();

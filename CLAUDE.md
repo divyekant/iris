@@ -22,9 +22,10 @@ These standards apply to the web client in `client/`. `.kalos.yaml` holds the to
 - Semantic colors are set for each palette: dark success=#5fd38d, warning=#f2b84b, error=#f47c7c; light success=#15703a, warning=#b7750c, error=#c0262d; info=primary
 - Font: Inter, system-ui, sans-serif
 - Mono font: 'SF Mono', 'Cascadia Mono', 'Menlo', monospace
-- Type scale: 1.25 from 16px base
+- Voice font: 'Hedvig Letters Serif', ui-serif, Georgia, serif. Only for the words that Iris says: the opening, titles and section names. Never for mail text or controls.
+- Type scale: 1.2 from 16px base
 - Spacing: 4px base unit, use multiples only
-- Radii: none=0, sm=4, md=8, lg=12, full=9999
+- Radii: none=0, sm=4, md=8, lg=12, xl=16, full=9999
 - Max 12 unique colors
 - All colors must map to design tokens
 - Max 3 font families
