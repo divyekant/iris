@@ -51,10 +51,12 @@ async function follow(page) {
     for (const end = Date.now() + 30_000; open.size; await wait(10))
       if (Date.now() > end) throw new Error(`No answer in 30 seconds: ${[...open].map((r) => `${r.method()} ${r.url()}`).join(", ")}`);
   };
-  // An answer can lead to the next request, or to a part of the program that loads now. So there must be no request for 60 ms.
+  // An answer can lead to the next request, or to a part of the program that loads now. So there must be no request in three
+  // looks. Each look waits for the page itself: on a slow computer it can work for a long time between two requests.
   page.still = async () => {
     for (let calm = 0; calm < 3; await wait(20)) {
       await ended();
+      await page.evaluate(() => 0);
       calm = open.size ? 0 : calm + 1;
     }
   };
