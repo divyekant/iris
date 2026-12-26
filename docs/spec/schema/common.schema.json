@@ -322,7 +322,7 @@
           "pattern": "^a-[1-9][0-9]*$"
         },
         "service": {
-          "description": "Since iris/1.6. The other side of the commitment or of the conversation is a company or a service (the kind service of its sender row). See docs/spec/01-mirror-store-forms.md, section 6.1.",
+          "description": "Since iris/1.6. The other side of the commitment or of the conversation is a company or a service (the kind service of its address). See docs/spec/01-mirror-store-forms.md, section 6.1.",
           "const": true
         },
         "ready": {

@@ -1679,21 +1679,32 @@ pub(crate) fn is_sent(c: &Connection, message: i64) -> rusqlite::Result<bool> {
     )
 }
 
-/// The kind of the sender row of `address`, or `stranger` with no row or no
-/// kind. Rows can differ only in case: the most cautious kind wins. Each mail
-/// of a list asks this, with the index `sender_address_nocase`.
+/// The kind of the sender row of an address, as SQL: `stranger` for a row with
+/// no kind, and no row with no sender row. Rows can differ only in case: the
+/// most cautious kind wins. Each face asks this one query, so a mail and the
+/// thing that it made show the same face. It uses the index
+/// `sender_address_nocase`.
+macro_rules! sender_kind_of {
+    ($address:literal) => {
+        concat!(
+            "SELECT coalesce(kind, 'stranger') AS k FROM sender WHERE address = ",
+            $address,
+            " COLLATE NOCASE
+             ORDER BY CASE k WHEN 'hostile' THEN 0 WHEN 'stranger' THEN 1
+                      WHEN 'service' THEN 2 WHEN 'person' THEN 3 ELSE 4 END
+             LIMIT 1"
+        )
+    };
+}
+
+/// The kind of the sender row of `address` ([`sender_kind_of`]), or `stranger`
+/// with no row. Each mail of a list asks this.
 fn sender_kind(c: &Connection, address: Option<&str>) -> rusqlite::Result<String> {
     let Some(address) = address else {
         return Ok("stranger".into());
     };
     let kind: Option<String> = c
-        .prepare_cached(
-            // A row with no kind is a stranger.
-            "SELECT coalesce(kind, 'stranger') AS k FROM sender WHERE address = ?1 COLLATE NOCASE
-             ORDER BY CASE k WHEN 'hostile' THEN 0 WHEN 'stranger' THEN 1
-                      WHEN 'service' THEN 2 WHEN 'person' THEN 3 ELSE 4 END
-             LIMIT 1",
-        )?
+        .prepare_cached(sender_kind_of!("?1"))?
         .query_row([address], |r| r.get(0))
         .optional()?;
     Ok(kind.unwrap_or_else(|| "stranger".into()))
@@ -1830,21 +1841,26 @@ fn empty_summary() -> MessageSummary {
 /// The columns `matter`, `account` and `service` of an item row: the row ID of
 /// the confirmed matter that keeps the item, or NULL, the row ID of the
 /// account of the item, and if the other side of a commitment or of a
-/// conversation is a company or a service now (the kind of its sender row).
+/// conversation is a company or a service now (the kind of its address, as
+/// for a mail: [`sender_kind_of`]).
 /// The other side of a conversation is the sender of the newest mail, or the
 /// first other participant when the owner wrote that mail. The query must name
 /// the table `item`.
-pub(crate) const MATTER: &str = "(SELECT mi.matter_id FROM matter_item mi
+pub(crate) const MATTER: &str = concat!(
+    "(SELECT mi.matter_id FROM matter_item mi
       JOIN matter m ON m.id = mi.matter_id
      WHERE mi.item_id = item.id AND mi.kept = 1 AND m.status = 'confirmed') AS matter,
      item.account_id AS account,
-     EXISTS (SELECT 1 FROM sender o WHERE o.kind = 'service' AND o.id = CAST(substr(CASE item.form
+     EXISTS (SELECT 1 FROM sender o WHERE (",
+    sender_kind_of!("o.address"),
+    ") = 'service' AND o.id = CAST(substr(CASE item.form
        WHEN 'commitment' THEN coalesce(json_extract(item.doc, '$.counterparty.sender'),
                                        json_extract(item.doc, '$.owner.sender'))
        WHEN 'conversation' THEN coalesce(json_extract(item.doc, '$.latest.from.sender'),
          (SELECT json_extract(p.value, '$.sender') FROM json_each(item.doc, '$.participants') p
            WHERE json_extract(p.value, '$.kind') = 'sender' ORDER BY p.key LIMIT 1))
-       END, 3) AS INTEGER)) AS service";
+       END, 3) AS INTEGER)) AS service"
+);
 
 /// The SQL of the thread of the origin message of the outer `item` row.
 const ORIGIN_THREAD: &str =

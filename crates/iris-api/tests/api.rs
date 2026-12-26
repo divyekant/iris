@@ -736,6 +736,48 @@ async fn an_item_says_if_its_other_side_is_a_service() {
         .all(Value::is_null));
 }
 
+/// A mail and the thing that it made always agree on the sender, also when two
+/// sender rows differ only in the case of the address.
+#[tokio::test]
+async fn an_item_and_its_mail_agree_on_the_sender() {
+    let dir = temp("item-mail-kind");
+    let (store, _) = filled(&dir);
+    exec(
+        &store,
+        "UPDATE header SET from_addr = 'billing@Cloud.example' WHERE message_id = 1",
+        [],
+    );
+    let rows = ["Billing@cloud.example", "billing@cloud.example"]
+        .map(|address| sender(&store, address, None));
+    let ids = rows.clone().map(|row| {
+        let doc = json!({"direction": "you_owe", "kind": "task", "owner": {"kind": "self"}, "counterparty": party(&row)});
+        format!("c-{}", add_item(&store, "commitment", "open", 1, 1, doc))
+    });
+    let kinds = [None, Some("service"), Some("person"), Some("stranger")];
+    let mut services = 0;
+    for a in kinds {
+        for b in kinds {
+            for (row, kind) in rows.iter().zip([a, b]) {
+                exec(
+                    &store,
+                    "UPDATE sender SET kind = ?2 WHERE 'p-' || id = ?1",
+                    rusqlite::params![row, kind],
+                );
+            }
+            let mail = get(&store, "/api/messages?ids=m-1").await.1;
+            let service = mail["messages"][0]["sender_kind"] == "service";
+            services += i32::from(service);
+            for id in &ids {
+                let (code, item) = get(&store, &format!("/api/items/{id}")).await;
+                assert_eq!(code, StatusCode::OK);
+                assert_eq!(item["service"] == true, service, "{id}: {a:?} and {b:?}");
+            }
+        }
+    }
+    // Two rows of a service, and a service with a person: the most cautious kind wins.
+    assert_eq!(services, 3);
+}
+
 #[tokio::test]
 async fn items_say_when_their_mail_arrived() {
     let dir = temp("mailed");
