@@ -33,7 +33,7 @@ async function start(options, hash, answers = {}) {
     if (body === undefined) return route.continue();
     return body.error ? route.fulfill({ status: 500, json: body }) : route.fulfill({ json: body });
   });
-  await page.goto(`${base}?look=new${hash}`);
+  await page.goto(`${base}${hash}`);
   await page.locator(".list h1").waitFor();
   // Each list has its first answer, so what comes now is new.
   await page.waitForLoadState("networkidle");
@@ -197,9 +197,9 @@ test("with nothing to show, Activity says what stands here", async () => {
   assert.deepEqual(await groups(page), []);
   await button(page, "New job").click();
   await page.waitForFunction(() => location.hash === "#/activity/job/new");
-  await page.goto(`${base}?look=new#/activity/history`);
+  await page.goto(`${base}#/activity/history`);
   await page.getByText("Iris did not change anything yet.").waitFor();
-  await page.goto(`${base}?look=new#/activity/outbox`);
+  await page.goto(`${base}#/activity/outbox`);
   await page.getByText("No mail waits to leave.").waitFor();
   await page.close();
 });

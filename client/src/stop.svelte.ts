@@ -1,4 +1,4 @@
-// If all agent work is stopped, and the two steps Stop and Resume (card R4-11). Both looks use it.
+// If all agent work is stopped, and the two steps Stop and Resume (card R4-11).
 import { barred, get as read, post, own } from "./api";
 
 type Answer = { stopped: boolean; since: string | null; live?: number; busy?: boolean; resumed?: boolean };
@@ -47,18 +47,6 @@ export async function reread() {
 /** The action to try again while the state is not known. */
 export function pending(): "" | "stop" | "resume" {
   return wanted;
-}
-
-/**
- * Read the state again every `every` ms while the tab shows, so a stop or a resume at the
- * terminal shows in an open tab (issue 589). One small read for each interval. Gives the
- * function that ends it.
- */
-export function watch(every = 30_000): () => void {
-  const timer = setInterval(() => {
-    if (globalThis.document?.visibilityState !== "hidden") void refresh();
-  }, every);
-  return () => clearInterval(timer);
 }
 
 /** Read the state again: at start, at each new view and when the tab comes back. */

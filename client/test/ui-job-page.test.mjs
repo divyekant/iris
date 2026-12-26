@@ -15,7 +15,7 @@ async function start(options, rules, to = "brief/j-150") {
   // The test moves the clock: the 5 seconds of Undo and the reads of the page.
   await page.clock.install();
   const at = await engine(page, rules);
-  await page.goto(`${base}?look=new#/${to}`);
+  await page.goto(`${base}#/${to}`);
   await page.locator("main h1").waitFor();
   return { page, at, sent: (end) => at.calls.filter(([path]) => path === end).map(([, body]) => body) };
 }
@@ -279,7 +279,7 @@ test("a start whose answer nobody can read: the page reads the job, and stays", 
   await end(page);
 });
 
-test("a job opens its edit, which is in the old look until its page is there", async () => {
+test("a job opens its edit", async () => {
   const { page } = await start(DESKTOP);
   await more(page, /Edit the job/);
   await page.waitForFunction(() => location.hash.endsWith("/edit/j-150"));

@@ -158,8 +158,8 @@ at most 256 KiB, at most 50 addresses).
 
 ## Assumptions
 
-- The review screen shows each flag of an action with its words. Evidence:
-  `client/src/views/Request.svelte` (`{#each a.flags ...}`) and
+- The page of a change shows each flag of an action with its words. Evidence:
+  `client/src/ui/letter.ts` (`for (const flag of a.flags)`) and
   `client/src/review.ts` (`FLAGS`).
 - `sender_evidence` has a row with the rule `sent` for each recipient of
   each message that the account sent and that the sync copied. Evidence:

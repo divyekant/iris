@@ -24,7 +24,7 @@ async function start(options, at, hash = "#/brief/slow") {
     at.status = at.then;
     return route.fulfill({ json: { ...(await (await route.fetch({ url: `${base}api/status`, method: "GET", postData: undefined })).json()), ...at.say } });
   });
-  await page.goto(`${base}?look=new${hash}`);
+  await page.goto(`${base}${hash}`);
   return page;
 }
 const heading = (page, name) => page.locator("main").getByRole("heading", { name, exact: true });
@@ -51,7 +51,7 @@ test("the quiet line does not wait for the brief", async () => {
     const now = await (await route.fetch()).json();
     await route.fulfill({ json: { ...now, accounts: now.accounts.map((a) => ({ ...a, state: null })), waits_model: 0, model_fails: true } });
   });
-  await page.goto(`${base}?look=new#/brief`);
+  await page.goto(`${base}#/brief`);
   await hint(page).waitFor();
   await page.getByRole("heading", { name: "Your brief comes now." }).waitFor();
   await page.close();

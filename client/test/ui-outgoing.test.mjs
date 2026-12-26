@@ -1,4 +1,4 @@
-// One mail of the Outbox in the new look (client/src/ui/places/Outgoing.svelte) with a fake engine.
+// One mail of the Outbox (client/src/ui/places/Outgoing.svelte) with a fake engine.
 import { test, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { load, mount, until } from "./mount.mjs";

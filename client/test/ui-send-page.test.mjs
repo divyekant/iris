@@ -15,7 +15,7 @@ async function start(options, rules) {
   page.on("pageerror", (e) => page.errors.push(String(e)));
   await page.clock.install();
   const at = await engine(page, rules);
-  await page.goto(base + "?look=new#/brief/cs-90");
+  await page.goto(base + "#/brief/cs-90");
   await page.locator("main h1").waitFor();
   return { page, at, sent: (end) => at.calls.filter(([path]) => path.endsWith(end)) };
 }

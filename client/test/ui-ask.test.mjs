@@ -1,4 +1,4 @@
-// The answer of Iris in the new look: the pieces of an answer, and the page in headless Chromium
+// The answer of Iris: the pieces of an answer, and the page in headless Chromium
 // (docs/specs/2026-12-25-new-look.md, "Find").
 import { test } from "node:test";
 import assert from "node:assert/strict";

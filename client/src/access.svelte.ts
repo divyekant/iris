@@ -17,7 +17,7 @@ export const access = $state({
 });
 
 /**
- * The line "Account" beside a page of the new look: which mailbox has the thing. With one account, no page needs it.
+ * The line "Account" beside a page of Iris: which mailbox has the thing. With one account, no page needs it.
  * `removed` is the address of an account that the person removed. The history keeps what Iris changed in it.
  */
 export function accountFact(id?: string | null, removed?: string | null): { name: string; value: string }[] {

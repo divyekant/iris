@@ -1,4 +1,4 @@
-// The rules in the new look: their words, the change of the file, and the steps with no way back.
+// The rules: their words, the change of the file, and the steps with no way back.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";

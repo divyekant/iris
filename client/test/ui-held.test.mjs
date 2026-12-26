@@ -1,4 +1,4 @@
-// The mails that Iris keeps out, in the new look (src/ui/places/Held.svelte), on the fixtures dev server.
+// The mails that Iris keeps out (src/ui/places/Held.svelte), on the fixtures dev server.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { DESKTOP, misfits, PHONE, serve } from "./ui-page.mjs";

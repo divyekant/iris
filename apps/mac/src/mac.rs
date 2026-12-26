@@ -40,7 +40,7 @@ const TRAY_ICON: &[u8] = include_bytes!("../icons/tray.png");
 const TRAY_DOT: &[u8] = include_bytes!("../icons/tray-dot.png");
 
 /// Runs before each page: the client adds room for the window buttons in
-/// its top bar (`client/src/App.svelte`).
+/// its top bar (`client/src/ui/App.svelte`).
 const INIT: &str = r#"document.documentElement.dataset.shell = "mac";"#;
 
 struct Shell {

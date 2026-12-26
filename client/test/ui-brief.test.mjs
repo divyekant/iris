@@ -293,7 +293,7 @@ test("what another window decides while the brief reads its pages: the list is o
 });
 
 test("in each time zone, a commitment that the brief did not read can wait", async (t) => {
-  const [{ READ }, { dueSoon }] = [await load("/src/ui/read.ts"), await load("/src/format.ts")];
+  const [{ READ }, { due }] = [await load("/src/ui/read.ts"), await load("/src/format.ts")];
   let seed = 11;
   const any = (n) => (seed = (seed * 48271) % 2147483647) % n;
   let left = 0;
@@ -311,7 +311,7 @@ test("in each time zone, a commitment that the brief did not read can wait", asy
     const { items } = (await READ.brief()).you_owe;
     const others = owe.slice(items.length);
     left += others.length;
-    for (const zone of ["Etc/GMT+12", "America/Los_Angeles", "UTC", "Asia/Tokyo", "Pacific/Kiritimati"]) assert.deepEqual(dueSoon(others, new Date(now), zone).map((c) => c.due), [], `${zone}, ${new Date(now).toISOString()}`);
+    for (const zone of ["Etc/GMT+12", "America/Los_Angeles", "UTC", "Asia/Tokyo", "Pacific/Kiritimati"]) assert.deepEqual(others.filter((c) => due(c, new Date(now), zone)?.tone).map((c) => c.due), [], `${zone}, ${new Date(now).toISOString()}`);
     t.mock.timers.reset();
   }
   assert.ok(left > 1000, "Each brief leaves many that can wait.");

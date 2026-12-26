@@ -1,4 +1,4 @@
-// The page "Write" of the new look (client/src/ui/places/Write.svelte) with a fake engine: a new mail, a draft
+// The page "Write" of Iris (client/src/ui/places/Write.svelte) with a fake engine: a new mail, a draft
 // that the person opens again, and what the engine gets. The way after Send is in ui-reply.test.mjs.
 import { test, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";

@@ -5,7 +5,7 @@ import { daysFrom } from "../format";
 import { asks } from "./brief";
 import type { Passed } from "./parts/Steps.svelte";
 import type { ChipLook } from "./parts/types";
-import { ago, clockTime, dueChip, fullDay } from "./say";
+import { ago, clockTime, dueChip } from "./say";
 
 const NAMES: Record<string, string> = { iris: "Iris", "claude-code": "Claude Code", codex: "Codex" };
 /** The name of a program that works on a job. The page never names a model. */

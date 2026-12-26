@@ -66,24 +66,6 @@ export function conditions(rule: Rule): string[] {
   return out;
 }
 
-/** The groups of the view, in the order of the evaluation (spec 2 section 6.4): the strict effect first. */
-export const GROUPS: { effect: Rule["effect"]; title: string; note: string }[] = [
-  { effect: "deny", title: "Never", note: "Iris does not make these changes." },
-  { effect: "review", title: "Ask first", note: "These changes wait for you, also when another rule allows them." },
-  { effect: "allow", title: "Allowed", note: "In apply mode, Iris makes these changes by itself. Its fixed safety limits still apply." },
-  { effect: "hide", title: "Hidden", note: "The brief does not show these items. Iris keeps them." },
-  { effect: "bundle", title: "Bundled", note: "The brief shows these items together, as one line." },
-  { effect: "notify", title: "Notify", note: "A new mail that matches gives one notice here and on the computer that runs Iris." },
-];
-
-export const MODES = {
-  observe: { title: "Observe", note: "Iris changes nothing. It shows what it would do." },
-  apply: {
-    title: "Apply",
-    note: "Iris makes the changes that your rules allow. It never makes a change that a Never rule or a safety limit forbids. All other changes wait for you.",
-  },
-} as const;
-
 /**
  * An example rule that shows the feed as one line in the brief, with an ID
  * `id` that no rule had. With `mode` (no file yet), a complete first file:
@@ -98,12 +80,4 @@ when = { form = "feed" }
 by = "person"
 added = ${date}`;
   return mode ? `version = 0\nmode = "${mode}"\n\n${rule}` : rule;
-}
-
-/**
- * The mode that the screen shows after a new load of the policy: a choice
- * that the person made and did not send yet stays; else the new active mode.
- */
-export function keep(choice: Mode, before: Mode, now: Mode): Mode {
-  return choice === before ? now : choice;
 }

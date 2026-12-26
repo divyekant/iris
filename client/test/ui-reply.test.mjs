@@ -1,4 +1,4 @@
-// The reply of the new look (client/src/ui/reply.svelte.ts) with a fake engine: one key for one mail,
+// The reply of Iris (client/src/ui/reply.svelte.ts) with a fake engine: one key for one mail,
 // the way after Send, and the words that stay.
 import { test, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
