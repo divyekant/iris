@@ -1,6 +1,6 @@
 # Specification 4: the versions of the open model
 
-- Status: version 1.5
+- Status: version 1.6
 - Design: `docs/specs/2026-11-17-open-model-v1.md` (card R6-07)
 
 ## 1. Purpose
@@ -110,7 +110,7 @@ action from it.
 ## 6. The conformance kit
 
 The kit checks the documents of a producer with no Iris code. Its version
-is in [`VERSION`](VERSION) (`1.5`), and it names the newest minor version
+is in [`VERSION`](VERSION) (`1.6`), and it names the newest minor version
 that it knows.
 
 | Path | Content |
@@ -148,3 +148,4 @@ exits 0. [`conformance/README.md`](conformance/README.md) gives the steps.
 | 1.3 | Changesets: a `draft` action can target one draft (`{"drafts": ["d-N"]}`), a change of that draft in place (decision D6). | P4 (`docs/specs/2026-11-25-draft-change.md`) |
 | 1.4 | Items: the value `summary` of the optional field `ready` (the thread of the origin message has a summary that is not stale, issue 478). | `docs/specs/2026-11-25-thread-summary.md` |
 | 1.5 | Jobs: the optional field `options` of an event with a question of an agent (one or two short answers that the person can press). | R6-27 (`docs/specs/2026-11-16-job-store.md`) |
+| 1.6 | Items: the optional field `service` of a commitment and of a conversation (the other side is a company or a service). | R6-52 (issue #1402) |

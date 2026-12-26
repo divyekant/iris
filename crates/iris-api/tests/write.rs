@@ -420,6 +420,26 @@ async fn a_reply_names_the_newest_mail() {
     assert_eq!(v["parent"]["id"], "m-2");
     assert_eq!(v["to"], json!(["priya@example.com"]));
     assert_eq!(v["subject"], "Re: Q4");
+    // Each mail says who sent it: a company gets a square face (issue #1402).
+    let kind =
+        |v: &Value| v["conversation"].as_array().unwrap().last().unwrap()["sender_kind"].clone();
+    assert_ne!(kind(&v), "service");
+    s.write(|tx| {
+        Ok(tx.execute(
+            "UPDATE sender SET kind = 'service' WHERE address = 'priya@example.com'",
+            [],
+        )?)
+    })
+    .unwrap();
+    let (_, v) = call(&s, "GET", "/api/threads/t-1/reply", None).await;
+    assert_eq!(kind(&v), "service");
+    s.write(|tx| {
+        Ok(tx.execute(
+            "UPDATE sender SET kind = 'person' WHERE address = 'priya@example.com'",
+            [],
+        )?)
+    })
+    .unwrap();
     let reply = |parent: &str| {
         json!({"thread": "t-1", "parent": parent, "to": ["priya@example.com"], "cc": [],
                "body": "Yes.\n", "key": KEY, "flags": ["new_recipient", "first_contact"]})

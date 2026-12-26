@@ -223,6 +223,16 @@
           "description": "The ready value summary: since 1.4 (specification 4, rule 2.8).",
           "if": { "properties": { "model": { "enum": ["iris/1.0", "iris/1.1", "iris/1.2", "iris/1.3"] } }, "required": ["model"] },
           "then": { "properties": { "ready": { "not": { "contains": { "const": "summary" } } } } }
+        },
+        {
+          "description": "service: since 1.6 (specification 4, rule 2.8).",
+          "if": { "properties": { "model": { "enum": ["iris/1.0", "iris/1.1", "iris/1.2", "iris/1.3", "iris/1.4", "iris/1.5"] } }, "required": ["model"] },
+          "then": { "not": { "required": ["service"] } }
+        },
+        {
+          "description": "service: only on a commitment and on a conversation.",
+          "if": { "required": ["service"] },
+          "then": { "properties": { "form": { "enum": ["commitment", "conversation"] } } }
         }
       ],
       "type": "object",
@@ -310,6 +320,10 @@
           "description": "Since iris/1.1. The a- ID of the account (the mailbox) of the item. See docs/specs/2026-11-17-accounts.md.",
           "type": "string",
           "pattern": "^a-[1-9][0-9]*$"
+        },
+        "service": {
+          "description": "Since iris/1.6. The other side of the commitment or of the conversation is a company or a service (the kind service of its sender row). See docs/spec/01-mirror-store-forms.md, section 6.1.",
+          "const": true
         },
         "ready": {
           "description": "What Iris prepared for the item, on the items that show as brief lines only: the brief, the gate, the item lists and the members of a confirmed matter (card R3-09, issue 1015). draft: the thread of the origin message has a reply draft that is not stale. summary (since iris/1.4): the item needs the person, and the thread of the origin message has a summary that is not stale.",

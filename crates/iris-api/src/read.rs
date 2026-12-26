@@ -165,6 +165,12 @@ pub struct MessageSummary {
     pub from: Address,
     pub subject: Option<String>,
     pub labels: Vec<String>,
+    /// The kind of the sender row of the `From` address: `person`,
+    /// `service`, `stranger` or `hostile` (specification 1, section 6.7). A
+    /// sender with no row or no kind yet is a `stranger`. A hostile sender can
+    /// send a message with no hostile mark. Each list has it, so a list shows a
+    /// company and a person as the page of the mail does (issue #1402).
+    pub sender_kind: String,
 }
 
 #[derive(Debug, Serialize, PartialEq)]
@@ -192,11 +198,6 @@ pub struct Message {
     /// Why Iris keeps the message out now, with no reason that the person
     /// released. Empty: the message is not held. See [`holds`].
     pub holds: Vec<String>,
-    /// The kind of the sender row of the `From` address: `person`,
-    /// `service`, `stranger` or `hostile` (specification 1, section 6.7). A
-    /// sender with no row or no kind yet is a `stranger`. A hostile sender can
-    /// send a message with no hostile mark.
-    pub sender_kind: String,
     /// The trust offer: the sender row of `sender_kind` when only the
     /// near-copy rule makes it hostile, so the person can trust it (`POST
     /// /api/senders/{id}/trust`, issue #49). `None` for each other sender.
@@ -713,7 +714,12 @@ pub fn message(store: &Store, id: &str) -> Result<Option<Message>> {
 /// `other`, so the list is empty only when no gate of hostile mail
 /// ([`iris_store::hostile_mail!`], [`iris_store::may_be_hostile!`]) holds the
 /// message, or when the person released each mark that holds it.
-fn holds(c: &Connection, row: i64, m: &Message) -> rusqlite::Result<Vec<String>> {
+fn holds(
+    c: &Connection,
+    row: i64,
+    m: &Message,
+    sender_kind: &str,
+) -> rusqlite::Result<Vec<String>> {
     let (held, spam, check): (bool, bool, bool) = c
         .prepare_cached(concat!(
             "SELECT ",
@@ -730,7 +736,7 @@ fn holds(c: &Connection, row: i64, m: &Message) -> rusqlite::Result<Vec<String>>
     if spam && !all.iter().any(|mark| mark == "spam") {
         all.push("spam".into());
     }
-    if m.sender_kind == "hostile" {
+    if sender_kind == "hostile" {
         all.push("sender".into());
     }
     if check {
@@ -748,10 +754,9 @@ pub(crate) fn message_in(c: &Connection, row: i64) -> rusqlite::Result<Option<Me
     let Some((summary, mut more)) = message_row(c, row)? else {
         return Ok(None);
     };
-    more.sender_kind = sender_kind(c, summary.from.address.as_deref())?;
     more.near_copy = near_copy(c, summary.from.address.as_deref())?;
     more.trusted_sender = trusted_sender(c, summary.from.address.as_deref())?;
-    more.holds = holds(c, row, &more)?;
+    more.holds = holds(c, row, &more, &summary.sender_kind)?;
     // The same items as `GET /api/items/{id}` shows: none of hostile mail.
     let mut st = c.prepare_cached(concat!(
         "SELECT i.id, i.form FROM item_source s JOIN item i ON i.id = s.item_id
@@ -1664,11 +1669,6 @@ pub fn brief_section(
     }))
 }
 
-/// The kind of the sender row of `address`, or `stranger` with no row or no
-/// kind. Rows can differ only in case: the most cautious kind wins.
-/// shortcut: the case-insensitive match scans the sender table, one scan
-/// for each message detail and never for a search (about 4 ms for 100,000
-/// senders). Add a `lower(address)` index to the store if it shows in a profile.
 /// True if the message has the label `SENT`: the owner sent it.
 pub(crate) fn is_sent(c: &Connection, message: i64) -> rusqlite::Result<bool> {
     c.query_row(
@@ -1679,20 +1679,22 @@ pub(crate) fn is_sent(c: &Connection, message: i64) -> rusqlite::Result<bool> {
     )
 }
 
-pub(crate) fn sender_kind(c: &Connection, address: Option<&str>) -> rusqlite::Result<String> {
+/// The kind of the sender row of `address`, or `stranger` with no row or no
+/// kind. Rows can differ only in case: the most cautious kind wins. Each mail
+/// of a list asks this, with the index `sender_address_nocase`.
+fn sender_kind(c: &Connection, address: Option<&str>) -> rusqlite::Result<String> {
     let Some(address) = address else {
         return Ok("stranger".into());
     };
     let kind: Option<String> = c
-        .query_row(
+        .prepare_cached(
             // A row with no kind is a stranger.
             "SELECT coalesce(kind, 'stranger') AS k FROM sender WHERE address = ?1 COLLATE NOCASE
              ORDER BY CASE k WHEN 'hostile' THEN 0 WHEN 'stranger' THEN 1
                       WHEN 'service' THEN 2 WHEN 'person' THEN 3 ELSE 4 END
              LIMIT 1",
-            [address],
-            |r| r.get(0),
-        )
+        )?
+        .query_row([address], |r| r.get(0))
         .optional()?;
     Ok(kind.unwrap_or_else(|| "stranger".into()))
 }
@@ -1770,6 +1772,7 @@ pub(crate) fn message_row(
                         },
                         subject: r.get(4)?,
                         labels: Vec::new(),
+                        sender_kind: String::new(),
                     },
                     Message {
                         summary: empty_summary(),
@@ -1784,7 +1787,6 @@ pub(crate) fn message_row(
                             .and_then(|h| serde_json::from_str(&h).ok())
                             .unwrap_or_default(),
                         holds: Vec::new(),
-                        sender_kind: String::new(),
                         near_copy: None,
                         released: released
                             .and_then(|h| serde_json::from_str(&h).ok())
@@ -1806,6 +1808,7 @@ pub(crate) fn message_row(
     summary.labels = st
         .query_map([row], |r| r.get(0))?
         .collect::<rusqlite::Result<_>>()?;
+    summary.sender_kind = sender_kind(c, summary.from.address.as_deref())?;
     Ok(Some((summary, more)))
 }
 
@@ -1820,16 +1823,28 @@ fn empty_summary() -> MessageSummary {
         },
         subject: None,
         labels: Vec::new(),
+        sender_kind: String::new(),
     }
 }
 
-/// The columns `matter` and `account` of an item row: the row ID of the
-/// confirmed matter that keeps the item, or NULL, and the row ID of the
-/// account of the item. The query must name the table `item`.
+/// The columns `matter`, `account` and `service` of an item row: the row ID of
+/// the confirmed matter that keeps the item, or NULL, the row ID of the
+/// account of the item, and if the other side of a commitment or of a
+/// conversation is a company or a service now (the kind of its sender row).
+/// The other side of a conversation is the sender of the newest mail, or the
+/// first other participant when the owner wrote that mail. The query must name
+/// the table `item`.
 pub(crate) const MATTER: &str = "(SELECT mi.matter_id FROM matter_item mi
       JOIN matter m ON m.id = mi.matter_id
      WHERE mi.item_id = item.id AND mi.kept = 1 AND m.status = 'confirmed') AS matter,
-     item.account_id AS account";
+     item.account_id AS account,
+     EXISTS (SELECT 1 FROM sender o WHERE o.kind = 'service' AND o.id = CAST(substr(CASE item.form
+       WHEN 'commitment' THEN coalesce(json_extract(item.doc, '$.counterparty.sender'),
+                                       json_extract(item.doc, '$.owner.sender'))
+       WHEN 'conversation' THEN coalesce(json_extract(item.doc, '$.latest.from.sender'),
+         (SELECT json_extract(p.value, '$.sender') FROM json_each(item.doc, '$.participants') p
+           WHERE json_extract(p.value, '$.kind') = 'sender' ORDER BY p.key LIMIT 1))
+       END, 3) AS INTEGER)) AS service";
 
 /// The SQL of the thread of the origin message of the outer `item` row.
 const ORIGIN_THREAD: &str =
@@ -1920,9 +1935,9 @@ pub fn summary(store: &Store, id: &str, now: i64) -> Result<Option<Value>> {
     })?)
 }
 
-/// The document of an item row (id, form, status, doc, and the column
+/// The document of an item row (id, form, status, doc, and the columns
 /// [`MATTER`] by name). The row is the true copy of the ID, the status,
-/// the matter and the account, so they replace the values of the document. A stored `ready`
+/// the matter, the account and `service`, so they replace the values of the document. A stored `ready`
 /// is removed: only [`ready_doc_of`] sets it, from the store. Each output of
 /// an item (the API, the read verbs, the export) uses this function.
 pub(crate) fn doc_of(r: &rusqlite::Row) -> rusqlite::Result<Value> {
@@ -1951,7 +1966,13 @@ pub(crate) fn doc_at(r: &rusqlite::Row, at: usize) -> rusqlite::Result<Value> {
         );
         let account: i64 = r.get("account")?;
         map.insert("account".into(), format_id(Kind::Account, account).into());
-        // `account` is a field of model 1.1: the document claims that version.
+        // The kind of a sender can change, so a stored value is never shown.
+        if r.get::<_, bool>("service")? {
+            map.insert("service".into(), true.into());
+        } else {
+            map.remove("service");
+        }
+        // `service` is a field of model 1.6: the document claims that version.
         map.insert("model".into(), iris_store::MODEL.into());
     }
     Ok(doc)

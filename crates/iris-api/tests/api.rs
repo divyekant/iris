@@ -576,7 +576,7 @@ async fn conversations_by_their_latest_message() {
         .map(|(n, day)| {
             let latest =
                 json!({"at": format!("{day}T08:00:00Z"), "from": party("p-1"), "snippet": "Hello"});
-            let doc = json!({"your_turn": false, "latest": latest});
+            let doc = json!({"your_turn": true, "latest": latest});
             format!("v-{}", add_item(&store, "conversation", "quiet", n, n, doc))
         })
         .collect();
@@ -603,6 +603,139 @@ async fn conversations_by_their_latest_message() {
 
 /// The page says when the mail of each item arrived. The sender chooses the
 /// date of the header, and Iris can make an item long after its mail.
+/// A list shows a company as a square and a person as a circle, as the page
+/// does. So each mail of a list has the kind of its sender (issue #1402).
+#[tokio::test]
+async fn each_mail_of_a_list_has_the_kind_of_its_sender() {
+    let dir = temp("mail-kinds");
+    let (store, _) = filled(&dir);
+    for (id, address) in [
+        (1, "billing@cloud.example"),
+        (2, "Dana@Contoso.example"),
+        (3, "new@nowhere.example"),
+    ] {
+        exec(
+            &store,
+            "UPDATE header SET from_addr = ?2 WHERE message_id = ?1",
+            rusqlite::params![id, address],
+        );
+    }
+    sender(&store, "billing@cloud.example", Some("service"));
+    sender(&store, "dana@contoso.example", Some("person"));
+    let (_, v) = get(&store, "/api/messages?ids=m-1,m-2,m-3").await;
+    let kinds: Vec<_> = v["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|m| m["sender_kind"].clone())
+        .collect();
+    assert_eq!(kinds, ["service", "person", "stranger"]);
+    let (_, v) = get(&store, "/api/search?q=&limit=200").await;
+    for m in v["messages"].as_array().unwrap() {
+        let id = m["id"].as_str().unwrap();
+        let one = get(&store, &format!("/api/messages/{id}")).await.1;
+        assert_eq!(m["sender_kind"], one["sender_kind"], "{id}");
+    }
+}
+
+/// `service` is true when the other side of a commitment or of a conversation
+/// is a company or a service now, in each list and on the page (issue #1402).
+#[tokio::test]
+async fn an_item_says_if_its_other_side_is_a_service() {
+    let dir = temp("item-service");
+    let (store, _) = filled(&dir);
+    let shop = party(&sender(&store, "billing@cloud.example", Some("service")));
+    let dana = party(&sender(&store, "dana@contoso.example", Some("person")));
+    let me = json!({"kind": "self"});
+    let task = |mine: &Value, who: &Value| json!({"direction": if mine == &me { "you_owe" } else { "owed_to_you" }, "kind": "task", "owner": mine, "counterparty": who});
+    let talk = |from: &Value, all: &[&Value]| json!({"thread": "t-1", "participants": all, "role": "direct", "messages": 1, "new": 0, "your_turn": true, "latest": {"at": "2026-11-01T00:00:00Z", "from": from, "snippet": "s"}});
+    let made: Vec<(String, bool)> = [
+        ("commitment", "open", task(&me, &shop), true),
+        ("commitment", "open", task(&shop, &me), true),
+        ("commitment", "open", task(&me, &dana), false),
+        ("commitment", "open", task(&dana, &me), false),
+        // The sender of the newest mail is the face of a conversation.
+        (
+            "conversation",
+            "active",
+            talk(&shop, &[&me, &dana, &shop]),
+            true,
+        ),
+        (
+            "conversation",
+            "active",
+            talk(&dana, &[&me, &shop, &dana]),
+            false,
+        ),
+        // You wrote the newest mail: the first other participant is the face.
+        (
+            "conversation",
+            "active",
+            talk(&me, &[&me, &shop, &dana]),
+            true,
+        ),
+        (
+            "conversation",
+            "active",
+            talk(&me, &[&me, &dana, &shop]),
+            false,
+        ),
+        // A letter and a receipt come from a thing in each case.
+        ("feed", "new", json!({"publisher": &shop}), false),
+        (
+            "record",
+            "active",
+            json!({"type": "receipt", "issuer": &shop, "fields": {}}),
+            false,
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    .map(|(i, (form, status, doc, want))| {
+        // A stored value is never shown: only the store of now counts.
+        let mut doc = doc;
+        doc["service"] = (!want).into();
+        let row = add_item(&store, form, status, 20 + i as i64, i as i64, doc);
+        let letter = match form {
+            "conversation" => "v",
+            "feed" => "f",
+            "record" => "r",
+            _ => "c",
+        };
+        (format!("{letter}-{row}"), want)
+    })
+    .collect();
+    let marks = |v: &Value| -> std::collections::HashMap<String, Value> {
+        v["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|d| (d["id"].as_str().unwrap().to_string(), d["service"].clone()))
+            .collect()
+    };
+    let want = |on: bool| if on { json!(true) } else { Value::Null };
+    let list = marks(&get(&store, "/api/items?limit=200").await.1);
+    let brief = get(&store, "/api/brief").await.1;
+    for (id, service) in &made {
+        assert_eq!(list[id], want(*service), "{id} in the list");
+        let one = get(&store, &format!("/api/items/{id}")).await.1;
+        assert_eq!(one["service"], want(*service), "{id} on its page");
+    }
+    let mut seen = 0;
+    for name in ["you_owe", "owed_to_you", "conversations"] {
+        for (id, mark) in marks(&brief[name]) {
+            assert_eq!(mark, list[&id], "{id} in {name}");
+            seen += 1;
+        }
+    }
+    assert_eq!(seen, 8);
+    // Iris learns that the shop is a person: each answer follows it.
+    exec(&store, "UPDATE sender SET kind = 'person'", []);
+    assert!(marks(&get(&store, "/api/items?limit=200").await.1)
+        .values()
+        .all(Value::is_null));
+}
+
 #[tokio::test]
 async fn items_say_when_their_mail_arrived() {
     let dir = temp("mailed");

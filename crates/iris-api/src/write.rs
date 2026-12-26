@@ -672,12 +672,13 @@ fn conversation(c: &Connection, thread: i64) -> rusqlite::Result<(Vec<Value>, i6
         out.push(json!({
             "id": m.summary.id,
             "from": m.summary.from,
+            "sender_kind": m.summary.sender_kind,
             "date": m.summary.date,
             "to": m.to,
             // The label `SENT` says that the person wrote the mail (section 5).
             "you": you,
             // A hostile mark, a link check that waits, or a hostile sender.
-            "hostile": marked || m.sender_kind == "hostile",
+            "hostile": marked || m.summary.sender_kind == "hostile",
             "text": text.map(|t| cut(t, MAIL_TEXT)),
             "cut": text.is_some_and(|t| t.chars().nth(MAIL_TEXT).is_some()),
         }));

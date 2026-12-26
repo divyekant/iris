@@ -294,6 +294,7 @@ mod tests {
             },
             subject: Some("Hello\r\nm-3  fake\u{2028}line\tx".into()),
             labels: vec![],
+            sender_kind: "person".into(),
         };
         let line = super::summary_line(&m);
         assert_eq!(line.lines().count(), 1, "{line:?}");
