@@ -36,6 +36,8 @@ export type Thing = {
   id: string;
   title: string;
   sub: string;
+  /** Who must do it, or waits for it: the full name. No code cuts a name out of `sub`. */
+  who?: string;
   /** The second line is a sentence of a mail. */
   said?: boolean;
   /** What Iris says about the row itself, on a line of its own. */
@@ -54,7 +56,7 @@ export type Thing = {
   of?: Rest["of"];
   /**
    * What this row stands for, and Done ends no more than this. A thing to do: its mails, and those of each conversation in
-   * the same row. A conversation: its mails. A new person: the mail that came last. Each row: its notices and watches
+   * the same row. A conversation: its mails. A new sender: the mail that came last. Each row: its notices and watches
    * (`told`).
    */
   holds?: string[];
@@ -130,12 +132,12 @@ function troubles({ brief, status, policy }: Sources): Thing[] {
 const ready = (item: Item) => item.ready?.includes("draft");
 
 function commitment(item: Item, now: Date): Thing {
-  const who = other(item);
+  const who = party(other(item));
   // The amount and its currency stay on one line.
-  const sub = parts(who && party(who), money(item.amount).replace(" ", "\u00a0"));
+  const sub = parts(who, money(item.amount).replace(" ", "\u00a0"));
   const chip = dueChip(item.due, now);
   const mine = item.direction === "you_owe";
-  return { id: item.id, title: item.title, sub: ready(item) ? [sub, mine ? "Draft ready" : "Reminder ready"].filter(Boolean).join(". ") : sub, face: faceOf(item), chip: mine ? chip : calm(chip), of: mine ? "todo" : "promised" };
+  return { id: item.id, title: item.title, who, sub: ready(item) ? [sub, mine ? "Draft ready" : "Reminder ready"].filter(Boolean).join(". ") : sub, face: faceOf(item), chip: mine ? chip : calm(chip), of: mine ? "todo" : "promised" };
 }
 
 /**
@@ -228,7 +230,7 @@ const DAY = 86_400_000;
 
 /** What a thing in Later is, by its ID. The engine gives only its title and its day, and who owes a commitment. */
 const ASIDE: Record<string, [sub: string, icon: IconName]> = {
-  c: ["To do", "tick"], v: ["Conversation", "talk"], p: ["New person", "mail"], cs: ["A change to approve", "iris"], j: ["Job", "agent"], g: ["Topic", "topic"], rp: ["Rule", "rules"], w: ["The mail that you waited for", "bell"],
+  c: ["To do", "tick"], v: ["Conversation", "talk"], p: ["New sender", "mail"], cs: ["A change to approve", "iris"], j: ["Job", "agent"], g: ["Topic", "topic"], rp: ["Rule", "rules"], w: ["The mail that you waited for", "bell"],
 };
 function aside({ id, title, until, direction }: LaterThing, now: Date): Thing {
   const [kind, n] = id.split("-");
@@ -274,7 +276,7 @@ export function groups(sources: Sources, now = new Date()): Group[] {
     jobs.push({ thing: { id: n.job, title: n.text, sub: "This job needs your answer", face: { icon: "agent", square: true }, of: "notices" }, at: Infinity });
   }
 
-  // One conversation can bring a task, a new person, a notice and a watched mail. They are one row: `byThread` finds it.
+  // One conversation can bring a task, a new sender, a notice and a watched mail. They are one row: `byThread` finds it.
   // What others owe the person is not in it: that group is quiet, and a new mail must not go in there.
   const byThread = new Map<string, { thing: Thing; at: number }>();
   const own = (threads: (string | undefined)[], row: { thing: Thing; at: number }) => threads.forEach((t) => t && !byThread.has(t) && byThread.set(t, row));
@@ -285,7 +287,7 @@ export function groups(sources: Sources, now = new Date()): Group[] {
     const first = g.items[0];
     const at = Math.min(Infinity, ...g.items.map(dueTime));
     const last = g.latest ?? g.items.reduce<string | undefined>((a, i) => (time(i.latest?.at) > time(a) ? i.latest?.at : a), undefined);
-    const asksFor = first ? `${g.name ? "New person" : "New sender"}. ${first.title}` : g.name ? "New person" : "New sender";
+    const asksFor = first ? `New sender. ${first.title}` : "New sender";
     const soonest = g.items.reduce((a, i) => (dueTime(i) < dueTime(a) ? i : a), first);
     const row = { thing: { id: g.id, title: party(p), holds: g.newest ? [g.newest] : [], sub: g.known_as ? parts("A new address", ago(last, now)) : asksFor, face: { ...face(p), tone: "new" as const }, chip: calm(dueChip(soonest?.due, now)), of: "senders" as const }, at, last: time(last) };
     own(g.items.flatMap((i) => i.sources.map((x) => x.thread)), row);
@@ -510,8 +512,7 @@ export function sum({ name, things: [first], count }: Group): string {
   if (!first) return "";
   if (name === "Later" && count > 1) return `${count.toLocaleString("en-US")} things come back`;
   const late = name === "You wait for" && first.chip && / late$/.test(first.chip.text);
-  const who = first.sub.split(/[.,]/)[0];
-  if (late && who) return `${who.split(" ")[0]} is ${first.chip?.text}`;
+  if (late && first.who) return `${first.who} is ${first.chip?.text}`;
   return count > 1 ? `${first.title.replace(/\?$/, "")}, and ${count - 1} more` : first.title;
 }
 

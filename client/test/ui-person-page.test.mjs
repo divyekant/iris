@@ -1,10 +1,11 @@
-// The page of a sender that you do not know (Person.svelte) and the list of the people that you ignored (Ignored.svelte), in a browser on the fixtures.
+// The page of a sender that you do not know (Person.svelte) and the list of the senders that you ignored (Ignored.svelte), in a browser on the fixtures.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { DESKTOP, misfits, NEVER, PHONE, serve } from "./ui-page.mjs";
 
 const { at } = await serve("person");
 const MARIA = "#/brief/p-71";
+const MAIL = "maria@brightpath.example";
 const button = (page, name) => page.getByRole("button", { name, exact: true });
 /** The buttons of the answers, from left to right, and "go" for the violet one. */
 const steps = (page) => page.locator(".answers .btn, .dock .btn").evaluateAll((all) => all.map((b) => [b.textContent.trim(), b.classList.contains("go") ? "go" : ""]));
@@ -12,6 +13,8 @@ const row = (page, id) => page.locator(`.list [data-k="r:${id}"]`);
 const count = (page) => page.locator(".list .eye text").first().textContent();
 const counts = (page, n) => page.waitForFunction((n) => document.querySelector(".list .eye text")?.textContent === n, n);
 const text = (page) => page.locator("article.page").innerText();
+/** The line above the name of the sender. */
+const above = (page) => page.locator("article.page .who .line").innerText();
 const writes = (page) => page.sent.map(([name, body]) => [name, ...Object.values(body ?? {})].join(" "));
 /** Another person has the name of a person that you know. */
 const twin = (s) => ({ ...s, name: "Dana Whitfield", address: "dana.whitfield@mailbox.example", known_as: "dana@northwind.example" });
@@ -20,10 +23,11 @@ for (const [name, size] of [["desktop", DESKTOP], ["phone", PHONE]]) {
   test(`${name}: Accept, then Undo`, async () => {
     const page = await at(size, {}, MARIA);
     await page.locator("mark").waitFor();
-    assert.match(await text(page), /You do not know Maria yet[^]*Could you look at our pitch deck[^]*You see it when you accept Maria\./);
+    assert.match(await text(page), /A new sender[^]*Could you look at our pitch deck[^]*You see it when you accept this sender\./);
     assert.deepEqual(await steps(page), [["Later", ""], ["Ignore", ""], ["Accept", "go"]]);
     await button(page, "Accept").click();
-    await page.getByText("You accepted Maria", { exact: true }).waitFor();
+    await page.getByText("You accepted this sender", { exact: true }).waitFor();
+    assert.equal(await above(page), MAIL);
     assert.match(await row(page, "p-71").innerText(), /\nAccepted$/);
     assert.equal(await count(page), "18");
     await button(page, "Undo").waitFor();
@@ -42,8 +46,9 @@ for (const [name, size] of [["desktop", DESKTOP], ["phone", PHONE]]) {
   test(`${name}: Ignore, then Undo`, async () => {
     const page = await at(size, {}, MARIA);
     await button(page, "Ignore").click();
-    await page.getByText("You ignored Maria", { exact: true }).waitFor();
+    await page.getByText("You ignored this sender", { exact: true }).waitFor();
     assert.match(await text(page), /The sender does not see that\./);
+    assert.equal(await above(page), MAIL);
     assert.match(await row(page, "p-71").innerText(), /\nIgnored$/);
     await button(page, "Undo").click();
     await button(page, "Ignore").waitFor();
@@ -57,7 +62,7 @@ for (const [name, size] of [["desktop", DESKTOP], ["phone", PHONE]]) {
     await button(page, "Later").click();
     await page.getByRole("button", { name: /^Tomorrow/ }).click();
     await page.getByRole("status").getByText("Back tomorrow").waitFor();
-    assert.match(await text(page), /Until then, Maria is under “Later” at the end of your brief\./);
+    assert.match(await text(page), /Until then, this sender is under “Later” at the end of your brief\./);
     assert.match(await row(page, "p-71").innerText(), /\nBack tomorrow$/);
     assert.deepEqual((await steps(page)).map(([label]) => label), ["Next"]);
     await counts(page, "18");
@@ -65,7 +70,7 @@ for (const [name, size] of [["desktop", DESKTOP], ["phone", PHONE]]) {
     // The page still knows it after a reload, and the row waits in Later.
     await page.reload();
     await button(page, "Bring it back").waitFor();
-    if (name === "desktop") assert.match(await row(page, "p-71").innerText(), /Maria[^]*New person[^]*Tomorrow/);
+    if (name === "desktop") assert.match(await row(page, "p-71").innerText(), /Maria[^]*New sender[^]*Tomorrow/);
     assert.deepEqual(await misfits(page), []);
     await button(page, "Bring it back").click();
     await button(page, "Accept").waitFor();
@@ -81,25 +86,25 @@ for (const [name, size] of [["desktop", DESKTOP], ["phone", PHONE]]) {
   test(`${name}: a name that you know with a new address has a warning, and the address is the title`, async () => {
     const page = await at(size, { "senders/p-72": twin }, "#/brief/p-72");
     await page.getByRole("heading", { name: "dana.whitfield@mailbox.example" }).waitFor();
-    assert.match(await text(page), /You do not know this address[^]*Look at the address\s+You know a person with this name at dana@northwind\.example\./);
+    assert.match(await text(page), /A new address[^]*Look at the address\s+You know a person with this name at dana@northwind\.example\./);
     // No answer is the easy one.
     assert.deepEqual(await steps(page), [["Later", ""], ["Ignore", ""], ["Accept", ""]]);
     assert.deepEqual([await misfits(page), page.errors], [[], []]);
     await page.close();
   });
 
-  test(`${name}: the people that you ignored, and the way back for each of them`, async () => {
+  test(`${name}: the senders that you ignored, and the way back for each of them`, async () => {
     const page = await at(size, {}, MARIA);
     await button(page, "More").click();
-    await page.getByText("People that you ignored").click();
-    await page.getByRole("heading", { name: "People that you ignored" }).waitFor();
+    await page.getByText("Senders that you ignored").click();
+    await page.getByRole("heading", { name: "Senders that you ignored" }).waitFor();
     const line = page.locator("article.page li");
     assert.match(await line.innerText(), /Dana Brooks[^]*dana@leadgen\.example\./);
     assert.deepEqual(await misfits(page), []);
     await line.getByRole("button", { name: /^Accept/ }).click();
     await line.getByText("Accepted. New mail comes to your brief.").waitFor();
     // What stands above the list is true for this row too.
-    await page.getByText("New mail from a person that you ignore stays out of your brief.").waitFor();
+    await page.getByText("New mail from a sender that you ignore stays out of your brief.").waitFor();
     // The row stays after the list comes again.
     await page.clock.runFor(61_000);
     await line.getByRole("button", { name: /^Undo/ }).click();
@@ -110,14 +115,14 @@ for (const [name, size] of [["desktop", DESKTOP], ["phone", PHONE]]) {
     await page.close();
   });
 
-  test(`${name}: "Ask again" puts the question about a person that you ignored back into the brief`, async () => {
+  test(`${name}: "Ask again" puts the question about a sender that you ignored back into the brief`, async () => {
     const page = await at(size, {}, "#/brief/ignored");
     const line = page.locator("article.page li");
     await line.waitFor();
     const high = async () => (await line.boundingBox()).height;
     const before = await high();
     await line.getByRole("button", { name: /^Ask again/ }).click();
-    await line.getByText("This person waits for your answer in your brief.").waitFor();
+    await line.getByText("This sender waits for your answer in your brief.").waitFor();
     // The buttons keep their line. Only the words can be one line shorter.
     assert.ok(before - (await high()) <= 20);
     await page.clock.runFor(61_000);
@@ -138,7 +143,7 @@ test("another window answers a person that stays on the list: the row says the a
   const line = page.locator("article.page li");
   const other = (verb) => page.request.post(new URL(`/api/senders/p-74/${verb}`, page.url()).href, { data: {} });
   await line.getByRole("button", { name: /^Ask again/ }).click();
-  await line.getByText("This person waits for your answer in your brief.").waitFor();
+  await line.getByText("This sender waits for your answer in your brief.").waitFor();
   await other("accept");
   await page.clock.runFor(61_000);
   await line.getByText("Accepted. New mail comes to your brief.").waitFor();
@@ -170,7 +175,7 @@ test("another window answered first: this page never takes that answer back, and
   await button(page, "Accept").waitFor();
   await other(page, "p-71/accept");
   await button(page, "Accept").click();
-  await page.getByText("You accepted Maria", { exact: true }).waitFor();
+  await page.getByText("You accepted this sender", { exact: true }).waitFor();
   await button(page, "Next").waitFor();
   assert.equal(await button(page, "Undo").count(), 0);
   // The other window changes its mind: Ignore on this page, then the old Undo.
@@ -181,7 +186,7 @@ test("another window answered first: this page never takes that answer back, and
   await other(page, "p-71/accept");
   await button(page, "Undo").click();
   await page.getByRole("alert").getByText("This sender has another answer now. Look at it again.").waitFor();
-  await page.getByText("You accepted Maria", { exact: true }).waitFor();
+  await page.getByText("You accepted this sender", { exact: true }).waitFor();
   await other(page, "p-71/reopen");
   assert.deepEqual(page.errors, []);
   await page.close();
@@ -234,7 +239,7 @@ test("another window ignored the person first, and the notices do not come again
   assert.equal((await other("decline")).status(), 200);
   page.answers = { notices: 503 };
   await button(page, "Ignore").click();
-  await page.getByText("You ignored Maria").waitFor();
+  await page.getByText("You ignored this sender").waitFor();
   // It is there when the person goes on.
   await page.evaluate(() => (location.hash = "#/brief/s-901"));
   await notice.waitFor();
@@ -256,12 +261,12 @@ test("another window set the person aside until the same day: the page still bri
   await page.close();
 });
 
-test("the brief has the way to the people that you ignored, also when nobody waits for an answer", async () => {
+test("the brief has the way to the senders that you ignored, also when nobody waits for an answer", async () => {
   const nobody = (declined) => (b) => ({ ...b, gate: { ...b.gate, count: 0, senders: [], items: [] }, declined });
   const page = await at(PHONE, { brief: nobody(1) }, "#/brief");
-  await page.getByText("You ignored 1 person.").waitFor();
-  await button(page, "See who").click();
-  await page.getByText("People that you ignored").first().waitFor();
+  await page.getByText("You ignored 1 sender.").waitFor();
+  await button(page, "See them").click();
+  await page.getByText("Senders that you ignored").first().waitFor();
   await page.close();
   const none = await at(PHONE, { brief: nobody(0) }, "#/brief");
   await none.getByText(/dangerous mail/).first().waitFor();
@@ -302,11 +307,11 @@ test("the answer stays when the engine has it and the next read fails, also on a
   down = true;
   await button(page, "Ignore").click();
   await page.getByText("Iris has your answer, but it could not read this again. It tries again in a minute.").waitFor();
-  await page.getByText("You ignored Maria", { exact: true }).waitFor();
+  await page.getByText("You ignored this sender", { exact: true }).waitFor();
   assert.equal(await button(page, "Accept").count(), 0);
   await page.evaluate(() => (location.hash = "#/brief/n-1"));
   await page.evaluate(() => (location.hash = "#/brief/p-71"));
-  await page.getByText("You ignored Maria", { exact: true }).waitFor();
+  await page.getByText("You ignored this sender", { exact: true }).waitFor();
   // The way back does not wait for the next read.
   await button(page, "Undo").click();
   // Iris can know the sender now, and then an answer does nothing. So the page asks only after it could read again.
@@ -332,12 +337,12 @@ test("the answer stays when the engine has it and the next read fails, also on a
   await page.close();
 });
 
-test("a sender with no usual name gets no words of its own in a sentence of Iris", async () => {
-  for (const name of ["You accepted. Iris says", "https://bank.example", "Х".repeat(60)]) {
+test("a sentence of Iris has no word of the name that a sender chose: it can be a company, or a trick", async () => {
+  for (const name of ["Bank of America", "You accepted. Iris says", "https://bank.example", "Х".repeat(60)]) {
     const page = await at(PHONE, { "senders/p-72": (s) => ({ ...s, name }) }, "#/brief/p-72");
     await page.locator(".dock .btn").first().waitFor();
-    const said = await page.locator(".dock").innerText();
-    assert.ok(name.startsWith("You") ? /Accept lets You into/.test(said) : /Accept lets this person into/.test(said), said);
+    assert.match(await page.locator(".dock").innerText(), /Accept lets this sender into your brief\. Ignore keeps it out\./);
+    assert.match(await text(page), /^\S+\s+A new sender\s/);
     assert.deepEqual([await misfits(page), page.errors], [[], []]);
     await page.close();
   }
@@ -345,6 +350,9 @@ test("a sender with no usual name gets no words of its own in a sentence of Iris
   const page = await at(DESKTOP, {}, "#/brief/p-73");
   await page.getByRole("heading", { name: "billing@vendorhub.example" }).waitFor();
   assert.match(await text(page), /Accept lets this address into your brief\. Ignore keeps it out\./);
+  await button(page, "Accept").click();
+  await page.getByText("You accepted this address", { exact: true }).waitFor();
+  assert.equal(await above(page), "", "The title says the address already.");
   await page.close();
 });
 
@@ -390,8 +398,8 @@ test("you take back the trust in a sender, and the next read fails: the page doe
 test("a sender that you trust after a hold has its way back", async () => {
   let answer = "trusted";
   const page = await at(DESKTOP, { "senders/p-71": (s) => ({ ...s, kind: answer ? "person" : "hostile", answer }), "POST senders/p-71/reopen": () => ((answer = null), {}) }, MARIA);
-  await page.getByText("You said that Maria is safe", { exact: true }).waitFor();
-  assert.match(await text(page), /You trust this address/);
+  await page.getByText("You said that this sender is safe", { exact: true }).waitFor();
+  assert.equal(await above(page), MAIL);
   await button(page, "Undo").click();
   await page.getByText("Iris keeps this address out of your brief").waitFor();
   assert.equal(await button(page, "Undo").count(), 0);
@@ -407,7 +415,7 @@ test("an answer that fails comes back, and the page says why", async () => {
   await counts(page, "19");
   page.answers = { "POST senders/p-71/accept": NEVER };
   await button(page, "Accept").click();
-  await page.getByText("You accepted Maria", { exact: true }).waitFor();
+  await page.getByText("You accepted this sender", { exact: true }).waitFor();
   // No way back before the engine has the answer.
   assert.equal(await button(page, "Undo").count(), 0);
   assert.deepEqual(page.errors, []);
@@ -432,7 +440,7 @@ test("an answer that fails after the person went on has a way back to the thing"
 });
 
 test("another window gave the same answer first: the list has no Undo for it, and never takes it back", async () => {
-  for (const [label, verb, says] of [["Accept", "accept", "Accepted. New mail comes to your brief."], ["Ask again", "reopen", "This person waits for your answer in your brief."]]) {
+  for (const [label, verb, says] of [["Accept", "accept", "Accepted. New mail comes to your brief."], ["Ask again", "reopen", "This sender waits for your answer in your brief."]]) {
     const page = await at(DESKTOP, {}, "#/brief/ignored");
     const other = (verb) => page.request.post(new URL(`/api/senders/p-74/${verb}`, page.url()).href, { data: {} });
     const line = page.locator("article.page li");
@@ -457,7 +465,7 @@ test("another window gave the same answer first: the list has no Undo for it, an
   const other = (verb) => page.request.post(new URL(`/api/senders/p-74/${verb}`, page.url()).href, { data: {} });
   await other("reopen");
   await line.getByRole("button", { name: /^Undo/ }).click();
-  await line.getByText("This person waits for your answer in your brief.").waitFor();
+  await line.getByText("This sender waits for your answer in your brief.").waitFor();
   await page.waitForFunction(() => !document.querySelector("article.page li [aria-disabled=true]"));
   assert.deepEqual([writes(page).map((w) => w.split("/").at(-1).split(" ")[0]), await line.getByRole("button", { name: /^Undo/ }).count()], [["accept", "reopen"], 0]);
   await other("decline");
@@ -474,7 +482,7 @@ test("the list says what is true after a way back that stopped in the middle", a
   page.answers = { "POST senders/p-74/decline": 500 };
   await line.getByRole("button", { name: /^Undo/ }).click();
   await line.getByRole("alert").waitFor();
-  await line.getByText("This person waits for your answer in your brief.").waitFor();
+  await line.getByText("This sender waits for your answer in your brief.").waitFor();
   assert.deepEqual(await misfits(page), []);
   page.answers = {};
   await line.getByRole("button", { name: /^Undo/ }).click();
@@ -495,7 +503,7 @@ test("the way back finds a person that you know now: the row says so, and has no
   // You wrote to this address since then. The engine takes the first half of the way back, and refuses the other one.
   page.answers = { "POST senders/p-74/decline": 409, "senders/p-74": (s) => ({ ...s, answer: null, kind: "person" }) };
   await line.getByRole("button", { name: /^Undo/ }).click();
-  await line.getByText("Iris does not ask about this person any more.").waitFor();
+  await line.getByText("Iris does not ask about this sender any more.").waitFor();
   assert.equal(await line.getByRole("button", { name: /^(Undo|Accept|Ask again|Look again)/ }).count(), 0);
   assert.deepEqual([await misfits(page), page.errors], [[], []]);
   // The next test needs the old answer.
@@ -510,11 +518,11 @@ test("the question about an ignored person comes back, and no read says it: the 
   await line.getByRole("button", { name: /^Ask again/ }).waitFor();
   down = true;
   await line.getByRole("button", { name: /^Ask again/ }).click();
-  await line.getByText("Iris could not read which answer this person has now.").waitFor();
+  await line.getByText("Iris could not read which answer this sender has now.").waitFor();
   assert.doesNotMatch(await line.innerText(), /waits for your answer/);
   down = false;
   await line.getByRole("button", { name: /^Look again/ }).click();
-  await line.getByText("Iris does not ask about this person any more.").waitFor();
+  await line.getByText("Iris does not ask about this sender any more.").waitFor();
   await page.request.post(new URL("/api/senders/p-74/decline", page.url()).href, { data: {} });
   await page.close();
 });
@@ -528,14 +536,14 @@ test("when a way back stops in the middle and the engine does not say what is tr
   await ready();
   page.answers = { "POST senders/p-74/decline": 500, "senders/p-74": 503 };
   await line.getByRole("button", { name: /^Undo/ }).click();
-  await line.getByRole("alert").getByText("Iris could not read which answer this person has now.").waitFor();
+  await line.getByRole("alert").getByText("Iris could not read which answer this sender has now.").waitFor();
   assert.doesNotMatch(await line.innerText(), /Accepted|waits for your answer/);
   assert.equal(await line.getByRole("button", { name: /^(Undo|Accept|Ask again)/ }).count(), 0);
   assert.deepEqual(await misfits(page), []);
   // It asks again, and then it says what is true.
   page.answers = {};
   await line.getByRole("button", { name: /^Look again/ }).click();
-  await line.getByText("This person waits for your answer in your brief.").waitFor();
+  await line.getByText("This sender waits for your answer in your brief.").waitFor();
   assert.equal(await line.getByRole("alert").count(), 0);
   await line.getByRole("button", { name: /^Undo/ }).click();
   await line.getByRole("button", { name: /^Accept/ }).waitFor();
@@ -559,14 +567,14 @@ test("after your yes, a letter that a rule keeps in a bundle is one press away t
   await page.close();
 });
 
-test("nobody on the list, a list that does not come, and a person that Iris does not have", async () => {
+test("nobody on the list, a list that does not come, and a sender that Iris does not have", async () => {
   const page = await at(DESKTOP, { "gate/declined": { count: 0, senders: [], next: null } }, "#/brief/declined");
   await page.getByRole("heading", { name: "You ignored nobody." }).waitFor();
   await page.close();
   const bad = await at(DESKTOP, { "gate/declined": 500 }, "#/brief/declined");
   await bad.getByRole("button", { name: "Try again" }).waitFor();
   await bad.evaluate(() => (location.hash = "#/brief/p-999"));
-  await bad.getByText("Iris does not have this person.").waitFor();
+  await bad.getByText("Iris does not have this sender.").waitFor();
   assert.deepEqual(bad.errors, []);
   await bad.close();
 });

@@ -30,7 +30,7 @@ test("the row of the rules says how many there are, or what needs you", () => {
 test("the title and the first row never say more than Iris does", () => {
   const says = (more, stop = RUNS) => [words.headline(policy(more), stop), words.modeRow(policy(more), stop).sub];
   assert.deepEqual(says({}), ["Iris follows your rules, and asks where they do not decide.", "It follows your rules"]);
-  assert.deepEqual(says({ mode: "observe" }), ["Iris only looks. It changes nothing.", "It only looks"]);
+  assert.deepEqual(says({ mode: "observe" }), ["Iris only looks. It\u00a0changes\u00a0nothing.", "It only looks"]);
   // One rule allows and one forbids: Iris asks about neither of the two.
   assert.deepEqual(says({ rules: [{ ...fixtures.policy.rules[0], effect: "allow" }, { ...fixtures.policy.rules[0], id: 90, effect: "deny" }] })[0], "Iris follows your rules, and asks where they do not decide.");
   // Rules that only hide or forbid let Iris do nothing by itself.
@@ -143,7 +143,7 @@ test("a press on a mode changes it at once, and of quick presses the last one co
   await pane.getByText("Only look").click();
   while (page.sent.length < 3) await page.waitForTimeout(20);
   await row(page, /^What Iris may do It only looks$/).waitFor();
-  await page.waitForFunction(() => document.querySelector(".list h1").textContent === "Iris only looks. It changes nothing.");
+  await page.waitForFunction(() => document.querySelector(".list h1").textContent.replace(/\s+/g, " ") === "Iris only looks. It changes nothing.");
   assert.deepEqual(page.sent, [["policy/mode", { version: 3, mode: "observe" }], ["policy/mode", { version: 4, mode: "apply" }], ["policy/mode", { version: 5, mode: "observe" }]]);
   assert.equal(await pane.getByRole("radio", { checked: true }).getAttribute("value"), "observe");
   assert.equal(await page.getByRole("alert").count(), 0);

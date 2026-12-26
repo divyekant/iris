@@ -41,7 +41,7 @@ for (const [name, size] of [["desktop", DESKTOP], ["phone", PHONE]]) {
     await page.getByText("Hi Dana, the 60 days are fine for us.").or(page.locator("textarea")).first().waitFor();
     assert.match(await text(page), /Dana Whitfield waits for this\s+Tomorrow[^]*Review contract section 4\s+Legal changed the notice period from 30 to 60 days\.[^]*Iris wrote this summary from the mails up to Sunday, November 15, 3:20 PM\. Read the mail for the exact words\.[^]*Version 2 is here[^]*You\s+Thanks\.[^]*Hi, version 3 is here/);
     assert.deepEqual(await page.locator("article.page mark").allInnerTexts(), ["Can you review section 4 by Tuesday?"]);
-    assert.match(await text(page), /Due\s+Tuesday, November 17\s+Topic\s+Northwind contract[^]*With Dana\s+Get the signed renewal from Dana\s+You wait for this, Friday/);
+    assert.match(await text(page), /Due\s+Tuesday, November 17\s+Topic\s+Northwind contract[^]*With Dana Whitfield\s+Get the signed renewal from Dana\s+You wait for this, Friday/);
     // The conversation of the same mail is on this page, so it is not near it.
     assert.doesNotMatch(await text(page), /Contract draft v3/);
     assert.deepEqual(await misfits(page), []);

@@ -15,7 +15,7 @@
   import Page from "../parts/Page.svelte";
   import Result from "../parts/Result.svelte";
   import type { Bar } from "../parts/types";
-  import { ago, backOn, calls } from "../say";
+  import { ago, backOn } from "../say";
   import { known, source } from "../sources";
   import { near, walk } from "../walk.svelte.ts";
 
@@ -60,14 +60,14 @@
 
   // The address of a person that you know, with another name behind it, is not that person yet.
   const twin = $derived(it?.known_as ?? "");
-  const who = $derived(twin ? "" : calls(it?.name ?? null));
-  const one = $derived(twin || !it?.name ? "this address" : who || "this person");
-  const One = $derived(one[0].toUpperCase() + one.slice(1));
+  /** The sender chose the name, and it can be a company. So a sentence of Iris does not use it: the title has it. */
+  const one = $derived(twin || !it?.name ? "this address" : "this sender");
   const title = $derived((!twin && it?.name) || (it?.address ?? ""));
   const line = $derived(
-    said === "accepted" ? "You accepted this address" : said === "trusted" ? "You trust this address" : said === "declined" ? "You ignored this address"
+    // The card says your answer, so this line says who it is.
+    yes || said === "declined" ? (title === it?.address ? "" : it?.address)
     : freed || it?.kind === "hostile" ? "Iris keeps this address out of your brief" : it?.kind === "person" && !unsure ? "You know this person" : it?.kind === "service" ? "A company or a service"
-    : unsure ? "" : twin || !who ? "You do not know this address" : `You do not know ${who} yet`,
+    : unsure ? "" : twin ? "A new address" : "A new sender",
   );
   const chip = $derived(said === "waiting" && it ? find(known(), [id])?.chip : undefined);
   const draft = $derived(said === "waiting" && it?.items.some((item) => item.ready?.includes("draft")));
@@ -82,7 +82,7 @@
   const bar: Bar | undefined = $derived.by(() => {
     if (said !== "waiting") return near(1) ? { main: { label: "Next", act: () => walk(1) } } : undefined;
     return {
-      tell: `Accept lets ${one} into your brief. Ignore keeps ${who || "it"} out.`,
+      tell: `Accept lets ${one} into your brief. Ignore keeps it out.`,
       no: { label: "Ignore", act: () => say("decline") },
       // With a warning on the page, no answer is the easy one.
       later: { act: wait },
@@ -90,13 +90,13 @@
     };
   });
   const ignored = $derived(brief.data?.declined ?? 0);
-  const more = $derived(ignored ? [{ label: "People that you ignored", note: ignored.toLocaleString("en-US"), act: () => open("ignored") }] : []);
+  const more = $derived(ignored ? [{ label: "Senders that you ignored", note: ignored.toLocaleString("en-US"), act: () => open("ignored") }] : []);
 </script>
 
 {#snippet aside()}
   <Facts {facts} />
   {#if yes && came.length}
-    <Near title="What came from {who || 'here'}" rows={came.map((item) => ({ id: item.id, title: item.title, sub: item.ready?.includes("draft") ? "Draft ready" : undefined, act: () => open(item.id) }))} />
+    <Near title="What came from {one}" rows={came.map((item) => ({ id: item.id, title: item.title, sub: item.ready?.includes("draft") ? "Draft ready" : undefined, act: () => open(item.id) }))} />
   {/if}
 {/snippet}
 
@@ -117,5 +117,5 @@
     {#if draft}<p class="note">Iris wrote an answer in your style. You see it when you accept {one}.</p>{/if}
   </Page>
 {:else}
-  <Lost from={doc} name="person" />
+  <Lost from={doc} name="sender" />
 {/if}

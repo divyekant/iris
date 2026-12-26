@@ -1,4 +1,4 @@
-<!-- The people that you ignored (`ignored`), with the way to let one in, and the way to get the question again. -->
+<!-- The senders that you ignored (`ignored`), with the way to let one in, and the way to get the question again. -->
 <script lang="ts" module>
   /** How many parts of 200 the person asked for. A kept `live` reads it, so it is here and not in the page. */
   let parts = 1;
@@ -87,7 +87,7 @@
         const { changed } = await answerSender(s.id, verb, was === "accepted" ? "waiting" : was);
         mine = changed === false ? undefined : ANSWERS[verb];
       });
-      // Iris can know the person now, and then it asks nothing. Only a read says that.
+      // Iris can know the sender now, and then it asks nothing. Only a read says that.
       if (!sure || (verb === "reopen" && list.failed)) await look(s, mine);
       else change(() => Object.assign(steps[s.id], { mine, now: false, at: moment() }));
     } catch (e) {
@@ -100,27 +100,27 @@
   async function look(s: GateSender, mine?: Answer, wrong = "") {
     change(() => (steps[s.id].now = true));
     const is = await get<OneSender>(`senders/${s.id}`).then((now) => now.answer, () => "unknown" as const);
-    change(() => (steps[s.id] = { is, mine, now: false, at: moment(), wrong: is === "unknown" ? "Iris could not read which answer this person has now. Look again before you go on." : wrong }));
+    change(() => (steps[s.id] = { is, mine, now: false, at: moment(), wrong: is === "unknown" ? "Iris could not read which answer this sender has now. Look again before you go on." : wrong }));
   }
 </script>
 
 {#if list.data}
-  <Page title={senders.length ? "People that you ignored" : "You ignored nobody."} voice line={senders.length ? "New mail from a person that you ignore stays out of your brief." : "When you ignore a person, you find them here."}>
+  <Page title={senders.length ? "Senders that you ignored" : "You ignored nobody."} voice line={senders.length ? "New mail from a sender that you ignore stays out of your brief." : "When you ignore a sender, you find it here."}>
     <ul>
       {#each senders as s (s.id)}
         {@const now = shown(s.id)}
         <li data-k="l:{s.id}">
-          <Line face={{ text: initials(from(s)) }} title={s.known_as ? s.address : s.name || s.address} sub={now?.is === "unknown" ? "" : now && !asks(now.is) ? "Iris does not ask about this person any more." : now?.is === "accepted" ? "Accepted. New mail comes to your brief." : now?.is === "waiting" ? "This person waits for your answer in your brief." : s.known_as ? `It uses the name of a person that you know at ${s.known_as}. This is a new address.` : [s.name && s.address, s.items[0]?.title].filter(Boolean).join(". ")} act={() => open(s.id)} />
+          <Line face={{ text: initials(from(s)) }} title={s.known_as ? s.address : s.name || s.address} sub={now?.is === "unknown" ? "" : now && !asks(now.is) ? "Iris does not ask about this sender any more." : now?.is === "accepted" ? "Accepted. New mail comes to your brief." : now?.is === "waiting" ? "This sender waits for your answer in your brief." : s.known_as ? `It uses the name of a person that you know at ${s.known_as}. This is a new address.` : [s.name && s.address, s.items[0]?.title].filter(Boolean).join(". ")} act={() => open(s.id)} />
           <div class="ways">
             {#if now?.is === "unknown"}
               <Btn label="Look again" more={s.name || s.address} busy={now.now ? "One moment" : ""} tiny k="b:{s.id}" act={() => void look(s, now.mine)} />
             {:else if now && now.is !== "declined" && (now.is !== now.mine || !asks(now.is))}
-              <!-- No answer of this page to take back. The page of the person has the way on. -->
+              <!-- No answer of this page to take back. The page of the sender has the way on. -->
             {:else if now && now.is !== "declined"}
               <Btn label="Undo" more={s.name || s.address} busy={now.now ? "One moment" : ""} tiny k="b:{s.id}" act={() => void say(s, "decline")} />
             {:else}
               <Btn label="Ask again" more={s.name || s.address} busy={now?.now ? "One moment" : ""} tiny k="a:{s.id}" act={() => void say(s, "reopen")} />
-              <!-- With a name that you know and a new address, the page of the person comes before Accept. -->
+              <!-- With a name that you know and a new address, the page of the sender comes before Accept. -->
               {#if !s.known_as}<Btn label="Accept" more={s.name || s.address} busy={now?.now ? "One moment" : ""} tiny k="b:{s.id}" act={() => void say(s, "accept")} />{/if}
             {/if}
           </div>

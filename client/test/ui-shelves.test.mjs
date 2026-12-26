@@ -566,6 +566,12 @@ test("an empty list and a list that fails say so", async () => {
   broken = false;
   await side.getByRole("button", { name: "Try again" }).click();
   await side.getByText("You have nothing to do, and you wait for nobody.").waitFor();
+  // There is no row to pick, so the page at the right does not ask for it.
+  const pick = page.getByRole("heading", { name: "Pick one on the left." });
+  assert.equal(await pick.count(), 0);
+  await page.unrouteAll({ behavior: "ignoreErrors" });
+  await page.reload();
+  await pick.waitFor();
   await page.close();
 });
 
