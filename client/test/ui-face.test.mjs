@@ -1,4 +1,4 @@
-// The face of who sent a thing in the new look (docs/DESIGN.md, "Faces"): a square is a company or a service, and a circle
+// The face of who sent a thing in the new look (docs/DESIGN.md, "Row"): a square is a company or a service, and a circle
 // is a person. The engine knows which one it is, and each list, the page and the mail show the same face.
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -69,7 +69,11 @@ test("each thing of the brief has the face of its row on its page and at its mai
     await main.locator("[data-mail] .face, .came .face").last().waitFor();
     assert.equal(await look(main.locator(".face").first()), row, `the page of ${id}`);
     const mails = await main.locator("[data-mail] .face, .came .face").evaluateAll((all) => all.map((el) => [el.innerText, el.classList.contains("square")].join()));
-    for (const mail of mails) if (mail.split(",")[0] === row.split(",")[0]) assert.equal(mail, row, `the mail of ${id}`) ?? seen.add(row);
+    // Another person can write in the same conversation, so only the mail with the same letters counts.
+    for (const mail of mails.filter((face) => face.split(",")[0] === row.split(",")[0])) {
+      assert.equal(mail, row, `the mail of ${id}`);
+      seen.add(row);
+    }
   }
   assert.ok([...seen].some((face) => face.endsWith("true")) && [...seen].some((face) => face.endsWith("false")), "the brief of the fixtures has companies and people");
   await page.close();
