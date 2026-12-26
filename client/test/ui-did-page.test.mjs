@@ -9,7 +9,7 @@ const change = (more = {}) => ({
   id: "l-31", verb: "archive", args: {}, state: "applied", at: "2026-11-17T07:00:00Z", error: null, messages: 14, changed: 14, unknown: 0, returned: 0, items: 0, title: null, changeset: "cs-1",
   author: { kind: "triage", name: null, job: null, goal: null }, decided_by: "rule", rule: 5, policy: 3, reason: "Rule 5 (Old newsletters) allows archive.", why: null, can_undo: true, undo_open: false, undone_by: null, undo_of: null, skipped: 0, tried: 0, retry: false, ...more,
 });
-const mail = (n, more = {}) => ({ id: `m-${n}`, thread: `t-${n}`, gone: false, date: "2026-10-17T08:00:00Z", from: { name: `Sender ${n}`, address: `s${n}@example.com` }, subject: `Issue ${n}`, labels: [], state: "changed", can_undo: true, ...more });
+const mail = (n, more = {}) => ({ id: `m-${n}`, thread: `t-${n}`, gone: false, received: "2026-10-17T08:00:00Z", from: { name: `Sender ${n}`, address: `s${n}@example.com` }, subject: `Issue ${n}`, labels: [], state: "changed", can_undo: true, ...more });
 const mails = (n, more) => Array.from({ length: n }, (_, i) => mail(i + 1, more));
 
 /** Open the change. `engine` holds the answers, and a test can change it. A post calls `engine.undo` with the body. `one`: the person has one account. */

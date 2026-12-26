@@ -1,5 +1,5 @@
 // The words of a conversation that a job can read. Pure functions.
-import type { DatedMail } from "../api";
+import type { Summary } from "../api";
 import { subjectOf, type StartMessage } from "../start";
 import { mailLine, type Lined } from "./change";
 import { ago } from "./say";
@@ -29,7 +29,7 @@ export const title = (mails: StartMessage[], none: string): string => ((m) => (m
 /** A conversation that the search found. `first`: the mail to read. */
 export type Hit = { thread: string; subject: string; note: string; first: string };
 /** The conversations of a search, in the order of the list. `bad`: the dangerous mails. Iris never quotes one, so its subject names nothing. */
-export function hits(messages: DatedMail[], bad: string[] = [], now = new Date()): Hit[] {
+export function hits(messages: Summary[], bad: string[] = [], now = new Date()): Hit[] {
   const threads = new Map<string, StartMessage[]>();
   for (const m of messages) threads.set(m.thread, [...(threads.get(m.thread) ?? []), { ...m, readable: !bad.includes(m.id) }]);
   return [...threads].map(([thread, mails]) => {
@@ -46,6 +46,6 @@ export function inOrder(mails: StartMessage[]): StartMessage[] {
 
 /** One of them, as a line. A mail that the job cannot read can be dangerous, so its name says nothing. */
 export function mailOf(m: StartMessage): Omit<Lined, "address"> {
-  const { address, ...line } = mailLine({ ...m, date: m.received, gone: false });
+  const { address, ...line } = mailLine({ ...m, gone: false });
   return m.readable ? line : { ...line, title: address ?? "An unknown sender", sub: "The job cannot read this mail now", face: { icon: "mail", square: true } };
 }

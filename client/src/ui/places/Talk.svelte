@@ -159,7 +159,7 @@
   const mails = $derived.by((): ThreadMail[] => {
     const all = list.map((m): ThreadMail =>
       // The page has the full text of the mail that made the thing.
-      m.id === mail?.id ? { ...entry(mail, marks(m.id)), you: m.you, bad: fake } : { id: m.id, from: m.from, you: m.you, date: m.date, text: m.text ?? "", why: m.text === null && !m.hostile ? "Iris does not have the text of this mail now." : undefined, quotes: marks(m.id), square: firm(m) && !m.you, bad: m.hostile });
+      m.id === mail?.id ? { ...entry(mail, marks(m.id)), you: m.you, bad: fake } : { id: m.id, from: m.from, you: m.you, date: m.received, text: m.text ?? "", why: m.text === null && !m.hostile ? "Iris does not have the text of this mail now." : undefined, quotes: marks(m.id), square: firm(m) && !m.you, bad: m.hostile });
     return apart ? [entry(mail!, marks(mail!.id)), ...all] : all;
   });
   /** The conversation has these too, for example in the bin. The count of the engine does not have a mail in the bin. */

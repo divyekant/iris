@@ -107,7 +107,7 @@ test("a thing to do with a mail of a second conversation: that one is a row of i
 test("a notice that came after the person saw the row stays, because a push ends only what the row had", async () => {
   const world = things();
   const answers = engine(world);
-  const notice = (n) => ({ id: `n-${n}`, rule: 1, rule_name: "Contracts", title: "Iris", text: `Notice ${n}`, created: "2026-11-16T08:00:00Z", message: { id: `m-10${n}`, thread: "t-10", from: { name: "Dana Whitfield", address: "dana@northwind.example" }, date: "2026-11-16T08:00:00Z", subject: "Contract", labels: [] } });
+  const notice = (n) => ({ id: `n-${n}`, rule: 1, rule_name: "Contracts", title: "Iris", text: `Notice ${n}`, created: "2026-11-16T08:00:00Z", message: { id: `m-10${n}`, thread: "t-10", from: { name: "Dana Whitfield", address: "dana@northwind.example" }, received: "2026-11-16T08:00:00Z", subject: "Contract", labels: [] } });
   let list = [notice(1)];
   const page = await start({ ...answers, notices: () => ({ count: list.length, notices: list, next: null }) }, "c-311");
   list = [notice(1), notice(2)];
@@ -197,7 +197,7 @@ test("another window did the thing already: there is no Undo, because this push 
 
 test("another window did the thing already: its notice stays, because this push has no Undo", async () => {
   const world = things();
-  const notice = { id: "n-1", rule: 1, rule_name: "Contracts", title: "Iris", text: "Notice 1", created: "2026-11-16T08:00:00Z", message: { id: "m-103", thread: "t-10", from: { name: "Dana Whitfield", address: "dana@northwind.example" }, date: "2026-11-16T08:00:00Z", subject: "Contract", labels: [] } };
+  const notice = { id: "n-1", rule: 1, rule_name: "Contracts", title: "Iris", text: "Notice 1", created: "2026-11-16T08:00:00Z", message: { id: "m-103", thread: "t-10", from: { name: "Dana Whitfield", address: "dana@northwind.example" }, received: "2026-11-16T08:00:00Z", subject: "Contract", labels: [] } };
   const page = await start({ ...engine(world), notices: { count: 1, notices: [notice], next: null } }, "c-311");
   await page.answers["POST items/c-311/close"](null, { seen: [] });
   await page.push(row(page, "c-311"), 140, 0);

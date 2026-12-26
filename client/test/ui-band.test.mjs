@@ -1,7 +1,7 @@
 // The band of the new look in a browser (client/src/ui/parts/Band.svelte): Iris is stopped, and Iris does not answer.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { DESKTOP, misfits, PHONE, serve } from "./ui-page.mjs";
+import { atPress, DESKTOP, misfits, PHONE, serve } from "./ui-page.mjs";
 
 const { browser, base, start: open } = await serve("band");
 const NOW = "2026-11-16T09:05:00Z";
@@ -232,7 +232,7 @@ test("an engine that does not say if it is stopped: the band comes after the sec
   assert.equal(await band(page).count(), 0);
   await page.clock.runFor(5000);
   await says(page, "Iris does not know if it is stopped.");
-  page.at.fails = {};
+  await atPress(page, () => (page.at.fails = {}));
   await press(page, "Check again");
   await band(page).waitFor({ state: "detached" });
   await end(page);

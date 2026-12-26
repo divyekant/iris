@@ -75,7 +75,7 @@ const untold = (mail: Message): string | undefined =>
 
 /** The mail for `Thread`. Its sender chose `date`, so the page has the date of the mail provider. */
 export const entry = (mail: Message, said: string[] = [], square = firm(mail), plain = false, shut = false): ThreadMail => ({
-  id: mail.id, from: mail.from, date: mail.received ?? mail.date, text: mail.text ?? "", why: untold(mail), quotes: said, address: true, square, plain, shut, bad: distrusted({ mail }),
+  id: mail.id, from: mail.from, date: mail.received, text: mail.text ?? "", why: untold(mail), quotes: said, address: true, square, plain, shut, bad: distrusted({ mail }),
 });
 
 /** The one page that a mail wants you to open, or undefined. A mail that Iris does not trust has none. */

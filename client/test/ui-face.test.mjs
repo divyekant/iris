@@ -1,5 +1,5 @@
 // The face of who sent a thing in the new look (docs/DESIGN.md, "Row"): a square is a company or a service, and a circle
-// is a person. The engine knows which one it is, and each list, the page and the mail show the same face.
+// is a person. The engine knows which one it is, and each list, the page and the mail show the same face, and the same day.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { load } from "./render.mjs";
@@ -10,23 +10,35 @@ const brief = await load("/src/ui/brief.ts");
 const find = await load("/src/ui/find.ts");
 const did = await load("/src/ui/did.ts");
 const change = await load("/src/ui/change.ts");
+const say = await load("/src/ui/say.ts");
 const { start, at } = await serve("ui-face");
 
 const NOW = new Date("2026-11-16T09:05:00Z");
-const mail = (sender_kind, from = { name: "Harbor Clinic", address: "no-reply@clinic.example" }) => ({ id: "m-1", thread: "t-1", date: NOW.toISOString(), from, subject: "Hello", labels: ["INBOX"], sender_kind });
-/** The face of this mail in each list that has a row for a mail. */
-const lists = (m) => {
+const mail = (sender_kind, from = { name: "Harbor Clinic", address: "no-reply@clinic.example" }) => ({ id: "m-1", thread: "t-1", date: "2031-01-01T00:00:00Z", received: "2026-11-14T08:12:00Z", from, subject: "Hello", labels: ["INBOX"], sender_kind });
+/** The row of this mail in each list that has one. */
+const rows = (m) => {
   const sources = { brief: { ...fx.answer("/brief"), signals: { count: 0, items: [] }, conversations: { count: 0, items: [] }, you_owe: { count: 0, items: [] }, owed_to_you: { count: 0, items: [] } } };
-  const row = (more, id) => brief.groups({ ...sources, ...more }, NOW).flatMap((g) => g.things).find((t) => t.id === id).face;
+  const row = (more, id) => brief.groups({ ...sources, ...more }, NOW).flatMap((g) => g.things).find((t) => t.id === id);
   return {
-    find: find.mailRow(m, false, NOW).face,
-    watch: find.watchRow({ id: "w-1", text: "hello", state: "arrived", arrived: m.date, message: m }, NOW).face,
-    "watch in the brief": row({ watches: [{ id: "w-1", text: "hello", state: "arrived", arrived: m.date, message: m }] }, "w-1"),
-    "notice in the brief": row({ notices: { count: 1, next: null, notices: [{ id: "n-1", title: m.from.name, text: m.subject, created: m.date, checked: true, message: m }] } }, "n-1"),
-    "mail of a change": did.mailRow({ ...m, gone: false, state: "changed" }, NOW).face,
-    "mail of a request": change.mailLine({ ...m, gone: false }).face,
+    find: find.mailRow(m, false, NOW),
+    watch: find.watchRow({ id: "w-1", text: "hello", state: "arrived", arrived: m.received, message: m }, NOW),
+    "watch in the brief": row({ watches: [{ id: "w-1", text: "hello", state: "arrived", arrived: m.received, message: m }] }, "w-1"),
+    "notice in the brief": row({ notices: { count: 1, next: null, notices: [{ id: "n-1", title: m.from.name, text: m.subject, created: m.received, checked: true, message: m }] } }, "n-1"),
+    "mail of a change": did.mailRow({ ...m, gone: false, state: "changed" }, NOW),
+    "mail of a request": change.mailLine({ ...m, gone: false }),
   };
 };
+const lists = (m) => Object.fromEntries(Object.entries(rows(m)).map(([list, { face }]) => [list, face]));
+
+test("each list shows the day when a mail came, and never the date that its sender wrote", () => {
+  const day = ({ sub = "", when = "", date }) => (date ? say.ago(date, NOW) : `${sub} ${when}`);
+  for (const [list, row] of Object.entries(rows(mail("person")))) {
+    assert.match(day(row), /Nov 14/, list);
+    assert.ok(!JSON.stringify(row).includes("2031"), list);
+  }
+  // The mail provider gave no date. Then no list has the date of the sender in its place.
+  for (const [list, row] of Object.entries(rows({ ...mail("person"), received: null }))) assert.ok(!/2031/.test(JSON.stringify(row) + day(row)), list);
+});
 
 test("a mail has a square from a company or a service and a circle from each other sender, in each list", () => {
   for (const kind of ["service", "person", "stranger", "hostile"]) {
@@ -103,4 +115,27 @@ test("the page of a mail that came has the face of the newest read: the mail, an
     assert.deepEqual(page.errors, []);
     await page.close();
   }
+});
+
+test("a dangerous mail has the same face in the list of the dangerous mails and on its page, also from a service", async () => {
+  // Iris knows the address of the first mail as a service. The others keep the kind that the engine gives.
+  let known;
+  const kind = (m) => (m.id === (known ??= m.id) ? { ...m, sender_kind: "service" } : m);
+  const page = await at(DESKTOP, { held: (all) => ({ ...all, messages: all.messages.map(kind) }) }, "#/find/held");
+  const rows = page.locator("main .list .face");
+  await rows.nth(1).waitFor();
+  page.answers[`messages/${known}`] = kind;
+  const look = (face) => face.evaluate((el) => [el.innerText, el.classList.contains("square")].join());
+  const list = [await look(rows.nth(0)), await look(rows.nth(1))];
+  assert.deepEqual(list.map((face) => face.split(",")[1]), ["true", "false"]);
+  for (const [n, row] of list.entries()) {
+    await rows.nth(n).click();
+    const mail = page.locator("main [data-mail] .face");
+    await mail.waitFor();
+    assert.equal(await look(mail), row, `mail ${n + 1}`);
+    await page.goBack();
+    await rows.nth(1).waitFor();
+  }
+  assert.deepEqual(page.errors, []);
+  await page.close();
 });

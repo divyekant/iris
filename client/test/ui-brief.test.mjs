@@ -20,7 +20,7 @@ const todo = (n, more = {}) => ({ id: `c-${n}`, form: "commitment", status: "ope
 const setAside = (...things) => ({ count: things.length, things: things.map(([id, until, title = `Task ${id.slice(2)}`]) => ({ id, title, until, since: null })).sort((a, b) => (a.until < b.until ? -1 : 1)), next: null, away: {} });
 const talk = (n, more = {}) => ({ id: `v-${n}`, form: "conversation", status: "active", title: `Talk ${n}`, thread: `t-${n}`, participants: [you, dana], latest: { at: "2026-11-15T09:00:00Z", from: dana, snippet: "Are you there?" }, sources: src(n), created: "2026-11-15T09:00:00Z", ...more });
 const alert = (n, more = {}) => ({ id: `s-${n}`, form: "signal", status: "active", title: `Alert ${n}`, kind: "security", issuer: { kind: "sender", sender: "p-9", name: "Example Bank" }, sources: src(n), created: "2026-11-16T08:00:00Z", ...more });
-const mail = (n, more = {}) => ({ id: `m-${n}`, thread: `t-${n}`, date: "2026-11-16T08:12:00Z", from: { name: "Harbor Clinic", address: "desk@clinic.example" }, subject: `Subject ${n}`, labels: [], ...more });
+const mail = (n, more = {}) => ({ id: `m-${n}`, thread: `t-${n}`, received: "2026-11-16T08:12:00Z", from: { name: "Harbor Clinic", address: "desk@clinic.example" }, subject: `Subject ${n}`, labels: [], ...more });
 const gate = (...senders) => ({ count: senders.length, senders, next: null });
 const person = (n, items, more = {}) => ({ id: `p-${n}`, name: `Person ${n}`, address: `p${n}@x.example`, count: items.length, items, ...more });
 
@@ -72,7 +72,7 @@ test("one mail is one row, and its notice moves the row up", () => {
   const brief = { ...empty, you_owe: section(todo(1), todo(2, { due: { date: "2026-11-16", strict: false } })), conversations: section(talk(1), talk(3), talk(4)) };
   assert.deepEqual(seen({ brief }), { Now: "c-2", "Can wait": "c-1 v-3 v-4" });
   const notice = (n, thread, more = {}) => ({ id: `n-${n}`, rule: 7, rule_name: "r", title: "Harbor Clinic", text: `Subject ${thread}`, created: "2026-11-16T08:13:00Z", message: mail(thread), ...more });
-  const watch = (n, thread, more = {}) => ({ id: `w-${n}`, text: "visa", created: "2026-11-10T09:00:00Z", state: "arrived", arrived: "2026-11-16T08:30:00Z", message: mail(thread, { date: "2026-11-16T08:29:00Z" }), ...more });
+  const watch = (n, thread, more = {}) => ({ id: `w-${n}`, text: "visa", created: "2026-11-10T09:00:00Z", state: "arrived", arrived: "2026-11-16T08:30:00Z", message: mail(thread, { received: "2026-11-16T08:29:00Z" }), ...more });
   const list = [notice(1, 1), notice(2, 2), notice(3, 9), notice(5, 8, { job: "j-1" })];
   const sources = { brief, questions: [], notices: { count: 4, notices: list }, watches: [watch(1, 3), watch(2, 9), watch(3, 7, { state: "waits", message: null }), watch(4, 0, { message: null })] };
   // t-1 and t-3 go up. t-2 is due today, so it stays in "Now". t-9 came with a watch and a notice: one row.
@@ -567,7 +567,7 @@ test("each kind that the person set aside has its own row, opens its own page, a
   const job = (n) => ({ id: `j-${n}`, goal: `Goal ${n}`, created: "2026-11-16T08:00:00Z", updated: "2026-11-16T08:00:00Z", state: "needs_you" });
   const change = (n) => ({ id: `cs-${n}`, revision: 1, author: { kind: "agent", name: "Claude Code" }, why: null, created: "", submitted: "", state: "open", actions: [{ n: 1, revision: 1, verb: "archive", args: {}, targets: {}, resolved: { messages: ["m-1"] }, decision: { state: "in_review" } }] });
   const matter = (n) => ({ id: `g-${n}`, title: `Topic ${n}`, state: "proposed", items: ["c-7"], additions: [], created: "2026-11-16T08:00:00Z" });
-  const watch = (n) => ({ id: `w-${n}`, text: "visa", created: "2026-11-10T09:00:00Z", state: "arrived", arrived: "2026-11-16T08:30:00Z", message: { id: "m-8", thread: "t-8", from: { name: "Dana", address: "dana@example.com" }, date: "2026-11-16T08:29:00Z", subject: "Visa" } });
+  const watch = (n) => ({ id: `w-${n}`, text: "visa", created: "2026-11-10T09:00:00Z", state: "arrived", arrived: "2026-11-16T08:30:00Z", message: { id: "m-8", thread: "t-8", from: { name: "Dana", address: "dana@example.com" }, received: "2026-11-16T08:29:00Z", subject: "Visa" } });
   const proposal = (n) => ({ id: n, kind: "choices", approvals: 4, rule: { name: `Rule ${n}` } });
   const notice = (n, job) => ({ id: `n-${n}`, job, title: "Iris", text: `Job ${job} asks`, created: "2026-11-16T08:00:00Z", message: null });
   const notices = { count: 1, notices: [notice(1, "j-8")] };
@@ -595,8 +595,8 @@ test("an older answer of the gate: a new person that the person set aside stands
 test("a watch that is in Later leaves the notice of a rule for the same mail, and what another person owes is no task", () => {
   const until = "2026-11-19";
   const m = mail(8);
-  const watches = [{ id: "w-6", text: "visa", created: "2026-11-10T09:00:00Z", state: "arrived", arrived: m.date, message: m }];
-  const notice = (n, message) => ({ id: `n-${n}`, title: "Iris", text: `Notice ${n}`, created: m.date, message });
+  const watches = [{ id: "w-6", text: "visa", created: "2026-11-10T09:00:00Z", state: "arrived", arrived: m.received, message: m }];
+  const notice = (n, message) => ({ id: `n-${n}`, title: "Iris", text: `Notice ${n}`, created: m.received, message });
   const notices = { count: 30, notices: [notice(1, m), notice(2, mail(9))] };
   const list = (later) => groups({ brief: { ...empty, later }, watches, notices }, NOW).map((g) => [g.name, g.things.map((t) => t.id).join(" "), g.count]);
   assert.deepEqual(list(setAside()), [["Just in", "w-6 n-2", 30]]);

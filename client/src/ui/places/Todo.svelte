@@ -57,7 +57,7 @@
   });
   async function dated(sum: ItemSummary): Promise<Whole["summary"]> {
     const mail = (await maybe<{ messages: Target[] }>(`messages?ids=${encodeURIComponent(sum.based_on)}`))?.messages[0];
-    return { ...sum, upTo: mail && !mail.gone ? mail.date : null };
+    return { ...sum, upTo: mail && !mail.gone ? mail.received : null };
   }
   const fresh = opened(doc);
   const it = $derived(doc.status === 404 ? undefined : doc.data);

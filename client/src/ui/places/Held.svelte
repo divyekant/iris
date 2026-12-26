@@ -1,9 +1,10 @@
 <!-- The mails that Iris keeps out of the brief (docs/specs/2026-12-25-new-look.md), of any age, newest first. Each one opens its page, which says why. -->
 <script lang="ts">
   import { tick } from "svelte";
-  import { get, own, type DatedMail } from "../../api";
+  import { get, own, type Summary } from "../../api";
   import { capital, count } from "../../format";
   import { live, type Live } from "../load.svelte.ts";
+  import { firm } from "../mail";
   import { reach, STEP } from "../more";
   import { open } from "../nav.svelte.ts";
   import Btn from "../parts/Btn.svelte";
@@ -11,11 +12,11 @@
   import Old from "../parts/Old.svelte";
   import Page from "../parts/Page.svelte";
 
-  type Mails = { count: number; messages: DatedMail[]; next: string | null };
+  type Mails = { count: number; messages: Summary[]; next: string | null };
   const FIRST = 12;
   const page = (limit: number, after: string | null) => get<Mails>(`held?limit=${limit}${after ? `&after=${after}` : ""}`);
   /** `more` below `list`. A mail can move between two answers, so each one has one place. */
-  const join = (list: DatedMail[], more: Mails): Mails => ({ ...more, messages: [...new Map([...list, ...more.messages].map((m) => [m.id, m])).values()] });
+  const join = (list: Summary[], more: Mails): Mails => ({ ...more, messages: [...new Map([...list, ...more.messages].map((m) => [m.id, m])).values()] });
   /** The first `want` mails of now, because another tab can let a mail in, and a new one can come. The person comes back to as many as this page had. */
   async function read(want = Math.max(FIRST, thing.data?.messages.length ?? 0)): Promise<Mails> {
     let list: Mails = { count: 0, messages: [], next: null };
@@ -66,7 +67,7 @@
     {/if}
     <div class="list" bind:this={list}>
       {#each mails.messages as mail (mail.id)}
-        <Old from={mail.from} bad date={mail.received} text={mail.subject || "No subject"} act={() => open(mail.id)} />
+        <Old from={mail.from} square={firm(mail)} bad date={mail.received} text={mail.subject || "No subject"} act={() => open(mail.id)} />
       {/each}
     </div>
     {#if left}<p class="note"><Btn label="Show {Math.min(left, STEP)} more" busy={busy ? "One moment" : ""} act={more} /></p>{/if}

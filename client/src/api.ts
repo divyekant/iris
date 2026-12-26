@@ -228,7 +228,10 @@ export type Address = { name?: string | null; address?: string | null };
 export type Summary = {
   id: string;
   thread: string;
+  /** The date of the header. The sender chooses it, so no page of the new look shows it. */
   date: string | null;
+  /** The date of the mail provider: the day when the mail came. */
+  received: string | null;
   from: Address;
   subject: string | null;
   labels: string[];
@@ -247,14 +250,9 @@ export type ListedMail = (Summary & { gone: false; hostile?: boolean; held?: boo
 export type AskSource = { n: number; quote: string | null; message: Summary; stranger: boolean };
 export type AskAnswer = { answer: string | null; sources: AskSource[]; read: number; cost_micro_usd: number | null };
 
-/** A mail of `held`, of `search` and of a preview of a job. `received` is the date of the mail provider, because the sender chooses `date`. */
-export type DatedMail = Summary & { received: string | null };
-
 export type Message = Summary & {
   /** The account that has the mail (`a-1`). An older engine leaves it out. */
   account?: string;
-  /** The date of the mail provider. The sender chooses `date`. */
-  received: string | null;
   /** The To and Cc headers as text, or null. */
   to: string | null;
   cc: string | null;
@@ -586,7 +584,9 @@ export type ReplyStart = {
     from: Address;
     /** As in a `Summary`. */
     sender_kind?: Summary["sender_kind"];
+    /** As in a `Summary`: the new look shows `received`. */
     date: string | null;
+    received: string | null;
     to: string | null;
     you: boolean;
     hostile: boolean;

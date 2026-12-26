@@ -14,7 +14,7 @@ const store = (place, value) => (value === undefined ? JSON.parse(window.session
 const dana = { name: "Dana Whitfield", address: "dana@acme.example" };
 const START = {
   account: "a-1", parent: { id: "m-9", from: dana, date: "2026-11-17T09:12:00Z", text: "Can you sign?" }, to: [dana.address], cc: [], all: [], subject: "Re: Contract", topic: "Contract",
-  conversation: [{ id: "m-9", from: dana, date: "2026-11-17T09:12:00Z", to: "you@example.com", you: false, hostile: false, text: "Can you sign?", cut: false }], earlier: 0,
+  conversation: [{ id: "m-9", from: dana, received: "2026-11-17T09:12:00Z", to: "you@example.com", you: false, hostile: false, text: "Can you sign?", cut: false }], earlier: 0,
 };
 const DRAFT = { draft: "d-7", account: "a-2", thread: null, to: ["sam@new.example"], cc: ["lena@new.example"], bcc: [], subject: "The quote", body: "Hi Sam", attachments: [{ sha256: "aa", name: "quote.pdf", type: "application/pdf", size: 2048 }], change: "update" };
 

@@ -100,6 +100,22 @@ export async function serve(name) {
   return { browser, base, start, at };
 }
 
+/**
+ * Runs `act` at the next press of a button, before an answer of the engine that comes after it. A page that reads again by
+ * its clock can take away the button when the answer changes first. So the answer changes with the press, not before.
+ */
+export async function atPress(page, act) {
+  await page.evaluate(() => addEventListener("click", () => (window.pressed = true), { capture: true, once: true }));
+  let ran = false;
+  await page.route("**/api/**", async (route) => {
+    if (!ran && (await page.evaluate(() => window.pressed)) && !ran) {
+      ran = true;
+      act();
+    }
+    await route.fallback();
+  });
+}
+
 /** Give the page of a phone a finger: `page.push` and `page.lift`. */
 export async function finger(page) {
   const wire = await page.context().newCDPSession(page);

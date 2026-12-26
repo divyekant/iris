@@ -141,6 +141,7 @@ async fn answers_with_the_summary_of_each_source() {
                     "id": "m-1",
                     "thread": "t-1",
                     "date": "2026-11-06T21:20:00Z",
+                    "received": "2026-11-06T21:20:00Z",
                     "from": {"name": "Example Air", "address": "noreply@airline.example"},
                     "subject": "Your booking confirmation",
                     "labels": [],

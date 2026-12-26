@@ -58,7 +58,7 @@ test("a row does not move when a notice comes for its mail, or when the engine o
   const groups = () => page.locator(".list .group h2").allInnerTexts();
   const now = async () => [await groups(), await rows(page), await title(page)];
   assert.deepEqual(await now(), before);
-  const notice = { id: "n-1", rule: 1, rule_name: "", title: "x", text: "y", created: NOW, message: { id: "m-2", thread: "t-2", date: NOW, from: { name: "Dana", address: "dana@northwind.example" }, subject: "Task 2", labels: [] } };
+  const notice = { id: "n-1", rule: 1, rule_name: "", title: "x", text: "y", created: NOW, message: { id: "m-2", thread: "t-2", received: NOW, from: { name: "Dana", address: "dana@northwind.example" }, subject: "Task 2", labels: [] } };
   page.answers = { ...owe(1, 2), notices: { count: 1, notices: [notice], next: null } };
   await page.clock.runFor(MINUTE);
   await page.getByRole("button", { name: "1 new thing came in. Show it" }).waitFor();
@@ -222,7 +222,7 @@ test("an answered thing stays away while the list does not load, and is new when
 });
 
 test("a list that does not load keeps an answer only when it still has the thing", async () => {
-  const told = { count: 1, notices: [{ id: "n-7", rule: 1, rule_name: "", title: "Dana", text: "The contract", created: NOW, message: { id: "m-2", thread: "t-2", date: NOW, from: { name: "Dana", address: "dana@northwind.example" }, subject: "The contract", labels: [] } }], next: null };
+  const told = { count: 1, notices: [{ id: "n-7", rule: 1, rule_name: "", title: "Dana", text: "The contract", created: NOW, message: { id: "m-2", thread: "t-2", received: NOW, from: { name: "Dana", address: "dana@northwind.example" }, subject: "The contract", labels: [] } }], next: null };
   const page = await start(DESKTOP, { ...owe(1, 2, 3), notices: told }, "#/brief/c-2");
   await page.locator("[data-k='r:c-2']").waitFor();
   const done = () =>

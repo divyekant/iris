@@ -2,7 +2,7 @@
 // of the list (docs/specs/2026-12-25-new-look.md, "Find").
 import { access } from "../access.svelte.ts";
 import { today } from "../act";
-import { get, type AskSource, type DatedMail, type Item, type Matter, type Page, type Summary } from "../api";
+import { get, type AskSource, type Item, type Matter, type Page, type Summary } from "../api";
 import { unexpired } from "../format";
 import { parts, type Turn } from "../ask.svelte.ts";
 import type { Watch } from "../watches";
@@ -46,15 +46,15 @@ export function wanted(text: string): string {
 }
 
 /** The answer of `GET /api/search`: the newest mail first. `hostile` has the IDs of the dangerous ones. `watch` is the watch that waits for the same search. */
-export type Hits = { messages: DatedMail[]; hostile?: string[]; watch?: string | null };
+export type Hits = { messages: Summary[]; hostile?: string[]; watch?: string | null };
 
 /** The row of a mail. A dangerous mail says so, and shows its address, because its name proves nothing. */
-export function mailRow(mail: Summary & Partial<DatedMail>, bad = false, now = new Date()): Thing {
+export function mailRow(mail: Summary, bad = false, now = new Date()): Thing {
   const who = sender(mail.from, mail.labels.includes("SENT"), bad, firm(mail));
   return {
     id: mail.id,
     title: mail.subject || "(no subject)",
-    sub: [who.name, ago(mail.received === undefined ? mail.date : mail.received, now)].filter(Boolean).join(", "),
+    sub: [who.name, ago(mail.received, now)].filter(Boolean).join(", "),
     face: bad ? { ...who.face, tone: "new" } : who.face,
     chip: bad ? { text: "Dangerous", tone: "bad" } : undefined,
   };

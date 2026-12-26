@@ -11,7 +11,7 @@
   import type { ChipLook, FaceLook, Push } from "./types";
 
   let {
-    id, title, sub = "", face, chip, act, on = false, calm = false, said = false, quick, push,
+    id, title, sub = "", face, chip, act, on = false, calm = false, said = false, note, quick, push,
   }: {
     id: string;
     title: string;
@@ -25,6 +25,8 @@
     calm?: boolean;
     /** The second line is a sentence of a mail: it can take two lines. */
     said?: boolean;
+    /** What Iris says about the row itself, on a line of its own under the others. */
+    note?: string;
     /** A button of its own at the end of the row, 120px wide, such as the copy of a code. */
     quick?: Snippet;
     push?: Push;
@@ -82,6 +84,7 @@
     <span class="words">
       <strong><Name text={title} /></strong>
       {#if sub}<small class="fine" class:said>{#if typeof sub === "string"}{sub}{:else}{@render sub()}{/if}</small>{/if}
+      {#if note}<small class="fine">{note}</small>{/if}
     </span>
     {#if quick}<span class="room"></span>{:else if chip && !calm}<Chip {...chip} />{/if}
   </button>

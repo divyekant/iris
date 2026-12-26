@@ -424,11 +424,18 @@ async fn a_reply_names_the_newest_mail() {
     let kind =
         |v: &Value| v["conversation"].as_array().unwrap().last().unwrap()["sender_kind"].clone();
     assert_eq!(kind(&v), "stranger");
-    let sender = |sql: &str| s.write(|tx| Ok(tx.execute(sql, [])?)).unwrap();
-    sender("INSERT INTO sender(address, kind) VALUES ('priya@example.com', 'service')");
+    let write = |sql: &str| s.write(|tx| Ok(tx.execute(sql, [])?)).unwrap();
+    write("INSERT INTO sender(address, kind) VALUES ('priya@example.com', 'service')");
+    write("UPDATE header SET date = 4000000000000");
     let (_, v) = call(&s, "GET", "/api/threads/t-1/reply", None).await;
     assert_eq!(kind(&v), "service");
-    sender("DELETE FROM sender");
+    write("DELETE FROM sender");
+    // The sender chooses `date`, so each mail also says when it came (issue #1372).
+    let mail = v["conversation"].as_array().unwrap().last().unwrap();
+    let (_, one) = call(&s, "GET", "/api/messages/m-2", None).await;
+    assert_eq!(mail["date"], "2096-10-02T07:06:40Z");
+    assert!(mail["received"].is_string());
+    assert_eq!(mail["received"], one["received"]);
     let reply = |parent: &str| {
         json!({"thread": "t-1", "parent": parent, "to": ["priya@example.com"], "cc": [],
                "body": "Yes.\n", "key": KEY, "flags": ["new_recipient", "first_contact"]})

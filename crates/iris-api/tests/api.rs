@@ -630,12 +630,89 @@ async fn each_mail_of_a_list_has_the_kind_of_its_sender() {
         .map(|m| m["sender_kind"].clone())
         .collect();
     assert_eq!(kinds, ["service", "person", "stranger"]);
-    let (_, v) = get(&store, "/api/search?q=&limit=200").await;
-    for m in v["messages"].as_array().unwrap() {
-        let id = m["id"].as_str().unwrap();
-        let one = get(&store, &format!("/api/messages/{id}")).await.1;
-        assert_eq!(m["sender_kind"], one["sender_kind"], "{id}");
+    // The sender chooses the date of the header, so each list also says when
+    // the mail came, as the page of the mail does (issue #1372).
+    exec(&store, "UPDATE header SET date = 4000000000000", []);
+    exec(
+        &store,
+        "UPDATE message SET internal_date = NULL WHERE id = 3",
+        [],
+    );
+    let (_, search) = get(&store, "/api/search?q=&limit=200").await;
+    let (_, some) = get(&store, "/api/messages?ids=m-1,m-2,m-3").await;
+    for v in [search, some] {
+        for m in v["messages"].as_array().unwrap() {
+            let id = m["id"].as_str().unwrap();
+            let one = get(&store, &format!("/api/messages/{id}")).await.1;
+            assert_eq!(m["sender_kind"], one["sender_kind"], "{id}");
+            assert_eq!(m["date"], "2096-10-02T07:06:40Z", "{id}");
+            assert_eq!(m["received"], one["received"], "{id}");
+            assert_eq!(m["received"].is_string(), id != "m-3", "{id}");
+        }
     }
+}
+
+/// A full list has both things of a possible duplicate pair, so it says which
+/// one is there again (issue #1331).
+#[tokio::test]
+async fn a_full_list_says_which_thing_is_there_again() {
+    let dir = temp("again");
+    let (store, _) = filled(&dir);
+    let made: Vec<i64> = [(2, "new"), (1, "new"), (1, "new"), (1, "new")]
+        .into_iter()
+        .zip(1..)
+        .map(|((mail, status), n)| {
+            let doc = json!({"type": "receipt", "issuer": party("p-1"), "fields": {}});
+            add_item(&store, "record", status, mail, n, doc)
+        })
+        .collect();
+    let id = |n: usize| format!("r-{}", made[n]);
+    let list = |query: &'static str| {
+        let store = &store;
+        async move {
+            let path = format!("/api/items?form=record&type=receipt{query}");
+            get(store, &path).await.1
+        }
+    };
+    let all = list("").await;
+    assert_eq!(all["items"].as_array().unwrap().len(), 4);
+    assert_eq!(all["duplicates"], Value::Null);
+    for n in [2, 3] {
+        exec(
+            &store,
+            "UPDATE item SET duplicate_of = ?1 WHERE id = ?2",
+            [made[1], made[n]],
+        );
+    }
+    let all = list("").await;
+    assert_eq!(all["items"].as_array().unwrap().len(), 4);
+    assert_eq!(all["duplicates"], json!({ id(1): [id(3), id(2)] }));
+    // The older one can stand on another page.
+    let mut marks = Vec::new();
+    let mut next = String::new();
+    loop {
+        let path = format!("/api/items?form=record&limit=1{next}");
+        let page = get(&store, &path).await.1;
+        marks.push((page["items"][0]["id"].clone(), page["duplicates"].clone()));
+        match page["next"].as_str() {
+            Some(id) => next = format!("&before={id}"),
+            None => break,
+        }
+    }
+    marks.retain(|(_, marks)| !marks.is_null());
+    assert_eq!(
+        marks,
+        [3, 2].map(|n| (json!(id(n)), json!({ id(1): [id(n)] })))
+    );
+    // With no older one in a list, the newer ones are no duplicates.
+    exec(
+        &store,
+        "UPDATE item SET status = 'gone' WHERE id = ?1",
+        [made[1]],
+    );
+    let all = list("").await;
+    assert_eq!(all["items"].as_array().unwrap().len(), 3);
+    assert_eq!(all["duplicates"], Value::Null);
 }
 
 /// `service` is true when the other side of a commitment or of a conversation

@@ -1,7 +1,7 @@
 //! The read functions of the local API. The HTTP handlers and the read verbs
 //! of the `iris` program call the same functions, so both give the same data.
 
-use std::path::PathBuf;
+use std::{collections::BTreeMap, path::PathBuf};
 
 use iris_store::{format_id, parse_id, Kind, Store};
 use rusqlite::{params, types::Value as SqlValue, Connection, OptionalExtension};
@@ -161,7 +161,13 @@ pub struct Address {
 pub struct MessageSummary {
     pub id: String,
     pub thread: String,
+    /// The date of the header. The sender chooses it, so a screen shows
+    /// `received`.
     pub date: Option<String>,
+    /// The date of the mail provider. `None` when the provider gave none.
+    /// Each list has it, so a list and the page of the mail show the same day
+    /// (issue #1372).
+    pub received: Option<String>,
     pub from: Address,
     pub subject: Option<String>,
     pub labels: Vec<String>,
@@ -179,9 +185,6 @@ pub struct Message {
     pub summary: MessageSummary,
     /// The account that has the message (`a-1`).
     pub account: String,
-    /// The date of the mail provider. The sender chooses `date`, so a screen
-    /// shows this one for hostile mail. `None` when the provider gave none.
-    pub received: Option<String>,
     pub to: Option<String>,
     pub cc: Option<String>,
     /// The clean text (specification 1, section 7.2). `None` before the
@@ -391,6 +394,12 @@ pub struct Page {
     /// more: the time when Iris made the item). The sender chooses the
     /// date of the header, so a list by date must not use that one.
     pub mailed: serde_json::Map<String, Value>,
+    /// Possible duplicates (specification 1, section 7.5): for an item, the
+    /// IDs of the newer items of this page with `duplicate_of` set to it. The
+    /// brief shows such a pair once. This list has each of them, so a screen
+    /// can say which one is there again (issue #1331).
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub duplicates: BTreeMap<String, Vec<Value>>,
 }
 
 /// A filter of [`items`]. Each field that is `None` matches each item.
@@ -548,7 +557,7 @@ pub fn search(store: &Store, text: &str, limit: u32) -> Result<Vec<MessageSummar
 /// The answer of `GET /api/search`.
 #[derive(Debug, Serialize)]
 pub struct Found {
-    pub messages: Vec<DatedMail>,
+    pub messages: Vec<MessageSummary>,
     /// The IDs of the hits that are hostile mail (`hostile_mail!`). A screen
     /// must not show the name that such a sender gives itself.
     pub hostile: Vec<String>,
@@ -580,7 +589,7 @@ pub fn find(store: &Store, text: &str, open: bool, limit: u32) -> Result<Found> 
                 hostile.push(format!("m-{id}"));
             }
         }
-        let messages = dated(c, &ids)?;
+        let messages = summaries(c, &ids)?;
         let watch = iris_store::waiting_watch(c, text)?.map(|id| format!("w-{id}"));
         Ok(Found {
             messages,
@@ -590,21 +599,12 @@ pub fn find(store: &Store, text: &str, open: bool, limit: u32) -> Result<Found> 
     })?)
 }
 
-/// One mail of a list: its summary, and when it came.
-#[derive(Debug, Serialize)]
-pub struct DatedMail {
-    #[serde(flatten)]
-    pub summary: MessageSummary,
-    /// As [`Message::received`].
-    pub received: Option<String>,
-}
-
 /// One page of [`held`].
 #[derive(Debug, Serialize)]
 pub struct HeldList {
     /// The count of all hostile mail that is not gone, of any age.
     pub count: i64,
-    pub messages: Vec<DatedMail>,
+    pub messages: Vec<MessageSummary>,
     /// The `after` value of the next page (an `m-` ID), or `None` on the last
     /// page.
     pub next: Option<String>,
@@ -672,7 +672,7 @@ pub fn held(store: &Store, limit: u32, after: Option<&str>) -> Result<HeldList> 
         page.truncate(limit as usize);
         Ok(Ok(HeldList {
             count,
-            messages: dated(c, &page)?,
+            messages: summaries(c, &page)?,
             next: page
                 .last()
                 .filter(|_| more)
@@ -681,24 +681,18 @@ pub fn held(store: &Store, limit: u32, after: Option<&str>) -> Result<HeldList> 
     })?
 }
 
-/// The messages `ids`, in order, each with when it came. A message that the
-/// sync marked gone after the search is left out.
-fn dated(c: &Connection, ids: &[i64]) -> rusqlite::Result<Vec<DatedMail>> {
+/// The summaries of the messages `ids`, in order. A message that the sync
+/// marked gone after the search is left out.
+pub(crate) fn summaries(c: &Connection, ids: &[i64]) -> rusqlite::Result<Vec<MessageSummary>> {
     let mut out = Vec::with_capacity(ids.len());
     for &id in ids {
         if let Some((summary, more)) = message_row(c, id)? {
             if !more.gone {
-                let received = more.received;
-                out.push(DatedMail { summary, received });
+                out.push(summary);
             }
         }
     }
     Ok(out)
-}
-
-/// The summaries of the messages `ids`, as [`dated`].
-pub(crate) fn summaries(c: &Connection, ids: &[i64]) -> rusqlite::Result<Vec<MessageSummary>> {
-    Ok(dated(c, ids)?.into_iter().map(|m| m.summary).collect())
 }
 
 /// One message by its `m-` ID, also when it is gone.
@@ -870,7 +864,10 @@ pub fn items(store: &Store, filter: &Filter, limit: u32) -> Result<Page> {
     let (outer, inner) = (date("item"), date("i"));
     let items = store.read(|c| {
         let mut st = c.prepare(&format!(
-            "SELECT id, form, status, doc, {MATTER}, {ready}, {mailed} AS mailed FROM item
+            "SELECT id, form, status, doc, {MATTER}, {ready}, {mailed} AS mailed,
+                    (SELECT o.id FROM item o WHERE o.id = item.duplicate_of
+                       AND o.status != 'gone' AND NOT {hostile}) AS original
+             FROM item
              WHERE (?1 IS NULL OR form = ?1)
                AND (status = ?2 OR (?2 IS NULL AND status != 'gone'))
                AND (?3 IS NULL OR json_extract(doc, '$.type') = ?3)
@@ -879,11 +876,19 @@ pub fn items(store: &Store, filter: &Filter, limit: u32) -> Result<Page> {
                     (SELECT {inner}, i.id FROM item i WHERE i.id = ?4))
              ORDER BY {outer} DESC, id DESC LIMIT ?5",
             ready = ready_columns(c)?,
-            mailed = mailed_sql("item")
+            mailed = mailed_sql("item"),
+            hostile = iris_store::from_hostile_mail!("o")
         ))?;
         let rows = st.query_map(
             params![filter.form, filter.status, filter.kind, before, limit + 1],
-            |r| Ok((ready_doc_of(r)?, r.get::<_, i64>("mailed")?)),
+            |r| {
+                // A pair has one form.
+                let form: String = r.get("form")?;
+                let original = r
+                    .get::<_, Option<i64>>("original")?
+                    .and_then(|row| item_id(row, &form));
+                Ok((ready_doc_of(r)?, r.get::<_, i64>("mailed")?, original))
+            },
         )?;
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
     })?;
@@ -892,19 +897,27 @@ pub fn items(store: &Store, filter: &Filter, limit: u32) -> Result<Page> {
         items.truncate(limit as usize);
         items
             .last()
-            .and_then(|(d, _)| d["id"].as_str().map(str::to_string))
+            .and_then(|(d, ..)| d["id"].as_str().map(str::to_string))
     } else {
         None
     };
     let mailed = items
         .iter()
-        .filter_map(|(d, at)| Some((d["id"].as_str()?.to_string(), rfc3339(*at).into())))
+        .filter_map(|(d, at, _)| Some((d["id"].as_str()?.to_string(), rfc3339(*at).into())))
         .collect();
-    let items = items.into_iter().map(|(d, _)| d).collect();
+    let mut duplicates = BTreeMap::<_, Vec<_>>::new();
+    for (doc, _, original) in &items {
+        if let Some(original) = original {
+            let all = duplicates.entry(original.clone()).or_default();
+            all.push(doc["id"].clone());
+        }
+    }
+    let items = items.into_iter().map(|(d, ..)| d).collect();
     Ok(Page {
         items,
         next,
         mailed,
+        duplicates,
     })
 }
 
@@ -1777,6 +1790,7 @@ pub(crate) fn message_row(
                         id: format_id(Kind::Message, row),
                         thread: format_id(Kind::Thread, r.get(0)?),
                         date: r.get::<_, Option<i64>>(1)?.map(rfc3339),
+                        received: r.get::<_, Option<i64>>(12)?.map(rfc3339),
                         from: Address {
                             name: r.get(2)?,
                             address: r.get(3)?,
@@ -1788,7 +1802,6 @@ pub(crate) fn message_row(
                     Message {
                         summary: empty_summary(),
                         account: format_id(Kind::Account, r.get(13)?),
-                        received: r.get::<_, Option<i64>>(12)?.map(rfc3339),
                         to: r.get(5)?,
                         cc: r.get(6)?,
                         text: r.get(7)?,
@@ -1828,6 +1841,7 @@ fn empty_summary() -> MessageSummary {
         id: String::new(),
         thread: String::new(),
         date: None,
+        received: None,
         from: Address {
             name: None,
             address: None,
