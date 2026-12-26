@@ -44,7 +44,7 @@
   onMount(() => void check());
   // Iris was away, so the page can be old: it reads all again. The band stays until that ended, and as long as a thing of
   // the page got no answer. One read can fail each time while the others work, so there are 5 seconds between two looks.
-  // A read with no answer is not sent again while it is open (limit #1272).
+  // A read with no answer is not sent again while it is open (issue 1272).
   let nth = 0;
   let rest = 0;
   async function look() {
