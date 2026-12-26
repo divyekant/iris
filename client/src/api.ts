@@ -784,7 +784,7 @@ async function call(path: string, accept: string, body?: unknown): Promise<Respo
       ? { method: "POST", headers: { ...headers, "content-type": "application/octet-stream" }, body: file }
       : json === undefined
         ? { headers }
-        : // keepalive: a POST that starts as the page closes still reaches the engine (Act.svelte).
+        : // keepalive: a POST that starts as the page closes still reaches the engine.
           // A browser refuses a keepalive body over 64 KiB, so a larger body (a long mail) goes without it.
           { method: "POST", keepalive: keepable(json), headers: { ...headers, "content-type": "application/json" }, body: json };
   const response = await fetch(`/api/${path}`, init).catch(() => fail(UNREACHABLE));
