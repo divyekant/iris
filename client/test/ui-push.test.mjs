@@ -68,7 +68,7 @@ test("a push sends the newest mail of the row. When another one came, the row co
   const world = things();
   const page = await start(engine(world), "v-88");
   const [first] = world.mails["t-11"];
-  world.mails["t-11"].push({ ...first, id: "m-112" });
+  page.meanwhile = () => world.mails["t-11"].push({ ...first, id: "m-112" });
   await page.push(row(page, "v-88"), 140, 0);
   await says(page, "Dinner on Thursday?");
   assert.deepEqual(await wrote(page, 1), ["items/v-88/done m-111"]);
@@ -83,7 +83,7 @@ test("a push sends the newest mail of the row. When another one came, the row co
 test("the conversation has a mail that the brief does not know: the task ends, and the conversation is a row of its own", async () => {
   const world = things();
   const page = await start(engine(world), "c-311");
-  world.mails["t-10"].push({ ...world.mails["t-10"][0], id: "m-104" });
+  page.meanwhile = () => world.mails["t-10"].push({ ...world.mails["t-10"][0], id: "m-104" });
   await page.push(row(page, "c-311"), 140, 0);
   await says(page, "Done", "Review contract section 4");
   assert.deepEqual(await wrote(page, 1), ["items/c-311/close m-103,m-101,m-102"]);
@@ -230,7 +230,7 @@ test("a mail came after the person saw the row: Later does not hide it, and the 
   const world = things();
   const page = await start(engine(world), "v-88");
   const [first] = world.mails["t-11"];
-  world.mails["t-11"].push({ ...first, id: "m-112", text: "Or is Friday better?" });
+  page.meanwhile = () => world.mails["t-11"].push({ ...first, id: "m-112", text: "Or is Friday better?" });
   await page.push(row(page, "v-88"), -140, 0);
   await notice(page).waitFor();
   await row(page, "v-88").waitFor();

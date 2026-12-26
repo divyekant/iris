@@ -270,7 +270,7 @@ test("a mail came that the person did not see: the task ends, and the page says 
   const world = things();
   const page = await start(DESKTOP, "c-311", world);
   await page.getByText("Version 2 is here").waitFor();
-  world.mails["t-10"].push({ ...world.mails["t-10"][2], id: "m-104", date: "2026-11-15T20:00:00Z", text: "One more thing." });
+  page.meanwhile = () => world.mails["t-10"].push({ ...world.mails["t-10"][2], id: "m-104", date: "2026-11-15T20:00:00Z", text: "One more thing." });
   await button(page, "Done").click();
   await page.getByText("You marked this as done").waitFor();
   await page.getByText("The conversation of this mail still waits in your brief.").waitFor();
@@ -433,7 +433,7 @@ test("a mail came after the page: Later does not hide it, and the page shows it"
   const world = things();
   const page = await start(DESKTOP, "v-88", world);
   const [first] = world.mails["t-11"];
-  world.mails["t-11"].push({ ...first, id: "m-112", date: "2026-11-15T20:00:00Z", text: "Or is Friday better?" });
+  page.meanwhile = () => world.mails["t-11"].push({ ...first, id: "m-112", date: "2026-11-15T20:00:00Z", text: "Or is Friday better?" });
   await button(page, "Later").click();
   await page.getByRole("button", { name: /^Tomorrow/ }).click();
   await page.getByRole("alert").waitFor();
@@ -765,7 +765,7 @@ test("a mail that came while you read is not done with the others: the page show
   const world = things();
   const page = await start(DESKTOP, "v-88", world);
   const [first] = world.mails["t-11"];
-  world.mails["t-11"].push({ ...first, id: "m-112", date: "2026-11-15T20:00:00Z", text: "Or is Friday better?" });
+  page.meanwhile = () => world.mails["t-11"].push({ ...first, id: "m-112", date: "2026-11-15T20:00:00Z", text: "Or is Friday better?" });
   await button(page, "Done").click();
   await page.getByRole("alert").waitFor();
   await page.getByText("Or is Friday better?").waitFor();

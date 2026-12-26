@@ -64,7 +64,8 @@ export async function serve(name) {
   /**
    * Open `hash` at `NOW`. `answers` gives other answers of the engine: a value, a function of the true answer and the
    * query, an HTTP status, or NEVER. A function of a write gets its body in place of the query. `page.asked` counts the
-   * requests of each path, and `page.sent` has each write.
+   * requests of each path, and `page.sent` has each write. `page.meanwhile` runs one time: the engine has the first write,
+   * and it did not answer yet. So a test changes the world after each read of the page, also when the computer is slow.
    */
   async function at(options, answers = {}, hash = "") {
     const page = await browser.newPage({ ...options, timezoneId: "Europe/London" });
@@ -82,7 +83,11 @@ export async function serve(name) {
       const name = url.pathname.replace(/^\/api\//, "");
       const write = request.method() === "POST" ? `POST ${name}` : "";
       page.asked[name] = (page.asked[name] ?? 0) + 1;
-      if (write) page.sent.push([name, request.postDataJSON()]);
+      if (write) {
+        page.sent.push([name, request.postDataJSON()]);
+        page.meanwhile?.();
+        page.meanwhile = undefined;
+      }
       const answer = Object.hasOwn(page.answers, write || name) ? page.answers[write || name] : undefined;
       if (answer === undefined) return route.continue();
       if (answer === NEVER) return void page.never.push(route);
