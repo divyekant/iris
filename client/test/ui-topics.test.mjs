@@ -234,7 +234,7 @@ test("a suggested topic takes the name and the items of the person, and its row 
   await status(page, "You made this topic").getByRole("button", { name: "Open this topic" }).waitFor();
   assert.equal(await button(page, "Undo").count(), 0);
   assert.deepEqual([sent.length, sent[0][0], sent[0][1].title, sent[0][1].items.length], [1, "matters/g-5/confirm", "The office", 1]);
-  await page.locator(".row", { hasText: "You made this topic" }).waitFor();
+  await page.locator(".row", { hasText: "You made this topic" }).filter({ hasText: "The office" }).waitFor();
   assert.equal((await rows(page))[0][0], "The office");
   await button(page, "Open this topic").click();
   await page.getByText("Your topic. One item since").waitFor();

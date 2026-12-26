@@ -9,10 +9,19 @@ export const PHONE = { viewport: { width: 390, height: 844 }, isMobile: true, ha
 /** The time of `at`, in the world of the fixtures. */
 export const NOW = "2026-11-16T09:05:00Z";
 export const NEVER = "no answer comes";
+const LATE = Number(process.env.IRIS_LATE ?? 0);
+/** How long an answer can take before the tests think that a test holds it, in ms. */
+const HELD = LATE + 1500;
+const wait = (ms) => new Promise((done) => setTimeout(done, ms));
 
 /**
  * Start a browser and a dev server for the test file `name`. `start` opens `path` in a new page (`mode` "apply": Iris
  * follows the rules, where the fixtures only look). `at` opens it with a fixed clock and an engine that the test can change.
+ *
+ * A page puts together the answers of more than one request. `start` and `at` end when the page has no open request, and
+ * `runFor` waits for that before and after it moves the clock: else the page gives up on an answer that is on its way.
+ * `page.still` waits for it in the test. To find a test that reads the page too early, run it with IRIS_LATE=400: each
+ * answer then comes up to 400 ms late.
  */
 export async function serve(name) {
   const browser = await chromium.launch();
@@ -25,6 +34,23 @@ export async function serve(name) {
     const page = await newPage(options);
     const close = page.close.bind(page);
     page.never = [];
+    const open = new Map();
+    page.on("request", (r) => open.set(r, Date.now()));
+    for (const end of ["requestfinished", "requestfailed"]) page.on(end, (r) => open.delete(r));
+    // A test can hold an answer. A request that is open for a long time is such a one, and nothing waits for it.
+    const busy = () => [...open.values()].some((since) => Date.now() - since < HELD);
+    // An answer can lead to the next request, or to a part of the program that loads now. So there must be no request for 60 ms.
+    page.still = async () => {
+      for (let calm = 0; calm < 3; calm = busy() ? 0 : calm + 1) await wait(20);
+    };
+    const run = page.clock.runFor.bind(page.clock);
+    page.clock.runFor = async (ms) => {
+      while (busy()) await wait(10);
+      await run(ms);
+      await wait(20);
+      while (busy()) await wait(10);
+    };
+    if (LATE) await page.route("**/api/**", async (route) => (await wait(Math.random() * LATE), await route.continue()));
     page.close = async () => {
       // A request with no answer must not go to the server when the routes go away: it can be a write.
       await Promise.all(page.never.map((route) => route.abort().catch(() => {})));
@@ -59,6 +85,7 @@ export async function serve(name) {
     const close = page.close.bind(page);
     page.close = async () => (await page.unrouteAll({ behavior: "ignoreErrors" }), await close());
     await page.goto(base + path + hash);
+    await page.still();
     return page;
   }
   /**
@@ -89,12 +116,16 @@ export async function serve(name) {
         page.meanwhile = undefined;
       }
       const answer = Object.hasOwn(page.answers, write || name) ? page.answers[write || name] : undefined;
-      if (answer === undefined) return route.continue();
+      if (answer === undefined && !LATE) return route.continue();
       if (answer === NEVER) return void page.never.push(route);
       const json = typeof answer === "function" ? await answer(await (await route.fetch()).json(), write ? request.postDataJSON() : url.searchParams) : answer;
-      return route.fulfill(typeof json === "number" ? { status: json, json: { error: "The store is busy." } } : { json });
+      const reply = json === undefined ? { response: await route.fetch() } : typeof json === "number" ? { status: json, json: { error: "The store is busy." } } : { json };
+      // A late answer has the world as it was when the engine got the request.
+      if (LATE && !write) await wait(Math.random() * LATE);
+      return route.fulfill(reply);
     });
     await page.goto(`${base}?look=new${hash}`);
+    await page.still();
     return page;
   }
   return { browser, base, start, at };

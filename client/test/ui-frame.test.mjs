@@ -264,8 +264,9 @@ test("on the smallest phone, each name and each button still reads well", async 
   assert.deepEqual([await way(person), await misfits(person)], [0, []]);
   await rules.getByRole("button", { name: "Use the new rules" }).waitFor();
   assert.ok((await way(rules)) >= 36);
-  // A long name ends with three dots.
+  // A long name ends with three dots, when the count stands beside it.
   await table.getByRole("heading", { name: "Receipts", exact: true }).waitFor();
+  await table.locator(".strip").getByText("1 of 7").waitFor();
   assert.ok((await way(table)) > 60);
   assert.ok(await table.locator(".strip .back span").evaluate((e) => e.scrollWidth > e.clientWidth));
   // Each of the two lines of a button stands in its middle.

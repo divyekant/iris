@@ -206,6 +206,8 @@ test("the days of Later close when another page takes the bar", async () => {
 test("the bar stands above the keyboard of the phone", async () => {
   const page = await start("#/brief/c-2");
   const bottom = () => dock(page).evaluate((e) => e.getBoundingClientRect().bottom);
+  // The bar with the places has no field, so it stays at the bottom. The bar of the page goes up.
+  await main(page).waitFor();
   assert.equal(await bottom(), 836);
   // Headless Chromium has no such keyboard. It makes the visible part of the window smaller, and not the window.
   const keys = (height) => see(page, height);
@@ -216,7 +218,7 @@ test("the bar stands above the keyboard of the phone", async () => {
   // The keyboard can be open when Iris starts.
   await page.addInitScript(() => Object.defineProperty(visualViewport, "height", { value: 500, configurable: true }));
   await page.reload();
-  await dock(page).waitFor();
+  await main(page).waitFor();
   assert.equal(await bottom(), 492);
   await page.close();
 });
