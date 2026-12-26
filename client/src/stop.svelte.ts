@@ -1,15 +1,16 @@
 // If all agent work is stopped, and the two steps Stop and Resume (card R4-11). Both looks use it.
-import { get as read, post, own } from "./api";
+import { barred, get as read, post, own } from "./api";
 
 type Answer = { stopped: boolean; since: string | null; live?: number; busy?: boolean; resumed?: boolean };
-type Shared = { stopped: boolean; since: string | null; live: number; busy: boolean; known: boolean; seen: boolean; busyAction: "" | "stop" | "resume"; note: string; error: string };
+type Shared = { stopped: boolean; since: string | null; live: number; busy: boolean; known: boolean; problem: string; seen: boolean; busyAction: "" | "stop" | "resume"; note: string; error: string };
 /**
  * One state for the button and the band. Only a read of GET /api/stop sets
  * it. `known` is true only when no Stop or Resume is open and the newest
- * read agrees with the last action that the person asked for. `seen` is
- * false until the first good read: before it, `stopped` says nothing.
+ * read agrees with the last action that the person asked for. `problem`:
+ * why the newest read got no answer from the engine. `seen` is false until
+ * the first good read: before it, `stopped` says nothing.
  */
-export const stopState: Shared = $state({ stopped: false, since: null, live: 0, busy: false, known: true, seen: false, busyAction: "", note: "", error: "" });
+export const stopState: Shared = $state({ stopped: false, since: null, live: 0, busy: false, known: true, problem: "", seen: false, busyAction: "", note: "", error: "" });
 
 // The number of the newest read. Only the newest read changes the state.
 let newest = 0;
@@ -25,24 +26,22 @@ function show(n: number, a: Answer) {
   if (n !== newest) return;
   const known = open === 0 && (!wanted || a.stopped === (wanted === "stop"));
   if (known) wanted = "";
-  Object.assign(stopState, { stopped: a.stopped, since: a.since, live: a.stopped ? (a.live ?? 0) : 0, busy: a.stopped && !!a.busy, known, seen: true });
+  Object.assign(stopState, { stopped: a.stopped, since: a.since, live: a.stopped ? (a.live ?? 0) : 0, busy: a.stopped && !!a.busy, known, problem: "", seen: true });
   if (known) stopState.error = "";
 }
 
 /** Read the state from the engine. With no answer, the state is not known. It ends when no newer read is open. */
 export async function reread() {
   const n = ++newest;
-  const mine = read<Answer>("stop").then(
+  last = read<Answer>("stop").then(
     (a) => show(n, a),
-    () => {
+    (e) => {
       // The access state shows the failure of the engine above each view.
-      if (n === newest) stopState.known = false;
+      if (n === newest) Object.assign(stopState, { known: false, problem: barred(e) });
     },
   );
-  last = mine;
-  await mine;
   // Another part of the page can read it at the same time. Only the newest read says the state.
-  if (last !== mine) await last;
+  for (let end; end !== last; ) await (end = last);
 }
 
 /** The action to try again while the state is not known. */

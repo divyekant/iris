@@ -131,11 +131,12 @@ test("another part of the page reads the state while a Resume reads it: the note
   await page.evaluate(async () => {
     const { refresh } = await import("/src/stop.svelte.ts");
     const { fetch } = window;
-    let resumed = false;
+    let more = 0;
     window.fetch = (path, init) => {
-      if (path === "/api/resume") resumed = true;
-      // The read at the end of the Resume. The other read is newer, so only its answer counts.
-      else if (path === "/api/stop" && resumed) [resumed] = [false, queueMicrotask(() => void refresh())];
+      if (path === "/api/resume") more = 2;
+      // The read at the end of the Resume. Two others start after it, each one before the answer to the one before.
+      // Only the answer to the newest one counts, and it comes last.
+      else if (path === "/api/stop" && more) return (setTimeout(() => void refresh(), 20 * more--), fetch(path, init).then((a) => new Promise((done) => setTimeout(() => done(a), 60))));
       return fetch(path, init);
     };
   });
@@ -264,36 +265,27 @@ test("one read that never gets an answer: the band stays, and the page reads all
   }
 });
 
-test("a read fails, and the next one has no end: the band stays until its answer comes", async () => {
-  const thing = "items/r-2005";
-  const page = await start(DESKTOP, "#/find/records/r-2005", { cut: thing });
-  await says(page, "Iris does not answer.");
-  await page.clock.pauseAt(new Date(Date.parse(NOW) + 75_000));
-  Object.assign(page.at, { cut: "", hung: thing });
-  for (let second = 1; second <= 15; second++) {
-    await page.clock.runFor(1000);
+for (const thing of ["items/r-2005", "stop"])
+  test(`${thing}: the read fails, and the next one has no end: the band stays until an answer comes, and the other things are read again`, async () => {
+    const page = await start(DESKTOP, "#/find/records/r-2005", { cut: thing });
+    await says(page, "Iris does not answer.");
+    await page.clock.pauseAt(new Date(Date.parse(NOW) + 75_000));
     await page.still();
-    assert.equal(await band(page).count(), 1, `The band went away in second ${second}.`);
-  }
-  await page.at.keep.continue();
-  await page.locator("article h1").waitFor();
-  await page.clock.runFor(1000);
-  await page.waitForFunction(() => !document.querySelector(".band"));
-  await end(page);
-});
-
-test("Iris is there again, and only the read of the stop has no end: the band goes away all the same", async () => {
-  const page = await start(DESKTOP, "#/find/records/r-2005");
-  page.at.away = true;
-  await page.clock.runFor(30_000);
-  await says(page, "Iris does not answer.");
-  Object.assign(page.at, { away: false, hung: "stop" });
-  // The list reads by its clock, one time each minute.
-  await page.clock.runFor(61_000);
-  await page.clock.runFor(11_000);
-  await page.waitForFunction(() => !document.querySelector(".band"));
-  await end(page);
-});
+    Object.assign(page.at, { cut: "", hung: thing });
+    const had = page.at.asked.records;
+    for (let second = 1; second <= 25; second++) {
+      await page.clock.runFor(1000);
+      await page.still();
+      assert.equal(await band(page).count(), 1, `The band went away in second ${second}.`);
+    }
+    assert.ok(page.at.asked.records >= had + 2, `The list was read ${page.at.asked.records - had} times.`);
+    page.at.hung = "";
+    await page.at.keep.abort();
+    for (let second = 0; second < 11; second++) await page.clock.runFor(1000);
+    await page.locator("article h1").waitFor();
+    assert.equal(await band(page).count(), 0);
+    await end(page);
+  });
 
 test("a step that needs the engine is not violet while Iris does not answer, and a step that needs none is", async () => {
   const page = await open(DESKTOP, "#/brief/c-3", "dev/parts.html");

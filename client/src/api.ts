@@ -733,8 +733,10 @@ export function wrote(error: unknown, what: string, otherwise: string): string {
 // `status`: the HTTP status when the engine answered, so that a caller can tell a refusal from no answer.
 function fail(problem: string, status?: number): never {
   access.problem = problem;
-  throw Object.assign(new Error(problem), status ? { status } : {});
+  throw Object.assign(new Error(problem), { access: true }, status ? { status } : {});
 }
+/** Why nobody can read anything now, if this error says it: no engine, or no sign-in. Else "". */
+export const barred = (error: unknown): string => ((error as { access?: boolean } | null)?.access ? (error as Error).message : "");
 
 // Spec 2 section 8.6 and crates/iris-api/README.md: the API gives a token one
 // time for the code of the sign-in address. The token stays in the storage of

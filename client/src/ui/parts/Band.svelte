@@ -26,15 +26,14 @@
   let held = $state("");
   let looking = $state(false);
   const away = $derived(access.problem === UNREACHABLE);
-  const problem = $derived(access.problem || held || (lacks() ? UNREACHABLE : ""));
+  const problem = $derived(access.problem || held || stopState.problem || (lacks() ? UNREACHABLE : ""));
   const next = $derived(trouble({ problem, stop: stopState, wanted: stopState.known ? "" : pending(), lost: misses > 1, mails }));
 
-  let asks: Promise<string> | undefined;
-  /** Ask the engine if Iris is stopped, and give the problem when no answer came. One question at a time. */
-  const check = (): Promise<string> => (asks ??= refresh().then(() => {
-    misses = stopState.known || access.problem ? 0 : misses + 1;
+  let asks: Promise<void> | undefined;
+  /** Ask the engine if Iris is stopped. One question at a time. */
+  const check = (): Promise<void> => (asks ??= refresh().then(() => {
+    misses = stopState.known || problem ? 0 : misses + 1;
     asks = undefined;
-    return stopState.known ? "" : access.problem;
   }));
   const every = $derived(away || (!stopState.known && !access.problem) ? 5000 : stopState.stopped && (stopState.live || stopState.busy) ? 2000 : 30_000);
   const seen = () => document.visibilityState !== "hidden" && void check();
@@ -50,9 +49,9 @@
   async function look() {
     const mine = ++nth;
     looking = true;
-    const done = await patient(Promise.all([check(), wake()]));
+    await patient(Promise.all([wake(), check()]));
     if (mine !== nth) return;
-    [looking, held, rest] = [false, access.problem || (done?.[0] ?? ""), performance.now() + 5000];
+    [looking, held, rest] = [false, access.problem, performance.now() + 5000];
   }
   $effect(() => {
     if (access.problem) held = access.problem;
