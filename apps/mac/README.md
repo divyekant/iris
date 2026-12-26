@@ -60,6 +60,6 @@ defaults delete io.github.divyekant.iris.app data
 |---|---|
 | `src/engine.rs` | The socket client, the paths and the state of the notices. Standard library and `serde_json` only. |
 | `src/mac.rs` | The window, the menu bar icon and the notices. macOS only. |
-| `ui/` | The local pages: "Iris is not running" and "Install Iris first". |
+| `ui/` | The local pages: "Iris is not running" and "Install Iris first", and the voice font of Iris with its license. |
 | `capabilities/engine.json` | The one Tauri permission of the engine page: a drag of the window. |
 | `icons/` | The app icon (`icon@2x.png`, 1024 px) and the menu bar icons. |

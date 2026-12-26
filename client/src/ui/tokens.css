@@ -1,5 +1,5 @@
 /*
- * Design tokens of Iris, from .kalos.yaml (palettes `look_dark` and `look_light`).
+ * Design tokens of Iris, from .kalos.yaml (palettes `dark` and `light`).
  * docs/specs/2026-12-25-new-look.md gives the use of each color. test/ui-tokens.test.mjs checks
  * the values, the count of colors and the contrast. Dark is the default. The light palette applies
  * when the system asks for light.
@@ -74,7 +74,7 @@
   --ray-inner: color-mix(in srgb, var(--color-primary) 50%, var(--color-text));
 }
 
-/* palette: look_dark */
+/* palette: dark */
 :root {
   color-scheme: dark;
   --color-primary: #a998ff;
@@ -96,7 +96,7 @@
   --shadow: 0 12px 40px rgb(0 0 0 / 0.45);
 }
 
-/* palette: look_light */
+/* palette: light */
 @media (prefers-color-scheme: light) {
   :root {
     color-scheme: light;

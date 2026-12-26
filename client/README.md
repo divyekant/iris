@@ -39,8 +39,8 @@ serves a fallback page that tells you to build the client.
 
 ## Design tokens
 
-`src/ui/tokens.css` holds the tokens from `.kalos.yaml`: the palettes `look_dark` and
-`look_light`, the type scale (1.2 from 16px), the 4px spacing, the radii and the
+`src/ui/tokens.css` holds the tokens from `.kalos.yaml`: the palettes `dark` and
+`light`, the type scale (1.2 from 16px), the 4px spacing, the radii and the
 transitions. The palette follows the system.
 
 If you change a color in `.kalos.yaml`, change the same value in `src/ui/tokens.css`.
