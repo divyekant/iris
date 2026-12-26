@@ -41,13 +41,31 @@
     return () => clearInterval(timer);
   });
   onMount(() => void check());
-  // Iris is there again, or it runs again: each page shows the state of now.
+  // Iris is there again, or it runs again: each page shows the state of now. One read can fail each time while the others
+  // work. Then Iris is there again after each read, so the next look comes 5 seconds after the last one, and not at once.
+  // The band stays until then.
   let old = { problem: "", stopped: false };
+  let looked = -Infinity;
+  let soon: ReturnType<typeof setTimeout> | undefined;
+  function look() {
+    clearTimeout(soon);
+    soon = undefined;
+    looked = performance.now();
+    wake();
+    void check();
+  }
   $effect(() => {
     const now = { problem: access.problem, stopped: stopState.stopped };
-    if (!now.problem && (old.problem || old.stopped !== now.stopped)) untrack(() => ((held = old.problem), wake(), void check()));
+    if (!now.problem && (old.problem || old.stopped !== now.stopped))
+      untrack(() => {
+        held = old.problem;
+        const wait = old.stopped === now.stopped ? looked + 5000 - performance.now() : 0;
+        if (wait > 0) soon ??= setTimeout(look, wait);
+        else look();
+      });
     old = now;
   });
+  $effect(() => () => clearTimeout(soon));
 
   // What the person sees. It changes with a motion, after the page of now is drawn.
   let shown = $state.raw<Trouble | null>(null);

@@ -18,7 +18,7 @@ async function start(options = DESKTOP, hash = "#/brief", at = {}) {
     const { at } = page;
     const name = new URL(route.request().url()).pathname.replace(/^\/api\//, "");
     at.asked[name] = (at.asked[name] ?? 0) + 1;
-    if (at.away) return route.abort();
+    if (at.away || name === at.cut) return route.abort();
     if (route.request().method() === "POST") {
       // The form of the AI asks for the names of the models. It changes nothing.
       if (name !== "model/list") at.posts.push(name);
@@ -206,6 +206,25 @@ test("while Iris does not answer, the page and the words of the person stay, and
   await page.waitForTimeout(100);
   assert.equal(page.at.asked.brief, before + 1, "The list reads again at once, and one time.");
   assert.equal(page.at.asked.outbox, undefined, "Iris was never stopped, so the band does not read the Outbox.");
+  await end(page);
+});
+
+test("one read that never gets an answer does not start all the other reads again without an end", async () => {
+  const thing = "items/r-2005";
+  const page = await start(DESKTOP, "#/find/records/r-2005", { cut: thing });
+  // Each other read works, so Iris is there again after each read that fails.
+  const count = () => Object.values(page.at.asked).reduce((all, n) => all + n, 0);
+  await page.still();
+  await page.clock.runFor(5000);
+  const before = [page.at.asked[thing], count()];
+  await new Promise((done) => setTimeout(done, 1000));
+  await page.clock.runFor(10_000);
+  const after = [page.at.asked[thing], count()];
+  assert.ok(after[0] > before[0], "The page still looks if the thing comes.");
+  assert.ok(after[0] - before[0] <= 6 && after[1] - before[1] <= 150, `In 11 seconds: ${after[0] - before[0]} reads of the thing, ${after[1] - before[1]} of all`);
+  page.at.cut = "";
+  await page.clock.runFor(60_000);
+  await page.locator("article h1").waitFor();
   await end(page);
 });
 
