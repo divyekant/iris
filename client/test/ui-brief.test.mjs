@@ -101,7 +101,7 @@ test("a new sender of today is just in, the others can wait", () => {
   // The conversation of a new sender is in the row of the sender.
   assert.deepEqual(seen(sources), { "Just in": "p-4 p-1", "Can wait": "p-2 p-3" });
   assert.deepEqual(["p-1", "p-2", "p-3", "p-4"].map((id) => { const { title, sub, chip, face } = row(id, sources); return [title, sub, chip?.text, face.tone]; }), [
-    ["Person 1", "New person. Talk 1", undefined, "new"], ["Person 2", "New person. Task 2", "Friday", "new"], ["p3@x.example", "New sender", undefined, "new"], ["Person 4", "A new address, 9:01 AM", undefined, "new"],
+    ["Person 1", "New sender. Talk 1", undefined, "new"], ["Person 2", "New sender. Task 2", "Friday", "new"], ["p3@x.example", "New sender", undefined, "new"], ["Person 4", "A new address, 9:01 AM", undefined, "new"],
   ]);
 });
 
@@ -647,7 +647,7 @@ test("the words of the title and of a closed group", () => {
   assert.deepEqual([0, 1, 12, 21, 1200].map((n) => headline(n)), ["Nothing waits for you.", "One thing waits for you.", "Twelve things wait for you.", "21 things wait for you.", "1,200 things wait for you."]);
   const owed = (n, date) => ({ ...todo(n), direction: "owed_to_you", owner: { ...dana, name: "Alex Chen" }, counterparty: you, due: date && { date, strict: false } });
   const closed = (...items) => sum(groups({ brief: { ...empty, owed_to_you: section(...items) } }, NOW)[0]);
-  assert.equal(closed(owed(1, "2026-11-12"), owed(2)), "Alex is 4 days late");
+  assert.equal(closed(owed(1, "2026-11-12"), owed(2)), "Alex Chen is 4 days late");
   assert.equal(closed(owed(2), owed(3), owed(4)), "Task 2, and 2 more");
   assert.equal(closed(owed(2, "2026-11-30")), "Task 2");
 });

@@ -26,7 +26,7 @@
   import type { Bar, Step } from "../parts/types";
   import Way from "../parts/Way.svelte";
   import { replyTo } from "../reply.svelte.ts";
-  import { ago, agoAt, backOn, calls, clockTime, dueChip, fullDay } from "../say";
+  import { ago, agoAt, backOn, clockTime, dueChip, fullDay } from "../say";
   import { screen } from "../screen.svelte.ts";
   import { known } from "../sources";
   import { near, walk } from "../walk.svelte.ts";
@@ -186,7 +186,6 @@
   const dim = $derived(fake || (unsure(it.from) && !list.some((m) => m.id === origin(item))));
   const who = $derived(by(other(item), dim));
   const name = $derived(party(who));
-  const call = $derived(item.service ? name : calls(who?.name ?? null) || name);
   const line = $derived(talk ? (item.your_turn && !said ? `${name} waits for you` : `A conversation with ${name}`) : said || !name ? name || "To do" : owed ? `${name} promised this` : `${name} waits for this`);
   // The sender of a mail that Iris does not trust can put a false name in the title.
   const title = $derived(!dim ? item.title : talk ? "A conversation" : owed ? "A promise" : "Something to do");
@@ -253,7 +252,7 @@
 {#snippet topics(close: () => void)}<AddTopic {join} {close} />{/snippet}
 {#snippet aside()}
   {#if facts.length}<Facts {facts} />{/if}
-  {#if others.length}<Near title="{item.service ? 'From' : 'With'} {call}" rows={others.map((i) => ({ id: i.id, title: i.title, sub: sub(i), act: () => open(i.id) }))} />{/if}
+  {#if others.length}<Near title="{item.service ? 'From' : 'With'} {name}" rows={others.map((i) => ({ id: i.id, title: i.title, sub: sub(i), act: () => open(i.id) }))} />{/if}
 {/snippet}
 
 {#snippet whole(m: string)}{#if cut.includes(m)}<p class="note"><Way label="Read the whole mail" act={() => open(m)} /></p>{/if}{/snippet}

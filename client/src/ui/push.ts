@@ -66,7 +66,7 @@ export function push(thing: Thing, group: GroupName): Push | undefined {
     // of the push knows this end too (`Row.svelte`).
     return end?.then(() => tell({ text: said, about: title, undo: back && (() => takeBack(id, undefined, back!)) }), () => {});
   };
-  // A new person needs a yes or a no.
+  // A new sender needs a yes or a no.
   const end = kind === "p-" ? undefined : done(thing, kind);
   const wait = () => {
     const day = first(new Date(), access.zone);

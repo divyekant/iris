@@ -32,7 +32,7 @@ const SENDERS: Record<string, string> = {
   self: "from you",
   person: "from people that you know",
   service: "from companies and services",
-  stranger: "from people that you do not know",
+  stranger: "from senders that you do not know",
   hostile: "that looks dangerous",
 };
 const AUTHORS: Record<string, string> = { person: "when you ask for it", agent: "when a job asks for it", triage: "when Iris sorts your mail", local: "when a program on your machine asks for it" };
