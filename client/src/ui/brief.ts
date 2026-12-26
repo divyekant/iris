@@ -302,17 +302,17 @@ export function groups(sources: Sources, now = new Date()): Group[] {
   // Without such a thing, each mail has its own row: two mails of one conversation can say different things.
   const fresh = new Map<Thing, number>();
   const byMail = new Map<string, Thing>();
-  const arrive = (told: string, message: { id: string; thread: string; date: string | null } | null, at: string | null, make: () => Thing) => {
+  const arrive = (told: string, message: { id: string; thread: string; received: string | null } | null, at: string | null, make: () => Thing) => {
     const thing = (message && (byThread.get(message.thread)?.thing ?? byMail.get(message.id))) || make();
     thing.told = [...(thing.told ?? []), told];
     thing.holds = [...(thing.holds ?? []), told];
-    fresh.set(thing, Math.max(fresh.get(thing) ?? 0, time(message?.date ?? at)));
+    fresh.set(thing, Math.max(fresh.get(thing) ?? 0, time(message?.received ?? at)));
     if (message) byMail.set(message.id, thing);
   };
   for (const w of s.watches ?? []) {
     if (w.state !== "arrived") continue;
     const m = w.message;
-    arrive(w.id, m, w.arrived, () => (m ? { id: w.id, title: m.subject || "(no subject)", sub: parts(party(from(m.from)), ago(m.date, now)), face: face(from(m.from), firm(m)) } : { id: w.id, title: `A mail with “${w.text}” came`, sub: "It is not in your mailbox any more", face: { icon: "bell", square: true } }));
+    arrive(w.id, m, w.arrived, () => (m ? { id: w.id, title: m.subject || "(no subject)", sub: parts(party(from(m.from)), ago(m.received ?? w.arrived, now)), face: face(from(m.from), firm(m)) } : { id: w.id, title: `A mail with “${w.text}” came`, sub: "It is not in your mailbox any more", face: { icon: "bell", square: true } }));
   }
   for (const n of s.notices?.notices ?? []) {
     if (n.job) continue; // See above.
@@ -320,7 +320,7 @@ export function groups(sources: Sources, now = new Date()): Group[] {
     const sender = m ? from(m.from) : from({ name: n.title });
     // A mail that is gone does not say who sent it.
     const square = !m || firm(m);
-    arrive(n.id, m, n.created, () => ({ id: n.id, title: (n.checked === false ? n.title : n.text) || "(no subject)", sub: parts(party(sender), ago(m?.date ?? n.created, now)), face: face(sender, square), of: "notices" }));
+    arrive(n.id, m, n.created, () => ({ id: n.id, title: (n.checked === false ? n.title : n.text) || "(no subject)", sub: parts(party(sender), ago(m?.received ?? n.created, now)), face: face(sender, square), of: "notices" }));
   }
 
   // A code or an alert that is over is not there, also when the engine did not say it yet.

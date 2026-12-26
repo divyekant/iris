@@ -157,7 +157,7 @@ test("each argument of a change is in its words", () => {
 });
 
 test("a line of a mail names its sender, and a mail that is gone opens nothing", () => {
-  const mail = { id: "m-1", thread: "t-1", date: null, from: { name: "Dana Whitfield", address: "dana@northwind.example" }, subject: null, labels: [] };
+  const mail = { id: "m-1", thread: "t-1", received: null, from: { name: "Dana Whitfield", address: "dana@northwind.example" }, subject: null, labels: [] };
   assert.deepEqual([mailLine(mail).title, mailLine(mail).sub, mailLine(mail).face.text], ["Dana Whitfield", "No subject", "DW"]);
   assert.equal(mailLine({ id: "m-1", gone: true }).gone, true);
   assert.equal(thingLine("c-1", null).gone, true);

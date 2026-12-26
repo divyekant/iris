@@ -167,6 +167,38 @@ test("Show more shows older things, also when many new ones came in", async () =
   await page.close();
 });
 
+test("a possible duplicate says so in the table, also when the older one is on the next page", async () => {
+  for (const view of [DESKTOP, PHONE]) {
+    const page = await start(view);
+    const [one] = (await page.evaluate(() => fetch("/api/items?form=record&type=receipt&limit=1").then((r) => r.json()))).items;
+    // r-300 and r-250 are the same as r-200, and r-288 is the same as r-240.
+    const twins = { "r-200": ["r-300", "r-250"], "r-240": ["r-288"] };
+    const ids = Array.from({ length: 101 }, (_, i) => `r-${300 - i}`);
+    await page.route("**/api/items?form=record&type=receipt*", (r) => {
+      const q = new URL(r.request().url()).searchParams;
+      const from = q.get("before") ? ids.indexOf(q.get("before")) + 1 : 0;
+      const some = ids.slice(from, from + Number(q.get("limit")));
+      // As the engine: a page names only its own things.
+      const duplicates = Object.fromEntries(Object.entries(twins).map(([id, all]) => [id, all.filter((t) => some.includes(t))]).filter(([, all]) => all.length));
+      return r.fulfill(json({ items: some.map((id) => ({ ...one, id })), next: from + some.length < ids.length ? some.at(-1) : null, ...(Object.keys(duplicates).length && { duplicates }) }));
+    });
+    const marked = () => page.locator("main tbody tr", { hasText: "Maybe the same thing again" }).evaluateAll((all) => all.map((row) => row.dataset.k));
+    await page.evaluate(() => (location.hash = "#/find/records/type/receipt"));
+    await page.waitForFunction(() => document.querySelectorAll("main tbody tr").length === 12);
+    assert.deepEqual(await marked(), ["r:r-300"]);
+    for (const n of [62, 101]) {
+      await button(page, "Show more").click();
+      await page.waitForFunction((n) => document.querySelectorAll("main tbody tr").length === n, n);
+    }
+    assert.deepEqual(await marked(), ["r:r-300", "r:r-288", "r:r-250"]);
+    // The mark is not in the name of the button, and a press on it opens the thing.
+    await page.locator("main tbody tr small").first().click();
+    await page.getByText("A receipt, from your mail").waitFor();
+    assert.deepEqual(page.errors, []);
+    await page.close();
+  }
+});
+
 test("a list from two answers gives no total, because a new thing can come between them", async () => {
   const page = await start(DESKTOP);
   const [one] = (await page.evaluate(() => fetch("/api/items?form=record&type=receipt&limit=1").then((r) => r.json()))).items;

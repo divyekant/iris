@@ -1,9 +1,10 @@
 <!-- All things of one type, newest first: a table on the desktop, and two short lines for each thing on the phone. -->
 <script lang="ts">
   import { tick } from "svelte";
-  import { get, own, type Item, type Page as Answer } from "../../api";
+  import { get, own, type Page as Answer } from "../../api";
   import { addPage, capital, count } from "../../format";
   import { live, type Live } from "../load.svelte.ts";
+  import { AGAIN, listed, type Listed } from "../mailed";
   import { reach, STEP } from "../more";
   import { change } from "../motion";
   import { open } from "../nav.svelte.ts";
@@ -20,8 +21,11 @@
   const kind = kindOf(type);
   const FIRST = 12;
   /** `whole`: one answer of the engine has all of them. Parts from two moments can miss a thing, or have one that left. */
-  type Items = Answer & { whole?: boolean };
-  const page = (limit: number, before: string | null) => get<Answer>(`items?form=record&type=${type}&limit=${limit}${before ? `&before=${encodeURIComponent(before)}` : ""}`);
+  type Items = { items: Listed[]; next: string | null; whole?: boolean };
+  async function page(limit: number, before: string | null): Promise<Items> {
+    const answer = await get<Answer>(`items?form=record&type=${type}&limit=${limit}${before ? `&before=${encodeURIComponent(before)}` : ""}`);
+    return { items: listed(answer), next: answer.next };
+  }
   /** The first `want` things of now. The person comes back to as many as this page had. */
   async function read(want = Math.max(FIRST, thing.data?.items.length ?? 0)): Promise<Items> {
     let list: Items = { items: [], next: null };
@@ -78,7 +82,7 @@
           {#each items as item (item.id)}
             <tr data-k="r:{item.id}">
               <!-- The button covers the line. -->
-              <th scope="row"><button type="button" onclick={() => change(() => open(item.id))}>{main(item)}<Icon name="ahead" size={12} line={2.4} /></button></th>
+              <th scope="row"><button type="button" onclick={() => change(() => open(item.id))}>{main(item)}<Icon name="ahead" size={12} line={2.4} /></button>{#if item.again}<small class="fine muted">{AGAIN}</small>{/if}</th>
               {#each kind.table as key (key)}<td class:n={key === "amount" || key === "balance"}>{screen.small ? short(item, key) : cell(item, key)}</td>{/each}
             </tr>
           {/each}
@@ -130,6 +134,9 @@
     font-weight: 500;
     text-align: left;
     transition: color var(--time-fast) var(--ease);
+  }
+  small {
+    display: block;
   }
   button::after {
     content: "";

@@ -1,6 +1,6 @@
 // Answers of the local API, made from the examples of docs/spec/schema/examples.
 // The dev server (`pnpm dev --mode fixtures`) and the tests use them. They are not in the build.
-import type { Address, DatedMail, DraftContent, Outbox, Action, AskAnswer, DraftView, Brief, GateAnswer, GatePage, GateSender, Changeset, HandledPage, Item, ItemSummary, LedgerEntry, LedgerMessage, LedgerPage, LaterThing, Decided, Job, JobDetail, Matter, MatterList, MatterView, Message, Policy, ReplyStart, Rule, Status, Summary, Target, WriteState, Mode } from "../src/api";
+import type { Address, DraftContent, Outbox, Action, AskAnswer, DraftView, Brief, GateAnswer, GatePage, GateSender, Changeset, HandledPage, Item, ItemSummary, LedgerEntry, LedgerMessage, LedgerPage, LaterThing, Decided, Job, JobDetail, Matter, MatterList, MatterView, Message, Policy, ReplyStart, Rule, Status, Summary, Target, WriteState, Mode } from "../src/api";
 import { laterOf, type Seen } from "./later.ts";
 import type { MailFiles, OneSender } from "../src/api";
 import type { Measures } from "../src/measures";
@@ -219,7 +219,8 @@ let trashed: LedgerMessage[] | undefined;
 let archived: LedgerMessage[] | undefined;
 const letter = (n: number): LedgerMessage => {
   const [name, subject] = [["Market Morning", "Why oil fell on Tuesday"], ["Mail Weekly", "Issue 209"], ["Example Books", "Autumn list"]][n % 3];
-  return { id: `m-${54000 + n}`, thread: `t-${54000 + n}`, gone: false, date: `2026-11-${String(9 - Math.floor(n / 3)).padStart(2, "0")}T08:00:00Z`, from: { name, address: `news@${name.toLowerCase().replace(" ", "-")}.example` }, subject, labels: [], state: "changed", can_undo: true };
+  const came = `2026-11-${String(9 - Math.floor(n / 3)).padStart(2, "0")}T08:00:00Z`;
+  return { id: `m-${54000 + n}`, thread: `t-${54000 + n}`, gone: false, date: came, received: came, from: { name, address: `news@${name.toLowerCase().replace(" ", "-")}.example` }, subject, labels: [], state: "changed", can_undo: true };
 };
 const entryMails = (id?: string): LedgerMessage[] | undefined =>
   id === "l-30"
@@ -268,7 +269,7 @@ export function undoPost(id: string, text: string): [number, unknown] {
 export function message(id: string): Message | undefined {
   if (SPECIAL[id]) return SPECIAL[id];
   const told = notices.find((n) => n.message?.id === id)?.message;
-  if (told) return { ...told, account: "a-1", received: told.date, to: "you@example.com", cc: null, text: NOTICE_MAIL[id], gone: false, hostile: [], holds: [], sender_kind: firm(told.from.address) ? "service" : "person", items: [] };
+  if (told) return { ...told, account: "a-1", to: "you@example.com", cc: null, text: NOTICE_MAIL[id], gone: false, hostile: [], holds: [], sender_kind: firm(told.from.address) ? "service" : "person", items: [] };
   const asks = senders.find((s) => s.items.some((i) => i.sources.some((x) => x.message === id)));
   if (asks) {
     const from = { name: asks.name, address: asks.address };
@@ -282,7 +283,7 @@ export function message(id: string): Message | undefined {
     id,
     thread: source.thread,
     date: item.created,
-    received: (HEADS[id] ? summaryOf(id) as Summary : { date: item.created }).date,
+    received: item.created,
     from: by ? { name: by.name ?? null, address: by.address ?? null } : { name: "Example Sender", address: "sender@example.com" },
     subject: item.title,
     labels: ["INBOX"],
@@ -451,7 +452,7 @@ function askMail(id: string): Message | undefined {
   const text = ASK_MAIL[id];
   if (text === undefined) return undefined;
   const s = summaryOf(id) as Summary;
-  return { ...s, received: s.date, to: "you@example.com", cc: null, text, gone: false, hostile: [], holds: [], items: [] };
+  return { ...s, to: "you@example.com", cc: null, text, gone: false, hostile: [], holds: [], items: [] };
 }
 
 /** POST /api/ask: a fixed answer for each kind of question, with no model. */
@@ -488,11 +489,11 @@ function summaryOf(id: string): Target {
   if (id === "m-50140") return { id, gone: true };
   const [thread, name, address, subject] = head ?? [`t-${num}`, ...PUBLISHERS[num % PUBLISHERS.length]];
   const date = new Date(Date.UTC(2026, 10, 15, 8) - (num % 61) * 3_600_000).toISOString();
-  return { id, thread, date, from: { name, address }, subject, labels: ["INBOX"] };
+  return { id, thread, date, received: date, from: { name, address }, subject, labels: ["INBOX"] };
 }
 
 /** The mails with a head, by the words of their head and text. With `open`, the last word can be the start of a word. */
-function search(text: string, open: boolean, limit: number): { messages: DatedMail[]; hostile: string[]; watch: string | null } | [number, unknown] {
+function search(text: string, open: boolean, limit: number): { messages: Summary[]; hostile: string[]; watch: string | null } | [number, unknown] {
   const empty = /(^|\s)(from|to|after|before|label|form):(\s|$)/.exec(text);
   if (empty) return [400, { error: `search: the filter ${empty[2]}: has no value` }];
   const split = (words: string) => words.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
@@ -503,7 +504,7 @@ function search(text: string, open: boolean, limit: number): { messages: DatedMa
     return words.every((word, i) => has.some((h) => h === word || (open && i === words.length - 1 && !/\s$/.test(text) && h.startsWith(word))));
   }).map((id) => summaryOf(id)).filter((m): m is Summary => !("gone" in m)).sort((a, b) => (b.date ?? "").localeCompare(a.date ?? ""));
   const same = watches.find((w) => w.state === "waits" && w.text === text.trim());
-  return { messages: messages.slice(0, limit).map((m) => ({ ...m, received: m.date })), watch: same?.id ?? null, hostile: messages.map((m) => m.id).filter((id) => id === "m-9003") };
+  return { messages: messages.slice(0, limit), watch: same?.id ?? null, hostile: messages.map((m) => m.id).filter((id) => id === "m-9003") };
 }
 
 const action = (a: Partial<Action> & Pick<Action, "n" | "verb" | "resolved">): Action => ({
@@ -732,12 +733,12 @@ const NOTICE_MAIL: Record<string, string> = {
 /** Notices by rule (R5-08): four mails that notify rules matched. */
 export const notices = [
   { id: "n-4", rule: 7, rule_name: "Mail from the clinic", title: "Harbor Clinic", text: "Your test results are ready", created: "2026-11-16T14:12:00Z",
-    message: { id: "m-1", thread: "t-1", date: "2026-11-16T14:11:00Z", from: { name: "Harbor Clinic", address: "results@clinic.example" }, subject: "Your test results are ready", labels: ["INBOX"] } },
+    message: { id: "m-1", thread: "t-1", date: "2026-11-16T14:11:00Z", received: "2026-11-16T14:11:00Z", from: { name: "Harbor Clinic", address: "results@clinic.example" }, subject: "Your test results are ready", labels: ["INBOX"] } },
   { id: "n-3", rule: 8, rule_name: "Replies from Dana", title: "Dana Whitfield", text: "Re: Contract draft v3, signed", created: "2026-11-16T13:40:00Z",
-    message: { id: "m-2", thread: "t-2", date: "2026-11-16T13:39:00Z", from: { name: "Dana Whitfield", address: "dana@harbor.example" }, subject: "Re: Contract draft v3, signed", labels: ["INBOX"] } },
+    message: { id: "m-2", thread: "t-2", date: "2026-11-16T13:39:00Z", received: "2026-11-16T13:39:00Z", from: { name: "Dana Whitfield", address: "dana@harbor.example" }, subject: "Re: Contract draft v3, signed", labels: ["INBOX"] } },
   { id: "n-2", rule: 7, rule_name: "Mail from the clinic", title: "Harbor Clinic", text: "Appointment moved to Thursday", created: "2026-11-16T11:05:00Z", message: null },
   { id: "n-1", rule: 9, rule_name: "Bank security codes", title: "First Harbor Bank", text: "Your sign-in code", created: "2026-11-16T09:00:00Z",
-    message: { id: "m-3", thread: "t-3", date: "2026-11-16T09:00:00Z", from: { name: "First Harbor Bank", address: "alerts@bank.example" }, subject: "Your sign-in code", labels: ["INBOX"] } },
+    message: { id: "m-3", thread: "t-3", date: "2026-11-16T09:00:00Z", received: "2026-11-16T09:00:00Z", from: { name: "First Harbor Bank", address: "alerts@bank.example" }, subject: "Your sign-in code", labels: ["INBOX"] } },
 ];
 
 /** The time zone of the owner (issue 891): sets it in the status. An empty name or a name that the computer does not know is a 400. */
@@ -769,7 +770,7 @@ export const watches = [
     created: "2026-11-09T08:00:00Z",
     state: "arrived",
     arrived: "2026-11-16T09:42:00Z",
-    message: { id: "m-90", thread: "t-90", date: "2026-11-16T09:41:00Z", from: { name: "Consulate Visa Office", address: "visa@consulate.example" }, subject: "Your visa application: decision", labels: ["INBOX"] },
+    message: { id: "m-90", thread: "t-90", date: "2026-11-16T09:41:00Z", received: "2026-11-16T09:41:00Z", from: { name: "Consulate Visa Office", address: "visa@consulate.example" }, subject: "Your visa application: decision", labels: ["INBOX"] },
   },
   { id: "w-2", text: "\"lease renewal\" from:harbor", created: "2026-11-12T10:00:00Z", state: "waits", arrived: null, message: null },
   { id: "w-1", text: "invoice from:dana", created: "2026-11-02T10:00:00Z", state: "waits", arrived: null, message: null },
@@ -856,7 +857,7 @@ export const jobDetails: Record<string, JobDetail> = {
       { id: "cs-31", at: at(16, 9, 18), state: "closed", why: "File the old drafts of the contract, so only the newest stays in the inbox.", actions: { applied: 3 } },
       { id: "cs-34", at: at(16, 18, 38), state: "open", why: "Reply to Dana: accept clause 7 and ask for the signature.", actions: { in_review: 1 } },
     ],
-    threads: { "t-8841": { id: "m-90211", thread: "t-8841", date: at(16, 16, 2), from: dana, subject: "Re: Northwind contract, final version", labels: ["INBOX"], gone: false } },
+    threads: { "t-8841": { id: "m-90211", thread: "t-8841", date: at(16, 16, 2), received: at(16, 16, 2), from: dana, subject: "Re: Northwind contract, final version", labels: ["INBOX"], gone: false } },
     scope: [{ id: "t-8841", kind: "thread", label: "Northwind contract, final version", messages: 4, newest: "m-90211" }],
     session: { id: "se-2", agent: "claude-code", state: "ended", end: "job_state", exit: null, ended: at(16, 18, 41) },
   },
@@ -1034,9 +1035,9 @@ const replyStart: ReplyStart = {
   subject: "Re: Q4 numbers for the board",
   topic: "Re: Q4 numbers for the board",
   conversation: [
-    { id: "m-55210", from: { name: "Priya Raman", address: "priya@northwind.example" }, date: "2026-11-14T16:40:00Z", to: "you@example.com", you: false, hostile: false, text: ASK_MAIL["m-55210"], cut: false },
-    { id: "m-55211", from: { name: null, address: "you@example.com" }, date: "2026-11-15T08:05:00Z", to: "priya@northwind.example", you: true, hostile: false, text: ASK_MAIL["m-55211"], cut: false },
-    { id: "m-55212", from: { name: "Priya Raman", address: "priya@northwind.example" }, date: "2026-11-17T09:12:00Z", to: "you@example.com", you: false, hostile: false, text: "Thanks. Could you also add the Q3 numbers next to them, so the board sees the trend?\n\nPriya", cut: false },
+    { id: "m-55210", from: { name: "Priya Raman", address: "priya@northwind.example" }, date: "2026-11-14T16:40:00Z", received: "2026-11-14T16:40:00Z", to: "you@example.com", you: false, hostile: false, text: ASK_MAIL["m-55210"], cut: false },
+    { id: "m-55211", from: { name: null, address: "you@example.com" }, date: "2026-11-15T08:05:00Z", received: "2026-11-15T08:05:00Z", to: "priya@northwind.example", you: true, hostile: false, text: ASK_MAIL["m-55211"], cut: false },
+    { id: "m-55212", from: { name: "Priya Raman", address: "priya@northwind.example" }, date: "2026-11-17T09:12:00Z", received: "2026-11-17T09:12:00Z", to: "you@example.com", you: false, hostile: false, text: "Thanks. Could you also add the Q3 numbers next to them, so the board sees the trend?\n\nPriya", cut: false },
   ],
   earlier: 0,
 };
@@ -1046,7 +1047,7 @@ const lateStart: ReplyStart = {
   account: "a-1",
   parent: { id: "m-54001", from: { name: "Alex Rivera", address: "alex@example.com" }, date: "2026-11-10T14:20:00Z", text: "I will send the SDK examples by Friday." },
   to: ["alex@example.com"], cc: [], all: [], subject: "Re: SDK examples", topic: "SDK examples",
-  conversation: [{ id: "m-54001", from: { name: "Alex Rivera", address: "alex@example.com" }, date: "2026-11-10T14:20:00Z", to: "you@example.com", you: false, hostile: false, text: "I will send the SDK examples by Friday.\n\nAlex", cut: false }],
+  conversation: [{ id: "m-54001", from: { name: "Alex Rivera", address: "alex@example.com" }, date: "2026-11-10T14:20:00Z", received: "2026-11-10T14:20:00Z", to: "you@example.com", you: false, hostile: false, text: "I will send the SDK examples by Friday.\n\nAlex", cut: false }],
   earlier: 0,
 };
 

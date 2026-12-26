@@ -17,7 +17,7 @@
   // svelte-ignore state_referenced_locally
   const reply = replyTo(thread, { draft, every });
   const { start } = $derived(reply);
-  const mails = $derived((start?.conversation ?? []).map((m) => ({ id: m.id, from: m.from, you: m.you, date: m.date, text: m.text ?? "Iris has not read this mail yet.", square: firm(m) && !m.you, bad: m.hostile })));
+  const mails = $derived((start?.conversation ?? []).map((m) => ({ id: m.id, from: m.from, you: m.you, date: m.received, text: m.text ?? "Iris has not read this mail yet.", square: firm(m) && !m.you, bad: m.hostile })));
   const title = $derived(start?.topic.replace(/^(\s*re\s*:\s*)+/i, "") || (start ? "No subject" : reply.tell ? "Iris cannot open this conversation." : ""));
   const who = $derived(start?.parent.from);
   function discard() {

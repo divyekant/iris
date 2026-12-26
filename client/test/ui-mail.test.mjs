@@ -96,7 +96,7 @@ test("a dangerous mail has no address to open, and its name is its address", () 
 
 test("a company with no name has the letter of its site: in the row of a change, at an open mail and at an older one", async () => {
   const from = { name: null, address: "no-reply@shop.example" };
-  assert.deepEqual((await load("/src/ui/did.ts")).mailRow({ id: "m-1", gone: false, date: null, from, subject: "Hi", sender_kind: "service", state: "changed" }).face, { text: "S", square: true });
+  assert.deepEqual((await load("/src/ui/did.ts")).mailRow({ id: "m-1", gone: false, received: null, from, subject: "Hi", sender_kind: "service", state: "changed" }).face, { text: "S", square: true });
   for (const part of ["Mail", "Old"]) {
     const letters = async (square) => /class="face[^>]*>\s*(?:<!--.*?-->)*([^<]*)/.exec(await render(`/src/ui/parts/${part}.svelte`, { from, text: "Hello", square, act: () => {} }))?.[1];
     assert.deepEqual([await letters(true), await letters(false)], ["S", "NR"], part);

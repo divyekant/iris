@@ -11,7 +11,7 @@ const entry = (id, more = {}) => ({
   id, verb: "trash", args: {}, state: "failed", at: "2026-11-16T14:10:00Z", error: null, messages: 1, changed: 0, unknown: 1, returned: 0, items: 0, title: null, changeset: "cs-1",
   author: { kind: "person", name: null, job: null, goal: null }, decided_by: "person", rule: null, policy: null, reason: null, why: null, can_undo: false, undo_open: false, undone_by: null, undo_of: null, skipped: 0, tried: 0, retry: false, ...more,
 });
-const mail = (n, gmail = { account: "me+x@example.com", thread: `g${n}` }) => ({ id: `m-${n}`, thread: `t-${n}`, gone: false, date: "2026-11-15T08:00:00Z", from: { name: `Shop ${n}`, address: `s${n}@example.com` }, subject: `Offer ${n}`, labels: [], gmail });
+const mail = (n, gmail = { account: "me+x@example.com", thread: `g${n}` }) => ({ id: `m-${n}`, thread: `t-${n}`, gone: false, received: "2026-11-15T08:00:00Z", from: { name: `Shop ${n}`, address: `s${n}@example.com` }, subject: `Offer ${n}`, labels: [], gmail });
 const unsure = (entries, messages = entries.length, more = {}) => ({ unconfirmed: { entries, messages, more: 0, waiting: 0, ...more } });
 
 async function start(options, hash, answers) {

@@ -73,11 +73,9 @@ test("the search of any question is its words in their order, with no small word
   }
 });
 
-const mail = { id: "m-1", thread: "t-1", date: "2026-11-16T08:12:00Z", from: { name: "Dana Whitfield", address: "dana@northwind.example" }, subject: "Contract", labels: ["INBOX"] };
+const mail = { id: "m-1", thread: "t-1", date: "2031-01-01T00:00:00Z", received: "2026-11-16T08:12:00Z", from: { name: "Dana Whitfield", address: "dana@northwind.example" }, subject: "Contract", labels: ["INBOX"] };
 test("the row of a mail: the sender and the day, and the address of a dangerous sender", () => {
   assert.deepEqual(mailRow(mail, false, NOW), { id: "m-1", title: "Contract", sub: "Dana Whitfield, Yesterday", face: { text: "DW" }, chip: undefined });
-  // The sender chooses the date of a mail. The row has the day when it came to the mailbox, as the page of the mail has.
-  assert.equal(mailRow({ ...mail, received: "2026-11-14T08:12:00Z" }, false, NOW).sub, "Dana Whitfield, Nov 14");
   assert.equal(mailRow({ ...mail, received: null }, false, NOW).sub, "Dana Whitfield");
   const bad = mailRow({ ...mail, subject: "" }, true, NOW);
   assert.equal(bad.title, "(no subject)");
@@ -393,7 +391,7 @@ test("a code in Find has its copy button, and goes away at its minute", async ()
 
 test("a dangerous mail in the results shows its address, and never its name", async () => {
   const page = await start(DESKTOP, "#/find");
-  const mail = { id: "m-1", thread: "t-1", date: "2026-11-16T08:12:00Z", from: { name: "Example Bank", address: "bank@evil.example" }, subject: "Your account", labels: [] };
+  const mail = { id: "m-1", thread: "t-1", date: "2031-01-01T00:00:00Z", received: "2026-11-16T08:12:00Z", from: { name: "Example Bank", address: "bank@evil.example" }, subject: "Your account", labels: [] };
   await hold(page, (route) => route.fulfill({ json: { messages: [mail], hostile: ["m-1"] } }));
   await field(page).fill("account");
   const hit = row(page, /Your account/);

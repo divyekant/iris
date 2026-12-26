@@ -255,7 +255,7 @@ const gone = (id: string, title: string): Lined => ({ id, title, sub: "", face: 
 export function mailLine(m: Target): Lined {
   if (m.gone) return gone(m.id, "A mail that is not in your mailbox any more");
   const from = sender(m.from, false, false, firm(m));
-  return { id: m.id, title: from.name, sub: m.subject || "No subject", address: m.from.address ?? undefined, date: m.date, face: from.face };
+  return { id: m.id, title: from.name, sub: m.subject || "No subject", address: m.from.address ?? undefined, date: m.received, face: from.face };
 }
 export function thingLine(id: string, item: Item | null): Lined {
   if (!item || item.status === "gone") return gone(id, "A thing that is not in Iris any more");

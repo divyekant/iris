@@ -217,7 +217,7 @@ test("an older mail of the conversation is dangerous: a warning, and the reply s
   for (const [id, n] of [["c-311", 0], ["c-207", 0]]) {
     const world = things();
     const list = Object.values(world.mails).find((list) => list.some((m) => m.items.includes(id)));
-    if (id === "c-207") list.push({ ...list[0], id: "m-122", date: "2026-11-14T10:00:00Z", text: "This one is from me.", items: [] });
+    if (id === "c-207") list.push({ ...list[0], id: "m-122", received: "2026-11-14T10:00:00Z", text: "This one is from me.", items: [] });
     // For the promise, it is also the mail that made the thing: its words are nowhere outside that mail.
     list[n].holds = ["dmarc"];
     world.summary["c-207"] = { text: "Words from the bad mail.", based_on: "m-121" };
@@ -270,7 +270,7 @@ test("a mail came that the person did not see: the task ends, and the page says 
   const world = things();
   const page = await start(DESKTOP, "c-311", world);
   await page.getByText("Version 2 is here").waitFor();
-  page.meanwhile = () => world.mails["t-10"].push({ ...world.mails["t-10"][2], id: "m-104", date: "2026-11-15T20:00:00Z", text: "One more thing." });
+  page.meanwhile = () => world.mails["t-10"].push({ ...world.mails["t-10"][2], id: "m-104", received: "2026-11-15T20:00:00Z", text: "One more thing." });
   await button(page, "Done").click();
   await page.getByText("You marked this as done").waitFor();
   await page.getByText("The conversation of this mail still waits in your brief.").waitFor();
@@ -433,7 +433,7 @@ test("a mail came after the page: Later does not hide it, and the page shows it"
   const world = things();
   const page = await start(DESKTOP, "v-88", world);
   const [first] = world.mails["t-11"];
-  page.meanwhile = () => world.mails["t-11"].push({ ...first, id: "m-112", date: "2026-11-15T20:00:00Z", text: "Or is Friday better?" });
+  page.meanwhile = () => world.mails["t-11"].push({ ...first, id: "m-112", received: "2026-11-15T20:00:00Z", text: "Or is Friday better?" });
   await button(page, "Later").click();
   await page.getByRole("button", { name: /^Tomorrow/ }).click();
   await page.getByRole("alert").waitFor();
@@ -544,7 +544,7 @@ test("the mails of a conversation do not load: Done names only the mail that the
   for (const [id, shown] of [["v-87", "m-101"], ["c-311", "m-103"]]) {
     const world = things();
     const talk = world.items.find((i) => i.id === "v-87");
-    world.mails["t-10"].push({ ...world.mails["t-10"].at(-1), id: "m-104", date: "2026-11-15T21:00:00Z", text: "One more thing." });
+    world.mails["t-10"].push({ ...world.mails["t-10"].at(-1), id: "m-104", received: "2026-11-15T21:00:00Z", text: "One more thing." });
     talk.sources = [...talk.sources, { message: "m-104", thread: "t-10", role: "update" }];
     const page = await at(DESKTOP, { ...engine(world), "threads/t-10/reply": 503 }, `#/brief/${id}`);
     await button(page, "Done").click();
@@ -576,7 +576,7 @@ test("a page load with no brief and no mail of the task: Done still ends the con
 
 test("a mail that came during a read is not in the answer, before the page shows it", async () => {
   const late = (world) => {
-    world.mails["t-11"].push({ ...world.mails["t-11"][0], id: "m-112", date: "2026-11-15T20:00:00Z", text: "Or is Friday better?" });
+    world.mails["t-11"].push({ ...world.mails["t-11"][0], id: "m-112", received: "2026-11-15T20:00:00Z", text: "Or is Friday better?" });
     const item = world.items.find((i) => i.id === "v-88");
     item.sources = [...item.sources, { message: "m-112", thread: "t-11", role: "update" }];
   };
@@ -626,7 +626,7 @@ test("a mail that comes later shows on the page before Done takes it", async () 
   const world = things();
   const page = await start(DESKTOP, "v-88", world);
   const [first] = world.mails["t-11"];
-  world.mails["t-11"].push({ ...first, id: "m-112", date: "2026-11-15T20:00:00Z", text: "Or is Friday better?" });
+  world.mails["t-11"].push({ ...first, id: "m-112", received: "2026-11-15T20:00:00Z", text: "Or is Friday better?" });
   const item = world.items.find((i) => i.id === "v-88");
   item.sources = [...item.sources, { message: "m-112", thread: "t-11", role: "update" }];
   await page.clock.runFor(61_000);
@@ -721,7 +721,7 @@ test("the mail of a task has no text or is gone, and later mails are there: a li
     const world = things();
     const old = world.mails["t-10"].find((m) => m.id === "m-103");
     world.items[0].sources = [{ ...world.items[0].sources[0], message: "m-103" }];
-    const late = { ...old, id: "m-104", date: "2026-11-15T21:00:00Z", text: "One more thing about the notice period." };
+    const late = { ...old, id: "m-104", received: "2026-11-15T21:00:00Z", text: "One more thing about the notice period." };
     world.mails["t-10"] = here ? [{ ...old, ...over, text: null }, late] : [late];
     const page = await at(DESKTOP, { ...engine(world), "messages/m-103": typeof over === "number" ? over : { ...old, ...over, text: null } }, "#/brief/c-311");
     await page.locator("article.page").getByText("One more thing about the notice period.").waitFor();
@@ -765,7 +765,7 @@ test("a mail that came while you read is not done with the others: the page show
   const world = things();
   const page = await start(DESKTOP, "v-88", world);
   const [first] = world.mails["t-11"];
-  page.meanwhile = () => world.mails["t-11"].push({ ...first, id: "m-112", date: "2026-11-15T20:00:00Z", text: "Or is Friday better?" });
+  page.meanwhile = () => world.mails["t-11"].push({ ...first, id: "m-112", received: "2026-11-15T20:00:00Z", text: "Or is Friday better?" });
   await button(page, "Done").click();
   await page.getByRole("alert").waitFor();
   await page.getByText("Or is Friday better?").waitFor();

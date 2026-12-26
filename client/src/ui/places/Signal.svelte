@@ -53,7 +53,7 @@
   const who = $derived(it && by(it.item.issuer, bad));
   // A dangerous mail can put a false name in the title. A mail that did not load can be one.
   const name = $derived(bad ? (item?.code ? "A login code" : "An alert") : item?.code && who?.name ? `${who.name} code` : (item?.title ?? ""));
-  const when = $derived(it?.from.mail?.received ?? it?.from.mail?.date ?? item?.created);
+  const when = $derived(it?.from.mail?.received ?? item?.created);
   const line = $derived([party(who), agoAt(when, now)].filter(Boolean).join(", "));
   const facts = $derived([
     ...accountFact(item?.account),

@@ -12,7 +12,7 @@ const from = (name, address) => ({ name, address });
 const START = {
   account: "a-1", parent: { id: "m-9", from: from("Dana Whitfield", "dana@acme.example"), date: "2026-11-17T09:12:00Z", text: "Can you sign on Tuesday?" },
   to: ["dana@acme.example"], cc: [], all: ["sam@acme.example"], subject: "Re: Contract", topic: "Contract",
-  conversation: [{ id: "m-9", from: from("Dana Whitfield", "dana@acme.example"), date: "2026-11-17T09:12:00Z", to: "you@example.com", you: false, hostile: false, text: "Can you sign on Tuesday?", cut: false }],
+  conversation: [{ id: "m-9", from: from("Dana Whitfield", "dana@acme.example"), received: "2026-11-17T09:12:00Z", to: "you@example.com", you: false, hostile: false, text: "Can you sign on Tuesday?", cut: false }],
   earlier: 0,
 };
 const NEXT = { ...START, parent: { ...START.parent, id: "m-12" } };

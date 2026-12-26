@@ -4,6 +4,7 @@ import { capital, other, party } from "../format";
 import { day, did, keptRow, nothing, rule, things, who, type Group } from "./activity";
 import { faceOf } from "./brief";
 import { firm, sender } from "./mail";
+import { AGAIN } from "./mailed";
 import type { MailRow } from "./parts/Mails.svelte";
 import type { ChipLook } from "./parts/types";
 import { agentName, ago, clockTime } from "./say";
@@ -98,7 +99,7 @@ function line(m: ListedMail, now: Date): MailRow {
   if (m.gone) return { id: m.id, shut: true, name: "This mail is not in Iris any more", sub: "It was moved or deleted", face: { icon: "mail", square: true } };
   // Iris never repeats the words of a dangerous mail: not its name, and not its subject.
   const who = sender(m.from, false, m.hostile, firm(m));
-  return { id: m.id, name: who.name, sub: m.hostile ? "This mail looks dangerous" : m.subject?.trim() || "(no subject)", face: who.face, when: ago(m.date, now) };
+  return { id: m.id, name: who.name, sub: m.hostile ? "This mail looks dangerous" : m.subject?.trim() || "(no subject)", face: who.face, when: ago(m.received, now) };
 }
 
 // A change that Iris could not confirm.
@@ -153,7 +154,7 @@ export function hides(item: Item): string {
   return name ? `Your rule “${name}”` : item.attention?.rule ? `Your rule ${item.attention.rule}` : "Your rule";
 }
 /** The newer things that can be the same as `item`. They are not in the list, so each one stands under it (specification 1, section 7.5). */
-export const twinRows = (item: Item, ids: string[] = []): MailRow[] => ids.map((id) => ({ id, name: "Maybe the same thing again", sub: `Like “${item.title}”`, face: { icon: "mail", square: true } }));
+export const twinRows = (item: Item, ids: string[] = []): MailRow[] => ids.map((id) => ({ id, name: AGAIN, sub: `Like “${item.title}”`, face: { icon: "mail", square: true } }));
 /** A thing that a rule keeps out of the brief. `why`: the rule stands in the row, because the things have more than one rule. */
 export function hiddenRow(item: Item, why: boolean): MailRow {
   const who = other(item);

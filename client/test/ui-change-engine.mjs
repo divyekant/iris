@@ -112,7 +112,7 @@ export async function engine(page, { mode = "apply", stopped = false, author = {
       return route.fulfill({ json: { messages: ids.map((id) => {
         const n = Number(id.slice(2));
         const [name, subject] = NAMES[n % NAMES.length];
-        return n % 97 === 13 ? { id, gone: true } : { id, thread: `t-${n}`, date: time(now - (n % 50) * 24 * HOUR), from: { name, address: `news@${n % 4}.example` }, subject, labels: ["INBOX"] };
+        return n % 97 === 13 ? { id, gone: true } : { id, thread: `t-${n}`, received: time(now - (n % 50) * 24 * HOUR), from: { name, address: `news@${n % 4}.example` }, subject, labels: ["INBOX"] };
       }) } });
     }
     if (path === "changesets") return route.fulfill({ json: { changesets: doc.state === "open" ? [doc] : [] } });

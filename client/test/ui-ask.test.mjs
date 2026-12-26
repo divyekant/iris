@@ -7,7 +7,7 @@ import { DESKTOP, misfits, PHONE, serve } from "./ui-page.mjs";
 
 const { saying, sources } = await load("/src/ui/find.ts");
 const { start } = await serve("ui-ask");
-const mail = (n, more = {}) => ({ id: `m-${n}`, thread: `t-${n}`, date: "2026-11-16T08:12:00Z", from: { name: "Dana", address: "dana@northwind.example" }, subject: `Letter ${n}`, labels: [], ...more });
+const mail = (n, more = {}) => ({ id: `m-${n}`, thread: `t-${n}`, received: "2026-11-16T08:12:00Z", from: { name: "Dana", address: "dana@northwind.example" }, subject: `Letter ${n}`, labels: [], ...more });
 const source = (n, id = n, more = {}) => ({ n, quote: null, message: mail(id), stranger: false, ...more });
 
 test("the marks stand after the point, on the line of the last word", () => {

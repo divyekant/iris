@@ -1,11 +1,11 @@
 // "Handle this" (card R4-10, docs/specs/2026-11-17-start-job.md): the start
 // of a job from a commitment or a conversation, and the grants inside a job.
-import type { DatedMail, Item, Rule, Summary } from "./api";
+import type { Item, Rule, Summary } from "./api";
 import { access } from "./access.svelte.ts";
 import { instantOf, offsetOf, today, ymd } from "./act";
 
 /** One message that a start grants (GET /api/items/{id}/job). */
-export type StartMessage = DatedMail & { readable: boolean };
+export type StartMessage = Summary & { readable: boolean };
 export type Preview = { messages: StartMessage[] };
 
 /** The statuses of an item that can start a job: the same as the engine checks. */

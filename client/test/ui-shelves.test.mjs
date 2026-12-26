@@ -17,7 +17,7 @@ const base = (n, form, status, more) => ({ id: `${form[0]}-${n}`, form, status, 
 const todo = (n, status = "open", more = {}) => ({ ...base(n, "commitment", status, { direction: "you_owe", counterparty: dana }), ...more });
 const alert = (n, status = "active", more = {}) => ({ ...base(n, "signal", status, { kind: "security", issuer: { ...dana, name: "Example Bank" } }), ...more });
 
-/** An engine with these items. It gives the newest mail first and says when each mail arrived, as the API does. `dates` has the day of a mail. `asked` has each path. `first` runs before an answer. */
+/** An engine with these items. It gives the newest mail first and says when each mail arrived, as the API does. `twin` of an item is the older thing that it can be the same as. `dates` has the day of a mail. `asked` has each path. `first` runs before an answer. */
 function engine(items, dates = {}, brief = {}, first = () => {}) {
   const asked = [];
   const old = globalThis.fetch;
@@ -33,7 +33,9 @@ function engine(items, dates = {}, brief = {}, first = () => {}) {
     const all = items.filter((i) => i.form === q.get("form") && i.status === q.get("status")).sort((a, b) => by(b).localeCompare(by(a)));
     const from = q.get("before") ? all.findIndex((i) => i.id === q.get("before")) + 1 : 0;
     const page = all.slice(from, from + Number(q.get("limit")));
-    return Response.json({ items: page, mailed: Object.fromEntries(page.map((i) => [i.id, came(i)])), next: from + page.length < all.length ? page.at(-1).id : null });
+    const duplicates = {};
+    for (const { id, twin } of page) if (twin) (duplicates[twin] ??= []).push(id);
+    return Response.json({ items: page.map(({ twin, ...i }) => i), duplicates, mailed: Object.fromEntries(page.map((i) => [i.id, came(i)])), next: from + page.length < all.length ? page.at(-1).id : null });
   };
   return { asked, close: () => (globalThis.fetch = old) };
 }
@@ -46,6 +48,15 @@ async function seen(name, items, { rows = {}, dates, brief } = {}) {
     close();
   }
 }
+
+test("a thing that can be the same as an older one says so, and the older one does not", async () => {
+  const items = [todo(1), todo(2, "open", { twin: "c-1" }), todo(3, "done", { twin: "c-1" }), alert(4), alert(5, "active", { twin: "s-4" })];
+  const { close } = engine(items);
+  const all = [...groups(await read("todo", {}, NOW), NOW), ...groups(await read("alerts", {}, NOW).finally(close), NOW)].flatMap((g) => g.things);
+  const again = all.filter((t) => t.sub === "Maybe the same thing again").map((t) => t.id);
+  assert.deepEqual(again.sort(), ["c-2", "c-3", "s-5"]);
+  assert.equal(all.length, 5);
+});
 
 test("To do: the first date first, no date at the end, and what is over by its mail", async () => {
   const due = (date) => ({ due: { date, strict: false } });

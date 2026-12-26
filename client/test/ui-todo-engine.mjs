@@ -8,7 +8,7 @@ const cloud = person("p-31", "Example Cloud", "billing@cloud.example");
 const origin = (message, thread, quote) => ({ message, thread, role: "origin", quote });
 const task = (id, title, counterparty, over) => ({ id, form: "commitment", status: "open", title, direction: "you_owe", kind: "task", owner: you, counterparty, matter: null, account: "a-1", created: "2026-11-15T15:20:00Z", updated: "2026-11-15T15:20:00Z", derived: { by: "model" }, ...over });
 const talk = (id, title, who, thread, message, over) => ({ id, form: "conversation", status: "active", title, thread, participants: [you, who], role: "direct", messages: 1, new: 1, your_turn: true, sources: [origin(message, thread, title)], matter: null, account: "a-1", created: "2026-11-15T15:20:00Z", updated: "2026-11-15T15:20:00Z", derived: { by: "rule", rule: "thread" }, ...over });
-const mail = (id, from, date, text, over) => ({ id, thread: "", from: { name: from.name ?? null, address: from.address ?? "you@example.com" }, you: from === you, date, subject: "", labels: ["INBOX"], to: "you@example.com", cc: null, gone: false, hostile: [], holds: [], released: [], sender_kind: "person", near_copy: null, trusted_sender: null, items: [], text, ...over });
+const mail = (id, from, date, text, over) => ({ id, thread: "", from: { name: from.name ?? null, address: from.address ?? "you@example.com" }, you: from === you, received: date, subject: "", labels: ["INBOX"], to: "you@example.com", cc: null, gone: false, hostile: [], holds: [], released: [], sender_kind: "person", near_copy: null, trusted_sender: null, items: [], text, ...over });
 
 export const things = () => ({
   items: [
@@ -132,7 +132,7 @@ export function engine(world = things()) {
     answers[`threads/${thread}/reply`] = () => {
       const parent = list.at(-1);
       const others = list.filter((m) => !m.you).at(-1);
-      return { account: "a-1", parent: { id: parent.id, from: parent.from, date: parent.date, text: parent.text }, to: [others.from.address], cc: [], all: [], subject: "Re", topic: "Re", earlier: 0, conversation: list.map((m) => ({ id: m.id, from: m.from, date: m.date, to: m.to, you: m.you, hostile: m.holds.length > 0, text: m.text, cut: !!m.cut })) };
+      return { account: "a-1", parent: { id: parent.id, from: parent.from, date: parent.received, text: parent.text }, to: [others.from.address], cc: [], all: [], subject: "Re", topic: "Re", earlier: 0, conversation: list.map((m) => ({ id: m.id, from: m.from, received: m.received, to: m.to, you: m.you, hostile: m.holds.length > 0, text: m.text, cut: !!m.cut })) };
     };
     answers[`threads/${thread}/draft`] = () => (drafts[thread] ? { thread, body: drafts[thread], based_on: list.at(-1).id, nudge: thread === "t-12", to: thread === "t-12" ? list[0].from.address : null } : {});
   }
