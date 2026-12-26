@@ -423,23 +423,12 @@ async fn a_reply_names_the_newest_mail() {
     // Each mail says who sent it: a company gets a square face (issue #1402).
     let kind =
         |v: &Value| v["conversation"].as_array().unwrap().last().unwrap()["sender_kind"].clone();
-    assert_ne!(kind(&v), "service");
-    s.write(|tx| {
-        Ok(tx.execute(
-            "UPDATE sender SET kind = 'service' WHERE address = 'priya@example.com'",
-            [],
-        )?)
-    })
-    .unwrap();
+    assert_eq!(kind(&v), "stranger");
+    let sender = |sql: &str| s.write(|tx| Ok(tx.execute(sql, [])?)).unwrap();
+    sender("INSERT INTO sender(address, kind) VALUES ('priya@example.com', 'service')");
     let (_, v) = call(&s, "GET", "/api/threads/t-1/reply", None).await;
     assert_eq!(kind(&v), "service");
-    s.write(|tx| {
-        Ok(tx.execute(
-            "UPDATE sender SET kind = 'person' WHERE address = 'priya@example.com'",
-            [],
-        )?)
-    })
-    .unwrap();
+    sender("DELETE FROM sender");
     let reply = |parent: &str| {
         json!({"thread": "t-1", "parent": parent, "to": ["priya@example.com"], "cc": [],
                "body": "Yes.\n", "key": KEY, "flags": ["new_recipient", "first_contact"]})
