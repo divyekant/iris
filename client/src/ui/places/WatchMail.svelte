@@ -14,6 +14,7 @@
   import Page from "../parts/Page.svelte";
   import Way from "../parts/Way.svelte";
   import type { Step } from "../parts/types";
+  import { learn } from "../suspect.svelte.ts";
 
   let { watch, others, message, done }: { watch: Watch; /** The other watches that this mail came for. */ others: Watch[]; message: Summary; done: Step } = $props();
   // svelte-ignore state_referenced_locally -- a page starts new for each watch, and its mail never changes.
@@ -25,6 +26,7 @@
   const now = $derived(mail.since > opened ? mail.data : undefined);
   const alarm = $derived(now && danger(now));
   const bad = $derived(!!alarm?.held);
+  $effect(() => now && learn(now, mail.since));
   // Iris can learn at any time that a company sent the mail. The mail that the page reads is newer than the list of before.
   // But when the list says something else later, the list is the newest.
   const listed = untrack(() => message.sender_kind);
