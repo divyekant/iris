@@ -190,13 +190,18 @@ pub fn measures(store: &Store, rss_kib: Option<i64>) -> Result<Measures> {
         )?;
         // An undo is an action with its own ledger row, one for each step
         // (migration 23): count only the rows that are not a step of an undo.
-        // The undo of some mails leaves the entry `applied` (issue 1231).
+        // The undo of some mails leaves the entry `applied` or `failed` (issue
+        // 1231). A failed entry counts once a mail of it went back, as it does
+        // when it becomes `undone`.
         let undo = c.query_row(
-            "SELECT count(*), coalesce(sum(state = 'undone' OR id IN (
-                      SELECT u.ledger_id FROM ledger_undo u
-                      JOIN ledger_message_back b ON b.ledger_id = u.ledger_id
-                      WHERE b.back = 1)), 0) FROM ledger
-             WHERE state IN ('applied', 'undone')
+            "WITH part(id) AS (
+               SELECT u.ledger_id FROM ledger_undo u
+               JOIN ledger_message_back b ON b.ledger_id = u.ledger_id
+               WHERE b.back = 1)
+             SELECT count(*), coalesce(sum(state = 'undone' OR id IN (SELECT id FROM part)), 0)
+             FROM ledger
+             WHERE (state IN ('applied', 'undone')
+                    OR (state = 'failed' AND id IN (SELECT id FROM part)))
                AND action_id NOT IN (SELECT action_id FROM ledger_undo)",
             [],
             |r| {

@@ -449,13 +449,15 @@ pub(crate) fn pass(conn: &Connection, now: i64) -> Result<Found> {
                           WHERE b.back = 1))
          SELECT a.id, a.verb, a.state, c.author_kind, c.author_job,
            EXISTS (SELECT 1 FROM json_each(a.flags) WHERE value = 'bulk'),
-           a.decided_by = 'person', a.state = 'applied' AND a.id IN (SELECT id FROM part)
+           a.decided_by = 'person',
+           a.state IN ('applied', 'failed') AND a.id IN (SELECT id FROM part)
          FROM changeset_action a JOIN changeset c ON c.id = a.changeset_id
          WHERE a.verb IN ('archive', 'read', 'unread', 'inbox', 'trash')
            AND c.author_kind <> 'person'
            AND ((a.decided_by = 'person'
                  AND a.state IN ('approved', 'held', 'applied', 'failed', 'denied'))
-                OR a.state = 'undone' OR (a.state = 'applied' AND a.id IN (SELECT id FROM part)))
+                OR a.state = 'undone'
+                OR (a.state IN ('applied', 'failed') AND a.id IN (SELECT id FROM part)))
          ORDER BY a.id DESC LIMIT ?1",
     )?;
     type Row = (

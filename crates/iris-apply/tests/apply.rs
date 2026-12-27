@@ -2927,8 +2927,22 @@ fn a_part_undo_takes_back_one_message() {
 /// undo of that undo makes it an approval again.
 #[test]
 fn a_mail_that_goes_back_stops_a_rule_proposal() {
+    part_stops_a_rule("applied");
+}
+
+/// The same for an entry that failed after it changed the two mails.
+#[test]
+fn a_mail_of_a_failed_change_that_goes_back_stops_a_rule_proposal() {
+    part_stops_a_rule("failed");
+}
+
+fn part_stops_a_rule(state: &str) {
     // The proposals need a policy that the parser accepts.
-    let b = setup("part-rule", 200, Some("version = 1\nmode = \"apply\"\n"));
+    let b = setup(
+        &format!("part-rule-{state}"),
+        200,
+        Some("version = 1\nmode = \"apply\"\n"),
+    );
     let ms = b.messages(IN_INBOX, iris_policy::propose::MIN_APPROVALS as usize + 1);
     let ann = "ann@friends.example";
     for m in &ms {
@@ -2954,6 +2968,26 @@ fn a_mail_that_goes_back_stops_a_rule_proposal() {
     for &m in ones {
         applied(b.apply(b.approved("archive", &[m], PERSON)));
     }
+    if state == "failed" {
+        // Past the triggers, which come back for the undo.
+        b.store
+            .write(|tx| {
+                let names = "('action_state', 'ledger_change', 'ledger_state')";
+                let sql: Vec<String> = tx
+                    .prepare(&format!("SELECT sql FROM sqlite_master WHERE type = 'trigger' AND name IN {names}"))?
+                    .query_map([], |r| r.get(0))?
+                    .collect::<rusqlite::Result<_>>()?;
+                assert_eq!(sql.len(), 3);
+                tx.execute_batch(&format!(
+                    "DROP TRIGGER action_state; DROP TRIGGER ledger_change; DROP TRIGGER ledger_state;
+                     UPDATE ledger SET state = 'failed', error = 'Injected' WHERE action_id = {a};
+                     UPDATE changeset_action SET state = 'failed' WHERE id = {a}; {};",
+                    sql.join(";\n")
+                ))?;
+                Ok(())
+            })
+            .unwrap();
+    }
     let mut mark = None;
     let mut proposed = || {
         let now = now() / 1000;
@@ -2964,7 +2998,7 @@ fn a_mail_that_goes_back_stops_a_rule_proposal() {
     assert!(proposed());
     let part = b.undo_part(b.entry(a), &two[..1]).unwrap()[0];
     applied(b.apply(part));
-    assert_eq!(b.state(a).0, "applied");
+    assert_eq!(b.state(a).0, state);
     assert!(!proposed());
     b.undo(part);
     assert!(proposed());

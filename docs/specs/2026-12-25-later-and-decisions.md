@@ -251,7 +251,7 @@ that takes the decision back now.
 | `item` | the state verb | `ledger.at` of an applied or undone entry that the person decided | `/api/ledger/{id}/undo`, while `ledger_can_undo` has the entry |
 | `sender` | `accept`, `decline`, `trust`, `reopen` | the new table `sender_decision` | `/api/senders/{id}/reopen`, for the newest decision of a sender if it is not `reopen` |
 | `change` | `deny` | `changeset_action.decided_at` of the actions in `denied` with `decided_by = 'person'`, by change and time. An action that the engine denied is not in the list and not in `count` | `/api/changesets/{id}/reopen` ([the ways back](2026-12-27-ways-back.md)) |
-| `change` | `withdraw` of the person | `changeset_withdrawal.at`. `count` is the count of the cancelled actions, 1 or more | `null` |
+| `change` | `withdraw` of the person | `changeset_withdrawal.at`. `count` is the count of the cancelled actions, 0 if each one was closed before | `null` |
 | `topic` | `accept`, `decline` | the new table `matter_decision`: the answer to a matter that Iris or an agent proposed | `/api/matters/{id}/reopen` |
 | `rule` | `accept`, `dismiss` | `rule_proposal.updated_at` | `/api/policy/remove` for an accepted rule that the active policy has, while `policy.toml` is the active policy. For a dismissed proposal, the way back of [the ways back](2026-12-27-ways-back.md) |
 | `watch` | `close` | the new column `watch.removed_at` | `/api/watches/{id}/restore` |

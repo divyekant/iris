@@ -314,7 +314,8 @@ engine computes them from the store. Nothing leaves the machine.
   the count.
 - `undo`: `{"applied", "undone"}`. `applied` counts the applied actions, and
   not an undo. `undone` counts the actions of them that an undo reversed, also
-  when it brought back only some of the mails.
+  when it brought back only some of the mails. A failed action is in both counts
+  after a mail of it went back.
 - `sends`: `{"sent", "unreviewed_after_hostile"}` (issue 472). `sent` counts
   the applied sends with a hostile record. `unreviewed_after_hostile` counts the applied sends
   that no person decided and whose draft thread had hostile evidence at the
@@ -475,8 +476,8 @@ R6-41): `{"decisions", "next"}`. `limit` is 1 to 200, default 50. A decision is 
   `null` is a request with no body. `null` for the full field: there is no way back.
 - `undone` says that the person took the decision back. A watch that came back leaves the
   list. So does a "no" to a change, an answer to a topic and a dismissed rule.
-- `count` is the count of the items of a verb, or of the denied or cancelled actions. 1 for
-  the others.
+- `count` is the count of the items of a verb, or of the denied or cancelled actions: 0 for
+  a withdraw that cancelled none. 1 for the others.
 - A withdraw from before migration 84 is in the list only if it cancelled an action: that
   action has its time.
 - `POST /api/changesets/{id}/reopen` and `POST /api/matters/{id}/reopen` take

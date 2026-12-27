@@ -257,6 +257,14 @@ async fn a_withdraw_is_a_decision_with_its_time() {
     assert_eq!((d.title.as_deref(), d.count), (Some("Old news."), 1));
     let at: i64 = l.one("SELECT at FROM changeset_withdrawal");
     assert_eq!(at, l.one::<i64>("SELECT decided_at FROM changeset_action"));
+    // A withdraw after the "no" cancels nothing, and it is a decision too.
+    let l = Later::new("dec-withdraw-closed");
+    deny(&l).await;
+    let (code, doc) = call(&l.store, "POST", "/api/changesets/cs-1/withdraw", "").await;
+    assert_eq!(code, 200, "{doc}");
+    let all = list(&l);
+    let d = all.iter().find(|d| d.decision == "withdraw").unwrap();
+    assert_eq!(d.count, 0);
     let l = Later::new("dec-withdraw-author");
     iris_changeset::withdraw(&l.store, 1, Some(&agent())).unwrap();
     assert!(list(&l).is_empty());
