@@ -354,13 +354,15 @@ check of issue #651 (Outlook), and of the next new sign-in at Google.
 
 ## Plan
 
-Three PRs, in this order. Each one works alone, and the pages of today with their
+Four PRs, in this order. Each one works alone, and the pages of today with their
 commands stay until the last one.
 
-1. R6-72, engine: `Pending` and `Reply` (`iris-auth`), the save (`iris-store`), the two
-   IMAP calls, and the first sync at once after a sign-in.
-2. R6-72, engine: the list, the calls under `/api/sign-ins` and the callback.
-3. R6-72, client: the pages for the three providers.
+1. R6-72, engine: the save (`iris-store`), the two IMAP calls, and the first sync at
+   once after a sign-in.
+2. R6-72, engine: `Pending` and `Reply` (`iris-auth`), and the base that the calls
+   need.
+3. R6-72, engine: the list, the calls under `/api/sign-ins` and the callback.
+4. R6-72, client: the pages for the three providers.
 
 ## Test plan
 
