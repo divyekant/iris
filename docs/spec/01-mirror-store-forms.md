@@ -278,7 +278,8 @@ content:
 8. For each message that is not gone, read its content file and compute the
    SHA-256 hash. A missing file, or a hash that is not `content_sha256`, is a
    difference. Fetch the message again to repair the file. If that fails, the
-   message is "known, not fetched" again (section 4.7). If a fetch gets
+   message is "known, not fetched" again (section 4.7), and the API gives
+   no source and no file of the message until a new fetch. If a fetch gets
    an error that stops each fetch (for example HTTP 401), start no more
    fetches. Save the result, then give the error to the caller.
 9. Print each difference, and the total. Save the result in the sync log.
