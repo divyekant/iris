@@ -30,6 +30,8 @@ pub const HOLD_MS: i64 = 60_000;
 /// `failed`. Its `ledger_send` row stays: only a definite rejection proves
 /// that Gmail did not run the request (section 6, step 2).
 const UNKNOWN_MS: i64 = 24 * 60 * 60 * 1000;
+/// The clock of this computer can be this far ahead of the server.
+const CLOCK_MS: i64 = 5 * 60 * 1000;
 
 /// The error of a send whose sent copy does not have the approved content.
 /// A ledger row with it stops each later release (section 6).
@@ -616,8 +618,15 @@ pub(crate) fn recover(run: &mut Run<'_, '_>, ledger: i64) -> Result<Outcome> {
             let found = run
                 .call(|g, t| g.sent_copy(t, &message_id, &provider_id))
                 .map_err(Error::Provider)?;
-            if let Some(m) = found {
-                return complete(run, ledger, draft, &m.id, &hash);
+            let found = match found {
+                Some(m) => Some(m.id),
+                None if run.mail.sets_draft_message_id() => {
+                    sent_by_content(run, draft, &provider_id, &hash, at)?
+                }
+                None => None,
+            };
+            if let Some(id) = found {
+                return complete(run, ledger, draft, &id, &hash);
             }
             if now() - at >= UNKNOWN_MS {
                 end(
@@ -635,6 +644,77 @@ pub(crate) fn recover(run: &mut Run<'_, '_>, ledger: i64) -> Result<Outcome> {
             }
         }
     }
+}
+
+/// The sent copy of a draft at a server that gives it a new `Message-ID` at
+/// the send (Gmail, spec, assumption 3). It needs both: the draft is gone,
+/// and exactly one sent message since the claim (`at`) has the approved
+/// content `hash` and is not the copy of another draft of Iris. Any other
+/// case gives `None`: the result stays unknown.
+fn sent_by_content(
+    run: &mut Run<'_, '_>,
+    draft: i64,
+    provider_id: &str,
+    hash: &str,
+    at: i64,
+) -> Result<Option<String>> {
+    match run.call(|g, t| g.draft_raw(t, provider_id)) {
+        Err(GmailError::NotFound) => {}
+        Ok(_) => return Ok(None),
+        Err(e) => return Err(Error::Provider(e)),
+    }
+    let bcc = approved_bcc(run.store, draft)?;
+    let account = run.account;
+    let mut hits = Vec::new();
+    // ponytail: one page (500 sent messages, newest first), read again at
+    // each recovery until the row ends. Search with a time if that is slow.
+    let page = run
+        .call(|g, t| g.messages(t, Some("SENT"), None))
+        .map_err(Error::Provider)?;
+    for m in page.messages {
+        let read = run.call(|g, t| {
+            let mut raw = Vec::new();
+            g.raw(t, &m.id, &mut raw).map(|r| (r.internal_date, raw))
+        });
+        let raw = match read {
+            Ok((date, _)) if date < at - CLOCK_MS => break,
+            Ok((_, raw)) => raw,
+            Err(GmailError::NotFound) => continue,
+            Err(e) => return Err(Error::Provider(e)),
+        };
+        let same = iris_compose::read_sent(&raw, &run.address, &bcc)
+            .is_some_and(|r| iris_compose::hash(&r.content, r.reply.as_ref()) == hash);
+        if !same {
+            continue;
+        }
+        let taken: bool = run.store.read(|c| {
+            Ok(c.query_row(
+                "SELECT EXISTS (SELECT 1 FROM draft WHERE account_id = ?1 AND sent_message = ?2)",
+                params![account, m.id],
+                |r| r.get(0),
+            )?)
+        })?;
+        if !taken {
+            hits.push(m.id);
+        }
+    }
+    Ok(match hits.len() {
+        1 => hits.pop(),
+        _ => None,
+    })
+}
+
+/// The `bcc` of the content of the `draft` row.
+fn approved_bcc(store: &Store, draft: i64) -> Result<Vec<String>> {
+    Ok(store.read(|c| {
+        let content: String =
+            c.query_row("SELECT content FROM draft WHERE id = ?1", [draft], |r| {
+                r.get(0)
+            })?;
+        Ok(serde_json::from_str::<Stored>(&content)
+            .map(|s| s.content.bcc)
+            .unwrap_or_default())
+    })?)
 }
 
 /// The completion of a sent message (section 6): read the sent copy, then
@@ -659,15 +739,7 @@ fn complete(
     };
     // The approved `bcc`: a sent copy with no `Bcc` header takes it (send
     // content spec, section 4), and the ledger entry gets a note.
-    let approved_bcc: Vec<String> = run.store.read(|c| {
-        let content: String =
-            c.query_row("SELECT content FROM draft WHERE id = ?1", [draft], |r| {
-                r.get(0)
-            })?;
-        Ok(serde_json::from_str::<Stored>(&content)
-            .map(|s| s.content.bcc)
-            .unwrap_or_default())
-    })?;
+    let approved_bcc = approved_bcc(run.store, draft)?;
     let read = iris_compose::read_sent(&raw, &run.address, &approved_bcc);
     let no_bcc = read
         .as_ref()

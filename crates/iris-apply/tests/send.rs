@@ -456,6 +456,54 @@ fn an_unknown_send_that_went_out_is_found_and_never_sent_again() {
     assert_eq!((b.state(s).as_str(), b.sends()), ("applied", 1));
 }
 
+/// Gmail gives the sent copy a new Message-ID (issue #698). The recovery
+/// takes a copy by its content only with the proof that it is the copy of
+/// this send: the draft is gone, and one copy fits that no other draft has.
+#[test]
+fn a_copy_that_can_be_of_another_send_proves_nothing() {
+    let b = setup("copy-proof");
+    // The first draft has the same content and is sent.
+    let (first, _) = b.new_mail(AGED);
+    assert!(matches!(b.release(first), Ok(Outcome::Applied(_))));
+    // The send of the second draft did not go out.
+    let (s, provider) = b.new_mail(AGED);
+    b.fake.fail_next_write(&[503], false);
+    assert_eq!(b.release(s).unwrap(), Outcome::Pending);
+    let recovered = || {
+        iris_apply::recover(&b.store, &b.gmail, &mut tok(), b.account).unwrap();
+        ledger(&b.store, s).0
+    };
+    // The person sends the same content two times in Gmail.
+    let raw: Vec<u8> = b
+        .store
+        .read(|c| Ok(c.query_row("SELECT raw FROM draft LIMIT 1", [], |r| r.get(0))?))
+        .unwrap();
+    let by_hand = || {
+        let d = b.gmail.create_draft(TOKEN, &raw, None).unwrap();
+        b.gmail.send_draft(TOKEN, &d.id, &raw, None).unwrap();
+    };
+    by_hand();
+    assert_eq!(recovered(), "writing", "the draft is still at Gmail");
+    by_hand();
+    assert!(b.fake.delete_draft(&provider));
+    assert_eq!(recovered(), "writing", "two copies fit");
+}
+
+/// The copy of another draft of Iris with the same content does not count,
+/// also when the draft of the unknown send is gone.
+#[test]
+fn the_copy_of_another_draft_is_not_the_copy_of_this_send() {
+    let b = setup("copy-other");
+    let (first, _) = b.new_mail(AGED);
+    assert!(matches!(b.release(first), Ok(Outcome::Applied(_))));
+    let (s, provider) = b.new_mail(AGED);
+    b.fake.fail_next_write(&[503], false);
+    assert_eq!(b.release(s).unwrap(), Outcome::Pending);
+    assert!(b.fake.delete_draft(&provider));
+    iris_apply::recover(&b.store, &b.gmail, &mut tok(), b.account).unwrap();
+    assert_eq!(ledger(&b.store, s).0, "writing");
+}
+
 fn tok() -> Token<'static> {
     let renew: &'static mut dyn FnMut() -> Option<String> =
         std::boxed::Box::leak(std::boxed::Box::new(|| Some(TOKEN.to_string())));
@@ -724,7 +772,12 @@ fn the_send_carries_the_approved_bytes() {
             })?)
         })
         .unwrap();
-    assert_eq!(b.raw(&sent).as_bytes(), raw.as_slice());
+    // Gmail sets a new Message-ID and Date at the send (assumption 3).
+    let hash = |raw: &[u8]| {
+        let r = iris_compose::read_sent(raw, OWNER, &[]).unwrap();
+        iris_compose::hash(&r.content, r.reply.as_ref())
+    };
+    assert_eq!(hash(b.raw(&sent).as_bytes()), hash(&raw));
     assert!(!b.raw(&sent).contains("spy@example.org"));
     // The edit happened: the release read the draft before the send.
     let log = b.fake.requests();

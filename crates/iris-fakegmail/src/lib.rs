@@ -1525,7 +1525,17 @@ async fn send_draft(
     }
     s.msgs[old].deleted = true;
     s.record(old, Kind::Deleted, Vec::new());
-    let i = s.add(raw, thread, BTreeSet::from(["SENT".to_string()]));
+    // Real Gmail sets one more `Message-ID` at the send (send check of issue
+    // #302), and the time of the message is the time of the send.
+    let n = 5_000_000_000 + s.msgs.len() as u64;
+    let i = s.add(
+        gmail_draft_form(&raw, n),
+        thread,
+        BTreeSet::from(["SENT".to_string()]),
+    );
+    s.msgs[i].date_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as i64);
     Json(json!({ "id": gmail_id(i as u64), "threadId": s.msgs[i].thread, "labelIds": ["SENT"] }))
         .into_response()
 }
