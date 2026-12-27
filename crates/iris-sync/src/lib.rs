@@ -1475,12 +1475,14 @@ fn fetch_chunk(
 
 /// True if `e`, the error of a raw read, is of this message and not of the
 /// provider or the network: the provider still answers another call. A
-/// refused token, a missing permission, a rate limit and an error of the
-/// local disk are never of one message.
+/// refused token, a missing permission, a rate limit, a server error (HTTP
+/// 5xx) and an error of the local disk are never of one message.
 fn of_one_message(mail: &dyn Provider, token: &str, e: &iris_provider::Error) -> bool {
     use iris_provider::Error as E;
     let can_be = match e {
-        E::Api { status, .. } => *status != 429 && !e.is_scope_refusal(),
+        E::Api { status, .. } => {
+            (400..500).contains(status) && *status != 429 && !e.is_scope_refusal()
+        }
         E::Transport(_) => true,
         _ => false,
     };
@@ -1783,6 +1785,7 @@ mod tests {
             (vec![E::Unauthorized], true, "stop"),
             (vec![cut(), E::Unauthorized], true, "stop"),
             (vec![api(429, "")], true, "stop"),
+            (vec![api(503, "")], true, "stop"),
             (vec![api(403, "insufficientPermissions")], true, "stop"),
             (vec![full()], true, "stop"),
         ] {
