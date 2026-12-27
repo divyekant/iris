@@ -147,7 +147,10 @@ CREATE VIEW matter_live AS
   SELECT matter_id, item_id, form, thread_id FROM matter_member WHERE kept = 1;
 
 -- The answers that can go back now, with their `matter_decision` row: an
--- accept while the topic did not change since then, or a decline. A
+-- accept while the topic did not change since then, or a decline. `keep` holds
+-- the members of the confirm: before this migration, an edit in the millisecond
+-- of the confirm left the two times equal, and the way back must not bring back a
+-- member that this edit removed. A
 -- confirmed topic that the person deleted has the decision `accept`, so it
 -- is not here. The proposal must be free and valid again: no member is in
 -- another open topic, and 2 or more live members are from 2 or more
@@ -157,7 +160,10 @@ CREATE VIEW matter_can_reopen AS
   SELECT m.id AS matter_id, d.id AS decision
   FROM matter m JOIN matter_decision d ON d.matter_id = m.id
   WHERE m.author IS NOT 'person'
-    AND ((m.status = 'confirmed' AND d.decision = 'accept' AND m.updated_at = m.decided_at)
+    AND ((m.status = 'confirmed' AND d.decision = 'accept' AND m.updated_at = m.decided_at
+          AND NOT EXISTS (SELECT 1 FROM matter_item mi WHERE mi.matter_id = m.id
+                          AND mi.kept = 0
+                          AND mi.item_id IN (SELECT value FROM json_each(m.keep))))
       OR (m.status = 'declined' AND d.decision = 'decline'
           AND NOT EXISTS (SELECT 1 FROM matter_item mi WHERE mi.matter_id = m.id AND mi.kept = 0)))
     AND NOT EXISTS (SELECT 1 FROM matter_item mi
@@ -247,3 +253,25 @@ BEGIN
   INSERT INTO changeset_withdrawal(changeset_id, at)
   VALUES (new.id, CAST(unixepoch('subsec') * 1000 AS INTEGER));
 END;
+
+-- 5. A topic and a rule proposal can wait again now, so an answer ends their
+--    row of Later, as migration 76 does for the other kinds.
+DROP TRIGGER IF EXISTS later_matter;
+CREATE TRIGGER later_matter AFTER UPDATE OF status ON matter
+WHEN old.status IS NOT new.status
+BEGIN
+  UPDATE later SET ended_at = CAST(unixepoch('subsec') * 1000 AS INTEGER)
+   WHERE kind = 'g' AND row_id = new.id AND ended_at IS NULL;
+END;
+DROP TRIGGER IF EXISTS later_rule_proposal;
+CREATE TRIGGER later_rule_proposal AFTER UPDATE OF state ON rule_proposal
+WHEN old.state IS NOT new.state
+BEGIN
+  UPDATE later SET ended_at = CAST(unixepoch('subsec') * 1000 AS INTEGER)
+   WHERE kind = 'rp' AND row_id = new.id AND ended_at IS NULL;
+END;
+-- A row of a thing that the person answered before this migration.
+UPDATE later SET ended_at = CAST(unixepoch('subsec') * 1000 AS INTEGER)
+ WHERE ended_at IS NULL
+   AND ((kind = 'g' AND row_id IN (SELECT id FROM matter WHERE status <> 'proposed'))
+     OR (kind = 'rp' AND row_id IN (SELECT id FROM rule_proposal WHERE state <> 'open')));

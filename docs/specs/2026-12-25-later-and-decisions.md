@@ -76,6 +76,8 @@ no new event came. So a trigger of the store ends the row in the write of the de
 | `p-` | `kind` or `declined_at` of the sender changes (accept, decline, trust, reopen) |
 | `cs-` | an action starts or stops to wait for the person: a decision on one action, or an approval of a rule that goes back to review (specification 2, section 5.4) |
 | `w-` | the person removes the watch |
+| `g-` | the status of the topic changes: an answer, or its way back (migration 85) |
+| `rp-` | the state of the proposal changes: an answer, or its way back (migration 85) |
 
 **A thing that came back stays back.** "Newest" can fall: Iris deletes a mail or its
 header, or a sync moves a mail to another thread. So the engine has one step, each minute,
@@ -84,8 +86,8 @@ the same "newest" as the lists, so it covers each kind and each path. The lists 
 for the step: it only makes the return final. If the mail goes in less than one minute, the
 thing goes back to Later, as before that mail.
 
-The other kinds need none: a decided topic and a decided rule proposal never wait again, and
-each move of a job adds an event.
+The other kinds need none: a topic and a rule proposal have no event, and each move of a job
+adds one.
 
 **A commitment** comes back with the step `reopen_deferred` of the engine, as each `defer`
 does now. The engine runs it at its start and one time each minute, so a commitment comes
@@ -280,8 +282,8 @@ that takes the decision back now.
   nobody can restore the others. A restored watch is not a closed watch, so it leaves
   the list.
 - An item whose mail is hostile has the title `null` (issue 112), as in the ledger.
-- A decision that the person took back stays in the list with `undone: true`, except a
-  watch.
+- A decision that the person took back stays in the list with `undone: true`. A watch, a
+  "no" to a change, an answer to a topic and a dismissed rule leave the list.
 - An approval is not in the list. The ledger shows what it did.
 
 ## Options not chosen

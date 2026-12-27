@@ -243,6 +243,20 @@ async fn two_answers_in_one_millisecond_are_two_decisions() {
     let decision = l.one::<i64>("SELECT max(id) FROM matter_decision");
     assert!(iris_matters::reopen(&l.store, 1, decision, NOW).is_err());
     assert_eq!(l.one::<String>("SELECT status FROM matter"), "confirmed");
+
+    // Before migration 85, an edit in that millisecond left the two times
+    // equal. The members say that the person removed one.
+    let l = Later::new("dec-one-ms-old");
+    iris_matters::confirm(&l.store, 1, "Lease", &[1, 2], NOW).unwrap();
+    let decision = l.one::<i64>("SELECT max(id) FROM matter_decision");
+    l.exec("UPDATE matter_item SET kept = 0 WHERE item_id = 2");
+    assert_eq!(
+        l.one::<i64>("SELECT updated_at = decided_at FROM matter"),
+        1
+    );
+    assert_eq!(list(&l)[0].undo, None);
+    assert!(iris_matters::reopen(&l.store, 1, decision, NOW).is_err());
+    assert_eq!(l.one::<i64>("SELECT sum(kept) FROM matter_item"), 1);
 }
 
 /// The withdraw of the person has its time. The withdraw of the author, and
