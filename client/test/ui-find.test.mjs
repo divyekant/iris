@@ -662,6 +662,23 @@ test("a job, a thing and a mail that come before Show more stand below the rows 
   await page.close();
 });
 
+test("the sentence of a mail shows all its words, also a word at its end", async () => {
+  // As long as the engine gives it, and with a word that does not fit on one line.
+  const long = "The final version with all of the changes from the meeting is in the shared folder since Monday, and it is your lease.";
+  const wide = `${"abcdefghij".repeat(11)} lease.`;
+  const mails = ["m-1", "m-2"].map((id, i) => ({ id, thread: `t-${i}`, date: "2026-11-16T08:12:00Z", from: { name: "Dana", address: "dana@northwind.example" }, subject: `Papers ${i + 1}`, labels: [] }));
+  for (const size of [DESKTOP, PHONE, { ...PHONE, viewport: { width: 320, height: 568 } }]) {
+    const page = await start(size, "#/find");
+    await hold(page, (route) => route.fulfill({ json: { messages: mails, hostile: [], said: { "m-1": long, "m-2": wide } } }));
+    await field(page).fill("lease");
+    await row(page, "Papers 2").waitFor();
+    const lines = await list(page).locator("small.note").evaluateAll((all) => all.map((e) => ({ text: e.innerText, cut: e.scrollHeight > e.clientHeight + 1 || e.scrollWidth > e.clientWidth + 1 })));
+    assert.deepEqual(lines, [{ text: `“${long}”`, cut: false }, { text: `“${wide}”`, cut: false }]);
+    assert.deepEqual(await misfits(page), []);
+    await page.close();
+  }
+});
+
 test("many new mails before Show more push no row out of the list", async () => {
   const page = await start(DESKTOP, "#/find");
   const mail = (n) => ({ id: `m-${n}`, thread: `t-${n}`, date: "2026-11-16T08:12:00Z", from: { name: "Dana", address: "dana@northwind.example" }, subject: `Rent letter ${n}`, labels: [] });
@@ -678,7 +695,7 @@ test("many new mails before Show more push no row out of the list", async () => 
     const now = await rows();
     assert.deepEqual([now.slice(0, 12), now.length, new Set(now).size], [before, count, count]);
   }
-  await list(page).getByText("These are the newest 200.").waitFor();
+  await list(page).getByText("This list shows 200 mails at most. Add a word to find another one.").waitFor();
   assert.equal(await list(page).getByRole("button", { name: "Show more" }).count(), 0);
   await page.close();
 });
@@ -716,7 +733,7 @@ test("a search with more things than the list can show says so at its end", asyn
     await row(page, `Letter ${last}`).waitFor();
     await list(page).getByRole("button", { name: "Show more" }).click();
   }
-  await list(page).getByText("These are the newest 200 mails, and there are more topics, jobs or things. Add a word to find them.").waitFor();
+  await list(page).getByText("This list shows 200 mails at most, and there are more topics, jobs or things. Add a word to find them.").waitFor();
   await page.close();
 });
 

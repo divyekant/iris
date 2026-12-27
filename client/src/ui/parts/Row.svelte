@@ -25,7 +25,7 @@
     calm?: boolean;
     /** The second line is a sentence of a mail: it can take two lines. */
     said?: boolean;
-    /** What Iris says about the row itself, on a line of its own under the others. In a search: the sentence of the mail, in quotes. */
+    /** What Iris says about the row itself, on a line of its own under the others. In a search: the sentence of the mail, in quotes. It takes the lines that it needs. */
     note?: string;
     /** A button of its own at the end of the row, 120px wide, such as the copy of a code. */
     quick?: Snippet;
@@ -84,7 +84,7 @@
     <span class="words">
       <strong><Name text={title} /></strong>
       {#if sub}<small class="fine" class:said>{#if typeof sub === "string"}{sub}{:else}{@render sub()}{/if}</small>{/if}
-      {#if note}<small class="fine">{note}</small>{/if}
+      {#if note}<small class="fine note">{note}</small>{/if}
     </span>
     {#if quick}<span class="room"></span>{:else if chip && !calm}<Chip {...chip} />{/if}
   </button>
@@ -171,6 +171,12 @@
   .said {
     white-space: normal;
   }
+  /* All of it shows: the word that the person looks for can be the last one. */
+  .note {
+    display: block;
+    overflow-wrap: anywhere;
+    white-space: normal;
+  }
   .calm strong {
     color: var(--color-text-muted);
   }
@@ -245,6 +251,9 @@
       -webkit-box-orient: vertical;
       -webkit-line-clamp: 2;
       line-clamp: 2;
+    }
+    .note {
+      display: block;
     }
   }
 </style>

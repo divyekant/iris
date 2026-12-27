@@ -63,7 +63,7 @@ class Seek {
   full = $derived.by(() => {
     if (this.more) return "";
     if (this.shown.messages.length < MOST) return this.#over ? "There are more. Add a word to find them." : "";
-    return `These are the newest ${MOST}${this.#over ? " mails, and there are more topics, jobs or things. Add a word to find them." : ". Add a word to find an older mail."}`;
+    return `This list shows ${MOST} mails at most${this.#over ? ", and there are more topics, jobs or things. Add a word to find them." : ". Add a word to find another one."}`;
   });
   failed = $derived(this.#last.error !== null);
   /** Why there is no answer. `half`: the words are not complete, such as "from:" with no name. */
