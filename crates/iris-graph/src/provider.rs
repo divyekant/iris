@@ -301,17 +301,18 @@ impl Outlook {
         Ok(())
     }
 
-    /// Move `id` to the well-known folder `to`, only from one of `from`,
-    /// with `If-Match` on the etag of the check read. One write.
+    /// Move `id` to a well-known folder, only from one of some others, with
+    /// `If-Match` on the etag of the check read. One write. `way` gives the
+    /// folders to move from and the one to move to.
     fn move_between(
         &self,
         token: &str,
         id: &str,
-        from: &[&str],
-        to: &str,
+        way: impl Fn(&Message) -> (&'static [&'static str], &'static str),
     ) -> iris_provider::Result<Minimal> {
         let known = self.label_view(token)?;
         let m = self.graph.message(token, id).map_err(map)?;
+        let (from, to) = way(&m);
         let here = known.get(&m.parent_folder_id).copied();
         if !here.is_some_and(|h| from.contains(&h)) {
             return refuse(format!(
@@ -329,6 +330,7 @@ impl Outlook {
         Ok(Minimal {
             id: moved.id.clone(),
             label_ids: self.labels(&moved, &known)?,
+            web_link: web_link(&moved),
         })
     }
 }
@@ -708,11 +710,18 @@ fn headers_of(head: &[u8], names: &[&str]) -> Vec<iris_provider::Header> {
         .collect()
 }
 
+/// The address of the message on the web. The web client makes a link of it, so only an
+/// `https` address goes to the mirror.
+fn web_link(m: &Message) -> Option<String> {
+    m.web_link.clone().filter(|l| l.starts_with("https://"))
+}
+
 fn history(m: &Message, label_ids: Vec<String>) -> HistoryMessage {
     HistoryMessage {
         id: m.id.clone(),
         thread_id: m.conversation_id.clone(),
         label_ids,
+        web_link: web_link(m),
     }
 }
 
@@ -945,6 +954,7 @@ impl iris_provider::Provider for Outlook {
                 id: id.to_string(),
                 thread_id: String::new(),
                 label_ids: Vec::new(),
+                web_link: None,
             }),
             Err(e) => return Err(map(e)),
         })
@@ -956,6 +966,7 @@ impl iris_provider::Provider for Outlook {
         Ok(Minimal {
             id: m.id.clone(),
             label_ids: self.labels(&m, &known)?,
+            web_link: web_link(&m),
         })
     }
 
@@ -1002,6 +1013,7 @@ impl iris_provider::Provider for Outlook {
             label_ids: self.labels(&m, &known)?,
             internal_date,
             size,
+            web_link: web_link(&m),
         })
     }
 
@@ -1076,15 +1088,22 @@ impl iris_provider::Provider for Outlook {
         Ok(())
     }
 
-    /// A move to Deleted Items, only from the inbox or the archive.
+    /// A move to Deleted Items, only from the inbox or the archive, and of a
+    /// draft also from Drafts.
     fn trash(&self, token: &str, id: &str) -> iris_provider::Result<Minimal> {
-        self.move_between(token, id, &["inbox", "archive"], "deleteditems")
+        self.move_between(token, id, |m| match m.is_draft {
+            true => (&["inbox", "archive", "drafts"], "deleteditems"),
+            false => (&["inbox", "archive"], "deleteditems"),
+        })
     }
 
-    /// A move from Deleted Items to the inbox. The apply then archives a
-    /// message that had no `INBOX` before the trash.
+    /// A move from Deleted Items to the inbox, or of a draft to Drafts. The
+    /// apply then archives a message that had no `INBOX` before the trash.
     fn untrash(&self, token: &str, id: &str) -> iris_provider::Result<Minimal> {
-        self.move_between(token, id, &["deleteditems"], "inbox")
+        self.move_between(token, id, |m| {
+            let to = if m.is_draft { "drafts" } else { "inbox" };
+            (&["deleteditems"], to)
+        })
     }
 
     /// Iris makes no category: the master list needs one more permission
@@ -1114,6 +1133,10 @@ impl iris_provider::Provider for Outlook {
         if !m.is_draft {
             return Err(iris_provider::Error::NotFound);
         }
+        let trash = self.id_of(token, "deleteditems").map_err(map)?;
+        let trash = trash.ok_or_else(|| {
+            iris_provider::Error::Decode("the mailbox has no Deleted Items folder".into())
+        })?;
         let mut sink = Capped::default();
         match self.graph.raw(token, id, &mut sink) {
             Ok(_) => {}
@@ -1124,6 +1147,7 @@ impl iris_provider::Provider for Outlook {
             id: m.id.clone(),
             message: reference(m.id, m.conversation_id),
             raw: (!sink.over).then_some(sink.bytes),
+            trashed: m.parent_folder_id == trash,
         })
     }
 
@@ -1394,6 +1418,51 @@ mod tests {
         }
     }
 
+    /// Property: only an `https` address goes to the mirror, from the delta and from each read
+    /// of a message. The web client makes a link of it.
+    #[test]
+    fn only_an_https_address_is_a_link() {
+        let mut rng = Rng(13);
+        let start = [
+            "https://",
+            "http://",
+            "HTTPS://",
+            "javascript:",
+            "//",
+            " https://",
+            "",
+            "https:",
+        ];
+        let rest = ["outlook.example/owa/?ItemID=1", "alert(1)", "", "\n", "a"];
+        for _ in 0..500 {
+            let link = format!("{}{}", rng.pick(&start), rng.pick(&rest));
+            let m: Message = serde_json::from_value(serde_json::json!({
+                "id": "m", "conversationId": "c", "parentFolderId": "I", "categories": [],
+                "isRead": true, "flag": {"flagStatus": "notFlagged"}, "isDraft": false, "webLink": link,
+            }))
+            .unwrap();
+            let want = link.starts_with("https://").then_some(link);
+            assert_eq!(web_link(&m), want);
+            assert_eq!(history(&m, Vec::new()).web_link, want);
+        }
+        for json in [
+            serde_json::json!({"webLink": null}),
+            serde_json::json!({}),
+            serde_json::json!({"webLink": 7}),
+            serde_json::json!({"webLink": ["https://a.example"]}),
+        ] {
+            let mut item = serde_json::json!({
+                "id": "m", "conversationId": "c", "parentFolderId": "I", "categories": [],
+                "isRead": true, "flag": {"flagStatus": "notFlagged"}, "isDraft": false,
+            });
+            item.as_object_mut()
+                .unwrap()
+                .extend(json.as_object().unwrap().clone());
+            let m: Message = serde_json::from_value(item).unwrap();
+            assert_eq!(web_link(&m), None, "{json}");
+        }
+    }
+
     /// Property: each message has exactly one folder label, and `DRAFT`
     /// only when it is in Drafts and Graph says that it is a draft.
     #[test]
@@ -1425,6 +1494,7 @@ mod tests {
                 received_date_time: None,
                 created_date_time: None,
                 internet_message_id: None,
+                web_link: None,
                 etag: None,
             };
             let ids = label_ids(&m, &known);
@@ -1552,6 +1622,7 @@ mod tests {
                 received_date_time: None,
                 created_date_time: None,
                 internet_message_id: None,
+                web_link: None,
                 etag: Some("e".into()),
             };
             let add: Vec<&str> = (0..rng.below(3)).map(|_| rng.pick(&labels)).collect();

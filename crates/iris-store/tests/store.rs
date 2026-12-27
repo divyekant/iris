@@ -82,7 +82,7 @@ fn open_makes_the_data_folder() {
     }
     store
         .read(|c| {
-            assert_eq!(iris_store::schema_version(c)?, 81);
+            assert_eq!(iris_store::schema_version(c)?, 90);
             let journal: String = c.query_row("PRAGMA journal_mode", [], |r| r.get(0))?;
             assert_eq!(journal, "wal");
             let cache: i64 = c.query_row("PRAGMA cache_size", [], |r| r.get(0))?;
@@ -739,6 +739,60 @@ fn open_makes_an_existing_data_folder_private() {
     Store::open(&dir.0).unwrap();
     assert_eq!(mode(&dir.0), 0o700);
     assert_eq!(mode(&dir.0.join("content")), 0o700);
+}
+
+/// Migration 88: the end of the first copy stays, whatever happens to its mails later. A
+/// mailbox from before the migration gets it from all mails that are here, also from one whose
+/// content did not come yet.
+#[test]
+fn the_end_of_the_first_copy_does_not_move() {
+    let dir = TempDir::new("first-copy");
+    let (store, acc) = setup(&dir);
+    let put = |store: &Store, id: &str, at: i64| {
+        let mut m = msg(id, "t1", 1, &[], "s", "text");
+        m.fetched_at = Some(at);
+        store.put_messages(acc, &[m]).unwrap()[0]
+    };
+    let end = |store: &Store| {
+        store
+            .read(|c| {
+                Ok(c.query_row(
+                    "SELECT (SELECT last_row FROM first_copy WHERE account_id = ?1)",
+                    [acc],
+                    |r| r.get::<_, Option<i64>>(0),
+                )?)
+            })
+            .unwrap()
+    };
+    let sql = |store: &Store, sql: &str| store.write(|tx| Ok(tx.execute_batch(sql)?)).unwrap();
+    put(&store, "a", 10);
+    let last = put(&store, "b", 20);
+    assert_eq!(end(&store), None);
+    sql(&store, "UPDATE account SET mirror_ready_at = 25");
+    assert_eq!(end(&store), Some(last));
+    put(&store, "c", 30);
+    put(&store, "b", 40);
+    sql(
+        &store,
+        "UPDATE account SET mirror_ready_at = coalesce(mirror_ready_at, 50)",
+    );
+    assert_eq!(end(&store), Some(last));
+
+    // A mailbox from before the migration.
+    let failed = put(&store, "d", 60);
+    sql(
+        &store,
+        "UPDATE message SET fetched_at = NULL WHERE provider_id = 'd';
+         DROP TRIGGER first_copy_end; DROP TABLE first_copy;
+         DROP TRIGGER message_past_add; DROP TABLE message_past;
+         ALTER TABLE message DROP COLUMN web_link; PRAGMA user_version = 87",
+    );
+    drop(store);
+    let store = Store::open(&dir.0).unwrap();
+    assert_eq!(end(&store), Some(failed));
+    put(&store, "d", 70);
+    put(&store, "e", 80);
+    assert_eq!(end(&store), Some(failed));
 }
 
 #[test]
@@ -1576,6 +1630,42 @@ fn the_mail_under_one_name_uses_an_index() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// A place in `message_past` never stops an insert or a delete, also when a move gave the
+/// message a new provider ID and the provider uses the old one again.
+#[test]
+fn the_place_of_a_deleted_mail_stops_no_other_mail() {
+    let dir = TempDir::new("past");
+    let (store, acc) = setup(&dir);
+    let put = |id: &str| {
+        store
+            .put_messages(acc, &[msg(id, "t1", 1, &[], "s", "text")])
+            .unwrap()[0]
+    };
+    let clean = |row: i64| {
+        store
+            .write(|tx| Ok(tx.execute("UPDATE message SET gone_at = 1 WHERE id = ?1", [row])?))
+            .unwrap();
+        let cleaned = store.clean_gone(2 + iris_store::GONE_KEEP_MS).unwrap();
+        assert_eq!(cleaned.unwrap().tombstones, 1);
+    };
+    let first = put("1:1:INBOX");
+    clean(first);
+    assert_eq!(put("1:1:INBOX"), first);
+    store
+        .write(|tx| iris_store::rebind(tx, first, "2:1:Archive"))
+        .unwrap();
+    // The old provider ID names another mail now. The two rows go in both orders.
+    let other = put("1:1:INBOX");
+    assert_ne!(other, first);
+    clean(other);
+    clean(first);
+    assert_eq!(put("2:1:Archive"), first);
+    assert_eq!(put("1:1:INBOX"), other);
+    clean(first);
+    clean(other);
+    assert_eq!((put("1:1:INBOX"), put("2:1:Archive")), (other, first));
+}
+
 /// The rebind of a move (IMAP moves spec, section 3): the row keeps its ID,
 /// a fallback thread ID follows the message, a thread of other messages
 /// keeps its ID, and an ID that another row has is refused.
@@ -1899,7 +1989,7 @@ fn no_spam_message_keeps_a_droppable_item() {
     store
         .write(|tx| {
             tx.execute_batch(
-                "DROP TRIGGER IF EXISTS context_gone; DROP TRIGGER IF EXISTS context_link_check_add; DROP TRIGGER IF EXISTS context_link_check_end; DROP TRIGGER IF EXISTS context_body_add; DROP TRIGGER IF EXISTS context_body; DROP TRIGGER IF EXISTS context_body_remove; DROP TRIGGER IF EXISTS context_move; DROP TRIGGER IF EXISTS context_header_add; DROP TRIGGER IF EXISTS context_header; DROP TRIGGER IF EXISTS context_header_remove; DROP TRIGGER IF EXISTS context_sender_name; DROP TRIGGER IF EXISTS context_hostile; DROP INDEX IF EXISTS message_context_unknown; DROP TABLE IF EXISTS job_api_session; DROP TABLE IF EXISTS job_limit; DROP TABLE IF EXISTS job_setting; DROP TRIGGER IF EXISTS later_entry_undone; DROP TRIGGER IF EXISTS later_watch_gone; DROP TRIGGER IF EXISTS later_action; DROP TRIGGER IF EXISTS later_item; DROP TRIGGER IF EXISTS later_sender; DROP TRIGGER IF EXISTS later_watch; DROP TABLE IF EXISTS later; ALTER TABLE job_event DROP COLUMN options; DROP TRIGGER IF EXISTS matter_decision_add; DROP TABLE IF EXISTS matter_decision; DROP TABLE IF EXISTS sender_decision; DROP INDEX IF EXISTS watch_waits; ALTER TABLE watch DROP COLUMN removed_at; ALTER TABLE watch DROP COLUMN search; CREATE INDEX watch_waits ON watch(id) WHERE message_id IS NULL; ALTER TABLE message DROP COLUMN context; ALTER TABLE reply_draft DROP COLUMN seen; ALTER TABLE header DROP COLUMN reply_to; ALTER TABLE header DROP COLUMN content_sha256; DROP TRIGGER spam_drops_items; DROP TRIGGER spam_back_drops_items;
+                "DROP TRIGGER IF EXISTS context_gone; DROP TRIGGER IF EXISTS context_link_check_add; DROP TRIGGER IF EXISTS context_link_check_end; DROP TRIGGER IF EXISTS context_body_add; DROP TRIGGER IF EXISTS context_body; DROP TRIGGER IF EXISTS context_body_remove; DROP TRIGGER IF EXISTS context_move; DROP TRIGGER IF EXISTS context_header_add; DROP TRIGGER IF EXISTS context_header; DROP TRIGGER IF EXISTS context_header_remove; DROP TRIGGER IF EXISTS context_sender_name; DROP TRIGGER IF EXISTS context_hostile; DROP INDEX IF EXISTS message_context_unknown; DROP TABLE IF EXISTS job_api_session; DROP TABLE IF EXISTS job_limit; DROP TABLE IF EXISTS job_setting; DROP TRIGGER IF EXISTS later_entry_undone; DROP TRIGGER IF EXISTS later_matter; DROP TRIGGER IF EXISTS later_rule_proposal; DROP TRIGGER IF EXISTS later_watch_gone; DROP TRIGGER IF EXISTS later_action; DROP TRIGGER IF EXISTS later_item; DROP TRIGGER IF EXISTS later_sender; DROP TRIGGER IF EXISTS later_watch; DROP TABLE IF EXISTS later; ALTER TABLE job_event DROP COLUMN options; DROP TRIGGER IF EXISTS matter_reopen; DROP TRIGGER IF EXISTS matter_decision_back; DROP VIEW IF EXISTS matter_can_reopen; DROP TRIGGER IF EXISTS matter_answer_add; DROP TABLE IF EXISTS matter_answer; DROP TRIGGER IF EXISTS person_decision_back; DROP TRIGGER IF EXISTS changeset_withdrawal_add; DROP TABLE IF EXISTS changeset_withdrawal; DROP TRIGGER IF EXISTS matter_decision_add; DROP TABLE IF EXISTS matter_decision; DROP TABLE IF EXISTS sender_decision; DROP INDEX IF EXISTS watch_waits; ALTER TABLE watch DROP COLUMN removed_at; ALTER TABLE watch DROP COLUMN search; CREATE INDEX watch_waits ON watch(id) WHERE message_id IS NULL; ALTER TABLE message DROP COLUMN web_link; ALTER TABLE message DROP COLUMN context; ALTER TABLE reply_draft DROP COLUMN seen; ALTER TABLE header DROP COLUMN reply_to; ALTER TABLE header DROP COLUMN content_sha256; DROP TRIGGER spam_drops_items; DROP TRIGGER spam_back_drops_items;
                  DELETE FROM talk_due; PRAGMA user_version = 64;",
             )?;
             Ok(())
@@ -1944,7 +2034,7 @@ fn the_upgrade_resets_each_live_spam_message() {
             tx.execute_batch(&format!(
                 "UPDATE message SET understood_at = 5, tries = 1, retry_at = 9;
                  UPDATE message SET gone_at = 1 WHERE id = {};
-                 DROP TRIGGER IF EXISTS context_gone; DROP TRIGGER IF EXISTS context_link_check_add; DROP TRIGGER IF EXISTS context_link_check_end; DROP TRIGGER IF EXISTS context_body_add; DROP TRIGGER IF EXISTS context_body; DROP TRIGGER IF EXISTS context_body_remove; DROP TRIGGER IF EXISTS context_move; DROP TRIGGER IF EXISTS context_header_add; DROP TRIGGER IF EXISTS context_header; DROP TRIGGER IF EXISTS context_header_remove; DROP TRIGGER IF EXISTS context_sender_name; DROP TRIGGER IF EXISTS context_hostile; DROP INDEX IF EXISTS message_context_unknown; DROP TABLE IF EXISTS job_api_session; DROP TABLE IF EXISTS job_limit; DROP TABLE IF EXISTS job_setting; DROP TRIGGER IF EXISTS later_entry_undone; DROP TRIGGER IF EXISTS later_watch_gone; DROP TRIGGER IF EXISTS later_action; DROP TRIGGER IF EXISTS later_item; DROP TRIGGER IF EXISTS later_sender; DROP TRIGGER IF EXISTS later_watch; DROP TABLE IF EXISTS later; ALTER TABLE job_event DROP COLUMN options; DROP TRIGGER IF EXISTS matter_decision_add; DROP TABLE IF EXISTS matter_decision; DROP TABLE IF EXISTS sender_decision; DROP INDEX IF EXISTS watch_waits; ALTER TABLE watch DROP COLUMN removed_at; ALTER TABLE watch DROP COLUMN search; CREATE INDEX watch_waits ON watch(id) WHERE message_id IS NULL; ALTER TABLE message DROP COLUMN context; ALTER TABLE reply_draft DROP COLUMN seen; ALTER TABLE header DROP COLUMN reply_to; ALTER TABLE header DROP COLUMN content_sha256;
+                 DROP TRIGGER IF EXISTS context_gone; DROP TRIGGER IF EXISTS context_link_check_add; DROP TRIGGER IF EXISTS context_link_check_end; DROP TRIGGER IF EXISTS context_body_add; DROP TRIGGER IF EXISTS context_body; DROP TRIGGER IF EXISTS context_body_remove; DROP TRIGGER IF EXISTS context_move; DROP TRIGGER IF EXISTS context_header_add; DROP TRIGGER IF EXISTS context_header; DROP TRIGGER IF EXISTS context_header_remove; DROP TRIGGER IF EXISTS context_sender_name; DROP TRIGGER IF EXISTS context_hostile; DROP INDEX IF EXISTS message_context_unknown; DROP TABLE IF EXISTS job_api_session; DROP TABLE IF EXISTS job_limit; DROP TABLE IF EXISTS job_setting; DROP TRIGGER IF EXISTS later_entry_undone; DROP TRIGGER IF EXISTS later_matter; DROP TRIGGER IF EXISTS later_rule_proposal; DROP TRIGGER IF EXISTS later_watch_gone; DROP TRIGGER IF EXISTS later_action; DROP TRIGGER IF EXISTS later_item; DROP TRIGGER IF EXISTS later_sender; DROP TRIGGER IF EXISTS later_watch; DROP TABLE IF EXISTS later; ALTER TABLE job_event DROP COLUMN options; DROP TRIGGER IF EXISTS matter_reopen; DROP TRIGGER IF EXISTS matter_decision_back; DROP VIEW IF EXISTS matter_can_reopen; DROP TRIGGER IF EXISTS matter_answer_add; DROP TABLE IF EXISTS matter_answer; DROP TRIGGER IF EXISTS person_decision_back; DROP TRIGGER IF EXISTS changeset_withdrawal_add; DROP TABLE IF EXISTS changeset_withdrawal; DROP TRIGGER IF EXISTS matter_decision_add; DROP TABLE IF EXISTS matter_decision; DROP TABLE IF EXISTS sender_decision; DROP INDEX IF EXISTS watch_waits; ALTER TABLE watch DROP COLUMN removed_at; ALTER TABLE watch DROP COLUMN search; CREATE INDEX watch_waits ON watch(id) WHERE message_id IS NULL; ALTER TABLE message DROP COLUMN web_link; ALTER TABLE message DROP COLUMN context; ALTER TABLE reply_draft DROP COLUMN seen; ALTER TABLE header DROP COLUMN reply_to; ALTER TABLE header DROP COLUMN content_sha256;
                  DELETE FROM talk_due; PRAGMA user_version = 64;",
                 ids[1]
             ))?;

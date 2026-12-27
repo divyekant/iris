@@ -1,4 +1,4 @@
-// The shared parts of the new look in headless Chromium, on the page dev/parts.html of the dev
+// The shared parts of Iris in headless Chromium, on the page dev/parts.html of the dev
 // server: rows, groups, a page with its answers, the menus and the field for words.
 import { test } from "node:test";
 import assert from "node:assert/strict";

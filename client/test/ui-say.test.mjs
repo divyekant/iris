@@ -1,4 +1,4 @@
-// How the new look says a time: one form for each kind (client/src/ui/say.ts).
+// How Iris says a time: one form for each kind (client/src/ui/say.ts).
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { load } from "./render.mjs";

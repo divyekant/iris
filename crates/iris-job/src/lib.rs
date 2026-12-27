@@ -22,6 +22,7 @@ pub use iris_talk::rfc3339;
 use iris_store::{format_id, Kind, Store};
 use rusqlite::{params, Connection, OptionalExtension, Row};
 use serde_json::{Map, Value};
+use unicode_normalization::UnicodeNormalization;
 
 #[derive(Debug)]
 pub enum Error {
@@ -426,12 +427,13 @@ pub fn check_options(options: &[String]) -> std::result::Result<(), String> {
             "give at most {OPTIONS} options, each one line of 1 to {OPTION_CHARS} characters, with no hidden character"
         ));
     }
-    // A page shows each run of white space as one space.
-    if options.len() == 2
-        && options[0]
-            .split_whitespace()
-            .eq(options[1].split_whitespace())
-    {
+    // A page shows each run of white space as one space. One letter can have
+    // two forms in Unicode, such as "é" and "e" with an accent (issue #1333).
+    let shown = |o: &str| -> String {
+        let words: Vec<&str> = o.split_whitespace().collect();
+        words.join(" ").nfc().collect()
+    };
+    if options.len() == 2 && shown(&options[0]) == shown(&options[1]) {
         return Err("the two options are the same".into());
     }
     Ok(())
@@ -838,6 +840,41 @@ pub fn page_in(
     ))?;
     let jobs = q
         .query_map(params![names, before.unwrap_or(i64::MAX), limit], job_of)?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(jobs)
+}
+
+/// The jobs whose goal has the words of the FTS5 query `words`
+/// (`iris_store::Query::words`), newest first, at most `limit`.
+pub fn find_in(c: &Connection, words: &str, limit: u32) -> Result<Vec<Job>> {
+    let mut q = c.prepare_cached(&format!(
+        "SELECT {JOB_COLUMNS} FROM job
+         WHERE id IN (SELECT rowid FROM job_fts WHERE job_fts MATCH ?1)
+         ORDER BY id DESC LIMIT ?2"
+    ))?;
+    let jobs = q
+        .query_map(params![words, limit], job_of)?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(jobs)
+}
+
+/// The place of an ended job in [`ended_in`]: the time of its end, then its
+/// row ID.
+pub type Ended = (i64, i64);
+
+/// One page of the jobs that ended, the last one that ended first: at most
+/// `limit` jobs after the place `after` (from the start with `None`). A job
+/// never changes after its end, so `updated_ms` is the time of the end, and no
+/// job moves between two pages.
+pub fn ended_in(c: &Connection, limit: u32, after: Option<Ended>) -> Result<Vec<Job>> {
+    let (at, id) = after.unwrap_or((i64::MAX, i64::MAX));
+    let mut q = c.prepare_cached(&format!(
+        "SELECT {JOB_COLUMNS} FROM job
+         WHERE state = 'done' AND (updated_at, id) < (?1, ?2)
+         ORDER BY updated_at DESC, id DESC LIMIT ?3"
+    ))?;
+    let jobs = q
+        .query_map(params![at, id, limit], job_of)?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     Ok(jobs)
 }

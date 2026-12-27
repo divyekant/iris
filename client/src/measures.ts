@@ -4,6 +4,7 @@
 // x-iris-day, in api.ts): the engine counts a day of use, and a mail view as an open. A poll
 // of a tab that nobody uses sends no day, so it is not a day of use. The engine counts on the
 // day of the owner, and gives that day as `today`. The date of the browser can be another one.
+import { iris } from "./access.svelte.ts";
 
 /** The time after the last input of the person in which a request counts as use. */
 export const ACTIVE_MS = 5 * 60_000;
@@ -49,12 +50,12 @@ export type Measures = {
 };
 
 /** met: meets its target. missed: misses it. flat: no fixed target. none: no data yet. */
-export type Tone = "met" | "missed" | "flat" | "none";
+type Tone = "met" | "missed" | "flat" | "none";
 export type Row = { name: string; value: string; detail: string; tone: Tone };
-export type Bar = { day: string; opens: number | null };
+type Bar = { day: string; opens: number | null };
 
 /** The number of days that the page shows. */
-export const SPAN = 14;
+const SPAN = 14;
 const MAX_RSS_KIB = 50 * 1024;
 const MAX_FIRST_BRIEF = 600;
 const TARGET_MESSAGES = 100_000;
@@ -86,7 +87,7 @@ const num = (n: number) => n.toLocaleString("en-US");
 const percent = (part: number, all: number) => `${Math.round((part / all) * 100)}%`;
 const plural = (n: number, one: string, many: string) => `${num(n)} ${n === 1 ? one : many}`;
 /** "3 Nov". A date with no time is a local day. */
-export function shortDay(value: string): string {
+function shortDay(value: string): string {
   const d = /^\d{4}-\d{2}-\d{2}$/.test(value) ? new Date(+value.slice(0, 4), +value.slice(5, 7) - 1, +value.slice(8)) : new Date(value);
   return d.toLocaleDateString("en-GB", { day: "numeric", month: "short" });
 }
@@ -129,7 +130,7 @@ export function rows(m: Measures, day = shortDay): Row[] {
         ? { name: "Time to the first brief", value: "Not known", detail: "Your Iris data is older than this measure. Target: 10 minutes or less.", tone: "none" }
         : { name: "Time to the first brief", value: "Not yet", detail: "Iris measures it at the first brief. Target: 10 minutes or less.", tone: "none" },
     checks.length === 0
-      ? { name: "Differences from Gmail", value: "Not yet", detail: "Run iris mirror verify to compare the mirror with Gmail. Target: zero.", tone: "none" }
+      ? { name: "Differences from Gmail", value: "Not yet", detail: `Run ${iris("mirror verify")} to compare the mirror with Gmail. Target: zero.`, tone: "none" }
       : {
           name: "Differences from Gmail",
           value: num(differences),

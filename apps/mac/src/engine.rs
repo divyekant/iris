@@ -250,6 +250,35 @@ impl Poll {
             restarted,
         })
     }
+
+    /// One turn of the notice thread: ask the engine, give the page to
+    /// `seen`, and show its notices in order. `elapsed` is the time since the
+    /// start of the turn, read after each notice. From [`POLL`] on, the turn
+    /// stops and the cursor stays
+    /// at the last notice that it showed: the next call comes on time also
+    /// with a slow notice center (issue #1202), and the engine checks the
+    /// other notices again. True: ask again at once.
+    pub fn turn(
+        &mut self,
+        ask: impl FnOnce(Value) -> Option<Value>,
+        elapsed: impl Fn() -> Duration,
+        seen: impl FnOnce(&Page),
+        mut show: impl FnMut(&Notice),
+    ) -> bool {
+        let Some(page) = ask(self.args()).and_then(|r| self.read(&r)) else {
+            return false;
+        };
+        seen(&page);
+        for (i, n) in page.notices.iter().enumerate() {
+            show(n);
+            if elapsed() >= POLL && i + 1 < page.notices.len() {
+                // `read` checked the form of each ID.
+                self.last = n.id.strip_prefix("n-").and_then(|id| id.parse().ok());
+                return true;
+            }
+        }
+        page.more
+    }
 }
 
 fn notice(v: &Value) -> Option<Notice> {
@@ -354,6 +383,87 @@ pub fn osascript(title: &str, body: &str) -> Command {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The notice center takes the longest time for each notice of a full
+    /// page. The next call still comes before the engine takes the notices
+    /// back (30 seconds), each notice shows one time, and a notice that
+    /// became hostile in the wait does not show.
+    #[test]
+    fn a_slow_notice_center_does_not_delay_the_next_call() {
+        use std::cell::{Cell, RefCell};
+        // `add`, `turned_off` and the script of `deliver`, one after the other.
+        let slow = SHOW_WAIT * 3;
+        let now = Cell::new(Duration::ZERO);
+        let calls = RefCell::new(Vec::new());
+        let shown = RefCell::new(Vec::new());
+        let answer = |ids: Vec<u64>, last: u64, start: bool| {
+            let list: Vec<Value> = ids
+                .iter()
+                .map(|i| json!({"id": format!("n-{i}"), "rule_name": "R", "title": "T", "text": "B"}))
+                .collect();
+            json!({"notices": list, "last": last, "open": 1, "engine": 7, "start": start})
+        };
+        let mut poll = Poll::default();
+        loop {
+            let started = now.get();
+            let more = poll.turn(
+                |args| {
+                    calls.borrow_mut().push(now.get());
+                    let Some(after) = args["after"].as_u64() else {
+                        return Some(answer(vec![], 0, true));
+                    };
+                    // Notice 5 becomes hostile after the first page.
+                    let ids: Vec<u64> = (after + 1..=PAGE as u64)
+                        .filter(|i| *i != 5 || after == 0)
+                        .collect();
+                    let last = ids.last().copied().unwrap_or(after);
+                    Some(answer(ids, last, false))
+                },
+                || now.get() - started,
+                |_| {},
+                |n| {
+                    now.set(now.get() + slow);
+                    shown.borrow_mut().push(n.id.clone());
+                },
+            );
+            if !more && calls.borrow().len() > 1 {
+                break;
+            }
+        }
+        let calls = calls.into_inner();
+        assert!(calls
+            .windows(2)
+            .all(|w| w[1] - w[0] + WAIT < Duration::from_secs(30)));
+        let want: Vec<String> = (1..=PAGE)
+            .filter(|i| *i != 5)
+            .map(|i| format!("n-{i}"))
+            .collect();
+        assert_eq!(shown.into_inner(), want);
+    }
+
+    /// A fast notice center shows the full page in one turn.
+    #[test]
+    fn a_fast_notice_center_shows_the_page_in_one_turn() {
+        let mut poll = Poll::default();
+        let list: Vec<Value> = (1..=3)
+            .map(|i| json!({"id": format!("n-{i}"), "rule_name": "R", "title": "T", "text": "B"}))
+            .collect();
+        for (r, count) in [
+            (
+                json!({"notices": [], "last": 0, "open": 0, "engine": 7, "start": true}),
+                0,
+            ),
+            (
+                json!({"notices": list, "last": 3, "open": 3, "engine": 7, "start": false}),
+                3,
+            ),
+        ] {
+            let mut n = 0;
+            assert!(!poll.turn(|_| Some(r), || Duration::ZERO, |_| {}, |_| n += 1));
+            assert_eq!(n, count);
+        }
+        assert_eq!(poll.args(), json!({"after": 3}));
+    }
 
     #[test]
     fn a_new_sign_in_keeps_only_a_route_of_the_web_client() {
@@ -837,7 +947,10 @@ mod tests {
         // notices after it would get no system notice.
         let mac = include_str!("mac.rs");
         assert_eq!(mac.matches("\"app.notices\"").count(), 1);
-        assert!(mac.contains("engine::request(&socket, \"app.notices\", poll.args())"));
+        assert!(mac.contains("engine::request(&socket, \"app.notices\", args)"));
+        // Each notice shows inside a turn, with its time limit.
+        assert!(mac.contains("poll.turn(ask, || started.elapsed(), seen, show)"));
+        assert_eq!(mac.matches("notify(").count(), 2);
     }
 
     #[test]

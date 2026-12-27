@@ -1,6 +1,6 @@
 // Notices by rule (card R5-08): one notice for each new mail that a `notify` rule matched.
 // Job notices (docs/specs/2026-11-25-job-notices.md): one notice for each move of a job to needs you.
-import { get, post, type Summary } from "./api";
+import { post, type Job, type Summary } from "./api";
 
 export type Notice = {
   id: string;
@@ -19,23 +19,17 @@ export type Notice = {
   checked?: boolean;
   /** The mail. Null for a job notice, and when the mail left the mailbox. */
   message: Summary | null;
+  /** The job of a job notice, with its question of now. An older engine leaves it out. */
+  asks?: Job;
+  /** The day until which you set the job of the notice aside. */
+  away?: string;
 };
 
 /** One page of the notices. `count` is the count of all open notices. `next` is the `after` value of the next page. */
 export type NoticePage = { count: number; notices: Notice[]; next: string | null };
 
-/** The newest notices that are not done, newest first. An engine from before R5-08 has no route (404): no notices. */
-export async function loadNotices(): Promise<Notice[]> {
-  try {
-    return (await get<NoticePage>("notices")).notices;
-  } catch (e) {
-    if ((e as { status?: number }).status === 404) return [];
-    throw e;
-  }
-}
-
-/** `changed`: this call did it. False: it was done already, for example in another window. */
-export const doneNotice = (id: string) => post<{ done: string; changed: boolean }>(`notices/${encodeURIComponent(id)}/done`, {});
-
-/** The engine adds notices each 10 seconds. */
-export const NOTICE_POLL = 10_000;
+/**
+ * `changed`: this call did it. False: it was done already, for example in another window. `ended`: what this call ended. For the person,
+ * a mail is one notice, so each watch that has the mail ends with it, and `reopen` brings them all back.
+ */
+export const doneNotice = (id: string) => post<{ done: string; changed: boolean; ended: string[] }>(`notices/${encodeURIComponent(id)}/done`, {});

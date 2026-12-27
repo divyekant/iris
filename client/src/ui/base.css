@@ -1,6 +1,6 @@
 /*
- * The base of the new look: the reset, the type and the controls that each view uses
- * (docs/DESIGN.md, "The new look"). A part has its own look in its own file.
+ * The base of Iris: the reset, the type and the controls that each view uses
+ * (docs/DESIGN.md). A part has its own look in its own file.
  * Sizes are multiples of 4px. Line heights are in rem, so they grow with the text.
  */
 * {

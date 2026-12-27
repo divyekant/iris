@@ -5,6 +5,7 @@
 //! unknown result, recovery reads the draft at Gmail and never calls
 //! again.
 
+use iris_changeset::IN_TRASH;
 use iris_compose::Content;
 use iris_provider::Error as GmailError;
 use rusqlite::{params, Connection, OptionalExtension};
@@ -163,6 +164,9 @@ pub(super) fn apply(run: &mut Run<'_, '_>, action: i64, args: &str) -> Result<Ou
         Err(GmailError::NotFound) => return deny(GONE),
         Err(e) => return Err(Error::Provider(e)),
     };
+    if at.trashed {
+        return deny(IN_TRASH);
+    }
     let at_raw = at.raw.unwrap_or_default();
     let read = iris_compose::read(&at_raw, &run.address);
     let same = read

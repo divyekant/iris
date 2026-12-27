@@ -15,7 +15,7 @@ async function start(options, rules, to = "brief/j-150") {
   // The test moves the clock: the 5 seconds of Undo and the reads of the page.
   await page.clock.install();
   const at = await engine(page, rules);
-  await page.goto(`${base}?look=new#/${to}`);
+  await page.goto(`${base}#/${to}`);
   await page.locator("main h1").waitFor();
   return { page, at, sent: (end) => at.calls.filter(([path]) => path === end).map(([, body]) => body) };
 }
@@ -180,6 +180,7 @@ test("nobody worked on the job and Iris has no key: after the answer, the page s
   // This browser does not know which program the person chose, so there is a command for each one.
   await comes(page, "iris job run --agent claude-code j-150");
   await comes(page, "iris job run --agent codex j-150");
+  await says(page, "Iris needs an API key of Anthropic to do a job.");
   assert.equal(await page.getByRole("button", { name: "Copy the command for Codex" }).count(), 1);
   assert.deepEqual(await misfits(page), []);
   await says(page, "You answered");
@@ -202,6 +203,8 @@ test("a job that stopped: Iris can do it with a key, a program can do it by comm
   const none = await start(DESKTOP, { doc: doc(), model: null });
   await comes(none.page, "iris job run --agent claude-code j-150");
   assert.equal(await button(none.page, "Let Iris do it").count(), 0, "Iris has no key.");
+  await button(none.page, "Add a key in Settings").click();
+  await none.page.waitForURL(/#\/settings\/model/);
   await end(none.page);
   const halt = await start(DESKTOP, { doc: doc(), stopped: true });
   await comes(halt.page, "Iris is stopped, so no job can start.");
@@ -279,7 +282,7 @@ test("a start whose answer nobody can read: the page reads the job, and stays", 
   await end(page);
 });
 
-test("a job opens its edit, which is in the old look until its page is there", async () => {
+test("a job opens its edit", async () => {
   const { page } = await start(DESKTOP);
   await more(page, /Edit the job/);
   await page.waitForFunction(() => location.hash.endsWith("/edit/j-150"));

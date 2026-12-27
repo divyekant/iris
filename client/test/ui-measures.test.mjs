@@ -105,13 +105,11 @@ test("today is the day that the engine gives, also when the browser has another 
   const page = await start({ ...DESKTOP, timezoneId: "America/New_York" }, "", {});
   await page.clock.setFixedTime(new Date("2026-11-16T20:00:00Z"));
   await page.route("**/api/measures", (route) => route.fulfill({ json: measures }));
-  for (const look of ["new", "old"]) {
-    await page.goto(new URL(`/?look=${look}#/measures`, page.url()).href);
-    await page.getByText(look === "new" ? "You opened 2 mails today. On November 14 it was 7." : "You opened 2 source mails today.").waitFor();
-    if (look === "new") await page.getByText("On November 15 you did not open Iris.").waitFor();
-    const label = await page.getByRole("img", { name: look === "new" ? /^Mails that you opened/ : /^Source mail opened/ }).getAttribute("aria-label");
-    assert.match(label, look === "new" ? /November 4: no use.*November 14: 7, November 15: no use, November 16: 5, November 17: 2\.$/ : /: 4 Nov, no use;.*14 Nov, 7; 15 Nov, no use; 16 Nov, 5; 17 Nov, 2\.$/);
-  }
+  await page.goto(new URL("/#/settings/measures", page.url()).href);
+  await page.getByText("You opened 2 mails today. On November 14 it was 7.").waitFor();
+  await page.getByText("On November 15 you did not open Iris.").waitFor();
+  const label = await page.getByRole("img", { name: /^Mails that you opened/ }).getAttribute("aria-label");
+  assert.match(label, /November 4: no use.*November 14: 7, November 15: no use, November 16: 5, November 17: 2\.$/);
   await page.close();
 });
 

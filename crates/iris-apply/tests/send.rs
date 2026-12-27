@@ -224,6 +224,16 @@ impl Box {
         let (d, provider) = self.draft(a);
         (self.approved(Verb::Send, &d, json!({}), age), provider)
     }
+
+    /// The person sends the content of [`mail`] in Gmail, not with Iris.
+    fn send_by_hand(&self) {
+        let raw: Vec<u8> = self
+            .store
+            .read(|c| Ok(c.query_row("SELECT raw FROM draft LIMIT 1", [], |r| r.get(0))?))
+            .unwrap();
+        let d = self.gmail.create_draft(TOKEN, &raw, None).unwrap();
+        self.gmail.send_draft(TOKEN, &d.id, &raw, None).unwrap();
+    }
 }
 
 fn mail() -> Value {
@@ -454,6 +464,170 @@ fn an_unknown_send_that_went_out_is_found_and_never_sent_again() {
         let _ = iris_apply::recover(&b.store, &b.gmail, &mut tok(), b.account);
     }
     assert_eq!((b.state(s).as_str(), b.sends()), ("applied", 1));
+}
+
+/// Gmail gives the sent copy a new Message-ID (issue #698). The recovery
+/// takes a copy by its content only with the proof that it is the copy of
+/// this send: the draft is gone, and one copy fits that no other draft has.
+#[test]
+fn a_copy_that_can_be_of_another_send_proves_nothing() {
+    let b = setup("copy-proof");
+    // The first draft has the same content and is sent.
+    let (first, _) = b.new_mail(AGED);
+    assert!(matches!(b.release(first), Ok(Outcome::Applied(_))));
+    // The send of the second draft did not go out.
+    let (s, provider) = b.new_mail(AGED);
+    b.fake.fail_next_write(&[503], false);
+    assert_eq!(b.release(s).unwrap(), Outcome::Pending);
+    let recovered = || {
+        iris_apply::recover(&b.store, &b.gmail, &mut tok(), b.account).unwrap();
+        ledger(&b.store, s).0
+    };
+    // The person sends the same content two times in Gmail.
+    b.send_by_hand();
+    assert_eq!(recovered(), "writing", "the draft is still at Gmail");
+    b.send_by_hand();
+    assert!(b.fake.delete_draft(&provider));
+    assert_eq!(recovered(), "writing", "two copies fit");
+}
+
+/// A copy from before the claim is not the copy of this send, also when the
+/// draft is gone and no other copy fits.
+#[test]
+fn a_copy_from_before_the_send_proves_nothing() {
+    let b = setup("copy-before");
+    let (s, provider) = b.new_mail(AGED);
+    b.send_by_hand();
+    // Gmail gives the time in whole seconds.
+    std::thread::sleep(Duration::from_millis(1_100));
+    b.fake.fail_next_write(&[503], false);
+    assert_eq!(b.release(s).unwrap(), Outcome::Pending);
+    assert!(b.fake.delete_draft(&provider));
+    iris_apply::recover(&b.store, &b.gmail, &mut tok(), b.account).unwrap();
+    assert_eq!(ledger(&b.store, s).0, "writing");
+}
+
+/// The recovery reads each page of the sent mail since the claim: it finds
+/// a copy on a later page, and it sees two copies on two pages.
+#[test]
+fn the_recovery_reads_each_page_of_the_sent_mail() {
+    for copies in [1, 2] {
+        let b = setup(&format!("copy-pages-{copies}"));
+        let (s, provider) = b.new_mail(AGED);
+        b.fake.fail_next_write(&[503], false);
+        assert_eq!(b.release(s).unwrap(), Outcome::Pending);
+        for _ in 0..copies {
+            b.send_by_hand();
+        }
+        // Newer sent mail with other content is on the first page.
+        let other =
+            b"From: <owner@example.com>\r\nTo: <priya@example.com>\r\nSubject: Other\r\n\r\nOther.\r\n";
+        let d = b.gmail.create_draft(TOKEN, other, None).unwrap();
+        b.gmail.send_draft(TOKEN, &d.id, other, None).unwrap();
+        assert!(b.fake.delete_draft(&provider));
+        b.fake.set_page_limit(1);
+        iris_apply::recover(&b.store, &b.gmail, &mut tok(), b.account).unwrap();
+        let want = if copies == 1 { "applied" } else { "writing" };
+        assert_eq!(ledger(&b.store, s).0, want, "{copies}");
+    }
+}
+
+/// The recovery runs in each turn, so it reads only the mail to the same
+/// person since the claim, and at most 10 of them: with more, the result
+/// stays unknown.
+#[test]
+fn the_recovery_reads_few_messages() {
+    for (to, want) in [
+        ("other@example.org", "applied"),
+        ("priya@example.com", "writing"),
+    ] {
+        let b = setup(&format!("copy-few-{want}"));
+        let (s, provider) = b.new_mail(AGED);
+        b.fake.fail_next_write(&[503], false);
+        assert_eq!(b.release(s).unwrap(), Outcome::Pending);
+        b.send_by_hand();
+        assert!(b.fake.delete_draft(&provider));
+        for i in 0..10 {
+            let raw =
+                format!("From: <{OWNER}>\r\nTo: <{to}>\r\nSubject: Other {i}\r\n\r\nOther.\r\n");
+            let d = b.gmail.create_draft(TOKEN, raw.as_bytes(), None).unwrap();
+            b.gmail
+                .send_draft(TOKEN, &d.id, raw.as_bytes(), None)
+                .unwrap();
+        }
+        iris_apply::recover(&b.store, &b.gmail, &mut tok(), b.account).unwrap();
+        assert_eq!(ledger(&b.store, s).0, want, "{to}");
+    }
+}
+
+/// A large mail to the same person is not the copy, and it does not hide the
+/// copy. The recovery keeps no more of it than the largest draft of Iris
+/// (`Capped`).
+#[test]
+fn a_large_mail_to_the_same_person_does_not_hide_the_copy() {
+    let b = setup("copy-large");
+    let (s, provider) = b.new_mail(AGED);
+    b.fake.fail_next_write(&[503], false);
+    assert_eq!(b.release(s).unwrap(), Outcome::Pending);
+    b.send_by_hand();
+    assert!(b.fake.delete_draft(&provider));
+    let mut large = format!("From: <{OWNER}>\r\nTo: <priya@example.com>\r\nSubject: Large\r\n\r\n")
+        .into_bytes();
+    large.resize(6 * 1024 * 1024, b'x');
+    let d = b.gmail.create_draft(TOKEN, &large, None).unwrap();
+    b.gmail.send_draft(TOKEN, &d.id, &large, None).unwrap();
+    iris_apply::recover(&b.store, &b.gmail, &mut tok(), b.account).unwrap();
+    assert_eq!(ledger(&b.store, s).0, "applied");
+}
+
+/// A lost answer, and Gmail sent other content: nothing ties the copy to the
+/// send (issue #1438). The result stays unknown, then `failed`. Iris never
+/// sends the mail again, and the mail does not stop a later send.
+#[test]
+fn an_unknown_send_with_other_content_fails_and_is_never_sent_again() {
+    let b = setup("copy-other-content");
+    let (s, provider) = b.new_mail(AGED);
+    b.fake.fail_next_write(&[503], false);
+    assert_eq!(b.release(s).unwrap(), Outcome::Pending);
+    assert!(b.fake.delete_draft(&provider));
+    let other =
+        b"From: <owner@example.com>\r\nTo: <priya@example.com>\r\nSubject: Other\r\n\r\nOther.\r\n";
+    let d = b.gmail.create_draft(TOKEN, other, None).unwrap();
+    b.gmail.send_draft(TOKEN, &d.id, other, None).unwrap();
+    let sends = b.sends();
+    iris_apply::recover(&b.store, &b.gmail, &mut tok(), b.account).unwrap();
+    assert_eq!(ledger(&b.store, s).0, "writing");
+    // ledger_change forbids a change of `at`: drop it in this store only.
+    b.store
+        .write(|tx| {
+            tx.execute_batch("DROP TRIGGER ledger_change")?;
+            Ok(tx.execute(
+                "UPDATE ledger SET at = at - 86400000 WHERE action_id = ?1",
+                [s],
+            )?)
+        })
+        .unwrap();
+    iris_apply::recover(&b.store, &b.gmail, &mut tok(), b.account).unwrap();
+    assert_eq!(ledger(&b.store, s).0, "failed");
+    assert!(b.release(s).is_err());
+    assert_eq!(b.sends(), sends, "no second send");
+    let (later, _) = b.new_mail(AGED);
+    assert!(matches!(b.release(later), Ok(Outcome::Applied(_))));
+}
+
+/// The copy of another draft of Iris with the same content does not count,
+/// also when the draft of the unknown send is gone.
+#[test]
+fn the_copy_of_another_draft_is_not_the_copy_of_this_send() {
+    let b = setup("copy-other");
+    let (first, _) = b.new_mail(AGED);
+    assert!(matches!(b.release(first), Ok(Outcome::Applied(_))));
+    let (s, provider) = b.new_mail(AGED);
+    b.fake.fail_next_write(&[503], false);
+    assert_eq!(b.release(s).unwrap(), Outcome::Pending);
+    assert!(b.fake.delete_draft(&provider));
+    iris_apply::recover(&b.store, &b.gmail, &mut tok(), b.account).unwrap();
+    assert_eq!(ledger(&b.store, s).0, "writing");
 }
 
 fn tok() -> Token<'static> {
@@ -724,7 +898,12 @@ fn the_send_carries_the_approved_bytes() {
             })?)
         })
         .unwrap();
-    assert_eq!(b.raw(&sent).as_bytes(), raw.as_slice());
+    // Gmail sets a new Message-ID and Date at the send (assumption 3).
+    let hash = |raw: &[u8]| {
+        let r = iris_compose::read_sent(raw, OWNER, &[]).unwrap();
+        iris_compose::hash(&r.content, r.reply.as_ref())
+    };
+    assert_eq!(hash(b.raw(&sent).as_bytes()), hash(&raw));
     assert!(!b.raw(&sent).contains("spy@example.org"));
     // The edit happened: the release read the draft before the send.
     let log = b.fake.requests();
@@ -1101,6 +1280,28 @@ fn a_cancel_removes_a_held_send() {
         iris_changeset::Cancel::Started
     );
     assert_eq!(b.state(s2), "applied");
+}
+
+/// The time of a cancel is later than each decision of its change before it, also
+/// in one millisecond. The time names one decision, so the way back of a "no" to
+/// another action of the change never finds the send
+/// (docs/specs/2026-12-27-ways-back.md).
+#[test]
+fn a_cancel_has_a_time_of_its_own() {
+    let b = setup("cancel-time");
+    let (s, _) = b.new_mail(AGED);
+    let last = |b: &Box| -> i64 {
+        let sql = "SELECT max(decided_at) FROM changeset_action WHERE changeset_id = ?1";
+        b.store
+            .read(|c| Ok(c.query_row(sql, [changeset_of(b, s)], |r| r.get(0))?))
+            .unwrap()
+    };
+    let before = last(&b);
+    assert_eq!(
+        iris_changeset::cancel(&b.store, s, before).unwrap(),
+        iris_changeset::Cancel::Done
+    );
+    assert_eq!(last(&b), before + 1);
 }
 
 /// A withdraw of the changeset cancels its held send, and no send goes out.
@@ -1661,6 +1862,49 @@ fn a_sent_copy_with_no_bcc_takes_the_approved_bcc_with_a_note() {
     assert_eq!(b.ledger_note(plain), None);
 }
 
+/// The recovery finds a copy by its content only with the `Bcc` that it
+/// shows. A copy with no `Bcc` header can be of a mail to other people.
+#[test]
+fn an_unknown_send_with_a_bcc_needs_a_copy_with_the_bcc() {
+    for (dropped, other, want) in [
+        (false, false, "applied"),
+        (true, false, "writing"),
+        (true, true, "writing"),
+        (false, true, "writing"),
+    ] {
+        let b = setup(&format!("copy-bcc-{dropped}-{other}"));
+        iris_apply::bcc_test(&b.store, "gmail", "x@example.org", "y@example.org").unwrap();
+        assert!(iris_apply::bcc_open(&b.store, "gmail").unwrap());
+        if dropped {
+            b.fake.drop_sent_bcc();
+        }
+        let s = b.send_of(bcc_mail(&[]), AGED);
+        let (raw, provider): (Vec<u8>, String) = b
+            .store
+            .read(|c| {
+                Ok(c.query_row("SELECT raw, provider_id FROM draft", [], |r| {
+                    Ok((r.get(0)?, r.get(1)?))
+                })?)
+            })
+            .unwrap();
+        b.fake.fail_next_write(&[503], false);
+        assert_eq!(b.release(s).unwrap(), Outcome::Pending);
+        // The person sends the same text, possibly to another `Bcc`.
+        let mut text = String::from_utf8(raw).unwrap();
+        if other {
+            let line = text.lines().find(|l| l.starts_with("Bcc:")).unwrap();
+            text = text.replace(line, "Bcc: <else@example.org>");
+        }
+        let d = b.gmail.create_draft(TOKEN, text.as_bytes(), None).unwrap();
+        b.gmail
+            .send_draft(TOKEN, &d.id, text.as_bytes(), None)
+            .unwrap();
+        assert!(b.fake.delete_draft(&provider));
+        iris_apply::recover(&b.store, &b.gmail, &mut tok(), b.account).unwrap();
+        assert_eq!(ledger(&b.store, s).0, want, "{dropped} {other}");
+    }
+}
+
 impl Box {
     /// A new mail draft at Gmail and a person change of it, approved.
     /// Gives the change action, the `d-N` ID and the Gmail draft ID.
@@ -1996,8 +2240,135 @@ fn a_reply_change_after_a_new_mail_is_denied() {
     assert_eq!(b.puts(), 0);
 }
 
-/// An attachment file of the stored draft is gone: no call, because the
-/// undo could not compose the old draft again.
+/// The attachment cleanup can delete the file of a live draft, when the mirror
+/// does not have the draft. The change takes the file from the message in the
+/// draft row, and writes it to the folder again, so the undo has it too.
+#[test]
+fn a_change_finds_the_files_in_the_draft_row() {
+    let b = setup("change-file-in-raw");
+    let files: Vec<Vec<u8>> = vec![
+        (0..=255u8).cycle().take(200_000).collect(),
+        "A line with ä and =\n".repeat(50).into_bytes(),
+        b"a".to_vec(),
+    ];
+    let shas: Vec<String> = files
+        .iter()
+        .map(|f| b.store.put_attachment(f).unwrap())
+        .collect();
+    let list: Vec<Value> = (files.iter().zip(&shas).enumerate())
+        .map(|(i, (f, sha))| {
+            let mime = ["application/pdf", "text/plain", "text/plain"][i];
+            json!({"name": format!("{i}.bin"), "type": mime, "sha256": sha, "size": f.len()})
+        })
+        .collect();
+    let mut m = mail();
+    m["attachments"] = list.clone().into();
+    let mut keeps = new_text();
+    keeps["attachments"] = vec![list[0].clone()].into();
+    let (change, _, provider) = b.changed_from(m, keeps);
+    let content = |s: &Store| -> iris_compose::Content {
+        let text: String = s
+            .read(|c| Ok(c.query_row("SELECT content FROM draft", [], |r| r.get(0))?))
+            .unwrap();
+        serde_json::from_value(serde_json::from_str::<Value>(&text).unwrap()["content"].clone())
+            .unwrap()
+    };
+    let old = content(&b.store);
+    let has = || {
+        let mut has = false;
+        b.store
+            .read(|c| {
+                has = iris_apply::has_files(&b.store, c, &old).unwrap();
+                Ok(())
+            })
+            .unwrap();
+        has
+    };
+    // One file is gone, and one is damaged.
+    let path = |i: usize| b.store.attachment_path(&shas[i]).unwrap();
+    std::fs::remove_file(path(0)).unwrap();
+    std::fs::write(path(1), b"other").unwrap();
+    std::fs::remove_file(path(2)).unwrap();
+    assert!(has(), "the page offers the change");
+    assert!(!path(0).exists(), "a read writes nothing");
+    assert!(matches!(b.apply(change), Ok(Outcome::Applied(_))));
+    for (i, f) in files.iter().enumerate() {
+        assert_eq!(&std::fs::read(path(i)).unwrap(), f, "file {i}");
+    }
+    let at_gmail = || {
+        let raw = b.gmail.draft_raw(TOKEN, &provider).unwrap().raw.unwrap();
+        iris_compose::read(&raw, OWNER).unwrap().files
+    };
+    assert_eq!(at_gmail(), files[..1]);
+    // The row now has the new message. The undo needs the other files too.
+    let undo = b.undo(change).unwrap();
+    assert!(matches!(b.apply(undo), Ok(Outcome::Applied(_))));
+    assert_eq!(at_gmail(), files);
+    // No folder and no row has the file: no change.
+    std::fs::remove_file(path(0)).unwrap();
+    b.store
+        .write(|tx| Ok(tx.execute("UPDATE draft SET raw = x'00'", [])?))
+        .unwrap();
+    assert!(!has());
+}
+
+/// The person adds a file to the draft in Gmail. After the row has the new
+/// content, a change can keep the file, and the undo of a change that drops it
+/// brings it back. Iris never had the file in its folder.
+#[test]
+fn a_change_keeps_a_file_that_the_person_added_in_gmail() {
+    let b = setup("change-gmail-file");
+    let (change, d, provider) = b.changed(new_text());
+    let at_gmail = || {
+        let raw = b.gmail.draft_raw(TOKEN, &provider).unwrap().raw.unwrap();
+        iris_compose::read(&raw, OWNER).unwrap()
+    };
+    let file: Vec<u8> = (0..=255u8).cycle().take(5000).collect();
+    let sha = b.store.put_attachment(&file).unwrap();
+    let path = b.store.attachment_path(&sha).unwrap();
+    std::fs::remove_file(&path).unwrap();
+    let entry =
+        json!({"name": "q4.pdf", "type": "application/pdf", "sha256": sha, "size": file.len()});
+    let mut content = at_gmail().content;
+    content.attachments = vec![serde_json::from_value(entry.clone()).unwrap()];
+    let id: String = b
+        .store
+        .read(|c| Ok(c.query_row("SELECT message_id_hdr FROM draft", [], |r| r.get(0))?))
+        .unwrap();
+    let date = now() / 1000;
+    let edited = iris_compose::compose_with(OWNER, None, &id, &content, None, date, &[&file[..]]);
+    assert!(b.fake.edit_draft(&provider, &edited));
+    // Iris learns of the file: this change is denied, and the row refreshes.
+    match b.apply(change) {
+        Ok(Outcome::Denied(why)) => assert_eq!(why, iris_apply::CHANGE_CHANGED),
+        other => panic!("{other:?}"),
+    }
+    assert!(b.row().1.contains(&sha), "{}", b.row().1);
+    assert!(!path.exists());
+
+    let mut keeps = new_text();
+    keeps["attachments"] = json!([entry]);
+    let keep = b.approved(Verb::Draft, &d, keeps, 0);
+    let o = b.apply(keep);
+    assert!(matches!(o, Ok(Outcome::Applied(_))), "{o:?}");
+    let got = at_gmail();
+    assert_eq!(
+        (got.content.body.as_str(), got.files),
+        ("New text.\n", vec![file.clone()])
+    );
+
+    std::fs::remove_file(&path).unwrap();
+    let drops = b.approved(Verb::Draft, &d, new_text(), 0);
+    assert!(matches!(b.apply(drops), Ok(Outcome::Applied(_))));
+    assert!(at_gmail().files.is_empty());
+    let undo = b.undo(drops).unwrap();
+    assert!(matches!(b.apply(undo), Ok(Outcome::Applied(_))));
+    assert_eq!(at_gmail().files, vec![file]);
+}
+
+/// An attachment file of the stored draft is gone, and the message in the
+/// draft row does not have it: no call, because the undo could not compose the
+/// old draft again.
 #[test]
 fn a_change_needs_the_files_of_the_old_draft() {
     let b = setup("change-old-file");
@@ -2008,6 +2379,9 @@ fn a_change_needs_the_files_of_the_old_draft() {
         json!([{"name": "a.txt", "type": "text/plain", "sha256": sha, "size": file.len()}]);
     let (change, _, _) = b.changed_from(m, new_text());
     std::fs::remove_file(b.store.attachment_path(&sha).unwrap()).unwrap();
+    b.store
+        .write(|tx| Ok(tx.execute("UPDATE draft SET raw = x'00'", [])?))
+        .unwrap();
     match b.apply(change) {
         Ok(Outcome::Denied(why)) => assert_eq!(why, iris_apply::CHANGE_OLD_FILE),
         other => panic!("{other:?}"),

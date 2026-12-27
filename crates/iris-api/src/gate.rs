@@ -18,8 +18,10 @@ use crate::read::{
 };
 use crate::{Error, Result};
 
-/// The most senders of the gate in the brief. `/api/gate` gives all.
-pub const GATE_IN_BRIEF: u32 = 20;
+/// The most senders of the gate in the brief. `/api/gate` gives all. As many
+/// as a section has: the client reads the senders and their count only from the
+/// brief, in one answer with what the person set aside (issue 1348).
+pub const GATE_IN_BRIEF: u32 = MAX_LIMIT;
 
 /// The newest items of each sender in a page of the gate.
 pub const GATE_ITEMS: usize = 3;
@@ -44,6 +46,9 @@ pub struct GateSender {
     /// The mail of the address that came last (`m-12`), also one that Iris did not
     /// read yet: `seen` of [`crate::set_later_if`].
     pub newest: Option<String>,
+    /// The number of the newest answer of the person to the sender, or `None`:
+    /// `decision` of [`answer_if`].
+    pub decision: Option<i64>,
     /// The newest [`GATE_ITEMS`] items, newest first.
     pub items: Vec<Value>,
 }
@@ -117,6 +122,22 @@ fn parties(now: i64, declined: bool) -> String {
 /// those that the person set aside (`crate::later`).
 pub(crate) fn waiting_sql(now: i64) -> String {
     format!("WITH {} SELECT sender FROM party", parties(now, false))
+}
+
+/// The common table expressions of the gate, with `given(doc)`: the documents of
+/// the newest [`GATE_ITEMS`] items of each sender that waits, as [`read_gate`]
+/// gives them.
+pub(crate) fn given_items_sql(c: &Connection, now: i64) -> rusqlite::Result<String> {
+    Ok(format!(
+        "{},
+         given(doc) AS (
+           SELECT doc FROM (SELECT g.doc, row_number() OVER
+                              (PARTITION BY party.sender ORDER BY g.at DESC, g.id DESC) AS k
+                              FROM party JOIN g ON g.id = party.item WHERE {})
+            WHERE k <= {GATE_ITEMS})",
+        parties(now, false),
+        shown(c, now, false)?
+    ))
 }
 
 /// The filter of the rows of `party` that a list shows: the gate leaves out
@@ -245,7 +266,7 @@ pub(crate) fn read_gate(
     }
     let mut newest = Vec::with_capacity(rows.len());
     for r in &rows {
-        newest.push(newest_mail(c, r.0)?);
+        newest.push((newest_mail(c, r.0)?, gate::last_decision(c, r.0)?));
     }
     Ok(GatePage {
         count: count_gate(c, now, declined)?,
@@ -253,7 +274,7 @@ pub(crate) fn read_gate(
             .into_iter()
             .zip(newest)
             .map(
-                |((id, address, name, count, _, known_as, dated), newest)| GateSender {
+                |((id, address, name, count, _, known_as, dated), (newest, decision))| GateSender {
                     id: format_id(Kind::Sender, id),
                     address,
                     name,
@@ -261,6 +282,7 @@ pub(crate) fn read_gate(
                     count,
                     latest: dated.map(rfc3339),
                     newest,
+                    decision,
                     items: items.remove(&id).unwrap_or_default(),
                 },
             )
@@ -398,7 +420,7 @@ fn answer_now(
 
 /// [`answer_if`] for a caller that did not see an answer before.
 pub fn answer(store: &Store, id: &str, answer: &str, now_ms: i64) -> Result<Option<Value>> {
-    answer_if(store, id, answer, None, now_ms)
+    answer_if(store, id, answer, None, None, now_ms)
 }
 
 /// The answer `answer` (`accept`, `decline`, `reopen` or `trust`) of the
@@ -413,6 +435,11 @@ pub fn answer(store: &Store, id: &str, answer: &str, now_ms: i64) -> Result<Opti
 /// is [`Error::Conflict`]. If the sender has the wanted answer already, that is
 /// no conflict. `changed` of the row says if this call changed the answer.
 ///
+/// `decision`: the number of the newest answer that the person saw (`decision`
+/// of the sender row). `was` compares only the words, and another window can take
+/// an answer back and give the same one again. So a way back names the
+/// decision, and it never takes back a newer one (issue 1388).
+///
 /// The answer, and the mark for understanding again of the mail of each
 /// sender whose hostile state changed, are one transaction (specification 1,
 /// section 6.7). The understanding worker runs the model later.
@@ -421,6 +448,7 @@ pub fn answer_if(
     id: &str,
     answer: &str,
     was: Option<&str>,
+    decision: Option<i64>,
     now_ms: i64,
 ) -> Result<Option<Value>> {
     if was.is_some_and(|w| !matches!(w, "waiting" | "accepted" | "declined" | "trusted")) {
@@ -444,7 +472,9 @@ pub fn answer_if(
             "trust" => before == Some("trusted"),
             _ => matches!(before, None | Some("waiting")),
         };
-        if was.is_some() && was != before && !has {
+        let other = (was.is_some() && was != before)
+            || (decision.is_some() && decision != gate::last_decision(tx, row)?);
+        if other && !has {
             return Ok(Err("This sender has another answer now. Look at it again."));
         }
         let done = match answer {
@@ -517,6 +547,7 @@ pub fn release(store: &Store, id: &str, on: bool) -> Result<Option<crate::read::
 
 /// The sender row `row` as the answer of the API.
 fn sender(c: &Connection, row: i64) -> rusqlite::Result<Value> {
+    let decision = gate::last_decision(c, row)?;
     c.query_row(
         "SELECT address, name, coalesce(kind, 'stranger'), decided_by, declined_at IS NOT NULL
            FROM sender WHERE id = ?1",
@@ -529,6 +560,7 @@ fn sender(c: &Connection, row: i64) -> rusqlite::Result<Value> {
                 "kind": r.get::<_, String>(2)?,
                 "decided_by": r.get::<_, Option<String>>(3)?,
                 "declined": r.get::<_, bool>(4)?,
+                "decision": decision,
             }))
         },
     )

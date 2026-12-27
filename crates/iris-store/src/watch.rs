@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 
 use rusqlite::{params, OptionalExtension};
 
-use crate::{Error, Query, Result, Store};
+use crate::{Error, Kind, Query, Result, Store};
 
 /// The most characters of the text of a watch.
 pub const TEXT_MAX: usize = 500;
@@ -131,33 +131,116 @@ pub(crate) fn number_all(tx: &rusqlite::Connection) -> Result<()> {
     Ok(())
 }
 
+/// Each watch that waits: its row ID, its text, the time of its start and the
+/// newest message of that time.
+fn waiting(c: &rusqlite::Connection) -> Result<Vec<(i64, String, i64, i64)>> {
+    let mut st = c.prepare(&format!(
+        "SELECT id, text, created_at, after_message FROM watch
+         WHERE {WAITS} ORDER BY id"
+    ))?;
+    let rows = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+/// The count of the watches that wait.
+fn count(c: &rusqlite::Connection) -> Result<i64> {
+    let sql = format!("SELECT count(*) FROM watch WHERE {WAITS}");
+    Ok(c.query_row(&sql, [], |r| r.get(0))?)
+}
+
 /// Refuse one more watch that waits when [`WAIT_MAX`] watches wait.
 fn check_room(tx: &rusqlite::Connection) -> Result<()> {
-    let waiting: i64 = tx.query_row(
-        &format!("SELECT count(*) FROM watch WHERE {WAITS}"),
-        [],
-        |r| r.get(0),
-    )?;
-    if waiting >= WAIT_MAX {
+    if count(tx)? >= WAIT_MAX {
         return Err(FULL);
     }
     Ok(())
 }
 
-/// True if [`Store::restore_watch`] can bring the watch back now: it did not
-/// wait, or fewer than [`WAIT_MAX`] watches wait. `None` if there is no such
-/// watch.
+/// Do `step`, and refuse it when it makes more watches wait than [`WAIT_MAX`]. `step` can bring back
+/// more than one watch, and a watch whose mail is hostile now waits too.
+fn with_room<T>(tx: &rusqlite::Connection, step: impl FnOnce() -> Result<T>) -> Result<T> {
+    let was = count(tx)?;
+    let done = step()?;
+    let now = count(tx)?;
+    if now > was && now > WAIT_MAX {
+        return Err(FULL);
+    }
+    Ok(done)
+}
+
+/// The SQL condition "the person was done with the mail of the watch `watch` at another time than
+/// the end of this watch". So Undo of this end does not bring the mail back.
+const DONE_ELSEWHERE: &str = "EXISTS (SELECT 1 FROM mail_done d
+    WHERE d.message_id = watch.message_id AND d.at IS NOT watch.removed_at)";
+
+/// True if [`Store::restore_watch`] can bring the watch back now: no more than [`WAIT_MAX`] watches
+/// wait after it. It counts each watch that comes back with this one ([`reopen_mail`]): these
+/// wait when their mail is not safe now. `None` if there is no such watch.
 pub fn can_restore_watch(c: &rusqlite::Connection, id: i64) -> Result<Option<bool>> {
     Ok(c.query_row(
         &format!(
-            "SELECT removed_at IS NULL OR {} OR (SELECT count(*) FROM watch WHERE {WAITS}) < ?2
-               FROM watch WHERE id = ?1",
-            safe_match!()
+            "SELECT removed_at IS NULL OR more = 0
+                 OR (SELECT count(*) FROM watch WHERE {WAITS}) + more <= ?2
+               FROM (SELECT removed_at, CASE WHEN {safe} THEN {DONE_ELSEWHERE}
+                       ELSE 1 + (SELECT count(*) FROM watch w WHERE w.id != watch.id
+                          AND w.message_id = watch.message_id AND w.removed_at = watch.removed_at)
+                       END AS more
+                       FROM watch WHERE id = ?1)",
+            safe = safe_match!()
         ),
         [id, WAIT_MAX],
         |r| r.get(0),
     )
     .optional()?)
+}
+
+/// The person is done with the mail `message` at the time `at`. For the person, a mail is
+/// one notice: each watch that has it and the notice of a rule about it end together. That
+/// is also so while the mail is hostile for a time and no screen shows it: it can come back
+/// later. The table `mail_done` keeps the answer, so a rule that comes later gives no notice.
+/// Gives what ended.
+pub fn end_mail(c: &rusqlite::Connection, message: i64, at: i64) -> Result<Vec<(Kind, i64)>> {
+    let mut ended = Vec::new();
+    for (kind, sql) in [
+        (
+            Kind::Watch,
+            "UPDATE watch SET removed_at = ?2
+              WHERE message_id = ?1 AND removed_at IS NULL RETURNING id",
+        ),
+        (
+            Kind::Notice,
+            "UPDATE notice SET done_at = ?2
+              WHERE message_id = ?1 AND done_at IS NULL RETURNING id",
+        ),
+    ] {
+        let mut st = c.prepare(sql)?;
+        for id in st.query_map([message, at], |r| r.get(0))? {
+            ended.push((kind, id?));
+        }
+    }
+    // The row of a gone mail can be away. Then no notice can come.
+    c.execute(
+        "INSERT OR REPLACE INTO mail_done(message_id, at) SELECT id, ?2 FROM message WHERE id = ?1",
+        [message, at],
+    )?;
+    Ok(ended)
+}
+
+/// Take back [`end_mail`] of the time `at`. What ended at another time stays as it is.
+///
+/// While the mail is hostile, each watch that comes back waits. [`Error::Watch`] when more than
+/// [`WAIT_MAX`] watches would wait: the caller must then leave its transaction with this error.
+pub fn reopen_mail(c: &rusqlite::Connection, message: i64, at: i64) -> Result<()> {
+    with_room(c, || {
+        for sql in [
+            "UPDATE watch SET removed_at = NULL WHERE message_id = ?1 AND removed_at = ?2",
+            "UPDATE notice SET done_at = NULL WHERE message_id = ?1 AND done_at = ?2",
+            "DELETE FROM mail_done WHERE message_id = ?1 AND at = ?2",
+        ] {
+            c.execute(sql, [message, at])?;
+        }
+        Ok(())
+    })
 }
 
 /// One watch, as `iris watch list` and the API show it.
@@ -194,9 +277,12 @@ impl Store {
                 return Ok(id);
             }
             check_room(tx)?;
+            // The largest row ID that a message had until now. The cleanup can delete that
+            // message, and it gets the same ID when it comes back (`message_past`).
             tx.execute(
                 "INSERT INTO watch(text, created_at, after_message, search)
-                 VALUES (?1, ?2, (SELECT coalesce(max(id), 0) FROM message), ?3)",
+                 VALUES (?1, ?2,
+                   coalesce((SELECT seq FROM sqlite_sequence WHERE name = 'message'), 0), ?3)",
                 params![text, now_ms, number],
             )?;
             let id = tx.last_insert_rowid();
@@ -233,29 +319,64 @@ impl Store {
     /// be the caller, and the row goes: it is no decision of the person.
     /// Gives false if there is no such watch.
     pub fn remove_watch(&self, id: i64, person_at: Option<i64>) -> Result<bool> {
+        Ok(!self.end_watch(id, person_at, None)?.is_empty())
+    }
+
+    /// [`Store::remove_watch`], with what ended. Empty if there is no such watch.
+    ///
+    /// `seen` is the mail of the watch that the person saw. Then the person is done with this
+    /// mail ([`end_mail`]), also when it is hostile since then, so that the watch waits. When the
+    /// watch has another mail now, it is an error, because the person did not see that one.
+    ///
+    /// Without `seen`, the person stops the search, and only this watch ends. That says nothing
+    /// about a mail: it can have come after the person pressed, or be hostile now.
+    pub fn end_watch(
+        &self,
+        id: i64,
+        person_at: Option<i64>,
+        seen: Option<i64>,
+    ) -> Result<Vec<(Kind, i64)>> {
         self.write(|tx| {
-            let done = match person_at {
-                Some(at) => tx.execute(
-                    "UPDATE watch SET removed_at = ?2 WHERE id = ?1 AND removed_at IS NULL",
-                    params![id, at],
-                )?,
-                None => tx.execute(
-                    "DELETE FROM watch WHERE id = ?1 AND removed_at IS NULL",
+            let now: Option<Option<i64>> = tx
+                .query_row(
+                    "SELECT message_id FROM watch WHERE id = ?1 AND removed_at IS NULL",
                     [id],
-                )?,
+                    |r| r.get(0),
+                )
+                .optional()?;
+            let Some(has) = now else {
+                return Ok(Vec::new());
             };
-            // The mails of a search go with its last watch. A new watch finds
-            // only the mail that comes after its start.
+            if seen.is_some() && seen != has {
+                return Err(Error::Watch("the watch has another mail now"));
+            }
+            let ended = match (person_at, seen) {
+                (Some(at), Some(mail)) => end_mail(tx, mail, at)?,
+                (Some(at), None) => {
+                    tx.execute("UPDATE watch SET removed_at = ?2 WHERE id = ?1", [id, at])?;
+                    vec![(Kind::Watch, id)]
+                }
+                (None, _) => {
+                    tx.execute("DELETE FROM watch WHERE id = ?1", [id])?;
+                    vec![(Kind::Watch, id)]
+                }
+            };
+            // A watch finds only the mail that comes after its start. So a mail
+            // stays here while a watch that started before it is there, for any
+            // search.
             tx.execute(
-                "DELETE FROM watch_mail WHERE search NOT IN (SELECT search FROM watch)",
+                "DELETE FROM watch_mail WHERE NOT EXISTS
+                   (SELECT 1 FROM watch w WHERE w.after_message < watch_mail.message_id)",
                 [],
             )?;
-            Ok(done > 0)
+            Ok(ended)
         })
     }
 
     /// Bring back a watch that the person removed. A watch that waited waits
-    /// again, and also finds the mail that came after its start. A watch that is not
+    /// again, and also finds the mail that came after its start. When its mail came, what
+    /// ended with it comes back too ([`reopen_mail`]). When the person was done with this mail at
+    /// another time, the watch waits for the next one. A watch that is not
     /// removed stays as it is. Gives false if there is no such watch.
     pub fn restore_watch(&self, id: i64) -> Result<bool> {
         self.write(|tx| {
@@ -264,36 +385,55 @@ impl Store {
                 Some(false) => return Err(FULL),
                 Some(true) => {}
             }
-            tx.execute("UPDATE watch SET removed_at = NULL WHERE id = ?1", [id])?;
-            Ok(true)
+            with_room(tx, || {
+                let mail: Option<(i64, i64)> = tx
+                    .query_row(
+                        "SELECT message_id, removed_at FROM watch
+                          WHERE id = ?1 AND removed_at IS NOT NULL AND message_id IS NOT NULL",
+                        [id],
+                        |r| Ok((r.get(0)?, r.get(1)?)),
+                    )
+                    .optional()?;
+                if let Some((mail, at)) = mail {
+                    tx.execute(
+                        &format!(
+                            "UPDATE watch SET message_id = NULL, arrived_at = NULL
+                              WHERE id = ?1 AND {DONE_ELSEWHERE}"
+                        ),
+                        [id],
+                    )?;
+                    reopen_mail(tx, mail, at)?;
+                }
+                tx.execute("UPDATE watch SET removed_at = NULL WHERE id = ?1", [id])?;
+                Ok(true)
+            })
         })
     }
 
     /// Find the first new match of each watch that waits, and keep it. Each
     /// watch matches one time only. A watch whose match became hostile mail
-    /// waits again. A mail that this watch or another one for the same words
-    /// had already is not a match: one mail gives one notice, and the watch looks at the next
-    /// mail. Gives the pairs (watch, message) that matched in this call.
+    /// waits again. One mail gives one notice. So a mail that gave a notice
+    /// before is not a match, and the watch looks at the next mail. Watches for
+    /// other searches that find one mail share its notice: each one has the
+    /// mail, and a screen shows them as one. Gives the pairs (watch, message) that matched in this call.
+    ///
+    /// The whole check is one transaction. So no person can answer the mail
+    /// of one watch before the other watches of this mail have it, and a
+    /// message that goes gone cannot match.
     pub fn check_watches(&self, now_ms: i64) -> Result<Vec<(i64, i64)>> {
-        let waiting: Vec<(i64, String, i64, i64)> = self.read(|c| {
-            let mut st = c.prepare(&format!(
-                "SELECT id, text, created_at, after_message FROM watch
-                 WHERE {WAITS} ORDER BY id"
-            ))?;
-            let rows = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?;
-            Ok(rows.collect::<rusqlite::Result<_>>()?)
-        })?;
-        let mut found = Vec::new();
-        for (id, text, created_at, after) in waiting {
-            // The text was valid at the add. If a later version of the
-            // syntax refuses it, the watch waits, and the list shows it.
-            let Ok(q) = Query::parse(&text) else { continue };
-            // The search and the write are one transaction, so a message
-            // that goes gone between the two cannot match.
-            let hit = self.write(|tx| {
+        // Most checks have nothing to look for. They do not wait for a writer.
+        if self.read(waiting)?.is_empty() {
+            return Ok(Vec::new());
+        }
+        self.write(|tx| {
+            let mut found = Vec::new();
+            for (id, text, created_at, after) in waiting(tx)? {
+                // The text was valid at the add. If a later version of the
+                // syntax refuses it, the watch waits, and the list shows it.
+                let Ok(q) = Query::parse(&text) else { continue };
                 let since = created_at - SINCE_MARGIN_MS;
                 let Some(m) = q.first_arrival(tx, id, after, since)? else {
-                    return Ok(None);
+                    continue;
                 };
                 let set = tx.execute(
                     &format!(
@@ -303,20 +443,17 @@ impl Store {
                     params![id, m, now_ms],
                 )?;
                 if set == 0 {
-                    return Ok(None);
+                    continue;
                 }
                 tx.execute(
                     "INSERT INTO watch_mail(search, message_id)
                      SELECT search, ?2 FROM watch WHERE id = ?1",
                     [id, m],
                 )?;
-                Ok(Some(m))
-            })?;
-            if let Some(m) = hit {
                 found.push((id, m));
             }
-        }
-        Ok(found)
+            Ok(found)
+        })
     }
 
     /// One watch by row ID.

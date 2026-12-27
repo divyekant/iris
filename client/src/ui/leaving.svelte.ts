@@ -1,8 +1,8 @@
 // A mail that leaves: Iris holds it for one minute, and you can stop it in that time
 // (docs/specs/2026-11-17-held-outbox.md). The clock of the engine decides, not this one.
 import { untrack } from "svelte";
-import { access } from "../access.svelte.ts";
-import { loadOutbox, own, post, type Outbox } from "../api";
+import { access, iris } from "../access.svelte.ts";
+import { loadOutbox, own, post, type MailAccount, type Outbox } from "../api";
 import { PROVIDER } from "../format";
 import { stopState } from "../stop.svelte.ts";
 import { change } from "./motion";
@@ -12,8 +12,11 @@ import { source } from "./sources";
 const MINUTE = 60_000;
 /** The words for a mail that leaves by itself, where no time shows. */
 export const SOON = "Leaves soon";
-/** The words of the time that is left, how much of it is left (1 to 0, so the line gets shorter), and the command that lets the mail go. */
-export type Left = { note: string; part?: number; command?: string };
+/**
+ * The words of the time that is left, how much of it is left (1 to 0, so the line gets shorter), and the command that lets the mail go.
+ * `also`: what this mail waits for too, when Iris is stopped or only looks. It still waits for this when Iris goes on (issue 1464).
+ */
+export type Left = { note: string; part?: number; command?: string; also?: Left };
 
 /** Why Iris makes no change at all, also no send: you stopped it, or it only looks. */
 const why = (): "" | "stopped" | "looks" => (stopState.stopped ? "stopped" : access.looks ? "looks" : "");
@@ -51,13 +54,26 @@ export function halted(of: () => Live<unknown> | undefined = () => undefined, ev
 /** What a mail of the Outbox does now. `halt`: why it shows no time. */
 export function left(box: Outbox, draft: string, now: number, halt = ""): Left | null {
   const send = box.sends.find((s) => s.draft === draft);
-  return send ? wait({ sending: box.sending.on, bcc_check: send.bcc_check, leaves: send.leaves }, now, halt) : null;
+  return send ? wait({ ...send, sending: box.sending.on }, now, halt) : null;
 }
+/** Why no mail leaves from an account in this state. The title of a group has these words, so they name no address. */
+const FROM: Record<string, string> = { read_only: "Waits, because Iris can only read its account", needs_sign_in: "Waits until you sign in again to its account" };
+/** The same for the page of a mail, with the way out, or "". */
+export const noSend = ({ address, state }: { address?: string; state?: string | null }): string =>
+  state === "read_only" ? `Iris can read ${address}, but it cannot send from it. To let it send, run ${iris("account add client.json --write")} on the machine that runs Iris, and sign in again.`
+  : state === "needs_sign_in" ? `Iris cannot send from ${address} until you sign in again. Settings shows how.` : "";
+/** Why each mail waits while sending is off. */
+export const OFF = "Waits, because sending is off";
 /** The same for one mail. Each page that shows a mail that leaves has these words. */
-export function wait(send: { sending: boolean; bcc_check?: string | null; leaves: string | null }, now: number, halt = ""): Left {
-  if (HELD[halt]) return { note: HELD[halt] };
-  if (!send.sending) return { note: "Waits, because sending is off", command: "iris sending on" };
-  if (send.bcc_check) return { note: `Waits, because Iris did not check yet that ${PROVIDER[send.bcc_check] ?? send.bcc_check} hides Bcc`, command: "iris sending bcc-test" };
+export function wait(send: { sending: boolean; account?: MailAccount | null; bcc_check?: string | null; leaves: string | null }, now: number, halt = ""): Left {
+  if (HELD[halt]) {
+    const own = wait(send, now, "again");
+    return { note: HELD[halt], ...(own.note !== SOON && { also: own }) };
+  }
+  // Sending can be off too. To turn it on does not help this mail, so its account comes first.
+  if (send.account?.state) return { note: FROM[send.account.state] };
+  if (!send.sending) return { note: OFF, command: iris("sending on") };
+  if (send.bcc_check) return { note: `Waits, because Iris did not check yet that ${PROVIDER[send.bcc_check] ?? send.bcc_check} hides Bcc`, command: iris("sending bcc-test") };
   if (halt === "again") return { note: SOON };
   const ms = send.leaves ? Date.parse(send.leaves) - now : 0;
   if (!(ms > 0)) return { note: "Leaves now", part: 0 };
@@ -65,6 +81,9 @@ export function wait(send: { sending: boolean; bcc_check?: string | null; leaves
   const sec = Math.min(Math.ceil(ms / 1000), 60);
   return { note: `Leaves in ${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, "0")}`, part: Math.min(1, ms / MINUTE) };
 }
+
+/** "It also waits, because sending is off.", or "". */
+export const also = (left?: Left): string => (left?.also ? `It also ${left.also.note.replace("W", "w")}.` : "");
 
 /** The Outbox with all its pages, for each page that shows a mail that leaves. */
 export const outbox = () => live<Outbox>("outbox/all", 5000, loadOutbox);

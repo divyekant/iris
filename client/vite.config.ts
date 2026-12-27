@@ -1,9 +1,10 @@
 import { defineConfig } from "vite";
 import { svelte } from "@sveltejs/vite-plugin-svelte";
-import { act, answer, answerJob, answerSender, jobPost, laterGet, laterPost, laterDone, askAnswer, replyDraft, decide, noticePost, undoPost, outboxPost, zonePost, policyPost, raw, startJob, stopPost, watchPost, withdraw, writePost, writeStop, file, undoDecision, modelPost } from "./dev/fixtures.ts";
+import { act, answer, answerJob, answerSender, jobPost, laterGet, laterPost, laterDone, askAnswer, replyDraft, decide, noticePost, undoPost, outboxPost, draftPost, zonePost, policyPost, raw, startJob, stopPost, watchPost, withdraw, writePost, writeStop, file, undoDecision, modelPost } from "./dev/fixtures.ts";
 import { skipBundle, unskipBundle } from "./dev/fixtures.ts";
 import { areMails, bodyOf, isTakes } from "./dev/later.ts";
 import { releasePost } from "./dev/mails.ts";
+import { reopenChange } from "./dev/fixtures.ts";
 import { topicPost } from "./dev/topics.ts";
 import { engineProxy } from "./dev/proxy.ts";
 
@@ -106,14 +107,14 @@ export default defineConfig(({ mode }) => {
             });
             return;
           }
-          const decision = url.match(/^\/changesets\/([^/?]+)\/(decide|withdraw)$/);
+          const decision = url.match(/^\/changesets\/([^/?]+)\/(decide|withdraw|reopen)$/);
           if (decision && req.method === "POST") {
             let text = "";
             req.on("data", (part: Buffer) => (text += part));
             req.on("end", () => {
               const id = decodeURIComponent(decision[1]);
               const gone = decision[2] === "withdraw" ? withdraw(id) : undefined;
-              const done = decision[2] === "decide" ? decide(id, JSON.parse(text)) : [gone ? 200 : 404, gone ?? { error: "Not found." }] as const;
+              const done = decision[2] === "decide" ? decide(id, JSON.parse(text)) : decision[2] === "reopen" ? reopenChange(id, JSON.parse(text)) : [gone ? 200 : 404, gone ?? { error: "Not found." }] as const;
               res.statusCode = done[0];
               res.setHeader("content-type", "application/json");
               res.end(JSON.stringify(done[1]));
@@ -122,7 +123,7 @@ export default defineConfig(({ mode }) => {
           }
           const gate = url.match(/^\/senders\/([^/?]+)\/([a-z]+)(?:\?(.*))?$/);
           if (gate && req.method === "POST") {
-            const [code, done] = answerSender(decodeURIComponent(gate[1]), gate[2], new URLSearchParams(gate[3]).get("was")) ?? [404, { error: "Not found." }];
+            const [code, done] = answerSender(decodeURIComponent(gate[1]), gate[2], ...(["was", "decision"].map((key) => new URLSearchParams(gate[3]).get(key)) as [string | null, string | null])) ?? [404, { error: "Not found." }];
             res.statusCode = code;
             res.setHeader("content-type", "application/json");
             res.end(JSON.stringify(done));
@@ -209,6 +210,18 @@ export default defineConfig(({ mode }) => {
             res.end(JSON.stringify(cancel[1]));
             return;
           }
+          if (/^\/drafts\/[^/]+\/(delete|restore)$/.test(url) && req.method === "POST") {
+            let text = "";
+            req.on("data", (part: Buffer) => (text += part));
+            req.on("end", () => {
+              const body = bodyOf(text || "{}");
+              const [code, out] = body ? (draftPost(url, body) ?? [404, { error: "Not found." }]) : [400, { error: "The body is not a JSON object." }];
+              res.statusCode = code;
+              res.setHeader("content-type", "application/json");
+              res.end(JSON.stringify(out));
+            });
+            return;
+          }
           const notice = req.method === "POST" ? noticePost(url) : undefined;
           if (notice) {
             res.statusCode = notice[0];
@@ -238,7 +251,7 @@ export default defineConfig(({ mode }) => {
             });
             return;
           }
-          if (/^\/policy\/(grant|remove|mode|confirm|discard|accept|dismiss)$/.test(url) && req.method === "POST") {
+          if (/^\/policy\/(grant|remove|mode|confirm|discard|accept|dismiss|reopen)$/.test(url) && req.method === "POST") {
             let text = "";
             req.on("data", (part: Buffer) => (text += part));
             req.on("end", () => {

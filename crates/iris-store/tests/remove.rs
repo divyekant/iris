@@ -145,6 +145,14 @@ fn the_delete_removes_the_mail_of_one_account_and_keeps_the_other() {
     // A sender with no header of the removed account is not a candidate.
     store
         .write(|tx| {
+            tx.execute(
+                "INSERT INTO mail_done(message_id, at) SELECT id, 1 FROM message",
+                [],
+            )?;
+            tx.execute(
+                "INSERT INTO missing_try(message_id, tried_at) SELECT id, 1 FROM message",
+                [],
+            )?;
             Ok(tx.execute(
                 "INSERT INTO sender(address, kind, basis, decided_by, decided_at)
                  VALUES ('kiwi@example.com', 'stranger', 'test', 'engine', 0)",
@@ -155,9 +163,15 @@ fn the_delete_removes_the_mail_of_one_account_and_keeps_the_other() {
 
     store
         .write(|tx| {
+            tx.execute(
+                "INSERT INTO message_past(id, account_id, thread_id, provider_id, internal_date)
+                 VALUES (9000, ?1, 1, 'deleted before', 5)",
+                [a],
+            )?;
             Ok(tx.execute(
                 "UPDATE account SET imap_host = 'imap.example.org', imap_port = 993,
-                   imap_user = 'a-user', categories_off_at = 1, history_id = 'h', token = x'00'
+                   imap_user = 'a-user', categories_off_at = 1, history_id = 'h', token = x'00',
+                   mirror_ready_at = 1
                  WHERE id = ?1",
                 [a],
             )?)
@@ -185,6 +199,19 @@ fn the_delete_removes_the_mail_of_one_account_and_keeps_the_other() {
     );
     assert_eq!(state(&store, a).as_deref(), Some(STATE_REMOVED));
     assert_eq!(rows(&store, a), 0);
+    for table in ["mail_done", "missing_try"] {
+        let kept =
+            format!("SELECT count(*) = (SELECT count(*) FROM message) FROM {table} WHERE ?1");
+        assert_eq!(
+            n(&store, &kept, 1),
+            1,
+            "{table} keeps only the mail that stays"
+        );
+    }
+    for table in ["first_copy", "message_past"] {
+        let left = format!("SELECT count(*) FROM {table} WHERE account_id = ?1");
+        assert_eq!(n(&store, &left, a), 0, "{table}");
+    }
     // The tombstone keeps only its ID, provider, address and state.
     let kept: Vec<String> = store
         .read(|c| {
@@ -661,6 +688,124 @@ fn a_wait_for_one_account_does_not_hold_up_another() {
     assert_eq!(state(&store, a).as_deref(), Some(STATE_REMOVED));
 }
 
+/// The two saves of the page (docs/specs/2026-12-27-sign-in-from-the-page.md,
+/// section 5): a new account never changes an account that is there, and a
+/// sign-in again never brings a removed account back.
+#[test]
+fn a_new_account_and_a_sign_in_again_keep_to_their_own_row() {
+    let dir = TempDir::new("page-save");
+    let store = Store::open(&dir.0).unwrap();
+    let token = |id: i64| -> Option<Vec<u8>> {
+        store
+            .read(|c| {
+                Ok(
+                    c.query_row("SELECT token FROM account WHERE id = ?1", [id], |r| {
+                        r.get(0)
+                    })?,
+                )
+            })
+            .unwrap()
+    };
+    let add = |address: &str, sealed: &[u8]| {
+        store.add_account_secret("gmail", address, None, sealed, "ok")
+    };
+    let a = add("a@example.org", b"one").unwrap().unwrap();
+    assert_eq!(add("A@Example.org", b"two").unwrap(), Err(a));
+    assert_eq!(token(a).as_deref(), Some(&b"one"[..]));
+    assert!(store.renew_account_secret(a, b"three", "ok").unwrap());
+    assert_eq!(token(a).as_deref(), Some(&b"three"[..]));
+    assert!(!store.renew_account_secret(a + 1, b"x", "ok").unwrap());
+    // The check sees the secret of now, and a refusal changes nothing.
+    let renew = |may: &dyn Fn(&[u8]) -> bool| {
+        let done = store.renew_account_secret_if(a, b"six", "ok", may);
+        (done.unwrap(), token(a))
+    };
+    assert_eq!(
+        renew(&|now| now != b"three"),
+        (false, Some(b"three".into()))
+    );
+    assert_eq!(renew(&|now| now == b"three"), (true, Some(b"six".into())));
+
+    for removed in ["removing", "removed"] {
+        store
+            .write(|tx| {
+                tx.execute(
+                    "UPDATE account SET state = ?2, token = NULL WHERE id = ?1",
+                    rusqlite::params![a, removed],
+                )?;
+                Ok(())
+            })
+            .unwrap();
+        assert!(!store.renew_account_secret(a, b"four", "ok").unwrap());
+        assert_eq!(state(&store, a).as_deref(), Some(removed));
+        assert_eq!(token(a), None);
+        let again = add("a@example.org", b"five");
+        if removed == "removing" {
+            assert!(again.is_err(), "the mail of the account goes away first");
+        } else {
+            assert!(again.unwrap().is_ok_and(|id| id != a));
+        }
+    }
+    // A removed account beside one that is there, in other letters: the
+    // refused add changes neither of them.
+    store
+        .write(|tx| {
+            tx.execute(
+                "INSERT INTO account(provider, address, state) VALUES
+                 ('gmail', 'b@example.org', 'removed'), ('gmail', 'B@Example.org', 'ok')",
+                [],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+    let rows = || -> Vec<(i64, String)> {
+        store
+            .read(|c| {
+                let mut st = c.prepare("SELECT id, address FROM account ORDER BY id")?;
+                let rows = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
+                Ok(rows.collect::<Result<_, _>>()?)
+            })
+            .unwrap()
+    };
+    let before = rows();
+    let there = before.last().unwrap().0;
+    assert_eq!(add("b@example.org", b"six").unwrap(), Err(there));
+    assert_eq!(rows(), before);
+
+    // The command saves over the account that is there, also in other letters.
+    let command = |address: &str, sealed: &[u8]| {
+        store.save_account_secret("gmail", address, None, sealed, "ok")
+    };
+    assert_eq!(command("b@EXAMPLE.org", b"seven").unwrap(), there);
+    assert_eq!(token(there).as_deref(), Some(&b"seven"[..]));
+    assert_eq!(rows(), before);
+    // One mailbox gets one account, for each mix of the two saves.
+    for (n, page_first) in [true, false].into_iter().enumerate() {
+        let (low, high) = (format!("c{n}@example.org"), format!("C{n}@Example.org"));
+        let first = if page_first {
+            add(&low, b"x").unwrap().unwrap()
+        } else {
+            command(&low, b"x").unwrap()
+        };
+        assert_eq!(add(&high, b"y").unwrap(), Err(first));
+        assert_eq!(command(&high, b"z").unwrap(), first);
+    }
+    // Two rows of an older Iris: the same letters win.
+    store
+        .write(|tx| {
+            tx.execute(
+                "INSERT INTO account(provider, address, state) VALUES
+                 ('gmail', 'D@example.org', 'ok'), ('gmail', 'd@example.org', 'ok')",
+                [],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+    let last = rows().last().unwrap().0;
+    assert_eq!(command("d@example.org", b"x").unwrap(), last);
+    assert_eq!(command("D@example.org", b"x").unwrap(), last - 1);
+}
+
 /// Each table with a column that names a message, a thread, an item or an
 /// account is in one of the two lists of the spec: the delete handles it,
 /// or it is a part of the record of actions that stays. A new table fails
@@ -677,13 +822,17 @@ fn each_table_with_mail_of_an_account_is_in_the_delete_or_the_record() {
         "item_source",
         "label",
         "link_check",
+        "first_copy",
         "link_recheck",
+        "mail_done",
         "model_declined",
         "fixed_due",
         "matter_add",
         "matter_item",
         "message",
         "message_label",
+        "message_past",
+        "missing_try",
         "notice",
         "nudge_try",
         "reply_draft",
@@ -707,6 +856,7 @@ fn each_table_with_mail_of_an_account_is_in_the_delete_or_the_record() {
         "job_scope_message",
         "ledger",
         "ledger_message",
+        "ledger_undo_in_place",
         "ledger_undo_part",
         "watch",
         "watch_mail",
@@ -895,18 +1045,20 @@ fn a_proposal_with_a_member_of_the_account_goes_and_the_other_items_stay() {
 
 /// The removal and the delete write zeros over each deleted row: no page of
 /// the database file keeps the text of an item of the account (spec, step 6
-/// and "The delete"; issue #882).
+/// and "The delete"; issue #882), or a word of its title in the search index.
 #[test]
 fn no_page_of_the_database_keeps_the_text_of_a_removed_item() {
     let dir = TempDir::new("secure");
     let store = Store::open(&dir.0).unwrap();
     let (a, _) = two(&store);
     let marker = "SECRET-ITEM-TEXT-7f3a";
+    let word = "zqxsecretwordzqx";
     store
         .write(|tx| {
             Ok(tx.execute(
-                "UPDATE item SET doc = json_object('note', ?2) WHERE account_id = ?1",
-                rusqlite::params![a, marker],
+                "UPDATE item SET form = 'record', doc = json_object('note', ?2, 'title', ?3)
+                  WHERE account_id = ?1",
+                rusqlite::params![a, marker, word],
             )?)
         })
         .unwrap();
@@ -914,20 +1066,28 @@ fn no_page_of_the_database_keeps_the_text_of_a_removed_item() {
     c.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()))
         .unwrap();
     drop(c);
-    let has = |dir: &PathBuf| {
+    // The index can keep the first letters of a word in the word before it.
+    let has = |dir: &PathBuf, text: &str| {
         ["iris.db", "iris.db-wal"].iter().any(|f| {
             fs::read(dir.join(f))
-                .map(|b| b.windows(marker.len()).any(|w| w == marker.as_bytes()))
+                .map(|b| b.windows(text.len()).any(|w| w == text.as_bytes()))
                 .unwrap_or(false)
         })
     };
-    assert!(has(&dir.0), "the marker is in the file before the removal");
+    for text in [marker, &word[3..]] {
+        assert!(
+            has(&dir.0, text),
+            "{text} is in the file before the removal"
+        );
+    }
     store.remove_account("a@example.org", NOW).unwrap();
     store
         .delete_removed(Some(a), &mut none, &mut |_| Ok(()))
         .unwrap()
         .unwrap();
-    assert!(!has(&dir.0), "a page keeps the text of a removed item");
+    for text in [marker, &word[3..]] {
+        assert!(!has(&dir.0, text), "a page keeps {text} of a removed item");
+    }
 }
 
 /// A thread that a draft refers to stays as a bare row, but its summary and
@@ -1009,5 +1169,32 @@ fn the_delete_removes_the_summary_and_the_tries_of_a_thread_that_stays() {
             0,
             "{table}"
         );
+    }
+}
+
+/// One mailbox is one account in any case of its letters, also after a removal:
+/// the row of a removed account never stands before the one that is there.
+#[test]
+fn an_address_removes_the_account_that_is_there() {
+    let dir = TempDir::new("letters");
+    let store = Store::open(&dir.0).unwrap();
+    for (added, typed) in [
+        ("me@example.org", "ME@example.org"),
+        ("ME@example.org", "me@example.org"),
+        ("me@example.org", "me@example.org"),
+    ] {
+        let id = store
+            .add_account_secret("gmail", added, None, b"x", "ok")
+            .unwrap()
+            .unwrap();
+        assert_eq!(store.account_with(typed).unwrap(), Some(id));
+        assert_eq!(store.remove_account(typed, NOW).unwrap(), id);
+        assert_eq!(state(&store, id).as_deref(), Some("removing"));
+        assert!(store.remove_account(typed, NOW).is_err());
+        let mut none = |_| Ok(());
+        store
+            .delete_removed(Some(id), &mut none, &mut |_| Ok(()))
+            .unwrap();
+        assert_eq!(state(&store, id).as_deref(), Some("removed"));
     }
 }

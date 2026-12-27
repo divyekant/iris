@@ -29,6 +29,13 @@ fn sha_of(store: &Store, id: &str) -> Option<String> {
         .unwrap()
 }
 
+fn missing(store: &Store) -> i64 {
+    count(
+        store,
+        "SELECT count(*) FROM message WHERE fetched_at IS NULL AND gone_at IS NULL",
+    )
+}
+
 #[test]
 fn a_mirror_in_sync_has_no_difference() {
     let (fake, store, account) = synced("v-clean", 21, 200);
@@ -196,14 +203,173 @@ fn a_repair_fetch_that_fails_is_reported_as_not_repaired() {
     let id = FakeGmail::id_of(3);
     let path = store.content_path(&sha_of(&store, &id).unwrap()).unwrap();
     std::fs::write(&path, b"bad").unwrap();
+    // The decision of the person on this content.
+    store
+        .write(|tx| {
+            tx.execute(
+                "UPDATE message SET released = '[\"link\"]' WHERE provider_id = ?1",
+                [&id],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+    let released = |store: &Store| {
+        count(
+            store,
+            "SELECT count(*) FROM message WHERE released = '[\"link\"]'",
+        )
+    };
     let at_fake = fake.clone();
     let gmail = client(hook_proxy(fake.addr(), "format=raw", move || {
         at_fake.fail_next(&[400])
     }));
 
     let r = verify(&store, &gmail, account, TOKEN).unwrap();
-    assert_eq!(r.differences, vec![Difference::Unrepaired(id)]);
+    assert_eq!(r.differences, vec![Difference::Unrepaired(id.clone())]);
     assert_eq!(std::fs::read(&path).unwrap(), b"bad");
+
+    // Issue #1350: the mirror does not have this message, and it says so
+    // until a sync gets it.
+    assert_eq!((missing(&store), released(&store)), (1, 1));
+    let gmail = client(fake.base_url());
+    // The repair was a try, so the next one comes after an hour. The mirror
+    // still follows the labels of the message.
+    assert!(fake.modify_labels(&id, &["STARRED"], &["INBOX"]));
+    assert_eq!(sync(&store, &gmail, account, TOKEN).unwrap().fetched, 0);
+    assert_eq!(missing(&store), 1);
+    assert_eq!(mirror_state(&store), fake_state(&fake));
+    store
+        .write(|tx| {
+            tx.execute("UPDATE missing_try SET tried_at = tried_at - 3600001", [])?;
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(sync(&store, &gmail, account, TOKEN).unwrap().fetched, 1);
+    // The same content again: the decision is still there.
+    assert_eq!((missing(&store), released(&store)), (0, 1));
+    assert_eq!(
+        verify(&store, &gmail, account, TOKEN).unwrap().differences,
+        vec![]
+    );
+}
+
+/// Two accounts can have the same mail, so they share its content file.
+#[test]
+fn a_damaged_file_is_missing_for_each_account_that_shares_it() {
+    let (fake, store, account) = synced("v-shared-accounts", 28, 50);
+    let id = FakeGmail::id_of(3);
+    let sha = sha_of(&store, &id).unwrap();
+    let other = store.add_account("gmail", "other@example.com").unwrap();
+    let copy = iris_store::NewMessage {
+        provider_id: "copy".into(),
+        thread_provider_id: "copy".into(),
+        content_sha256: Some(sha.clone()),
+        ..Default::default()
+    };
+    let gone = iris_store::NewMessage {
+        provider_id: "gone".into(),
+        ..copy.clone()
+    };
+    let ids = store.put_messages(other, &[copy, gone]).unwrap();
+    store
+        .write(|tx| {
+            let sql = "UPDATE message SET gone_at = 1 WHERE id = ?1";
+            Ok(tx.execute(sql, [ids[1]])?)
+        })
+        .unwrap();
+    assert_eq!(missing(&store), 0);
+    let path = store.content_path(&sha).unwrap();
+    let raw = std::fs::read(&path).unwrap();
+    std::fs::remove_file(&path).unwrap();
+    let at_fake = fake.clone();
+    let gmail = client(hook_proxy(fake.addr(), "format=raw", move || {
+        at_fake.fail_next(&[400])
+    }));
+    let r = verify(&store, &gmail, account, TOKEN).unwrap();
+    assert_eq!(r.differences, vec![Difference::Unrepaired(id.clone())]);
+    assert_eq!(missing(&store), 2);
+    // The same when the mail was missing before the verify.
+    store
+        .write(|tx| {
+            let sql = "UPDATE message SET fetched_at = 1 WHERE account_id = ?1";
+            Ok(tx.execute(sql, [other])?)
+        })
+        .unwrap();
+    fake.fail_next_matching(&format!("/messages/{id}?format=raw"), 400);
+    let r = verify(&store, &client(fake.base_url()), account, TOKEN).unwrap();
+    assert_eq!(r.differences, vec![Difference::Unrepaired(id.clone())]);
+    assert_eq!(missing(&store), 2);
+    // So the backup knows that the file is not there, also for the mail that
+    // is gone.
+    let dest = data_dir("v-shared-accounts-copy");
+    assert_eq!(store.backup(&dest).unwrap().files, 49);
+    // The other account gets the file again. The mail of the first account is
+    // still missing, and the next verify gets it.
+    assert_eq!(store.put_content(&raw).unwrap(), sha);
+    let r = verify(&store, &client(fake.base_url()), account, TOKEN).unwrap();
+    assert_eq!(r.differences, vec![Difference::Content(id)]);
+    assert_eq!(missing(&store), 1);
+}
+
+/// A provider can give other bytes for the same mail (Graph writes the MIME
+/// text again). Then the repair of one message does not repair the other.
+#[test]
+fn a_repair_with_other_bytes_leaves_no_message_on_the_damaged_file() {
+    let (fake, store, account) = synced("v-other-bytes", 28, 50);
+    let id = FakeGmail::id_of(3);
+    let good = sha_of(&store, &id).unwrap();
+    let other = store.add_account("gmail", "other@example.com").unwrap();
+    let copy = iris_store::NewMessage {
+        provider_id: "copy".into(),
+        thread_provider_id: "copy".into(),
+        content_sha256: Some(good.clone()),
+        ..Default::default()
+    };
+    store.put_messages(other, &[copy]).unwrap();
+    // Both came with bytes that the provider does not give any more.
+    store
+        .write(|tx| {
+            tx.execute(
+                "UPDATE message SET content_sha256 = ?1 WHERE content_sha256 = ?2",
+                [&"f".repeat(64), &good],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+    let gmail = client(fake.base_url());
+    let r = verify(&store, &gmail, account, TOKEN).unwrap();
+    assert_eq!(r.differences, vec![Difference::Content(id.clone())]);
+    assert_eq!(sha_of(&store, &id), Some(good));
+    assert_eq!(missing(&store), 1);
+}
+
+/// The time of the try and the first log row are one write: with no row, the
+/// next failure is the first one again.
+#[test]
+fn a_first_failure_is_never_lost_from_the_log() {
+    let (fake, store, account) = synced("v-first-failure", 28, 50);
+    let id = FakeGmail::id_of(3);
+    let path = store.content_path(&sha_of(&store, &id).unwrap()).unwrap();
+    std::fs::write(path, b"bad").unwrap();
+    let sql = |sql: &str| store.write(|tx| Ok(tx.execute_batch(sql)?)).unwrap();
+    sql(
+        "CREATE TRIGGER stop BEFORE INSERT ON sync_log WHEN NEW.kind = 'fetch'
+         BEGIN SELECT RAISE(ABORT, 'stop'); END",
+    );
+    let run = || {
+        let at_fake = fake.clone();
+        let gmail = client(hook_proxy(fake.addr(), "format=raw", move || {
+            at_fake.fail_next(&[400])
+        }));
+        verify(&store, &gmail, account, TOKEN)
+    };
+    let logged = "SELECT count(*) FROM sync_log WHERE kind = 'fetch'";
+    assert!(run().is_err());
+    assert_eq!(count(&store, "SELECT count(*) FROM missing_try"), 0);
+    sql("DROP TRIGGER stop");
+    run().unwrap();
+    assert_eq!(count(&store, "SELECT count(*) FROM missing_try"), 1);
+    assert_eq!(count(&store, logged), 1);
 }
 
 #[test]
@@ -250,11 +416,17 @@ fn a_repair_that_stops_keeps_each_difference_and_the_resync() {
     assert!(logged.starts_with("2 differences"), "{logged}");
     assert!(logged.contains(&bad), "{logged}");
     assert_eq!(sync_state(&store).0.as_deref(), Some(KIND_RESYNC));
+    // The mirror says that it does not have the message.
+    assert_eq!(missing(&store), 1);
     // With a new token, the next verify runs the resync, which repairs the
-    // labels, and repairs the content file.
+    // labels and fetches the missing message.
     let r = verify(&store, &client(fake.base_url()), account, TOKEN).unwrap();
-    assert_eq!(r.differences, vec![Difference::Content(bad)]);
+    assert_eq!(r.differences, vec![]);
     assert!(!r.resync);
+    assert_eq!(missing(&store), 0);
+    let sha = sha_of(&store, &bad).unwrap();
+    let bytes = std::fs::read(store.content_path(&sha).unwrap()).unwrap();
+    assert_ne!(bytes, b"bad");
 }
 
 #[test]
@@ -403,6 +575,8 @@ fn a_shared_content_file_is_repaired_by_the_other_message() {
     let r = verify(&store, &gmail, account, TOKEN).unwrap();
     assert_eq!(r.differences, vec![Difference::Content(first)]);
     assert_eq!(std::fs::read(&path).unwrap(), raw);
+    // Both messages have their bytes, so none is missing.
+    assert_eq!(missing(&store), 0);
 }
 
 #[test]

@@ -15,6 +15,18 @@ edit an old entry. If a decision changes, add a new entry that names the old one
 - Links: <card, spec, PR, before/after page>
 ```
 
+## D40 (2026-12-27): A job runs through the API of the model by default
+
+- Decided by: dk, who asked for the API key approach and not the Claude Code
+  harness. The agent that owns the project chose not to wait for the measurement.
+- Why: The agent `iris` needs one key and no second program, and Iris limits
+  its cost. With no key, a job says that it needs one.
+- Options not chosen: wait for the measurement against Claude Code (it needs a
+  key on the owner's Mac, and comes later as R6-37b). Start Claude Code when
+  there is no key (the mail would go to another program with no choice of the
+  person). Remove Claude Code and Codex (they stay an option).
+- Links: card R6-37, `docs/specs/2026-12-22-jobs-through-the-api.md`
+
 ## D39 (2026-12-25): Four places, one list of what needs you, and a phone design
 
 - Decided by: dk ("Build it.", after 20 rated versions of a prototype)
@@ -25,7 +37,7 @@ edit an old entry. If a decision changes, add a new entry that names the old one
 - Effect: This decision replaces the palette, the top bar, the tabs and the menu of
   D13. The voice font and the type scale stay. The new client grew next to the old
   one until each function had its place. It is the default since card R6-44, and
-  `?look=old` starts the old one until card R6-47 deletes it.
+  card R6-47 deleted the old one.
 - Options not chosen: a change of the old views in place, one large PR, the View
   Transitions API and a component library. The spec gives the reasons.
 - Number: the table of D12 has the choices D1 to D38, so the next free number is D39.

@@ -1,4 +1,4 @@
-// What stands in a page of the new look: the mails of a conversation and the parts of a form.
+// What stands in a page of Iris: the mails of a conversation and the parts of a form.
 // Headless Chromium, on the page dev/parts.html of the dev server.
 import { test } from "node:test";
 import assert from "node:assert/strict";

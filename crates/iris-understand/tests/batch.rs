@@ -366,8 +366,8 @@ fn migration_40_marks_each_understood_thread() {
         .write(|tx| {
             tx.execute_batch(
                 "DROP TRIGGER talk_due_sender_add; DROP TRIGGER talk_due_sender;
-                 DROP TRIGGER talk_due_sender_remove; DROP TRIGGER model_declined_end; DROP TRIGGER model_declined_end_remove; DROP TABLE model_declined; DROP TRIGGER IF EXISTS context_gone; DROP TRIGGER IF EXISTS context_link_check_add; DROP TRIGGER IF EXISTS context_link_check_end; DROP TRIGGER IF EXISTS context_body_add; DROP TRIGGER IF EXISTS context_body; DROP TRIGGER IF EXISTS context_body_remove; DROP TRIGGER IF EXISTS context_move; DROP TRIGGER IF EXISTS context_header_add; DROP TRIGGER IF EXISTS context_header; DROP TRIGGER IF EXISTS context_header_remove; DROP TRIGGER IF EXISTS context_sender_name; DROP TRIGGER IF EXISTS context_hostile; DROP INDEX IF EXISTS message_context_unknown; ALTER TABLE message DROP COLUMN context; ALTER TABLE reply_draft DROP COLUMN seen; ALTER TABLE header DROP COLUMN reply_to; ALTER TABLE header DROP COLUMN content_sha256; DROP TRIGGER IF EXISTS spam_drops_items; DROP TRIGGER IF EXISTS spam_back_drops_items; DROP TRIGGER IF EXISTS understand_reset; DROP TRIGGER IF EXISTS understand_new_content; DROP TRIGGER IF EXISTS understand_come_back; DROP TRIGGER understand_owner_label_add; DROP TRIGGER understand_owner_label_remove; CREATE TRIGGER understand_owner_label_add AFTER INSERT ON message_label WHEN (SELECT provider_id FROM label WHERE id = NEW.label_id) IN ('SENT', 'DRAFT') BEGIN UPDATE message SET understood_at = NULL WHERE id = NEW.message_id AND understood_at IS NOT NULL; END; CREATE TRIGGER understand_owner_label_remove AFTER DELETE ON message_label WHEN (SELECT provider_id FROM label WHERE id = OLD.label_id) IN ('SENT', 'DRAFT') BEGIN UPDATE message SET understood_at = NULL WHERE id = OLD.message_id AND understood_at IS NOT NULL; END; DROP TABLE talk_due; DROP TRIGGER sent_copy_keep; DROP TRIGGER sent_copy_add; DROP VIEW iris_sent_copy; DROP INDEX draft_sent_copy; DROP TRIGGER draft_or_copy_drops_items; DROP TRIGGER draft_or_copy_talk_add; DROP TRIGGER draft_or_copy_talk_remove; DROP TRIGGER draft_or_copy_back_drops_items; DROP VIEW item_droppable;
-                 DROP TRIGGER changeset_withdraw_by; DROP TRIGGER changeset_withdrawn_by; ALTER TABLE changeset DROP COLUMN withdrawn_by; DROP TRIGGER matter_add_end; DROP TRIGGER matter_item_kept_add; DROP TRIGGER matter_item_kept_update; DROP TRIGGER matter_add_insert; DROP TRIGGER matter_add_update; DROP VIEW matter_add_live; DROP TABLE matter_add; DROP TRIGGER matter_insert; DROP TRIGGER matter_update; DROP TRIGGER matter_decide; DROP TRIGGER matter_item_insert; DROP TRIGGER matter_item_update; DROP TRIGGER matter_delete; DROP TRIGGER IF EXISTS matter_decision_add; ALTER TABLE matter DROP COLUMN author; DROP TRIGGER ledger_hostile_before; ALTER TABLE ledger DROP COLUMN hostile_before; DROP TRIGGER fixed_due_release; DROP TRIGGER message_release_content; ALTER TABLE message DROP COLUMN released; ALTER TABLE message DROP COLUMN fixed_rules; DROP TRIGGER sender_gate_rev; ALTER TABLE sender DROP COLUMN gate_rev; DROP TABLE IF EXISTS job_api_session; DROP TABLE IF EXISTS job_limit; DROP TABLE IF EXISTS job_setting; DROP TRIGGER IF EXISTS later_entry_undone; DROP TRIGGER IF EXISTS later_watch_gone; DROP TRIGGER IF EXISTS later_action; DROP TRIGGER IF EXISTS later_item; DROP TRIGGER IF EXISTS later_sender; DROP TRIGGER IF EXISTS later_watch; DROP TABLE IF EXISTS later; ALTER TABLE job_event DROP COLUMN options; DROP TABLE IF EXISTS matter_decision; DROP TABLE IF EXISTS sender_decision; DROP INDEX IF EXISTS watch_waits; ALTER TABLE watch DROP COLUMN removed_at; ALTER TABLE watch DROP COLUMN search; CREATE INDEX watch_waits ON watch(id) WHERE message_id IS NULL; PRAGMA user_version = 39;",
+                 DROP TRIGGER talk_due_sender_remove; DROP TRIGGER model_declined_end; DROP TRIGGER model_declined_end_remove; DROP TABLE model_declined; DROP TRIGGER IF EXISTS context_gone; DROP TRIGGER IF EXISTS context_link_check_add; DROP TRIGGER IF EXISTS context_link_check_end; DROP TRIGGER IF EXISTS context_body_add; DROP TRIGGER IF EXISTS context_body; DROP TRIGGER IF EXISTS context_body_remove; DROP TRIGGER IF EXISTS context_move; DROP TRIGGER IF EXISTS context_header_add; DROP TRIGGER IF EXISTS context_header; DROP TRIGGER IF EXISTS context_header_remove; DROP TRIGGER IF EXISTS context_sender_name; DROP TRIGGER IF EXISTS context_hostile; DROP INDEX IF EXISTS message_context_unknown; ALTER TABLE message DROP COLUMN web_link; ALTER TABLE message DROP COLUMN context; ALTER TABLE reply_draft DROP COLUMN seen; ALTER TABLE header DROP COLUMN reply_to; ALTER TABLE header DROP COLUMN content_sha256; DROP TRIGGER IF EXISTS spam_drops_items; DROP TRIGGER IF EXISTS spam_back_drops_items; DROP TRIGGER IF EXISTS understand_reset; DROP TRIGGER IF EXISTS understand_new_content; DROP TRIGGER IF EXISTS understand_come_back; DROP TRIGGER understand_owner_label_add; DROP TRIGGER understand_owner_label_remove; CREATE TRIGGER understand_owner_label_add AFTER INSERT ON message_label WHEN (SELECT provider_id FROM label WHERE id = NEW.label_id) IN ('SENT', 'DRAFT') BEGIN UPDATE message SET understood_at = NULL WHERE id = NEW.message_id AND understood_at IS NOT NULL; END; CREATE TRIGGER understand_owner_label_remove AFTER DELETE ON message_label WHEN (SELECT provider_id FROM label WHERE id = OLD.label_id) IN ('SENT', 'DRAFT') BEGIN UPDATE message SET understood_at = NULL WHERE id = OLD.message_id AND understood_at IS NOT NULL; END; DROP TABLE talk_due; DROP TRIGGER sent_copy_keep; DROP TRIGGER sent_copy_add; DROP VIEW iris_sent_copy; DROP INDEX draft_sent_copy; DROP TRIGGER draft_or_copy_drops_items; DROP TRIGGER draft_or_copy_talk_add; DROP TRIGGER draft_or_copy_talk_remove; DROP TRIGGER draft_or_copy_back_drops_items; DROP VIEW item_droppable;
+                 DROP TRIGGER changeset_withdraw_by; DROP TRIGGER changeset_withdrawn_by; ALTER TABLE changeset DROP COLUMN withdrawn_by; DROP TRIGGER matter_add_end; DROP TRIGGER matter_item_kept_add; DROP TRIGGER matter_item_kept_update; DROP TRIGGER matter_add_insert; DROP TRIGGER matter_add_update; DROP VIEW matter_add_live; DROP TABLE matter_add; DROP TRIGGER matter_insert; DROP TRIGGER matter_update; DROP TRIGGER matter_decide; DROP TRIGGER matter_item_insert; DROP TRIGGER matter_item_update; DROP TRIGGER matter_delete; DROP TRIGGER IF EXISTS matter_reopen; DROP TRIGGER IF EXISTS matter_decision_back; DROP VIEW IF EXISTS matter_can_reopen; DROP TRIGGER IF EXISTS matter_answer_add; DROP TABLE IF EXISTS matter_answer; DROP TRIGGER IF EXISTS person_decision_back; DROP TRIGGER IF EXISTS changeset_withdrawal_add; DROP TABLE IF EXISTS changeset_withdrawal; DROP TRIGGER IF EXISTS matter_decision_add; ALTER TABLE matter DROP COLUMN author; DROP TRIGGER ledger_hostile_before; ALTER TABLE ledger DROP COLUMN hostile_before; DROP TRIGGER fixed_due_release; DROP TRIGGER message_release_content; ALTER TABLE message DROP COLUMN released; ALTER TABLE message DROP COLUMN fixed_rules; DROP TRIGGER sender_gate_rev; ALTER TABLE sender DROP COLUMN gate_rev; DROP TABLE IF EXISTS job_api_session; DROP TABLE IF EXISTS job_limit; DROP TABLE IF EXISTS job_setting; DROP TRIGGER IF EXISTS later_entry_undone; DROP TRIGGER IF EXISTS later_matter; DROP TRIGGER IF EXISTS later_rule_proposal; DROP TRIGGER IF EXISTS later_watch_gone; DROP TRIGGER IF EXISTS later_action; DROP TRIGGER IF EXISTS later_item; DROP TRIGGER IF EXISTS later_sender; DROP TRIGGER IF EXISTS later_watch; DROP TABLE IF EXISTS later; ALTER TABLE job_event DROP COLUMN options; DROP TABLE IF EXISTS matter_decision; DROP TABLE IF EXISTS sender_decision; DROP INDEX IF EXISTS watch_waits; ALTER TABLE watch DROP COLUMN removed_at; ALTER TABLE watch DROP COLUMN search; CREATE INDEX watch_waits ON watch(id) WHERE message_id IS NULL; PRAGMA user_version = 39;",
             )?;
             Ok(())
         })
@@ -412,7 +412,7 @@ fn migration_78_counts_an_answered_conversation_again() {
                  DROP TRIGGER later_entry_undone; DROP INDEX later_entry; DROP TRIGGER later_update;
                  ALTER TABLE later DROP COLUMN entry;
                  CREATE TRIGGER later_update BEFORE UPDATE ON later BEGIN SELECT 1; END;
-                 ALTER TABLE job_event DROP COLUMN options; ALTER TABLE watch DROP COLUMN search; PRAGMA user_version = 77;",
+                 ALTER TABLE job_event DROP COLUMN options; ALTER TABLE watch DROP COLUMN search; ALTER TABLE message DROP COLUMN web_link; PRAGMA user_version = 77;",
             )?;
             Ok(())
         })
@@ -903,6 +903,39 @@ fn drafts_and_sent_copies_are_not_pending() {
     assert!(b.understood(last));
 }
 
+/// The state after verify finds a damaged content file and cannot fetch the
+/// mail again (spec 1 section 4.8): no run and no check reads the file, and
+/// no queue forgets the mail. After the new fetch, the run reads it.
+#[test]
+fn a_damaged_file_waits_for_a_new_fetch() {
+    let b = store("damaged");
+    b.model(false, None);
+    let m = b.add("1", "a", 1, &["INBOX"]);
+    let other = b.add("2", "b", 2, &["INBOX"]);
+    let set = |sql: &str| b.store.write(|tx| Ok(tx.execute_batch(sql)?)).unwrap();
+    set(&format!(
+        "UPDATE message SET fetched_at = NULL WHERE id = {m};
+         INSERT INTO fixed_due(message_id) VALUES ({m});"
+    ));
+    let queues = || {
+        b.col(&format!(
+            "SELECT (SELECT count(*) FROM link_check WHERE message_id = {m})
+               + (SELECT count(*) FROM fixed_due WHERE message_id = {m})"
+        ))
+    };
+    assert_eq!(queues(), Some(2));
+    assert_eq!(batch::estimate(&b.store, NOW).unwrap().messages, 1);
+    let r = b.run(&Limits::default()).unwrap();
+    assert_eq!((r.stop.as_deref(), r.messages), (Some("done"), 1));
+    assert!(b.understood(other) && !b.understood(m));
+    assert_eq!(queues(), Some(2));
+
+    set(&format!("UPDATE message SET fetched_at = 1 WHERE id = {m}"));
+    assert_eq!(b.run(&Limits::default()).unwrap().messages, 1);
+    assert!(b.understood(m));
+    assert_eq!(queues(), Some(0));
+}
+
 #[test]
 fn the_estimate_counts_each_message_and_changes_nothing() {
     let b = store("estimate");
@@ -1321,7 +1354,7 @@ fn mail_understood_before_the_link_mark_gets_the_link_check_once() {
             )?;
             tx.execute_batch(
                 "DROP TRIGGER context_gone; DROP TRIGGER context_link_check_add;
-                 DROP TRIGGER context_link_check_end; DROP TRIGGER context_body_add; DROP TRIGGER context_body; DROP TRIGGER context_body_remove; DROP TRIGGER context_move; DROP TRIGGER context_header_add; DROP TRIGGER context_header; DROP TRIGGER context_header_remove; DROP TRIGGER context_sender_name; DROP TRIGGER context_hostile; DROP INDEX IF EXISTS message_context_unknown; ALTER TABLE message DROP COLUMN context;
+                 DROP TRIGGER context_link_check_end; DROP TRIGGER context_body_add; DROP TRIGGER context_body; DROP TRIGGER context_body_remove; DROP TRIGGER context_move; DROP TRIGGER context_header_add; DROP TRIGGER context_header; DROP TRIGGER context_header_remove; DROP TRIGGER context_sender_name; DROP TRIGGER context_hostile; DROP INDEX IF EXISTS message_context_unknown; ALTER TABLE message DROP COLUMN web_link; ALTER TABLE message DROP COLUMN context;
                  DROP TRIGGER link_check_insert; DROP TRIGGER link_check_update;
                  DROP TRIGGER link_check_label; DROP TRIGGER link_check_attention_add;
                  DROP TRIGGER link_check_attention_end;
@@ -1331,13 +1364,13 @@ fn mail_understood_before_the_link_mark_gets_the_link_check_once() {
                  DROP TRIGGER job_session_revoke; DROP TRIGGER job_session_job_state;
                  DROP TRIGGER action_flagged_write;
                  DROP TABLE job_session; DROP TABLE send_switch;
-                 DROP VIEW ledger_can_undo; DROP VIEW ledger_message_back; DROP TABLE ledger_undo_part; DROP VIEW undo_pair;
+                 DROP VIEW ledger_can_undo; DROP VIEW ledger_message_back; DROP TABLE ledger_undo_part; DROP TABLE ledger_undo_in_place; DROP VIEW undo_pair;
                  DROP TRIGGER ledger_undo_action; DROP TRIGGER ledger_undone_by;
                  DROP TABLE ledger_undo; DROP TABLE reply_draft; ALTER TABLE header DROP COLUMN reply_to; ALTER TABLE header DROP COLUMN content_sha256;
                  DROP TRIGGER measure_connect; DROP TRIGGER measure_time_update;
-                 DROP TRIGGER person_decision; DROP TABLE person_decision;
+                 DROP TRIGGER IF EXISTS person_decision_back; DROP TRIGGER person_decision; DROP TABLE person_decision;
                  DROP TABLE use_open; DROP TABLE use_day; DROP TABLE measure_time;
-                 DROP TABLE write_send; DROP TABLE comment_delivery;
+                 DROP TRIGGER draft_press_add; DROP TRIGGER draft_press_change; DROP TABLE draft_press; DROP TABLE write_from; DROP TABLE write_send; DROP TABLE comment_delivery;
                  DROP TABLE changeset_comment; DROP TABLE nudge_try;
                  DROP TRIGGER job_notes_end; DROP TABLE job_notes;
                  DROP TRIGGER ledger_stop; DROP TABLE stop_switch;
@@ -1348,7 +1381,7 @@ fn mail_understood_before_the_link_mark_gets_the_link_check_once() {
                  ALTER TABLE account DROP COLUMN categories_off_at;
                  DROP TRIGGER understand_owner_label_add; DROP TRIGGER understand_owner_label_remove;
                  DROP TRIGGER header_from_addr_lower_add; DROP TRIGGER header_from_addr_lower; DROP TRIGGER talk_due_sender_add; DROP TRIGGER talk_due_sender; DROP TRIGGER talk_due_sender_remove; DROP TRIGGER model_declined_end; DROP TRIGGER model_declined_end_remove; DROP TABLE model_declined; DROP TRIGGER IF EXISTS spam_drops_items; DROP TRIGGER IF EXISTS spam_back_drops_items; DROP TRIGGER IF EXISTS understand_reset; DROP TRIGGER IF EXISTS understand_new_content; DROP TRIGGER IF EXISTS understand_come_back; DROP TABLE talk_due; DROP TRIGGER sent_copy_keep; DROP TRIGGER sent_copy_add; DROP VIEW iris_sent_copy; DROP INDEX draft_sent_copy; DROP TRIGGER draft_or_copy_drops_items; DROP TRIGGER draft_or_copy_talk_add; DROP TRIGGER draft_or_copy_talk_remove; DROP TRIGGER draft_or_copy_back_drops_items; DROP VIEW item_droppable;
-                 DROP TRIGGER changeset_withdraw_by; DROP TRIGGER changeset_withdrawn_by; ALTER TABLE changeset DROP COLUMN withdrawn_by; DROP TRIGGER matter_add_end; DROP TRIGGER matter_item_kept_add; DROP TRIGGER matter_item_kept_update; DROP TRIGGER matter_add_insert; DROP TRIGGER matter_add_update; DROP VIEW matter_add_live; DROP TABLE matter_add; DROP TRIGGER matter_insert; DROP TRIGGER matter_update; DROP TRIGGER matter_decide; DROP TRIGGER matter_item_insert; DROP TRIGGER matter_item_update; DROP TRIGGER matter_delete; DROP TRIGGER IF EXISTS matter_decision_add; ALTER TABLE matter DROP COLUMN author; DROP TRIGGER ledger_hostile_before; ALTER TABLE ledger DROP COLUMN hostile_before; DROP TRIGGER fixed_due_release; DROP TRIGGER message_release_content; ALTER TABLE message DROP COLUMN released; ALTER TABLE message DROP COLUMN fixed_rules; DROP TRIGGER sender_gate_rev; ALTER TABLE sender DROP COLUMN gate_rev; DROP TABLE IF EXISTS job_api_session; DROP TABLE IF EXISTS job_limit; DROP TABLE IF EXISTS job_setting; DROP TRIGGER IF EXISTS later_entry_undone; DROP TRIGGER IF EXISTS later_watch_gone; DROP TRIGGER IF EXISTS later_action; DROP TRIGGER IF EXISTS later_item; DROP TRIGGER IF EXISTS later_sender; DROP TRIGGER IF EXISTS later_watch; DROP TABLE IF EXISTS later; ALTER TABLE job_event DROP COLUMN options; DROP TABLE IF EXISTS matter_decision; DROP TABLE IF EXISTS sender_decision; DROP INDEX IF EXISTS watch_waits; ALTER TABLE watch DROP COLUMN removed_at; ALTER TABLE watch DROP COLUMN search; CREATE INDEX watch_waits ON watch(id) WHERE message_id IS NULL; PRAGMA user_version = 19;",
+                 DROP TRIGGER changeset_withdraw_by; DROP TRIGGER changeset_withdrawn_by; ALTER TABLE changeset DROP COLUMN withdrawn_by; DROP TRIGGER matter_add_end; DROP TRIGGER matter_item_kept_add; DROP TRIGGER matter_item_kept_update; DROP TRIGGER matter_add_insert; DROP TRIGGER matter_add_update; DROP VIEW matter_add_live; DROP TABLE matter_add; DROP TRIGGER matter_insert; DROP TRIGGER matter_update; DROP TRIGGER matter_decide; DROP TRIGGER matter_item_insert; DROP TRIGGER matter_item_update; DROP TRIGGER matter_delete; DROP TRIGGER IF EXISTS matter_reopen; DROP TRIGGER IF EXISTS matter_decision_back; DROP VIEW IF EXISTS matter_can_reopen; DROP TRIGGER IF EXISTS matter_answer_add; DROP TABLE IF EXISTS matter_answer; DROP TRIGGER IF EXISTS person_decision_back; DROP TRIGGER IF EXISTS changeset_withdrawal_add; DROP TABLE IF EXISTS changeset_withdrawal; DROP TRIGGER IF EXISTS matter_decision_add; ALTER TABLE matter DROP COLUMN author; DROP TRIGGER ledger_hostile_before; ALTER TABLE ledger DROP COLUMN hostile_before; DROP TRIGGER fixed_due_release; DROP TRIGGER message_release_content; ALTER TABLE message DROP COLUMN released; ALTER TABLE message DROP COLUMN fixed_rules; DROP TRIGGER sender_gate_rev; ALTER TABLE sender DROP COLUMN gate_rev; DROP TABLE IF EXISTS job_api_session; DROP TABLE IF EXISTS job_limit; DROP TABLE IF EXISTS job_setting; DROP TRIGGER IF EXISTS later_entry_undone; DROP TRIGGER IF EXISTS later_matter; DROP TRIGGER IF EXISTS later_rule_proposal; DROP TRIGGER IF EXISTS later_watch_gone; DROP TRIGGER IF EXISTS later_action; DROP TRIGGER IF EXISTS later_item; DROP TRIGGER IF EXISTS later_sender; DROP TRIGGER IF EXISTS later_watch; DROP TABLE IF EXISTS later; ALTER TABLE job_event DROP COLUMN options; DROP TABLE IF EXISTS matter_decision; DROP TABLE IF EXISTS sender_decision; DROP INDEX IF EXISTS watch_waits; ALTER TABLE watch DROP COLUMN removed_at; ALTER TABLE watch DROP COLUMN search; CREATE INDEX watch_waits ON watch(id) WHERE message_id IS NULL; PRAGMA user_version = 19;",
             )?;
             Ok(())
         })

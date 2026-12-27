@@ -81,9 +81,14 @@ pub fn discard(store: &Store, seen: &str) -> Result<Value> {
     Ok(v)
 }
 
-/// Changes the mode, or removes a rule, if the active version is `seen`.
+/// Makes a change, if the active version is `seen`.
 pub fn change(store: &Store, seen: Option<i64>, change: Change, now: i64) -> Result<Value> {
-    match iris_policy::change(store, seen, change, now)? {
+    let edited = iris_policy::change(store, seen, change, now)?;
+    answer(store, edited)
+}
+
+fn answer(store: &Store, edited: Edited) -> Result<Value> {
+    match edited {
         Edited::Done { .. } => policy(store),
         Edited::Stale => Err(conflict(
             "The policy changed after you saw it. Look at it again.",
@@ -94,18 +99,42 @@ pub fn change(store: &Store, seen: Option<i64>, change: Change, now: i64) -> Res
         Edited::NoRule => Err(conflict(
             "The policy has no such rule, or the proposal is not open any more.",
         )),
+        Edited::Ended => Err(conflict(
+            "This rule was for one job, and the job ended. Iris removes the rule.",
+        )),
         Edited::Invalid(e) => Err(conflict(&e.to_string())),
+        Edited::Refused(why) => Err(Error::Query(why)),
+        Edited::Same(id) => Err(conflict(&the_same(id))),
     }
+}
+
+/// Adds or edits a rule. The answer to a rule that is there already (`Err`)
+/// has its ID in `rule`, so that the page can show it.
+pub fn write(
+    store: &Store,
+    seen: Option<i64>,
+    change: Change,
+    now: i64,
+) -> Result<std::result::Result<Value, Value>> {
+    Ok(match iris_policy::change(store, seen, change, now)? {
+        Edited::Same(id) => Err(json!({ "error": the_same(id), "rule": id })),
+        edited => Ok(answer(store, edited)?),
+    })
+}
+
+fn the_same(id: u32) -> String {
+    format!("Rule {id} does the same already.")
 }
 
 /// The open proposals (spec 2, section 6.6), each with the rule that an
 /// accept adds. `rule.id` and `rule.added` are the values of now: the
 /// accept gives the next free ID and the date of the accept.
 fn proposals(store: &Store) -> Result<Vec<Value>> {
-    let (open, next) = store.read(|c| {
+    let (open, next, away) = store.read(|c| {
         Ok((
             iris_policy::propose::open(c)?,
             iris_policy::next_rule_id(c)?,
+            crate::later::away(c, "'rp'", crate::now_ms())?,
         ))
     })?;
     let today = iris_policy::propose::date(crate::now_s());
@@ -118,6 +147,8 @@ fn proposals(store: &Store) -> Result<Vec<Value>> {
                 "kind": if p.verb.is_some() { "approvals" } else { "choices" },
                 "approvals": p.approvals,
                 "created_at": p.created_at,
+                // The day until which the person set it aside, or null.
+                "away": away.get(&format!("rp-{}", p.id)),
                 "rule": rule(&p.rule(next, &today)),
             })
         })
@@ -128,6 +159,14 @@ fn proposals(store: &Store) -> Result<Vec<Value>> {
 pub fn dismiss(store: &Store, id: i64, now: i64) -> Result<Value> {
     if !iris_policy::propose::dismiss(store, id, now)? {
         return Err(conflict("The proposal is not open any more."));
+    }
+    policy(store)
+}
+
+/// Takes back the dismiss of the time `at` (seconds) of a proposal.
+pub fn reopen(store: &Store, id: i64, at: i64, now: i64) -> Result<Value> {
+    if !iris_policy::propose::reopen(store, id, at, now)? {
+        return Err(conflict("You decided about this rule again since then."));
     }
     policy(store)
 }

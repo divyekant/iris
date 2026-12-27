@@ -319,6 +319,9 @@ test("Iris finds a danger in the mail while its page is open: its links go away,
   let is = "good";
   let reads = 0;
   const page = await at(DESKTOP, {
+    // The row shows what the page found only until the next list. A list that comes in the same minute would hide it here,
+    // because this list, unlike the engine, still has a mail that Iris holds. So no list comes before Iris lets the mail in.
+    notices: (a) => (is === "good" ? a : 500),
     messages: (a) => ({ messages: a.messages.map((m) => ({ ...m, held: is !== "good" })) }),
     "messages/m-1": (m) => (reads++, is === "good" ? m : { ...m, holds: [is], hostile: is === "link" ? [is] : [] }),
   }, NOTICE);
@@ -326,20 +329,32 @@ test("Iris finds a danger in the mail while its page is open: its links go away,
   await page.clock.runFor(61_000);
   await page.clock.runFor(61_000);
   assert.equal(reads, 1);
-  // New content waits for its link check first.
+  assert.match(await row(page, "n-4").innerText(), /Harbor Clinic/);
+  // New content waits for its link check first. The row says the same as the page at once: only the address.
   is = "check";
   await page.clock.runFor(61_000);
   await page.getByText("Iris checks this mail").waitFor();
+  await row(page, "n-4").getByText("results@clinic.example").waitFor();
+  assert.doesNotMatch(await row(page, "n-4").innerText(), /Harbor Clinic|Dangerous/);
   assert.equal(await page.locator(".mail a[href]").count(), 0);
   is = "link";
   await page.clock.runFor(61_000);
   await page.getByText("Do not trust this mail").waitFor();
+  await row(page, "n-4").getByText("Dangerous").waitFor();
+  assert.doesNotMatch(await row(page, "n-4").innerText(), /Harbor Clinic/);
   assert.equal(await button(page, "Open the page").count(), 0);
   assert.equal(await page.locator(".mail a[href]").count(), 0);
   // While the check waits, each read of the page can ask again. Then the mail is read no more.
   const had = reads;
   await page.clock.runFor(61_000);
   assert.equal(reads, had);
+  // The page closes, and another window lets the mail in. The next list has the mail, so the row has its name again.
+  await row(page, "s-901").click();
+  await row(page, "n-4").getByText("Dangerous").waitFor();
+  is = "good";
+  await page.clock.runFor(61_000);
+  await row(page, "n-4").getByText("Harbor Clinic").waitFor();
+  assert.equal(await row(page, "n-4").getByText("Dangerous").count(), 0);
   assert.deepEqual(page.errors, []);
   await page.close();
 });
@@ -390,54 +405,53 @@ test("another window did it before: the page does not say that it was you, and o
   }
 });
 
+/** The notices of three mails of the conversation of a task are in the row of the task. */
+const TASK = "#/brief/c-311";
+const one = (all) => ({ ...all, notices: all.notices.filter((n) => n.id !== "n-2").map((n) => ({ ...n, message: { ...n.message, thread: "t-8841" } })) });
+
 test("Undo brings back only the notices that ended with this answer, and not one that another window did", async () => {
-  // Three notices of one mail are one row.
-  const one = (all) => ({ ...all, notices: all.notices.filter((n) => n.id !== "n-2").map((n) => ({ ...n, message: { ...n.message, id: "m-1", thread: "t-1" } })) });
-  const page = await at(DESKTOP, { notices: one, "POST notices/n-1/done": 500 }, NOTICE);
+  const page = await at(DESKTOP, { notices: one, "POST notices/n-1/done": 500 }, TASK);
   await button(page, "Done").waitFor();
   assert.equal(await row(page, "n-3").count(), 0);
-  // The page reads the notice again after the last write of a step.
+  // The page reads the task again after the last write of a step.
   const doneThenUndo = async () => {
     page.sent.length = 0;
     await button(page, "Done").click();
     await button(page, "Undo").waitFor();
-    const [read] = await Promise.all([page.waitForResponse((r) => r.url().endsWith("/api/notices/n-4")), button(page, "Undo").click()]);
+    const [read] = await Promise.all([page.waitForResponse((r) => r.url().endsWith("/api/items/c-311")), button(page, "Undo").click()]);
     await read.finished();
     await button(page, "Done").waitFor();
   };
   const other = await page.evaluate(async () => (await fetch("/api/notices/n-3/done", { method: "POST", body: "{}" })).json());
   assert.equal(other.changed, true);
   await doneThenUndo();
-  assert.deepEqual(writes(page), ["notices/n-4/done", "notices/n-3/done", "notices/n-1/done", "notices/n-4/reopen"]);
+  assert.deepEqual(writes(page), ["items/c-311/close", "notices/n-4/done", "notices/n-3/done", "notices/n-1/done", "items/c-311/undo", "notices/n-4/reopen"]);
   // With no other window and no failure, each of them comes back.
   page.answers = { notices: one };
   await page.evaluate(() => fetch("/api/notices/n-3/reopen", { method: "POST", body: "{}" }));
   await page.reload();
   await button(page, "Done").waitFor();
   await doneThenUndo();
-  assert.deepEqual(writes(page), ["notices/n-4/done", "notices/n-3/done", "notices/n-1/done", "notices/n-4/reopen", "notices/n-3/reopen", "notices/n-1/reopen"]);
+  assert.deepEqual(writes(page), ["items/c-311/close", "notices/n-4/done", "notices/n-3/done", "notices/n-1/done", "items/c-311/undo", "notices/n-4/reopen", "notices/n-3/reopen", "notices/n-1/reopen"]);
   assert.deepEqual(page.errors, []);
   await page.close();
 });
 
 test("an answer that another window gave first ends no other notice, because it has no Undo", async () => {
-  // Two notices of one mail are one row.
-  const one = (all) => ({ ...all, notices: all.notices.filter((n) => n.id === "n-4" || n.id === "n-3").map((n) => ({ ...n, message: { ...n.message, id: "m-1", thread: "t-1" } })) });
-  const page = await at(DESKTOP, { notices: one }, NOTICE);
-  await button(page, "Done").waitFor();
-  assert.equal(await row(page, "n-3").count(), 0);
-  const other = (path) => page.evaluate((path) => fetch(`/api/notices/${path}`, { method: "POST", body: "{}" }).then((r) => r.status), path);
-  assert.equal(await other("n-4/done"), 200);
+  const page = await at(DESKTOP, { notices: one, "POST items/c-311/close": { changed: false } }, TASK);
+  await button(page, "Done").click();
+  await page.waitForResponse((r) => r.url().endsWith("/api/items/c-311"));
+  assert.deepEqual(writes(page), ["items/c-311/close"]);
+  // The page of a notice says it too.
+  page.answers = {};
+  await page.evaluate(() => (location.hash = "#/brief/n-4"));
+  await button(page, "Open the page").waitFor();
+  assert.equal(await page.evaluate(() => fetch("/api/notices/n-4/done", { method: "POST", body: "{}" }).then((r) => r.status)), 200);
   page.sent.length = 0;
   await button(page, "Done").click();
   await page.getByText("This is done").waitFor();
-  await button(page, "Next").waitFor();
   assert.deepEqual(writes(page), ["notices/n-4/done"]);
-  // The other notice is a row of its own when the person goes on.
-  await page.clock.runFor(61_000);
-  await page.evaluate(() => (location.hash = "#/brief/s-901"));
-  await row(page, "n-3").waitFor();
-  assert.equal(await other("n-4/reopen"), 200);
+  assert.equal(await page.evaluate(() => fetch("/api/notices/n-4/reopen", { method: "POST", body: "{}" }).then((r) => r.status)), 200);
   assert.deepEqual(page.errors, []);
   await page.close();
 });

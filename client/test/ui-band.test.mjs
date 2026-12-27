@@ -1,4 +1,4 @@
-// The band of the new look in a browser (client/src/ui/parts/Band.svelte): Iris is stopped, and Iris does not answer.
+// The band of Iris in a browser (client/src/ui/parts/Band.svelte): Iris is stopped, and Iris does not answer.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { atPress, DESKTOP, held, misfits, PHONE, serve } from "./ui-page.mjs";
@@ -20,6 +20,7 @@ async function start(options = DESKTOP, hash = "#/brief", at = {}) {
     at.asked[name] = (at.asked[name] ?? 0) + 1;
     if (at.after === name) await new Promise((done) => setTimeout(done, 50));
     if (at.away || name === at.cut) return route.abort();
+    if (at.dead) return;
     if (name === at.hung) return void (at.keep = route);
     if (route.request().method() === "POST") {
       // The form of the AI asks for the names of the models. It changes nothing.
@@ -32,10 +33,11 @@ async function start(options = DESKTOP, hash = "#/brief", at = {}) {
     }
     if (at.fails[name]) return route.fulfill({ status: at.fails[name], json: { error: "The store is busy." } });
     if (name === "stop") return route.fulfill({ json: state(at) });
+    if (name === "status" && at.folder) return route.fulfill({ json: { ...(await (await route.fetch()).json()), data: at.folder } });
     if (name === "outbox") return route.fulfill({ json: { sending: { on: true, since: NOW }, count: at.sends.length, sends: at.sends, next: null } });
     return route.continue();
   });
-  await page.goto(`${base}?look=new${hash}`);
+  await page.goto(`${base}${hash}`);
   await page.locator(".list h1").waitFor();
   return page;
 }
@@ -121,7 +123,9 @@ test("a Resume with no answer: the band says neither that Iris is stopped, nor t
   Object.assign(page.at, { away: false, fails: {}, slow: null });
   await press(page, "Resume again");
   await page.getByText("Iris runs again").waitFor();
-  assert.equal(await band(page).count(), 0);
+  // A list that got no answer while the engine was away asks again after 5 seconds. Until then the band says it.
+  await page.clock.runFor(5000);
+  await band(page).waitFor({ state: "detached" });
   await end(page);
 });
 
@@ -219,7 +223,7 @@ test("while Iris does not answer, the page and the words of the person stay, and
   page.at.away = true;
   await page.clock.runFor(60_000);
   await says(page, "Iris does not answer.");
-  assert.equal(await words(page), "Iris does not answer. Open Terminal on the machine that runs Iris, type iris service install and press Enter. This page tries again by itself.");
+  assert.equal(await words(page), "Iris does not answer. On the machine that runs Iris, type iris service install in Terminal to start it, or iris stop to stop its work. This page tries again by itself.");
   assert.deepEqual([await page.locator("main h1").innerText(), await page.locator(".list h1").innerText()], [title, list]);
   // It is there again: the band goes, and what the page shows is new.
   page.at.away = false;
@@ -286,6 +290,47 @@ for (const thing of ["items/r-2005", "stop"])
     assert.equal(await band(page).count(), 0);
     await end(page);
   });
+
+test("an engine that takes each request and never answers: the band comes after 20 seconds, and goes when Iris answers", async () => {
+  const page = await start(DESKTOP, "#/brief/c-1");
+  await page.locator("main article").waitFor();
+  // The first part of the answer can come too, and then nothing.
+  await page.evaluate(() => {
+    const { fetch } = window;
+    window.half = false;
+    window.fetch = async (path, init) => {
+      if (!window.half || path !== "/api/stop") return fetch(path, init);
+      return new Response(new ReadableStream({ start: (body) => init.signal.addEventListener("abort", () => body.error(init.signal.reason)) }));
+    };
+  });
+  for (const half of [false, true]) {
+    await page.evaluate((half) => (window.half = half), half);
+    page.at.dead = !half;
+    await page.clock.runFor(19_000);
+    assert.equal(await band(page).count(), 0, "The read can still be on its way.");
+    // The band asks each 30 seconds, and the engine has 20.
+    await page.clock.runFor(35_000);
+    await says(page, "Iris does not answer.");
+    page.at.dead = false;
+    await page.evaluate(() => (window.half = false));
+    await page.clock.runFor(30_000);
+    await band(page).waitFor({ state: "detached" });
+  }
+  await end(page);
+});
+
+test("the band has the folder of this engine, also when the page loads while Iris does not answer", async () => {
+  const page = await start(DESKTOP, "#/brief", { folder: "--data '/srv/my mail'" });
+  page.at.away = true;
+  await page.clock.runFor(30_000);
+  const command = () => band(page).locator("code").first().innerText();
+  await says(page, "Iris does not answer.");
+  assert.equal(await command(), "iris --data '/srv/my mail' service install");
+  await page.reload();
+  await says(page, "Iris does not answer.");
+  assert.equal(await command(), "iris --data '/srv/my mail' service install");
+  await end(page);
+});
 
 test("a step that needs the engine is not violet while Iris does not answer, and a step that needs none is", async () => {
   const page = await open(DESKTOP, "#/brief/c-3", "dev/parts.html");

@@ -131,7 +131,8 @@ fn load(
 }
 
 /// The valid proposals (the view `matter_valid`), newest first, and the
-/// confirmed matters, by the last change, newest first. One statement.
+/// confirmed matters, by the last change, newest first. One statement. `away`:
+/// the day of each proposal that the person set aside, by ID.
 pub fn matters(store: &Store) -> Result<Value> {
     let sql = select(
         "m.status IN ('proposed', 'confirmed')",
@@ -139,12 +140,12 @@ pub fn matters(store: &Store) -> Result<Value> {
          CASE m.status WHEN 'proposed' THEN m.created_at ELSE m.updated_at END DESC",
         "",
     );
-    let all = store.read(|c| {
+    let (all, away) = store.read(|c| {
         let mut all = load(c, &sql, [], false)?;
         for (doc, _) in &mut all {
             additions(c, doc, None)?;
         }
-        Ok(all)
+        Ok((all, crate::later::away(c, "'g'", crate::now_ms())?))
     })?;
     let (mut proposed, mut confirmed) = (Vec::new(), Vec::new());
     for (doc, _) in all {
@@ -154,7 +155,7 @@ pub fn matters(store: &Store) -> Result<Value> {
             confirmed.push(doc);
         }
     }
-    Ok(json!({ "proposed": proposed, "confirmed": confirmed }))
+    Ok(json!({ "proposed": proposed, "confirmed": confirmed, "away": away }))
 }
 
 /// One matter (`g-4`) with the documents of its members, by form. `None`
@@ -194,6 +195,17 @@ pub fn confirm_matter(
 pub fn decline_matter(store: &Store, id: &str, now_ms: i64) -> Result<Option<Value>> {
     let row = row_of(id, Kind::Matter)?;
     decided(store, row, iris_matters::decline(store, row, now_ms))
+}
+
+/// The person takes back the answer `decision` to a proposal. `None` for no
+/// such matter.
+pub fn reopen_matter(store: &Store, id: &str, decision: i64, now_ms: i64) -> Result<Option<Value>> {
+    let row = row_of(id, Kind::Matter)?;
+    decided(
+        store,
+        row,
+        iris_matters::reopen(store, row, decision, now_ms),
+    )
 }
 
 fn decided(

@@ -504,6 +504,20 @@ async fn accept_runs_understanding_again_on_a_new_look_alike() {
     assert_eq!(g.get("/api/gate").await["count"], 1);
 }
 
+/// The client reads the senders and their count only from the brief (issue 1348).
+#[tokio::test]
+async fn the_brief_has_as_many_senders_as_a_page_of_the_gate() {
+    let g = Gate::new("whole");
+    for n in 0..201 {
+        let p = g.sender(&format!("s{n}@new.example"), Some("stranger"));
+        g.item("commitment", "open", 1, owe(&p));
+    }
+    let gate = g.get("/api/brief").await["gate"].clone();
+    assert_eq!(gate["senders"].as_array().unwrap().len(), 200);
+    assert_eq!(gate["count"], 201);
+    assert_eq!(gate, g.get("/api/gate?limit=200").await);
+}
+
 #[tokio::test]
 async fn the_gate_pages_by_sender() {
     let g = Gate::new("pages");
@@ -1107,6 +1121,52 @@ async fn an_answer_names_the_answer_that_the_person_saw() {
             "{bad}"
         );
     }
+}
+
+/// Another window takes an answer back and gives the same one again (issue
+/// 1388). Invariant: an answer that names a decision changes the sender only
+/// while that decision is the newest one, or it changes nothing.
+#[tokio::test]
+async fn an_undo_never_takes_back_the_same_answer_of_another_window() {
+    let g = Gate::new("decision");
+    let s = sample(&g);
+    let page = format!("/api/senders/{}", s.ana);
+    assert_eq!(g.get(&page).await["decision"], Value::Null);
+    for (verb, is) in [("accept", "accepted"), ("decline", "declined")] {
+        // Window A: its answer, and the way back that it shows.
+        let (_, a) = g.answer(&s.ana, verb).await;
+        assert_eq!(a["decision"], g.get(&page).await["decision"], "{verb}");
+        let old = format!("reopen?was={is}&decision={}", a["decision"]);
+        // Window B: back, and the same answer again.
+        g.answer(&s.ana, "reopen").await;
+        let (_, b) = g.answer(&s.ana, verb).await;
+        assert!(b["decision"].as_i64() > a["decision"].as_i64(), "{verb}");
+
+        assert_eq!(g.answer(&s.ana, &old).await.0, StatusCode::CONFLICT);
+        let now = g.get(&page).await;
+        assert_eq!(
+            (&now["answer"], &now["decision"]),
+            (&json!(is), &b["decision"])
+        );
+
+        // The way back of window B, and the same request again.
+        let new = format!("reopen?was={is}&decision={}", b["decision"]);
+        for changed in [true, false] {
+            let (code, v) = g.answer(&s.ana, &new).await;
+            assert_eq!((code, &v["changed"]), (StatusCode::OK, &json!(changed)));
+        }
+    }
+    // The list of the declined senders gives the number too.
+    let (_, v) = g.answer(&s.ana, "decline").await;
+    let list = g.get("/api/gate/declined").await;
+    let ana = list["senders"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|x| x["id"] == s.ana.as_str());
+    assert_eq!(ana.unwrap()["decision"], v["decision"]);
+    let bad = g.answer(&s.ana, "reopen?decision=x").await.0;
+    assert_eq!(bad, StatusCode::BAD_REQUEST);
 }
 
 #[tokio::test]

@@ -6,15 +6,18 @@
 //! action. After an unknown result, the recovery searches at Gmail by the
 //! `Message-ID` that the claim saved, and never calls again.
 
-use iris_compose::{Content, Reply};
+use std::path::PathBuf;
+
+use iris_changeset::IN_TRASH;
+use iris_compose::{Attachment, Content, Reply};
 use iris_provider::Error as GmailError;
-use rusqlite::{params, OptionalExtension};
+use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 
 use super::{
     check, decide, gate, lock, now, sync_lock, writing_rows, Error, Outcome, Result, Run, Token,
 };
-use iris_provider::Provider;
+use iris_provider::{Capped, Provider};
 use iris_store::Store;
 
 mod change;
@@ -300,45 +303,94 @@ fn compose_as(
 /// True if the attachment folder has the file of each attachment of
 /// `content`, with the SHA-256 and the size of its entry. The write view
 /// and the draft answer offer a change of a draft only then (draft change
-/// spec, section 5). It reads each file in parts
-/// ([`iris_compose::FILE_CHUNK`]): the memory holds one part, not the files.
-pub fn has_files(store: &Store, content: &Content) -> Result<bool> {
+/// spec, section 5). It writes nothing: a file that only a draft row has
+/// counts, and the apply writes it to the folder ([`files`]).
+pub fn has_files(store: &Store, c: &Connection, content: &Content) -> Result<bool> {
     for a in &content.attachments {
-        let Some(path) = store.attachment_path(&a.sha256) else {
-            return Ok(false);
-        };
-        let file = match std::fs::File::open(&path) {
-            Ok(f) => f,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
-            Err(e) => return Err(Error::Store(iris_store::Error::Io(e))),
-        };
-        if !a
-            .is_file_in(file)
-            .map_err(|e| Error::Store(iris_store::Error::Io(e)))?
-        {
+        if in_folder(store, a)?.is_none() && in_draft(c, a)?.is_none() {
             return Ok(false);
         }
     }
     Ok(true)
 }
 
+/// The path of the file of `a` in the attachment folder, with the SHA-256 and
+/// the size of the entry. `None` if the folder does not have it. This is the
+/// only reader of the folder. It reads the file in parts
+/// ([`iris_compose::FILE_CHUNK`]): the memory holds one part, not the file.
+fn in_folder(store: &Store, a: &Attachment) -> Result<Option<PathBuf>> {
+    let io = |e| Error::Store(iris_store::Error::Io(e));
+    let Some(path) = store.attachment_path(&a.sha256) else {
+        return Ok(None);
+    };
+    let file = match std::fs::File::open(&path) {
+        Ok(f) => f,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(io(e)),
+    };
+    Ok(a.is_file_in(file).map_err(io)?.then_some(path))
+}
+
+/// The file of `a` from the message of a draft row that names it. The
+/// attachment cleanup deletes the file of a draft that the mirror does not
+/// have, and the mirror can be wrong
+/// (docs/specs/2026-12-27-delete-a-draft.md, section 6). `None` if no draft
+/// row has these bytes.
+fn in_draft(c: &Connection, a: &Attachment) -> Result<Option<Vec<u8>>> {
+    let sql = |e: rusqlite::Error| Error::Store(e.into());
+    let mut st = c
+        .prepare_cached(
+            "SELECT d.raw, o.address FROM draft d JOIN account o ON o.id = d.account_id
+             WHERE EXISTS (
+               SELECT 1 FROM json_each(CASE WHEN json_valid(d.content) THEN d.content END,
+                                       '$.content.attachments') j
+               WHERE j.type = 'object' AND json_extract(j.value, '$.sha256') = ?1)
+             ORDER BY d.id DESC",
+        )
+        .map_err(sql)?;
+    let mut rows = st.query([&a.sha256]).map_err(sql)?;
+    while let Some(row) = rows.next().map_err(sql)? {
+        let (raw, address): (Vec<u8>, String) =
+            (row.get(0).map_err(sql)?, row.get(1).map_err(sql)?);
+        let files = iris_compose::read_sent(&raw, &address, &[]).map(|r| r.files);
+        if let Some(file) = files.into_iter().flatten().find(|f| a.is_file(f)) {
+            return Ok(Some(file));
+        }
+    }
+    Ok(None)
+}
+
 /// The file of each attachment of `content`, from the attachment folder
-/// (send content spec, section 2). `None` if a file is missing, or its
-/// SHA-256 or its size is not the value of its entry.
+/// (send content spec, section 2). A file that only a draft row has goes to the
+/// folder again, so an undo of the change that the apply makes now has it too.
+/// `None` if a file is missing, or its SHA-256 or its size is not the value of
+/// its entry.
 fn files(store: &Store, content: &Content) -> Result<Option<Vec<Vec<u8>>>> {
     let mut out = Vec::with_capacity(content.attachments.len());
     for a in &content.attachments {
-        let Some(path) = store.attachment_path(&a.sha256) else {
-            return Ok(None);
+        let bytes = match in_folder(store, a)? {
+            Some(path) => match std::fs::read(&path) {
+                Ok(b) => Some(b).filter(|b| a.is_file(b)),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+                Err(e) => return Err(Error::Store(iris_store::Error::Io(e))),
+            },
+            None => None,
         };
-        let bytes = match std::fs::read(&path) {
-            Ok(b) => b,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-            Err(e) => return Err(Error::Store(iris_store::Error::Io(e))),
+        let bytes = match bytes {
+            Some(b) => b,
+            None => {
+                let mut found = None;
+                store.read(|c| {
+                    found = Some(in_draft(c, a));
+                    Ok(())
+                })?;
+                let Some(b) = found.expect("the read ran")? else {
+                    return Ok(None);
+                };
+                store.put_attachment(&b)?;
+                b
+            }
         };
-        if !a.is_file(&bytes) {
-            return Ok(None);
-        }
         out.push(bytes);
     }
     Ok(Some(out))
@@ -426,6 +478,17 @@ fn claim(
         if !free {
             return Ok(None);
         }
+        // The person can delete the draft during its read at the provider.
+        if let Some(d) = draft {
+            if iris_changeset::draft_trashed(tx, d).map_err(changeset_error)? {
+                tx.execute(
+                    "UPDATE changeset_action SET state = 'denied', decided_by = 'engine',
+                       rule = NULL, policy = NULL, reason = ?2, decided_at = ?3 WHERE id = ?1",
+                    params![action, IN_TRASH, now()],
+                )?;
+                return Ok(Some(Err(Outcome::Denied(IN_TRASH.into()))));
+            }
+        }
         // A send keeps its hostile evidence of now, for the measure of
         // sends without review after hostile mail (issue #472).
         let hostile_before = match draft {
@@ -487,8 +550,8 @@ fn created(
         None
     };
     let message_id = gmail_id.as_ref().unwrap_or(message_id);
-    // Nothing deletes an attachment file, and the apply read each file
-    // before the claim (send content spec, section 2).
+    // The cleanup keeps the files of an entry in `writing`, and the apply read
+    // each file before the claim (send content spec, section 2).
     let files = files(run.store, &post.content)?.ok_or_else(|| {
         Error::Store(iris_store::Error::Query(
             "an attachment file of a created draft is missing or changed".into(),
@@ -616,8 +679,15 @@ pub(crate) fn recover(run: &mut Run<'_, '_>, ledger: i64) -> Result<Outcome> {
             let found = run
                 .call(|g, t| g.sent_copy(t, &message_id, &provider_id))
                 .map_err(Error::Provider)?;
-            if let Some(m) = found {
-                return complete(run, ledger, draft, &m.id, &hash);
+            let found = match found {
+                Some(m) => Some(m.id),
+                None if run.mail.sets_draft_message_id() => {
+                    sent_by_content(run, draft, &provider_id, &hash, at)?
+                }
+                None => None,
+            };
+            if let Some(id) = found {
+                return complete(run, ledger, draft, &id, &hash);
             }
             if now() - at >= UNKNOWN_MS {
                 end(
@@ -635,6 +705,110 @@ pub(crate) fn recover(run: &mut Run<'_, '_>, ledger: i64) -> Result<Outcome> {
             }
         }
     }
+}
+
+/// The most messages that [`sent_by_content`] reads in one turn. With more
+/// mail to the same person since the claim, the result stays unknown.
+const MAX_COPIES: usize = 10;
+
+/// The largest message that can be a copy of a draft of Iris: the largest
+/// draft, and room for the headers that the server adds. [`sent_by_content`]
+/// keeps no more in memory.
+const MAX_COPY: usize = iris_compose::MAX_MESSAGE as usize + 64 * 1024;
+
+/// The sent copy of a draft at a server that gives it a new `Message-ID` at
+/// the send (Gmail, spec, assumption 3). It needs both: the draft is gone,
+/// and exactly one sent message since the claim (`at`) has the approved
+/// content `hash` and is not the copy of another draft of Iris. Any other
+/// case gives `None`: the result stays unknown.
+fn sent_by_content(
+    run: &mut Run<'_, '_>,
+    draft: i64,
+    provider_id: &str,
+    hash: &str,
+    at: i64,
+) -> Result<Option<String>> {
+    match run.call(|g, t| g.draft_raw(t, provider_id)) {
+        Err(GmailError::NotFound) => {}
+        Ok(_) => return Ok(None),
+        Err(e) => return Err(Error::Provider(e)),
+    }
+    let Some(content) = approved_content(run.store, draft)? else {
+        return Ok(None);
+    };
+    let fields = [
+        ("to", &content.to),
+        ("cc", &content.cc),
+        ("bcc", &content.bcc),
+    ];
+    let Some(to) = fields
+        .iter()
+        .find_map(|(f, a)| a.first().map(|a| format!("{f}:{a}")))
+    else {
+        return Ok(None);
+    };
+    // Gmail gives the time in whole seconds, and `after` leaves out its own
+    // second. The recovery runs in each turn, so it reads few messages.
+    let since = at - at % 1000;
+    let sent = run
+        .call(|g, t| g.sent_to(t, &to, since / 1000 - 1, MAX_COPIES))
+        .map_err(Error::Provider)?;
+    if sent.len() > MAX_COPIES {
+        return Ok(None);
+    }
+    let account = run.account;
+    let mut hits = Vec::new();
+    for m in sent {
+        let read = run.call(|g, t| {
+            let mut raw = Capped::new(MAX_COPY);
+            g.raw(t, &m.id, &mut raw).map(|r| (r, raw))
+        });
+        let (message, raw) = match read {
+            Ok(r) => r,
+            Err(GmailError::NotFound) => continue,
+            Err(e) => return Err(Error::Provider(e)),
+        };
+        if raw.over
+            || message.internal_date < since
+            || !message.label_ids.iter().any(|l| l == "SENT")
+        {
+            continue;
+        }
+        // No approved `bcc` here: a copy with no `Bcc` header can be of a mail
+        // to other people, so it proves nothing.
+        let same = iris_compose::read_sent(&raw.bytes, &run.address, &[])
+            .is_some_and(|r| iris_compose::hash(&r.content, r.reply.as_ref()) == hash);
+        if !same {
+            continue;
+        }
+        let taken: bool = run.store.read(|c| {
+            Ok(c.query_row(
+                "SELECT EXISTS (SELECT 1 FROM draft WHERE account_id = ?1 AND sent_message = ?2)",
+                params![account, m.id],
+                |r| r.get(0),
+            )?)
+        })?;
+        if !taken {
+            hits.push(m.id);
+        }
+    }
+    Ok(match hits.len() {
+        1 => hits.pop(),
+        _ => None,
+    })
+}
+
+/// The content of the `draft` row, if this version can read it.
+fn approved_content(store: &Store, draft: i64) -> Result<Option<Content>> {
+    Ok(store.read(|c| {
+        let content: String =
+            c.query_row("SELECT content FROM draft WHERE id = ?1", [draft], |r| {
+                r.get(0)
+            })?;
+        Ok(serde_json::from_str::<Stored>(&content)
+            .map(|s| s.content)
+            .ok())
+    })?)
 }
 
 /// The completion of a sent message (section 6): read the sent copy, then
@@ -659,15 +833,7 @@ fn complete(
     };
     // The approved `bcc`: a sent copy with no `Bcc` header takes it (send
     // content spec, section 4), and the ledger entry gets a note.
-    let approved_bcc: Vec<String> = run.store.read(|c| {
-        let content: String =
-            c.query_row("SELECT content FROM draft WHERE id = ?1", [draft], |r| {
-                r.get(0)
-            })?;
-        Ok(serde_json::from_str::<Stored>(&content)
-            .map(|s| s.content.bcc)
-            .unwrap_or_default())
-    })?;
+    let approved_bcc = approved_content(run.store, draft)?.map_or(Vec::new(), |c| c.bcc);
     let read = iris_compose::read_sent(&raw, &run.address, &approved_bcc);
     let no_bcc = read
         .as_ref()
@@ -881,6 +1047,11 @@ pub fn release(
         }
         Err(e) => return Err(Error::Provider(e)),
     };
+    // The mirror can be behind (delete spec, section 2).
+    if at_gmail.trashed {
+        decide(store, action, "denied", IN_TRASH)?;
+        return Ok(Outcome::Denied(IN_TRASH.into()));
+    }
     // A draft over DRAFT_LIMIT has no raw: it is not in the form of Iris.
     let raw = at_gmail.raw.unwrap_or_default();
     let read = iris_compose::read(&raw, &run.address);

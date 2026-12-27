@@ -27,11 +27,14 @@ use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
 use unicase::UniCase;
 
+mod alike;
 mod comment;
 mod flags;
 mod outbox;
+mod trash;
 mod written;
 
+pub use alike::{alikes, Alike};
 pub use comment::{
     check_comment, comment_in, comment_pending_in, commented_jobs_in, comments_in, Comment,
 };
@@ -41,9 +44,12 @@ pub use flags::{
     DRAFT_FLAGS,
 };
 pub use outbox::{cancel, cancel_draft, hold, send_of_draft, Cancel, CANCELLED};
+pub use trash::{
+    draft_message, draft_trashed, trashed_drafts, DraftMessage, IN_TRASH, ONLY_ONE, SAME_ID,
+};
 pub use written::{
-    draft_version, last_mark, send_written, write_mail, written_since, Mail, Press, Refusal,
-    Written, DRAFT_CHANGED, MARK_MS, NEW_WARNINGS, WRITTEN,
+    draft_version, last_mark, newer_draft, send_written, write_mail, written_since, Mail, Press,
+    Refusal, Written, DRAFT_CHANGED, MARK_MS, NEW_WARNINGS, WRITTEN,
 };
 
 /// The flag `bulk`: more than this count of messages in one action, or in
@@ -738,7 +744,12 @@ pub fn submit_in(
         if WRITE_VERBS.contains(&verb.as_str()) {
             if let Some((account, content)) = action_content(c, id)? {
                 flags.extend(draft_flags(c, &account, &content)?);
-                if marked_in(c, changeset)? && !outside_marks(c, id, &content)?.is_empty() {
+                // For a marked author, each address that is not in the
+                // thread. For each author, a known address that can stand for
+                // one of the conversation (issue 1261).
+                if (marked_in(c, changeset)? && !outside_marks(c, id, &content)?.is_empty())
+                    || alikes(c, id, &account, &content)?.iter().any(|a| !a.new)
+                {
                     flags.push("outside_thread");
                 }
             }
@@ -753,6 +764,14 @@ pub fn submit_in(
         "UPDATE changeset SET why = ?2, submitted_at = ?3 WHERE id = ?1",
         params![changeset, why, now_ms],
     )?;
+    // A later session of a job can submit a revision for another agent than
+    // the author of the changeset (issue #1329).
+    if let (AuthorKind::Agent, Some(agent)) = (author.kind, &author.name) {
+        c.execute(
+            "INSERT INTO changeset_revision_agent(changeset_id, revision, agent) VALUES (?1, ?2, ?3)",
+            params![changeset, revision, agent],
+        )?;
+    }
     for (id, why) in denials {
         c.execute(
             "UPDATE changeset_action SET state = 'denied', decided_by = 'engine',
@@ -1578,6 +1597,9 @@ fn check_write(
         if let Some(why) = draft_busy(c, action, draft)? {
             return Ok(Some(why));
         }
+        if draft_trashed(c, draft)? {
+            return Ok(Some(IN_TRASH.into()));
+        }
         // The mirror of the change check (change spec, section 1): a send
         // waits while a change of its draft is open.
         if changing(c, action, draft)? {
@@ -1844,9 +1866,17 @@ fn denied(
             "The draft has a form that Iris does not write. Change it in Gmail.".into(),
         ));
     }
+    if draft_trashed(c, draft)? {
+        return Ok(Some(IN_TRASH.into()));
+    }
+    // A send of the old draft would be a second mail with the same words.
+    if written::newer_draft(c, draft)?.is_some() {
+        return Ok(Some("A newer mail has the words of this draft.".into()));
+    }
     // A send that waits: an open send action, a claimed send, or the send
-    // mark of another write that made or names this draft and has no send
-    // yet (not withdrawn, and pressed less than [`MARK_MS`] ago).
+    // mark of another write that made this draft, names it or takes its
+    // words, and has no send yet (not withdrawn, and pressed less than
+    // [`MARK_MS`] ago).
     let waits: bool = c.query_row(
         &format!(
             "SELECT EXISTS (SELECT 1 FROM ledger_send WHERE draft_id = ?2)
@@ -1861,6 +1891,8 @@ fn denied(
                               AND b.state IN ('approved', 'held', 'applied')
                               AND w.created_at > ?3 - {mark}
                               AND (EXISTS (SELECT 1 FROM draft d WHERE d.id = ?2 AND d.action_id = b.id)
+                                   OR EXISTS (SELECT 1 FROM write_from f
+                                              WHERE f.action_id = b.id AND f.draft_id = ?2)
                                    OR EXISTS (SELECT 1 FROM action_draft o
                                               WHERE o.action_id = b.id AND o.draft_id = ?2)))",
             mark = written::MARK_MS,
@@ -2208,6 +2240,125 @@ pub fn approve_in(c: &Connection, action: ActionId, hash: &str, now_ms: i64) -> 
         return Err(refused("the action changed after the review".into()));
     }
     set_state(c, action, State::Approved, By::Person, None, now_ms)
+}
+
+/// The time of a decision of the person to `changeset` at `now_ms`: later
+/// than each decision before it. So the time names one decision, also when two
+/// come in one millisecond, and [`reopen`] never takes back a different one.
+pub fn decision_time(c: &Connection, changeset: i64, now_ms: i64) -> Result<i64> {
+    let last: Option<i64> = c.query_row(
+        "SELECT max(decided_at) FROM changeset_action WHERE changeset_id = ?1",
+        [changeset],
+        |r| r.get(0),
+    )?;
+    Ok(last.map_or(now_ms, |last| now_ms.max(last + 1)))
+}
+
+/// The reason of an action that is in review again after a "no" of the
+/// person.
+pub const REOPENED: &str = "You took back your no.";
+
+/// Why the person cannot take back the "no" of the time `at` to `changeset`
+/// now, or `None` when it can go back
+/// (docs/specs/2026-12-27-ways-back.md). The list of the decisions and
+/// [`reopen`] use this one check.
+pub fn reopen_denied(
+    c: &Connection,
+    changeset: i64,
+    at: i64,
+    now_ms: i64,
+) -> Result<Option<String>> {
+    // An open triage changeset of the same account proposes for the same
+    // mail, and triage keeps one open changeset for each account.
+    let (newer, other): (bool, bool) = c
+        .query_row(
+            "SELECT c.state = 'withdrawn' OR c.submitted_at IS NULL
+                    OR EXISTS (SELECT 1 FROM changeset_action a WHERE a.changeset_id = c.id
+                               AND a.decided_at = ?2 AND a.state = 'denied'
+                               AND a.decided_by = 'person' AND a.revision <> c.revision),
+                    c.author_kind = 'triage' AND EXISTS (
+                      SELECT 1 FROM changeset o WHERE o.id <> c.id AND o.author_kind = 'triage'
+                        AND o.author_session IS c.author_session AND o.state = 'open')
+             FROM changeset c WHERE c.id = ?1",
+            [changeset, at],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?
+        .ok_or(Error::NotFound)?;
+    if newer {
+        return Ok(Some(
+            "the author replaced or withdrew this change since then".into(),
+        ));
+    }
+    if other {
+        return Ok(Some("a newer change of triage waits for you".into()));
+    }
+    let actions: Vec<(i64, String, String, i64)> = c
+        .prepare_cached(
+            "SELECT id, verb, args, submitted_at FROM changeset_action
+             WHERE changeset_id = ?1 AND decided_at = ?2 AND state = 'denied'
+               AND decided_by = 'person' ORDER BY id",
+        )?
+        .query_map([changeset, at], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
+        })?
+        .collect::<rusqlite::Result<_>>()?;
+    if actions.is_empty() {
+        return Ok(Some("this is not a decision that stands now".into()));
+    }
+    for (id, verb, args, submitted) in actions {
+        let verb = Verb::parse(&verb).expect("the CHECK of the table");
+        if verb == Verb::Send {
+            return Ok(Some("send the mail again from its draft".into()));
+        }
+        if now_ms >= submitted + EXPIRY_MS {
+            return Ok(Some("the action expired 14 days after its submit".into()));
+        }
+        // A denied action does not pin its items (section 7.5), so an item
+        // can be gone since then.
+        let gone: bool = c.query_row(
+            "SELECT EXISTS (SELECT 1 FROM action_item a WHERE a.action_id = ?1
+                            AND NOT EXISTS (SELECT 1 FROM item i WHERE i.id = a.item_id))",
+            [id],
+            |r| r.get(0),
+        )?;
+        if gone {
+            return Ok(Some("an item of the change is not in Iris any more".into()));
+        }
+        // The checks of the submit that can change with time.
+        let why = match grant_denial(c, id)? {
+            Some(why) => Some(why),
+            None if verb == Verb::Correct => check_correct(c, id, &args, now_ms)?,
+            None if WRITE_VERBS.contains(&verb.as_str()) => {
+                check_write(c, id, verb, &args, now_ms)?
+            }
+            None => None,
+        };
+        if why.is_some() {
+            return Ok(why);
+        }
+    }
+    Ok(None)
+}
+
+/// The person takes back the "no" of the time `at` to `changeset`: each
+/// action of that decision waits for the person again (`in_review`). No rule
+/// approves it. All of them go back, or none.
+pub fn reopen(store: &Store, changeset: i64, at: i64, now_ms: i64) -> Result<()> {
+    write(store, |c| {
+        if let Some(why) = reopen_denied(c, changeset, at, now_ms)? {
+            return Err(refused(why));
+        }
+        let now_ms = decision_time(c, changeset, now_ms)?;
+        c.execute(
+            "UPDATE changeset_action SET state = 'in_review', decided_by = 'engine', rule = NULL,
+               policy = NULL, reason = ?3, decided_at = ?4
+             WHERE changeset_id = ?1 AND decided_at = ?2 AND state = 'denied'
+               AND decided_by = 'person'",
+            params![changeset, at, REOPENED, now_ms],
+        )?;
+        Ok(())
+    })
 }
 
 /// Write a changeset as JSON (section 5.1). The message IDs stream from the

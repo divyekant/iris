@@ -1,4 +1,4 @@
-// The settings of the new look: the words of each row, and the pages "What Iris may do" and "Time zone".
+// The settings of Iris: the words of each row, and the pages "What Iris may do" and "Time zone".
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { load } from "./render.mjs";
@@ -78,11 +78,12 @@ test("the row of an account is yellow only when you must act", () => {
   assert.deepEqual(said({ sync: { kind: "resync", step: 1 } }), { sub: "Iris copies it again now" });
   assert.deepEqual(said({ state: "needs_sign_in" }), { sub: "No new mail until you sign in", needs: true });
   const run = (result, kind = "incremental") => said({ last_sync: { ...account.last_sync, kind, result } });
-  assert.deepEqual(run("ok: history 9120, fetched 3, gone 0, failed 1"), { sub: "Some mail is missing" });
-  assert.deepEqual(run("ok: history 9120, fetched 30, gone 0, failed 10"), { sub: "Some mail is missing" });
+  // The count of the engine says it, and not the last run (issue 1350).
+  assert.deepEqual(said({ messages: { ...account.messages, missing: 2 } }), { sub: "Some mail is missing" });
+  assert.deepEqual(said({ messages: { ...account.messages, missing: 2 }, sync: { kind: "resync", step: 1 } }), { sub: "Iris copies it again now" });
+  assert.deepEqual(run("ok: history 9120, fetched 3, gone 0, failed 1"), { sub: "Up to date" });
   // The engine syncs again by itself. A check runs only when the person starts one.
   assert.deepEqual(run("3 differences, then error: no disk", "verify"), { sub: "The last check of the copy failed" });
-  assert.deepEqual(run("1 differences, 0 skipped\nmessage 18: bad content file, the new fetch failed", "verify"), { sub: "Some mail is missing" });
   assert.deepEqual(run("1 differences, 0 skipped\nmessage 18: bad content file, fetched again", "verify"), { sub: "Up to date" });
   const failed = { sub: "The last copy failed. Iris tries again" };
   for (const last of [{ result: "error: 503" }, { result: "3 differences, 0 skipped, then error: 503" }, { result: "stopped: the process ended" }, { ended: null, result: null, after_failure: true }])

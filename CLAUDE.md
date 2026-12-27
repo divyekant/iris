@@ -18,8 +18,8 @@
 
 These standards apply to the web client in `client/`. `.kalos.yaml` holds the tokens.
 
-- Palette "Iris": iris violet on cool ink neutrals. Primary: #a394ff (dark), #5b47d6 (light)
-- Semantic colors are set for each palette: dark success=#5fd38d, warning=#f2b84b, error=#f47c7c; light success=#15703a, warning=#b7750c, error=#c0262d; info=primary
+- Palette "Iris": iris violet on violet ink neutrals. Primary: #a998ff (dark), #5340cf (light)
+- Semantic colors: warning=#f9cc4b with on_warning=#251a00 (both palettes); error=#ff9d94 (dark), #9c1a12 (light); success=primary; info=primary
 - Font: Inter, system-ui, sans-serif
 - Mono font: 'SF Mono', 'Cascadia Mono', 'Menlo', monospace
 - Voice font: 'Hedvig Letters Serif', ui-serif, Georgia, serif. Only for the words that Iris says: the opening, titles and section names. Never for mail text or controls.
@@ -30,10 +30,9 @@ These standards apply to the web client in `client/`. `.kalos.yaml` holds the to
 - All colors must map to design tokens
 - Max 3 font families
 - All spacing must be multiples of base unit
-- Min contrast ratio: 4.5 (WCAG AA) for text, primary and success; 3 for warning, error and info (lines and dots only)
+- Min contrast ratio: 4.5 (WCAG AA) for text, primary and error, also on each tint
 - Require alt text on all images
 - Active brand: dark
 - 2 brand palettes configured (dark, light)
-- Transitions: fast=120ms ease, normal=200ms ease
-- Unread indicator uses the primary color
-- Priority badges use semantic colors: urgent=error, high=warning, normal=success, low=text_faint
+- Transitions: fast=120ms, move=200ms, far=400ms, all with cubic-bezier(0.32, 0.72, 0, 1)
+- Violet (primary) is the next step, the open row and the focus. Yellow (warning) is only for what is late or in trouble

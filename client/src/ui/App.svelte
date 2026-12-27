@@ -1,5 +1,5 @@
 <!--
-  The frame of the new look (docs/specs/2026-12-25-new-look.md, "The frame").
+  The frame of Iris (docs/specs/2026-12-25-new-look.md, "The frame").
   Desktop: the places, the list and the page side by side. Phone: the list or the open
   page as a sheet, and one bar at the bottom.
 -->

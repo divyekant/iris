@@ -1,4 +1,5 @@
-// If all agent work is stopped, and the two steps Stop and Resume (card R4-11). Both looks use it.
+// If all agent work is stopped, and the two steps Stop and Resume (card R4-11).
+import { iris } from "./access.svelte.ts";
 import { barred, get as read, post, own } from "./api";
 
 type Answer = { stopped: boolean; since: string | null; live?: number; busy?: boolean; resumed?: boolean };
@@ -49,18 +50,6 @@ export function pending(): "" | "stop" | "resume" {
   return wanted;
 }
 
-/**
- * Read the state again every `every` ms while the tab shows, so a stop or a resume at the
- * terminal shows in an open tab (issue 589). One small read for each interval. Gives the
- * function that ends it.
- */
-export function watch(every = 30_000): () => void {
-  const timer = setInterval(() => {
-    if (globalThis.document?.visibilityState !== "hidden") void refresh();
-  }, every);
-  return () => clearInterval(timer);
-}
-
 /** Read the state again: at start, at each new view and when the tab comes back. */
 export async function refresh() {
   // An open Stop or Resume reads the state when it ends.
@@ -85,7 +74,7 @@ export async function act(kind: "stop" | "resume") {
     resumed = kind === "resume" && !!a.resumed;
   } catch (e) {
     if (wanted === kind) {
-      stopState.error = own(e) || (kind === "stop" ? "Iris did not answer the Stop. Try again, or run iris stop at the terminal." : "Iris did not answer the Resume. Try again.");
+      stopState.error = own(e) || (kind === "stop" ? `Iris did not answer the Stop. Try again, or run ${iris("stop")} at the terminal.` : "Iris did not answer the Resume. Try again.");
     }
   }
   open--;

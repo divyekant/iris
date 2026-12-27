@@ -2,7 +2,7 @@
 
 use iris_policy::notice::{self, WINDOW_MS};
 use iris_policy::*;
-use iris_store::Store;
+use iris_store::{Kind, Store};
 use rusqlite::params;
 use std::path::PathBuf;
 
@@ -356,9 +356,12 @@ fn done_hides_a_notice_from_the_list() {
         list.iter().map(|n| n.id).collect::<Vec<_>>(),
         [new[1].id, new[0].id]
     );
-    assert_eq!(notice::done(&s, new[0].id, NOW).unwrap(), Some(true));
+    assert_eq!(
+        notice::done(&s, new[0].id, NOW).unwrap(),
+        Some(vec![(Kind::Notice, new[0].id)])
+    );
     let again = notice::done(&s, new[0].id, NOW + 1).unwrap();
-    assert_eq!(again, Some(false), "done again is fine");
+    assert_eq!(again, Some(vec![]), "done again is fine");
     assert_eq!(notice::done(&s, 999, NOW).unwrap(), None);
     let list = s.read(notice::list).unwrap();
     assert_eq!(list.iter().map(|n| n.id).collect::<Vec<_>>(), [new[1].id]);
@@ -923,7 +926,7 @@ fn migration_73_settles_an_old_notice_with_no_message_row() {
     assert_eq!(notices_now(&s), [m]);
     s.write(|tx| {
         tx.execute("DELETE FROM message WHERE id = ?1", [m])?;
-        tx.execute_batch("DROP TABLE IF EXISTS job_api_session; DROP TABLE IF EXISTS job_limit; DROP TABLE IF EXISTS job_setting; DROP TRIGGER IF EXISTS later_entry_undone; DROP TRIGGER IF EXISTS later_watch_gone; DROP TRIGGER IF EXISTS later_action; DROP TRIGGER IF EXISTS later_item; DROP TRIGGER IF EXISTS later_sender; DROP TRIGGER IF EXISTS later_watch; DROP TABLE IF EXISTS later; ALTER TABLE job_event DROP COLUMN options; DROP TRIGGER IF EXISTS matter_decision_add; DROP TABLE IF EXISTS matter_decision; DROP TABLE IF EXISTS sender_decision; DROP INDEX IF EXISTS watch_waits; ALTER TABLE watch DROP COLUMN removed_at; ALTER TABLE watch DROP COLUMN search; CREATE INDEX watch_waits ON watch(id) WHERE message_id IS NULL; PRAGMA user_version = 72")?;
+        tx.execute_batch("DROP TABLE IF EXISTS job_api_session; DROP TABLE IF EXISTS job_limit; DROP TABLE IF EXISTS job_setting; DROP TRIGGER IF EXISTS later_entry_undone; DROP TRIGGER IF EXISTS later_matter; DROP TRIGGER IF EXISTS later_rule_proposal; DROP TRIGGER IF EXISTS later_watch_gone; DROP TRIGGER IF EXISTS later_action; DROP TRIGGER IF EXISTS later_item; DROP TRIGGER IF EXISTS later_sender; DROP TRIGGER IF EXISTS later_watch; DROP TABLE IF EXISTS later; ALTER TABLE job_event DROP COLUMN options; DROP TRIGGER IF EXISTS matter_reopen; DROP TRIGGER IF EXISTS matter_decision_back; DROP VIEW IF EXISTS matter_can_reopen; DROP TRIGGER IF EXISTS matter_answer_add; DROP TABLE IF EXISTS matter_answer; DROP TRIGGER IF EXISTS person_decision_back; DROP TRIGGER IF EXISTS changeset_withdrawal_add; DROP TABLE IF EXISTS changeset_withdrawal; DROP TRIGGER IF EXISTS matter_decision_add; DROP TABLE IF EXISTS matter_decision; DROP TABLE IF EXISTS sender_decision; DROP INDEX IF EXISTS watch_waits; ALTER TABLE watch DROP COLUMN removed_at; ALTER TABLE watch DROP COLUMN search; CREATE INDEX watch_waits ON watch(id) WHERE message_id IS NULL; ALTER TABLE message DROP COLUMN web_link; PRAGMA user_version = 72")?;
         Ok(())
     })
     .unwrap();
@@ -1178,4 +1181,303 @@ fn property_a_code_notice_names_the_from_domain_only_with_a_matching_pass() {
         }
     }
     assert!(named > 300 && neutral > 300, "{named} {neutral}");
+}
+
+/// A mail is one notice for the person, whatever brought it. "Done" on one thing of the mail
+/// ends all of them in one step, and Undo on one brings back what ended in that step. The
+/// person can use another one for the way back.
+#[test]
+fn done_with_one_thing_of_a_mail_ends_all_of_them() {
+    let (_d, s) = store("mail");
+    activate(&s, ANN);
+    let start = NOW - 30 * MIN;
+    let (a, b) = (
+        s.add_watch("from:ann", start).unwrap(),
+        s.add_watch("from:friends", start).unwrap(),
+    );
+    let waits = s.add_watch("from:nobody", start).unwrap();
+    let away = s.add_watch("from:somebody", start).unwrap();
+    s.remove_watch(away, Some(start)).unwrap();
+    let seen = Some(put(&s, &mail(), 0));
+    assert_eq!(s.check_watches(NOW).unwrap().len(), 2);
+    let n = notice::refresh(&s, NOW).unwrap()[0].id;
+    // Another mail has a notice of its own.
+    put(&s, &mail(), 1);
+    let other = notice::refresh(&s, NOW).unwrap()[0].id;
+
+    let open = || {
+        let mut ids: Vec<_> = s
+            .watches()
+            .unwrap()
+            .into_iter()
+            .rev()
+            .map(|w| (Kind::Watch, w.id))
+            .collect();
+        let notices = s.read(notice::list).unwrap();
+        ids.extend(notices.into_iter().rev().map(|n| (Kind::Notice, n.id)));
+        ids
+    };
+    let mine = [(Kind::Watch, a), (Kind::Watch, b), (Kind::Notice, n)];
+    let all = [
+        mine[0],
+        mine[1],
+        (Kind::Watch, waits),
+        mine[2],
+        (Kind::Notice, other),
+    ];
+    let rest = [(Kind::Watch, waits), (Kind::Notice, other)];
+    let mut at = NOW;
+    for by in mine {
+        for back in mine {
+            assert_eq!(open(), all, "{by:?} {back:?}");
+            at += 1;
+            let ended = match by {
+                (Kind::Watch, id) => s.end_watch(id, Some(at), seen).unwrap(),
+                (_, id) => notice::done(&s, id, at).unwrap().unwrap(),
+            };
+            assert_eq!(ended, mine, "{by:?}");
+            assert_eq!(open(), rest, "{by:?}");
+            // The mail comes no more, and a second press ends nothing.
+            assert_eq!(s.check_watches(at).unwrap(), []);
+            assert_eq!(notice::refresh(&s, at).unwrap(), []);
+            assert_eq!(s.end_watch(a, Some(at + 1), seen).unwrap(), []);
+            assert_eq!(notice::done(&s, n, at + 1).unwrap(), Some(vec![]));
+            assert!(match back {
+                (Kind::Watch, id) => s.restore_watch(id).unwrap(),
+                (_, id) => notice::reopen(&s, id).unwrap(),
+            });
+        }
+    }
+    // An agent removes its watch only.
+    assert_eq!(s.end_watch(a, None, None).unwrap(), [mine[0]]);
+    assert_eq!(open(), all[1..]);
+}
+
+/// The mail can be hostile for a time between its arrival and "Done" in a window with an old
+/// list. The answer is about the mail that the person saw, so nothing of it comes back when the
+/// mail is safe again. Without this mail, the person stops the one watch that waits. A watch
+/// that has another mail now keeps it.
+#[test]
+fn done_is_about_the_mail_that_the_person_saw() {
+    let (_d, s) = store("saw");
+    activate(&s, ANN);
+    let start = NOW - 30 * MIN;
+    let a = s.add_watch("from:ann", start).unwrap();
+    let b = s.add_watch("from:friends", start).unwrap();
+    let mail_1 = put(&s, &mail(), 0);
+    s.check_watches(NOW).unwrap();
+    let n = notice::refresh(&s, NOW).unwrap()[0].id;
+    let hostile = |mark: Option<&str>| {
+        s.write(|tx| {
+            tx.execute(
+                "UPDATE message SET hostile = ?1 WHERE id = ?2",
+                params![mark, mail_1],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+    };
+    let has = |id: i64| {
+        s.watches()
+            .unwrap()
+            .into_iter()
+            .find(|w| w.id == id)
+            .map(|w| w.message)
+    };
+    let open = || s.read(notice::list).unwrap().len();
+    let bad = Some("[\"phishing\"]");
+
+    hostile(bad);
+    assert_eq!((has(a), has(b), open()), (Some(None), Some(None), 0));
+    let all = [(Kind::Watch, a), (Kind::Watch, b), (Kind::Notice, n)];
+    assert_eq!(s.end_watch(a, Some(NOW), Some(mail_1)).unwrap(), all);
+    hostile(None);
+    assert_eq!((has(a), has(b), open()), (None, None, 0));
+    // Undo brings all of them back, also while the mail is hostile.
+    hostile(bad);
+    assert!(s.restore_watch(b).unwrap());
+    hostile(None);
+    assert_eq!(
+        (has(a), has(b), open()),
+        (Some(Some(mail_1)), Some(Some(mail_1)), 1)
+    );
+
+    // The person stops a watch that waits: the other one waits on.
+    hostile(bad);
+    assert_eq!(
+        s.end_watch(a, Some(NOW + 1), None).unwrap(),
+        [(Kind::Watch, a)]
+    );
+    assert_eq!(has(b), Some(None));
+    // The other watch gets the next mail. "Done" with the first one does not end it.
+    let mail_2 = put(&s, &mail(), 1);
+    s.check_watches(NOW).unwrap();
+    assert_eq!(has(b), Some(Some(mail_2)));
+    let old = s.end_watch(b, Some(NOW + 2), Some(mail_1));
+    assert!(matches!(old, Err(iris_store::Error::Watch(_))), "{old:?}");
+    assert_eq!(has(b), Some(Some(mail_2)));
+}
+
+/// The person who stops a search while its mail is hostile says nothing about this mail, which no
+/// screen shows. So a rule gives its notice when the mail is safe again, and Undo brings the watch
+/// back with the mail. After "Done" with the mail that the person saw, no notice comes.
+#[test]
+fn a_stopped_search_is_not_done_with_its_hidden_mail() {
+    let (_d, s) = store("stopped");
+    let ann = s.add_watch("from:ann", NOW - 30 * MIN).unwrap();
+    let mail_1 = put(&s, &mail(), 0);
+    s.check_watches(NOW).unwrap();
+    activate(&s, ANN);
+    let hostile = |mark: Option<&str>| {
+        s.write(|tx| {
+            tx.execute(
+                "UPDATE message SET hostile = ?1 WHERE id = ?2",
+                params![mark, mail_1],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+    };
+    for seen in [Some(mail_1), None] {
+        hostile(Some("[\"phishing\"]"));
+        s.end_watch(ann, Some(NOW), seen).unwrap();
+        hostile(None);
+        if seen.is_some() {
+            assert_eq!(notice::refresh(&s, NOW).unwrap(), []);
+            assert!(s.restore_watch(ann).unwrap());
+        }
+    }
+    assert_eq!(notice::refresh(&s, NOW).unwrap().len(), 1);
+    assert!(s.restore_watch(ann).unwrap());
+    let back = s.watch(ann).unwrap().unwrap();
+    assert_eq!(
+        (back.message, back.arrived_at.is_some()),
+        (Some(mail_1), true)
+    );
+    // Now it is as each other watch: "Done" ends the mail with the notice of the rule.
+    let ended = s.end_watch(ann, Some(NOW), Some(mail_1)).unwrap();
+    assert_eq!(ended.len(), 2);
+}
+
+/// "Stop watching" reaches the engine some seconds after the person pressed. A mail that comes in
+/// between is a mail that the person did not see. So only this watch ends: the other watch and the
+/// notice of the rule stay, and a rule that comes later gives its notice too.
+#[test]
+fn a_stopped_search_is_not_done_with_a_mail_that_came_meanwhile() {
+    let (_d, s) = store("meanwhile");
+    let start = NOW - 30 * MIN;
+    let a = s.add_watch("from:ann", start).unwrap();
+    let b = s.add_watch("from:friends", start).unwrap();
+    let mail_1 = put(&s, &mail(), 0);
+    assert_eq!(s.check_watches(NOW).unwrap().len(), 2);
+    assert_eq!(s.end_watch(a, Some(NOW), None).unwrap(), [(Kind::Watch, a)]);
+    assert_eq!(s.watch(b).unwrap().unwrap().message, Some(mail_1));
+    activate(&s, ANN);
+    assert_eq!(notice::refresh(&s, NOW).unwrap().len(), 1);
+    // Undo brings the watch back with its mail. Then the notice is there too.
+    assert!(s.restore_watch(a).unwrap());
+    assert_eq!(s.watch(a).unwrap().unwrap().message, Some(mail_1));
+    assert_eq!(
+        s.end_watch(a, Some(NOW + 1), None).unwrap(),
+        [(Kind::Watch, a)]
+    );
+    assert_eq!(s.read(notice::list).unwrap().len(), 1);
+}
+
+/// The person stops a search while its mail is hostile, and later they are done with this mail in
+/// another watch. Undo of the first step does not bring the mail back: the search waits for the next one.
+#[test]
+fn undo_of_a_stopped_search_brings_back_no_mail_that_is_done() {
+    let (_d, s) = store("elsewhere");
+    let a = s.add_watch("from:ann", NOW - 30 * MIN).unwrap();
+    let b = s.add_watch("from:friends", NOW - 30 * MIN).unwrap();
+    let mail_1 = put(&s, &mail(), 0);
+    s.check_watches(NOW).unwrap();
+    activate(&s, ANN);
+    let hostile = |mark: Option<&str>| {
+        s.write(|tx| {
+            tx.execute(
+                "UPDATE message SET hostile = ?1 WHERE id = ?2",
+                params![mark, mail_1],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+    };
+    hostile(Some("[\"phishing\"]"));
+    s.end_watch(a, Some(NOW), None).unwrap();
+    hostile(None);
+    s.end_watch(b, Some(NOW + 1), Some(mail_1)).unwrap();
+    assert!(s.restore_watch(a).unwrap());
+    assert_eq!(s.watch(a).unwrap().unwrap().message, None);
+    assert_eq!(notice::refresh(&s, NOW + 2).unwrap(), []);
+    assert_eq!(s.check_watches(NOW + 2).unwrap(), []);
+    let mail_2 = put(&s, &mail(), 1);
+    assert_eq!(s.check_watches(NOW + 3).unwrap(), [(a, mail_2)]);
+    // Undo of "Done" brings the first mail back for its own watch only.
+    assert!(s.restore_watch(b).unwrap());
+    assert_eq!(s.watch(b).unwrap().unwrap().message, Some(mail_1));
+}
+
+/// The notice of a rule can come minutes after the watch, because it waits for the model. The
+/// person who is done with the mail does not see it again. The other way round is the same.
+#[test]
+fn a_mail_that_is_done_gives_no_later_notice() {
+    let (_d, s) = store("later");
+    activate(&s, ANN);
+    let start = NOW - 30 * MIN;
+    let first = s.add_watch("from:ann", start).unwrap();
+    let mail_1 = put(&s, &mail(), 0);
+    s.check_watches(NOW).unwrap();
+    s.end_watch(first, Some(NOW), Some(mail_1)).unwrap();
+    assert_eq!(notice::refresh(&s, NOW).unwrap(), []);
+    // After Undo, the rule gives its notice.
+    s.restore_watch(first).unwrap();
+    assert_eq!(notice::refresh(&s, NOW).unwrap().len(), 1);
+
+    let second = s.add_watch("from:friends", start).unwrap();
+    put(&s, &mail(), 1);
+    let n = notice::refresh(&s, NOW).unwrap()[0].id;
+    notice::done(&s, n, NOW).unwrap();
+    assert_eq!(s.check_watches(NOW).unwrap(), []);
+    let waits = s.watches().unwrap().into_iter().find(|w| w.id == second);
+    assert_eq!(waits.unwrap().message, None);
+}
+
+/// Undo of "Done" on a notice or a watch brings the watches of the mail back. When the mail has the
+/// label of sent mail now, they wait, and the notice still shows. So the limit of the watches that
+/// wait holds here too: Undo changes nothing when it would pass it.
+#[test]
+fn undo_keeps_the_limit_of_the_watches() {
+    let (_d, s) = store("room");
+    activate(&s, ANN);
+    let start = NOW - 30 * MIN;
+    let a = s.add_watch("from:ann", start).unwrap();
+    let b = s.add_watch("from:friends", start).unwrap();
+    let mail_1 = put(&s, &mail(), 0);
+    s.check_watches(NOW).unwrap();
+    let n = notice::refresh(&s, NOW).unwrap()[0].id;
+    notice::done(&s, n, NOW).unwrap();
+    let others: Vec<i64> = (0..99)
+        .map(|i| s.add_watch(&format!("word{i}"), NOW).unwrap())
+        .collect();
+    s.write(|tx| {
+        let sql = "INSERT INTO message_label(message_id, label_id)
+                   SELECT ?1, id FROM label WHERE provider_id = 'SENT'";
+        Ok(tx.execute(sql, [mail_1])?)
+    })
+    .unwrap();
+    let full = notice::reopen(&s, n);
+    assert!(matches!(full, Err(iris_store::Error::Watch(_))), "{full:?}");
+    assert!(matches!(
+        s.restore_watch(a),
+        Err(iris_store::Error::Watch(_))
+    ));
+    let done = |s: &Store| s.read(|c| Ok(notice::get(c, n)?.unwrap().1)).unwrap();
+    assert!(done(&s) && s.watches().unwrap().len() == 99);
+    // With room for both, all of it comes back.
+    s.remove_watch(others[0], None).unwrap();
+    assert!(notice::reopen(&s, n).unwrap());
+    assert!(!done(&s));
+    assert!(s.watch(a).unwrap().is_some() && s.watch(b).unwrap().is_some());
 }

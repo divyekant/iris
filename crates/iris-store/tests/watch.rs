@@ -200,6 +200,60 @@ fn a_watch_needs_a_valid_text_and_a_free_place() {
     assert_eq!(store.watches().unwrap().len() as i64, WAIT_MAX);
 }
 
+/// Undo is on offer exactly when it works (issue #1457). "Done" ends each watch of a mail, and
+/// Undo brings all of them back. They wait again when the mail is hostile now.
+#[test]
+fn undo_is_on_offer_when_each_watch_of_the_mail_has_a_place() {
+    let dir = TempDir::new("group");
+    let (store, acc) = setup(&dir);
+    let group = ["ana", "visa"].map(|w| store.add_watch(w, NOW).unwrap());
+    let mail = put(&store, acc, msg("a", NOW, &["INBOX"], "Visa", true));
+    store.check_watches(NOW).unwrap();
+    let can = |id| {
+        let got = store.read(|c| iris_store::can_restore_watch(c, id));
+        got.unwrap().unwrap()
+    };
+    let mut others: i64 = 0;
+    for (hostile, room) in [(false, 0), (true, 2)] {
+        if hostile {
+            store
+                .write(|tx| {
+                    Ok(tx.execute(
+                        "INSERT INTO message_label(message_id, label_id)
+                         SELECT ?1, id FROM label WHERE provider_id = 'SPAM'",
+                        [mail],
+                    )?)
+                })
+                .unwrap();
+        }
+        for waiting in WAIT_MAX - 3..=WAIT_MAX {
+            for other in others..waiting {
+                store.add_watch(&format!("other{other}"), NOW).unwrap();
+            }
+            others = others.max(waiting);
+            for id in group {
+                store.end_watch(id, Some(7), Some(mail)).unwrap();
+                let works = others + room <= WAIT_MAX;
+                assert_eq!(can(id), works, "{others} others, hostile: {hostile}");
+                assert_eq!(store.restore_watch(id).is_ok(), works);
+                if !works {
+                    break;
+                }
+            }
+            store.end_watch(group[0], Some(7), Some(mail)).unwrap();
+            // The other watches go for the next round.
+            if !hostile && waiting == WAIT_MAX {
+                for w in store.watches().unwrap() {
+                    if !group.contains(&w.id) {
+                        store.remove_watch(w.id, None).unwrap();
+                    }
+                }
+                others = 0;
+            }
+        }
+    }
+}
+
 /// One mail gives one notice, so the same words have one watch that waits,
 /// also when two windows start it at the same moment.
 #[test]
@@ -427,7 +481,7 @@ fn an_older_store_knows_which_mails_gave_a_notice() {
     store
         .write(|tx| {
             Ok(tx.execute_batch(
-                "DROP TABLE watch_mail; ALTER TABLE watch DROP COLUMN search;
+                "ALTER TABLE message DROP COLUMN web_link; DROP TABLE watch_mail; ALTER TABLE watch DROP COLUMN search;
                  WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 5000)
                  INSERT INTO watch(text, created_at, after_message, message_id, arrived_at)
                    SELECT 'Visa letter', 0, 0, 1000 + i, 0 FROM n;
@@ -480,7 +534,7 @@ fn an_older_watch_gives_no_second_notice_for_a_mail_it_does_not_know() {
     store
         .write(|tx| {
             Ok(tx.execute_batch(
-                "DROP TABLE watch_mail; ALTER TABLE watch DROP COLUMN search;
+                "ALTER TABLE message DROP COLUMN web_link; DROP TABLE watch_mail; ALTER TABLE watch DROP COLUMN search;
                  PRAGMA user_version = 80",
             )?)
         })
@@ -499,9 +553,9 @@ fn an_older_watch_gives_no_second_notice_for_a_mail_it_does_not_know() {
     assert_eq!(store.check_watches(NOW + 4).unwrap(), [(removed, e)]);
 }
 
-/// The mails of a search go with its last watch.
+/// A mail stays in `watch_mail` while a watch that can find it is there.
 #[test]
-fn a_search_with_no_watch_leaves_no_row() {
+fn a_mail_that_no_watch_can_find_leaves_no_row() {
     let dir = TempDir::new("no-row");
     let (store, acc) = setup(&dir);
     let rows = || -> i64 {
@@ -510,13 +564,128 @@ fn a_search_with_no_watch_leaves_no_row() {
             .unwrap()
     };
     let one = store.add_watch("visa", NOW).unwrap();
+    let other = store.add_watch("lunch", NOW).unwrap();
     put(&store, acc, msg("a", NOW, &["INBOX"], "visa", true));
     store.check_watches(NOW).unwrap();
-    let two = store.add_watch("Visa", NOW).unwrap();
+    let later = store.add_watch("Visa", NOW).unwrap();
     store.remove_watch(one, None).unwrap();
-    assert_eq!(rows(), 1);
-    store.remove_watch(two, None).unwrap();
-    assert_eq!(rows(), 0);
+    assert_eq!(rows(), 1, "`other` started before the mail");
+    store.remove_watch(other, None).unwrap();
+    assert_eq!(rows(), 0, "`later` started after it");
+    store.remove_watch(later, None).unwrap();
+}
+
+/// Issue 1320: two searches with other parts can find one mail. The watches
+/// share one notice: each one has the mail at the same moment.
+#[test]
+fn watches_for_other_searches_share_the_notice_of_one_mail() {
+    let dir = TempDir::new("share");
+    let (store, acc) = setup(&dir);
+    let put = |id: &str| put(&store, acc, msg(id, NOW, &["INBOX"], "visa letter", true));
+    let texts = ["\"visa letter\"", "visa \"visa letter\"", "from:ana"];
+    let ids = texts.map(|t| store.add_watch(t, NOW).unwrap());
+    let a = put("a");
+    assert_eq!(store.check_watches(NOW).unwrap(), ids.map(|w| (w, a)));
+    // A watch that comes back while the notice is there is a part of it.
+    store.remove_watch(ids[0], Some(NOW)).unwrap();
+    store.restore_watch(ids[0]).unwrap();
+    assert_eq!(store.check_watches(NOW).unwrap(), []);
+    // One that waited comes back after the notice: it is over now, or not.
+    for over in [false, true] {
+        let away = store.add_watch("letter", NOW).unwrap();
+        store.remove_watch(away, Some(NOW)).unwrap();
+        let w = store.add_watch("visa", NOW).unwrap();
+        let b = put(&format!("b-{over}"));
+        assert_eq!(store.check_watches(NOW).unwrap(), [(w, b)]);
+        if over {
+            store.remove_watch(w, Some(NOW)).unwrap();
+        }
+        store.restore_watch(away).unwrap();
+        let joins = if over { vec![] } else { vec![(away, b)] };
+        assert_eq!(store.check_watches(NOW).unwrap(), joins, "{over}");
+    }
+}
+
+/// The invariant: when no watch has a mail that gave a notice, no watch gets
+/// this mail any more. So the person never gets a second notice for it, whatever the
+/// words of the watches. Random watches, removals, returns, marks and checks.
+#[test]
+fn a_notice_that_is_over_never_comes_again_for_another_search() {
+    let mut seed: u64 = 0x9e37_79b9_7f4a_7c15;
+    let mut next = |n: usize| {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        (seed % n as u64) as usize
+    };
+    let texts = [
+        "visa",
+        "letter",
+        "\"visa letter\"",
+        "visa letter",
+        "from:ana",
+    ];
+    let subjects = ["visa", "letter", "visa letter", "lunch"];
+    let (mut shared, mut passed) = (0, 0);
+    for round in 0..8 {
+        let dir = TempDir::new(&format!("over-{round}"));
+        let (store, acc) = setup(&dir);
+        let (mut mails, mut watches) = (Vec::new(), Vec::new());
+        let mut told = std::collections::BTreeSet::new();
+        let mut over: std::collections::BTreeSet<i64> = Default::default();
+        for step in 0..100 {
+            match next(8) {
+                0 => watches.push(store.add_watch(texts[next(texts.len())], NOW).unwrap()),
+                1 | 2 => {
+                    let subject = subjects[next(subjects.len())];
+                    mails.push(put(
+                        &store,
+                        acc,
+                        msg(&format!("m{step}"), NOW, &["INBOX"], subject, true),
+                    ));
+                }
+                3 | 6 if !watches.is_empty() => {
+                    let by = [None, Some(NOW)][next(2)];
+                    store
+                        .remove_watch(watches[next(watches.len())], by)
+                        .unwrap();
+                }
+                4 | 7 if !watches.is_empty() => {
+                    store.restore_watch(watches[next(watches.len())]).unwrap();
+                }
+                5 if !mails.is_empty() => {
+                    let (id, marks) = (mails[next(mails.len())], ["[]", "[\"phishing\"]"][next(2)]);
+                    store
+                        .write(|tx| {
+                            Ok(tx.execute(
+                                "UPDATE message SET hostile = ?2 WHERE id = ?1",
+                                (id, marks),
+                            )?)
+                        })
+                        .unwrap();
+                }
+                _ => {}
+            }
+            // The mails of now, also of a match that is hostile mail now.
+            let has: Vec<i64> = store
+                .read(|c| {
+                    let mut st = c.prepare("SELECT message_id FROM watch WHERE removed_at IS NULL AND message_id IS NOT NULL")?;
+                    let all = st.query_map([], |r| r.get(0))?.collect::<Result<_, _>>()?;
+                    Ok(all)
+                })
+                .unwrap();
+            // The person can bring a watch back with its mail: then its notice is there again.
+            over = told.iter().copied().filter(|m| !has.contains(m)).collect();
+            let found = store.check_watches(NOW).unwrap();
+            for (at, (w, m)) in found.iter().enumerate() {
+                assert!(!over.contains(m), "round {round}: {w} got {m} again");
+                shared += i32::from(found[..at].iter().any(|(_, n)| n == m));
+                told.insert(*m);
+            }
+        }
+        passed += over.len();
+    }
+    assert!(shared > 5 && passed > 5, "{shared} {passed}");
 }
 
 /// The invariant: a watch matches at most one time, and its message is the
@@ -606,6 +775,27 @@ fn the_cleanup_of_the_gone_message_keeps_the_notice() {
     let got = store.watch(w).unwrap().unwrap();
     assert_eq!((got.message, got.arrived_at), (Some(m), Some(NOW)));
     assert_eq!(store.check_watches(NOW).unwrap(), [], "no second notice");
+}
+
+/// A mail that was here before the watch is no new arrival, also when the cleanup deleted its row
+/// and it comes back.
+#[test]
+fn a_mail_from_before_the_watch_that_comes_back_gives_no_notice() {
+    let dir = TempDir::new("back");
+    let (store, acc) = setup(&dir);
+    let mail = || msg("a", NOW - 60_000, &["INBOX"], "Visa letter", true);
+    put(&store, acc, msg("first", NOW, &["INBOX"], "Other", true));
+    let id = put(&store, acc, mail());
+    store
+        .write(|tx| Ok(tx.execute("UPDATE message SET gone_at = 1 WHERE id = ?1", [id])?))
+        .unwrap();
+    let cleaned = store.clean_gone(2 + iris_store::GONE_KEEP_MS).unwrap();
+    assert_eq!(cleaned.unwrap().tombstones, 1);
+    let w = store.add_watch("visa", NOW).unwrap();
+    assert_eq!(put(&store, acc, mail()), id);
+    assert_eq!(store.check_watches(NOW).unwrap(), []);
+    let b = put(&store, acc, msg("b", NOW, &["INBOX"], "Visa letter", true));
+    assert_eq!(store.check_watches(NOW).unwrap(), [(w, b)]);
 }
 
 #[test]
@@ -826,4 +1016,44 @@ fn a_removed_watch_gets_no_match_until_it_comes_back() {
     assert_eq!(raw, None);
     assert!(store.restore_watch(w).unwrap());
     assert_eq!(store.check_watches(NOW + 1).unwrap(), [(w, m)]);
+}
+
+/// Another process removes each watch as soon as it has its mail. Each other watch of this
+/// mail still gets it: a check gives a mail to all of them at once.
+#[test]
+fn a_removal_during_a_check_takes_the_mail_from_no_other_watch() {
+    let dir = TempDir::new("during");
+    let (store, acc) = setup(&dir);
+    let watches: Vec<i64> = (0..60)
+        .map(|i| store.add_watch(&format!("visa {i}"), NOW).unwrap())
+        .collect();
+    let subject = format!(
+        "visa {}",
+        (0..60).map(|i| format!("{i} ")).collect::<String>()
+    );
+    let mail = put(
+        &store,
+        acc,
+        msg("visa", NOW + 1, &["INBOX"], &subject, true),
+    );
+    // It tries again at once, so it takes the first moment between two transactions.
+    let other = rusqlite::Connection::open(dir.0.join("iris.db")).unwrap();
+    other.busy_timeout(std::time::Duration::ZERO).unwrap();
+    let found = std::thread::scope(|s| {
+        s.spawn(move || {
+            let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
+            let mut removed = 0;
+            while removed == 0 {
+                assert!(std::time::Instant::now() < end, "a watch gets its mail");
+                let done = other.execute(
+                    "UPDATE watch SET removed_at = 1 WHERE message_id IS NOT NULL",
+                    [],
+                );
+                removed = done.unwrap_or(0);
+            }
+        });
+        store.check_watches(NOW + 2).unwrap()
+    });
+    let all: Vec<(i64, i64)> = watches.iter().map(|w| (*w, mail)).collect();
+    assert_eq!(found, all);
 }

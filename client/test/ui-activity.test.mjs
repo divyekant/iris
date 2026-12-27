@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { load } from "./render.mjs";
 
-const { below, day, did, headline, history, hold, jobs, leaving, outbox, reason, step, who } = await load("/src/ui/activity.ts");
+const { below, closed, day, did, headline, history, hold, jobs, leaving, once, outbox, reason, step, who } = await load("/src/ui/activity.ts");
 const { HELD, left } = await load("/src/ui/leaving.svelte.ts");
 const { access } = await load("/src/access.svelte.ts");
 const fixtures = await load("/dev/fixtures.ts");
@@ -45,16 +45,16 @@ test("each thing has one row, also when a job ends while Iris reads, or the cloc
   // The end has the time of the step before it, and it is still the true one.
   const got = Object.entries(jobs(page([job(1, { state: "needs_you", question: "Go on?" }), job(2)]), page([job(1, { state: "done" })]), [], NOW)).flatMap(([name, rows]) => rows.map((t) => `${name} ${t.id}`));
   assert.deepEqual(got, ["working j-2", "done j-1"]);
-  // Property: for any order of the days, each day is one group, and today is the first one.
+  // Property: for any order of the days, each day is one group, and today is the first one. The first change says which day it is.
   const AT = ["2026-11-17T09:00:00Z", "2026-11-16T09:00:00Z", "2026-11-15T09:00:00Z"];
   for (let n = 0; n < 81; n++)
     for (const hidden of [0, 4]) {
       const at = [0, 1, 2, 3].map((k) => AT[Math.floor(n / 3 ** k) % 3]);
-      const days = history(at.map((at, k) => entry({ id: `l-${9 - k}`, at })), hidden, NOW);
+      const days = history({ entries: at.map((at, k) => entry({ id: `l-${9 - k}`, at })), next: null }, undefined, hidden, NOW);
       const names = days.map((g) => g.name);
       assert.equal(new Set(names).size, names.length);
       assert.ok(names.indexOf("Today") <= 0);
-      assert.equal(names.includes("Today"), at.includes(AT[0]) || !!hidden);
+      assert.equal(names.includes("Today"), at[0] === AT[0] || !!hidden);
       assert.equal(days.flatMap((g) => g.things).length, 4 + (hidden ? 1 : 0));
     }
 });
@@ -83,6 +83,60 @@ test("a mail that leaves counts down, and a mail that waits says why", () => {
   assert.deepEqual(outbox(box([]), NOW), []);
 });
 
+test("a mail whose account cannot send waits under that reason, apart from the ones that leave", () => {
+  const from = (state) => ({ account: { address: "you@example.com", state } });
+  const sends = [mail(1, from("read_only")), mail(2, from(null)), mail(3, from("needs_sign_in")), mail(4, from("read_only"))];
+  assert.deepEqual(outbox(box(sends), NOW).map((g) => [g.name, ...g.things.map((t) => t.id)]), [["Leaves soon", "d-2"], ["Waits, because Iris can only read its account", "d-1", "d-4"], ["Waits until you sign in again to its account", "d-3"]]);
+  // To turn sending on does not send these mails, so they keep their own reason while it is off.
+  assert.deepEqual(outbox(box(sends, false), NOW).map((g) => [g.name, ...g.things.map((t) => t.id)]), [["Waits, because Iris can only read its account", "d-1", "d-4"], ["Waits, because sending is off", "d-2"], ["Waits until you sign in again to its account", "d-3"]]);
+});
+
+test("while Iris is stopped or only looks, a mail that waits for more says it, also when sending is off", () => {
+  const from = (state) => ({ account: { address: "you@example.com", state } });
+  const sends = [mail(1, from("read_only")), mail(2, from(null)), mail(3, from("needs_sign_in")), mail(4, { bcc_check: "gmail" })];
+  for (const halt of ["stopped", "looks"]) for (const on of [true, false]) {
+    const rows = new Map(outbox(box(sends, on), NOW, halt).flatMap((g) => g.things).map((t) => [t.id, t]));
+    // One title above the list says that Iris is stopped, and the page says that sending is off.
+    assert.equal(new Set([...rows.values()].map((t) => t.why)).size, 1);
+    const begins = (id, words) => assert.ok(rows.get(id).sub.startsWith(`${words}. To `), rows.get(id).sub);
+    begins("d-1", "Waits, because Iris can only read its account");
+    begins("d-3", "Waits until you sign in again to its account");
+    begins("d-4", "Waits, because Iris did not check yet that Gmail hides Bcc");
+    assert.ok(!rows.get("d-2").sub.includes("Waits"));
+  }
+  // The title of the group says it when Iris works.
+  assert.ok(outbox(box(sends), NOW).every((g) => g.things.every((t) => !t.sub.includes("Waits"))));
+});
+
+test("a mail that stopped or left says how and when, also at its place among the mails that wait", () => {
+  const past = (n, more) => ({ draft: `d-${n}`, at: "2026-11-17T09:41:00Z", readable: true, to: ["sam@ortiz.example"], cc: ["dana@acme.example"], bcc: [], subject: `Mail ${n}`, ...more });
+  const stopped = [past(1, { reason: "Cancelled in the outbox." }), past(2, { reason: "Gmail refused the mail.", at: "2026-11-16T09:41:00Z" }), past(3, { reason: "No answer.", left: "maybe" }), past(4, { reason: "You stopped this mail.", readable: false, to: undefined, cc: undefined, subject: undefined })];
+  const groups = closed(stopped, [past(5)], NOW);
+  assert.deepEqual(groups.map((g) => [g.name, g.over, ...g.things.map(text)]), [
+    ["Stopped", true, "Mail 1 | You stopped it, 9:41 AM. To sam@ortiz.example and 1 more", "Mail 2 | It did not leave, Yesterday. Gmail refused the mail. To sam@ortiz.example and 1 more", "Mail 3 | Iris does not know if it left, 9:41 AM. To sam@ortiz.example and 1 more", "A mail | You stopped it, 9:41 AM. Iris cannot read this draft"],
+    ["Sent", true, "Mail 5 | Sent, 9:41 AM. To sam@ortiz.example and 1 more"],
+  ]);
+  // The row of a mail that leaves while the person looks keeps its place and says it.
+  const seen = hold([...outbox(box([mail(5)]), NOW), ...closed([], [], NOW)], [...outbox(box([]), NOW), ...groups]);
+  assert.deepEqual([seen.groups.map((g) => [g.name, ...g.things.map(text)])[0], seen.moved], [["Leaves soon", "Mail 5 | Sent, 9:41 AM. To sam@ortiz.example and 1 more"], 1]);
+});
+
+test("a mail stands in one group of the Outbox, also when one of the answers is old", () => {
+  const past = (n) => ({ draft: `d-${n}`, at: "2026-11-17T09:41:00Z", reason: "Cancelled in the outbox.", readable: true, to: ["sam@ortiz.example"], cc: [], bcc: [], subject: `Mail ${n}` });
+  const at = (waits, stopped, sent) => once(outbox(box(waits.map((n) => mail(n))), NOW), closed(stopped.map(past), sent.map(past), NOW)).map((g) => [g.name, ...g.things.map((t) => t.id)]);
+  // The person sent a stopped mail again: the list of stopped mails is from before it.
+  assert.deepEqual(at([1, 2], [1, 3], [4]), [["Leaves soon", "d-1", "d-2"], ["Stopped", "d-3"], ["Sent", "d-4"]]);
+  // It left, and the two other lists are from before it.
+  assert.deepEqual(at([1], [1], [1]), [["Stopped"], ["Sent", "d-1"]]);
+  // Each mix of the three answers has each mail one time.
+  for (let mix = 0; mix < 512; mix++) {
+    const list = (n) => [1, 2, 3].filter((d) => (mix >> (3 * n + d - 1)) & 1);
+    const all = [list(0), list(1), list(2)];
+    const ids = at(...all).flatMap(([, ...rest]) => rest);
+    assert.deepEqual([...ids].sort(), [...new Set(all.flat())].sort().map((n) => `d-${n}`), `${mix}`);
+  }
+});
+
 test("one reason for all mails of a list stands above them, and else each mail that waits says its own", () => {
   const BCC = "Waits, because Iris did not check yet that Gmail hides Bcc";
   /** The words above the rows of the first page of Activity, and the second line of each row. */
@@ -107,7 +161,7 @@ test("while Iris makes no change at all, no mail counts down, and the list says 
   for (const [halt, why] of [["stopped", "Waits until you press Resume"], ["looks", "Waits until you choose “Follow my rules”"]])
     for (const on of [true, false]) {
       const rows = leaving(box(sends, on), NOW, halt);
-      assert.deepEqual([HELD[halt], reason(rows), below(rows, why).map(text)], [why, why, (on ? [1, 3, 2] : [1, 2, 3]).map((n) => `Mail ${n} | To sam@ortiz.example`)]);
+      assert.deepEqual([HELD[halt], reason(rows), below(rows, why).map(text)], [why, why, (on ? [1, 3, 2] : [1, 2, 3]).map((n) => `Mail ${n} | ${n === 2 ? "Waits, because Iris did not check yet that Gmail hides Bcc. " : ""}To sam@ortiz.example`)]);
       // Each mail keeps its group: the one title above all of them moves no row.
       assert.deepEqual(outbox(box(sends, on), NOW, halt).map((g) => g.name), outbox(box(sends, on), NOW).map((g) => g.name));
       assert.equal(headline([], rows), "No mail leaves now.");
@@ -191,12 +245,52 @@ test("a day has one name, in the zone of the owner", () => {
   access.zone = "America/Los_Angeles";
   assert.equal(day("2026-11-17T05:00:00Z", NOW), "Yesterday");
   access.zone = "Europe/London";
-  const got = history(fixtures.ledger.entries, 4, NOW);
+  const got = history(fixtures.ledger, undefined, 4, NOW);
   assert.deepEqual(got.map((g) => [g.name, g.things.length]), [["Today", 5], ["Yesterday", 3], ["Sun, Nov 15", 2], ["Sat, Nov 14", 1]]);
   assert.equal(text(got[0].things[4]), "4 things hidden from your brief | By your rules");
   // What the rules hide is of now, also on a day with no change.
-  assert.deepEqual(history([entry({})], 1, NOW).map((g) => g.name), ["Today", "Sun, Nov 15"]);
-  assert.deepEqual(history([], 0, NOW), []);
+  assert.deepEqual(history({ entries: [entry({})], next: null }, undefined, 1, NOW).map((g) => g.name), ["Today", "Sun, Nov 15"]);
+  assert.deepEqual(history(undefined, undefined, 0, NOW), []);
+});
+
+test("a job that ended stands with the changes of its day, by the time of its end", () => {
+  const done = page([
+    job(3, { state: "done", end: "complete", updated: "2026-11-17T09:30:00Z" }), job(9, { state: "done", end: "cancel", updated: "2026-11-17T08:30:00Z" }),
+    job(1, { state: "done", end: "complete", updated: "2026-11-16T09:00:00Z" }),
+  ]);
+  const steps = { entries: [["l-2", "2026-11-17T09:00:00Z"], ["l-1", "2026-11-15T09:00:00Z"]].map(([id, at]) => entry({ id, at })), next: null };
+  assert.deepEqual(history(steps, done, 0, NOW).map((g) => [g.name, ...g.things.map((t) => t.id)]), [["Today", "j-3", "l-2", "j-9"], ["Yesterday", "j-1"], ["Sun, Nov 15", "l-1"]]);
+  assert.deepEqual(history(undefined, done, 0, NOW)[0].things.map(text), ["Goal 3 | Job done, 9:30 AM", "Goal 9 | You ended this job, 8:30 AM"]);
+});
+
+test("the days have no hole: a row shows only when each newer row is there too", () => {
+  // Property: for any two lists that come in parts, the rows are the newest ones of all of them.
+  const at = (n) => new Date(NOW.getTime() - n * 3_600_000).toISOString();
+  for (let mix = 0; mix < 128; mix++)
+    for (const part of [1, 2, 3, 7]) {
+      const kind = Array.from({ length: 7 }, (_, n) => (mix >> n) & 1);
+      const all = kind.map((k, n) => (k ? job(n, { state: "done", end: "complete", updated: at(n) }) : entry({ id: `l-${n}`, at: at(n) })));
+      const of = (k) => all.filter((_, n) => kind[n] === k);
+      const next = (k) => (of(k).length > part ? "more" : null);
+      const got = history({ entries: of(0).slice(0, part), next: next(0) }, { jobs: of(1).slice(0, part), next: next(1) }, 0, NOW).flatMap((g) => g.things.map((t) => t.id));
+      assert.deepEqual(got, all.slice(0, got.length).map((t) => t.id));
+      assert.ok(got.length >= Math.min(part, 7));
+    }
+  // Property: for any clock of the engine and any parts, one more part only adds rows below, and at the end each row is there.
+  for (let mix = 0; mix < 4 ** 6; mix += 5) {
+    const hour = (k) => Math.floor(mix / 4 ** k) % 4;
+    const entries = [0, 1, 2, 3].map((k) => entry({ id: `l-${9 - k}`, at: at(12 * hour(k) - 6) }));
+    const ends = [0, 1, 2].map((n) => 12 * n - 6 + 6 * (hour(n + 3) % 3)).sort((a, b) => a - b).map((h, n) => job(n, { state: "done", end: "complete", updated: at(h) }));
+    let was = [];
+    for (let n = 1; n <= 4; n++) {
+      const days = history({ entries: entries.slice(0, n), next: n < 4 ? "more" : null }, { jobs: ends.slice(0, n), next: n < 3 ? "more" : null }, 0, NOW);
+      const got = days.flatMap((g) => g.things.map((t) => `${g.name} ${t.id}`));
+      assert.deepEqual(got.slice(0, was.length), was);
+      assert.equal(new Set(days.map((g) => g.name)).size, days.length);
+      was = got;
+    }
+    assert.equal(was.length, 7);
+  }
 });
 
 test("the list does not move: a row keeps its place, and a new thing waits", () => {

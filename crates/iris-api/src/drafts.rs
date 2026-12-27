@@ -5,7 +5,9 @@
 use std::io::Write;
 use std::ops::Range;
 
-use iris_changeset::{action_content, draft_marks, outside_marks, Field, Mark};
+use iris_changeset::{
+    action_content, alikes, draft_marks, marked_in, outside_marks, Alike, Field, Mark,
+};
 use iris_store::{format_id, Kind, Store};
 use rusqlite::{Connection, OptionalExtension};
 use serde_json::{json, Value};
@@ -110,9 +112,16 @@ fn next_draft(
                 .filter(|m| flags.iter().any(|f| f == m.flag))
                 .collect();
             // `outside_thread` marks each address that is not in the thread
-            // (issue 462), by the same rule as the submit.
+            // (issue 462), by the same rule as the submit. For an author with
+            // no mark, it marks only the address that can stand for one of
+            // the conversation (issue 1261).
+            let alike = alikes(c, action, &account, &content).map_err(store_error)?;
             if flags.iter().any(|f| f == "outside_thread") {
-                marks.extend(outside_marks(c, action, &content).map_err(store_error)?);
+                if marked_in(c, changeset).map_err(store_error)? {
+                    marks.extend(outside_marks(c, action, &content).map_err(store_error)?);
+                } else {
+                    marks.extend(alike.iter().filter(|a| !a.new).map(Alike::mark));
+                }
             }
             let people = |list: &[String], field: fn(usize) -> Field| -> Vec<Value> {
                 list.iter()
@@ -123,21 +132,23 @@ fn next_draft(
                             .filter(|m| m.field == field(i))
                             .map(|m| m.flag)
                             .collect();
-                        if on.is_empty() {
-                            json!({"address": a})
-                        } else {
-                            json!({"address": a, "flags": on})
+                        let mut one = json!({"address": a});
+                        if !on.is_empty() {
+                            one["flags"] = on.into();
                         }
+                        // Only next to a warning: it says more about it.
+                        if let Some(l) = alike.iter().find(|l| l.field == field(i)) {
+                            if one.get("flags").is_some() {
+                                one["like"] = l.like.as_str().into();
+                            }
+                        }
+                        one
                     })
                     .collect()
             };
             v["readable"] = true.into();
             if let (Some(draft), "send") = (draft, verb.as_str()) {
-                let (change, newer_mail) = crate::write::change(store, c, draft, action, now_ms)?;
-                v["change"] = change.into();
-                if newer_mail {
-                    v["newer_mail"] = true.into();
-                }
+                crate::write::change(store, c, draft, action, now_ms)?.tell(&mut v);
             }
             v["to"] = people(&content.to, Field::To).into();
             v["cc"] = people(&content.cc, Field::Cc).into();

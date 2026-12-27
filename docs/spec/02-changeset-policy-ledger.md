@@ -73,7 +73,7 @@ not have the label `SPAM` or `TRASH`.
 | `skip` | feed item | reason | none (Iris state) | set the old value (below) | 5 |
 | `mute` | conversation | reason | none (Iris state) | set the old value (below) | 5 |
 | `dismiss` | signal | reason | none (Iris state) | set the old value (below) | 5 |
-| `draft` | one thread (a reply), one account (`a-N`, a new mail), or one Gmail draft of Iris (`d-N`, a change by the person, since `iris/1.3`) | recipients, subject, text | `drafts.create`, or `drafts.update` for a change (section 7.5) | a create: none, because Iris never deletes a draft. A change: `drafts.update` with the old content (`docs/specs/2026-11-25-draft-change.md`) | 3 |
+| `draft` | one thread (a reply), one account (`a-N`, a new mail), or one Gmail draft of Iris (`d-N`, a change by the person, since `iris/1.3`) | recipients, subject, text | `drafts.create`, or `drafts.update` for a change (section 7.5) | a create: none. The person can move the draft to the trash of the mailbox: the verb `trash` on its message (`docs/specs/2026-12-27-delete-a-draft.md`). Iris never deletes a draft for good. A change: `drafts.update` with the old content (`docs/specs/2026-11-25-draft-change.md`) | 3 |
 | `send` | one draft (`d-N`) | none | `drafts.send`, after the hold (section 7.5) | none: final after the hold | 3 |
 | `nudge` | commitment `owed_to_you` | none | makes a `draft` action, then a `send` action | as `draft` and `send` | not built (decision D8, section 7.5) |
 | `wait` | thread, or a date | until | none | not applicable | 5 |
@@ -279,7 +279,7 @@ documents in `schema/examples/` (files `changeset*.json`).
 | `held` | A send in the held outbox (release 3). | `applied`, `failed`, `cancelled` (a withdraw), `expired`, `denied` (by `engine`: the draft changed or is gone, `docs/specs/2026-11-16-send.md`; by `person`: the cancel in the outbox, `docs/specs/2026-11-17-held-outbox.md`) |
 | `applied` | The provider accepted the change. The ledger has the entry. | `undone` |
 | `failed` | The provider refused it, or recovery could not confirm each message. The ledger lists the messages that changed. | `undone`, only when the ledger lists one or more changed messages |
-| `denied` | The policy, a hard limit or a person refused it. `reason` says why. | none |
+| `denied` | The policy, a hard limit or a person refused it. `reason` says why. | `in_review`, only when the person takes back a "no" of the person (`docs/specs/2026-12-27-ways-back.md`) |
 | `expired` | No decision or no apply in 14 days after submit (section 5.5). | none |
 | `cancelled` | The author withdrew the changeset. A person who cancels a held send denies it (`denied` by `person`). | none |
 | `replaced` | A new revision replaced the action before a decision. | none |
@@ -295,7 +295,7 @@ The engine adds flags. An author cannot remove a flag.
 | Flag | When |
 |---|---|
 | `new_recipient` | A `draft` or a `send` goes to an address that the owner never sent mail to. |
-| `outside_thread` | A `draft` or a `send` goes to an address that is not in the thread, and its author read mail that you did not send (`docs/specs/2026-11-17-hostile-input-limits.md`). |
+| `outside_thread` | A `draft` or a `send` goes to an address that is not in the thread, and its author read mail that you did not send (`docs/specs/2026-11-17-hostile-input-limits.md`). For each author: the address can stand for one of the thread that gets no copy (`docs/specs/2026-11-17-send-checks.md`, section 5). |
 | `money` | The text of a draft names an amount of money (`docs/specs/2026-11-17-send-checks.md`). |
 | `date` | The text of a draft names a date (`docs/specs/2026-11-17-send-checks.md`). |
 | `attachment` | The text refers to an attachment, and the draft has no attached file. |
@@ -430,6 +430,7 @@ section 5.1) keep other users out.
 | A changeset state that does not agree with its actions | A reader sees a closed changeset with an open action | The triggers write the state from the actions, and refuse any other value. Only a withdraw writes `withdrawn`. |
 | The submit of a new revision while older actions are `proposed` or `in_review` | An action that the author revised gets an approval | The trigger `changeset_submit` replaces them in the same write. Only that submit replaces an action, with no check of the clock (the marker `changeset.replacing` is set once for each revision, in its submit): an older action that comes back to review after the submit stays for the person. |
 | A new revision with a new reason | The reason that the person saw for an older revision is lost | The table `changeset_revision` keeps the reason and the submit time of each submitted revision. Its rows do not change. |
+| A new revision by another agent than the author of the changeset (a later session of the same job) | A page names the wrong agent | The table `changeset_revision_agent` (migration 82) keeps the agent that submitted each revision. Its rows do not change. A revision with no row has no name in the job, if more than one agent worked on the job. |
 | A withdraw that does not name who withdrew, a `withdrawn_by` on a changeset that is not withdrawn (also at insert), or a later change of `withdrawn_by` | The document names the wrong actor | The CHECK of the column and the triggers `changeset_withdraw_by` and `changeset_withdrawn_by` (migration 51) refuse the write. |
 | A withdraw while an action is open | A withdrawn changeset applies an action | The trigger `changeset_withdraw` cancels each open action and each draft action in the same write. A withdrawn changeset stays withdrawn. |
 | A withdraw while the ledger has a row in `writing` for an action (section 5.5) | The provider changed the messages, and recovery cannot record the result | The trigger `changeset_withdraw` (migration 11) keeps such an action `approved`. The trigger `action_state` then allows only `applied` or `failed`, as the row ends. Migration 11 replaces the mark `applying` of migration 9 with the row. |
@@ -596,11 +597,15 @@ An `allow` rule never matches an action with no message.
   of a rule that an earlier active policy removed, and the brief names the
   line. The status of the file shows the same error before a confirmation.
 - When the person changes the policy in the web client (a change of `mode`,
-  an accepted proposal or the removal of a rule), the engine writes the file
-  and makes it the active policy in one step. The engine starts from the text
-  of the active policy, changes only the lines of that change, and keeps all
-  other text and comments. If the file on disk is not the same as the active
-  policy, the person first confirms or discards that difference.
+  an accepted proposal, or a rule that the person adds, edits or removes),
+  the engine writes the file and makes it the active policy in one step. The
+  engine starts from the text of the active policy, changes only the lines of
+  that change, and keeps all other text and comments. For a rule that the
+  person adds or edits, the engine reads the new text again before the write.
+  If the result is not the active policy with that one change, it writes
+  nothing (`docs/specs/2026-12-27-write-a-rule-in-the-page.md`). If the file
+  on disk is not the same as the active policy, the person first confirms or
+  discards that difference.
   A discard names the file that the person saw, and another file stays. So
   does a file that Iris cannot read or that is too large, because nobody can
   name it.
@@ -721,9 +726,15 @@ changes:
 - It reads the newest 2,000 actions of an author other than `person`, with
   the verb `archive`, `read`, `unread`, `inbox` or `trash`, that the person
   approved (the states `approved`, `held`, `applied` and `failed`) or
-  refused (`denied` by the person, or `undone`). `label` and `unlabel` are
-  not in the list, because a rule cannot name the label. The state verbs
-  change items, not mail.
+  refused (`denied` by the person, or `undone`). When the person takes back some
+  mails of an `applied` or `failed` action, these mails are a refusal, and the
+  others stay as they were. Each mail that went back is a refusal of its own, so
+  mails of different senders are a refusal for each of these senders. When the
+  person takes the undo of a mail back, the mail counts again as it did before the
+  undo, also if its action stays `undone`: an approval if the person approved the
+  action, and nothing if a rule approved it, because the rule already covers that
+  mail. `label` and `unlabel` are not in the list, because a
+  rule cannot name the label. The state verbs change items, not mail.
 - A candidate is one verb and one condition: the `sender` address, the
   `sender` domain (`@` and the domain of the address) or the `sender_kind`
   that each message of one approved action has. An action on
@@ -1057,7 +1068,9 @@ applies it.
    state, and the person can undo it again: the next undo skips each
    message that is back, and its action 2 archives each message that an
    earlier `untrash` changed. The result of the undo counts the skipped
-   messages as unchanged. The same rule applies to `restore`: a `restore`
+   messages as unchanged. If step 2 of the undo of a `trash` left a message
+   in the inbox, because a later change stands on it, the first entry also
+   keeps its state. The same rule applies to `restore`: a `restore`
    that changed no item keeps the state entry open.
 
 6. The person can undo some messages of an entry
@@ -1067,7 +1080,9 @@ applies it.
    with these differences:
    - A message is *back* when the newest confirmed change of it in the chain
      of undos of the entry is an undo of the entry (the view
-     `ledger_message_back`). No undo of the entry, also not a whole undo,
+     `ledger_message_back`). If the trash took the message from outside the
+     inbox, step 2 must also confirm or read that the message is out of the
+     inbox and out of the trash (`ledger_undo_in_place`). No undo of the entry, also not a whole undo,
      changes a message that is back.
    - Two part undos of one entry can be open at the same time, if they have
      no message in common. An undo of the entry while part undos are open is
@@ -1179,7 +1194,9 @@ outbox. The verb `nudge` is not built (decision D8). `docs/specs/2026-11-16-send
   send of the same draft.
 - The undo of a `draft` action that changes a draft restores the old
   content of the draft. It never deletes a draft of the person. So a
-  draft create has no undo. `docs/specs/2026-11-25-draft-change.md`
+  draft create has no undo. A delete by the person is a `trash` of the message
+  of the draft, with the undo of a `trash`
+  (`docs/specs/2026-12-27-delete-a-draft.md`). `docs/specs/2026-11-25-draft-change.md`
   (decision D6) defines the change of a Gmail draft and its undo
   together.
 - Each verb records its result in the ledger and has a crash test.
@@ -1457,6 +1474,10 @@ policy. The one exception is the model budget of release 1 (section 8.1). The en
 - The engine refuses a request whose `Host` header is not the bound address,
   and a request whose `Origin` header is another origin. So a web page cannot
   send a request to the engine, also through DNS rebinding.
+- One path needs no web secret: `GET /oauth/callback`, the redirect of a mail
+  provider after a sign-in that the person started in the page. Its `Host` is
+  checked, and its proof is the OAuth `state` of 256 random bits, which works
+  one time (`docs/specs/2026-12-27-sign-in-from-the-page.md`).
 
 The engine trusts the OS user that runs it. A process of that user outside a
 sandbox can read the data folder: the key, `iris.db`, the policy file and the
@@ -1573,7 +1594,8 @@ another OS user, if it must not approve. The documentation must say this.
   `drafts.create` and `drafts.send`, and does not allow a permanent delete of
   a message (Gmail scopes page, checked on 2026-11-15). It allows
   `drafts.delete`, which is a permanent delete of a draft, so the release 3
-  specification must not delete a draft of the person.
+  specification must not delete a draft of the person. A delete in Iris moves
+  the draft to the trash with `messages.trash`.
 - One person uses one install. The policy has no users and no roles.
 - The person reviews in the web client. There is no review in the terminal
   and none by mail.

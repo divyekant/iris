@@ -6,7 +6,8 @@
 //!
 //! Supported: `users.getProfile`, `users.labels.list`, `users.labels.get`,
 //! `users.messages.list` (paging, `labelIds`, `includeSpamTrash`, and `q`
-//! only as `rfc822msgid:<id>`), `users.messages.get` (`raw`, `metadata`,
+//! only as `rfc822msgid:<id>` or as `from:me to:<address> after:<seconds>`,
+//! with `cc:` or `bcc:` for `to:`), `users.messages.get` (`raw`, `metadata`,
 //! `minimal`), `users.messages.send`, `users.drafts.create`,
 //! `.get` (`raw`), `.list` (`q` as above), `.update` and `.send`,
 //! `users.messages.batchModify`, `users.messages.trash`,
@@ -316,7 +317,7 @@ impl Store {
     }
 
     fn draft_json(&self, id: &str, i: usize) -> Value {
-        json!({ "id": id, "message": { "id": gmail_id(i as u64), "threadId": self.msgs[i].thread, "labelIds": ["DRAFT"] } })
+        json!({ "id": id, "message": { "id": gmail_id(i as u64), "threadId": self.msgs[i].thread, "labelIds": self.msgs[i].labels } })
     }
 
     /// True if the `Message-ID` of message `i` is `want` (with or without
@@ -647,6 +648,8 @@ fn router(store: Shared) -> Router {
             get(get_draft).put(update_draft),
         )
         .layer(middleware::from_fn_with_state(store.clone(), log_and_fail))
+        // The default of axum is 2 MB. Gmail takes a larger message.
+        .layer(axum::extract::DefaultBodyLimit::max(64 * 1024 * 1024))
         .with_state(store)
 }
 
@@ -765,6 +768,18 @@ struct Params {
     metadata_headers: Vec<String>,
     /// The `Message-ID` of `q=rfc822msgid:<id>`.
     rfc822msgid: Option<String>,
+    /// The field, the address and the seconds of
+    /// `q=from:me to:<address> after:<seconds>`.
+    sent_to: Option<(String, String, i64)>,
+}
+
+/// The parts of the search `from:me to:<address> after:<seconds>`.
+fn sent_to(q: &str) -> Option<(String, String, i64)> {
+    let mut w = q.strip_prefix("from:me ")?.split(' ');
+    let (field, address) = w.next()?.split_once(':')?;
+    let after = w.next()?.strip_prefix("after:")?.parse().ok()?;
+    let ok = matches!(field, "to" | "cc" | "bcc") && !address.is_empty() && w.next().is_none();
+    ok.then(|| (field.to_string(), address.to_string(), after))
 }
 
 impl Params {
@@ -795,12 +810,15 @@ impl Params {
                     Some(id) if !id.trim().is_empty() && !id.contains(char::is_whitespace) => {
                         p.rfc822msgid = Some(id.to_string())
                     }
-                    _ => {
-                        return Err(error(
-                            StatusCode::BAD_REQUEST,
-                            "The fake supports only q=rfc822msgid:<id>.",
-                        ))
-                    }
+                    _ => match sent_to(&value) {
+                        Some(q) => p.sent_to = Some(q),
+                        None => {
+                            return Err(error(
+                                StatusCode::BAD_REQUEST,
+                                "The fake does not support this search.",
+                            ))
+                        }
+                    },
                 },
                 _ => {}
             }
@@ -955,6 +973,16 @@ async fn list(
                 && p.rfc822msgid
                     .as_ref()
                     .is_none_or(|q| s.has_message_id(i, q))
+                && p.sent_to.as_ref().is_none_or(|(field, address, after)| {
+                    let has = |name: &str, want: &str| {
+                        headers_of(&s.raw(i)).iter().any(|(n, v)| {
+                            n.eq_ignore_ascii_case(name)
+                                && v.to_ascii_lowercase().contains(&want.to_ascii_lowercase())
+                        })
+                    };
+                    // `after` leaves out its own second, as at Gmail.
+                    m.date_ms / 1000 > *after && has("from", &s.address) && has(field, address)
+                })
         })
         .collect();
     let items = matches
@@ -1128,9 +1156,8 @@ async fn batch_modify(
     StatusCode::NO_CONTENT.into_response()
 }
 
-/// shortcut: the fake trash adds `TRASH` and removes `INBOX`; check the
-/// real label effect at Gmail before a test depends on `INBOX` after it
-/// (issue #172).
+/// The trash adds `TRASH` and removes `INBOX`, as at Gmail (a check with one
+/// mail on the owner's Mac, 2026-12-27, issue #172).
 async fn trash(
     State(s): State<Shared>,
     Path((user, id)): Path<(String, String)>,
@@ -1525,7 +1552,17 @@ async fn send_draft(
     }
     s.msgs[old].deleted = true;
     s.record(old, Kind::Deleted, Vec::new());
-    let i = s.add(raw, thread, BTreeSet::from(["SENT".to_string()]));
+    // Real Gmail sets one more `Message-ID` at the send (send check of issue
+    // #302), and the time of the message is the time of the send.
+    let n = 5_000_000_000 + s.msgs.len() as u64;
+    let i = s.add(
+        gmail_draft_form(&raw, n),
+        thread,
+        BTreeSet::from(["SENT".to_string()]),
+    );
+    s.msgs[i].date_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() as i64 * 1000);
     Json(json!({ "id": gmail_id(i as u64), "threadId": s.msgs[i].thread, "labelIds": ["SENT"] }))
         .into_response()
 }

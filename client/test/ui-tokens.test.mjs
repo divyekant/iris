@@ -1,5 +1,5 @@
-// Checks the design tokens of the new look (src/ui/tokens.css) against .kalos.yaml, the
-// contrast of each text on each surface, and the sizes in the CSS of the new look.
+// Checks the design tokens of Iris (src/ui/tokens.css) against .kalos.yaml, the
+// contrast of each text on each surface, and the sizes in the CSS of Iris.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
@@ -8,7 +8,7 @@ import { contrast, blend, cssPalette, kalosPalette } from "./palette.mjs";
 const css = readFileSync(new URL("../src/ui/tokens.css", import.meta.url), "utf8");
 const AA = 4.5;
 
-for (const name of ["look_dark", "look_light"]) {
+for (const name of ["dark", "light"]) {
   const colors = cssPalette(css, name);
 
   test(`${name} in tokens.css agrees with .kalos.yaml`, () => {
@@ -46,6 +46,28 @@ for (const name of ["look_dark", "look_light"]) {
   });
 }
 
+// The project site and the start pages of the Mac app do not load the client, so each one has a copy of the values.
+test("the project site and the Mac app have the colors of the client", () => {
+  const [dark, light] = ["dark", "light"].map((name) => cssPalette(css, name));
+  const read = (path) => readFileSync(new URL(`../../${path}`, import.meta.url), "utf8");
+  const values = (text) => Object.fromEntries([...text.matchAll(/--([\w-]+):\s*(#\w+);/g)].map(([, key, value]) => [key.replace(/^color-/, "").replaceAll("-", "_"), value]));
+  assert.deepEqual(values(read("docs/site.css")), { bg: dark.page, text: dark.text, muted: dark.text_muted, link: dark.primary });
+  for (const page of ["index", "missing"]) {
+    const [first, second] = read(`apps/mac/ui/${page}.html`).split("@media (prefers-color-scheme: light)");
+    for (const [text, palette] of [[first, dark], [second, light]]) {
+      const { primary, on_primary, page, text: ink, text_muted } = palette;
+      assert.deepEqual(values(text), { primary, on_primary, page, text: ink, text_muted });
+    }
+  }
+});
+
+test("the bar of the browser has the color of the list, and the mark in the tab has the colors of Iris", () => {
+  const html = readFileSync(new URL("../index.html", import.meta.url), "utf8");
+  const [dark, light] = ["dark", "light"].map((name) => cssPalette(css, name));
+  assert.deepEqual([...html.matchAll(/name="theme-color" content="(#\w+)"( media="[^"]+")?/g)].map((m) => [m[1], !!m[2]]), [[light.list, true], [dark.list, false]]);
+  assert.deepEqual([...new Set([...html.matchAll(/'%23(\w+)'/g)].map((m) => `#${m[1]}`))].sort(), [dark.page, dark.primary].sort());
+});
+
 const dir = new URL("../src/ui/", import.meta.url);
 const files = readdirSync(dir, { recursive: true }).filter((f) => /\.(svelte|css)$/.test(f));
 const styles = (f) => {
@@ -53,7 +75,7 @@ const styles = (f) => {
   return (f.endsWith(".css") ? text : (text.match(/<style>([\s\S]*)<\/style>/)?.[1] ?? "")).replace(/\/\*[\s\S]*?\*\//g, "");
 };
 
-test("each size in the CSS of the new look is on the grid", () => {
+test("each size in the CSS of Iris is on the grid", () => {
   assert.ok(files.length > 3);
   for (const f of files)
     for (const [text, size] of styles(f).matchAll(/(?<![\w.#-])(\d*\.?\d+)px/g)) {
@@ -63,18 +85,11 @@ test("each size in the CSS of the new look is on the grid", () => {
     }
 });
 
-test("each token that the new look uses exists, and each font size is from the scale", () => {
+test("each token that the client uses exists, and each font size is from the scale", () => {
   const known = new Set([...css.matchAll(/(--[\w-]+):/g)].map((m) => m[1]));
   for (const f of files) {
     const own = new Set([...styles(f).matchAll(/(--[\w-]+):/g)].map((m) => m[1]));
     for (const [, name] of styles(f).matchAll(/var\((--[\w-]+)/g)) assert.ok(known.has(name) || own.has(name), `${f}: ${name}`);
     if (f !== "tokens.css") for (const [text] of styles(f).matchAll(/font-size: [^;]+/g)) assert.match(text, /var\(--font-size-/, f);
   }
-});
-
-// The two looks have tokens with the same name. A build with both in one page would mix them.
-test("the new look uses no CSS of the old look", () => {
-  for (const f of readdirSync(dir, { recursive: true }).filter((f) => /\.(svelte|ts)$/.test(f)))
-    for (const [, from] of readFileSync(new URL(f, dir), "utf8").matchAll(/(?:from|import) "((?:\.\.\/)+[^"]+)"/g))
-      if (!new URL(from, new URL(f, dir)).href.startsWith(dir.href)) assert.doesNotMatch(from, /\.css$|views\/|\.svelte$/, `${f} loads ${from}`);
 });

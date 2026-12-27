@@ -29,6 +29,13 @@ pub struct Notice {
     /// For a mail that is not checked yet (issue #1045), the sender and the
     /// subject are empty: the notice shows no words of such a mail.
     pub message: Option<MessageSummary>,
+    /// The job of an open job notice, with its question of now: the job document
+    /// without `events`, as `/api/jobs` gives it (issue 1335).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub asks: Option<serde_json::Value>,
+    /// The day until which the person set the job of the notice aside.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub away: Option<String>,
 }
 
 /// One page of [`notices`].
@@ -95,16 +102,38 @@ pub fn notices_after(store: &Store, after: i64, limit: i64) -> Result<NoticePage
     })?)
 }
 
+fn job_error(e: iris_job::Error) -> iris_store::Error {
+    match e {
+        iris_job::Error::Store(e) => e,
+        e => iris_store::Error::Query(e.to_string()),
+    }
+}
+
 fn shape(
     c: &rusqlite::Connection,
     list: Vec<iris_policy::notice::Notice>,
 ) -> iris_store::Result<Vec<Notice>> {
     let mut out = Vec::new();
+    let away = match list.iter().any(|n| n.job_id.is_some()) {
+        true => crate::later::away(c, "'j'", crate::now_ms())?,
+        false => Default::default(),
+    };
     for n in list {
+        let asks = match n.job_id {
+            Some(j) => Some(iris_job::get_in(c, j).map_err(job_error)?),
+            None => None,
+        }
+        .filter(|j| j.state == iris_job::State::NeedsYou && j.question.is_some());
+        let job = n.job_id.map(iris_job::format_job_id);
         out.push(Notice {
+            asks: asks.as_ref().map(iris_job::job_json),
+            away: job
+                .as_ref()
+                .and_then(|j| away.get(j)?.as_str())
+                .map(String::from),
             id: format_id(Kind::Notice, n.id),
             rule: n.rule,
-            job: n.job_id.map(iris_job::format_job_id),
+            job,
             rule_name: n.rule_name,
             title: n.title,
             text: n.text,
@@ -150,8 +179,10 @@ pub fn notice(store: &Store, id: &str) -> Result<Option<OneNotice>> {
 }
 
 /// Takes back [`notice_done`]. Gives the notice, or `None` as [`notice`] does.
+/// [`Error::Conflict`] when its watches would wait again and 100 watches wait already.
 pub fn notice_reopen(store: &Store, id: &str) -> Result<Option<OneNotice>> {
-    if !iris_policy::notice::reopen(store, row(id)?)? {
+    let there = iris_policy::notice::reopen(store, row(id)?);
+    if !there.map_err(crate::watch::refused)? {
         return Ok(None);
     }
     notice(store, id)
@@ -164,7 +195,14 @@ fn row(id: &str) -> Result<i64> {
     }
 }
 
-/// Marks a notice done by its `n-` ID. Gives false if there is no such notice.
-pub fn notice_done(store: &Store, id: &str, now_ms: i64) -> Result<Option<bool>> {
-    Ok(iris_policy::notice::done(store, row(id)?, now_ms)?)
+/// Marks a notice done by its `n-` ID, with each watch of its mail. Gives the IDs of what
+/// this call ended, or `None` if there is no such notice.
+pub fn notice_done(store: &Store, id: &str, now_ms: i64) -> Result<Option<Vec<String>>> {
+    Ok(iris_policy::notice::done(store, row(id)?, now_ms)?.map(ids))
+}
+
+/// The ID of each thing that an answer of the person ended.
+pub(crate) fn ids(ended: Vec<(Kind, i64)>) -> Vec<String> {
+    let id = |(kind, row)| format_id(kind, row);
+    ended.into_iter().map(id).collect()
 }

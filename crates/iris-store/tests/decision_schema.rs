@@ -44,7 +44,7 @@ fn an_old_store_keeps_its_answers_and_its_watches() {
     }
     let s = Store::open(&dir).unwrap();
     s.write(|tx| {
-        assert_eq!(iris_store::schema_version(tx)?, 81);
+        assert_eq!(iris_store::schema_version(tx)?, 90);
         let rows: Vec<(i64, String, i64)> = tx
             .prepare("SELECT sender_id, decision, at FROM sender_decision ORDER BY id")?
             .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
@@ -70,5 +70,51 @@ fn an_old_store_keeps_its_answers_and_its_watches() {
     })
     .unwrap();
     assert_eq!(s.watches().unwrap().len(), 1);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// Migration 87 gives an older withdraw the time of the actions that it
+/// cancelled. A withdraw that cancelled nothing has no time, so it gets no row.
+#[test]
+fn an_old_withdraw_gets_the_time_of_its_cancelled_actions() {
+    let dir = std::env::temp_dir().join(format!("iris-withdrawal-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    drop(Store::open(&dir).unwrap());
+    let db = dir.join("iris.db");
+    fs::remove_file(&db).unwrap();
+    {
+        let c = Connection::open(&db).unwrap();
+        let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        for n in 1..=84 {
+            let sql = fs::read_to_string(src.join(format!("schema_{n}.sql"))).unwrap();
+            c.execute_batch(&sql).unwrap();
+        }
+        c.pragma_update(None, "user_version", 84).unwrap();
+        c.execute_batch(
+            "DROP TRIGGER changeset_insert; DROP TRIGGER action_insert;
+             INSERT INTO changeset(id, author_kind, created_at, state, withdrawn_by) VALUES
+               (1, 'triage', 1, 'withdrawn', 'person'),
+               (2, 'triage', 1, 'withdrawn', 'person'),
+               (3, 'triage', 1, 'open', NULL);
+             INSERT INTO changeset_action(changeset_id, revision, n, verb, targets, args,
+                                          state, decided_by, decided_at, reason) VALUES
+               (1, 1, 1, 'archive', '{}', '{}', 'cancelled', 'author', 40, 'r'),
+               (1, 1, 2, 'archive', '{}', '{}', 'denied', 'person', 90, 'r'),
+               (2, 1, 1, 'archive', '{}', '{}', 'denied', 'person', 50, 'r'),
+               (3, 1, 1, 'archive', '{}', '{}', 'denied', 'person', 60, 'r');",
+        )
+        .unwrap();
+    }
+    let s = Store::open(&dir).unwrap();
+    let rows: Vec<(i64, i64)> = s
+        .read(|c| {
+            Ok(
+                c.prepare("SELECT changeset_id, at FROM changeset_withdrawal")?
+                    .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+                    .collect::<rusqlite::Result<_>>()?,
+            )
+        })
+        .unwrap();
+    assert_eq!(rows, [(1, 40)]);
     let _ = fs::remove_dir_all(&dir);
 }

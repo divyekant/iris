@@ -1,8 +1,9 @@
 // The words of an account, and the ways to connect one. Iris signs in on the machine that runs it, so
 // each way ends with a command for that machine.
+import { iris } from "../access.svelte.ts";
 import type { Account } from "../api";
 import { shellArg, signIn } from "../format";
-import { copies } from "./settings";
+import { copies, some } from "./settings";
 
 const HOSTS: Record<string, string> = { gmail: "Gmail", outlook: "Outlook" };
 /** Where the mailbox is: "Gmail", or the domain of another provider. */
@@ -20,7 +21,7 @@ export function lead(a: Account): string {
   if (copies(a) === "failed") return `${a.mirror_ready_at ? "The last copy" : "The first copy"} failed. Iris tries again each minute.`;
   if (copies(a) === "first") return "Iris copies this mailbox now. Your brief has the mail that it copied so far.";
   if (copies(a) === "again") return "Iris copies this mailbox again now, to find each change.";
-  if (copies(a) === "part") return "Iris could not get each mail the last time. It looks for the others when it checks its copy.";
+  if (copies(a) === "part") return a.messages?.missing ? `Iris could not get ${some(a.messages.missing, "mail")} of this mailbox. It tries again each hour.` : "Iris could not get each mail the last time.";
   return "Up to date. Iris looks for new mail each minute.";
 }
 
@@ -33,7 +34,7 @@ export function todo(a: Account): Todo | undefined {
     return {
       title: "Let Iris change it",
       how: "Add the scope gmail.modify to your Google project. Then, on the machine that runs Iris, run this command with the client file of this account. " + `${FILE} ${AWAY}`,
-      command: "iris account add client.json --write",
+      command: iris("account add client.json --write"),
     };
 }
 
@@ -59,7 +60,7 @@ export const WAYS: Way[] = [
       { title: "Get the file", how: "Press Create client, select Desktop app, and download the file at once. Google shows its secret only one time. Give the file the name client.json.", to: `${GOOGLE}auth/clients` },
     ],
     last: `Run this command in the folder of the file. Google says that it did not check this app. That is normal, because the app is yours: press Advanced, then continue. ${AWAY}`,
-    command: () => "iris account add client.json",
+    command: () => iris("account add client.json"),
   },
   {
     value: "outlook",
@@ -75,13 +76,13 @@ export const WAYS: Way[] = [
         title: "Register an app",
         how: "Write any name, and select accounts in any directory and personal accounts. For the redirect, select “Public client/native” and paste this address. Then press Register.",
         to: "https://entra.microsoft.com/#view/Microsoft_AAD_RegisteredApps/ApplicationsListBlade",
-        copy: [["the address", "http://localhost"]],
+        copy: [["the address", "http://localhost/oauth/callback"]],
       },
       { title: "Allow Iris to use your mail", how: "Open API permissions, Microsoft Graph, Delegated. Add Mail.ReadWrite, Mail.Send, MailboxSettings.Read, User.Read and offline_access." },
       { title: "Paste the ID", how: "The Overview page shows it as “Application (client) ID”.", ask: [{ key: "id", label: "The ID from Microsoft", hint: "" }] },
     ],
     last: `Run this command, and sign in to Microsoft. For an app of only one directory, add --tenant with the ID of the directory. ${AWAY}`,
-    command: ({ id }) => `iris account add-outlook ${part(id, "client ID")}`,
+    command: ({ id }) => iris(`account add-outlook ${part(id, "client ID")}`),
   },
   {
     value: "imap",
@@ -101,6 +102,6 @@ export const WAYS: Way[] = [
     // `--` ends the options, so an address that starts with a dash stays an address.
     // `--user=` keeps a name that starts with a dash with its option.
     command: ({ address = "", server, user = "", port = "" }) =>
-      `iris account add-imap --host ${part(server, "server")} ${port.trim() ? `--port ${/^\d{1,5}$/.test(port.trim()) && +port > 0 && +port < 65536 ? port.trim() : "<port>"} ` : ""}${user.trim() ? `--user=${shellArg(user.trim())} ` : ""}${address.trim().startsWith("-") ? "-- " : ""}${part(address, "address")}`,
+      iris(`account add-imap --host ${part(server, "server")} ${port.trim() ? `--port ${/^\d{1,5}$/.test(port.trim()) && +port > 0 && +port < 65536 ? port.trim() : "<port>"} ` : ""}${user.trim() ? `--user=${shellArg(user.trim())} ` : ""}${address.trim().startsWith("-") ? "-- " : ""}${part(address, "address")}`),
   },
 ];

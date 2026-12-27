@@ -533,6 +533,14 @@ fn a_bcc_recipient_is_a_known_person() {
     );
     let cy = all.iter().find(|p| addrs(p) == ["cy@example.org"]).unwrap();
     assert_eq!(cy.name.as_deref(), Some("Cy Moss"));
+
+    // The file is damaged (spec 1 section 4.8): nobody reads it until a new
+    // fetch.
+    for (fetched, known) in [("NULL", 1), ("1", 3)] {
+        let sql = format!("UPDATE message SET fetched_at = {fetched}");
+        h.store.write(|tx| Ok(tx.execute_batch(&sql)?)).unwrap();
+        assert_eq!(h.people().len(), known, "{fetched}");
+    }
 }
 
 #[test]

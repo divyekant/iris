@@ -31,10 +31,10 @@ enum Filter {
 #[derive(Clone, Debug, PartialEq, Eq, Default)]
 pub struct Query {
     /// Words and phrases, as the person wrote them.
-    terms: Vec<String>,
+    pub(crate) terms: Vec<String>,
     filters: Vec<Filter>,
     /// The last term is the start of a word: see [`Query::parse_open`].
-    open: bool,
+    pub(crate) open: bool,
 }
 
 /// What a search looks for, without the way in which a person wrote it: two
@@ -147,7 +147,17 @@ impl Query {
         (!parts.is_empty()).then(|| parts.join(" "))
     }
 
-    pub(crate) fn run(&self, conn: &Connection, limit: u32) -> Result<Vec<i64>> {
+    /// The words as an FTS5 query for the search of the things and the jobs
+    /// (`thing_fts` and `job_fts`), with the rules of the mail search. `None`
+    /// when the search has no words, and when it has a filter: a filter is about
+    /// a mail, and a thing has no sender, no date of arrival and no label.
+    pub fn words(&self) -> Option<String> {
+        self.filters.is_empty().then(|| self.fts()).flatten()
+    }
+
+    /// The row IDs of the messages that match and are not gone, newest first,
+    /// at most `limit`.
+    pub fn run(&self, conn: &Connection, limit: u32) -> Result<Vec<i64>> {
         self.run_with(conn, limit, None)
     }
 
@@ -211,8 +221,10 @@ impl Query {
     /// `link_check` row (so the hostile checks ran), and mail that you got
     /// (`not_received!` in `lib.rs`: not hostile, no label `SENT`, not a
     /// draft or a copy).
-    /// It passes over each mail that gave a notice for the search of the row `watch`
-    /// already (`watch_mail`).
+    /// It passes over each mail that gave a notice already (`watch_mail`), for
+    /// this search or for another one. Only while a watch for another search still
+    /// has that mail, this watch gets it too: the two are one notice. A mail whose rule
+    /// notice the person is done with is over too.
     /// The lowest row ID is the first arrival.
     pub(crate) fn first_arrival(
         &self,
@@ -230,8 +242,12 @@ impl Query {
             " AND m.id > ?{a} AND m.internal_date >= ?{s}
               AND EXISTS (SELECT 1 FROM body b WHERE b.message_id = m.id)
               AND NOT {not_received}
-              AND NOT EXISTS (SELECT 1 FROM watch_mail k JOIN watch w ON w.search = k.search
-                               WHERE w.id = ?{w} AND k.message_id = m.id)
+              AND NOT EXISTS (SELECT 1 FROM watch_mail k WHERE k.message_id = m.id
+                AND (k.search = (SELECT search FROM watch WHERE id = ?{w})
+                     OR NOT EXISTS (SELECT 1 FROM watch o
+                                     WHERE o.message_id = m.id AND o.removed_at IS NULL)))
+              AND NOT EXISTS (SELECT 1 FROM notice n
+                               WHERE n.message_id = m.id AND n.done_at IS NOT NULL)
              ORDER BY m.id LIMIT 1",
             not_received = not_received!(),
         ));

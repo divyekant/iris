@@ -87,7 +87,7 @@ fn read_all(s: &Store) {
                  AND NOT EXISTS (SELECT 1 FROM message_label ml JOIN label l ON l.id = ml.label_id
                                  WHERE ml.message_id = m.id AND l.provider_id = 'DRAFT');
              CREATE TEMP TABLE checks AS SELECT message_id FROM link_check;
-             UPDATE message SET content_sha256 = (SELECT sha FROM raw WHERE raw.id = message.id)
+             UPDATE message SET fetched_at = 1, content_sha256 = (SELECT sha FROM raw WHERE raw.id = message.id)
                WHERE id IN (SELECT id FROM was);
              DROP TABLE raw;
              -- The test state stays: the same link checks and understanding.
@@ -196,6 +196,7 @@ async fn a_press_writes_the_mail_after_its_warnings() {
     assert_eq!(v["flags"], json!(["new_recipient"]));
     assert_eq!(v["error"], "Look at the warnings, then press Send again.");
     assert_eq!(v["new_recipients"], new_mail(KEY, json!([]))["to"]);
+    assert_eq!(v["alike"], json!([]));
     assert_eq!(count(&s, "SELECT count(*) FROM changeset"), 0);
     let (code, v) = call(
         &s,
@@ -249,6 +250,24 @@ async fn a_press_writes_the_mail_after_its_warnings() {
         st,
         json!({"state": "stopped", "reason": "Cancelled in the outbox.", "draft": "d-1",
                "change": "update"})
+    );
+}
+
+/// A press on a reply to an address that looks like the one of the
+/// conversation: the 409 names both (issue 1261).
+#[tokio::test]
+async fn a_press_names_the_address_that_a_new_one_looks_like() {
+    let dir = temp("alike");
+    let s = store(&dir);
+    read_all(&s);
+    let reply = json!({"thread": "t-1", "parent": "m-2", "to": ["pryia@example.com"], "cc": [],
+                       "body": "Hi.\n", "key": KEY, "flags": []});
+    let (code, v) = call(&s, "POST", "/api/write", Some(reply)).await;
+    assert_eq!(code, StatusCode::CONFLICT, "{v}");
+    assert_eq!(v["flags"], json!(["new_recipient"]));
+    assert_eq!(
+        v["alike"],
+        json!([{"address": "pryia@example.com", "like": "priya@example.com"}])
     );
 }
 
@@ -542,7 +561,7 @@ async fn a_reply_to_old_mail_reads_reply_to_from_the_raw_content() {
         .unwrap();
     s.write(|tx| {
         Ok(tx.execute(
-            "UPDATE message SET content_sha256 = ?1 WHERE id = 2",
+            "UPDATE message SET content_sha256 = ?1, fetched_at = 1 WHERE id = 2",
             [&sha],
         )?)
     })
@@ -558,10 +577,21 @@ async fn a_reply_to_old_mail_reads_reply_to_from_the_raw_content() {
     .unwrap();
     let (_, v) = call(&s, "GET", "/api/threads/t-1/reply", None).await;
     assert_eq!(v["to"], json!(["x@example.org"]));
+    // A mail that waits for a new fetch gives no reply address, with and
+    // without a value in the row.
+    for (sql, want) in [
+        ("message SET fetched_at = NULL", StatusCode::CONFLICT),
+        ("header SET reply_to = NULL", StatusCode::CONFLICT),
+        ("message SET fetched_at = 1", StatusCode::OK),
+    ] {
+        let id = ["id", "message_id"][usize::from(sql.starts_with("header"))];
+        let sql = format!("UPDATE {sql} WHERE {id} = 2");
+        s.write(|tx| Ok(tx.execute_batch(&sql)?)).unwrap();
+        let (code, v) = call(&s, "GET", "/api/threads/t-1/reply", None).await;
+        assert_eq!(code, want, "{v}");
+    }
     // Issue #1174: with no row value and no readable raw file, the form
     // does not open. It does not give `From` in place of the `Reply-To`.
-    s.write(|tx| Ok(tx.execute_batch("UPDATE header SET reply_to = NULL WHERE message_id = 2")?))
-        .unwrap();
     std::fs::remove_file(s.content_path(&sha).unwrap()).unwrap();
     let (code, v) = call(&s, "GET", "/api/threads/t-1/reply", None).await;
     assert_eq!(code, StatusCode::CONFLICT, "{v}");
@@ -633,6 +663,297 @@ async fn reply_all_lists_a_large_recipient_list_once() {
     assert_eq!(all.len(), n);
     assert_eq!(all[0], "p0@example.com");
     assert_eq!(all[n - 1], format!("p{}@example.com", n - 1));
+}
+
+/// The work for the late mails grows with the conversation, not with its square: with 30,000
+/// mails, a search of all earlier mails for each mail takes more than 30 seconds.
+#[tokio::test]
+async fn a_reply_to_a_long_conversation_is_quick() {
+    let dir = temp("long");
+    let s = store(&dir);
+    let sha = s.put_content(b"Subject: Q4\r\n\r\nHi\r\n").unwrap();
+    s.write(|tx| {
+        tx.execute(
+            "WITH RECURSIVE n(n) AS (VALUES (1000) UNION ALL SELECT n + 1 FROM n WHERE n < 31000)
+             INSERT INTO message(id, account_id, thread_id, provider_id, internal_date, fetched_at,
+                                 content_sha256)
+               SELECT n, 1, 1, 'q' || n, 1000000000 + n, 1, ?1 FROM n",
+            [&sha],
+        )?;
+        tx.execute(
+            "INSERT INTO header(message_id, from_addr, message_id_hdr, content_sha256)
+               SELECT id, 'priya@example.com', '<' || id || '>', ?1 FROM message WHERE id >= 1000",
+            [&sha],
+        )?;
+        tx.execute_batch(
+            "UPDATE account SET mirror_ready_at = 1;
+             UPDATE first_copy SET last_row = 0;
+             UPDATE message SET internal_date = 1000000000 WHERE id = 20000",
+        )?;
+        Ok(())
+    })
+    .unwrap();
+    let start = std::time::Instant::now();
+    let (code, v) = call(&s, "GET", "/api/threads/t-1/reply", None).await;
+    assert_eq!(code, StatusCode::OK, "{v}");
+    let took = start.elapsed();
+    let mails = v["conversation"].as_array().unwrap();
+    let late: Vec<&Value> = mails.iter().filter(|m| m["late"] == true).collect();
+    assert_eq!((late.len(), mails.len()), (1, 21));
+    assert_eq!(late[0]["id"], "m-20000");
+    assert!(took.as_secs() < 15, "{took:?}");
+}
+
+/// Issue #1367: a mail that comes late has an old date, so it is not one of the newest
+/// mails of a long conversation. The answer has it, with `late`.
+#[tokio::test]
+async fn a_reply_shows_a_mail_that_came_late() {
+    let dir = temp("late");
+    let s = store(&dir);
+    let add = |date: i64, label: Option<&str>, fetched: i64| {
+        s.write(|tx| {
+            let n: i64 = tx.query_row("SELECT max(id) + 1 FROM message", [], |r| r.get(0))?;
+            tx.execute(
+                "INSERT INTO message(id, account_id, thread_id, provider_id, internal_date, fetched_at)
+                 VALUES (?1, 1, 1, 'q' || ?1, ?2, ?3)",
+                [n, date, fetched],
+            )?;
+            tx.execute(
+                "INSERT INTO header(message_id, from_addr) VALUES (?1, 'priya@example.com')",
+                [n],
+            )?;
+            if let Some(label) = label {
+                tx.execute(
+                    "INSERT INTO message_label(message_id, label_id)
+                     SELECT ?1, id FROM label WHERE provider_id = ?2",
+                    rusqlite::params![n, label],
+                )?;
+            }
+            Ok(n)
+        })
+        .unwrap()
+    };
+    let sql = |sql: &str| {
+        s.write(|tx| Ok(tx.execute_batch(sql)?)).unwrap();
+    };
+    sql("INSERT INTO label(account_id, provider_id, name, kind)
+           VALUES (1, 'SENT', 'Sent', 'system') ON CONFLICT DO NOTHING");
+    // The first copy brings the newest mail first.
+    let copy: Vec<i64> = (0..30).map(|i| add(90_000 - i * 1000, None, 50)).collect();
+    sql("UPDATE account SET mirror_ready_at = 100");
+    read_all(&s);
+    let read = |since: Option<String>| {
+        let s = s.clone();
+        async move {
+            let q = since.map_or(String::new(), |s| format!("?since={s}"));
+            let (code, v) = call(&s, "GET", &format!("/api/threads/t-1/reply{q}"), None).await;
+            assert_eq!(code, StatusCode::OK, "{v}");
+            let mails = v["conversation"].as_array().unwrap();
+            let row = |m: &Value| m["id"].as_str().unwrap()[2..].parse::<i64>().unwrap();
+            let ids: Vec<i64> = mails.iter().map(row).collect();
+            assert_eq!(v["parent"]["id"], mails.last().unwrap()["id"]);
+            // The person did not see a mail whose text is not here yet.
+            assert!(mails
+                .iter()
+                .all(|m| (m["reading"] == true) == m["text"].is_null()));
+            let late: Vec<i64> = mails
+                .iter()
+                .filter(|m| m["late"] == true)
+                .map(row)
+                .collect();
+            (
+                ids,
+                late,
+                v["earlier"].as_i64().unwrap(),
+                v["since"].as_str().unwrap().to_string(),
+            )
+        }
+    };
+    let (ids, late, earlier, since) = read(None).await;
+    let newest: Vec<i64> = copy[..20].iter().rev().copied().collect();
+    assert_eq!((ids, late, earlier), (newest.clone(), vec![], 12));
+    let first: i64 = s
+        .read(|c| {
+            Ok(
+                c.query_row("SELECT min(id) FROM message WHERE thread_id = 1", [], |r| {
+                    r.get(0)
+                })?,
+            )
+        })
+        .unwrap();
+    assert_eq!(since, format!("m-{first}"));
+    // Iris loads three old mails of the first copy again: one to repair it, one that was
+    // gone, and the last one, that was gone and has no content here. They did not come now.
+    sql(&format!(
+        "UPDATE message SET gone_at = 150 WHERE id = {};
+         UPDATE message SET fetched_at = NULL, content_sha256 = NULL WHERE id = {}",
+        copy[26], copy[29]
+    ));
+    let again = [25, 26, 29].map(|i| iris_store::NewMessage {
+        provider_id: format!("q{}", copy[i]),
+        thread_provider_id: "th1".into(),
+        internal_date: Some(90_000 - i as i64 * 1000),
+        fetched_at: Some(200),
+        header: iris_store::Header {
+            from_addr: Some("priya@example.com".into()),
+            ..Default::default()
+        },
+        ..Default::default()
+    });
+    assert_eq!(
+        s.put_messages(1, &again).unwrap(),
+        [copy[25], copy[26], copy[29]]
+    );
+    read_all(&s);
+    assert_eq!(read(None).await.1, [0; 0]);
+
+    // The page is open. A mail with an old date is late.
+    // The person knows their own mail. A mail with a new date is one of the newest.
+    let old = add(1600, None, 200);
+    // The person never answered this conversation, and sees the page for the first time.
+    read_all(&s);
+    assert_eq!(read(None).await.1, [old]);
+    add(1700, Some("SENT"), 200);
+    let new = add(95_000, None, 200);
+    read_all(&s);
+    let (ids, late, earlier, same) = read(Some(since.clone())).await;
+    let want: Vec<i64> = [old]
+        .into_iter()
+        .chain(newest[1..].iter().copied())
+        .chain([new])
+        .collect();
+    assert_eq!((&ids, &late, earlier), (&want, &vec![old], 14));
+    assert_eq!(same, since);
+
+    // It stays late when each mail that came before it goes away, and when the cleanup deletes
+    // their rows. The first visit still shows it.
+    let gone: Vec<(i64, String, i64)> = s
+        .read(|c| {
+            Ok(c.prepare(
+                "SELECT id, provider_id, internal_date FROM message WHERE thread_id = 1 AND id < ?1",
+            )?
+            .query_map([old], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+            .collect::<Result<_, _>>()?)
+        })
+        .unwrap();
+    sql(&format!(
+        "UPDATE message SET gone_at = 250 WHERE thread_id = 1 AND id < {old};
+         DELETE FROM item_source WHERE message_id < {old}"
+    ));
+    assert_eq!(read(None).await.1, [old]);
+    let clean = || {
+        s.clean_gone(400 + iris_store::GONE_KEEP_MS)
+            .unwrap()
+            .unwrap()
+    };
+    assert_eq!(clean().tombstones, gone.len() as u64);
+    assert_eq!(read(None).await.1, [old]);
+    // They are in the list of the provider again, but their fetch failed, so they have no date.
+    sql("INSERT INTO message(id, account_id, thread_id, provider_id)
+           SELECT id, account_id, thread_id, provider_id FROM message_past WHERE thread_id = 1");
+    assert_eq!(read(None).await.1, [old]);
+    // They come back from the provider, each one at its old place, so none of them is late.
+    let back = |mails: &[(i64, String, i64)]| {
+        let mails: Vec<_> = mails
+            .iter()
+            .map(|(_, id, date)| iris_store::NewMessage {
+                provider_id: id.clone(),
+                thread_provider_id: "th1".into(),
+                internal_date: Some(*date),
+                fetched_at: Some(400),
+                header: iris_store::Header {
+                    from_addr: Some("priya@example.com".into()),
+                    ..Default::default()
+                },
+                ..Default::default()
+            })
+            .collect();
+        s.put_messages(1, &mails).unwrap()
+    };
+    let ids: Vec<i64> = gone.iter().map(|m| m.0).collect();
+    assert_eq!(back(&gone), ids);
+    read_all(&s);
+    // Another program moved an old mail in an IMAP mailbox: a new row with the same `Message-ID`.
+    // `copy[28]` has the date 62,000.
+    let moved = add(62_000, None, 200);
+    sql(&format!(
+        "UPDATE header SET message_id_hdr = '<x@example.com>' WHERE message_id IN ({moved}, {});
+         UPDATE message SET gone_at = 250 WHERE id = {}",
+        copy[28], copy[28]
+    ));
+    read_all(&s);
+    assert_eq!(read(None).await.1, [old]);
+    // The sender chooses the `Message-ID`. With another date, or while the first mail is still
+    // here, these are two mails.
+    sql(&format!(
+        "UPDATE message SET gone_at = NULL WHERE id = {}",
+        copy[28]
+    ));
+    assert_eq!(read(None).await.1, [old, moved]);
+    sql(&format!(
+        "UPDATE message SET gone_at = 250 WHERE id = {};
+         UPDATE message SET internal_date = 61500 WHERE id = {moved}",
+        copy[28]
+    ));
+    assert_eq!(read(None).await.1, [old, moved]);
+    sql(&format!(
+        "UPDATE message SET internal_date = 62000 WHERE id = {moved}"
+    ));
+    assert_eq!(read(None).await.1, [old]);
+    sql(&format!(
+        "UPDATE header SET message_id_hdr = '<y@example.com>' WHERE message_id = {moved}"
+    ));
+    assert_eq!(read(None).await.1, [old, moved]);
+    sql(&format!(
+        "UPDATE message SET gone_at = NULL WHERE id = {};
+         UPDATE message SET gone_at = 260 WHERE id = {moved}",
+        copy[28]
+    ));
+    // The person can write their own mail in a program that does not show the late one.
+    assert_eq!(read(None).await.1, [old]);
+    // The person answered the conversation, then a late mail came. The next page has it, and
+    // not the one before the answer.
+    let mark = add(1800, None, 200);
+    sql(&format!(
+        "INSERT INTO item(id, form, account_id, status, doc, created_at, updated_at)
+           VALUES (900, 'conversation', 1, 'active', '{{}}', 1, 1);
+         INSERT INTO item_source(item_id, message_id, role) VALUES (900, 1, 'origin');
+         INSERT INTO later(kind, row_id, until, mark, since) VALUES ('v', 900, '9999-12-31', {mark}, 1)"
+    ));
+    assert_eq!(read(None).await.1, [0; 0]);
+    let after = add(1900, None, 200);
+    read_all(&s);
+    let (ids, late, ..) = read(None).await;
+    assert_eq!((ids[0], late), (after, vec![after]));
+    // The first page still has each one that came since it opened.
+    assert_eq!(read(Some(since)).await.1, [old, mark, after]);
+    // It stays late when each newer mail from before it goes away and 20 others come.
+    sql("UPDATE message SET gone_at = 300 WHERE internal_date > 1900");
+    for i in 0..20 {
+        add(96_000 + i, None, 300);
+    }
+    read_all(&s);
+    let (ids, late, ..) = read(None).await;
+    assert_eq!((late, ids.len()), (vec![after], 21));
+    assert!(clean().tombstones > 0);
+    let (ids, late, ..) = read(None).await;
+    assert_eq!((late, ids.len()), (vec![after], 21));
+    // A mail in the bin is not in the conversation.
+    sql(&format!(
+        "INSERT INTO label(account_id, provider_id, name, kind)
+           VALUES (1, 'TRASH', 'Bin', 'system') ON CONFLICT DO NOTHING;
+         INSERT INTO message_label(message_id, label_id) SELECT {after}, id FROM label WHERE provider_id = 'TRASH'"
+    ));
+    assert_eq!(read(None).await.1, [0; 0]);
+    // Many late mails: the last ones to come are there, and the count has the others.
+    let before = read(None).await.2;
+    let many: Vec<i64> = (0..103).map(|i| add(2100 + i, None, 200)).collect();
+    read_all(&s);
+    let (ids, late, earlier, _) = read(None).await;
+    assert_eq!((late, ids.len()), (many[3..].to_vec(), 120));
+    assert_eq!(earlier, before + 3);
+    let (code, _) = call(&s, "GET", "/api/threads/t-1/reply?since=t-1", None).await;
+    assert_eq!(code, StatusCode::BAD_REQUEST);
 }
 
 /// The start values hold the conversation above the reply form: the newest
@@ -1340,8 +1661,9 @@ async fn a_stopped_write_changes_its_draft() {
     assert_eq!(call(&s, "POST", &path, None).await.0, StatusCode::OK);
     // A later change in Gmail has the newest words of the mail.
     s.write(|tx| {
-        let sql = "UPDATE draft SET updated_at = ?1 WHERE id = 1";
-        Ok(tx.execute(sql, [now() + 1000])?)
+        // The clock of the computer went back meanwhile (issue 1343).
+        let sql = "UPDATE draft SET content = content, updated_at = 1 WHERE id = 1";
+        Ok(tx.execute(sql, [])?)
     })
     .unwrap();
     let (_, d) = call(&s, "GET", "/api/drafts/d-1", None).await;
@@ -1593,4 +1915,246 @@ async fn the_review_says_if_a_denied_send_can_change() {
     assert_eq!(review_change(&s).await, (Value::Null, json!(true)));
     set("UPDATE message SET gone_at = 1 WHERE id = 3");
     assert_eq!(review_change(&s).await, (json!("update"), Value::Null));
+}
+
+/// d-1 of an account where Iris cannot change a draft in place, whose send the
+/// person stopped. Gives the changeset ID of its write.
+async fn stopped_elsewhere(s: &Arc<Store>) -> String {
+    let cs = stopped_write(s).await;
+    s.write(|tx| Ok(tx.execute("UPDATE account SET provider = 'outlook'", [])?))
+        .unwrap();
+    cs
+}
+
+/// A press that names d-1 and the version that the person saw.
+fn press_of(d: &Value, key: &str, body: &str) -> Value {
+    let mut b = new_mail(key, json!(["new_recipient"]));
+    b["body"] = json!(body);
+    b["draft"] = d["draft"].clone();
+    b["version"] = d["version"].clone();
+    b
+}
+
+async fn draft(s: &Arc<Store>, id: &str) -> Value {
+    let (code, d) = call(s, "GET", &format!("/api/drafts/{id}"), None).await;
+    assert_eq!(code, StatusCode::OK, "{d}");
+    d
+}
+
+/// The draft row that the apply makes for the newest press.
+fn made_again(s: &Store, n: i64) {
+    s.write(|tx| {
+        tx.execute(
+            "INSERT INTO draft(account_id, thread_id, provider_id, message_id_hdr, content, hash,
+                               raw, action_id, created_at, updated_at)
+             SELECT account_id, thread_id, 'r' || ?1, 'iris.' || ?1 || '@example.com', content,
+                    hash, raw, (SELECT max(action_id) FROM write_send), 0, 0
+             FROM draft WHERE id = 1",
+            [n],
+        )?;
+        // The end of the ledger entry ends the action.
+        let action = "(SELECT max(action_id) FROM write_send)";
+        tx.execute_batch(&format!(
+            "INSERT INTO ledger(action_id, account_id, ops, state, undo, at)
+             SELECT {action}, 1, json_object('call', 'drafts.create', 'message_id',
+                    'iris.{n}@example.com', 'date', 1, 'hash', hash, 'thread', NULL),
+                    'writing', 'none', 0 FROM draft WHERE id = 1;
+             UPDATE ledger SET call = 1 WHERE action_id = {action};
+             UPDATE ledger SET state = 'applied' WHERE action_id = {action};"
+        ))?;
+        Ok(())
+    })
+    .unwrap();
+}
+
+/// Issue 1342: in a mailbox where Iris makes a new draft, the engine knows that
+/// the new one took the words of the old one. So each window goes to the newest
+/// draft, and no window sends the older words a second time.
+#[tokio::test]
+async fn a_draft_names_the_one_that_took_its_place() {
+    let dir = temp("next");
+    let s = store(&dir);
+    let cs = stopped_elsewhere(&s).await;
+    let d = draft(&s, "d-1").await;
+    assert_eq!((&d["change"], &d["next"]), (&json!("new"), &Value::Null));
+    // A press with the version of another moment writes nothing.
+    let marks = "SELECT count(*) FROM write_send";
+    let mut old = press_of(&d, "0123456789abcdef-a", "Old.\n");
+    old["version"] = json!("1.x.1");
+    let (code, v) = call(&s, "POST", "/api/write", Some(old)).await;
+    assert_eq!((code, &v["stale"]), (StatusCode::CONFLICT, &json!(true)));
+    assert_eq!(count(&s, marks), 1);
+    // While Iris saves the new mail, the old draft shows it.
+    let press = press_of(&d, "0123456789abcdef-b", "New.\n");
+    let (code, v) = call(&s, "POST", "/api/write", Some(press.clone())).await;
+    assert_eq!(code, StatusCode::CREATED, "{v}");
+    let now_d = draft(&s, "d-1").await;
+    assert_eq!(now_d["body"], "New.\n");
+    assert_eq!(
+        now_d["send"],
+        json!({"state": "saving", "write": v["write"]})
+    );
+    assert_eq!(now_d["change"], Value::Null);
+    assert_ne!(now_d["version"], d["version"]);
+    // A second window cannot send the older words, with the version of then or
+    // of now, or with none.
+    for (key, version) in [
+        ("0123456789abcdef-c", d["version"].clone()),
+        ("0123456789abcdef-d", now_d["version"].clone()),
+        ("0123456789abcdef-e", Value::Null),
+    ] {
+        let mut b = press_of(&d, key, "Older.\n");
+        b["version"] = version;
+        let (code, v) = call(&s, "POST", "/api/write", Some(b)).await;
+        assert!(code.is_client_error(), "{code} {v}");
+    }
+    assert_eq!(count(&s, marks), 2);
+    // Stopped before Iris made the new draft: the old one has the new words,
+    // and its next press can take them again.
+    let path = format!("/api/changesets/{}/withdraw", v["write"].as_str().unwrap());
+    assert_eq!(call(&s, "POST", &path, None).await.0, StatusCode::OK);
+    let d = draft(&s, "d-1").await;
+    assert_eq!(
+        (&d["body"], &d["change"]),
+        (&json!("New.\n"), &json!("new"))
+    );
+    assert_eq!(d["send"]["state"], "stopped");
+    assert_eq!(d["send"]["change"], "new");
+    // The new draft is there: the old one names it, for each reader.
+    let press = press_of(&d, "0123456789abcdef-f", "Newest.\n");
+    let (code, v) = call(&s, "POST", "/api/write", Some(press.clone())).await;
+    assert_eq!(code, StatusCode::CREATED, "{v}");
+    made_again(&s, 2);
+    let d = draft(&s, "d-1").await;
+    assert_eq!((&d["next"], &d["change"]), (&json!("d-2"), &Value::Null));
+    let (_, st) = call(&s, "GET", &format!("/api/write/{cs}"), None).await;
+    assert_eq!((&st["next"], &st["change"]), (&json!("d-2"), &Value::Null));
+    // The same press again finds its write.
+    let (code, again) = call(&s, "POST", "/api/write", Some(press)).await;
+    assert_eq!((code, &again), (StatusCode::OK, &v));
+    let b = press_of(&d, "0123456789abcdef-0", "Older.\n");
+    let (code, v) = call(&s, "POST", "/api/write", Some(b)).await;
+    assert_eq!(
+        (code, &v["error"]),
+        (
+            StatusCode::BAD_REQUEST,
+            &json!("A newer mail has the words of this draft.")
+        )
+    );
+    // The new draft stops and gets a newer one too: d-1 names the last one.
+    let path = "/api/changesets/cs-3/withdraw";
+    assert_eq!(call(&s, "POST", path, None).await.0, StatusCode::OK);
+    let d2 = draft(&s, "d-2").await;
+    assert_eq!((&d2["change"], &d2["next"]), (&json!("new"), &Value::Null));
+    let press = press_of(&d2, "0123456789abcdef-last", "Last.\n");
+    let (code, v) = call(&s, "POST", "/api/write", Some(press)).await;
+    assert_eq!(code, StatusCode::CREATED, "{v}");
+    made_again(&s, 3);
+    for id in ["d-1", "d-2"] {
+        assert_eq!(draft(&s, id).await["next"], "d-3");
+    }
+    assert_eq!(draft(&s, "d-3").await["next"], Value::Null);
+}
+
+/// Issue 1343: which words of a draft are the newest does not depend on the
+/// clock. The clock goes back between the draft and the press.
+#[tokio::test]
+async fn a_clock_that_goes_back_keeps_the_newest_words() {
+    let dir = temp("clock");
+    let s = store(&dir);
+    stopped_write(&s).await;
+    s.write(|tx| Ok(tx.execute("UPDATE draft SET updated_at = ?1", [now() + 3_600_000])?))
+        .unwrap();
+    let d = draft(&s, "d-1").await;
+    let press = press_of(&d, "0123456789abcdef-a", "Changed.\n");
+    let (code, v) = call(&s, "POST", "/api/write", Some(press)).await;
+    assert_eq!(code, StatusCode::CREATED, "{v}");
+    assert_eq!(draft(&s, "d-1").await["body"], "Changed.\n");
+}
+
+/// Issue 1369: a mail that waits says that Iris can only read its account.
+#[tokio::test]
+async fn a_mail_that_waits_names_the_state_of_its_account() {
+    let dir = temp("account-state");
+    let s = store(&dir);
+    let mail = new_mail(KEY, json!(["new_recipient"]));
+    let (_, v) = call(&s, "POST", "/api/write", Some(mail)).await;
+    let path = format!("/api/write/{}", v["write"].as_str().unwrap());
+    made(&s);
+    assert_eq!(iris_changeset::send_written(&s, 1, &now).unwrap(), 1);
+    for (set, want) in [
+        ("NULL", Value::Null),
+        ("'read_only'", json!("read_only")),
+        ("'needs_sign_in'", json!("needs_sign_in")),
+    ] {
+        s.write(|tx| Ok(tx.execute(&format!("UPDATE account SET state = {set}"), [])?))
+            .unwrap();
+        let want = json!({"address": OWNER, "state": want});
+        let (_, st) = call(&s, "GET", &path, None).await;
+        assert_eq!((&st["state"], &st["account"]), (&json!("waiting"), &want));
+        let (_, out) = call(&s, "GET", "/api/outbox", None).await;
+        assert_eq!(out["sends"][0]["account"], want, "{out}");
+        assert_eq!(draft(&s, "d-1").await["send"]["account"], want);
+    }
+}
+
+/// The IDs of the stopped mails of the Outbox.
+async fn stopped_mails(s: &Arc<Store>) -> Vec<(String, String, String)> {
+    let (code, v) = call(s, "GET", "/api/outbox/ended?state=stopped", None).await;
+    assert_eq!(code, StatusCode::OK, "{v}");
+    let text = |v: &Value| v.as_str().unwrap_or_default().to_string();
+    v["mails"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|m| (text(&m["draft"]), text(&m["subject"]), text(&m["reason"])))
+        .collect()
+}
+
+/// Issue 1271: a press on Send that stopped is in the list with the newest
+/// words, one time, also when a second press took the words into a new draft.
+/// While Iris saves the mail, it is not a stopped one. After 24 hours with no
+/// send it is.
+#[tokio::test]
+async fn a_press_that_stopped_is_one_mail_of_the_outbox() {
+    let dir = temp("ended-press");
+    let s = store(&dir);
+    let mail = |id: &str, subject: &str, reason: &str| {
+        vec![(id.to_string(), subject.to_string(), reason.to_string())]
+    };
+    stopped_elsewhere(&s).await;
+    let kept = "You stopped this mail. The draft stays in your Gmail drafts.";
+    assert_eq!(stopped_mails(&s).await, mail("d-1", "Q4", kept));
+    let d = draft(&s, "d-1").await;
+    let mut press = press_of(&d, "0123456789abcdef-a", "New.\n");
+    press["subject"] = json!("Q5");
+    let (code, v) = call(&s, "POST", "/api/write", Some(press)).await;
+    assert_eq!(code, StatusCode::CREATED, "{v}");
+    assert_eq!(stopped_mails(&s).await, []);
+    let path = format!("/api/changesets/{}/withdraw", v["write"].as_str().unwrap());
+    assert_eq!(call(&s, "POST", &path, None).await.0, StatusCode::OK);
+    let why = "You stopped this mail.";
+    assert_eq!(stopped_mails(&s).await, mail("d-1", "Q5", why));
+    // The next press makes its draft: the list has only the new one.
+    let press = press_of(&draft(&s, "d-1").await, "0123456789abcdef-b", "Again.\n");
+    let (code, v) = call(&s, "POST", "/api/write", Some(press)).await;
+    assert_eq!(code, StatusCode::CREATED, "{v}");
+    made_again(&s, 2);
+    assert_eq!(stopped_mails(&s).await, []);
+    s.write(|tx| {
+        tx.execute_batch(
+            "DROP TRIGGER write_send_update;
+             UPDATE write_send SET created_at = created_at - 86400000;",
+        )?;
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(
+        stopped_mails(&s).await,
+        mail(
+            "d-2",
+            "Q4",
+            "Iris did not send this mail in 24 hours, so it stopped. Look for the draft in your Gmail drafts."
+        )
+    );
 }

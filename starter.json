@@ -48,7 +48,10 @@
     "client": {
       "paths": [
         "client/**",
-        ".kalos.yaml"
+        ".kalos.yaml",
+        "apps/mac/ui/**",
+        "apps/mac/icons/**",
+        "docs/site.css"
       ],
       "setup": "cd client && npx --yes pnpm@10.28.0 install --frozen-lockfile && npx playwright-core install --only-shell chromium",
       "setup_inputs": [

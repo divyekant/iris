@@ -16,6 +16,7 @@ pub mod nudge;
 pub mod reply;
 pub mod session_socket;
 pub mod sessions;
+mod sign_in;
 pub mod socket;
 pub mod summary;
 pub mod verbs;
@@ -407,8 +408,9 @@ pub enum JobCommand {
     /// what happened next.
     Run {
         id: String,
-        /// The agent: `claude-code`, `codex`, or an agent of `agents.toml`.
-        #[arg(long)]
+        /// The agent: `iris` (it needs your Anthropic API key),
+        /// `claude-code`, `codex`, or an agent of `agents.toml`.
+        #[arg(long, default_value = iris_agent::AGENT)]
         agent: String,
     },
     /// Stop the session of the job, and wait up to 15 seconds until each
@@ -1755,12 +1757,9 @@ fn command(cli: &Cli, open: &dyn Fn() -> Result<Store, String>) -> Result<(), St
                 },
         } => {
             let store = open()?;
+            let address = mail_address(address)?;
             let server = match host {
-                Some(host) => engine::ImapServer {
-                    host: host.clone(),
-                    port: port.unwrap_or(993),
-                    user: user.clone().unwrap_or_else(|| address.clone()),
-                },
+                Some(host) => imap_server(address, host, *port, user.as_deref())?,
                 // A new password for an account that exists: the saved server.
                 None => engine::saved_imap(&store, address)
                     .map_err(|e| e.to_string())?
@@ -2435,6 +2434,46 @@ fn account_add_outlook(
     Ok(())
 }
 
+/// The mail address in `text`, for the command and for the page. The space
+/// around it does not count: a copied address can have some. The rule is that of
+/// the mail that Iris writes. Here the domain can also be one word
+/// (`me@mailhost`), for a private server. A domain with letters that are not
+/// ASCII has a form in ASCII (`xn--`): with one form there is one account.
+fn mail_address(text: &str) -> Result<&str, String> {
+    let address = text.trim();
+    let one_word = address
+        .split_once('@')
+        .is_some_and(|(_, d)| !d.contains('.'));
+    let full = format!("{address}{}", if one_word { ".example" } else { "" });
+    match iris_compose::check_address(&full) {
+        Ok(()) => Ok(address),
+        Err(_) => Err(format!("{address:?} is not a mail address")),
+    }
+}
+
+/// The IMAP server of the account `address`, for the command and for the
+/// page: port 993 and the address as the user name, if they are not given.
+fn imap_server(
+    address: &str,
+    host: &str,
+    port: Option<u16>,
+    user: Option<&str>,
+) -> Result<engine::ImapServer, String> {
+    let host = host.trim();
+    if host.is_empty() || host.contains(char::is_whitespace) {
+        return Err("give the name of the IMAP server".into());
+    }
+    if port == Some(0) {
+        return Err("port 0 is not a port of a server".into());
+    }
+    let user = user.map(str::trim).filter(|u| !u.is_empty());
+    Ok(engine::ImapServer {
+        host: host.to_string(),
+        port: port.unwrap_or(993),
+        user: user.unwrap_or(address).to_string(),
+    })
+}
+
 /// `iris account add-imap`: read the password, sign in once to check it,
 /// then save the account with the password sealed. The password is never
 /// in a log or an error.
@@ -2443,9 +2482,6 @@ fn account_add_imap(
     address: &str,
     server: &engine::ImapServer,
 ) -> Result<(), String> {
-    if !address.contains('@') || address.trim() != address {
-        return Err(format!("{address:?} is not a mail address"));
-    }
     let password = read_password(&format!("iris: the password of {}: ", server.user))?;
     let mail = engine::imap_provider(address, server).map_err(|e| e.to_string())?;
     match mail.profile(password.expose()) {
@@ -2616,7 +2652,15 @@ pub fn app(store: Arc<Store>, auth: Arc<iris_api::Auth>) -> axum::Router {
             .ok_or("the sessions of the engine did not start")?
             .run_api(job, limit, unstarted)
     });
-    iris_api::router_with_engine(store, auth, connect, run).merge(iris_web::router())
+    // The redirect of a mail provider has no bearer token: its proof is the
+    // `state` of the sign-in.
+    let sign_ins = Arc::new(sign_in::provider::SignIns::new(store.clone(), auth.addr()));
+    let calls = sign_in::provider::calls(sign_ins.clone());
+    let calls = calls.merge(sign_in::imap::calls(store.clone()));
+    let callback = sign_in::provider::callback(sign_ins);
+    iris_api::router_with_engine(store, auth.clone(), connect, run, calls)
+        .merge(iris_api::with_no_token(auth, callback))
+        .merge(iris_web::router())
 }
 
 /// The API has no TLS, so only this machine may connect (specification 2,
@@ -2719,6 +2763,76 @@ mod tests {
 
     /// Decisions D15 and D16: the text form of a changeset names who
     /// withdrew it and gives each review comment, oldest first.
+    /// The command and the page read an IMAP account with these two functions.
+    #[test]
+    fn an_imap_account_is_read_one_way() {
+        for (text, address) in [
+            ("me@example.org", Some("me@example.org")),
+            (" me@example.org\n", Some("me@example.org")),
+            ("me @example.org", None),
+            ("me@example.org you@example.org", None),
+            ("example.org", None),
+            (" ", None),
+            ("@example.org", None),
+            ("me@", None),
+            ("a@@b", None),
+            ("me@mailhost", Some("me@mailhost")),
+            ("me@example.org!", None),
+            ("me@mailhost!", None),
+            ("me@-example.org", None),
+            (
+                "me@xn--mnchen-3ya.example",
+                Some("me@xn--mnchen-3ya.example"),
+            ),
+            ("me@m\u{fc}nchen.example", None),
+        ] {
+            assert_eq!(mail_address(text).ok(), address, "{text:?}");
+        }
+        // Each text of up to six of these pieces: an address is one name, one
+        // `@` and one domain, and no other text.
+        let pieces = ["a", "é", ".", "@", " ", "<", "!", "\n", "\0"];
+        for n in 0..pieces.len().pow(6) {
+            let mut left = n;
+            let mut text = String::new();
+            while left > 0 {
+                text += pieces[left % pieces.len()];
+                left /= pieces.len();
+            }
+            let Ok(address) = mail_address(&text) else {
+                continue;
+            };
+            assert_eq!(address, text.trim());
+            let parts: Vec<&str> = address.split('@').collect();
+            assert_eq!(parts.len(), 2, "{text:?}");
+            for (p, other) in parts.into_iter().zip(["a.!", "a."]) {
+                assert!(!p.is_empty() && !p.contains(".."), "{text:?}");
+                assert!(!p.starts_with('.') && !p.ends_with('.'), "{text:?}");
+                assert!(p.chars().all(|c| other.contains(c)), "{text:?}");
+            }
+        }
+        let read = |host, port, user| {
+            imap_server("me@example.org", host, port, user)
+                .ok()
+                .map(|s| (s.host, s.port, s.user))
+        };
+        let own = |port, user: &str| Some(("imap.example.org".to_string(), port, user.to_string()));
+        let host = " imap.example.org ";
+        assert_eq!(read(host, None, None), own(993, "me@example.org"));
+        assert_eq!(
+            read(host, Some(1143), Some(" ")),
+            own(1143, "me@example.org")
+        );
+        assert_eq!(read(host, None, Some(" me ")), own(993, "me"));
+        for (host, port) in [
+            ("", None),
+            (" ", None),
+            ("a b", None),
+            ("imap.example.org", Some(0)),
+        ] {
+            assert_eq!(read(host, port, None), None, "{host:?} {port:?}");
+        }
+    }
+
     #[test]
     fn the_changeset_text_shows_who_withdrew_and_the_comments() {
         let doc = serde_json::json!({

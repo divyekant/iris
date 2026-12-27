@@ -1,4 +1,4 @@
-// The new look in headless Chromium, on the fixtures dev server: what the `ui-*` browser tests share.
+// The client in headless Chromium, on the fixtures dev server: what the `ui-*` browser tests share.
 import { AsyncLocalStorage } from "node:async_hooks";
 import { after } from "node:test";
 import { chromium } from "playwright-core";
@@ -10,6 +10,8 @@ export const PHONE = { viewport: { width: 390, height: 844 }, isMobile: true, ha
 /** The time of `at`, in the world of the fixtures. */
 export const NOW = "2026-11-16T09:05:00Z";
 export const NEVER = "no answer comes";
+// The longest run of the page clock with no wait for the open requests.
+const PART = 10_000;
 const LATE = Number(process.env.IRIS_LATE ?? 0);
 const wait = (ms) => new Promise((done) => setTimeout(done, ms));
 
@@ -98,6 +100,8 @@ async function follow(page) {
     page[name] = async (...how) => {
       // An empty page has no request of its own.
       if (how[0] === "about:blank") loads = true;
+      // The browser can tell of a request of the old page only after the new page came, and never of its end.
+      await page.still();
       const answer = await load(...how);
       await page.still();
       return answer;
@@ -107,10 +111,15 @@ async function follow(page) {
     const move = page.clock[name].bind(page.clock);
     page.clock[name] = async (time) => {
       await ended();
-      await move(time);
-      // The page sends its requests now.
-      await wait(20);
-      await ended();
+      // A long run goes in short parts. The page ends a read with no answer after 20 seconds (`LIMIT` in api.ts), and its clock
+      // must not run past that time while an answer is on its way.
+      const parts = name === "runFor" && time > PART ? [...Array(Math.ceil(time / PART)).keys()].map((n) => Math.min(PART, time - n * PART)) : [time];
+      for (const part of parts) {
+        await move(part);
+        // The page sends its requests now.
+        await wait(20);
+        await ended();
+      }
     };
   }
   // `page.route` makes the answer of each handler late. This one is for a request that no other handler takes.
@@ -158,10 +167,10 @@ export async function serve(name) {
   const base = vite.resolvedUrls.local[0];
   // Vite builds each module at its first request. On a busy machine that takes longer than a test waits, so load the client one time first.
   const first = await browser.newPage();
-  await first.goto(`${base}?look=new`, { timeout: 60_000 });
+  await first.goto(`${base}`, { timeout: 60_000 });
   await first.locator("main").first().waitFor({ timeout: 60_000 });
   await first.close();
-  async function start(options, hash = "", path = "?look=new", mode = "") {
+  async function start(options, hash = "", path = "", mode = "") {
     const page = await browser.newPage(options);
     page.errors = [];
     page.on("pageerror", (e) => page.errors.push(String(e)));
@@ -205,7 +214,7 @@ export async function serve(name) {
       const json = typeof answer === "function" ? await answer(await (await route.fetch()).json(), write ? request.postDataJSON() : url.searchParams) : answer;
       return route.fulfill(typeof json === "number" ? { status: json, json: { error: "The store is busy." } } : { json });
     });
-    await page.goto(`${base}?look=new${hash}`);
+    await page.goto(`${base}${hash}`);
     return page;
   }
   return { browser, base, start, at };

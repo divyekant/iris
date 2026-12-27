@@ -121,8 +121,8 @@ The sync thread of each account runs the apply step after each sync
    response was lost does not stay `held` (issue #400). The recovery makes
    no `drafts.send` call.
 2. Apply each `approved` action of the account whose verb is a Gmail verb
-   (`archive`, `inbox`, `read`, `unread`, `trash`, `label`, `unlabel`,
-   `draft`), oldest first, with `iris_apply::apply`. The apply keeps all
+   (`archive`, `inbox`, `read`, `unread`, `trash`, `untrash`, `label`,
+   `unlabel`, `draft`), oldest first, with `iris_apply::apply`. The apply keeps all
    its checks: the policy mode, the expiry, the lock, the ledger and the
    recovery. The account of an action is the account of its messages, of
    its draft, or of its account target (a new mail).
@@ -181,6 +181,30 @@ subject, the warnings (the words of `FLAGS`), the time left, and a Cancel
 button. A banner says when the switch is off: "Sending is off. Sends wait
 here." The owner picks the layout from a before/after page before the
 client PR merges.
+
+Each send of `GET /api/outbox` names its account: `account.address`, and
+`account.state`, which is `read_only` or `needs_sign_in` while no mail of
+the account leaves (issue 1369). This reason comes before the send switch: to
+turn sending on does not send such a mail. The page of the mail names both.
+
+`GET /api/outbox/ended?state=stopped|sent&limit=&after=` gives the mails that
+no longer wait (issue 1271), the newest end first, in pages. `next` is the
+`after` of the next page.
+
+- `stopped`: each draft whose newest send or press on Send stopped, with
+  `reason`, and `left: "maybe"` when Iris does not know if the mail left. The
+  row and `GET /api/drafts/{d-N}` read the state with one function, so they
+  agree. The time is the last decision or the last provider call.
+  A draft that has a newer one is not in this list, because the newer one has
+  its words. A stopped draft in the trash is not in this list either
+  (`docs/specs/2026-12-27-delete-a-draft.md`), and comes back with its Undo.
+- `sent`: each draft that left, with the time that the provider confirmed. A
+  mail that left stays in this list, also when a newer draft has its words:
+  the person must see each mail that left.
+- A draft in a form that Iris does not write, and a draft of an account that
+  the person removed are in no list. A press that
+  stopped before its draft existed has no draft page, so it is in no list: the
+  form that made it keeps the words.
 
 ## External writes
 

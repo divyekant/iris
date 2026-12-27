@@ -37,6 +37,28 @@ test("the Ask route refuses a question over 500 characters, as the engine", asyn
   assert.equal((await ask("😀".repeat(501))).status, 400);
 });
 
+test("the delete of a draft refuses a body that is no object, and the server goes on", async () => {
+  const send = (verb, body) => fetch(`${base}api/drafts/d-9/${verb}`, { method: "POST", headers: { "content-type": "application/json" }, body });
+  for (const verb of ["delete", "restore"]) for (const bad of ["null", "[]", "1", '"x"', "{", '{"version":']) assert.equal((await send(verb, bad)).status, 400, bad);
+  assert.equal((await send("delete", '{"version":7}')).status, 409);
+});
+
+test("an old Undo of a draft leaves a newer delete in place", async () => {
+  const { version } = await get("drafts/d-12");
+  const remove = async () => (await post("drafts/d-12/delete", { version }))[1].changeset;
+  const restore = (changeset) => post("drafts/d-12/restore", { changeset });
+  assert.equal((await restore(undefined))[0], 404);
+  const first = await remove();
+  assert.equal(await remove(), first);
+  assert.deepEqual(await restore(first), [200, { draft: "d-12", changeset: first, back: false }]);
+  const second = await remove();
+  assert.notEqual(second, first);
+  assert.equal((await restore(first))[0], 409);
+  assert.equal((await get("drafts/d-12")).trashed, true);
+  assert.equal((await restore(second))[0], 200);
+  assert.ok((await get("drafts/d-12")).change);
+});
+
 test("the undo route refuses a wrong body as the engine, and changes nothing", async () => {
   const ledger = async () => (await fetch(`${base}api/ledger`)).json();
   const before = await ledger();
@@ -403,10 +425,18 @@ test("Later: new mail and the day bring a thing of the dev server back (R6-41)",
   const things = () => f.laterGet("/later")[1].things.map((t) => t.id);
   const sender = f.gate.senders[1];
   const talk = f.items.find((i) => i.form === "conversation");
-  for (const [id, mail] of [[sender.id, () => (sender.latest = "2030-01-01T00:00:00Z")], [talk.id, () => (talk.latest = { ...talk.latest, at: "2030-01-01T00:00:00Z" })]]) {
+  // The number of a mail grows with each new mail. Its date does not say that it is new (issue 1308).
+  for (const [id, sources, older] of [
+    [sender.id, sender.items[0].sources, () => (sender.latest = "2030-01-01T00:00:00Z")],
+    [talk.id, talk.sources, () => (talk.latest = { ...talk.latest, at: "2030-01-01T00:00:00Z" })],
+  ]) {
     assert.equal(f.laterPost("/later", JSON.stringify({ id, until }))[0], 200);
-    assert.ok(things().includes(id));
-    mail();
+    older();
+    assert.ok(things().includes(id), id);
+    sources.push({ message: "m-99000000", thread: "t-99000000", role: "evidence" });
+    assert.equal(things().includes(id), false, id);
+    // The mail goes again: the thing came back, so it stays.
+    sources.pop();
     assert.equal(things().includes(id), false, id);
   }
   const owed = f.brief.you_owe.items[0].id;
@@ -454,7 +484,7 @@ test("the route of a file answers as the engine, and a request of any shape gets
 });
 
 test("Done on a notice again changes nothing, as in the engine", async () => {
-  for (const changed of [true, false]) assert.deepEqual(await post("notices/n-1/done", {}), [200, { done: "n-1", changed }]);
+  for (const changed of [true, false]) assert.deepEqual(await post("notices/n-1/done", {}), [200, { done: "n-1", changed, ended: changed ? ["n-1"] : [] }]);
   assert.equal((await post("notices/n-1/reopen", {}))[0], 200);
   assert.equal((await post("notices/n-999/done", {}))[0], 404);
 });
@@ -472,6 +502,33 @@ test("an answer to a sender names the answer that the person saw, as in the engi
   }
   assert.equal((await post("senders/p-72/accept?was=yes"))[0], 400);
   await post("senders/p-72/reopen");
+});
+
+test("a way back names its answer to a sender, so it never takes back the same answer of another window (issue 1388)", async () => {
+  for (const [id, verb] of [["p-72", "accept"], ["p-72", "decline"], ["p-9102", "trust"]]) {
+    const [, mine] = await post(`senders/${id}/${verb}`);
+    assert.equal((await get(`senders/${id}`)).decision, mine.decision);
+    const old = await newest("sender");
+    assert.deepEqual([old.decision, old.id, old.undo.path], [verb, id, `/api/senders/${id}/reopen?decision=${mine.decision}`]);
+    // Another window.
+    await post(`senders/${id}/reopen`);
+    const [, other] = await post(`senders/${id}/${verb}`);
+    const { answer } = await get(`senders/${id}`);
+    assert.equal((await undoOf(old))[0], 409, id);
+    assert.deepEqual([(await get(`senders/${id}`)).answer, (await get(`senders/${id}`)).decision], [answer, other.decision]);
+    assert.equal((await undoOf(await newest("sender")))[0], 200, id);
+  }
+  assert.equal((await post("senders/p-72/reopen?decision=x"))[0], 400);
+});
+
+test("a trust of a sender that Iris holds is a decision, as in the engine (issue 1309)", async () => {
+  assert.deepEqual([(await get("senders/p-9102")).answer, (await get("senders/p-9102")).kind], [null, "hostile"]);
+  for (const [path, code] of [["p-9102/accept", 409], ["p-9102/decline", 409], ["p-9102/reopen", 200], ["p-72/trust", 409], ["p-1/trust", 404]]) assert.equal((await post(`senders/${path}`))[0], code, path);
+  await post("senders/p-9102/trust");
+  const d = await newest("sender");
+  assert.deepEqual([d.decision, d.id, d.undone, (await get("messages/m-9102")).trusted_sender], ["trust", "p-9102", false, "p-9102"]);
+  assert.equal((await undoOf(d))[0], 200);
+  assert.deepEqual([(await newest("sender")).decision, (await get("messages/m-9102")).trusted_sender], ["reopen", null]);
 });
 
 test("Done with a bundle takes any text of numbers that the engine can have, and no other one (R6-26)", async () => {
@@ -526,4 +583,66 @@ test("the body of a request can be any text: only a JSON object goes on, with th
     if (areMails(given) && given.length) seen.mails++;
   }
   assert.ok(Object.values(seen).every((n) => n > 200), JSON.stringify(seen));
+});
+
+test("a list has the time when the mail of each thing came, as the search has it, and not the time when Iris made the thing", async () => {
+  const mails = new Map((await get("search?q=")).messages.map((m) => [m.id, m.received]));
+  let other = 0;
+  for (const form of ["commitment", "feed", "signal", "conversation", "record"]) {
+    const { items, mailed } = await get(`items?form=${form}`);
+    for (const item of items) {
+      const came = mails.get(item.sources.find((s) => s.role === "origin")?.message);
+      if (!came) continue;
+      assert.equal(mailed[item.id], came, item.id);
+      if (item.created !== came) other++;
+    }
+  }
+  assert.ok(other > 0, "no thing of the fixtures is newer than its mail");
+});
+
+test("Decisions: a no to a change, an answer to a topic and a dismissed rule go back (issues 1298, 1306)", async () => {
+  const states = async (id) => (await get(`changesets/${id}`)).actions.map((a) => a.decision?.state);
+  const waiting = async () => (await get("changesets")).changesets;
+  const all = await waiting();
+  const c = all.find((x) => x.state === "open" && x.actions.every((a) => ["proposed", "in_review"].includes(a.decision?.state) && a.verb !== "send" && a.revision === x.revision));
+  const no = { actions: c.actions.map(({ revision, n }) => ({ revision, n, approve: false })) };
+  assert.equal((await post(`changesets/${c.id}/decide`, no))[0], 200);
+  const denied = await newest("change");
+  assert.deepEqual([denied.decision, denied.id, denied.undo.path], ["deny", c.id, `/api/changesets/${c.id}/reopen`]);
+  assert.equal((await undoOf(denied))[0], 200);
+  assert.ok((await states(c.id)).every((s) => s === "in_review"));
+  assert.notEqual((await newest("change"))?.undo?.path, denied.undo.path);
+  assert.equal((await undoOf(denied))[0], 409);
+
+  const topic = (await get("matters")).proposed[0];
+  for (const [verb, body, decision] of [["decline", {}, "decline"], ["confirm", { title: topic.title, items: topic.items.slice(0, 1) }, "accept"]]) {
+    assert.equal((await post(`matters/${topic.id}/${verb}`, body))[0], 200);
+    const d = await newest("topic");
+    assert.deepEqual([d.decision, d.id, d.undo.path], [decision, topic.id, `/api/matters/${topic.id}/reopen`]);
+    assert.equal((await undoOf(d))[0], 200);
+    assert.deepEqual((await get("matters")).proposed.find((m) => m.id === topic.id).items.toSorted(), topic.items.toSorted());
+    assert.equal((await undoOf(d))[0], 409);
+  }
+  // A topic that the person changed does not go back.
+  await post(`matters/${topic.id}/confirm`, { title: topic.title, items: topic.items });
+  await post(`matters/${topic.id}/edit`, { title: "Mine" });
+  assert.deepEqual([(await newest("topic")).title, (await newest("topic")).undo], ["Mine", null]);
+
+  const rules = await get("policy");
+  const [first, second] = rules.proposals;
+  await post("policy/dismiss", { id: first.id });
+  const dismissed = await newest("rule");
+  assert.deepEqual([dismissed.decision, dismissed.id], ["dismiss", `rp-${first.id}`]);
+  assert.equal((await undoOf(dismissed))[0], 200);
+  assert.equal((await undoOf(dismissed))[0], 409);
+  assert.ok((await get("policy")).proposals.some((p) => p.id === first.id));
+  await post("policy/accept", { version: rules.version, id: second.id });
+  assert.deepEqual([(await newest("rule")).decision, (await newest("rule")).undone], ["accept", false]);
+});
+
+test("Decisions: a withdraw of the person is in the list (issue 1299)", async () => {
+  const c = (await get("changesets")).changesets.find((x) => x.state === "open");
+  assert.equal((await post(`changesets/${c.id}/withdraw`))[0], 200);
+  const d = await newest("change");
+  assert.deepEqual([d.decision, d.id, d.undo], ["withdraw", c.id, null]);
 });

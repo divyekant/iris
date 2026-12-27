@@ -94,7 +94,7 @@ fn an_old_store_keeps_each_proposal_and_no_id_comes_again() {
     }
     let s = Store::open(&dir.0).unwrap();
     s.write(|tx| {
-        assert_eq!(iris_store::schema_version(tx)?, 81);
+        assert_eq!(iris_store::schema_version(tx)?, 90);
         let rows: Vec<(i64, String, String)> = tx
             .prepare("SELECT id, state, form FROM rule_proposal ORDER BY id")?
             .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
@@ -116,10 +116,18 @@ fn an_old_store_keeps_each_proposal_and_no_id_comes_again() {
         );
         assert!(row(tx, "hide", "m@x.example", Some("commitment")).is_err());
         assert!(row(tx, "archive", "m@x.example", Some("feed")).is_err());
-        // The triggers of migration 15 came back.
-        assert!(tx
-            .execute("UPDATE rule_proposal SET state = 'open' WHERE id = 2", [])
-            .is_err());
+        // The triggers of migration 15 came back. A dismissed proposal can open
+        // again (migration 87), and an accepted one cannot.
+        let set = |state: &str| {
+            let sql = "UPDATE rule_proposal SET state = ?1,
+                         rule = CASE ?1 WHEN 'accepted' THEN 1 END WHERE id = 2";
+            tx.execute(sql, [state])
+        };
+        assert!(set("accepted").is_err());
+        assert_eq!(set("open")?, 1);
+        assert_eq!(set("accepted")?, 1);
+        assert!(set("open").is_err());
+        assert!(set("dismissed").is_err());
         assert!(tx
             .execute("DELETE FROM rule_proposal WHERE id = 2", [])
             .is_err());

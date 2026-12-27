@@ -19,7 +19,7 @@ async function start(options, rules, mail = false) {
   page.errors = [];
   page.on("pageerror", (e) => page.errors.push(String(e)));
   const at = await engine(page, rules);
-  await page.goto(base + "?look=new#/brief/j-150");
+  await page.goto(base + "#/brief/j-150");
   await page.locator("main h1").waitFor();
   await edit(page);
   if (mail) {
@@ -164,6 +164,7 @@ test("choose the mail: the job gets exactly the mails that the person saw", asyn
   await page.getByLabel("Search your mail").fill("quote");
   await page.getByRole("checkbox", { name: /Quote for the new site/ }).click();
   // A mail came in after the person looked: the engine refuses, and the page shows the conversation again.
+  await page.still();
   at.mail.push({ ...at.mail[2], id: "m-52", date: "2026-10-14T10:00:00Z" });
   await button(page, "Add 2").click();
   await says(page, "This conversation changed. Look at it again.");
@@ -322,7 +323,7 @@ test("the job gets a mail that it cannot read yet, and an ended job cannot chang
   await end(page);
   const other = await browser.newPage(DESKTOP);
   await engine(other, { doc: job("done") });
-  await other.goto(base + "?look=new#/brief/edit/j-150");
+  await other.goto(base + "#/brief/edit/j-150");
   await other.getByText("This job ended, so you cannot edit it.").waitFor();
   assert.equal(await button(other, "Save").count(), 0);
   await other.close();
@@ -415,7 +416,7 @@ test("what your rules allow each job is there, and only the rules change it", as
   const page = await browser.newPage(DESKTOP);
   const at = await engine(page, {});
   at.policy.rules = [{ id: 3, effect: "allow", verbs: ["archive"], when: { author: "agent", label: "News" }, name: "News" }];
-  await page.goto(base + "?look=new#/brief/j-150");
+  await page.goto(base + "#/brief/j-150");
   await page.getByText("What your own rules allow", { exact: true }).waitFor();
   await edit(page);
   await says(page, "Your own rules also allow this");

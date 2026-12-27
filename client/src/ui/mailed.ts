@@ -11,8 +11,8 @@ export const mailDate = (item: Item, mailed: Mailed): string => item.latest?.at 
 export const AGAIN = "Maybe the same thing again";
 /** A thing with `again` can be the same as an older one of the list: Iris read the mail again after the person changed what it found (specification 1, section 7.5). */
 export type Listed = Item & { again?: boolean };
-/** The things of a page of `GET /api/items`. */
-export function listed({ items, duplicates = {} }: Page): Listed[] {
+/** The things of a page of `GET /api/items`, or of a shelf. */
+export function listed({ items, duplicates = {} }: Pick<Page, "items" | "duplicates">): Listed[] {
   const again = new Set(Object.values(duplicates).flat());
   return items.map((item) => (again.has(item.id) ? { ...item, again: true } : item));
 }

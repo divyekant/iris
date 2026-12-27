@@ -27,8 +27,9 @@ pub const LATER_IN_BRIEF: u32 = 20;
 const KINDS: [&str; 7] = ["v", "cs", "j", "p", "g", "rp", "w"];
 
 /// The kinds that the client reads from an endpoint of their own:
-/// [`Later::away`] names those that are away. `/api/gate` leaves out a sender
-/// that is away, but its answer can be older than the brief.
+/// [`Later::away`] names those that are away. A sender is in the brief itself
+/// (`gate`), which leaves it out. Its ID is here for a client that also has an
+/// older answer of `/api/gate`.
 const AWAY_KINDS: &str = "'cs', 'j', 'p', 'g', 'rp', 'w'";
 
 /// The day of a conversation that is done: it is away until a new mail
@@ -392,12 +393,18 @@ fn read_later(
     })
 }
 
-/// Later in the brief at the time `now`.
-pub(crate) fn in_brief(c: &Connection, now: i64) -> iris_store::Result<Later> {
+/// The day of each thing of `kinds` (`'j', 'w'`) that is away at the time
+/// `now`, by ID. The list of a kind gives it too (`away`), so that a client
+/// knows what is set aside with no answer of the brief (issue 1345).
+pub(crate) fn away(
+    c: &Connection,
+    kinds: &str,
+    now: i64,
+) -> iris_store::Result<serde_json::Map<String, serde_json::Value>> {
     let today = iris_store::today(c, now)?;
     let mut away = serde_json::Map::new();
     let mut st = c.prepare(&format!(
-        "SELECT kind, row_id, until FROM ({}) WHERE kind IN ({AWAY_KINDS}) ORDER BY row",
+        "SELECT kind, row_id, until FROM ({}) WHERE kind IN ({kinds}) ORDER BY row",
         away_sql(now, &today)
     ))?;
     let mut rows = st.query([])?;
@@ -405,9 +412,14 @@ pub(crate) fn in_brief(c: &Connection, now: i64) -> iris_store::Result<Later> {
         let kind: String = r.get(0)?;
         away.insert(id_of(&kind, r.get(1)?), r.get::<_, String>(2)?.into());
     }
+    Ok(away)
+}
+
+/// Later in the brief at the time `now`.
+pub(crate) fn in_brief(c: &Connection, now: i64) -> iris_store::Result<Later> {
     Ok(Later {
         page: read_later(c, now, LATER_IN_BRIEF, None)?,
-        away,
+        away: away(c, AWAY_KINDS, now)?,
     })
 }
 
@@ -478,14 +490,13 @@ pub fn set_later_if(
             )));
         }
         let news = match &seen {
-            None => false,
+            None => None,
             Some(seen) if kind == "v" => crate::write::unseen_mail(tx, row, seen)?,
-            Some(seen) => newest_mail(tx, row)? > seen.iter().max().copied(),
+            Some(seen) => (newest_mail(tx, row)? > seen.iter().max().copied())
+                .then_some("This has a mail that you did not see. Look at it first."),
         };
-        if news {
-            return Ok(Err(Error::Conflict(
-                "This has a mail that you did not see. Look at it first.".into(),
-            )));
+        if let Some(why) = news {
+            return Ok(Err(Error::Conflict(why.into())));
         }
         let same: Option<i64> = tx
             .query_row(
@@ -558,10 +569,8 @@ pub fn rest(store: &Store, id: &str, seen: &[String], now: i64) -> Result<Option
             None => {}
         }
         // A mail that the person did not see never goes away with the conversation.
-        if crate::write::unseen_mail(tx, row, &seen)? {
-            return Err(Error::Conflict(
-                "This conversation has a mail that you did not see. Look at it first.".into(),
-            ));
+        if let Some(why) = crate::write::unseen_mail(tx, row, &seen)? {
+            return Err(Error::Conflict(why.into()));
         }
         Ok(Some(Some(put(tx, "v", row, NO_DAY, None, now)?)))
     })
@@ -612,7 +621,7 @@ pub(crate) fn rest_with(
     for talk in talks {
         if waits_now(tx, "v", talk, now)?
             && away_day(tx, "v", talk, now)?.is_none()
-            && !crate::write::unseen_mail(tx, talk, seen)?
+            && crate::write::unseen_mail(tx, talk, seen)?.is_none()
         {
             put(tx, "v", talk, NO_DAY, Some(entry), now)?;
         }

@@ -385,6 +385,33 @@ fn the_policy_write_waits_for_a_backup() {
     assert_eq!(fs::read(dir.0.join("policy.toml")).unwrap(), b"v2");
 }
 
+/// A file that is not there stops the backup, but not when Iris knows that it
+/// does not have the mail (specification 1, section 4.8).
+#[test]
+fn a_mail_that_is_not_fetched_does_not_stop_the_backup() {
+    let dir = TempDir::new("unfetched");
+    let store = Store::open(&dir.0).unwrap();
+    let acc = store.add_account("gmail", "owner@example.com").unwrap();
+    let lost = msg(&store, "a", b"raw a", "apple");
+    let path = store
+        .content_path(lost.content_sha256.as_ref().unwrap())
+        .unwrap();
+    store
+        .put_messages(acc, &[lost, msg(&store, "b", b"raw b", "pear")])
+        .unwrap();
+    fs::remove_file(path).unwrap();
+    let dest = TempDir::new("unfetched-stop");
+    assert!(store.backup(&dest.0).is_err());
+    let not_fetched = "UPDATE message SET fetched_at = NULL WHERE provider_id = 'a'";
+    store
+        .write(|tx| Ok(tx.execute_batch(not_fetched)?))
+        .unwrap();
+    let dest = TempDir::new("unfetched-copy");
+    assert_eq!(store.backup(&dest.0).unwrap().files, 1);
+    let missing = "SELECT count(*) FROM message WHERE fetched_at IS NULL AND account_id = ?1";
+    assert_eq!(count(&Store::open(&dest.0).unwrap(), missing, acc), 1);
+}
+
 #[test]
 fn a_message_with_a_missing_content_file_writes_nothing() {
     let dir = TempDir::new("missing");

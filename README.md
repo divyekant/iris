@@ -201,10 +201,6 @@ The web client has four places:
 | Activity | What Iris and your agents do and did, with Undo, the Outbox, and Stop |
 | Settings | What Iris may do, your rules, the accounts, the AI, and how much Iris helps |
 
-To see the client of before, add `?look=old` to the address: `http://127.0.0.1:4800/?look=old`.
-The browser keeps this choice until you open the address with `?look=new`. A later
-release removes the old client.
-
 ## Read the mirror
 
 These commands read the store. Add `--json` to get the JSON of the local API: one JSON document for one
@@ -300,18 +296,19 @@ a message cannot send commands to your terminal.
 A job gives one goal and its threads to an agent (release 4). To make a job,
 open a thing to do or a conversation in the web client. Then press "More" and
 "Give this to Iris", and type the goal. The address of the job page ends with
-the job ID, for example `#/brief/j-1`. Then start a session of an agent with
-this command:
+the job ID, for example `#/brief/j-1`. The page can start the job. You can also
+start it with this command:
 
 ```bash
-iris job run --agent iris <job ID>
+iris job run <job ID>
 ```
 
-The agent `iris` is a part of Iris. It needs no other program and no sandbox. It
+Without `--agent`, the agent is `iris`. It is a part of Iris. It needs no other program and no sandbox. It
 uses your Anthropic API key (`iris model set anthropic <model>` stores it) and
 can do only the actions of Iris on the mail of the job. The mail that it reads
 goes to Anthropic. Each job has a spending limit, 1 USD by default. Iris starts
-no call that can cost more than the rest of the limit. The job then asks you.
+no call that can cost more than the rest of the limit. The job then asks you. With no key, the job does not start, and Iris starts no
+other agent in its place.
 
 | Command | Does |
 |---|---|

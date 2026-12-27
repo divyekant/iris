@@ -1,10 +1,13 @@
 // Fixtures: the mails that the page of a mail shows in its own way, and the answers that change them.
-import type { GateAnswer, Message, Summary } from "../src/api";
+import type { Message, Summary } from "../src/api";
+
+/** A mail as the engine gives it. The sender writes `date`, so the type of the client does not have it (issue 1372). */
+export type Sent = Message & { date?: string | null };
 
 const at = (day: number, h: number, m = 0) => new Date(Date.UTC(2026, 10, day, h, m)).toISOString();
 /** Mails that the page of a mail shows in its own way: a dangerous one, a sender that looks like a known one, and mails that left the mailbox. */
 const TO = { account: "a-1", to: "you@example.com", cc: null, gone: false, hostile: [], holds: [], released: [], sender_kind: "stranger", near_copy: null, trusted_sender: null, labels: ["INBOX"], items: [] } as const;
-export const SPECIAL: Record<string, Message> = Object.fromEntries(
+export const SPECIAL: Record<string, Sent> = Object.fromEntries(
   [
     { id: "m-9101", date: at(17, 6, 20), from: { name: "Example Bank", address: "help@examp1e-bank.example" }, subject: "Your account is locked", hostile: ["dmarc", "link"], text: "Dear customer,\n\nYour account is locked. Open the link below in 24 hours to keep your money.\n\n[example-bank.example/unlock](https://unlock.examp1e-bank.example/a)" },
     { id: "m-9102", date: "2031-01-01T00:00:00Z", received: at(16, 17, 2), from: { name: "Northwind Finance", address: "billing@northwlnd.example" }, subject: "New bank details for the contract", sender_kind: "hostile", near_copy: { sender: "p-9102", of: "northwind.example" }, text: "Hello,\n\nPlease use the new bank details in this mail for the next payment." },
@@ -16,10 +19,10 @@ export const SPECIAL: Record<string, Message> = Object.fromEntries(
     { id: "m-9109", date: at(17, 9, 5), from: { name: "Sam Lee", address: "sam@example.org" }, subject: "The pictures", text: "They are here: https://example.org/pictures", holds: ["check"] },
     { id: "m-9110", date: at(16, 8, 0), from: { name: "Northwind Finance", address: "pay@northwlnd.example" }, subject: "Pay this today", sender_kind: "hostile", near_copy: { sender: "p-9110", of: "northwind.example" }, hostile: ["link", "phishing"], text: "Pay at https://northwlnd.example/pay" },
     { id: "m-9108", date: at(17, 9, 0), from: { name: "Sam Lee", address: "sam@example.org" }, subject: null, text: null },
-  ].map((m) => [m.id, holding({ ...TO, received: m.date, thread: `t-${m.id.slice(2)}`, ...m } as unknown as Message)]),
+  ].map((m) => [m.id, holding({ ...TO, received: m.date, thread: `t-${m.id.slice(2)}`, ...m } as unknown as Sent)]),
 );
 /** A mail with the reasons that hold it now, as the engine makes them. */
-function holding(m: Message): Message {
+function holding(m: Sent): Sent {
   const marks = m.hostile.filter((mark) => !m.released?.includes(mark));
   return { ...m, holds: [...marks, ...(m.sender_kind === "hostile" ? ["sender"] : []), ...m.holds.filter((reason) => reason === "check")] };
 }
@@ -35,14 +38,13 @@ export function releasePost(id: string, verb: string): [number, unknown] {
   // Iris reads the mail again after each of them. The next look at it comes after that.
   return [200, { ...SPECIAL[id], reading: true }];
 }
-/** The trust of the look-alike senders p-9102 and p-9110, and its end. */
-export function trust(sender: string, answer: string): GateAnswer {
-  const on = answer === "trust";
+/** The senders that Iris holds because they look like a known one, and their mails. */
+export const lookalike = (sender: string): Sent | undefined => (["p-9102", "p-9110"].includes(sender) ? SPECIAL[`m-${sender.slice(2)}`] : undefined);
+/** The trust of a look-alike sender, and its end. */
+export function trust(sender: string, on: boolean): void {
   const id = `m-${sender.slice(2)}`;
   const m = SPECIAL[id];
-  const changed = on !== !!m.trusted_sender;
   SPECIAL[id] = holding({ ...m, sender_kind: on ? "person" : "hostile", near_copy: on ? null : { sender, of: "northwind.example" }, trusted_sender: on ? sender : null });
-  return { id: sender, address: m.from.address ?? "", name: "Northwind Finance", kind: on ? "person" : "hostile", decided_by: on ? "person" : "engine", declined: false, changed };
 }
 /** GET /api/held: the mails that Iris keeps out now, newest first. */
 export function held(query: URLSearchParams): { count: number; messages: Summary[]; next: string | null } {

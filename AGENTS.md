@@ -241,7 +241,7 @@ The GitHub Release is the release record. `CHANGELOG.md` is optional.
 | Workflow | Starts on | Does | Time |
 |---|---|---|---|
 | `proof-check.yml` | Each push to a PR into `develop` | Checks that the head is a local CI proof commit. Runs no tests. | Seconds |
-| `ci.yml` | Each push to a PR into `main`, and by hand | Runs every area of `starter.json` | The full suite |
+| `ci.yml` | Each push to a PR into `main`, and by hand | Runs every area of `starter.json`, and the client tests a second time with a font that is not Inter | The full suite |
 | `release.yml` | Schedule, the end of a `ci` run, and by hand | Opens, moves and merges the release PR. Makes the tag and the Release. | About 1 minute |
 | `deploy.yml` | Each push to `main`, and by hand | The deploy steps of the product | Depends on the product |
 
@@ -315,7 +315,7 @@ Write the name as "Iris", not "IRIS". The program and the command are `iris`.
 | `crates/iris-graph/` | A thin Microsoft Graph mail client for the Outlook mirror: folders, message delta, read by ID, a streamed raw fetch and the write calls. `Outlook` maps Graph to the label model of the mirror for the sync (the `Provider` trait). | `engine` |
 | `crates/iris-model/` | The model provider layer: one call sends mail text as data to a hosted model (Anthropic) or a local OpenAI-compatible server, and gives JSON, tokens and cost. `turn` sends one step of a conversation with tools (jobs, `docs/specs/2026-12-22-jobs-through-the-api.md`), with the four token counts and the worst-case cost. | `engine` |
 | `crates/iris-setting/` | The model setting: the provider, the model, the sealed key and the price, the check of a key and a model with the provider, the model list, and the estimate and approval of a budget. `iris model` and the local API use it. | `engine` |
-| `crates/iris-auth/` | Google and Microsoft sign-in: the Google client file or the Microsoft app (client) ID and tenant of the user, the loopback redirect with PKCE, the token exchange and the token refresh (Microsoft gives a new refresh token at each refresh). The access token stays in memory. | `engine` |
+| `crates/iris-auth/` | Google and Microsoft sign-in: the Google client file or the Microsoft app (client) ID and tenant of the user, the loopback redirect with PKCE, the token exchange and the token refresh (Microsoft gives a new refresh token at each refresh). The access token stays in memory. `Pending` and `Reply` are a sign-in with no listener: `crates/iris/src/sign_in.rs` runs these for the web client in the engine. | `engine` |
 | `crates/iris-eval/` | Test set: scores an understanding function against the truth of the synthetic mailbox (precision and recall). | `engine` |
 | `crates/iris-senders/` | The sender axis of spec 1 section 6.7: decides if the sender of a message is you, a known person, a known service, a stranger or hostile, and keeps the `sender` rows current. Fixed rules, no model. | `engine` |
 | `crates/iris-store/` | The store: the data folder, SQLite with full-text search, raw message files and encrypted secrets. | `engine` |

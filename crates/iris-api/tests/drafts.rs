@@ -344,6 +344,54 @@ async fn outside_thread_marks_each_outside_address() {
     assert_eq!(d["unmarked"], json!([]), "{v}");
 }
 
+/// Issue 1261: next to its flag, a recipient has the address that it can
+/// stand for. For the person, `outside_thread` marks only such a recipient.
+#[tokio::test]
+async fn a_recipient_names_the_address_that_it_can_stand_for() {
+    let dir = temp("alike");
+    let s = store(&dir);
+    s.write(|tx| {
+        // Dana wrote message 1 from an address that you know, and you know
+        // another Dana too.
+        tx.execute_batch(
+            "UPDATE header SET from_addr = 'dana@acme.example' WHERE message_id = 1;
+             UPDATE header SET to_addrs = 'dana@acme.example, dana@home.example'
+             WHERE message_id = 2;
+             INSERT INTO sender_evidence(message_id, address, rule)
+             VALUES (2, 'dana@home.example', 'sent');",
+        )?;
+        Ok(())
+    })
+    .unwrap();
+    let cs = create(&s, &person(), NOW).unwrap();
+    for to in [
+        "dana@home.example",
+        "dana@acme.example",
+        "dana@acmee.example",
+    ] {
+        let m = json!({"to": [to], "body": "See you."})
+            .as_object()
+            .unwrap()
+            .clone();
+        add_action(&s, cs, &person(), Verb::Draft, &["t-1"], &m, None).unwrap();
+    }
+    submit(&s, cs, &person(), "Write to Dana.", NOW).unwrap();
+    let (code, v) = get(&s, &format!("/api/changesets/cs-{cs}/drafts")).await;
+    assert_eq!(code, StatusCode::OK, "{v}");
+    let to: Vec<&Value> = (0..3).map(|i| &v["drafts"][i]["to"][0]).collect();
+    let like = "dana@acme.example";
+    assert_eq!(
+        *to[0],
+        json!({"address": "dana@home.example", "flags": ["outside_thread"], "like": like})
+    );
+    assert_eq!(*to[1], json!({"address": like}));
+    assert_eq!(
+        *to[2],
+        json!({"address": "dana@acmee.example", "flags": ["new_recipient"], "like": like})
+    );
+    assert_eq!(v["drafts"][0]["unmarked"], json!([]), "{v}");
+}
+
 /// Send content spec, section 6: the review shows each file of a draft
 /// (name, type and size).
 #[tokio::test]

@@ -7,6 +7,8 @@ const { browser, base } = await serve("ui-activity-page");
 const NOW = new Date("2026-11-17T10:00:00Z");
 const send = (n, more = {}) => ({ draft: `d-${n}`, state: "held", approved: NOW.toISOString(), leaves: "2026-11-17T10:00:42Z", flags: [], readable: true, to: ["sam@ortiz.example"], cc: [], subject: `Mail ${n}`, ...more });
 const box = (...sends) => ({ sending: { on: true, since: null }, count: sends.length, sends, next: null });
+/** No job. */
+const NONE = { jobs: [], next: null };
 const step = (n, more = {}) => ({
   id: `l-${n}`, verb: "archive", args: {}, state: "applied", at: "2026-11-17T09:00:00Z", error: null, messages: 1, changed: 1, items: 0, title: null, changeset: "cs-1",
   author: { kind: "person", name: null, job: null, goal: null }, decided_by: "person", rule: null, policy: null, reason: null, why: null, can_undo: true, undo_open: false, undone_by: null, undo_of: null, skipped: 0, tried: 0, retry: false, ...more,
@@ -24,6 +26,7 @@ async function start(options, hash, answers = {}) {
   await page.clock.install({ time: NOW });
   answers.status ??= STATUS;
   answers.outbox ??= box(send(14), send(15, { leaves: "2026-11-17T10:00:55Z" }));
+  answers["outbox/ended"] ??= { mails: [], next: null };
   await page.route("**/api/**", (route) => {
     const url = new URL(route.request().url());
     const path = url.pathname.replace("/api/", "");
@@ -33,7 +36,7 @@ async function start(options, hash, answers = {}) {
     if (body === undefined) return route.continue();
     return body.error ? route.fulfill({ status: 500, json: body }) : route.fulfill({ json: body });
   });
-  await page.goto(`${base}?look=new${hash}`);
+  await page.goto(`${base}${hash}`);
   await page.locator(".list h1").waitFor();
   // Each list has its first answer, so what comes now is new.
   await page.waitForLoadState("networkidle");
@@ -51,7 +54,7 @@ test("Activity shows what waits, what leaves, the jobs and what happened, and ea
   for (const options of [DESKTOP, PHONE]) {
     const page = await start(options, "#/activity");
     await title(page, "Four jobs wait for you. Two mails leave soon.");
-    assert.deepEqual(await groups(page), ["Waits for you", "Outbox", "Jobs", "What happened", "Yesterday", "Sun, Nov 15", "Sat, Nov 14"]);
+    assert.deepEqual(await groups(page), ["Waits for you", "Outbox", "Jobs", "What you decided", "What happened", "Yesterday", "Sun, Nov 15", "Sat, Nov 14", "Fri, Nov 13"]);
     assert.deepEqual((await rows(page)).slice(0, 9), ["j-16", "j-14", "cs-77", "cs-79", "d-14", "d-15", "j-15", "j-12", "l-31"]);
     // The clock of the page also runs while the test reads.
     const left = async () => Number(/0:(\d\d)/.exec(await row(page, "d-14").innerText())[1]);
@@ -112,6 +115,7 @@ test("the history comes in parts, only after a press, and new steps leave the ol
   const at = (n) => new Date(NOW.getTime() - (121 - n) * 3_600_000).toISOString();
   const answers = {
     "brief/hidden": { count: 0, items: [], next: null },
+    jobs: NONE,
     ledger: (q) => {
       const from = Math.min(newest, Number(q.get("after") ?? 1000) - 1);
       const entries = Array.from({ length: Math.min(Number(q.get("limit")), from) }, (_, i) => step(from - i, { at: at(from - i) }));
@@ -142,6 +146,37 @@ test("the history comes in parts, only after a press, and new steps leave the ol
   await page.close();
 });
 
+test("a job that ended is in What happened, both lists come with one press, and a row opens the job", async () => {
+  const hours = (n) => new Date(NOW.getTime() - n * 3_600_000).toISOString();
+  // A job ended each hour, and Iris changed something each second hour.
+  const ends = Array.from({ length: 80 }, (_, n) => ({ id: `j-${200 + n}`, goal: `Goal ${n}`, created: hours(200), updated: hours(n + 0.5), state: "done", end: "complete" }));
+  const part = (all, id) => (q) => {
+    const from = q.get("after") ? all.findIndex((t) => t.id === q.get("after")) + 1 : 0;
+    const some = all.slice(from, from + Number(q.get("limit")));
+    return { [id]: some, next: from + some.length < all.length ? some.at(-1).id : null };
+  };
+  const list = part(ends, "jobs");
+  const page = await start(PHONE, "#/activity/history", {
+    "brief/hidden": { count: 0, items: [], next: null },
+    jobs: (q) => (q.get("state") === "done" ? list(q) : { jobs: [], next: null }),
+    ledger: part(Array.from({ length: 60 }, (_, n) => step(60 - n, { at: hours(2 * n) })), "entries"),
+  });
+  await row(page, "j-200").waitFor();
+  // 50 jobs of 50 hours, and the 25 changes of these hours. The older changes wait, because older jobs are not there yet.
+  assert.deepEqual((await rows(page)).slice(0, 4), ["l-60", "j-200", "j-201", "l-59"]);
+  assert.equal((await rows(page)).length, 75);
+  assert.match(await row(page, "j-200").innerText(), /Goal 0\s+Job done, 9:30 AM/);
+  assert.deepEqual(await misfits(page), []);
+  await button(page, "Show older").click();
+  await row(page, "l-1").waitFor();
+  assert.equal((await rows(page)).length, 140);
+  assert.equal(await button(page, "Show older").count(), 0);
+  await row(page, "j-200").click();
+  await page.waitForFunction(() => location.hash.endsWith("/j-200"));
+  assert.deepEqual(page.errors, []);
+  await page.close();
+});
+
 test("Activity shows 12 steps and 12 rows of a group, and a button to the rest", async () => {
   const jobs = Array.from({ length: 14 }, (_, n) => ({ id: `j-${n + 1}`, goal: `Goal ${n}`, created: "2026-11-16T09:00:00Z", updated: "2026-11-16T09:00:00Z", state: "needs_you", question: "Go on?" }));
   const page = await start(DESKTOP, "#/activity", {
@@ -169,7 +204,7 @@ test("a part that Iris cannot read says so, the others stay, and Try again reads
   delete answers.jobs;
   await button(page, "Try again").click();
   await page.getByRole("alert").waitFor({ state: "detached" });
-  await button(page, "4 new things came in. Show them").click();
+  await button(page, "5 new things came in. Show them").click();
   await row(page, "j-14").waitFor();
   await title(page, "Four jobs wait for you. Two mails leave soon.");
   await page.close();
@@ -184,22 +219,28 @@ test("the hidden things have their row also when Iris cannot read what happened"
   answers["brief/hidden"] = { count: 0, items: [], next: null };
   await page.close();
   // With nothing hidden, the group stays away: Iris does not know what happened.
-  const none = await start(PHONE, "#/activity", answers);
+  const none = await start(PHONE, "#/activity", { ...answers, jobs: NONE });
   await none.getByRole("alert").waitFor();
   assert.equal((await groups(none)).includes("What happened"), false);
   await none.close();
+  // A job that ended is there, and the list does not say that today has nothing: it does not know.
+  const some = await start(PHONE, "#/activity", answers);
+  await row(some, "j-9").getByText("Job done").waitFor();
+  assert.equal(await some.getByText("Nothing yet today.").count(), 0);
+  await some.close();
 });
 
 test("with nothing to show, Activity says what stands here", async () => {
   const none = { jobs: { jobs: [], next: null }, ledger: { entries: [], next: null }, changesets: { changesets: [] }, outbox: box(), "brief/hidden": { count: 0, items: [], next: null } };
   const page = await start(PHONE, "#/activity", none);
   await title(page, "Nothing runs now.");
-  assert.deepEqual(await groups(page), []);
+  // The way to your decisions is always there.
+  assert.deepEqual(await groups(page), ["What you decided"]);
   await button(page, "New job").click();
   await page.waitForFunction(() => location.hash === "#/activity/job/new");
-  await page.goto(`${base}?look=new#/activity/history`);
-  await page.getByText("Iris did not change anything yet.").waitFor();
-  await page.goto(`${base}?look=new#/activity/outbox`);
+  await page.goto(`${base}#/activity/history`);
+  await page.getByText("Iris did not change anything yet, and no job ended.").waitFor();
+  await page.goto(`${base}#/activity/outbox`);
   await page.getByText("No mail waits to leave.").waitFor();
   await page.close();
 });
@@ -267,6 +308,38 @@ test("Iris only looks, or you stopped it: no mail counts down, and each reason c
   await first.close();
 });
 
+test("the first page of Activity says that sending is off, also when another reason stands above the mails", async () => {
+  const STOP = { stopped: true, since: NOW.toISOString(), live: 0, busy: false };
+  const only = { address: "you@example.com", state: "read_only" };
+  const says = [
+    // What else keeps the mails, the sends, and how many times the page says that sending is off.
+    [{ status: { ...STATUS, mode: "observe" } }, [send(14)], 1],
+    [{ stop: STOP }, [send(14), send(15)], 1],
+    [{}, [send(14, { account: only })], 1],
+    [{}, [send(14, { account: only }), send(15)], 1],
+    [{}, [send(14), send(15)], 0],
+  ];
+  for (const on of [false, true])
+    for (const [halt, sends, count] of says) {
+      const page = await start(PHONE, "#/activity", { ...halt, outbox: { ...box(...sends), sending: { on, since: null } } });
+      await row(page, "d-14").waitFor();
+      assert.equal(await page.locator(".list").getByText("Sending is off, so no mail leaves.", { exact: true }).count(), on ? 0 : count, JSON.stringify([on, halt, sends.length]));
+      await page.close();
+    }
+  // Another window stops the mails. Their rows stay, and no words above them speak of mails that wait.
+  const answers = { stop: STOP, outbox: { ...box(send(14), send(15)), sending: { on: false, since: null } } };
+  const page = await start(PHONE, "#/activity", answers);
+  const off = page.locator(".list").getByText("Sending is off, so no mail leaves.", { exact: true });
+  await off.waitFor();
+  for (const [left, count] of [[[send(15)], 1], [[], 0]]) {
+    answers.outbox = { ...answers.outbox, count: left.length, sends: left };
+    await later(page, 31_000);
+    assert.match(await row(page, "d-14").innerText(), /It does not wait any more/);
+    assert.equal(await off.count(), count);
+  }
+  await page.close();
+});
+
 test("long words and a small phone: nothing is cut or too wide", async () => {
   const long = "Donaudampfschifffahrtsgesellschaftskapitän".repeat(4);
   const small = { ...PHONE, viewport: { width: 320, height: 568 } };
@@ -321,7 +394,7 @@ test("a long Outbox comes in parts, and with sending on the mail that leaves is 
   };
   const page = await start(PHONE, "#/activity/outbox", { outbox });
   await row(page, "d-1").waitFor();
-  const asked = () => page.asked.filter((path) => path.startsWith("outbox"));
+  const asked = () => page.asked.filter((path) => path.startsWith("outbox?"));
   await later(page, 6000);
   assert.deepEqual([...new Set(asked())], ["outbox?limit=50"]);
   assert.equal((await rows(page)).length, 50);
@@ -335,6 +408,65 @@ test("a long Outbox comes in parts, and with sending on the mail that leaves is 
   assert.equal((await rows(next))[0], "d-260");
   assert.equal((await rows(next)).length, 51);
   await next.close();
+});
+
+const past = (n, more = {}) => ({ draft: `d-${n}`, at: new Date(NOW.getTime() - n * 60_000).toISOString(), readable: true, to: ["sam@ortiz.example"], cc: [], bcc: [], subject: `Mail ${n}`, ...more });
+/** The answer of `outbox/ended`: the mails after the cursor, as the engine gives them. */
+const over = (lists) => (q) => {
+  const all = lists[q.get("state")];
+  const from = q.get("after") ? all.findIndex((m) => m.draft === q.get("after")) + 1 : 0;
+  const mails = all.slice(from, from + Number(q.get("limit") ?? 200));
+  return { mails, next: from + mails.length < all.length ? mails.at(-1).draft : null };
+};
+
+test("below the mails that wait, the Outbox has the ones that stopped and the ones that left, a few at a time", async () => {
+  const lists = { stopped: [past(1, { reason: "Cancelled in the outbox." }), past(2, { reason: "Gmail refused the mail." })], sent: Array.from({ length: 30 }, (_, n) => past(n + 20)) };
+  const answers = { outbox: box(send(14)), "outbox/ended": over(lists) };
+  for (const size of [PHONE, DESKTOP]) {
+    const page = await start(size, "#/activity/outbox", answers);
+    await row(page, "d-20").waitFor();
+    assert.deepEqual([await groups(page), (await rows(page)).length], [["Leaves soon", "Stopped", "Sent"], 15]);
+    assert.match(await row(page, "d-1").innerText(), /You stopped it, .*To sam@ortiz\.example/s);
+    assert.match(await row(page, "d-2").innerText(), /It did not leave, .*Gmail refused the mail\. To sam@ortiz\.example/s);
+    assert.deepEqual(await misfits(page), []);
+    await button(page, "Show more").click();
+    await row(page, "d-43").waitFor();
+    assert.equal((await rows(page)).length, 27);
+    assert.deepEqual(page.errors, []);
+    await page.close();
+  }
+  // With nothing that waits, the page says so above the two groups, and a reason that holds each mail has no row.
+  const page = await start(DESKTOP, "#/activity/outbox", { ...answers, outbox: box(), status: { ...STATUS, mode: "observe" } });
+  await page.getByText("No mail waits to leave.").waitFor();
+  assert.deepEqual(await groups(page), ["Stopped", "Sent"]);
+  await page.close();
+  // One list that Iris cannot read hides no other one.
+  const bad = await start(DESKTOP, "#/activity/outbox", { outbox: box(send(14)), "outbox/ended": { error: "The store is locked." } });
+  await bad.getByText(/Iris could not read the mails that stopped and the mails that left/).waitFor();
+  assert.deepEqual(await rows(bad), ["d-14"]);
+  await bad.close();
+});
+
+test("a mail that leaves while you look keeps its place and says it, and a press brings it to its group", async () => {
+  const lists = { stopped: [], sent: [past(3)] };
+  const answers = { outbox: box(send(14), send(15)), "outbox/ended": over(lists) };
+  const page = await start(DESKTOP, "#/activity/outbox", answers);
+  await row(page, "d-3").waitFor();
+  answers.outbox = box(send(15));
+  lists.sent = [past(14, { at: "2026-11-17T10:00:03Z" }), ...lists.sent];
+  await later(page, 5000);
+  await button(page, "1 thing changed. Show it").waitFor();
+  assert.match(await row(page, "d-14").innerText(), /Sent, /);
+  assert.deepEqual([await groups(page), await rows(page)], [["Leaves soon", "Sent"], ["d-14", "d-15", "d-3"]]);
+  await button(page, "1 thing changed. Show it").click();
+  await page.waitForFunction(() => document.querySelectorAll(".list h2")[1]?.closest("section").querySelectorAll(".slide").length === 2);
+  assert.deepEqual(await rows(page), ["d-15", "d-14", "d-3"]);
+  // While Iris is stopped, that reason is the title of the mails that wait, and not of the ones that left.
+  answers.stop = { stopped: true, since: NOW.toISOString(), live: 0, busy: false };
+  for (let i = 0; i < 20 && (await groups(page))[0] !== "Waits until you press Resume"; i++) (await later(page, 2000), await new Promise((r) => setTimeout(r, 25)));
+  assert.deepEqual([await groups(page), await rows(page)], [["Waits until you press Resume", "Sent"], ["d-15", "d-14", "d-3"]]);
+  assert.deepEqual(page.errors, []);
+  await page.close();
 });
 
 test("a list with no row says that something new came in, and never that there is nothing", async () => {
@@ -532,7 +664,7 @@ test("a job or a request of the list that Iris does not have any more: Next goes
 });
 
 test("at midnight of the owner each day has its new title, and nothing else moved before", async () => {
-  const page = await start(DESKTOP, "#/activity/history", { ledger: { entries: [step(3, { at: "2026-11-17T09:00:00Z" }), step(2, { at: "2026-11-16T09:00:00Z" })], next: null }, "brief/hidden": { count: 0, items: [], next: null } });
+  const page = await start(DESKTOP, "#/activity/history", { ledger: { entries: [step(3, { at: "2026-11-17T09:00:00Z" }), step(2, { at: "2026-11-16T09:00:00Z" })], next: null }, jobs: NONE, "brief/hidden": { count: 0, items: [], next: null } });
   await row(page, "l-3").waitFor();
   assert.deepEqual(await groups(page), ["Today", "Yesterday"]);
   const zone = await page.evaluate(async () => (await (await fetch("/api/status")).json()).zone ?? Intl.DateTimeFormat().resolvedOptions().timeZone);

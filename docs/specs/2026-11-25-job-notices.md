@@ -180,7 +180,7 @@ rules", because a job row comes from a job. No new token and no new part.
 - `crates/iris-job`: no change of code (the trigger), tests.
 - `crates/iris/src/engine.rs`, `notify.rs`: the system notice from the row.
 - `crates/iris-api/src/notice.rs`, `crates/iris/src/socket.rs`: the `job` field, the optional `rule`.
-- `client/src/notices.ts`, `client/src/views/Notices.svelte`: the job row.
+- `client/src/notices.ts`, `client/src/ui/places/NoticePage.svelte`: the job row.
 - `apps/mac/src/engine.rs`: the route of a job row.
 - `docs/spec/01-mirror-store-forms.md` (the `notice` table), `docs/specs/2026-11-24-job-due-date.md` and `docs/specs/2026-11-16-notices.md`.
 
