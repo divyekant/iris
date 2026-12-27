@@ -46,18 +46,8 @@ struct NewImap {
 
 async fn add_imap(State(s): State<Arc<Imap>>, body: Bytes) -> Answer {
     let b: NewImap = read(&body)?;
-    let address = b.address.trim();
-    crate::check_mail_address(address).map_err(bad)?;
-    let host = b.host.trim();
-    if host.is_empty() || b.port == Some(0) {
-        return Err(bad("give the name of the IMAP server"));
-    }
-    let user = b.user.as_deref().map(str::trim).filter(|u| !u.is_empty());
-    let server = ImapServer {
-        host: host.to_string(),
-        port: b.port.unwrap_or(993),
-        user: user.unwrap_or(address).to_string(),
-    };
+    let address = crate::mail_address(&b.address).map_err(bad)?;
+    let server = crate::imap_server(address, &b.host, b.port, b.user.as_deref()).map_err(bad)?;
     let sealed = s.check_password(address, &server, &b.password)?;
     let imap = (server.host.as_str(), server.port, server.user.as_str());
     let saved = s

@@ -1756,12 +1756,9 @@ fn command(cli: &Cli, open: &dyn Fn() -> Result<Store, String>) -> Result<(), St
                 },
         } => {
             let store = open()?;
+            let address = mail_address(address)?;
             let server = match host {
-                Some(host) => engine::ImapServer {
-                    host: host.clone(),
-                    port: port.unwrap_or(993),
-                    user: user.clone().unwrap_or_else(|| address.clone()),
-                },
+                Some(host) => imap_server(address, host, *port, user.as_deref())?,
                 // A new password for an account that exists: the saved server.
                 None => engine::saved_imap(&store, address)
                     .map_err(|e| e.to_string())?
@@ -2436,12 +2433,37 @@ fn account_add_outlook(
     Ok(())
 }
 
-/// Refuses a text that is not a mail address.
-fn check_mail_address(address: &str) -> Result<(), String> {
+/// The mail address in `text`, for the command and for the page. The space
+/// around it does not count: a copied address can have some.
+fn mail_address(text: &str) -> Result<&str, String> {
+    let address = text.trim();
     if !address.contains('@') || address.contains(char::is_whitespace) {
         return Err(format!("{address:?} is not a mail address"));
     }
-    Ok(())
+    Ok(address)
+}
+
+/// The IMAP server of the account `address`, for the command and for the
+/// page: port 993 and the address as the user name, if they are not given.
+fn imap_server(
+    address: &str,
+    host: &str,
+    port: Option<u16>,
+    user: Option<&str>,
+) -> Result<engine::ImapServer, String> {
+    let host = host.trim();
+    if host.is_empty() || host.contains(char::is_whitespace) {
+        return Err("give the name of the IMAP server".into());
+    }
+    if port == Some(0) {
+        return Err("port 0 is not a port of a server".into());
+    }
+    let user = user.map(str::trim).filter(|u| !u.is_empty());
+    Ok(engine::ImapServer {
+        host: host.to_string(),
+        port: port.unwrap_or(993),
+        user: user.unwrap_or(address).to_string(),
+    })
 }
 
 /// `iris account add-imap`: read the password, sign in once to check it,
@@ -2452,7 +2474,6 @@ fn account_add_imap(
     address: &str,
     server: &engine::ImapServer,
 ) -> Result<(), String> {
-    check_mail_address(address)?;
     let password = read_password(&format!("iris: the password of {}: ", server.user))?;
     let mail = engine::imap_provider(address, server).map_err(|e| e.to_string())?;
     match mail.profile(password.expose()) {
@@ -2727,6 +2748,42 @@ mod tests {
 
     /// Decisions D15 and D16: the text form of a changeset names who
     /// withdrew it and gives each review comment, oldest first.
+    /// The command and the page read an IMAP account with these two functions.
+    #[test]
+    fn an_imap_account_is_read_one_way() {
+        for (text, address) in [
+            ("me@example.org", Some("me@example.org")),
+            (" me@example.org\n", Some("me@example.org")),
+            ("me @example.org", None),
+            ("me@example.org you@example.org", None),
+            ("example.org", None),
+            (" ", None),
+        ] {
+            assert_eq!(mail_address(text).ok(), address, "{text:?}");
+        }
+        let read = |host, port, user| {
+            imap_server("me@example.org", host, port, user)
+                .ok()
+                .map(|s| (s.host, s.port, s.user))
+        };
+        let own = |port, user: &str| Some(("imap.example.org".to_string(), port, user.to_string()));
+        let host = " imap.example.org ";
+        assert_eq!(read(host, None, None), own(993, "me@example.org"));
+        assert_eq!(
+            read(host, Some(1143), Some(" ")),
+            own(1143, "me@example.org")
+        );
+        assert_eq!(read(host, None, Some(" me ")), own(993, "me"));
+        for (host, port) in [
+            ("", None),
+            (" ", None),
+            ("a b", None),
+            ("imap.example.org", Some(0)),
+        ] {
+            assert_eq!(read(host, port, None), None, "{host:?} {port:?}");
+        }
+    }
+
     #[test]
     fn the_changeset_text_shows_who_withdrew_and_the_comments() {
         let doc = serde_json::json!({
