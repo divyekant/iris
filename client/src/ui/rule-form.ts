@@ -47,6 +47,12 @@ export function fill(rule: Rule): Form {
   };
 }
 
+/** The person typed nothing: each field is as the rule filled it. Another text can mean the same rule, so this looks at the text. */
+export function asFilled(form: Form, base: Rule): boolean {
+  const was = fill(base);
+  return (Object.keys(was) as (keyof Form)[]).every((key) => String(form[key]) === String(was[key]));
+}
+
 /** The sender as the file has it: "acme.example" is the domain "@acme.example". */
 export function senderOf(text: string): string {
   const low = text.trim().toLowerCase();

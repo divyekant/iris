@@ -179,6 +179,25 @@ test("a rule that changed or went away: what you typed stays, and you decide", a
   await page.close();
 });
 
+test("a rule that changed takes the place of a form with nothing typed, and of no other form", async () => {
+  // Each text means the same rule as before, so only the text says that the person typed.
+  const typed = { "The sender": "A@B.example", "Older than (days)": "07", "Only with the label": "Bills ", Name: " A rule" };
+  for (const [field, text] of [["", ""], ...Object.entries(typed)]) {
+    const old = rule({ when: { sender: "a@b.example", older_than_days: 7, label: "Bills" } });
+    const it = engine({ rules: [old] });
+    const page = await start({ ...DESKTOP, clock: true }, "#/settings/rule/20/edit", it.api);
+    await page.getByLabel("The sender").waitFor();
+    if (field) await page.getByLabel(field, { exact: true }).fill(text);
+    it.save([rule({ ...old, effect: "deny" })]);
+    await page.clock.fastForward(11_000);
+    if (field) await page.getByText("Somebody changed this rule a moment ago").waitFor();
+    else await page.getByRole("radio", { name: /Never do it/, checked: true }).waitFor();
+    if (field) assert.equal(await page.getByLabel(field, { exact: true }).inputValue(), text);
+    else assert.equal(await page.getByText("Somebody changed this rule").count(), 0);
+    await page.close();
+  }
+});
+
 test("the permission of a job never becomes a rule for each job", async () => {
   const mine = rule({ job: "j-5", when: { author: "agent" }, verbs: ["archive"] });
   const it = engine({ rules: [mine] });

@@ -11,7 +11,7 @@
   import Page from "../../parts/Page.svelte";
   import type { Bar } from "../../parts/types";
   import Way from "../../parts/Way.svelte";
-  import { acts, body, fill, has, lacks, NEW, shown, typesOf, wide, type Form } from "../../rule-form";
+  import { acts, asFilled, body, fill, has, lacks, NEW, shown, typesOf, wide, type Form } from "../../rule-form";
   import { drafts, written } from "../../rule.svelte.ts";
   import { FORMS, runsNow, same, sentence, starts, VERBS } from "../../rules";
   import { block } from "../../settings";
@@ -31,7 +31,7 @@
     const d = drafts[key];
     if (!number) return void (drafts[key] ??= { form: { ...NEW, verbs: [] }, busy: false });
     // With nothing typed, the form follows the rule.
-    if (there && (!d || (!d.busy && d.base && !same(d.base, there) && has(d.base, body(d.form, d.base))))) drafts[key] = { form: fill(there), base: plain(there), busy: false };
+    if (there && (!d || (!d.busy && d.base && !same(d.base, there) && asFilled(d.form, d.base)))) drafts[key] = { form: fill(there), base: plain(there), busy: false };
   });
   const draft = $derived(drafts[key]);
   const form = $derived(draft?.form as Form);
