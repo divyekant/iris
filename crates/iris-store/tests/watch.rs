@@ -481,7 +481,7 @@ fn an_older_store_knows_which_mails_gave_a_notice() {
     store
         .write(|tx| {
             Ok(tx.execute_batch(
-                "DROP TABLE watch_mail; ALTER TABLE watch DROP COLUMN search;
+                "ALTER TABLE message DROP COLUMN web_link; DROP TABLE watch_mail; ALTER TABLE watch DROP COLUMN search;
                  WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 5000)
                  INSERT INTO watch(text, created_at, after_message, message_id, arrived_at)
                    SELECT 'Visa letter', 0, 0, 1000 + i, 0 FROM n;
@@ -534,7 +534,7 @@ fn an_older_watch_gives_no_second_notice_for_a_mail_it_does_not_know() {
     store
         .write(|tx| {
             Ok(tx.execute_batch(
-                "DROP TABLE watch_mail; ALTER TABLE watch DROP COLUMN search;
+                "ALTER TABLE message DROP COLUMN web_link; DROP TABLE watch_mail; ALTER TABLE watch DROP COLUMN search;
                  PRAGMA user_version = 80",
             )?)
         })

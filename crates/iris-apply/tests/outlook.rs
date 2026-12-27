@@ -167,6 +167,24 @@ impl Box {
         l
     }
 
+    /// The address of a message in the mirror.
+    fn link(&self, message: i64) -> Option<String> {
+        self.store
+            .read(|c| {
+                let sql = "SELECT web_link FROM message WHERE id = ?1";
+                Ok(c.query_row(sql, [message], |r| r.get(0))?)
+            })
+            .unwrap()
+    }
+
+    /// The address of a message at Outlook.
+    fn outlook_link(&self, message: i64) -> Option<String> {
+        self.outlook
+            .minimal(TOKEN, &self.provider_id(message))
+            .unwrap()
+            .web_link
+    }
+
     fn mirror_labels(&self, message: i64) -> Vec<String> {
         self.store
             .read(|c| {
@@ -230,6 +248,113 @@ fn failed(o: Outcome) -> String {
             error
         }
         other => panic!("{other:?}"),
+    }
+}
+
+/// Outlook can give a message a new address when it moves. So the mirror has the
+/// address of now after each write of Iris, before the next sync.
+#[test]
+fn a_move_leaves_no_old_link() {
+    let b = setup("link");
+    let m = b.in_folder("F-inbox", 1)[0];
+    let (link, now) = (|| b.link(m), || b.outlook_link(m));
+    assert!(link().is_some());
+    // A mark or a category is not a move.
+    let read = if b.outlook_labels(m).contains(&"UNREAD".to_string()) {
+        "read"
+    } else {
+        "unread"
+    };
+    b.apply(b.approved(read, "{}", &[m]));
+    b.apply(b.approved("label", r#"{"label":"Blue category"}"#, &[m]));
+    assert_eq!(link(), now());
+    for verb in ["archive", "trash"] {
+        let before = link();
+        let a = b.approved(verb, "{}", &[m]);
+        assert_eq!(changed(b.apply(a)), 1);
+        assert_ne!(before, now(), "{verb}: the fake gives a new address");
+        assert_eq!(link(), now(), "{verb}");
+        b.undo(a);
+        assert_eq!(link(), now(), "undo of {verb}");
+    }
+    // Outlook gives no address with a mark: the stored one goes, as in a sync.
+    b.fake.hide_web_links(true);
+    b.apply(b.approved(if read == "read" { "unread" } else { "read" }, "{}", &[m]));
+    assert_eq!(link(), None);
+}
+
+/// Iris can stop at each point of a move. So the old address goes in the transaction that starts
+/// the call, and the answer of Outlook brings the new one. A refusal moves nothing.
+#[test]
+fn no_old_address_stays_while_a_move_runs() {
+    let b = setup("link-stop");
+    let m = b.in_folder("F-inbox", 1)[0];
+    let seen = || -> Vec<Option<String>> {
+        b.store
+            .write(|tx| {
+                let all = tx
+                    .prepare("SELECT link FROM spy")?
+                    .query_map([], |r| r.get(0))?
+                    .collect::<rusqlite::Result<_>>()?;
+                tx.execute("DELETE FROM spy", [])?;
+                Ok(all)
+            })
+            .unwrap()
+    };
+    // What the store has when the call starts, and when the entry says that it is done.
+    b.store
+        .write(|tx| {
+            Ok(tx.execute_batch(&format!(
+                "CREATE TABLE spy(link TEXT);
+                 CREATE TRIGGER spy_call AFTER UPDATE OF call ON ledger
+                   BEGIN INSERT INTO spy SELECT web_link FROM message WHERE id = {m}; END;
+                 CREATE TRIGGER spy_done AFTER UPDATE OF done ON ledger_message
+                   BEGIN INSERT INTO spy SELECT web_link FROM message WHERE id = {m}; END;"
+            ))?)
+        })
+        .unwrap();
+    for verb in ["archive", "trash"] {
+        let a = b.approved(verb, "{}", &[m]);
+        assert_eq!(changed(b.apply(a)), 1);
+        assert_eq!(seen(), [None, None], "{verb}");
+        b.undo(a);
+        let undo = seen();
+        assert!(
+            undo.len() >= 2 && undo.iter().all(Option::is_none),
+            "{undo:?}"
+        );
+        assert_eq!(b.link(m), b.outlook_link(m), "undo of {verb}");
+        // The profile, the read of step 2 and the read of the plan pass; Outlook refuses the move.
+        let before = b.link(m);
+        assert!(before.is_some());
+        let a = b.approved(verb, "{}", &[m]);
+        b.fake
+            .fail_next(&[(0, None), (0, None), (0, None), (400, None)]);
+        failed(b.apply(a));
+        assert_eq!(seen(), [None], "{verb}, refused");
+        assert_eq!((b.link(m), b.outlook_link(m)), (before.clone(), before));
+    }
+    // Another program moved the mail after the read of step 2, so the stored address is old when
+    // the call starts. The refusal brings the address of now. A read that fails leaves the
+    // address to the next sync.
+    b.store
+        .write(|tx| {
+            Ok(tx.execute_batch(&format!(
+                "CREATE TRIGGER other_program AFTER INSERT ON ledger
+                   BEGIN UPDATE message SET web_link = 'https://old.example/' WHERE id = {m}; END;"
+            ))?)
+        })
+        .unwrap();
+    for read in [0, 400] {
+        let a = b.approved("trash", "{}", &[m]);
+        let refused = [(0, None), (0, None), (0, None), (400, None), (read, None)];
+        b.fake.fail_next(&refused);
+        failed(b.apply(a));
+        let want = match read {
+            0 => b.outlook_link(m),
+            _ => Some("https://old.example/".to_string()),
+        };
+        assert_eq!(b.link(m), want);
     }
 }
 
@@ -378,6 +503,32 @@ fn a_failed_read_after_a_move_keeps_the_labels_of_before() {
         .outlook_labels(m)
         .contains(&"folder:F-archive".to_string()));
     assert_eq!(b.mirror_labels(m), before);
+    // The address of before the move can be wrong now, so there is none.
+    assert_eq!(b.link(m), None);
     b.sync();
     assert_eq!(b.mirror_labels(m), b.outlook_labels(m));
+    assert_eq!(b.link(m), b.outlook_link(m));
+}
+
+/// Iris does not know if Outlook moved the mail. The person looks at it, so its address is
+/// the one of now.
+#[test]
+fn a_mail_to_check_has_the_address_of_now() {
+    let b = setup("check-link");
+    let m = b.in_folder("F-inbox", 1)[0];
+    // The profile, the read of step 2 and the read of the plan pass; the move gets no answer.
+    b.fake
+        .fail_next(&[(0, None), (0, None), (0, None), (500, None)]);
+    let a = b.approved("archive", "{}", &[m]);
+    b.apply(a);
+    let unknown: i64 = b
+        .store
+        .read(|c| {
+            let sql = "SELECT count(*) FROM ledger_message WHERE listed = 'unknown'";
+            Ok(c.query_row(sql, [], |r| r.get(0))?)
+        })
+        .unwrap();
+    assert_eq!(unknown, 1);
+    assert!(b.link(m).is_some());
+    assert_eq!(b.link(m), b.outlook_link(m));
 }

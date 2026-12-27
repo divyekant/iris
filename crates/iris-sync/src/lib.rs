@@ -548,7 +548,7 @@ fn check_unlisted(
                     if !missing.is_empty() {
                         save_labels(store, mail, account, token, &missing, false)?;
                     }
-                    store.write(|tx| set_labels(tx, account, id, &m.label_ids, Op::Set))?
+                    store.write(|tx| set_full(tx, account, id, &m.label_ids, &m.web_link))?
                 }
                 Err(iris_provider::Error::NotFound) => {
                     done.gone += mark_gone(store, account, &[provider_id])?;
@@ -980,7 +980,24 @@ fn apply(
             }
         };
     };
-    Ok(store.write(|tx| set_labels(tx, account, row, labels, op))?)
+    Ok(store.write(|tx| match op {
+        Op::Set => set_full(tx, account, row, labels, &m.web_link),
+        _ => set_labels(tx, account, row, labels, op),
+    })?)
+}
+
+/// Write a full read of the message row `message`: the label set and the address. With no
+/// address in it, the mirror has none too: an old one can be wrong after a move.
+fn set_full(
+    tx: &Transaction,
+    account: i64,
+    message: i64,
+    labels: &[String],
+    web_link: &Option<String>,
+) -> iris_store::Result<()> {
+    tx.prepare_cached("UPDATE message SET web_link = ?2 WHERE id = ?1 AND web_link IS NOT ?2")?
+        .execute(params![message, web_link])?;
+    set_labels(tx, account, message, labels, Op::Set)
 }
 
 /// Change the label set of the message row `message`. A label that the
@@ -1111,7 +1128,11 @@ fn fetch_failed(store: &Store, account: i64, id: &str, e: &Error) -> Result<()> 
                  ON CONFLICT(message_id) DO UPDATE SET tried_at = excluded.tried_at",
                 params![row, now],
             )?;
-            tx.execute("UPDATE message SET fetched_at = NULL WHERE id = ?1", [row])?;
+            // The address of the message can be an old one: it can have moved.
+            tx.execute(
+                "UPDATE message SET fetched_at = NULL, web_link = NULL WHERE id = ?1",
+                [row],
+            )?;
         }
         if first {
             log_row(tx, account, "fetch", now, &failure(id, e))?;
@@ -1556,6 +1577,7 @@ fn fetch_one(
         size: Some(raw.size as i64),
         internal_date: Some(raw.internal_date),
         fetched_at: Some(now_ms()),
+        web_link: raw.web_link,
         labels: raw.label_ids,
         ..NewMessage::default()
     })))
@@ -1681,6 +1703,7 @@ mod tests {
             id: FakeGmail::id_of(0),
             thread_id: "t".into(),
             label_ids: vec![],
+            web_link: None,
         };
         let mut done = Done::default();
         let add = |done: &mut Done| {
@@ -1756,6 +1779,7 @@ mod tests {
                     label_ids: Vec::new(),
                     internal_date: 1,
                     size: 14,
+                    web_link: None,
                 }),
             }
         }

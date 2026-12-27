@@ -117,6 +117,7 @@ fn setup(name: &str, budget: Option<i64>, mail: &[Mail]) -> Box_ {
             size: None,
             internal_date: Some(NOW - (i as i64 + 1) * 86_400_000),
             fetched_at: Some(NOW),
+            web_link: None,
             labels: labels.iter().map(|l| l.to_string()).collect(),
             header: Header {
                 date: Some(NOW - (i as i64 + 1) * 86_400_000),

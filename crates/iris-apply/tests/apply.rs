@@ -3536,7 +3536,7 @@ fn an_old_undo_that_ended_too_early_can_go_on() {
                      WHERE id = ?1 AND state = 'applied'",
                     [entry, first],
                 )?;
-                tx.execute_batch("DROP TABLE ledger_undo_in_place; PRAGMA user_version = 82;")?;
+                tx.execute_batch("DROP TABLE ledger_undo_in_place;")?;
                 Ok(())
             })
             .unwrap();
@@ -3554,6 +3554,18 @@ fn an_old_undo_that_ended_too_early_can_go_on() {
                 .write(|tx| Ok(tx.execute_batch("DROP TABLE ledger_undo_in_place;")?))
                 .unwrap();
         }
+        // The store of the version before the table. The column of migration 90 goes with a
+        // table in place, because a view reads the table.
+        b.store
+            .write(|tx| {
+                tx.execute_batch(include_str!("../../iris-store/src/schema_83.sql"))?;
+                tx.execute_batch(
+                    "ALTER TABLE message DROP COLUMN web_link; DROP TABLE ledger_undo_in_place;
+                     PRAGMA user_version = 82;",
+                )?;
+                Ok(())
+            })
+            .unwrap();
 
         let store = iris_store::Store::open(b.store.dir()).unwrap();
         assert_eq!(store.read(triggers).unwrap(), before, "{case}");
@@ -3647,7 +3659,7 @@ fn an_old_part_undo_that_left_a_mail_can_go_on() {
                 "UPDATE ledger SET state = 'undone', undone_by = ?2 WHERE id = ?1",
                 [entry, b.entry(second[0])],
             )?;
-            tx.execute_batch("DROP TABLE ledger_undo_in_place; PRAGMA user_version = 82;")?;
+            tx.execute_batch("ALTER TABLE message DROP COLUMN web_link; DROP TABLE ledger_undo_in_place; PRAGMA user_version = 82;")?;
             Ok(())
         })
         .unwrap();
