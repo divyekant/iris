@@ -64,7 +64,8 @@ fn io(e: std::io::Error) -> Error {
 /// The count of changeset IDs that the list reads in one query.
 const PAGE: i64 = 64;
 
-/// `{"changesets": [...]}`: each open changeset, the newest first. Each
+/// `{"changesets": [...], "away": {...}}`: each open changeset, the newest
+/// first, and the day of each one that the person set aside, by ID. Each
 /// document streams to `out`, and the IDs come in pages of [`PAGE`], so
 /// memory does not grow with the count of open changesets (section 9).
 pub fn write_open_changesets(store: &Store, out: &mut impl Write) -> Result<()> {
@@ -99,7 +100,10 @@ fn write_open_paged(store: &Store, out: &mut impl Write, page: i64) -> Result<()
         }
         before = last;
     }
-    out.write_all(b"]}").map_err(io)
+    let away = store.read(|c| crate::later::away(c, "'cs'", crate::now_ms()))?;
+    out.write_all(b"],\"away\":").map_err(io)?;
+    serde_json::to_writer(&mut *out, &away).map_err(|e| io(e.into()))?;
+    out.write_all(b"}").map_err(io)
 }
 
 /// The decision of the person on one action, as the review showed it.

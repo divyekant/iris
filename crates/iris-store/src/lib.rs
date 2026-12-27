@@ -386,10 +386,16 @@ pub const CUT_MARK: &str = "\n\n[Iris cut the text here.]";
 /// The default data folder (specification 1, section 5.1). `IRIS_DATA`
 /// changes it. The `--data` setting of the program has priority over both.
 pub fn default_data_dir() -> Option<PathBuf> {
-    let var = |name| std::env::var_os(name).filter(|v| !v.is_empty());
-    if let Some(dir) = var("IRIS_DATA") {
-        return Some(PathBuf::from(dir));
+    match std::env::var_os("IRIS_DATA").filter(|v| !v.is_empty()) {
+        Some(dir) => Some(PathBuf::from(dir)),
+        None => system_data_dir(),
     }
+}
+
+/// The data folder of this system with no `IRIS_DATA`: what a command in a new
+/// terminal uses.
+pub fn system_data_dir() -> Option<PathBuf> {
+    let var = |name| std::env::var_os(name).filter(|v| !v.is_empty());
     let home = var("HOME").map(PathBuf::from);
     if cfg!(target_os = "macos") {
         return home.map(|h| h.join("Library/Application Support/iris"));

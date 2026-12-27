@@ -86,11 +86,13 @@ test("each step names the program that took it, also after another one took the 
 });
 
 test("a request of the job says what became of each change, and opens its page", () => {
-  const of = (actions, state = "open") => job("working", { changesets: [{ id: "cs-88", revision: 1, state, at: time(Date.now() - HOUR), why: null, actions }] });
+  const of = (actions, state = "open") => job("working", { changesets: [{ id: "cs-88", revision: 1, agent: "claude-code", state, at: time(Date.now() - HOUR), why: null, actions }] });
   const say = (d) => texts(d).at(-1);
   assert.equal(say(of({ in_review: 1 })), "Claude Code asked for 1 change. It waits for your answer.");
   assert.equal(say(of({ in_review: 2, applied: 1, denied: 1, replaced: 5 })), "Claude Code asked for 4 changes. 2 of them wait for your answer. Iris did 1 of them. 1 of them was not allowed.");
   assert.equal(say(of({}, "draft")), "Claude Code writes a new version of its request.");
+  // The engine does not know who asked, and the agent that works now is not the answer (issue 1329).
+  assert.equal(say({ ...of({ applied: 1 }), changesets: of({ applied: 1 }).changesets.map((c) => ({ ...c, agent: null })) }), "The agent asked for 1 change. Iris did it.");
   const opened = [];
   j.passed(of({ in_review: 1 }), (page) => opened.push(page)).at(-1).act.act();
   assert.deepEqual(opened, ["cs-88"]);

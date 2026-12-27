@@ -278,7 +278,7 @@ macro_rules! shown {
 
 /// The SQL condition "the notice is open": not done, and `shown!`. Each
 /// list of notices and the system notice ([`is_open`]) use it.
-const OPEN: &str = concat!("done_at IS NULL AND ", shown!());
+pub const OPEN: &str = concat!("done_at IS NULL AND ", shown!());
 
 /// The SQL condition of [`get`] and [`reopen`]: `shown!`, and a notice that is
 /// done still has the row of its mail. Without the row, Iris cannot say if the

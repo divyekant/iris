@@ -232,7 +232,7 @@ async fn gives_one_changeset_by_its_id() {
     let empty = store(&dir);
     assert_eq!(
         get(&empty, "/api/changesets").await.1,
-        json!({ "changesets": [] })
+        json!({ "changesets": [], "away": {} })
     );
     assert_eq!(
         get(&empty, "/api/brief").await.1["review"],

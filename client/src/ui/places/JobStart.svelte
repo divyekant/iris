@@ -9,6 +9,8 @@
   const forms: Record<string, Form> = $state({});
   // The forms that go out now. Nobody can change one then, also on a page that opened again.
   const starting: Record<string, boolean> = $state({});
+  // Closes what the page said about a form that stayed. On the desktop, these words stand on the button of the form.
+  const said: Record<string, () => void> = {};
 </script>
 
 <script lang="ts">
@@ -105,7 +107,7 @@
       // One request makes one job. After the person saw that job, only other words or another day ask for a new one: not the ones of the job, and not the ones that made it.
       if (f.shown !== undefined && ![f.shown, f.sent].includes(markOf(goal, due))) set({ request: crypto.randomUUID(), made: undefined, shown: undefined, sent: undefined, asked: undefined });
       // A new mail can come before the second try. The job reads the mails of the first one, so it is not the job that the page shows now.
-      agrees = !f.asked || !mails?.data || [...f.asked].sort().join() === [...ids].sort().join();
+      agrees = !f.asked || !mails?.data || reads(ids);
       if (f.made) return await goOn(f.made, goal, until, by, most, agrees);
       // From here to the answer, the engine can have the job. Until it says no, each try names the mails of the first one: these are the mails of the job, or the engine refuses them.
       const messages = f.asked ?? ids;
@@ -137,6 +139,8 @@
       if (trouble && !here) tell({ text: "The job did not start", about: trouble, step: { label: "Look at it", act: () => open(page) }, bad: true });
     }
   }
+  /** The job of this form reads the mails `ids`, and no other ones. */
+  const reads = (ids: string[]) => [...(f.asked ?? [])].sort().join() === [...ids].sort().join();
   /** The person sees the job of this form now, and it is not as they chose. `same`: it has the words and the day of the form. */
   const seen = (same: boolean) => set({ shown: same ? markOf(f.goal.trim(), due) : "" });
   const says = (job: Job, goal: string, until: string | null) => job.goal === goal && sameDue(job.due, until);
@@ -154,7 +158,7 @@
         // Somebody works on the job, or it ended, or it has other words.
         seen(same);
         const text = d.session?.end === "launch_failed" ? "The job is here, but it did not start" : d.session || d.job.state !== "working" ? "This job started before" : "This job is here already";
-        tell({ text, about: `${agrees ? "" : "It does not read the same mails. "}What you chose is still in the form`, step: here ? undefined : { label: "Open it", act: () => open(job) } });
+        said[page] = tell({ text, about: `${agrees ? "" : "It does not read the same mails. "}What you chose is still in the form`, step: here ? undefined : { label: "Open it", act: () => open(job) } });
         return arrive(job, "");
       }
       return arrive(job, goal);
@@ -164,12 +168,11 @@
   /** Another form or program made a job for the thing. The person sees that job. This form changes nothing in it, and stays, also when the job has the same words: they prove nothing. */
   function taken(job: string) {
     set({ asked: undefined, sent: undefined });
-    tell({ text: "This job has it already", about: "What you chose is still in the form", step: here ? undefined : { label: "Open it", act: () => open(job) } });
+    said[page] = tell({ text: "This job has it already", about: "What you chose is still in the form", step: here ? undefined : { label: "Open it", act: () => open(job) } });
     arrive(job, "");
   }
   /** The job is there. Its limit goes out with its start, so it never costs more than the person said. */
   async function begin(job: string, goal: string, by: string, most: string) {
-    let bad = false;
     if (by !== "iris") keepProgram(job, by);
     else {
       let fault: unknown;
@@ -187,26 +190,42 @@
       // The job had no session before. A fast one can ask or finish before the answer comes, so its end does not say that it did not start.
       const ran = d?.session?.agent === "iris" && d.session.end !== "launch_failed" && priced(d);
       // While Iris is stopped, a job that waits for its start is all that the person asked for.
-      bad = !ran && !(halted && !d?.session && !over);
-      if (bad && (d?.session || over)) {
-        // Another agent has the job, or Iris at another price, or the job ended. This form changes nothing for it, and keeps what the person chose.
+      const bad = !ran && !(halted && !d?.session && !over);
+      // Another agent has the job, or Iris at another price, or the job ended. Then this form changes nothing for it.
+      const other = bad && (!!d?.session || over);
+      // The job keeps the limit of the person for its next start. If it does not, the form says so: another try goes on with this job.
+      if (!other && !priced(d) && (!bad || !d || !priced(await put()))) return void (trouble = "The job is here, but Iris did not save what it costs you at most. Try it again.");
+      if (bad) {
+        // The form keeps what the person chose. Another try with the same words goes on with this job.
         seen(true);
-        tell({ text: "The job is here, but it did not start", about: `${own(fault) || (live ? "An agent works on it already." : d?.session?.end === "launch_failed" ? "Iris could not start it." : "Something else changed it first.")} What you chose is still in the form.`, step: here ? undefined : { label: "Open it", act: () => open(job) }, bad });
+        const why = live ? "An agent works on it already." : !other || d?.session?.end === "launch_failed" ? "Iris could not start it." : "Something else changed it first.";
+        said[page] = tell({ text: "The job is here, but it did not start", about: `${own(fault) || why} What you chose is still in the form.`, step: here ? undefined : { label: "Open it", act: () => open(job) }, bad });
         return arrive(job, "");
       }
-      // The job keeps the limit of the person for its next start. If it does not, the form stays: another try goes on with this job.
-      if (!priced(d) && (!bad || !d || !priced(await put()))) return void (trouble = "The job is here, but Iris did not save what it costs you at most. Try it again.");
-      if (bad) tell({ text: "The job is here, but it did not start", about: own(fault) || undefined, step: here ? undefined : { label: "Open it", act: () => open(job) }, bad });
     }
     if (thing) settle(thing, `${named(by)} has a job for it`, "done", Promise.resolve());
     clear();
-    arrive(job, bad ? "" : goal);
+    arrive(job, goal);
   }
   /** Show the job. `goal`: what to say when the person is on another page. */
   function arrive(job: string, goal: string) {
     if (here) pick(job);
     else if (goal) tell({ text: "Your new job is ready", about: goal, step: { label: "Open it", act: () => open(job) } });
   }
+
+  // The person is back at the form.
+  untrack(() => said[page]?.());
+  // The person can start the job of this form from the page of the job. Then the form did its work. An empty `shown` says that
+  // the job is not as the form says, and with a new mail of the thing it is not either: then the form stays.
+  untrack(() => {
+    const { made, shown } = f;
+    if (!made || !shown || busy) return;
+    void Promise.all([get<JobDetail>(`jobs/${made}`), thing ? get<Preview>(`items/${thing}/job`) : null]).then(([d, now]) => {
+      const { goal, until, who = "", limit = "" } = f;
+      const same = has(d, goal.trim(), until ?? null, who, amount(limit)) && (!now || reads(now.messages.map((m) => m.id)));
+      if (!busy && f.made === made && f.shown === shown && same) clear();
+    }, () => {});
+  });
 
   const bar: Bar | undefined = $derived.by(() => {
     const retry: Bar | undefined = lost ? { main: { label: "Try again", act: () => (again && ready ? void start() : ((trouble = ""), void Promise.all([item?.again(), mails?.again()]))) } } : undefined;
