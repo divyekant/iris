@@ -49,7 +49,8 @@
   // a second removal goes on where the first one is.
   const unsure = $derived(blind || !!doubt?.lost);
   const needs = $derived(!phase && now ? todo(now) : undefined);
-  const mails = $derived(phase ? undefined : now?.messages);
+  // An older engine counts only the mails of all accounts together.
+  const mails = $derived(phase ? undefined : (now?.messages ?? (accounts.length === 1 ? status.data?.messages : undefined)));
   const n = (count: number) => count.toLocaleString("en-US");
   const facts = $derived<Fact[]>([
     ...(mails ? [{ name: "Mails that Iris copied", value: now && copies(now) === "first" && mails.total ? `${n(mails.fetched)} of ${n(mails.total)}` : n(mails.fetched) }] : []),

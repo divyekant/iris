@@ -28,6 +28,11 @@ test("an account says how its copy goes, and never that it is up to date when it
   const missing = (n) => ({ messages: { ...mine.messages, missing: n } });
   assert.equal(says(missing(2)), "Iris could not get 2 mails of this mailbox. It tries again each hour.");
   assert.equal(says(missing(1)), "Iris could not get 1 mail of this mailbox. It tries again each hour.");
+  // An older engine gives no count: then the result of the last run says it.
+  const old = (result) => says({ messages: undefined, last_sync: { ...mine.last_sync, result } });
+  assert.equal(old("ok: added 3, failed 1"), "Iris could not get each mail the last time.");
+  assert.equal(old("message 7: bad content file, the new fetch failed"), "Iris could not get each mail the last time.");
+  assert.equal(old("ok: added 3, failed 0"), "Up to date. Iris looks for new mail each minute.");
   // In a first copy, the missing mails are the ones to come.
   assert.equal(says({ ...missing(9), mirror_ready_at: null }), "Iris copies this mailbox now. Your brief has the mail that it copied so far.");
   assert.equal(words.host({ provider: "imap", address: "me@post.example" }), "post.example");
@@ -86,6 +91,18 @@ test("a stopped sign-in shows the command, and the page goes on by itself", asyn
   assert.equal(await page.locator(".pane .box.look").count(), 0);
   assert.deepEqual(page.errors, []);
   await page.close();
+});
+
+test("one account of an older engine shows the number of all mails", async () => {
+  const old = (a) => ({ ...a, messages: undefined });
+  const shows = async (...accounts) => {
+    const page = await start(DESKTOP, "#/settings/account/1", { status: status(...accounts.map(old)) });
+    await page.getByText("Last copy").first().waitFor();
+    const n = await page.getByText("Mails that Iris copied").count();
+    await page.close();
+    return n;
+  };
+  assert.deepEqual([await shows(mine), await shows(mine, work)], [1, 0]);
 });
 
 test("each account shows its own number of mails, and how far its own first copy is", async () => {

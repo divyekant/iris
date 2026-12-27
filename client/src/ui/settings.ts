@@ -121,7 +121,10 @@ export function copies({ last_sync: last, mirror_ready_at, sync, messages }: Acc
   if (last?.result?.includes("error:") || last?.result?.startsWith("stopped:") || (last && !last.ended && !last.result && last.after_failure)) return last.kind === "verify" ? "unchecked" : "failed";
   if (!mirror_ready_at) return "first";
   if (sync) return "again";
-  return messages?.missing ? "part" : "good";
+  // An older engine gives no count. Then the result of the last run says it: "ok: …, failed 2" of a sync, and
+  // "message …: bad content file, the new fetch failed" of a check.
+  const missing = messages ? messages.missing : /^ok:.*\bfailed [1-9]|the new fetch failed$/m.test(last?.result ?? "");
+  return missing ? "part" : "good";
 }
 
 export function accountRow(a: Account): Said {
