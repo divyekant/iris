@@ -16,20 +16,17 @@ const ENDED: Record<NonNullable<JobSession["end"]>, string> = {
 
 /**
  * The state of a working job on its page (issue 742), from its newest session.
- * `said` replaces the words of `now`. `ended` tells how the last session ended. `run` is the command that starts a
- * new session, with the agent of the last session (claude-code when the job had none). An ending session is still
- * live, and the engine refuses a new one, so it gives no `run`.
+ * `said` replaces the words of `now`. `ended` tells how the last session ended.
  * A job that does not work, or whose session starts or runs, gives null: `now` is true for it.
  */
-export function agent(d: Pick<JobDetail, "job" | "session">): { said: string; ended?: string; run?: string } | null {
+export function agent(d: Pick<JobDetail, "job" | "session">): { said: string; ended?: string } | null {
   const s = d.session;
   if (d.job.state !== "working" || s?.state === "starting" || s?.state === "running") return null;
   const said = "No agent works on it now.";
   if (s?.state === "ending") return { said, ended: `The last session (${s.id}, ${s.agent}) stops now. When it has stopped, you can start an agent again.` };
-  const run = `iris job run --agent ${s?.agent ?? "claude-code"} ${d.job.id}`;
-  if (!s || !s.end) return { said, run };
+  if (!s || !s.end) return { said };
   const code = s.end === "exit" && s.exit !== null && s.exit !== 0 ? ` with exit code ${s.exit}` : "";
-  return { said, ended: `The last session (${s.id}, ${s.agent}) ${ENDED[s.end]}${code}.`, run };
+  return { said, ended: `The last session (${s.id}, ${s.agent}) ${ENDED[s.end]}${code}.` };
 }
 
 /**
