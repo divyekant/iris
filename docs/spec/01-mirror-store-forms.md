@@ -240,13 +240,15 @@ gets its saved status again.
   message when a new try does not fix it (a bad answer, or HTTP 400), and also
   when the provider refuses it (another HTTP 4xx, for example 410) and still
   answers another call. The engine records the message in the sync log with the
-  kind `fetch`, keeps it as "known, not fetched" (also if it had older content), and continues. An error of the
-  provider (HTTP 403, a rate limit, HTTP 5xx), of the network or of the local
-  disk stops the sync, and the next sync starts at the same place.
-- A later sync tries each such message again, after its incremental part. No
-  part of a sync tries one message more than one time in an hour, also not
-  after a change of its labels (table `missing_try`). An error that stops the
-  sync does not count as a try. A new
+  kind `fetch`, keeps it as "known, not fetched" (also if it had older content),
+  and continues. An error of the provider (HTTP 401 or 403, a rate limit, HTTP
+  5xx), of the network or of the local disk stops the sync. The failure list below
+  says where the next sync starts.
+- A later sync tries each such message again, after its incremental part, at
+  most one time in an hour, also after a change of its labels (table
+  `missing_try`). An error that stops the sync does not count as a try. The hour
+  is not for the one case where the cleanup deletes the file of a fetch before
+  the write of its row: then the engine fetches the message again at once. A new
   failure adds no row to the log. Verify (section 4.8) also finds the message
   and fetches it again. `GET /api/status` counts these messages for each
   account (`missing`), so the client never says "Up to date" while one is
@@ -254,6 +256,33 @@ gets its saved status again.
 - The engine never parses a message body in the sync. The sync stores bytes.
   The understanding step reads them later (section 7). A defect in a parser
   cannot stop the mirror.
+
+#### Failure list of a fetch and its new try
+
+Supported input: the raw bytes of one message, and an error of the provider with
+its HTTP status.
+
+| Input or moment | Result |
+|---|---|
+| The raw bytes | The content file, then the row with `fetched_at`. The row of `missing_try` goes. |
+| HTTP 404 | The message is gone (section 4.5). |
+| A bad answer, or HTTP 400 | The message is missing: `fetched_at` is empty, `missing_try` has the time of the try, and the first failure is in the log. The sync continues. |
+| Another HTTP 4xx, and another call gets an answer | The same. |
+| Another HTTP 4xx, and no other call gets an answer | The sync stops. |
+| HTTP 401, 403, 429 or 5xx, after the new tries above | The sync stops. |
+| An error of the network, or a part of the bytes only | The sync stops. The part is deleted. |
+| An error of the local disk or of the store | The sync stops. |
+| The program stops before the file is complete | A temporary file stays, and no row names it. The next sync starts at the same place. |
+| The program stops between the file and the row | The file stays, and no row names it. The next sync fetches the message again and uses the file if the bytes are the same. The delete of an account deletes such old files. |
+| The program stops between the failure and its record | The next sync starts at the same place and tries the message again. The record is one write. |
+| The cleanup deletes the file before the write of the row | The engine fetches the message one more time. If that fails, the message is missing, as above. |
+| The clock goes back | A try with a time later than now does not count. |
+
+The incremental part saves the history ID at its end. A sync that stops before
+that starts at the same place the next time. A sync that stops later, in the new
+tries of the missing messages, keeps the new history ID. Its message stays missing
+with no new time of a try, so the next sync tries it at once. All other input: the
+sync stops with the error, and the message does not count as fetched.
 
 ### 4.8 Verify
 
@@ -285,8 +314,8 @@ content:
    message (`format=minimal`). Report it only if those labels are not the
    labels of the mirror.
 8. For each message that is not gone, read its content file and compute the
-   SHA-256 hash. A missing file, or a hash that is not `content_sha256`, is a
-   difference. Fetch the message again to repair the file. While the file stays
+   SHA-256 hash. A message that is not fetched, a missing file, or a hash that is
+   not `content_sha256`, is a difference. Fetch the message again to repair the file. While the file stays
    damaged, each message with it (also of another account, or gone) is "known, not
    fetched" again (section 4.7), and no reader opens the file until a new
    fetch: the API gives no source and no file of the message, understanding and
@@ -412,7 +441,10 @@ makes a copy while the engine runs:
 2. Copy `iris.db` with `VACUUM INTO`. It reads one snapshot in one read
    transaction. The SQLite online backup starts again after each write of
    another connection, so it can fail to end while the engine writes.
-3. Copy each content file that the copy of `iris.db` refers to.
+3. Copy each content file that the copy of `iris.db` refers to. If the file of a
+   fetched message is not there, the backup fails. The file of a message that is
+   "known, not fetched" (section 4.7) can be absent: the message is not fetched in
+   the copy too, and a sync of the copy gets it.
 4. Copy `key` with mode `0600`, and copy `policy.toml`. Without `key`, the
    backup cannot decrypt the secrets.
 5. Release the lock.
@@ -1482,7 +1514,9 @@ A change that adds a cache must say its size in the pull request.
 - A test drops the connection in the middle of the first sync and checks that
   the next start fetches only the rest.
 - A test runs the content cleanup during a live backup, and checks that each
-  message row with a `content_sha256` in the backup has its content file.
+  fetched message in the backup has its content file. A second test deletes the
+  file of a message, and checks that the backup fails while the message counts as
+  fetched, and ends when it does not.
 - A test changes one byte of a content file, and checks that verify reports 1
   difference and fetches the message again.
 - A test adds and then deletes a message at the fake server before an
