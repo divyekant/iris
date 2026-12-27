@@ -656,13 +656,15 @@ fn page(title: &str, text: &str) -> String {
     )
 }
 
-/// The colors of the client (`.kalos.yaml`), which this page cannot load.
+/// The colors of the client (page, text and muted text of `.kalos.yaml`), which
+/// this page cannot load.
 const STYLE: &str = ":root{color-scheme:light dark}\
     body{margin:0;min-height:100vh;display:grid;place-items:center;\
-    font:16px/1.5 Inter,system-ui,sans-serif}\
+    font:16px/1.5 Inter,system-ui,sans-serif;background:#ffffff;color:#1a1533}\
     main{max-width:28rem;padding:24px}\
     h1{font:400 28px/1.2 'Hedvig Letters Serif',ui-serif,Georgia,serif;margin:0 0 12px}\
-    p{margin:0;overflow-wrap:anywhere}";
+    p{margin:0;overflow-wrap:anywhere;color:#524b74}\
+    @media(prefers-color-scheme:dark){body{background:#14121f;color:#f1eefc}p{color:#b9b3d4}}";
 
 fn escape(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
