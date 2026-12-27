@@ -350,6 +350,21 @@ fn a_new_password_needs_only_the_address() {
     assert!(!out.contains(PASSWORD) && !err.contains(PASSWORD));
     let again = row(&dir, OWNER).unwrap();
     assert_ne!(again.1, first.1, "a new seal of the password");
-    assert_eq!((again.0, again.2, again.3), (first.0, first.2, first.3));
+    let saved = (first.0, first.2, first.3);
+    assert_eq!((again.0, again.2, again.3), saved);
+
+    // One mailbox is one account, in any case of the letters.
+    let upper = OWNER.to_uppercase();
+    let (ok, out, err) = run(
+        &dir,
+        &["account", "add-imap", &upper],
+        &format!("{PASSWORD}\n"),
+    );
+    assert!(ok, "{out}{err}");
+    let third = row(&dir, OWNER).unwrap();
+    assert_ne!(third.1, again.1, "a new seal of the password");
+    assert_eq!((third.0, third.2, third.3), saved);
+    let (ok, out, err) = run(&dir, &["account", "remove", &upper, "--yes"], "");
+    assert!(ok, "{out}{err}");
     let _ = std::fs::remove_dir_all(&dir);
 }
