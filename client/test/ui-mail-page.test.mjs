@@ -116,6 +116,21 @@ test("a sender that looks like a known one says the letter, and trust has a way 
   await page.close();
 });
 
+test("Undo never takes back the trust that another window gave", async () => {
+  const page = await start(DESKTOP, "m-9102");
+  await button(page, "Trust this sender").waitFor();
+  await page.evaluate(() => fetch("/api/senders/p-9102/trust", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" }).then((r) => r.json()));
+  await button(page, "Trust this sender").click();
+  const card = page.getByRole("status").filter({ hasText: "You trust billing@northwlnd.example" });
+  await card.waitFor();
+  assert.equal(await card.getByRole("button", { name: "Undo" }).count(), 0);
+  await button(page, "More").click();
+  await page.getByRole("button", { name: "Stop trusting this sender" }).click();
+  await button(page, "Trust this sender").waitFor();
+  assert.deepEqual(page.errors, []);
+  await page.close();
+});
+
 test("a mail with no date of its provider shows no date, because the sender chose the other one", async () => {
   for (const change of [{}, { hostile: ["dmarc"], released: ["dmarc"], holds: [] }]) {
     const page = await start(DESKTOP, "m-9102", (p) => p.route("**/api/messages/m-9102", async (r) => r.fulfill(json({ ...(await (await r.fetch()).json()), received: null, ...change }))));

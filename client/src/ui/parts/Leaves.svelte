@@ -6,7 +6,7 @@
   import { iris } from "../../access.svelte.ts";
   import { NO_ANSWER } from "../../api";
   import { fileLine } from "../../format";
-  import { halted, wait } from "../leaving.svelte";
+  import { halted, noSend, wait } from "../leaving.svelte";
   import { go } from "../nav.svelte.ts";
   import type { Mailed } from "../sending.svelte.ts";
   import { screen } from "../screen.svelte.ts";
@@ -63,6 +63,9 @@
       <p class="note" role="status">{way.left === "yes" ? way.reason : NO_ANSWER}</p>
     {:else if halt.why && held}
       <p class="note" role="status">{way.state === "saving" ? "Iris did not save your mail yet." : "Your mail waits in the Outbox."} You can still stop it.</p>
+    {:else if way.state === "waiting" && way.account?.state}
+      <p class="note" role="status">Your mail waits in the Outbox. {noSend(way.account)}{#if !way.sending}{" "}Sending is off too. To turn it on, run this on the machine that runs Iris:{/if}</p>
+      {#if !way.sending}<Command text={iris("sending on")} />{/if}
     {:else if way.state === "waiting" && !way.sending}
       <p class="note" role="status">Your mail waits in the Outbox. To turn sending on, run this on the machine that runs Iris:</p>
       <Command text={iris("sending on")} />

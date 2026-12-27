@@ -148,11 +148,7 @@ fn next_draft(
             };
             v["readable"] = true.into();
             if let (Some(draft), "send") = (draft, verb.as_str()) {
-                let (change, newer_mail) = crate::write::change(store, c, draft, action, now_ms)?;
-                v["change"] = change.into();
-                if newer_mail {
-                    v["newer_mail"] = true.into();
-                }
+                crate::write::change(store, c, draft, action, now_ms)?.tell(&mut v);
             }
             v["to"] = people(&content.to, Field::To).into();
             v["cc"] = people(&content.cc, Field::Cc).into();

@@ -1540,7 +1540,10 @@ async fn an_undo_of_one_message_keeps_the_others() {
         of(&[("changed", true), ("returning", false), ("changed", true)])
     );
 
+    // The measure counts the undo when the mail is back, not before.
+    assert_eq!(undo_measure(&s).await, json!({"applied": 1, "undone": 0}));
     let u = undo_applied(&s, l, &[(2, true, None)]);
+    assert_eq!(undo_measure(&s).await, json!({"applied": 1, "undone": 1}));
     let (_, p) = call(&s, false, &list).await;
     assert_eq!(
         states(&p),
@@ -1581,6 +1584,26 @@ async fn an_undo_of_one_message_keeps_the_others() {
         of(&[("returning", false), ("back", false), ("returning", false)])
     );
     assert_eq!(call(&s, true, &undo).await.0, StatusCode::CONFLICT);
+}
+
+async fn undo_measure(s: &Arc<Store>) -> Value {
+    call(s, false, "/api/measures").await.1["undo"].clone()
+}
+
+/// A failed entry is in the undo measure once a mail of it is back.
+#[tokio::test]
+async fn an_undo_of_one_message_of_a_failed_entry_is_in_the_measure() {
+    let dir = temp("part-failed");
+    let s = store(&dir);
+    let l = unconfirmed(&s, &[1], &[2, 3]);
+    let undo = format!("/api/ledger/l-{l}/undo");
+    let (code, e) = call_body(&s, true, &undo, r#"{"messages":["m-2"]}"#).await;
+    assert_eq!(code, StatusCode::OK, "{e}");
+    assert_eq!(undo_measure(&s).await, json!({"applied": 0, "undone": 0}));
+    undo_applied(&s, l, &[(2, true, None)]);
+    let (_, e) = call(&s, false, &format!("/api/ledger/l-{l}")).await;
+    assert_eq!(e["state"], "failed");
+    assert_eq!(undo_measure(&s).await, json!({"applied": 1, "undone": 1}));
 }
 
 /// A wrong body is a 400, and never the undo of the whole entry. A message
