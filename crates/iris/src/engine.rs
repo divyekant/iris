@@ -128,6 +128,21 @@ pub fn save_sign_in(
     client_json: &[u8],
     tokens: &iris_auth::Tokens,
 ) -> Result<(i64, String)> {
+    let (sealed, state) = seal_gmail(store, client_json, tokens)?;
+    let profile = gmail.profile(tokens.access.token.expose())?;
+    let address = profile.email_address;
+    let _lock = wait_for_apply(store, tokens.write)?;
+    // Refused if the address has an account of another provider.
+    let id = store.save_account_secret("gmail", &address, None, &sealed, state)?;
+    Ok((id, address))
+}
+
+/// The sealed sign-in of a Gmail account, and the state of the account.
+fn seal_gmail(
+    store: &Store,
+    client_json: &[u8],
+    tokens: &iris_auth::Tokens,
+) -> Result<(Vec<u8>, &'static str)> {
     // The caller read the client with `Client::from_json`, so the file is JSON.
     let client = serde_json::from_slice::<Box<serde_json::value::RawValue>>(client_json)
         .map_err(|_| iris_auth::Error::ClientFile("the file is not an OAuth client JSON file"))?;
@@ -137,24 +152,23 @@ pub fn save_sign_in(
         write: tokens.write,
     };
     let plain = serde_json::to_vec(&grant).expect("a grant serializes");
-    let sealed = store.seal(&plain)?;
-    let profile = gmail.profile(tokens.access.token.expose())?;
-    let address = profile.email_address;
-    // Refused if the address has an account of another provider.
     let state = if tokens.write {
         STATE_OK
     } else {
         STATE_READ_ONLY
     };
-    // A read-only sign-in waits for the apply lock (issue #683): an apply
-    // holds it from its gate to the end of its write calls, so no write
-    // call with the old grant runs after the state is `read_only`.
-    let _lock = match tokens.write {
+    Ok((store.seal(&plain)?, state))
+}
+
+/// Before the save of a sign-in: a read-only one waits for the apply lock
+/// (issue #683). An apply holds it from its gate to the end of its write
+/// calls, so no write call with the old grant runs after the state is
+/// `read_only`. Hold the lock until the save is done.
+fn wait_for_apply(store: &Store, write: bool) -> Result<Option<std::fs::File>> {
+    Ok(match write {
         true => None,
         false => Some(iris_apply::wait_lock(store, iris_apply::OFF_WAIT).map_err(Error::Apply)?),
-    };
-    let id = store.save_account_secret("gmail", &address, None, &sealed, state)?;
-    Ok((id, address))
+    })
 }
 
 /// The server and the user name of an IMAP account.
@@ -235,13 +249,18 @@ pub fn save_outlook(
     tenant: &str,
     refresh: &Secret,
 ) -> Result<i64> {
+    let sealed = seal_outlook(store, client_id, tenant, refresh)?;
+    Ok(store.save_account_secret("outlook", address, None, &sealed, STATE_OK)?)
+}
+
+/// The sealed sign-in of an Outlook account.
+fn seal_outlook(store: &Store, client_id: &str, tenant: &str, refresh: &Secret) -> Result<Vec<u8>> {
     let grant = OutlookGrant {
         client_id: client_id.to_string(),
         tenant: tenant.to_string(),
         refresh: refresh.expose().to_string(),
     };
-    let sealed = store.seal(&serde_json::to_vec(&grant).expect("a grant serializes"))?;
-    Ok(store.save_account_secret("outlook", address, None, &sealed, STATE_OK)?)
+    Ok(store.seal(&serde_json::to_vec(&grant).expect("a grant serializes"))?)
 }
 
 /// The Graph setting: the real API, or the fake server of a test

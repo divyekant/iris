@@ -698,6 +698,16 @@ fn a_new_account_and_a_sign_in_again_keep_to_their_own_row() {
     assert!(store.renew_account_secret(a, b"three", "ok").unwrap());
     assert_eq!(token(a).as_deref(), Some(&b"three"[..]));
     assert!(!store.renew_account_secret(a + 1, b"x", "ok").unwrap());
+    // The check sees the secret of now, and a refusal changes nothing.
+    let renew = |may: &dyn Fn(&[u8]) -> bool| {
+        let done = store.renew_account_secret_if(a, b"six", "ok", may);
+        (done.unwrap(), token(a))
+    };
+    assert_eq!(
+        renew(&|now| now != b"three"),
+        (false, Some(b"three".into()))
+    );
+    assert_eq!(renew(&|now| now == b"three"), (true, Some(b"six".into())));
 
     for removed in ["removing", "removed"] {
         store
