@@ -239,14 +239,15 @@ gets its saved status again.
   keeps the state: the next sync tries again. A refusal changes the state only
   while the stored sign-in is the one that failed, so a new sign-in in the
   meantime keeps its state.
-- A refusal of one message does not stop the sync. A failed read is of the
-  message when a new try does not fix it (a bad answer, or HTTP 400), and also
-  when the provider refuses it (another HTTP 4xx, for example 410) and still
-  answers another call. The engine records the message in the sync log with the
-  kind `fetch`, keeps it as "known, not fetched" (also if it had older content),
-  and continues. An error of the provider (HTTP 401 or 403, a rate limit, HTTP
-  5xx), of the network or of the local disk stops the sync. The failure list below
-  says where the next sync starts.
+- A refusal of one message does not stop the sync, whichever call reads it
+  (its bytes, or its labels by ID). A failed read is of the message when a new
+  try does not fix it (a bad answer, or HTTP 400), and also when the provider
+  refuses it (another HTTP 4xx, for example 410) and still answers another
+  call. The engine records the message in the sync log with the kind `fetch`,
+  keeps it as "known, not fetched" (also if it had older content), and
+  continues. An error of the provider (HTTP 401 or 403, a rate limit, HTTP
+  5xx), of the network or of the local disk stops the sync. The failure list
+  below says where the next sync starts.
 - A later sync tries each such message again, after its incremental part, at
   most one time in an hour, also after a change of its labels (table
   `missing_try`). An error that stops the sync does not count as a try. The hour
@@ -318,7 +319,10 @@ content:
    labels of the mirror.
 8. For each message that is not gone, read its content file and compute the
    SHA-256 hash. A message that is not fetched, a missing file, or a hash that is
-   not `content_sha256`, is a difference. Fetch the message again to repair the file. While the file stays
+   not `content_sha256`, is a difference. Fetch the message again to repair the file.
+   A fetch of another message with the same hash repairs it too: then the message is
+   fetched, also if its own fetch failed, because Iris has its bytes. But a message
+   that was missing before this step needs its own fetch. While the file stays
    damaged, each message with it (also of another account, or gone) is "known, not
    fetched" again (section 4.7), and no reader opens the file until a new
    fetch: the API gives no source and no file of the message, understanding and

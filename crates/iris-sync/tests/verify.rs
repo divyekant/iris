@@ -288,6 +288,17 @@ fn a_damaged_file_is_missing_for_each_account_that_shares_it() {
     let r = verify(&store, &gmail, account, TOKEN).unwrap();
     assert_eq!(r.differences, vec![Difference::Unrepaired(id.clone())]);
     assert_eq!(missing(&store), 2);
+    // The same when the mail was missing before the verify.
+    store
+        .write(|tx| {
+            let sql = "UPDATE message SET fetched_at = 1 WHERE account_id = ?1";
+            Ok(tx.execute(sql, [other])?)
+        })
+        .unwrap();
+    fake.fail_next_matching(&format!("/messages/{id}?format=raw"), 400);
+    let r = verify(&store, &client(fake.base_url()), account, TOKEN).unwrap();
+    assert_eq!(r.differences, vec![Difference::Unrepaired(id.clone())]);
+    assert_eq!(missing(&store), 2);
     // So the backup knows that the file is not there, also for the mail that
     // is gone.
     let dest = data_dir("v-shared-accounts-copy");

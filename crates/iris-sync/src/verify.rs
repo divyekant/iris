@@ -349,22 +349,25 @@ fn compare(
     // Step 8: the bytes of each message that is not gone, page by page. A
     // message that changed during verify is left out: Gmail can have
     // deleted it. After an error that stops each fetch (network, sign-in),
-    // no more fetches start, and each bad file stays a difference. The hash
-    // is empty for a message that is not fetched, also if its file is there.
+    // no more fetches start, and each bad file stays a difference. `missing`
+    // is a message that was not fetched before this step: only its own fetch
+    // brings it, also if its file is there.
     let mut stop: Option<Error> = None;
     each_page(
         store,
-        concat!(
-            "SELECT m.provider_id, coalesce(",
-            iris_store::content_sha!("m"),
-            ", ''), t.provider_id
-             FROM message m JOIN thread t ON t.id = m.thread_id
-             WHERE m.account_id = ?1 AND m.provider_id > ?2 AND m.gone_at IS NULL
-             ORDER BY m.provider_id LIMIT ?3"
-        ),
+        "SELECT m.provider_id,
+           iif(m.fetched_at IS NULL, 'missing ', '') || coalesce(m.content_sha256, ''),
+           t.provider_id
+         FROM message m JOIN thread t ON t.id = m.thread_id
+         WHERE m.account_id = ?1 AND m.provider_id > ?2 AND m.gone_at IS NULL
+         ORDER BY m.provider_id LIMIT ?3",
         account,
         |id, sha, thread| {
-            if content_ok(store, &sha) {
+            let (missing, sha) = match sha.strip_prefix("missing ") {
+                Some(sha) => (true, sha.to_string()),
+                None => (false, sha),
+            };
+            if !missing && content_ok(store, &sha) {
                 return Ok(());
             }
             if !keep(&id) {
@@ -372,7 +375,7 @@ fn compare(
             }
             if stop.is_none() {
                 let r = repair(store, mail, token, account, &id, &thread).and_then(|done| {
-                    if done || sha.is_empty() {
+                    if done || missing {
                         return Ok(());
                     }
                     // Other messages with the same bytes share the file: a
@@ -388,7 +391,7 @@ fn compare(
                     stop = Some(e);
                 }
             }
-            if content_ok(store, &sha) {
+            if !missing && content_ok(store, &sha) {
                 file_is_back(store, account, &id, &sha)?;
             }
             report.push(if fetched_now(store, account, &id)? {
