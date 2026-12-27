@@ -359,8 +359,11 @@ fn compare(
          ORDER BY m.provider_id LIMIT ?3",
         account,
         |id, sha, thread| {
-            if !keep(&id) || content_ok(store, &sha) {
+            if content_ok(store, &sha) {
                 return Ok(());
+            }
+            if !keep(&id) {
+                return forget_content(store, &sha);
             }
             if stop.is_none() {
                 let r = repair(store, mail, token, account, &id, &thread).and_then(|done| {
@@ -385,10 +388,9 @@ fn compare(
             report.push(if fixed {
                 Difference::Content(id)
             } else {
-                forget_content(store, account, &id)?;
                 Difference::Unrepaired(id)
             });
-            Ok(())
+            forget_content(store, &sha)
         },
     )?;
     if let Some(e) = &stop {
@@ -448,18 +450,22 @@ fn repair(
     Ok(counts.fetched == 1)
 }
 
-/// The mirror does not have the bytes of this message: it is "known, not
-/// fetched" again, as in step 6 of the resync. So the status counts it as
-/// missing, and the sync tries it again. The hash stays: the content did not
-/// change, so the clean text and what the person released stay too. Messages
-/// of all accounts can share one content file, so each of them forgets it.
-fn forget_content(store: &Store, account: i64, id: &str) -> Result<()> {
+/// The rule of step 8: after it, no message counts as fetched while its
+/// content file is damaged. If the file of `sha` is still damaged, each message
+/// with it is "known, not fetched" again, as in step 6 of the resync: also of
+/// another account, and also after the repair of one message got other bytes.
+/// So the status counts it as missing, and the sync tries it again. The hash
+/// stays: the content did not change, so the clean text and what the person
+/// released stay too.
+fn forget_content(store: &Store, sha: &str) -> Result<()> {
+    if content_ok(store, sha) {
+        return Ok(());
+    }
     store.write(|tx| {
         tx.execute(
             "UPDATE message SET fetched_at = NULL
-             WHERE gone_at IS NULL AND content_sha256 =
-               (SELECT content_sha256 FROM message WHERE account_id = ?1 AND provider_id = ?2)",
-            params![account, id],
+             WHERE content_sha256 = ?1 AND gone_at IS NULL AND fetched_at IS NOT NULL",
+            [sha],
         )?;
         Ok(())
     })?;

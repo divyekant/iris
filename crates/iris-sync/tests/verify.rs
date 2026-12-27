@@ -278,6 +278,38 @@ fn a_damaged_file_is_missing_for_each_account_that_shares_it() {
     assert_eq!(missing(&store), 2);
 }
 
+/// A provider can give other bytes for the same mail (Graph writes the MIME
+/// text again). Then the repair of one message does not repair the other.
+#[test]
+fn a_repair_with_other_bytes_leaves_no_message_on_the_damaged_file() {
+    let (fake, store, account) = synced("v-other-bytes", 28, 50);
+    let id = FakeGmail::id_of(3);
+    let good = sha_of(&store, &id).unwrap();
+    let other = store.add_account("gmail", "other@example.com").unwrap();
+    let copy = iris_store::NewMessage {
+        provider_id: "copy".into(),
+        thread_provider_id: "copy".into(),
+        content_sha256: Some(good.clone()),
+        ..Default::default()
+    };
+    store.put_messages(other, &[copy]).unwrap();
+    // Both came with bytes that the provider does not give any more.
+    store
+        .write(|tx| {
+            tx.execute(
+                "UPDATE message SET content_sha256 = ?1 WHERE content_sha256 = ?2",
+                [&"f".repeat(64), &good],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+    let gmail = client(fake.base_url());
+    let r = verify(&store, &gmail, account, TOKEN).unwrap();
+    assert_eq!(r.differences, vec![Difference::Content(id.clone())]);
+    assert_eq!(sha_of(&store, &id), Some(good));
+    assert_eq!(missing(&store), 1);
+}
+
 /// The time of the try and the first log row are one write: with no row, the
 /// next failure is the first one again.
 #[test]
