@@ -235,13 +235,14 @@ gets its saved status again.
   when the provider refuses it (another HTTP 4xx, for example 410) and still
   answers another call. The engine records the message in the sync log with the
   kind `fetch`, keeps it as "known, not fetched" (also if it had older content),
-  and continues. An error of the provider (HTTP 403, a rate limit, HTTP 5xx), of
-  the network or of the local disk stops the sync, and the next sync starts at
-  the same place.
-- A later sync tries each such message again, after its incremental part. No
-  part of a sync tries one message more than one time in an hour, also not
-  after a change of its labels (table `missing_try`). An error that stops the
-  sync does not count as a try. A new
+  and continues. An error of the provider (HTTP 401 or 403, a rate limit, HTTP
+  5xx), of the network or of the local disk stops the sync. The failure list below
+  says where the next sync starts.
+- A later sync tries each such message again, after its incremental part, at
+  most one time in an hour, also after a change of its labels (table
+  `missing_try`). An error that stops the sync does not count as a try. The hour
+  is not for the one case where the cleanup deletes the file of a fetch before
+  the write of its row: then the engine fetches the message again at once. A new
   failure adds no row to the log. Verify (section 4.8) also finds the message
   and fetches it again. `GET /api/status` counts these messages for each
   account (`missing`), so the client never says "Up to date" while one is
@@ -271,9 +272,11 @@ its HTTP status.
 | The cleanup deletes the file before the write of the row | The engine fetches the message one more time. If that fails, the message is missing, as above. |
 | The clock goes back | A try with a time later than now does not count. |
 
-A sync that stops does not move the history ID, so the next sync starts at the
-same place. All other input: the sync stops with the error, and no message counts
-as fetched.
+The incremental part saves the history ID at its end. A sync that stops before
+that starts at the same place the next time. A sync that stops later, in the new
+tries of the missing messages, keeps the new history ID. Its message stays missing
+with no new time of a try, so the next sync tries it at once. All other input: the
+sync stops with the error, and the message does not count as fetched.
 
 ### 4.8 Verify
 
@@ -429,7 +432,10 @@ makes a copy while the engine runs:
 2. Copy `iris.db` with `VACUUM INTO`. It reads one snapshot in one read
    transaction. The SQLite online backup starts again after each write of
    another connection, so it can fail to end while the engine writes.
-3. Copy each content file that the copy of `iris.db` refers to.
+3. Copy each content file that the copy of `iris.db` refers to. If the file of a
+   fetched message is not there, the backup fails. The file of a message that is
+   "known, not fetched" (section 4.7) can be absent: the message is not fetched in
+   the copy too, and a sync of the copy gets it.
 4. Copy `key` with mode `0600`, and copy `policy.toml`. Without `key`, the
    backup cannot decrypt the secrets.
 5. Release the lock.
@@ -1499,7 +1505,9 @@ A change that adds a cache must say its size in the pull request.
 - A test drops the connection in the middle of the first sync and checks that
   the next start fetches only the rest.
 - A test runs the content cleanup during a live backup, and checks that each
-  message row with a `content_sha256` in the backup has its content file.
+  fetched message in the backup has its content file. A second test deletes the
+  file of a message, and checks that the backup fails while the message counts as
+  fetched, and ends when it does not.
 - A test changes one byte of a content file, and checks that verify reports 1
   difference and fetches the message again.
 - A test adds and then deletes a message at the fake server before an

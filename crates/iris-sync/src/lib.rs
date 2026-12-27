@@ -1494,7 +1494,7 @@ fn fetch_chunk(
 /// and the local disk.
 fn of_one_message(mail: &dyn Provider, token: &str, e: &iris_provider::Error) -> bool {
     let can_be = matches!(e, iris_provider::Error::Api { status, .. }
-        if (400..500).contains(status) && ![403, 429].contains(status));
+        if (400..500).contains(status) && ![401, 403, 429].contains(status));
     can_be && mail.profile(token).is_ok()
 }
 
@@ -1788,6 +1788,7 @@ mod tests {
             (vec![api(410, "")], false, "stop"),
             (vec![cut()], true, "stop"),
             (vec![E::Unauthorized], true, "stop"),
+            (vec![api(401, "")], true, "stop"),
             (vec![api(429, "")], true, "stop"),
             (vec![api(503, "")], true, "stop"),
             // Mail access can go away while the profile still answers.
