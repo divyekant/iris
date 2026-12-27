@@ -1,6 +1,6 @@
 // What stands in Activity: the jobs, the mails that leave, and what Iris did (card R6-39). Pure
 // functions: from the answers of the engine to the rows of the lists.
-import type { HandledAction, Item, Job, JobPage, JobState, LedgerEntry, Outbox, OutboxSend } from "../api";
+import type { HandledAction, Item, Job, JobPage, JobState, LedgerEntry, LedgerPage, Outbox, OutboxSend } from "../api";
 import { capital, daysFrom } from "../format";
 import { idle } from "../jobs";
 import { FLAGS } from "../review";
@@ -204,15 +204,28 @@ export function day(at: string, now = new Date()): string {
   const text = ago(at, now);
   return /\d{4}$/.test(text) ? text : shortDay(at);
 }
-/** The changes, one group for each day. `hidden` is the count of what the rules keep out of the brief now. */
-export function history(entries: LedgerEntry[], hidden = 0, now = new Date()): Group[] {
-  // The engine gives them in the order of their numbers. After a change of its clock, that is not the order of the days.
+/** A job that ended, as a step of its day. It has only the time of day, as `step`. */
+const ended = (j: Job): Thing => ({ id: j.id, title: j.goal, sub: `${j.end === "cancel" ? "You ended this job" : "Job done"}, ${clockTime(j.updated)}`, face: agent });
+/**
+ * What happened, one group for each day: the changes, and the jobs that ended (`done`). `hidden` is the count of what the rules
+ * keep out of the brief now. Both lists come in parts. Below the oldest row of a part, more rows can be missing, so the rows of
+ * the other list stop there too. One more part only adds rows.
+ */
+export function history(steps?: Pick<LedgerPage, "entries" | "next">, done?: Pick<JobPage, "jobs" | "next">, hidden = 0, now = new Date()): Group[] {
+  const time = Date.parse;
+  const lists = [
+    { next: steps?.next, rows: (steps?.entries ?? []).map((e) => ({ at: e.at, row: step(e) })) },
+    { next: done?.next, rows: (done?.jobs ?? []).map((j) => ({ at: j.updated, row: ended(j) })) },
+  ];
+  const [last, first] = lists.map(({ next, rows }) => (next ? Math.min(...rows.map((r) => time(r.at))) : -Infinity));
+  // The engine gives the changes in the order of their numbers. After a change of its clock, that is not the order of their times.
+  const rows = [...lists[0].rows.filter((r) => time(r.at) >= first), ...lists[1].rows.filter((r) => time(r.at) >= last)].sort((a, b) => time(b.at) - time(a.at));
   const out: Group[] = [];
-  for (const e of entries) {
-    const name = day(e.at, now);
+  for (const { at, row } of rows) {
+    const name = day(at, now);
     const group = out.find((g) => g.name === name);
-    if (group) group.things.push(step(e));
-    else out.push({ name, things: [step(e)] });
+    if (group) group.things.push(row);
+    else out.push({ name, things: [row] });
   }
   let today = out.find((g) => g.name === "Today");
   if (today) out.unshift(...out.splice(out.indexOf(today), 1));

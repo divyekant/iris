@@ -67,6 +67,56 @@ test("another limit goes to the job before Iris starts, and a start that fails s
   await end(page);
 });
 
+test("the engine refuses the start: the form keeps each choice, and the next try starts the same job", async () => {
+  let bad = true;
+  const { page, at, paths } = await start(DESKTOP, { fail: ({ path }) => (bad && path.endsWith("/run") ? 409 : 0) });
+  await goal(page).fill("Book a dentist on Friday.");
+  await button(page, "Due on Friday, November 20").click();
+  await button(page, /^Edit/).click();
+  await page.getByLabel("The AI costs you at most").fill("2");
+  await button(page, "Start the job").click();
+  await page.getByText("What you chose is still in the form.").waitFor();
+  await page.evaluate(() => (location.hash = "#/brief/job/new"));
+  await works(page, "New job");
+  const kept = async () => {
+    assert.equal(await goal(page).inputValue(), "Book a dentist on Friday.");
+    assert.equal(await page.getByLabel("Due").inputValue(), "2026-11-20");
+    await says(page, "The AI costs you at most 2.00 USD.");
+  };
+  await kept();
+  await page.reload();
+  await works(page, "New job");
+  await kept();
+  bad = false;
+  await button(page, "Start the job").click();
+  await works(page, "Book a dentist on Friday.");
+  await says(page, "Iris works on it now.");
+  assert.deepEqual(paths(), ["jobs", "limit", "run"]);
+  assert.equal(at.calls.at(-1)[1].limit_usd, "2");
+  await page.evaluate(() => (location.hash = "#/brief/job/new"));
+  await works(page, "New job");
+  assert.equal(await goal(page).inputValue(), "");
+  await end(page);
+});
+
+test("the person starts the job from its own page after a refused start: the form does not have it any more", async () => {
+  const { session } = await import("./ui-job-engine.mjs");
+  for (const [limit, left] of [["0.5", ""], ["3", "Book a dentist."]]) {
+    const { page, at } = await start(DESKTOP, { fail: ({ path }) => (path.endsWith("/run") ? 409 : 0) });
+    await goal(page).fill("Book a dentist.");
+    await button(page, "Start the job").click();
+    await page.getByText("What you chose is still in the form.").waitFor();
+    at.doc = { ...at.doc, session: session({ agent: "iris", state: "running", end: null, ended: null }), cost: { ...at.doc.cost, limit_usd: limit } };
+    // The form looks at its job when it opens again.
+    const read = page.waitForResponse("**/api/jobs/j-150");
+    await page.evaluate(() => (location.hash = "#/brief/job/new"));
+    await works(page, "New job");
+    await (await read).finished();
+    await page.waitForFunction((text) => document.querySelector("textarea").value === text, left);
+    await end(page);
+  }
+});
+
 test("a program of the person: the next page has its command, and nothing starts", async () => {
   const { page, paths } = await start(DESKTOP, { model: null });
   await says(page, "You start Claude Code yourself, with a command.");

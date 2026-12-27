@@ -50,7 +50,7 @@ test("each thing has one row, also when a job ends while Iris reads, or the cloc
   for (let n = 0; n < 81; n++)
     for (const hidden of [0, 4]) {
       const at = [0, 1, 2, 3].map((k) => AT[Math.floor(n / 3 ** k) % 3]);
-      const days = history(at.map((at, k) => entry({ id: `l-${9 - k}`, at })), hidden, NOW);
+      const days = history({ entries: at.map((at, k) => entry({ id: `l-${9 - k}`, at })), next: null }, undefined, hidden, NOW);
       const names = days.map((g) => g.name);
       assert.equal(new Set(names).size, names.length);
       assert.ok(names.indexOf("Today") <= 0);
@@ -191,12 +191,52 @@ test("a day has one name, in the zone of the owner", () => {
   access.zone = "America/Los_Angeles";
   assert.equal(day("2026-11-17T05:00:00Z", NOW), "Yesterday");
   access.zone = "Europe/London";
-  const got = history(fixtures.ledger.entries, 4, NOW);
+  const got = history(fixtures.ledger, undefined, 4, NOW);
   assert.deepEqual(got.map((g) => [g.name, g.things.length]), [["Today", 5], ["Yesterday", 3], ["Sun, Nov 15", 2], ["Sat, Nov 14", 1]]);
   assert.equal(text(got[0].things[4]), "4 things hidden from your brief | By your rules");
   // What the rules hide is of now, also on a day with no change.
-  assert.deepEqual(history([entry({})], 1, NOW).map((g) => g.name), ["Today", "Sun, Nov 15"]);
-  assert.deepEqual(history([], 0, NOW), []);
+  assert.deepEqual(history({ entries: [entry({})], next: null }, undefined, 1, NOW).map((g) => g.name), ["Today", "Sun, Nov 15"]);
+  assert.deepEqual(history(undefined, undefined, 0, NOW), []);
+});
+
+test("a job that ended stands with the changes of its day, by the time of its end", () => {
+  const done = page([
+    job(3, { state: "done", end: "complete", updated: "2026-11-17T09:30:00Z" }), job(9, { state: "done", end: "cancel", updated: "2026-11-17T08:30:00Z" }),
+    job(1, { state: "done", end: "complete", updated: "2026-11-16T09:00:00Z" }),
+  ]);
+  const steps = { entries: [["l-2", "2026-11-17T09:00:00Z"], ["l-1", "2026-11-15T09:00:00Z"]].map(([id, at]) => entry({ id, at })), next: null };
+  assert.deepEqual(history(steps, done, 0, NOW).map((g) => [g.name, ...g.things.map((t) => t.id)]), [["Today", "j-3", "l-2", "j-9"], ["Yesterday", "j-1"], ["Sun, Nov 15", "l-1"]]);
+  assert.deepEqual(history(undefined, done, 0, NOW)[0].things.map(text), ["Goal 3 | Job done, 9:30 AM", "Goal 9 | You ended this job, 8:30 AM"]);
+});
+
+test("the days have no hole: a row shows only when each newer row is there too", () => {
+  // Property: for any two lists that come in parts, the rows are the newest ones of all of them.
+  const at = (n) => new Date(NOW.getTime() - n * 3_600_000).toISOString();
+  for (let mix = 0; mix < 128; mix++)
+    for (const part of [1, 2, 3, 7]) {
+      const kind = Array.from({ length: 7 }, (_, n) => (mix >> n) & 1);
+      const all = kind.map((k, n) => (k ? job(n, { state: "done", end: "complete", updated: at(n) }) : entry({ id: `l-${n}`, at: at(n) })));
+      const of = (k) => all.filter((_, n) => kind[n] === k);
+      const next = (k) => (of(k).length > part ? "more" : null);
+      const got = history({ entries: of(0).slice(0, part), next: next(0) }, { jobs: of(1).slice(0, part), next: next(1) }, 0, NOW).flatMap((g) => g.things.map((t) => t.id));
+      assert.deepEqual(got, all.slice(0, got.length).map((t) => t.id));
+      assert.ok(got.length >= Math.min(part, 7));
+    }
+  // Property: also when the clock of the engine went back, the rows stand by time, a new part takes no row away, and at the end each row is there.
+  const HOURS = [1, 2, 3];
+  for (let mix = 0; mix < 243; mix++) {
+    const entries = [0, 1, 2, 3, 4].map((k) => entry({ id: `l-${9 - k}`, at: at(HOURS[Math.floor(mix / 3 ** k) % 3]) }));
+    const ends = [0.5, 1.5, 2.5, 3.5].map((h, n) => job(n, { state: "done", end: "complete", updated: at(h) }));
+    const when = Object.fromEntries([...entries.map((e) => [e.id, e.at]), ...ends.map((j) => [j.id, j.updated])]);
+    let was = [];
+    for (let n = 1; n <= 5; n++) {
+      const got = history({ entries: entries.slice(0, n), next: n < 5 ? "more" : null }, { jobs: ends.slice(0, n), next: n < 4 ? "more" : null }, 0, NOW).flatMap((g) => g.things.map((t) => t.id));
+      assert.deepEqual(got.map((id) => when[id]), got.map((id) => when[id]).sort().reverse());
+      assert.deepEqual(was.filter((id) => !got.includes(id)), []);
+      was = got;
+    }
+    assert.equal(was.length, 9);
+  }
 });
 
 test("the list does not move: a row keeps its place, and a new thing waits", () => {

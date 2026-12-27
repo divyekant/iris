@@ -126,6 +126,18 @@ a second job on purpose is a second form.
   | It is `working` with no session, and the same | The start below |
   | The read fails | It changes nothing. The form stays |
 
+  The start itself has these results in the form (issue #1393):
+
+  | The start | What the client does |
+  |---|---|
+  | The job runs, or it waits because Iris is stopped | It opens the job. The next form is empty |
+  | The engine makes the job and refuses its start (for example, the key does not work any more) | It opens the job and says why. The form stays with each choice, and "Start the job" with the same words goes on with this job. The job keeps the limit |
+  | An agent has the job already, or the job ended, or its session could not launch | It opens the job and says why. The form stays |
+
+  A form that stayed goes away when it opens again and its job has a session
+  with each choice of the form. So a job that the person started from its own
+  page is not in the form a second time.
+
   A copy of a browser tab has the same request ID. A form that sent nothing
   before, and gets `same: true` for a job with other words, is a copy. It
   takes a new request ID and sends its start one more time. From an item, the

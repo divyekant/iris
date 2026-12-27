@@ -169,7 +169,6 @@
   }
   /** The job is there. Its limit goes out with its start, so it never costs more than the person said. */
   async function begin(job: string, goal: string, by: string, most: string) {
-    let bad = false;
     if (by !== "iris") keepProgram(job, by);
     else {
       let fault: unknown;
@@ -187,26 +186,38 @@
       // The job had no session before. A fast one can ask or finish before the answer comes, so its end does not say that it did not start.
       const ran = d?.session?.agent === "iris" && d.session.end !== "launch_failed" && priced(d);
       // While Iris is stopped, a job that waits for its start is all that the person asked for.
-      bad = !ran && !(halted && !d?.session && !over);
-      if (bad && (d?.session || over)) {
-        // Another agent has the job, or Iris at another price, or the job ended. This form changes nothing for it, and keeps what the person chose.
+      const bad = !ran && !(halted && !d?.session && !over);
+      // Another agent has the job, or Iris at another price, or the job ended. Then this form changes nothing for it.
+      const other = bad && (!!d?.session || over);
+      // The job keeps the limit of the person for its next start. If it does not, the form says so: another try goes on with this job.
+      if (!other && !priced(d) && (!bad || !d || !priced(await put()))) return void (trouble = "The job is here, but Iris did not save what it costs you at most. Try it again.");
+      if (bad) {
+        // The form keeps what the person chose. Another try with the same words goes on with this job.
         seen(true);
-        tell({ text: "The job is here, but it did not start", about: `${own(fault) || (live ? "An agent works on it already." : d?.session?.end === "launch_failed" ? "Iris could not start it." : "Something else changed it first.")} What you chose is still in the form.`, step: here ? undefined : { label: "Open it", act: () => open(job) }, bad });
+        const why = live ? "An agent works on it already." : !other || d?.session?.end === "launch_failed" ? "Iris could not start it." : "Something else changed it first.";
+        tell({ text: "The job is here, but it did not start", about: `${own(fault) || why} What you chose is still in the form.`, step: here ? undefined : { label: "Open it", act: () => open(job) }, bad });
         return arrive(job, "");
       }
-      // The job keeps the limit of the person for its next start. If it does not, the form stays: another try goes on with this job.
-      if (!priced(d) && (!bad || !d || !priced(await put()))) return void (trouble = "The job is here, but Iris did not save what it costs you at most. Try it again.");
-      if (bad) tell({ text: "The job is here, but it did not start", about: own(fault) || undefined, step: here ? undefined : { label: "Open it", act: () => open(job) }, bad });
     }
     if (thing) settle(thing, `${named(by)} has a job for it`, "done", Promise.resolve());
     clear();
-    arrive(job, bad ? "" : goal);
+    arrive(job, goal);
   }
   /** Show the job. `goal`: what to say when the person is on another page. */
   function arrive(job: string, goal: string) {
     if (here) pick(job);
     else if (goal) tell({ text: "Your new job is ready", about: goal, step: { label: "Open it", act: () => open(job) } });
   }
+
+  // The person can start the job of this form from the page of the job. Then the form did its work.
+  untrack(() => {
+    const { made, shown } = f;
+    if (!made || shown === undefined || busy) return;
+    void get<JobDetail>(`jobs/${made}`).then((d) => {
+      const { goal, until, who = "", limit = "" } = f;
+      if (!busy && f.made === made && f.shown === shown && has(d, goal.trim(), until ?? null, who, amount(limit))) clear();
+    }, () => {});
+  });
 
   const bar: Bar | undefined = $derived.by(() => {
     const retry: Bar | undefined = lost ? { main: { label: "Try again", act: () => (again && ready ? void start() : ((trouble = ""), void Promise.all([item?.again(), mails?.again()]))) } } : undefined;
