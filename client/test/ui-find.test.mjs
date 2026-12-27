@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { load } from "./render.mjs";
 import { DESKTOP, held, misfits, PHONE, serve } from "./ui-page.mjs";
 
-const { hit, isQuestion, kept, laid, lately, mailRow, newest, topics, wanted } = await load("/src/ui/find.ts");
+const { hit, isQuestion, joined, kept, laid, lately, mailRow, newest, topics, wanted } = await load("/src/ui/find.ts");
 const { access } = await load("/src/access.svelte.ts");
 access.zone = "Europe/London";
 const NOW = new Date("2026-11-17T09:41:00Z");
@@ -123,6 +123,33 @@ test("the first mail, at most five topics and things, and the other mails: Show 
     }
     assert.equal(before.length, mails + 2 + things);
   }
+});
+
+test("the next answer keeps all that the answer before it had, whatever came or went since then", () => {
+  const some = (kind, from, n) => Array.from({ length: n }, (_, i) => ({ id: `${kind}-${from + i}` }));
+  const ids = (list) => list.map((t) => t.id);
+  for (const [old, came] of [[13, 0], [13, 5], [13, 49], [13, 300], [0, 3], [3, 0]]) {
+    const answer = (from, n) => ({ messages: some("m", from, n), things: { items: some("c", from, n), next: null }, jobs: { jobs: some("j", from, n), next: null } });
+    const before = { ...answer(0, old), hostile: old ? ["m-0"] : [], said: { "m-1": "old" } };
+    const seen = ["m", "c", "j"].flatMap((kind) => ids(some(kind, 0, old)));
+    // The new ones are first, and the engine gives 49 of them.
+    const all = joined({ messages: [...some("m", 500, came), ...before.messages].slice(0, 49), things: answer(500, came).things, jobs: answer(500, came).jobs, hostile: ["m-500"], said: {} }, before, seen, 49);
+    for (const list of [all.messages, all.things.items, all.jobs.jobs]) {
+      assert.deepEqual(ids(list).slice(0, old).map((id) => id.slice(2)), ids(before.messages).map((id) => id.slice(2)), `${old} ${came}`);
+      assert.equal(new Set(ids(list)).size, list.length);
+    }
+    assert.equal(all.messages.length, Math.min(49, old + came));
+    assert.deepEqual([all.hostile.includes("m-500"), all.said["m-1"]], [true, "old"]);
+    // A dangerous mail stays dangerous while the new answer does not have it.
+    if (old && came >= 49) assert.ok(all.hostile.includes("m-0"));
+  }
+  // The new data of a row wins.
+  assert.equal(joined({ messages: [{ id: "m-1", subject: "new" }], hostile: [] }, { messages: [{ id: "m-1", subject: "old" }], hostile: ["m-1"] }, ["m-1"], 49).messages[0].subject, "new");
+  assert.deepEqual(joined({ messages: [{ id: "m-1" }], hostile: [] }, { messages: [{ id: "m-1" }], hostile: ["m-1"] }, ["m-1"], 49).hostile, []);
+  // An answer that failed has nothing, and the list keeps what it had.
+  assert.deepEqual(ids(joined({ messages: [] }, { messages: some("m", 0, 13), jobs: { jobs: some("j", 0, 1), next: null } }, ["j-0", "m-1"], 49).jobs.jobs), ["j-0"]);
+  // What the person did not see comes with the next answer only.
+  assert.deepEqual(ids(joined({ messages: [] }, { messages: some("m", 0, 13) }, ["j-0", "m-1"], 49).messages), ["m-1"]);
 });
 
 test("a topic is there when its title has each word, and the last word can be the start of one", () => {
@@ -621,6 +648,8 @@ test("a job, a thing and a mail that come before Show more stand below the rows 
   broken = true;
   await list(page).getByRole("button", { name: "Show more" }).click();
   await list(page).getByRole("button", { name: "Try again" }).waitFor();
+  assert.deepEqual(await rows(), before);
+  assert.equal(await list(page).getByRole("button", { name: "Show more" }).count(), 0);
   broken = false;
   await list(page).getByRole("button", { name: "Try again" }).click();
   await row(page, "Lease letter 20").waitFor();
@@ -630,6 +659,27 @@ test("a job, a thing and a mail that come before Show more stand below the rows 
   // Enter opens the first row, and not the newest mail below it.
   await field(page).press("Enter");
   await page.waitForFunction(() => location.hash === "#/find/m-1");
+  await page.close();
+});
+
+test("many new mails before Show more push no row out of the list", async () => {
+  const page = await start(DESKTOP, "#/find");
+  const mail = (n) => ({ id: `m-${n}`, thread: `t-${n}`, date: "2026-11-16T08:12:00Z", from: { name: "Dana", address: "dana@northwind.example" }, subject: `Rent letter ${n}`, labels: [] });
+  let mails = Array.from({ length: 20 }, (_, i) => mail(i + 1));
+  await hold(page, (route, q) => route.fulfill({ json: { messages: mails.slice(0, Number(q.get("limit"))), hostile: [] } }));
+  const rows = () => list(page).locator('[data-k^="r:m-"]').evaluateAll((all) => all.map((r) => r.dataset.k.slice(2)));
+  await field(page).fill("rent");
+  await row(page, "Rent letter 12").waitFor();
+  const before = await rows();
+  mails = [...Array.from({ length: 300 }, (_, i) => mail(i + 100)), ...mails];
+  for (const [last, count] of [[134, 48], [278, 192], [286, 200]]) {
+    await list(page).getByRole("button", { name: "Show more" }).click();
+    await row(page, `Rent letter ${last}`).waitFor();
+    const now = await rows();
+    assert.deepEqual([now.slice(0, 12), now.length, new Set(now).size], [before, count, count]);
+  }
+  await list(page).getByText("These are the newest 200.").waitFor();
+  assert.equal(await list(page).getByRole("button", { name: "Show more" }).count(), 0);
   await page.close();
 });
 
