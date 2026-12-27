@@ -85,6 +85,11 @@ pub struct Status {
     /// true after the wait (`model_retry_at`). A call that works, a new key
     /// or a new model ends it, so `false` does not prove that a call worked.
     pub model_fails: bool,
+    /// The part of an `iris` command that names the data folder of this engine,
+    /// `--data '/srv/my mail'`, or `None` for the folder that a command uses
+    /// by itself. A client keeps it for the commands that it shows while the
+    /// engine does not answer (issue 1273).
+    pub data: Option<String>,
 }
 
 #[derive(Debug, Serialize, PartialEq)]
@@ -416,6 +421,29 @@ pub struct Filter<'a> {
     pub latest: bool,
 }
 
+/// [`Status::data`] of the folder `dir`. `usual`: the folder that a command in a
+/// new terminal uses. The variable `IRIS_DATA` of the engine is not there.
+/// `None` also for a folder that a command line cannot name: a path that
+/// is not Unicode, or one with a control character.
+fn data_part(dir: &std::path::Path, usual: Option<std::path::PathBuf>) -> Option<String> {
+    let real = |p: &std::path::Path| {
+        p.canonicalize()
+            .or_else(|_| std::path::absolute(p))
+            .unwrap_or_else(|_| p.to_path_buf())
+    };
+    if usual.is_some_and(|u| real(&u) == real(dir)) {
+        return None;
+    }
+    let path = std::path::absolute(dir).ok()?;
+    let path = path.to_str().filter(|p| !p.chars().any(char::is_control))?;
+    let plain = |c: char| c.is_ascii_alphanumeric() || "/._-+@".contains(c);
+    Some(match path.chars().all(plain) {
+        true => format!("--data {path}"),
+        // In single quotes, a shell takes each character as it is.
+        false => format!("--data '{}'", path.replace('\'', r"'\''")),
+    })
+}
+
 pub fn status(store: &Store) -> Result<Status> {
     let mut status = store.read(|c| {
         let mut st = c.prepare(
@@ -489,6 +517,7 @@ pub fn status(store: &Store) -> Result<Status> {
             time_zone_set,
             model_retry_at,
             model_fails,
+            data: data_part(store.dir(), iris_store::system_data_dir()),
         })
     })?;
     settle_runs(store, &mut status.accounts)?;
@@ -2067,6 +2096,22 @@ pub fn zone(store: &Store) -> Result<serde_json::Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_command_names_a_folder_that_is_not_the_usual_one() {
+        let part = |dir: &str| data_part(dir.as_ref(), Some("/home/a/.local/share/iris".into()));
+        assert_eq!(part("/home/a/.local/share/iris"), None);
+        assert_eq!(part("/home/a/.local/share/iris/"), None);
+        assert_eq!(part("/srv/iris").unwrap(), "--data /srv/iris");
+        assert_eq!(part("/srv/my mail").unwrap(), "--data '/srv/my mail'");
+        assert_eq!(part("/a/$(id)`x`").unwrap(), "--data '/a/$(id)`x`'");
+        assert_eq!(part("/a/it's").unwrap(), r"--data '/a/it'\''s'");
+        assert_eq!(part("/a/b\nc"), None);
+        assert_eq!(
+            data_part("/srv/iris".as_ref(), None).unwrap(),
+            "--data /srv/iris"
+        );
+    }
 
     /// A running sync says if the sync row before it failed or stopped, for
     /// each outcome of that row (issue #716). A `fetch` row never counts.
