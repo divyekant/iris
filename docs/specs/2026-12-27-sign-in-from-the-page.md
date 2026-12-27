@@ -250,7 +250,8 @@ Supported input of the callback: a query of at most 8 KiB with `state`, and `cod
 | The engine stops after the save and before the answer | The account is there. The page sees it in `GET /api/status`, and says that it is connected. | client test |
 | The person closes the page in the middle | The entry ends after 1 hour. A callback before that still saves the account, because the person said yes at the provider. | engine test |
 | More than 8 sign-ins | The oldest one that does not check goes away. | engine test |
-| A second engine or `iris account add` at the same time | The last complete save counts, as today: one write has the client and the token. | test of today |
+| `iris account add` saves the same new mailbox while a new account of the page is at the provider | The page fails with the ID of the account, as for each other account that is there. The sign-in of the command stays. | engine test |
+| `iris account add` for an account that is there, while the page signs in to that account again | The last complete save counts: each write has a client and its token. | engine test |
 | A wrong password, a server that does not answer | A fixed text. Nothing saved. | engine test |
 | The answer of the IMAP call is lost | The page looks at the status: the account is there, or it is not. A second press is safe: it fails with the ID of the account, and the page shows that account. | client test |
 
