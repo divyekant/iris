@@ -107,10 +107,12 @@ message uses, and the backup copies only the content files of messages.
   the name and the type, into the content of the draft.
 - The submit of a `draft` action checks the entries (section 1). It does
   not read the files.
-- The apply of a `draft` action reads each file. If a file is missing,
-  or its SHA-256 or its size is not the value of its entry, the apply
-  denies the action ("an attachment file is missing or changed"), and
-  makes no call.
+- The apply of a `draft` action reads each file. A file that is not in
+  the folder comes from the `raw` of a draft row that names it, if one
+  has it (`docs/specs/2026-12-27-delete-a-draft.md`, section 6). If a
+  file is missing, or its SHA-256 or its size is not the value of its
+  entry, the apply denies the action ("an attachment file is missing or
+  changed"), and makes no call.
 
 ### 3. The display name
 
@@ -173,8 +175,9 @@ A person who adds an attachment or a `Bcc` to an Iris draft at Gmail
 now gets a draft that reads back, when the draft has the form of this
 section. The engine refreshes the draft row (send spec, section 4.1),
 and a new `send` action binds to the new content. The files of such a
-draft are not in the content folder. The send does not need them: the
-release sends the `raw` bytes of the draft row.
+draft are not in the attachment folder. The send does not need them: the
+release sends the `raw` bytes of the draft row. A change of the draft
+takes them from `raw` (section 2).
 
 ### 5. Size limits
 
@@ -334,7 +337,7 @@ the drafts that the person changes at Gmail.
 | A type that is not `type/subtype`, or `multipart/*` or `message/*` | Submit denies the action | unit test |
 | 11 attachments, or a sum over the limit of the provider | Submit denies the action | unit test |
 | Any content that the checks accept, with any files | Compose, then read back, gives the same content and hash, and no other header | property test |
-| A file is missing or changed in the content folder at the apply | The apply denies the action, and makes no call | apply test |
+| A file is missing or changed in the attachment folder at the apply, and no draft row has it | The apply denies the action, and makes no call | apply test |
 | The person adds an HTML part, a nested message or a `Reply-To` at Gmail | No read back content: the release denies the action | unit test and fake Gmail test |
 | The person adds an attachment or a `Bcc` at Gmail | The draft row gets the new content; a new send binds to it | fake Gmail test |
 | The sent copy has no `Bcc` header | The completion takes the approved `bcc`, and the row becomes `applied` | unit test of the sent check |

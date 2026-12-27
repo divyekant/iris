@@ -295,7 +295,7 @@ The engine adds flags. An author cannot remove a flag.
 | Flag | When |
 |---|---|
 | `new_recipient` | A `draft` or a `send` goes to an address that the owner never sent mail to. |
-| `outside_thread` | A `draft` or a `send` goes to an address that is not in the thread, and its author read mail that you did not send (`docs/specs/2026-11-17-hostile-input-limits.md`). |
+| `outside_thread` | A `draft` or a `send` goes to an address that is not in the thread, and its author read mail that you did not send (`docs/specs/2026-11-17-hostile-input-limits.md`). For each author: the address can stand for one of the thread that gets no copy (`docs/specs/2026-11-17-send-checks.md`, section 5). |
 | `money` | The text of a draft names an amount of money (`docs/specs/2026-11-17-send-checks.md`). |
 | `date` | The text of a draft names a date (`docs/specs/2026-11-17-send-checks.md`). |
 | `attachment` | The text refers to an attachment, and the draft has no attached file. |

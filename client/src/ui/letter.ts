@@ -79,6 +79,8 @@ const ALONE: Record<string, string> = {
   attachment: "It speaks of a file, but it has no file.",
   untrusted_content: "It has words from another mail.",
 };
+/** The address that a recipient can stand for by mistake. `here`: that one is in the conversation, and the recipient is not. */
+export const meant = (like: string, here: boolean): string => (here ? `But ${short(like)} is.` : `It looks like ${short(like)}.`);
 /** What to look at before the mail leaves: each part that gave a flag, and each flag that no part shows. `source` is the mail of copied words. */
 export function checks(a: Action, l?: Letter): { text: string; source?: string }[] {
   const out: { text: string; source?: string }[] = [];
@@ -87,7 +89,10 @@ export function checks(a: Action, l?: Letter): { text: string; source?: string }
     for (const flag of flags) (on.add(flag), out.push({ text: SAYS[flag]?.(short(words)) ?? `${FLAGS[flag] ?? flag}.`, ...(flag === "untrusted_content" && source && { source }) }));
   };
   if (l && !l.unreadable) {
-    for (const r of all(l)) add(r.address, r.flags);
+    for (const r of all(l)) {
+      add(r.address, r.flags);
+      if (r.like && r.flags?.length) out[out.length - 1].text += ` ${meant(r.like, !r.flags.includes("new_recipient"))}`;
+    }
     for (const p of [...l.subject, ...l.body]) add(p.text, p.flags, p.source);
   }
   for (const flag of a.flags) if (!on.has(flag)) out.push({ text: ALONE[flag] ?? `${FLAGS[flag] ?? flag}.` });

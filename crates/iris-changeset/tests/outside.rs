@@ -770,3 +770,236 @@ fn property_random_thread_headers_give_the_model_flag() {
         }
     }
 }
+
+/// [`iris_changeset::alikes`] of a draft of the person: each recipient with
+/// the address that it looks like, and if it is new.
+fn alike(s: &Store, target: &str, to: &[&str], cc: &[&str]) -> Vec<(String, String, bool)> {
+    let (a, flags) = draft(s, &author(AuthorKind::Person, None), target, to, cc);
+    let found = s
+        .read(|c| {
+            let (account, content) = iris_changeset::action_content(c, a).unwrap().unwrap();
+            Ok(iris_changeset::alikes(c, a, &account, &content).unwrap())
+        })
+        .unwrap();
+    assert_eq!(
+        flags.iter().any(|f| f == "outside_thread"),
+        found.iter().any(|a| !a.new),
+        "{flags:?}"
+    );
+    if found.iter().any(|a| a.new) {
+        assert!(flags.iter().any(|f| f == "new_recipient"), "{flags:?}");
+    }
+    found
+        .into_iter()
+        .map(|a| (a.address, a.like, a.new))
+        .collect()
+}
+
+/// Issue 1261. The store of [`store`], and one more thread with your mail to
+/// these addresses, each with the name of its sender row.
+#[test]
+fn a_recipient_that_stands_for_another_address_says_which_one() {
+    let dir = TempDir::new("alike");
+    let s = store(&dir);
+    let known = [
+        ("priya@other.example", "Priya Shah"),
+        ("p.rao@example.org", "Priya Rao"),
+        ("sam@example.org", "Sam Stone"),
+        ("info@example.org", "Priya"),
+    ];
+    let to: Vec<&str> = known.iter().map(|(a, _)| *a).collect();
+    s.put_messages(
+        1,
+        &[NewMessage {
+            provider_id: "g5".into(),
+            labels: vec!["SENT".into()],
+            thread_provider_id: "gt5".into(),
+            internal_date: Some(2),
+            header: Header {
+                from_addr: Some(OWNER.into()),
+                to_addrs: Some(to.join(",")),
+                message_id_hdr: Some("<g5@x.org>".into()),
+                ..Default::default()
+            },
+            ..Default::default()
+        }],
+    )
+    .unwrap();
+    s.write(|tx| {
+        let mut all = known.to_vec();
+        all.extend([
+            ("priya@example.com", "Priya Shah"),
+            ("dan@example.com", "Dan"),
+        ]);
+        for (a, n) in all {
+            tx.execute(
+                "INSERT INTO sender(address, name, kind) VALUES (?1, ?2, 'person')
+                 ON CONFLICT(address) DO UPDATE SET name = excluded.name, kind = 'person'",
+                [a, n],
+            )?;
+            tx.execute(
+                "INSERT OR IGNORE INTO sender_evidence(message_id, address, rule, content_sha256)
+                 SELECT m.id, ?1, 'sent', m.content_sha256 FROM message m
+                 JOIN header h ON h.message_id = m.id
+                 WHERE instr(h.to_addrs, ?1) AND h.from_addr = ?2 AND m.provider_id <> 'g4'",
+                [a, OWNER],
+            )?;
+        }
+        Ok(())
+    })
+    .unwrap();
+    let hit = |a: &str, l: &str, new| vec![(a.to_string(), l.to_string(), new)];
+    let thread = "priya@example.com";
+    // An address that you never wrote to, in a reply and in a new mail.
+    assert_eq!(
+        alike(&s, "t-1", &["Pryia@example.com"], &[]),
+        hit("pryia@example.com", thread, true)
+    );
+    assert_eq!(
+        alike(&s, "a-1", &["dan@example.co"], &[]),
+        hit("dan@example.co", "dan@example.com", true)
+    );
+    assert_eq!(alike(&s, "a-1", &["x@nobody.example"], &[]), []);
+    // You wrote to it before, and it is the wrong one here: the same local
+    // part, or the same first name.
+    for wrong in ["priya@other.example", "p.rao@example.org"] {
+        assert_eq!(alike(&s, "t-1", &[wrong], &[]), hit(wrong, thread, false));
+        // The right one gets the mail too, so the other one is an addition.
+        assert_eq!(alike(&s, "t-1", &[thread], &[wrong]), []);
+        // A new mail has no conversation.
+        assert_eq!(alike(&s, "a-1", &[wrong], &[]), []);
+    }
+    // Another person, a role, a person of the conversation, and you.
+    for right in [
+        "sam@example.org",
+        "info@example.org",
+        "cara@example.net",
+        CC_ONLY,
+        OWNER,
+    ] {
+        let got = alike(&s, "t-1", &[right], &[]);
+        assert!(
+            got.iter().all(|(_, _, new)| *new && right == CC_ONLY),
+            "{right} {got:?}"
+        );
+    }
+}
+
+/// Your sent mail to `to`, with its evidence, in the thread `gt9`.
+fn sent_mail(s: &Store, to: &str) {
+    s.put_messages(
+        1,
+        &[NewMessage {
+            provider_id: "g9".into(),
+            labels: vec!["SENT".into()],
+            thread_provider_id: "gt9".into(),
+            internal_date: Some(9),
+            header: Header {
+                from_addr: Some(OWNER.into()),
+                to_addrs: Some(to.into()),
+                message_id_hdr: Some("<g9@x.org>".into()),
+                ..Default::default()
+            },
+            ..Default::default()
+        }],
+    )
+    .unwrap();
+    s.write(|tx| {
+        Ok(tx.execute(
+            "INSERT INTO sender_evidence(message_id, address, rule, content_sha256)
+             SELECT id, ?1, 'sent', content_sha256 FROM message WHERE provider_id = 'g9'",
+            [to],
+        )?)
+    })
+    .unwrap();
+}
+
+/// A stranger with a similar address writes into the conversation. A reply to
+/// the stranger names the address that it looks like. A person that you wrote
+/// to and that is in the conversation gets no hint.
+#[test]
+fn a_stranger_in_the_conversation_gets_the_hint() {
+    let dir = TempDir::new("alike-stranger");
+    let s = store(&dir);
+    s.put_messages(
+        1,
+        &[NewMessage {
+            provider_id: "g8".into(),
+            thread_provider_id: "gt1".into(),
+            internal_date: Some(8),
+            header: Header {
+                from_addr: Some("priya@examp1e.com".into()),
+                to_addrs: Some(OWNER.into()),
+                message_id_hdr: Some("<g8@x.org>".into()),
+                ..Default::default()
+            },
+            ..Default::default()
+        }],
+    )
+    .unwrap();
+    let stranger = "priya@examp1e.com";
+    let known = "priya@example.com";
+    assert_eq!(
+        alike(&s, "t-1", &[stranger], &[]),
+        [(stranger.to_string(), known.to_string(), true)]
+    );
+    // Both get the mail: nobody is left out.
+    assert_eq!(alike(&s, "t-1", &[stranger, known], &[]), []);
+    sent_mail(&s, stranger);
+    assert_eq!(alike(&s, "t-1", &[stranger], &[]), []);
+}
+
+/// An address of old mail that no mail can go to is never the one that you
+/// meant: not one that you wrote to, and not one of the conversation.
+#[test]
+fn an_address_that_is_not_valid_is_no_suggestion() {
+    for (bad, like) in [
+        ("dana@acme-.com", "dana@acme.com"),
+        ("da..na@acme.com", "da.na@acme.com"),
+        ("dana@acme", "dana@acme.com"),
+        ("dana smith@acme.com", "danasmith@acme.com"),
+    ] {
+        let dir = TempDir::new("alike-valid");
+        let s = store(&dir);
+        sent_mail(&s, bad);
+        assert_eq!(alike(&s, "a-1", &[like], &[]), [], "{bad}");
+    }
+    let dir = TempDir::new("alike-valid");
+    let s = store(&dir);
+    sent_mail(&s, "dana@acmes.com");
+    assert_eq!(alike(&s, "a-1", &["dana@acme.com"], &[]).len(), 1);
+}
+
+/// The check reads your sent mails only when two addresses look alike. The
+/// sender of one sent mail is no UTF-8 here, so a read of it is an error.
+#[test]
+fn the_check_of_the_addresses_does_not_read_each_sent_mail() {
+    let dir = TempDir::new("alike-read");
+    let s = store(&dir);
+    sent_mail(&s, "dana@acmes.com");
+    let found = |to: &str| {
+        let (a, _) = draft(&s, &author(AuthorKind::Person, None), "a-1", &[to], &[]);
+        let sender = |v: &str| {
+            let sql = format!(
+                "UPDATE header SET from_addr = {v}
+                 WHERE message_id = (SELECT id FROM message WHERE provider_id = 'g9')"
+            );
+            s.write(|tx| Ok(tx.execute(&sql, [])?)).unwrap();
+        };
+        sender("x'ff'");
+        let got = s
+            .read(|c| {
+                let (account, content) = iris_changeset::action_content(c, a).unwrap().unwrap();
+                Ok(iris_changeset::alikes(c, a, &account, &content).map(|l| l.len()))
+            })
+            .unwrap();
+        sender(&format!("'{OWNER}'"));
+        got
+    };
+    assert_eq!(found("x@nobody.example").unwrap(), 0);
+    assert_eq!(found("dana@acmes.com").unwrap(), 0);
+    assert!(
+        found("dana@acme.com").is_err(),
+        "this pair needs your addresses"
+    );
+}
