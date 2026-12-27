@@ -26,8 +26,10 @@ export function briefNow() {
   const pace = (): number => (copying(status.data ?? null).length ? 5000 : 60_000);
   const brief = source("brief", pace);
   const status = source("status", pace);
+  // The brief has the new senders itself. An older engine leaves them out.
+  const has = () => !!brief.data?.gate;
   const rest = {
-    policy: source("policy"), gate: source("gate", () => (brief.data ? undefined : 60_000)), watches: source("watches"), notices: source("notices"),
+    policy: source("policy"), gate: source("gate", () => (has() ? undefined : 60_000)), watches: source("watches"), notices: source("notices"),
     questions: source("questions"), idle: source("idle"), changes: source("changes"), matters: source("matters"),
   };
   const all = [brief, status, ...Object.values(rest)];
@@ -139,7 +141,7 @@ export function briefNow() {
     get news() { return shown.news; },
     /** How many things need the person. */
     get count() { return count; },
-    /** A part of the brief did not load. With a brief, the list of the new senders is not a part of it. */
-    get part() { return !!brief.data && (!!brief.data.later?.next || all.some((thing) => thing.error && thing !== rest.gate)); },
+    /** A part of the brief did not load. The list of the new senders is a part only while the brief does not have them. */
+    get part() { return !!brief.data && (!!brief.data.later?.next || all.some((thing) => thing.error && (thing !== rest.gate || !has()))); },
   };
 }

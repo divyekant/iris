@@ -344,6 +344,19 @@ test("a brief that waits, a brief that fails, and a brief with nothing", async (
   await page.clock.runFor(MINUTE);
   await page.getByText("Nothing waits for you.").waitFor();
   assert.deepEqual([await rows(page), await page.locator(".petal").count(), await misfits(page)], [[], 0, []]);
+  // An older engine gives a brief with no new senders. Then their list shows, and the page says when it does not load.
+  const { gate, ...older } = calm;
+  page.answers = { ...none, brief: older, gate: people(3) };
+  await page.clock.runFor(2 * MINUTE);
+  await page.getByRole("button", { name: "1 new thing came in. Show it" }).click();
+  assert.deepEqual(await rows(page), ["p-3"]);
+  page.answers = { ...none, brief: older, gate: 500 };
+  await page.clock.runFor(MINUTE);
+  await page.getByText("A part of your brief did not load.").waitFor();
+  page.answers = none;
+  await page.clock.runFor(MINUTE);
+  await page.getByText("Nothing waits for you.").waitFor();
+  assert.equal(await page.getByText("A part of your brief did not load.").count(), 0);
   // One part fails: the others stay, and a line says it.
   page.answers = { ...owe(1), matters: 500 };
   await page.clock.runFor(MINUTE);

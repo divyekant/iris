@@ -26,7 +26,7 @@
   const now = $derived(mail.since > opened ? mail.data : undefined);
   const alarm = $derived(now && danger(now));
   const bad = $derived(!!alarm?.held);
-  $effect(() => now && learn(now));
+  $effect(() => now && learn(now, mail.since));
   // Iris can learn at any time that a company sent the mail. The mail that the page reads is newer than the list of before.
   // But when the list says something else later, the list is the newest.
   const listed = untrack(() => message.sender_kind);

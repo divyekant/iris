@@ -687,6 +687,28 @@ test("a row has the day of its mail or no day, and only the address of a mail th
   assert.equal(row("n-1", { notices: { count: 1, notices: [{ ...notices.notices[0], message: null }] } }).sub, "Harbor Clinic, 8:13 AM");
 });
 
+test("the newest read of a mail says if it is dangerous, and not the answer that comes last", async () => {
+  const { learn, suspects } = await load("/src/ui/suspect.svelte.ts");
+  const { moment } = await load("/src/ui/load.svelte.ts");
+  const mail = (...holds) => ({ id: "m-1", from: { address: "a@x.example" }, holds, released: null });
+  const list = { since: moment() };
+  const said = () => [...suspects(list)];
+  const [first, second, third] = [moment(), moment(), moment()];
+  learn(mail("spam"), second);
+  assert.deepEqual(said(), [["m-1", true]]);
+  // Another page asked before, and its answer is late.
+  learn(mail(), first);
+  assert.deepEqual(said(), [["m-1", true]]);
+  learn(mail(), third);
+  assert.deepEqual(said(), []);
+  learn(mail("spam"), second);
+  assert.deepEqual(said(), []);
+  learn(mail("check"), moment());
+  assert.deepEqual(said(), [["m-1", false]]);
+  // The next read of the list knows better.
+  assert.deepEqual([...suspects({ since: moment() })], []);
+});
+
 test("a watch that is in Later leaves the notice of a rule for the same mail, and what another person owes is no task", () => {
   const until = "2026-11-19";
   const m = mail(8);

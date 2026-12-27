@@ -33,9 +33,10 @@ export function opened(doc: Pick<Live<unknown>, "since" | "failed">): () => bool
 export function reader(): (id: string | undefined) => Promise<Origin> {
   const read = look();
   return async (id) => {
+    const start = moment();
     const from = await read(id);
     // Its row in the list says the same from this moment on.
-    if (from.mail) learn(from.mail);
+    if (from.mail) learn(from.mail, start);
     return from;
   };
 }
