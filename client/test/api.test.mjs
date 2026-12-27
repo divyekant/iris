@@ -326,6 +326,13 @@ test("an answer that stops in the middle is no answer, and a sign-in keeps its c
     await assert.rejects(again(), { message: UNREACHABLE });
     assert.equal(memory.get("iris.code"), "c-13");
     await assert.rejects(get("brief"), { message: UNREACHABLE });
+    // The text ends too early, with no error of the connection.
+    for (const part of ["", '{"token":', '{"token": "t']) {
+      globalThis.fetch = async () => new Response(part);
+      await assert.rejects(again(), { message: UNREACHABLE });
+      assert.equal(memory.get("iris.code"), "c-13");
+      await assert.rejects(get("brief"), { message: UNREACHABLE });
+    }
     // The engine used the code before the answer stopped: now it refuses the code, and the code goes.
     globalThis.fetch = async () => new Response("{}", { status: 401 });
     await assert.rejects(again(), { message: SIGN_IN_FAILED });
