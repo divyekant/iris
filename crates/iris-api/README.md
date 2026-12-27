@@ -463,7 +463,7 @@ there is a 404. A thing that does not wait for the person now is a 409.
 
 `GET /api/decisions?limit=&after=` gives what the person decided, newest first (card
 R6-41): `{"decisions", "next"}`. `limit` is 1 to 200, default 50. A decision is `{"kind",
-"decision", "id", "title", "at", "count", "until", "undone", "undo"}`:
+"decision", "id", "title", "entry", "rule", "at", "count", "until", "undone", "undo"}`:
 
 | `kind` | `decision` | `undo` |
 |---|---|---|
@@ -477,6 +477,9 @@ R6-41): `{"decisions", "next"}`. `limit` is 1 to 200, default 50. A decision is 
 
 - `undo` is `{"path", "body"}`: the POST that takes the decision back now. A `body` of
   `null` is a request with no body. `null` for the full field: there is no way back.
+- `entry` is the ID of the ledger entry of an `item`, such as `l-7`. `rule` is the number of
+  the rule that an `accept` made, while the active policy has it. Each stays when `undo` is
+  `null`. Each is `null` for the other decisions.
 - `undone` says that the person took the decision back. A watch that came back leaves the
   list. So does a "no" to a change, an answer to a topic and a dismissed rule.
 - `count` is the count of the items of a verb, or of the denied or cancelled actions: 0 for

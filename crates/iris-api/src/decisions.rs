@@ -24,6 +24,11 @@ pub struct Decided {
     /// The thing, or `None` for an item or a topic that is gone.
     pub id: Option<String>,
     pub title: Option<String>,
+    /// The ledger entry of a state verb, also with no way back.
+    pub entry: Option<String>,
+    /// The rule that an accepted proposal made, while the active policy has
+    /// it.
+    pub rule: Option<u32>,
     pub at: String,
     /// The count of the items of a state verb, or of the denied actions of a
     /// change. 1 for each other decision.
@@ -179,6 +184,8 @@ fn one(
         decision: String::new(),
         id: None,
         title: None,
+        entry: None,
+        rule: None,
         at: rfc3339(at),
         count: 1,
         until: None,
@@ -207,6 +214,7 @@ fn one(
                     decision: r.get(0)?,
                     id: r.get(1)?,
                     title: r.get(2)?,
+                    entry: Some(format!("l-{row}")),
                     count: r.get(3)?,
                     until: r.get(4)?,
                     undone: r.get(5)?,
@@ -316,6 +324,7 @@ fn one(
                 decision: if rule.is_some() { "accept" } else { "dismiss" }.into(),
                 id: Some(format!("rp-{row}")),
                 title: crate::later::title(c, "rp", row)?,
+                rule: there,
                 // A policy that Iris cannot read has no rule: then the list
                 // does not say that the person removed the rule.
                 undone: rule.is_some() && there.is_none() && active.error.is_none(),

@@ -243,8 +243,10 @@ still has its due date: neither reads `later`.
 `GET /api/decisions?limit=&after=` gives `{"decisions", "next"}`, newest first by time, then
 by source and row ID.
 
-A decision is `{"kind", "decision", "id", "title", "at", "count", "until", "undone",
-"undo"}`. `count` is the count of the actions of a denied change, or of the items of a state verb, and
+A decision is `{"kind", "decision", "id", "title", "entry", "rule", "at", "count", "until",
+"undone", "undo"}`. `entry` is the ledger entry of a state verb, and `rule` is the number of the
+rule that an accept made, while the active policy has it. Both are `null` for the others, and
+neither depends on `undo`, so a client can open the page of the thing with no way back. `count` is the count of the actions of a denied change, or of the items of a state verb, and
 1 for the others. `until` is the day of a thing set aside or of a `defer`. `undo` is `null`, or `{"path", "body"}` of the POST
 that takes the decision back now.
 
