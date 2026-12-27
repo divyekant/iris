@@ -2922,6 +2922,54 @@ fn a_part_undo_takes_back_one_message() {
     assert_eq!(b.state(a).0, "undone");
 }
 
+/// Issue 1231: a mail that goes back is a refusal of that mail, also when the
+/// others of its change stay. So Iris proposes no rule for its sender. The
+/// undo of that undo makes it an approval again.
+#[test]
+fn a_mail_that_goes_back_stops_a_rule_proposal() {
+    // The proposals need a policy that the parser accepts.
+    let b = setup("part-rule", 200, Some("version = 1\nmode = \"apply\"\n"));
+    let ms = b.messages(IN_INBOX, iris_policy::propose::MIN_APPROVALS as usize + 1);
+    let ann = "ann@friends.example";
+    for m in &ms {
+        let sql = "UPDATE header SET from_addr = ?2 WHERE message_id = ?1";
+        b.store
+            .write(|tx| {
+                // The mail is not dangerous: the check of its links ended.
+                tx.execute("DELETE FROM link_check WHERE message_id = ?1", [m])?;
+                Ok(tx.execute(sql, params![m, ann])?)
+            })
+            .unwrap();
+    }
+    b.store
+        .write(|tx| {
+            let sql = "INSERT INTO sender(address, kind) VALUES (?1, 'person')
+                       ON CONFLICT(address) DO UPDATE SET kind = 'person'";
+            Ok(tx.execute(sql, [ann])?)
+        })
+        .unwrap();
+    let (two, ones) = ms.split_at(2);
+    let a = b.approved("archive", two, PERSON);
+    applied(b.apply(a));
+    for &m in ones {
+        applied(b.apply(b.approved("archive", &[m], PERSON)));
+    }
+    let mut mark = None;
+    let mut proposed = || {
+        let now = now() / 1000;
+        iris_policy::propose::refresh(&b.store, now, &mut mark).unwrap();
+        let open = b.store.read(iris_policy::propose::open).unwrap();
+        open.iter().any(|p| p.when.sender.as_deref() == Some(ann))
+    };
+    assert!(proposed());
+    let part = b.undo_part(b.entry(a), &two[..1]).unwrap()[0];
+    applied(b.apply(part));
+    assert_eq!(b.state(a).0, "applied");
+    assert!(!proposed());
+    b.undo(part);
+    assert!(proposed());
+}
+
 /// The same press two times, in the open undo, after it, and after the
 /// entry is undone: one undo, and nothing more is written.
 #[test]

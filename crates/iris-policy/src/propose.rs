@@ -421,7 +421,9 @@ pub(crate) struct Found {
 
 /// One pass over the newest [`MAX_ACTIONS`] actions of another author with
 /// a verb of [`VERBS`] that the person approved, refused (`denied` by the
-/// person) or that was undone. The pass holds the facts of one action at a
+/// person) or that was undone. The undo of some mails (issue 1231) is a
+/// refusal of these mails, and the approval of the person stays for the
+/// others. The pass holds the facts of one action at a
 /// time. A bulk action stays in review with each rule (section 6.5), so the
 /// pass skips it, and each other action has 500 messages or fewer.
 pub(crate) fn pass(conn: &Connection, now: i64) -> Result<Found> {
@@ -439,17 +441,32 @@ pub(crate) fn pass(conn: &Connection, now: i64) -> Result<Found> {
     let mut st = conn.prepare(
         // The window holds the bulk actions too (section 6.6): the loop
         // skips them after the LIMIT, so that they use up the window.
-        "SELECT a.id, a.verb, a.state, c.author_kind, c.author_job,
-           EXISTS (SELECT 1 FROM json_each(a.flags) WHERE value = 'bulk')
+        "WITH part(id) AS (
+           SELECT l.action_id FROM ledger l
+           WHERE l.id IN (SELECT u.ledger_id FROM ledger_undo u
+                          JOIN ledger_message_back b ON b.ledger_id = u.ledger_id
+                          WHERE b.back = 1))
+         SELECT a.id, a.verb, a.state, c.author_kind, c.author_job,
+           EXISTS (SELECT 1 FROM json_each(a.flags) WHERE value = 'bulk'),
+           a.decided_by = 'person', a.state = 'applied' AND a.id IN (SELECT id FROM part)
          FROM changeset_action a JOIN changeset c ON c.id = a.changeset_id
          WHERE a.verb IN ('archive', 'read', 'unread', 'inbox', 'trash')
            AND c.author_kind <> 'person'
            AND ((a.decided_by = 'person'
                  AND a.state IN ('approved', 'held', 'applied', 'failed', 'denied'))
-                OR a.state = 'undone')
+                OR a.state = 'undone' OR (a.state = 'applied' AND a.id IN (SELECT id FROM part)))
          ORDER BY a.id DESC LIMIT ?1",
     )?;
-    type Row = (i64, String, String, String, Option<String>, bool);
+    type Row = (
+        i64,
+        String,
+        String,
+        String,
+        Option<String>,
+        bool,
+        Option<bool>,
+        bool,
+    );
     let rows: Vec<Row> = st
         .query_map([MAX_ACTIONS as i64], |r| {
             Ok((
@@ -459,12 +476,39 @@ pub(crate) fn pass(conn: &Connection, now: i64) -> Result<Found> {
                 r.get(3)?,
                 r.get(4)?,
                 r.get(5)?,
+                r.get(6)?,
+                r.get(7)?,
             ))
         })?
         .collect::<rusqlite::Result<_>>()?;
+    // Each action one time, and an action with some mails back two times: the
+    // mails that stayed, only if the person approved them, and the others.
+    let rows = rows.into_iter().flat_map(|row| {
+        let (id, verb, state, author, job, bulk, person, part) = row;
+        let approved = !matches!(state.as_str(), "denied" | "undone");
+        let each = move |(which, approved)| {
+            (
+                id,
+                verb.clone(),
+                approved,
+                author.clone(),
+                job.clone(),
+                bulk,
+                which,
+            )
+        };
+        match (part, person == Some(true)) {
+            (false, _) => vec![(Which::All, approved)],
+            (true, true) => vec![(Which::Stayed, true), (Which::Back, false)],
+            (true, false) => vec![(Which::Back, false)],
+        }
+        .into_iter()
+        .map(each)
+        .collect::<Vec<_>>()
+    });
     let mut counts: BTreeMap<(Verb, &'static str, String), Count> = BTreeMap::new();
     let mut blocked = BTreeSet::new();
-    for (id, verb, state, author, job, bulk) in rows {
+    for (id, verb, approved, author, job, bulk, which) in rows {
         if bulk {
             continue;
         }
@@ -485,8 +529,7 @@ pub(crate) fn pass(conn: &Connection, now: i64) -> Result<Found> {
         else {
             continue;
         };
-        let approved = !matches!(state.as_str(), "denied" | "undone");
-        let Some(messages) = read(conn, id, now)? else {
+        let Some(messages) = read(conn, id, which, now)? else {
             if !approved {
                 // A refusal that cannot be read again blocks each rule of its verb.
                 blocked.insert(verb);
@@ -838,14 +881,38 @@ fn allows(policy: &Policy, action: &Action, messages: &[Facts]) -> bool {
         == Outcome::Allow
 }
 
+/// The messages of an action that [`read`] gives.
+#[derive(Clone, Copy)]
+enum Which {
+    All,
+    /// The messages that no undo brought back, and the others.
+    Stayed,
+    Back,
+}
+
 /// The facts of the messages of action `id`, or `None` when one of them
 /// cannot be read again. The facts are the facts of the decision only while
 /// the header is there: a cleanup of a gone message deletes it (spec 1, 5.5).
-fn read(conn: &Connection, id: i64, now: i64) -> Result<Option<Vec<Facts>>> {
+fn read(conn: &Connection, id: i64, which: Which, now: i64) -> Result<Option<Vec<Facts>>> {
     let mut header = conn.prepare_cached("SELECT 1 FROM header WHERE message_id = ?1")?;
     let ids: Vec<i64> = conn
-        .prepare_cached("SELECT message_id FROM action_message WHERE action_id = ?1")?
-        .query_map([id], |r| r.get(0))?
+        .prepare_cached(
+            "SELECT message_id FROM action_message WHERE action_id = ?1
+               AND (?2 IS NULL OR ?2 = (message_id IN (
+                 SELECT b.message_id FROM ledger l JOIN ledger_message_back b ON b.ledger_id = l.id
+                 WHERE l.action_id = ?1 AND b.back = 1)))",
+        )?
+        .query_map(
+            params![
+                id,
+                match which {
+                    Which::All => None,
+                    Which::Stayed => Some(false),
+                    Which::Back => Some(true),
+                }
+            ],
+            |r| r.get(0),
+        )?
         .collect::<rusqlite::Result<_>>()?;
     let mut out = Vec::with_capacity(ids.len());
     for m in ids {
