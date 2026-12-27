@@ -72,10 +72,12 @@
     const start = reply.at?.start;
     if (!start || (!start.data && start.status !== 409)) return;
     if (!start.data || doc.came < start.since) older = now;
-    else if (untrack(() => now.some((m) => !seen().includes(m)))) void start.again();
+    else if (untrack(() => now.some((m) => !here().includes(m)))) void start.again();
   });
-  /** The mails that the person saw. */
-  const seen = () => [...new Set([...older, ...list.map((m) => m.id), ...(it.from.mail ? [it.from.mail.id] : [])])];
+  /** The mails that this page shows or counts. */
+  const here = () => [...new Set([...older, ...list.map((m) => m.id), ...(it.from.mail ? [it.from.mail.id] : [])])];
+  /** The mails that the person saw. A mail whose text did not come yet is not one of them: its words can come after this answer. */
+  const seen = () => here().filter((id) => !list.some((m) => m.id === id && m.reading) && !(it.from.mail?.id === id && it.from.mail.reading && it.from.mail.text === null));
 
   /** Read the thing and its mails again. */
   const look = () => void Promise.all([doc.again(), reply.at?.start?.again()]);

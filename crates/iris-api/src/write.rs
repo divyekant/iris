@@ -655,8 +655,10 @@ fn answerable() -> String {
     format!("{LIVE} AND NOT {BINNED}")
 }
 
-/// If the thread of the conversation `item` has a mail of another person that
-/// is not in `seen`, the mails that the person saw. It counts the mails of the
+/// Why the conversation `item` cannot go away with an answer of the person: its thread has
+/// a mail of another person that they did not see. `None`: they saw each one. `seen` has the mails
+/// that they saw. A mail with no text here is not seen, also when `seen` names it: a page shows
+/// only who wrote it. It counts the mails of the
 /// conversation, and the mails that Iris did not read yet. It looks at no date
 /// and no order: the sender chooses the date of a mail, and an old mail can
 /// come late. A mail of the conversation counts also in the bin, because its words
@@ -664,28 +666,41 @@ fn answerable() -> String {
 /// ([`iris_store::hostile_mail!`]) does not count in any state: no list shows
 /// its items. The brief itself counts the mail that Iris cannot read after its
 /// 3 tries.
-pub(crate) fn unseen_mail(c: &Connection, item: i64, seen: &[i64]) -> iris_store::Result<bool> {
+pub(crate) fn unseen_mail(
+    c: &Connection,
+    item: i64,
+    seen: &[i64],
+) -> iris_store::Result<Option<&'static str>> {
     let thread: i64 = c.query_row(
         "SELECT m.thread_id FROM item_source s JOIN message m ON m.id = s.message_id
           WHERE s.item_id = ?1 AND s.role = 'origin'",
         [item],
         |r| r.get(0),
     )?;
-    Ok(c.query_row(
+    let waits = format!("m.understood_at IS NULL AND m.tries < 3 AND NOT {BINNED}");
+    let text = "EXISTS (SELECT 1 FROM body b WHERE b.message_id = m.id)";
+    // One of them has its text: the person can look at it now.
+    let there: Option<bool> = c.query_row(
         &format!(
-            "SELECT EXISTS (SELECT 1 {LIVE}
-               AND m.id NOT IN (SELECT value FROM json_each(?3))
+            "SELECT max({text}) {LIVE}
+               AND (m.id NOT IN (SELECT value FROM json_each(?3)) OR ({waits} AND NOT {text}))
                AND NOT EXISTS (SELECT 1 FROM message_label ml JOIN label l ON l.id = ml.label_id
                                 WHERE ml.message_id = m.id AND l.provider_id = 'SENT')
                AND NOT {}
-               AND ((m.understood_at IS NULL AND m.tries < 3 AND NOT {BINNED})
+               AND (({waits})
                  OR EXISTS (SELECT 1 FROM item_source s
-                             WHERE s.item_id = ?2 AND s.message_id = m.id)))",
+                             WHERE s.item_id = ?2 AND s.message_id = m.id))",
             iris_store::hostile_mail!()
         ),
         rusqlite::params![thread, item, json!(seen).to_string()],
         |r| r.get(0),
-    )?)
+    )?;
+    Ok(there.map(|text| match text {
+        true => "This conversation has a mail that you did not see. Look at it first.",
+        false => {
+            "Iris does not have the text of each mail of this conversation yet. Try again later."
+        }
+    }))
 }
 
 /// The mail that the person had when they last answered the conversation of the
@@ -795,8 +810,13 @@ fn conversation(c: &Connection, thread: i64, since: i64) -> rusqlite::Result<(Ve
             "text": text.map(|t| cut(t, MAIL_TEXT)),
             "cut": text.is_some_and(|t| t.chars().nth(MAIL_TEXT).is_some()),
         }));
+        let it = out.last_mut().expect("the mail of now");
         if late {
-            out.last_mut().expect("the mail of now")["late"] = json!(true);
+            it["late"] = json!(true);
+        }
+        // Its text comes later. So the person did not see this mail yet ([`unseen_mail`]).
+        if text.is_none() && m.reading {
+            it["reading"] = json!(true);
         }
     }
     let earlier = total - out.len() as i64;

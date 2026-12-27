@@ -741,6 +741,10 @@ async fn a_reply_shows_a_mail_that_came_late() {
             let row = |m: &Value| m["id"].as_str().unwrap()[2..].parse::<i64>().unwrap();
             let ids: Vec<i64> = mails.iter().map(row).collect();
             assert_eq!(v["parent"]["id"], mails.last().unwrap()["id"]);
+            // The person did not see a mail whose text is not here yet.
+            assert!(mails
+                .iter()
+                .all(|m| (m["reading"] == true) == m["text"].is_null()));
             let late: Vec<i64> = mails
                 .iter()
                 .filter(|m| m["late"] == true)

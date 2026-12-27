@@ -187,6 +187,16 @@ time to check it, and then saves the account. Only one IMAP check runs at a time
 second one gets 409. The checks of the address, the server and the port are those of
 the command, and the connection has TLS always.
 
+A new sign-in of an account (each provider) ends the sync thread of the account, and
+the engine starts a new one with the new sign-in and a new connection. So a thread that
+waits for its next turn never uses the old connection again. A thread gets its secret
+from one function, and that function refuses the secret of another sign-in. So no step
+uses a new password on an old connection. A sync that runs at that
+moment ends first, on its old connection. The first copy of a mailbox can take hours,
+and it is the same mailbox, so a stop would only cost time. A server that does not
+answer ends the sync at the time-out of the connection (60 seconds for IMAP, 5 minutes
+for Google and Microsoft). The new sync starts a second or two after that end.
+
 ### 7. The page
 
 The steps of "Add an account" stay. The last step changes from a command to this:
@@ -344,8 +354,15 @@ check of issue #651 (Outlook), and of the next new sign-in at Google.
 
 ## Plan
 
-1. R6-72, engine: `Pending`, the list, the save, the calls and the callback.
-2. R6-72, client: the pages.
+Four PRs, in this order. Each one works alone, and the pages of today with their
+commands stay until the last one.
+
+1. R6-72, engine: the save (`iris-store`), the two IMAP calls, and the first sync at
+   once after a sign-in.
+2. R6-72, engine: `Pending` and `Reply` (`iris-auth`), and the base that the calls
+   need.
+3. R6-72, engine: the list, the calls under `/api/sign-ins` and the callback.
+4. R6-72, client: the pages for the three providers.
 
 ## Test plan
 
