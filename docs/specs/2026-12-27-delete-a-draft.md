@@ -292,8 +292,8 @@ No library applies.
 
 | Call | Success | Definite rejection | Unknown result | Retry |
 |---|---|---|---|---|
-| `messages.trash` (Gmail) or the move to Deleted Items (Outlook), for one message | The entry is `applied`, and the mirror has `TRASH` | The entry is `failed` with the reason. The draft is not in the trash, and takes changes and sends again | The recovery of specification 2, section 7.3: it reads the message and does not make the call again | A new press of the person makes a new changeset |
-| `messages.untrash` (Gmail) or the move to Drafts (Outlook), for one message | The undo is `applied`, and the draft can change again | The undo is `failed`. The draft stays in the trash | The same recovery | A new press on Undo, or the undo in Activity |
+| `messages.trash` (Gmail) or the move to Deleted Items (Outlook), for one message | The entry is `applied`, and the mirror has `TRASH` | The entry is `failed` with the reason. Iris moved nothing, but this does not say where the draft is: the person can have moved it to the trash in the mail program. If the provider or the mirror says that it is in the trash, it takes no change and no send (section 2). Else it takes them again | The recovery of specification 2, section 7.3: it reads the message and does not make the call again | A new press of the person starts from the state of now: a draft in the trash gives 200 with `"changeset": null`, and each other one gets a new changeset |
+| `messages.untrash` (Gmail) or the move to Drafts (Outlook), for one message | The undo is `applied`, and the draft can change again | The undo is `failed`. Iris moved nothing, and the next read of the provider or the mirror says where the draft is | The same recovery | A new press on Undo, or the undo in Activity |
 
 ## Open questions
 
