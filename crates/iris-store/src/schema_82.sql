@@ -14,12 +14,10 @@ CREATE TABLE IF NOT EXISTS ledger_undo_in_place (
 ) WITHOUT ROWID;
 
 -- An older step 2 did not save this, and its state alone is not evidence: it
--- read a message in the trash as "nothing to change" too. So a row needs the
--- labels of the mirror, which hold the last read at the provider: no INBOX
--- and no TRASH. A message with no such labels stays not back, and an entry that
--- is not `undone` keeps its undo. Also no row if a different entry changed
--- the message after the trash and before step 2: then step 2 did not read the
--- message.
+-- also ended `applied` for a message that it skipped, or that it read in the
+-- trash. So a row needs the labels of the mirror, which hold the last read at
+-- the provider: no INBOX and no TRASH. An entry that such an undo made
+-- `undone` too early gets its undo again (`undo_back.rs`).
 INSERT OR IGNORE INTO ledger_undo_in_place(action_id, message_id)
   SELECT s.action_id, am.message_id FROM ledger_undo s
   JOIN changeset_action a ON a.id = s.action_id
@@ -33,12 +31,6 @@ INSERT OR IGNORE INTO ledger_undo_in_place(action_id, message_id)
     AND NOT EXISTS (SELECT 1 FROM ledger_message sm
                     WHERE sm.ledger_id = sl.id AND sm.message_id = am.message_id
                       AND sm.listed IS NOT 'skipped')
-    AND NOT EXISTS (SELECT 1 FROM ledger_message x JOIN ledger xl ON xl.id = x.ledger_id
-                    WHERE x.message_id = am.message_id
-                      AND x.ledger_id > s.ledger_id AND x.ledger_id < sl.id
-                      AND (x.done = 1 OR x.listed = 'unknown')
-                      AND NOT EXISTS (SELECT 1 FROM ledger_undo u
-                                      WHERE u.action_id = xl.action_id AND u.ledger_id = s.ledger_id))
     AND NOT EXISTS (SELECT 1 FROM message_label ml JOIN label b ON b.id = ml.label_id
                     WHERE ml.message_id = am.message_id AND b.provider_id IN ('INBOX', 'TRASH'));
 

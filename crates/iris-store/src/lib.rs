@@ -167,6 +167,7 @@ mod remove;
 mod search;
 mod secret;
 mod tokens;
+mod undo_back;
 pub mod verify_log;
 mod watch;
 
@@ -1227,6 +1228,9 @@ fn apply_migration(tx: &Transaction, i: usize) -> Result<()> {
     tx.execute_batch(MIGRATIONS[i])?;
     if i + 1 == 81 {
         watch::number_all(tx)?;
+    }
+    if i + 1 == 82 {
+        undo_back::reopen_ended_too_early(tx)?;
     }
     tx.pragma_update(None, "user_version", i as i64 + 1)?;
     Ok(())

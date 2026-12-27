@@ -3272,9 +3272,82 @@ fn a_second_step_with_nothing_to_change_counts_the_mail_as_back() {
     assert_eq!(b.entry_state(entry).0, "undone");
 }
 
+/// Migration 82 on a store of version 81: an undo that made its entry `undone`
+/// with a skipped message in the inbox is undoable again. An entry stays
+/// `undone` if the message is in place, or if the undo was taken back. The
+/// rules for a state of the ledger stay in force.
+#[test]
+fn an_old_undo_that_ended_too_early_can_go_on() {
+    for case in ["skipped", "in place", "taken back"] {
+        let name = format!("step2-early-{}", case.replace(' ', "-"));
+        let b = setup(&name, 60, Some(APPLY_POLICY));
+        let ms = b.messages(IN_INBOX, 1);
+        let id = b.provider_id(ms[0]);
+        b.fake.modify_labels(&id, &["UNREAD"], &["INBOX"]);
+        let a = b.approved("trash", &ms, PERSON);
+        applied(b.apply(a));
+        let entry = b.entry(a);
+        let steps = iris_apply::undo(&b.store, entry, now()).unwrap();
+        applied(b.apply(steps[0]));
+        let verb = if case == "in place" {
+            "archive"
+        } else {
+            "read"
+        };
+        let other = b.approved(verb, &ms, PERSON);
+        applied(b.apply(other));
+        applied(b.apply(steps[1]));
+
+        // The state that version 81 left.
+        let first = b.entry(steps[0]);
+        let triggers = |c: &rusqlite::Connection| -> iris_store::Result<Vec<String>> {
+            let mut st =
+                c.prepare("SELECT sql FROM sqlite_master WHERE type = 'trigger' ORDER BY name")?;
+            let rows = st.query_map([], |r| r.get(0))?;
+            Ok(rows.collect::<rusqlite::Result<_>>()?)
+        };
+        let before = b.store.read(triggers).unwrap();
+        b.store
+            .write(|tx| {
+                tx.execute(
+                    "UPDATE ledger SET state = 'undone', undone_by = ?2
+                     WHERE id = ?1 AND state = 'applied'",
+                    [entry, first],
+                )?;
+                tx.execute_batch("DROP TABLE ledger_undo_in_place; PRAGMA user_version = 81;")?;
+                Ok(())
+            })
+            .unwrap();
+        if case == "taken back" {
+            b.store
+                .write(|tx| {
+                    tx.execute_batch(include_str!("../../iris-store/src/schema_82.sql"))?;
+                    Ok(())
+                })
+                .unwrap();
+            b.undo(other);
+            b.undo(steps[0]);
+            assert!(b.has(ms[0], "TRASH"));
+            b.store
+                .write(|tx| Ok(tx.execute_batch("DROP TABLE ledger_undo_in_place;")?))
+                .unwrap();
+        }
+
+        let store = iris_store::Store::open(b.store.dir()).unwrap();
+        assert_eq!(store.read(triggers).unwrap(), before, "{case}");
+        if case != "skipped" {
+            assert_eq!(b.entry_state(entry).0, "undone", "{case}");
+            continue;
+        }
+        assert_eq!(b.entry_state(entry), ("applied".into(), None), "{case}");
+        assert_eq!(b.state(a).0, "applied", "{case}");
+        assert!(b.has(ms[0], "INBOX"), "{case}");
+        assert_eq!(b.back(entry), [(ms[0], false)], "{case}");
+    }
+}
+
 /// Migration 82: an old step 2 with no saved read counts as back only if the
-/// mirror has the message in place, and no different entry changed the message
-/// between the trash and step 2.
+/// mirror has the message in place.
 #[test]
 fn an_old_second_step_keeps_its_message_back() {
     for between in [None, Some("read"), Some("trash"), Some("trash in Gmail")] {
