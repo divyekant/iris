@@ -323,9 +323,14 @@ impl Change {
     }
 }
 
-/// True if a message with `labels` is where the undo of a `trash` wants it:
-/// out of the inbox and out of the trash. A message in the trash has no
-/// `INBOX` too, so no `INBOX` alone is not evidence (issue 1251).
+/// True if the undo of a `trash` has nothing to change on a message with
+/// `labels`: it is out of the trash (step 1) and out of the inbox (step 2). A
+/// message in the trash has no `INBOX` too, so no `INBOX` alone is not
+/// evidence (issue 1251).
+///
+/// A message that the person moved to a different place between the steps
+/// (spam, or a folder of Outlook) is in place too: a new undo changes nothing
+/// on it, so an entry that waits for it never ends.
 fn in_place(labels: &[String]) -> bool {
     !labels.iter().any(|l| l == "INBOX" || l == "TRASH")
 }

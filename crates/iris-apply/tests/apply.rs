@@ -3257,19 +3257,23 @@ fn a_recovered_second_step_does_not_count_a_mail_in_the_trash_as_back() {
 /// step 2 reads it, has nothing to change, and the message is back.
 #[test]
 fn a_second_step_with_nothing_to_change_counts_the_mail_as_back() {
-    let b = setup("step2-in-place", 60, Some(APPLY_POLICY));
-    let ms = b.messages(IN_INBOX, 1);
-    b.fake.modify_labels(&b.provider_id(ms[0]), &[], &["INBOX"]);
-    let a = b.approved("trash", &ms, PERSON);
-    applied(b.apply(a));
-    let entry = b.entry(a);
-    let steps = iris_apply::undo(&b.store, entry, now()).unwrap();
-    applied(b.apply(steps[0]));
-    b.fake.modify_labels(&b.provider_id(ms[0]), &[], &["INBOX"]);
-    let c = applied(b.apply(steps[1]));
-    assert_eq!((c.changed, c.unchanged), (0, 1));
-    assert_eq!(b.back(entry), [(ms[0], true)]);
-    assert_eq!(b.entry_state(entry).0, "undone");
+    // Out of the inbox to the archive, or to spam: a new undo has nothing to
+    // change in both cases.
+    for (name, add) in [("archive", &[][..]), ("spam", &["SPAM"][..])] {
+        let b = setup(&format!("step2-in-place-{name}"), 60, Some(APPLY_POLICY));
+        let ms = b.messages(IN_INBOX, 1);
+        b.fake.modify_labels(&b.provider_id(ms[0]), &[], &["INBOX"]);
+        let a = b.approved("trash", &ms, PERSON);
+        applied(b.apply(a));
+        let entry = b.entry(a);
+        let steps = iris_apply::undo(&b.store, entry, now()).unwrap();
+        applied(b.apply(steps[0]));
+        b.fake.modify_labels(&b.provider_id(ms[0]), add, &["INBOX"]);
+        let c = applied(b.apply(steps[1]));
+        assert_eq!((c.changed, c.unchanged), (0, 1));
+        assert_eq!(b.back(entry), [(ms[0], true)]);
+        assert_eq!(b.entry_state(entry).0, "undone");
+    }
 }
 
 /// Migration 82 on a store of version 81: an undo that made its entry `undone`

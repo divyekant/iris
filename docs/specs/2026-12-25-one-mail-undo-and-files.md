@@ -51,7 +51,11 @@ from outside the inbox, the mail needs a later step 2 too. Step 2 counts for the
 mail only with evidence that the mail is out of the inbox and out of the trash
 (issue 1251): the step 2 entry has the mail with `done`, or step 2 read the mail at
 the provider with no `INBOX` and no `TRASH`. A mail in the trash has no `INBOX` too,
-so no `INBOX` alone is not evidence. The table
+so no `INBOX` alone is not evidence. "In place" means that the two steps of the undo
+have nothing to change on the mail. So a mail that the person moved to spam or to a
+folder of Outlook between the steps counts as back: the move of the person stays, and
+a new undo changes nothing on that mail. An entry that waits for it never ends.
+The table
 `ledger_undo_in_place(action_id, message_id)` holds each such read. The claim of
 step 2 writes it, and the recovery of a stopped step 2 writes it too. If the
 recovery finds a mail of a started call in the trash, the result is unknown.
@@ -74,7 +78,11 @@ An older whole undo could make its entry `undone` with a skipped mail in the inb
 Migration 82 gives such an entry its state before the undo again, so the person can
 undo it. It does this only if the ledger shows the skip, the mirror has the mail in
 the inbox now, and the undo was not taken back. This is the only step back of a
-ledger state. The entries of the undo stay.
+ledger state. The entries of the undo stay. The migration does not doubt a step 2
+row with `done`: the ledger has no sign that tells a wrong `done` from a mail that
+the person put in the trash after the undo. A wrong one needs a stop of the engine in
+the call and a trash in Gmail before the next start. The mail is then in the trash
+of the person, by an act of the person.
 
 One view, `ledger_message_back`, holds this rule. Each reader uses the view: the
 apply, `ledger_can_undo`, the end of an undo, and the API.
