@@ -267,7 +267,7 @@ A ledger row of a change in `writing` after a crash or a lost answer:
   400.
 - If the account of the draft is not a Gmail account, the press makes a new
   draft (section "Not in scope"), and the engine records that this mail took
-  the words of `draft` (table `write_from`, migration 83, issue 1342). The
+  the words of `draft` (table `write_from`, migration 84, issue 1342). The
   checks of the table below apply to `draft`: if its `change` is null, the
   answer is a 400 with the reason, and nothing is written.
 - The send mark, the flags check and the key work as in the write spec.
@@ -327,7 +327,7 @@ engine then answers for the two (issue 1342):
 The newest words of a draft are the words of the newest press on it, or the
 words of the draft row. The order of the two does not come from the clock of
 the computer, because a clock can go back (issue 1343). The table
-`draft_press` (migration 83) keeps the newest press at the time of the last
+`draft_press` (migration 84) keeps the newest press at the time of the last
 change of each draft row: its action ID only grows. Triggers of the store
 write it, so each change of a draft row counts. A press has the newer words
 if its action ID is larger and its action did not apply.
@@ -488,8 +488,10 @@ about 8 MiB) during one change. A create holds one copy.
 ## Assumptions
 
 - Gmail `drafts.update` replaces the message of a draft and keeps the
-  draft ID (Gmail API reference, `users.drafts.update`). Pending: check
-  on the owner's Mac before the change is on for a real mailbox. Step 6
+  draft ID (Gmail API reference, `users.drafts.update`). Evidence: one
+  draft that Iris made in the owner's mailbox kept its ID and its thread
+  after a change of its text through another Gmail client (issue #943,
+  2026-12-27). The message in the draft got a new message ID. Step 6
   always stores the ID of the answer (section 2). If the ID changes and
   the answer is lost, recovery looks for the draft by its `Message-ID`
   (section 4). If Gmail also set its own `Message-ID`, recovery finds
@@ -499,8 +501,9 @@ about 8 MiB) during one change. A create holds one copy.
   draft (send spec, assumption 3). The rule of `changed_at_gmail`
   already covers this. Evidence: `sets_draft_message_id` in
   `crates/iris-gmail/src/lib.rs`.
-- The `gmail.modify` scope allows `drafts.update` (Gmail scopes page).
-  Pending: the Mac check of #302 uses the same scope.
+- The `gmail.modify` scope allows `drafts.update`. Evidence: the list of
+  scopes of this method in the discovery document of the Gmail API
+  (`gmail.googleapis.com/$discovery/rest?version=v1`, 2026-12-27).
 - A second `drafts.update` with the same bytes has the same result as one
   call. Pending: the fake server models this. If Gmail makes a second
   message, the read back still finds one draft with the new hash.

@@ -121,8 +121,8 @@ The sync thread of each account runs the apply step after each sync
    response was lost does not stay `held` (issue #400). The recovery makes
    no `drafts.send` call.
 2. Apply each `approved` action of the account whose verb is a Gmail verb
-   (`archive`, `inbox`, `read`, `unread`, `trash`, `label`, `unlabel`,
-   `draft`), oldest first, with `iris_apply::apply`. The apply keeps all
+   (`archive`, `inbox`, `read`, `unread`, `trash`, `untrash`, `label`,
+   `unlabel`, `draft`), oldest first, with `iris_apply::apply`. The apply keeps all
    its checks: the policy mode, the expiry, the lock, the ledger and the
    recovery. The account of an action is the account of its messages, of
    its draft, or of its account target (a new mail).

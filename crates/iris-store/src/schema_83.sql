@@ -1,38 +1,80 @@
--- Migration 83: the order of the words of a draft (issue 1343), and the draft
--- whose words a new mail took (issue 1342). `docs/specs/2026-11-25-draft-change.md`,
--- sections 5 and 6.
+-- Migration 83: a message is back after step 2 of the undo of a `trash` only
+-- when there is evidence (docs/specs/2026-12-25-one-mail-undo-and-files.md,
+-- section 1, issue 1251).
 
--- The newest press on Send at the time of the last change of the draft in the
--- store. A press with a larger action ID has newer words. An action ID only
--- grows, and the clock of the computer can go back.
-CREATE TABLE IF NOT EXISTS draft_press (
-  draft_id INTEGER PRIMARY KEY REFERENCES draft(id),
-  -- A row ID of `write_send`, or 0 when there was no press yet.
-  action_id INTEGER NOT NULL CHECK (action_id >= 0)
-);
--- An older store has only the times of the two.
-INSERT OR IGNORE INTO draft_press(draft_id, action_id)
-  SELECT d.id, coalesce((SELECT max(w.action_id) FROM write_send w
-                         WHERE w.created_at < d.updated_at), 0)
-  FROM draft d;
--- Triggers, so no writer of a draft can forget the row.
-CREATE TRIGGER IF NOT EXISTS draft_press_add AFTER INSERT ON draft
-BEGIN
-  INSERT OR REPLACE INTO draft_press(draft_id, action_id)
-    SELECT new.id, coalesce(max(action_id), 0) FROM write_send;
-END;
-CREATE TRIGGER IF NOT EXISTS draft_press_change
-AFTER UPDATE OF content, foreign_at, sent_at ON draft
-BEGIN
-  INSERT OR REPLACE INTO draft_press(draft_id, action_id)
-    SELECT new.id, coalesce(max(action_id), 0) FROM write_send;
-END;
+-- The messages that step 2 (`archive`) of an undo did not change and read at
+-- the provider with no INBOX and no TRASH. A message in the trash has no INBOX
+-- too, so it gets no row. The claim of the action and the recovery write the
+-- rows.
+CREATE TABLE IF NOT EXISTS ledger_undo_in_place (
+  action_id INTEGER NOT NULL REFERENCES changeset_action(id),
+  -- No foreign key to message, as in ledger_message.
+  message_id INTEGER NOT NULL,
+  PRIMARY KEY (action_id, message_id)
+) WITHOUT ROWID;
 
--- The draft whose words the mail of a press took, where Iris cannot change a
--- draft in place (Outlook and IMAP). The press makes a new draft, and the draft
--- of this row then has a newer one.
-CREATE TABLE IF NOT EXISTS write_from (
-  action_id INTEGER PRIMARY KEY REFERENCES write_send(action_id),
-  draft_id INTEGER NOT NULL REFERENCES draft(id)
-);
-CREATE INDEX IF NOT EXISTS write_from_draft ON write_from(draft_id);
+-- An older step 2 did not save this, and its state alone is not evidence: it
+-- also ended `applied` for a message that it skipped, or that it read in the
+-- trash. So a row needs the labels of the mirror, which hold the last read at
+-- the provider: no INBOX and no TRASH. An entry that such an undo made
+-- `undone` too early gets its undo again (`undo_back.rs`).
+INSERT OR IGNORE INTO ledger_undo_in_place(action_id, message_id)
+  SELECT s.action_id, am.message_id FROM ledger_undo s
+  JOIN changeset_action a ON a.id = s.action_id
+  JOIN ledger sl ON sl.action_id = s.action_id
+  JOIN action_message am ON am.action_id = s.action_id
+  WHERE s.step = 2
+    AND (a.state IN ('applied', 'undone')
+         OR EXISTS (SELECT 1 FROM ledger_message sm
+                    WHERE sm.ledger_id = sl.id AND sm.message_id = am.message_id
+                      AND sm.listed = 'skipped'))
+    AND NOT EXISTS (SELECT 1 FROM ledger_message sm
+                    WHERE sm.ledger_id = sl.id AND sm.message_id = am.message_id
+                      AND sm.listed IS NOT 'skipped')
+    AND NOT EXISTS (SELECT 1 FROM message_label ml JOIN label b ON b.id = ml.label_id
+                    WHERE ml.message_id = am.message_id AND b.provider_id IN ('INBOX', 'TRASH'));
+
+DROP VIEW ledger_message_back;
+
+-- Each row of ledger_message, with `back`: 1 when the newest confirmed
+-- change of the message in the chain of undos of the entry is an undo of the
+-- entry. The chain follows step 1 links: each one reverses the entry before
+-- it, so an odd depth is back. A `trash` of a message with no INBOX also
+-- needs a later step 2 (`archive`) that confirmed the message, or that read the
+-- message in place: its row is in ledger_undo_in_place.
+--
+-- `open` is 1 when an open undo of the entry has the message: a whole undo,
+-- or a part with the message.
+CREATE VIEW ledger_message_back AS
+  SELECT lm.ledger_id, lm.message_id, lm.pre, lm.post, lm.done, lm.listed,
+    (WITH RECURSIVE chain(id, action_id, target, depth) AS (
+       SELECT lm.ledger_id, 0, 0, 0
+       UNION ALL
+       SELECT n.id, n.action_id, chain.id, chain.depth + 1
+       FROM chain
+       JOIN ledger_undo u ON u.ledger_id = chain.id AND u.step = 1
+       JOIN ledger n ON n.action_id = u.action_id
+       JOIN ledger_message x ON x.ledger_id = n.id AND x.message_id = lm.message_id AND x.done = 1)
+     SELECT r.depth % 2 = 1
+       AND (NOT EXISTS (SELECT 1 FROM ledger t JOIN changeset_action ta ON ta.id = t.action_id
+                        JOIN ledger_message tm ON tm.ledger_id = t.id AND tm.message_id = lm.message_id
+                        WHERE t.id = r.target AND ta.verb = 'trash'
+                          AND NOT EXISTS (SELECT 1 FROM json_each(tm.pre) WHERE value = 'INBOX'))
+            OR EXISTS (SELECT 1 FROM chain c
+                       JOIN ledger_undo s ON s.ledger_id = c.id AND s.step = 2
+                         AND s.action_id > r.action_id
+                       WHERE EXISTS (SELECT 1 FROM ledger_undo_in_place p
+                                     WHERE p.action_id = s.action_id AND p.message_id = lm.message_id)
+                          OR EXISTS (SELECT 1 FROM ledger sl
+                                     JOIN ledger_message sm ON sm.ledger_id = sl.id
+                                       AND sm.message_id = lm.message_id
+                                       AND sm.done = 1
+                                     WHERE sl.action_id = s.action_id)))
+     FROM chain r ORDER BY r.id DESC LIMIT 1) AS back,
+    EXISTS (SELECT 1 FROM ledger_undo u JOIN changeset_action a ON a.id = u.action_id
+            WHERE u.ledger_id = lm.ledger_id
+              AND coalesce(a.state, 'proposed') IN ('proposed', 'in_review', 'approved')
+              AND (NOT EXISTS (SELECT 1 FROM ledger_undo_part WHERE action_id = a.id)
+                   OR EXISTS (SELECT 1 FROM ledger_undo_part p
+                              WHERE p.action_id = a.id AND p.message_id = lm.message_id))) AS open
+  FROM ledger_message lm;

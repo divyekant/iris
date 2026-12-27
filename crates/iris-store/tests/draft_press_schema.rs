@@ -1,4 +1,4 @@
-//! Migration 83: the order of the words of a draft (issue 1343), for the
+//! Migration 84: the order of the words of a draft (issue 1343), for the
 //! drafts and the presses of an older store.
 
 use std::fs;
@@ -19,11 +19,11 @@ fn an_old_store_keeps_the_order_of_its_words() {
     {
         let c = Connection::open(&db).unwrap();
         let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-        for n in 1..=82 {
+        for n in 1..=83 {
             let sql = fs::read_to_string(src.join(format!("schema_{n}.sql"))).unwrap();
             c.execute_batch(&sql).unwrap();
         }
-        c.pragma_update(None, "user_version", 82).unwrap();
+        c.pragma_update(None, "user_version", 83).unwrap();
         // Actions 1 and 2 made the drafts. Actions 3 and 4 are presses at 100
         // and 200.
         c.execute_batch(
