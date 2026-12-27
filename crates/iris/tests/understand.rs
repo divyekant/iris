@@ -609,6 +609,11 @@ fn model_set_needs_the_key_one_time_and_fills_in_a_known_price() {
     assert!(out.contains("uses the stored API key"), "{out}");
     let prices = |i, o| format!("SELECT price_in = {i} AND price_out = {o} FROM model_setting");
     assert_eq!(col(&store, &prices(100_000, 500_000)), Some(1));
+    let (_, out, _) = run(&["show"], "");
+    assert!(
+        out.contains("more than 100000 prompt tokens: 5 times"),
+        "{out}"
+    );
 
     // A price that Iris does not know, and a price that the person gives.
     let (ok, _, err) = run(&["set", "anthropic", "new-1", "--no-check"], "");

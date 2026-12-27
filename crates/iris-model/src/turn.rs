@@ -12,7 +12,7 @@ use serde::Deserialize;
 use serde_json::value::RawValue;
 use serde_json::{json, Value};
 
-use crate::{known_price, Client, Error, Provider};
+use crate::{known_price, Client, Error, Price, Provider};
 
 /// The time between two looks at `cancel` in [`Client::turn`].
 pub const TURN_POLL: Duration = Duration::from_millis(250);
@@ -25,13 +25,10 @@ pub struct TurnPrice {
     pub cache_write: u64,
     pub cache_read: u64,
     pub output: u64,
-    /// The factor of each price for a prompt of more than [`LONG_PROMPT`]
-    /// tokens. A cache read counts as a part of the prompt.
-    pub long: u64,
+    /// The price of the model, for the factor of a long prompt
+    /// ([`Price::factor`]).
+    base: Price,
 }
-
-/// The largest prompt at the normal price, in tokens.
-const LONG_PROMPT: u64 = 100_000;
 
 impl TurnPrice {
     /// The prices of a model that Iris knows ([`known_price`]).
@@ -49,7 +46,7 @@ impl TurnPrice {
             cache_write: input / 4 * 5,
             cache_read: input / part,
             output: p.output_micro_usd_per_mtok,
-            long: if model == "claude-haiku-5-5" { 5 } else { 1 },
+            base: p,
         })
     }
 
@@ -65,10 +62,7 @@ impl TurnPrice {
         .fold(0u128, |sum, (n, price)| {
             sum.saturating_add(n as u128 * price as u128)
         })
-        .saturating_mul(match u.prompt() > LONG_PROMPT {
-            true => self.long as u128,
-            false => 1,
-        })
+        .saturating_mul(self.base.factor(u.prompt()) as u128)
         .div_ceil(1_000_000)
         .min(u64::MAX as u128) as u64
     }
@@ -362,7 +356,7 @@ mod tests {
                 cache_write: 5_000_000,
                 cache_read: 200_000,
                 output: 20_000_000,
-                long: 1
+                base: known_price("claude-opus-5-6").unwrap(),
             }
         );
         let u = TurnUsage {

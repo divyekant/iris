@@ -64,42 +64,74 @@ impl fmt::Debug for ApiKey {
 
 /// The price of a model, in micro-USD (1/1,000,000 USD) for one million tokens.
 /// For example, 4 USD for one million input tokens is `4_000_000`.
+/// [`Price::new`] makes it, so a price always has the factor of its model.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Price {
     pub input_micro_usd_per_mtok: u64,
     pub output_micro_usd_per_mtok: u64,
+    /// The factor of both prices for a request with a prompt of more than
+    /// [`LONG_PROMPT`] tokens. It is 1 for a model with one price.
+    long: u64,
+}
+
+/// The largest prompt at the normal price, in tokens. All input tokens count,
+/// also the tokens of the prompt cache.
+pub const LONG_PROMPT: u64 = 100_000;
+
+impl Price {
+    /// The price of `model` for a prompt of at most [`LONG_PROMPT`] tokens,
+    /// from the table of Iris or from the person. A Haiku 5.5 with a date in
+    /// its ID has the same factor as `claude-haiku-5-5`.
+    pub fn new(model: &str, input: u64, output: u64) -> Price {
+        let haiku = model
+            .strip_prefix("claude-haiku-5-5")
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with('-'));
+        Price {
+            input_micro_usd_per_mtok: input,
+            output_micro_usd_per_mtok: output,
+            long: if haiku { 5 } else { 1 },
+        }
+    }
+
+    /// The factor of each price for a request with `prompt` input tokens. The
+    /// estimate, the reservation and the real cost all use it.
+    pub fn factor(&self, prompt: u64) -> u64 {
+        match prompt > LONG_PROMPT {
+            true => self.long,
+            false => 1,
+        }
+    }
+
+    /// The factor for a long prompt, if it is not 1.
+    pub fn long(&self) -> Option<u64> {
+        (self.long != 1).then_some(self.long)
+    }
 }
 
 /// The date of the prices of [`known_price`].
-pub const PRICES_DATE: &str = "2026-12-22";
+pub const PRICES_DATE: &str = "2026-12-27";
 /// The page that the prices of [`known_price`] come from.
 pub const PRICES_URL: &str = "https://platform.claude.com/docs/en/about-claude/pricing";
 
-/// USD for one million tokens (input, output) of the Anthropic API, on
+/// Micro-USD for one million tokens (input, output) of the Anthropic API, on
 /// [`PRICES_DATE`], for the exact model ID.
-const PRICES: [(&str, Price); 7] = [
-    ("claude-opus-5-6", usd(4_000_000, 20_000_000)),
-    ("claude-opus-5-5", usd(4_000_000, 20_000_000)),
-    ("claude-sonnet-5-6", usd(2_000_000, 10_000_000)),
-    ("claude-sonnet-5-5", usd(2_000_000, 10_000_000)),
-    ("claude-fable-5-2", usd(8_000_000, 40_000_000)),
-    // shortcut: the price of a prompt up to 100,000 tokens. A larger prompt
-    // costs 5 times as much. Change this when a prompt of Iris can be larger.
-    ("claude-haiku-5-5", usd(100_000, 500_000)),
-    ("claude-haiku-4-5", usd(1_000_000, 5_000_000)),
+const PRICES: [(&str, u64, u64); 7] = [
+    ("claude-opus-5-6", 4_000_000, 20_000_000),
+    ("claude-opus-5-5", 4_000_000, 20_000_000),
+    ("claude-sonnet-5-6", 2_000_000, 10_000_000),
+    ("claude-sonnet-5-5", 2_000_000, 10_000_000),
+    ("claude-fable-5-2", 8_000_000, 40_000_000),
+    ("claude-haiku-5-5", 100_000, 500_000),
+    ("claude-haiku-4-5", 1_000_000, 5_000_000),
 ];
-
-const fn usd(input: u64, output: u64) -> Price {
-    Price {
-        input_micro_usd_per_mtok: input,
-        output_micro_usd_per_mtok: output,
-    }
-}
 
 /// The price of an Anthropic model that Iris knows. `None` for each other ID:
 /// the person gives its price.
 pub fn known_price(model: &str) -> Option<Price> {
-    PRICES.iter().find(|(id, _)| *id == model).map(|(_, p)| *p)
+    PRICES
+        .iter()
+        .find(|(id, ..)| *id == model)
+        .map(|(id, input, output)| Price::new(id, *input, *output))
 }
 
 /// One model of [`Client::models`].
@@ -591,7 +623,6 @@ fn parse_models(text: &str) -> Result<Vec<ModelInfo>, Error> {
         .collect()
 }
 
-/// The cost in micro-USD, rounded up so that many small calls do not count as 0.
 /// Reads an HTTP 200 answer of the provider. The usage is known only when
 /// the answer gives both token counts as integers that are not negative.
 fn parse_answer(provider: Provider, price: Option<Price>, text: &str) -> Result<Reply, Error> {
@@ -665,18 +696,70 @@ fn parse_answer(provider: Provider, price: Option<Price>, text: &str) -> Result<
     Ok(Reply { text, usage, stop })
 }
 
-/// The cost of `u` at price `p` in micro-USD, rounded up. It saturates at
-/// `u64::MAX`, which no budget holds.
+/// The cost of one request with the tokens `u` at price `p` in micro-USD,
+/// rounded up, so many small calls do not count as 0. It saturates at
+/// `u64::MAX`, which no budget holds. The input tokens of `u` decide the factor
+/// of a long prompt, so `u` must be the usage of one request, not a sum.
 pub fn cost(u: Usage, p: Price) -> u64 {
     // Each product fits in u128 (64 + 64 bits). Only the sum can overflow.
     let total = (u.input_tokens as u128 * p.input_micro_usd_per_mtok as u128)
-        .saturating_add(u.output_tokens as u128 * p.output_micro_usd_per_mtok as u128);
+        .saturating_add(u.output_tokens as u128 * p.output_micro_usd_per_mtok as u128)
+        .saturating_mul(p.factor(u.input_tokens) as u128);
     total.div_ceil(1_000_000).min(u64::MAX as u128) as u64
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The price of a long prompt (issue #1205), at its edge, for each model
+    /// of the table: `Price` and `TurnPrice` give the same cost for the same
+    /// tokens, and more tokens never cost less.
+    #[test]
+    fn the_long_prompt_price_is_one_rule() {
+        let usage = |input_tokens, output_tokens| Usage {
+            input_tokens,
+            output_tokens,
+            ..Usage::default()
+        };
+        for (model, ..) in PRICES {
+            let (p, t) = (
+                known_price(model).unwrap(),
+                TurnPrice::known(model).unwrap(),
+            );
+            let mut last = 0;
+            for n in [
+                0,
+                1,
+                LONG_PROMPT - 1,
+                LONG_PROMPT,
+                LONG_PROMPT + 1,
+                1_000_000,
+            ] {
+                let one = cost(usage(n, 1_000), p);
+                let turn = TurnUsage {
+                    input: n,
+                    output: 1_000,
+                    ..TurnUsage::default()
+                };
+                assert_eq!(one, t.cost(turn), "{model} {n}");
+                assert!(one >= last, "{model} {n}");
+                last = one;
+            }
+        }
+        let haiku = known_price("claude-haiku-5-5").unwrap();
+        // 0.10 and 0.50 USD, then 0.50 and 2.50 USD.
+        assert_eq!(cost(usage(100_000, 1_000), haiku), 10_500);
+        assert_eq!(cost(usage(100_001, 1_000), haiku), 52_501);
+        for (model, long) in [
+            ("claude-haiku-5-5-20260901", Some(5)),
+            ("claude-haiku-5-50", None),
+            ("claude-haiku-4-5", None),
+            ("claude-opus-5-6", None),
+        ] {
+            assert_eq!(Price::new(model, 1, 1).long(), long, "{model}");
+        }
+    }
 
     /// Issue #1182: name resolution and the connect of a call each end
     /// after `SETUP_LIMIT`, or at the time limit of the call if it is shorter.
@@ -780,10 +863,7 @@ mod tests {
 
     #[test]
     fn cost_rounds_up_and_does_not_overflow() {
-        let p = Price {
-            input_micro_usd_per_mtok: 100_000,
-            output_micro_usd_per_mtok: 500_000,
-        };
+        let p = Price::new("m", 100_000, 500_000);
         let u = |i, o| Usage {
             input_tokens: i,
             output_tokens: o,
@@ -793,10 +873,7 @@ mod tests {
         assert_eq!(cost(u(0, 0), p), 0);
         assert_eq!(cost(u(1, 0), p), 1);
         assert_eq!(cost(u(10_000_000, 1_000_000), p), 1_500_000);
-        let dear = Price {
-            input_micro_usd_per_mtok: u64::MAX,
-            output_micro_usd_per_mtok: u64::MAX,
-        };
+        let dear = Price::new("m", u64::MAX, u64::MAX);
         assert_eq!(cost(u(u64::MAX, u64::MAX), dear), u64::MAX);
     }
 
@@ -865,10 +942,7 @@ mod tests {
                     _ => body["usage"] = Value::Object(usage.clone()),
                 }
                 let has_object = body["usage"].is_object();
-                let price = Some(Price {
-                    input_micro_usd_per_mtok: 1,
-                    output_micro_usd_per_mtok: 1,
-                });
+                let price = Some(Price::new("m", 1, 1));
                 let u = parse_answer(p, price, &body.to_string()).unwrap().usage;
                 let want = if has_object {
                     valid(i).zip(valid(o))
