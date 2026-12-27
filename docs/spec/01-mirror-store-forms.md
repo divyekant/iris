@@ -250,7 +250,8 @@ gets its saved status again.
   below says where the next sync starts.
 - A later sync tries each such message again, after its incremental part, at
   most one time in an hour, also after a change of its labels (table
-  `missing_try`). An error that stops the sync does not count as a try. The hour
+  `missing_try`). A message that is gone has no hour to wait: if the provider names
+  it again, the sync fetches it. An error that stops the sync does not count as a try. The hour
   is not for the one case where the cleanup deletes the file of a fetch before
   the write of its row: then the engine fetches the message again at once. A new
   failure adds no row to the log. Verify (section 4.8) also finds the message

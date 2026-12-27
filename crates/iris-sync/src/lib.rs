@@ -1047,7 +1047,8 @@ fn set_labels(
 }
 
 /// Mark the messages as gone (specification 1, section 4.5). Gives the
-/// count of messages that were not gone.
+/// count of messages that were not gone. A message that is gone has no hour to
+/// wait ([`NOT_TRIED`]): if the provider names it again, the sync fetches it.
 fn mark_gone(store: &Store, account: i64, ids: &[String]) -> Result<u64> {
     if ids.is_empty() {
         return Ok(0);
@@ -1057,6 +1058,10 @@ fn mark_gone(store: &Store, account: i64, ids: &[String]) -> Result<u64> {
         let mut st = tx.prepare_cached(
             "UPDATE message SET gone_at = ?3
              WHERE account_id = ?1 AND provider_id = ?2 AND gone_at IS NULL",
+        )?;
+        let mut tried = tx.prepare_cached(
+            "DELETE FROM missing_try WHERE message_id =
+               (SELECT id FROM message WHERE account_id = ?1 AND provider_id = ?2)",
         )?;
         // Section 4.5: an item whose sources are all gone gets the status
         // `gone`, and keeps its status before it.
@@ -1072,6 +1077,7 @@ fn mark_gone(store: &Store, account: i64, ids: &[String]) -> Result<u64> {
         for id in ids {
             let changed = st.execute(params![account, id, now])? as u64;
             if changed > 0 {
+                tried.execute(params![account, id])?;
                 items.execute(params![account, id])?;
             }
             n += changed;
@@ -1678,6 +1684,56 @@ mod tests {
         let missing = "SELECT count(*) FROM message JOIN missing_try ON message_id = id
                        WHERE fetched_at IS NULL";
         assert_eq!((done.failed, count(missing)), (3, 1));
+    }
+
+    /// A message that failed, went away and comes back in the same hour is a
+    /// message to fetch, with and without an older content.
+    #[test]
+    fn a_message_that_comes_back_waits_for_no_hour() {
+        let fake = FakeGmail::start(Mailbox::new(1, 3)).unwrap();
+        let gmail = Gmail::new(iris_gmail::Config {
+            base_url: fake.base_url(),
+            ..iris_gmail::Config::default()
+        });
+        let dir = std::env::temp_dir().join(format!("iris-sync-back-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let store = Store::open(&dir).unwrap();
+        let account = store.add_account("gmail", iris_synth::OWNER).unwrap();
+        let message = iris_provider::HistoryMessage {
+            id: FakeGmail::id_of(0),
+            thread_id: "t".into(),
+            label_ids: vec![],
+        };
+        let mut done = Done::default();
+        let add = |done: &mut Done| {
+            let change = Change::Added(message.clone());
+            apply(&store, &gmail, account, "token", &change, done).unwrap()
+        };
+        let here = || -> bool {
+            store
+                .read(|c| {
+                    let sql = "SELECT fetched_at IS NOT NULL AND gone_at IS NULL FROM message";
+                    Ok(c.query_row(sql, [], |r| r.get(0))?)
+                })
+                .unwrap()
+        };
+        fake.fail_next_matching("format=raw", 400);
+        add(&mut done);
+        add(&mut done);
+        assert!(!here(), "its hour did not end");
+        for _ in 0..2 {
+            assert_eq!(
+                mark_gone(&store, account, std::slice::from_ref(&message.id)).unwrap(),
+                1
+            );
+            add(&mut done);
+            assert!(here());
+            // The next round: it has a content, and its file is lost.
+            let lost = Error::Provider(iris_provider::Error::Decode(String::new()));
+            fetch_failed(&store, account, &message.id, &lost).unwrap();
+            assert!(!here());
+        }
+        assert_eq!((done.fetched, done.failed), (2, 1));
     }
 
     /// The SHA-256 of the message of [`Answers`].
