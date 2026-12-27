@@ -78,7 +78,8 @@
   const again = () => send("discard", seen(), () => ({ title: "The file is there again", text: "It has the rules below." }));
 
   const bar = $derived.by((): Bar | undefined => {
-    if (!file || !why) return undefined;
+    if (!file) return undefined;
+    if (!why) return { main: { label: "Add a rule", icon: "plus", act: () => open("rule/new") } };
     const waits = busy === "discard" ? "Iris does it" : undefined;
     if (newer) return { main: { label: "Look at the new change", act: () => change(() => (looked = now)) } };
     if (file.state === "changed") {
