@@ -232,6 +232,14 @@ fn a_repair_fetch_that_fails_is_reported_as_not_repaired() {
     // until a sync gets it.
     assert_eq!((missing(&store), released(&store)), (1, 1));
     let gmail = client(fake.base_url());
+    // The repair was a try, so the next one comes after an hour.
+    assert_eq!(sync(&store, &gmail, account, TOKEN).unwrap().fetched, 0);
+    store
+        .write(|tx| {
+            tx.execute("UPDATE missing_try SET tried_at = tried_at - 3600001", [])?;
+            Ok(())
+        })
+        .unwrap();
     assert_eq!(sync(&store, &gmail, account, TOKEN).unwrap().fetched, 1);
     // The same content again: the decision is still there.
     assert_eq!((missing(&store), released(&store)), (0, 1));

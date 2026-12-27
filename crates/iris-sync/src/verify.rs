@@ -443,7 +443,7 @@ fn repair(
         Fetched::Message(m) => save(store, mail, token, account, vec![*m], &mut counts)?,
         // Gmail deleted it during verify: the next sync marks it gone.
         Fetched::Gone(_) => {}
-        Fetched::Failed(id, e) => record_failure(store, account, &id, &e)?,
+        Fetched::Failed(id, e) => fetch_failed(store, account, &id, &e)?,
     }
     Ok(counts.fetched == 1)
 }

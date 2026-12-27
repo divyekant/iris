@@ -234,7 +234,8 @@ gets its saved status again.
   or HTTP 400) does not stop the sync. The engine records the message in the
   sync log with the kind `fetch`, keeps it as "known, not fetched", and
   continues. A later sync tries each such message again, after its
-  incremental part, at most one time in an hour (table `missing_try`). After
+  incremental part. No part of a sync tries one message more than one time in an
+  hour, also not after a change of its labels (table `missing_try`). After
   an error that stops the sync here, the next sync tries the messages that this
   one did not reach. A refused token (HTTP 401) does not count as a try. A new
   failure adds no row to the log. Verify (section 4.8) also finds the message

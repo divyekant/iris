@@ -427,17 +427,34 @@ fn a_message_that_failed_is_tried_again_each_hour() {
     refuse();
     let s = sync(&store, &gmail, account, TOKEN).unwrap();
     assert_eq!((failed(s), missing(&store)), ((39, 1), 1));
-    // The next sync tries again, and fails. The log has the first failure only.
-    refuse();
-    let s = sync(&store, &gmail, account, TOKEN).unwrap();
-    assert_eq!((failed(s), missing(&store)), ((0, 1), 1));
-    assert_eq!(failures(&store), 1);
-    // Within the hour, no request for it.
+    // Within the hour, no request for it, also when its labels change. Another
+    // missing mail does not wait for it.
+    let other = FakeGmail::id_of(9);
+    store
+        .write(|tx| {
+            tx.execute(
+                "UPDATE message SET fetched_at = NULL WHERE provider_id = ?1",
+                [&other],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+    assert!(fake.modify_labels(&bad, &["STARRED"], &["INBOX"]));
     let before = fake.requests().len();
+    let s = sync(&store, &gmail, account, TOKEN).unwrap();
+    assert_eq!((failed(s), missing(&store)), ((1, 0), 1));
     let s = sync(&store, &gmail, account, TOKEN).unwrap();
     assert_eq!((failed(s), missing(&store)), ((0, 0), 1));
     assert!(fake.requests()[before..].iter().all(|r| !r.contains(&bad)));
-    // After the hour, it comes.
+    // After the hour, one try. It fails, and the log has the first failure only.
+    hour_ago();
+    refuse();
+    let s = sync(&store, &gmail, account, TOKEN).unwrap();
+    assert_eq!((failed(s), missing(&store)), ((0, 1), 1));
+    let s = sync(&store, &gmail, account, TOKEN).unwrap();
+    assert_eq!((failed(s), missing(&store)), ((0, 0), 1));
+    assert_eq!(failures(&store), 1);
+    // The next one works, and the mail has the labels of now.
     hour_ago();
     let s = sync(&store, &gmail, account, TOKEN).unwrap();
     assert_eq!((failed(s), missing(&store)), ((1, 0), 0));
