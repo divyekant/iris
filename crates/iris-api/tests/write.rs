@@ -577,20 +577,21 @@ async fn a_reply_to_old_mail_reads_reply_to_from_the_raw_content() {
     .unwrap();
     let (_, v) = call(&s, "GET", "/api/threads/t-1/reply", None).await;
     assert_eq!(v["to"], json!(["x@example.org"]));
-    // Issue #1174: with no row value and no readable raw file, the form
-    // does not open. It does not give `From` in place of the `Reply-To`.
-    s.write(|tx| Ok(tx.execute_batch("UPDATE header SET reply_to = NULL WHERE message_id = 2")?))
-        .unwrap();
-    // The same with a damaged file that waits for a new fetch.
+    // A mail that waits for a new fetch gives no reply address, with and
+    // without a value in the row.
     for (sql, want) in [
-        ("fetched_at = NULL", StatusCode::CONFLICT),
-        ("fetched_at = 1", StatusCode::OK),
+        ("message SET fetched_at = NULL", StatusCode::CONFLICT),
+        ("header SET reply_to = NULL", StatusCode::CONFLICT),
+        ("message SET fetched_at = 1", StatusCode::OK),
     ] {
-        let sql = format!("UPDATE message SET {sql} WHERE id = 2");
+        let id = ["id", "message_id"][usize::from(sql.starts_with("header"))];
+        let sql = format!("UPDATE {sql} WHERE {id} = 2");
         s.write(|tx| Ok(tx.execute_batch(&sql)?)).unwrap();
         let (code, v) = call(&s, "GET", "/api/threads/t-1/reply", None).await;
         assert_eq!(code, want, "{v}");
     }
+    // Issue #1174: with no row value and no readable raw file, the form
+    // does not open. It does not give `From` in place of the `Reply-To`.
     std::fs::remove_file(s.content_path(&sha).unwrap()).unwrap();
     let (code, v) = call(&s, "GET", "/api/threads/t-1/reply", None).await;
     assert_eq!(code, StatusCode::CONFLICT, "{v}");

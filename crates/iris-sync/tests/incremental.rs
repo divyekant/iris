@@ -561,6 +561,50 @@ fn a_new_message_that_never_comes_stops_no_later_mail() {
     assert_eq!((s.fetched, s.failed), (0, 0));
 }
 
+/// The full resync asks for each mail that the list does not have. If the
+/// provider refuses the answer, the mirror cannot know the state of the mail:
+/// the mail is missing, and the next try says that it is gone.
+#[test]
+fn a_mail_with_an_unknown_state_after_a_resync_is_missing() {
+    for status in [400, 410] {
+        let (fake, store, account) = synced(&format!("unlisted-{status}"), 15, 40);
+        let gmail = client(fake.base_url());
+        let id = FakeGmail::id_of(7);
+        assert!(fake.delete_message(&id));
+        fake.expire_history_before(latest(&fake));
+        let states = || {
+            [
+                "fetched_at IS NULL AND gone_at IS NULL",
+                "gone_at IS NOT NULL",
+            ]
+            .map(|state| {
+                let of = format!("SELECT count(*) FROM message WHERE {state}");
+                count(&store, &of)
+            })
+        };
+        fake.fail_next_matching("format=minimal", status);
+        let s = sync(&store, &gmail, account, TOKEN).unwrap();
+        assert!(s.resync);
+        assert_eq!((s.failed, states()), (1, [1, 0]), "{status}");
+        // Its hour is the same as that of a failed fetch, also in a new resync.
+        fake.add_message(b"Subject: later\r\n\r\nx\r\n", &["INBOX"]);
+        fake.expire_history_before(latest(&fake));
+        let before = fake.requests().len();
+        let s = sync(&store, &gmail, account, TOKEN).unwrap();
+        assert_eq!((s.resync, s.failed, states()), (true, 0, [1, 0]));
+        assert!(fake.requests()[before..].iter().all(|r| !r.contains(&id)));
+        store
+            .write(|tx| {
+                tx.execute("UPDATE missing_try SET tried_at = tried_at - 3600001", [])?;
+                Ok(())
+            })
+            .unwrap();
+        sync(&store, &gmail, account, TOKEN).unwrap();
+        assert_eq!(states()[1], 1);
+        assert_eq!(mirror_state(&store), fake_state(&fake));
+    }
+}
+
 /// A missing mail that fails again keeps no other mail away: no new mail, and
 /// no other missing mail. A refused token stops the sync and is no try: the
 /// next sync, with a new token, gets each mail.
