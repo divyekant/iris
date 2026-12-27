@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
-use iris_auth::{Client, Error, Secret, CALLBACK, SCOPE, WRITE_SCOPE};
+use iris_auth::{Client, Error, Reply, Secret, CALLBACK, SCOPE, WRITE_SCOPE};
 use sha2::{Digest, Sha256};
 
 const CLIENT_SECRET: &str = "fake-client-secret-77";
@@ -845,4 +845,99 @@ fn a_token_endpoint_redirect_is_not_followed() {
         other.accept().is_err(),
         "the redirect target got a connection"
     );
+}
+
+#[test]
+fn an_answer_with_a_name_two_times_is_no_answer() {
+    for query in [
+        "state=a",
+        "state=a&code=",
+        "state=a&error=",
+        "state=a&code=b&error=c",
+        "state=a&code=b&error=",
+        "state=a&code=&error=c",
+        "state=a&code=b&code=c",
+        "state=a&state=b&code=c",
+        "state=a&error=b&error=b",
+        "state=a",
+        "",
+    ] {
+        assert!(
+            matches!(Reply::from_query(query), Err(Error::BadAddress)),
+            "{query}"
+        );
+    }
+    assert!(matches!(Reply::from_query("code=b"), Err(Error::State)));
+    // A provider adds names of its own, also two times.
+    assert!(Reply::from_query("iss=1&iss=2&state=a&code=b")
+        .unwrap()
+        .is_for("a"));
+}
+
+/// Reads any text, and an answer is for one sign-in only.
+#[test]
+fn a_random_address_never_ends_a_sign_in() {
+    let pending = test_client(None)
+        .pending("http://127.0.0.1:4800/oauth/callback".into(), None)
+        .unwrap();
+    let parts = [
+        "http://",
+        "?",
+        "?",
+        "#",
+        "&",
+        "=",
+        "state",
+        "code",
+        "error",
+        "%",
+        "%zz",
+        "%00",
+        "é",
+        "+",
+        " ",
+        "\n",
+        "state=",
+        "&code=x",
+        "&error=access_denied",
+        "127.0.0.1",
+    ];
+    let mut seed = 0x9e37_79b9_7f4a_7c15_u64;
+    let mut read = 0;
+    for _ in 0..20_000 {
+        let mut text = String::new();
+        for _ in 0..12 {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            text.push_str(parts[(seed % parts.len() as u64) as usize]);
+        }
+        if let Ok(reply) = Reply::from_address(&text) {
+            read += 1;
+            assert!(
+                matches!(pending.complete(reply), Err(Error::State)),
+                "{text}"
+            );
+        }
+    }
+    assert!(read > 100, "the test reads too few answers: {read}");
+}
+
+#[test]
+fn a_new_sign_in_of_an_account_names_its_address() {
+    let redirect = "http://127.0.0.1:4800/oauth/callback";
+    for client in [test_client(None), ms_client("http://127.0.0.1:9/token")] {
+        let hint = |hint| {
+            let pending = client.pending(redirect.into(), hint).unwrap();
+            let p = params(&pending.url());
+            assert_eq!(p["redirect_uri"], redirect);
+            assert_eq!(p["state"], pending.state());
+            p.get("login_hint").cloned()
+        };
+        assert_eq!(
+            hint(Some("you+1@example.com")).as_deref(),
+            Some("you+1@example.com")
+        );
+        assert_eq!(hint(None), None);
+    }
 }

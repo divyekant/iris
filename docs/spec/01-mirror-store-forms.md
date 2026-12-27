@@ -199,7 +199,11 @@ gets its saved status again.
 ### 4.6 When to sync
 
 - The engine runs an incremental sync each 60 seconds, and at once when a
-  person opens the brief.
+  person opens the brief. An account with no sync at that moment (a new account, or
+  one that waits for its next sync) gets a sync a second or two after a sign-in. If a
+  sync runs at that moment, it ends first, and the sync with the new sign-in starts a
+  second or two after its end. A first copy can take hours. A server that does not
+  answer ends a sync at the time-out of the connection.
 - Each account has its own sync thread and its own quota count, so a long
   first sync of one account does not delay the syncs of another account.
 - Gmail push notifications need Google Cloud Pub/Sub and a public endpoint.
@@ -322,7 +326,10 @@ The exit criterion of release 1 is 0 differences each day for 7 days.
 ### 4.9 Account and credentials
 
 - The person signs in with OAuth 2.0 in the browser. The engine uses the
-  loopback redirect (`http://127.0.0.1:<port>/oauth/callback`) and PKCE.
+  loopback redirect (`http://127.0.0.1:<port>/oauth/callback`) and PKCE. The
+  command listens on a free port. A sign-in from the page uses the port of the
+  engine, and a page of the client never gets a token
+  (`docs/specs/2026-12-27-sign-in-from-the-page.md`).
 - `iris account add` asks only for the scope
   `https://www.googleapis.com/auth/gmail.readonly`.
 - `iris account add --write` asks only for

@@ -124,6 +124,21 @@ pub fn save_sign_in(
     client_json: &[u8],
     tokens: &iris_auth::Tokens,
 ) -> Result<(i64, String)> {
+    let (sealed, state) = seal_gmail(store, client_json, tokens)?;
+    let profile = gmail.profile(tokens.access.token.expose())?;
+    let address = profile.email_address;
+    let _lock = wait_for_apply(store, tokens.write)?;
+    // Refused if the address has an account of another provider.
+    let id = store.save_account_secret("gmail", &address, None, &sealed, state)?;
+    Ok((id, address))
+}
+
+/// The sealed sign-in of a Gmail account, and the state of the account.
+pub(crate) fn seal_gmail(
+    store: &Store,
+    client_json: &[u8],
+    tokens: &iris_auth::Tokens,
+) -> Result<(Vec<u8>, &'static str)> {
     // The caller read the client with `Client::from_json`, so the file is JSON.
     let client = serde_json::from_slice::<Box<serde_json::value::RawValue>>(client_json)
         .map_err(|_| iris_auth::Error::ClientFile("the file is not an OAuth client JSON file"))?;
@@ -133,24 +148,76 @@ pub fn save_sign_in(
         write: tokens.write,
     };
     let plain = serde_json::to_vec(&grant).expect("a grant serializes");
-    let sealed = store.seal(&plain)?;
-    let profile = gmail.profile(tokens.access.token.expose())?;
-    let address = profile.email_address;
-    // Refused if the address has an account of another provider.
     let state = if tokens.write {
         STATE_OK
     } else {
         STATE_READ_ONLY
     };
-    // A read-only sign-in waits for the apply lock (issue #683): an apply
-    // holds it from its gate to the end of its write calls, so no write
-    // call with the old grant runs after the state is `read_only`.
-    let _lock = match tokens.write {
+    Ok((store.seal(&plain)?, state))
+}
+
+/// Before the save of a sign-in: a read-only one waits for the apply lock
+/// (issue #683). An apply holds it from its gate to the end of its write
+/// calls, so no write call with the old grant runs after the state is
+/// `read_only`. Hold the lock until the save is done.
+pub(crate) fn wait_for_apply(store: &Store, write: bool) -> Result<Option<std::fs::File>> {
+    Ok(match write {
         true => None,
         false => Some(iris_apply::wait_lock(store, iris_apply::OFF_WAIT).map_err(Error::Apply)?),
+    })
+}
+
+/// The OAuth client of the person.
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) enum OwnClient {
+    /// The text of the client file.
+    Gmail(Vec<u8>),
+    Outlook {
+        client_id: String,
+        tenant: String,
+    },
+}
+
+/// The sign-in that an account has: its address, its client, and if the
+/// sign-in had write access.
+pub(crate) struct OwnSignIn {
+    pub address: String,
+    pub client: OwnClient,
+    pub write: bool,
+}
+
+/// The sign-in of the account `id` with no token in it. `None` if there is no
+/// such account, or if it has no OAuth client (IMAP, or a removed account).
+pub(crate) fn own_sign_in(store: &Store, id: i64) -> Result<Option<OwnSignIn>> {
+    use rusqlite::OptionalExtension;
+    let row: Option<(String, String, Vec<u8>)> = store.read(|c| {
+        Ok(c.query_row(
+            "SELECT provider, address, token FROM account
+             WHERE id = ?1 AND token IS NOT NULL AND provider IN ('gmail', 'outlook')
+               AND (state IS NULL OR state NOT IN (?2, ?3))",
+            (id, iris_store::STATE_REMOVING, iris_store::STATE_REMOVED),
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .optional()?)
+    })?;
+    let Some((provider, address, sealed)) = row else {
+        return Ok(None);
     };
-    let id = store.save_account_secret("gmail", &address, None, &sealed, state)?;
-    Ok((id, address))
+    let plain = store.unseal(&sealed)?;
+    let bad = |_| iris_store::Error::Key("the stored sign-in is not valid");
+    let (client, write) = if provider == "outlook" {
+        let g: OutlookGrant = serde_json::from_slice(&plain).map_err(bad)?;
+        let (client_id, tenant) = (g.client_id, g.tenant);
+        (OwnClient::Outlook { client_id, tenant }, true)
+    } else {
+        let g: Grant = serde_json::from_slice(&plain).map_err(bad)?;
+        (OwnClient::Gmail(g.client.get().into()), g.write)
+    };
+    Ok(Some(OwnSignIn {
+        address,
+        client,
+        write,
+    }))
 }
 
 /// The server and the user name of an IMAP account.
@@ -200,6 +267,29 @@ pub fn saved_imap(store: &Store, address: &str) -> Result<Option<ImapServer>> {
     })?)
 }
 
+/// The address and the server of the IMAP account `id`. `None` if there is no
+/// such account, or if the person removed it.
+pub(crate) fn imap_of(store: &Store, id: i64) -> Result<Option<(String, ImapServer)>> {
+    use rusqlite::OptionalExtension;
+    Ok(store.read(|c| {
+        Ok(c.query_row(
+            "SELECT address, imap_host, imap_port, imap_user FROM account
+             WHERE id = ?1 AND provider = 'imap' AND imap_host IS NOT NULL
+               AND (state IS NULL OR state NOT IN (?2, ?3))",
+            (id, iris_store::STATE_REMOVING, iris_store::STATE_REMOVED),
+            |r| {
+                let server = ImapServer {
+                    host: r.get(1)?,
+                    port: r.get(2)?,
+                    user: r.get(3)?,
+                };
+                Ok((r.get(0)?, server))
+            },
+        )
+        .optional()?)
+    })?)
+}
+
 /// The sealed sign-in of an Outlook account: the app registration of the
 /// user and the newest refresh token (Outlook spec section 7).
 #[derive(Serialize, Deserialize)]
@@ -220,13 +310,23 @@ pub fn save_outlook(
     tenant: &str,
     refresh: &Secret,
 ) -> Result<i64> {
+    let sealed = seal_outlook(store, client_id, tenant, refresh)?;
+    Ok(store.save_account_secret("outlook", address, None, &sealed, STATE_OK)?)
+}
+
+/// The sealed sign-in of an Outlook account.
+pub(crate) fn seal_outlook(
+    store: &Store,
+    client_id: &str,
+    tenant: &str,
+    refresh: &Secret,
+) -> Result<Vec<u8>> {
     let grant = OutlookGrant {
         client_id: client_id.to_string(),
         tenant: tenant.to_string(),
         refresh: refresh.expose().to_string(),
     };
-    let sealed = store.seal(&serde_json::to_vec(&grant).expect("a grant serializes"))?;
-    Ok(store.save_account_secret("outlook", address, None, &sealed, STATE_OK)?)
+    Ok(store.seal(&serde_json::to_vec(&grant).expect("a grant serializes"))?)
 }
 
 /// The Graph setting: the real API, or the fake server of a test
@@ -381,17 +481,21 @@ fn replace_token(store: &Store, account: i64, sealed: &[u8], next: &[u8]) -> Res
     })?)
 }
 
-/// Read the sealed sign-in of `account`: the client, the refresh token, and
-/// the sealed value itself.
-fn load_grant(store: &Store, account: i64) -> Result<(Client, Secret, Vec<u8>, bool)> {
-    let sealed: Option<Vec<u8>> = store.read(|c| {
+/// The sealed sign-in of `account`, if it has one.
+fn stored_sign_in(store: &Store, account: i64) -> Result<Option<Vec<u8>>> {
+    Ok(store.read(|c| {
         Ok(
             c.query_row("SELECT token FROM account WHERE id = ?1", [account], |r| {
                 r.get(0)
             })?,
         )
-    })?;
-    let sealed = sealed.ok_or(Error::NeedsSignIn)?;
+    })?)
+}
+
+/// Read the sealed sign-in of `account`: the client, the refresh token, and
+/// the sealed value itself.
+fn load_grant(store: &Store, account: i64) -> Result<(Client, Secret, Vec<u8>, bool)> {
+    let sealed = stored_sign_in(store, account)?.ok_or(Error::NeedsSignIn)?;
     let grant: Grant = serde_json::from_slice(&store.unseal(&sealed)?)
         .map_err(|_| iris_store::Error::Key("the stored sign-in is not valid"))?;
     let client = Client::from_json(grant.client.get().as_bytes())?;
@@ -492,6 +596,12 @@ pub struct Worker {
     got: Instant,
     /// The sealed sign-in that gave `token`.
     sealed: Vec<u8>,
+    /// The sealed sign-in of the person that this worker is for, also after
+    /// the worker put the next refresh token in it. `None` for a caller that
+    /// does not use [`Worker::run`]. [`Worker::run`] ends when the store has
+    /// another one, and the engine starts a new worker with a new connection.
+    /// A sync that runs at that moment ends first (sign-in spec, section 6).
+    signed_in: Option<Vec<u8>>,
 }
 
 impl Worker {
@@ -521,6 +631,7 @@ impl Worker {
             token: None,
             got: Instant::now(),
             sealed: Vec::new(),
+            signed_in: None,
         }
     }
 
@@ -581,6 +692,7 @@ impl Worker {
             &mut self.token,
             &mut self.got,
             &mut self.sealed,
+            &mut self.signed_in,
         )
     }
 
@@ -601,6 +713,7 @@ impl Worker {
         let first = self.access()?;
         let (store, account, uri) = (&self.store, self.account, self.test_token_uri.as_deref());
         let (token, got, sealed) = (&mut self.token, &mut self.got, &mut self.sealed);
+        let signed_in = &mut self.signed_in;
         // The error of the last renewal. A refusal by Google marks the
         // account in `access`; any other error keeps the account.
         let mut renew_error: Option<Error> = None;
@@ -609,7 +722,7 @@ impl Worker {
             // memory goes, and the stored sign-in gives a new one.
             let mut renew = || {
                 *token = None;
-                match access(store, account, uri, token, got, sealed) {
+                match access(store, account, uri, token, got, sealed, signed_in) {
                     Ok(t) => {
                         renew_error = None;
                         Some(t.expose().to_string())
@@ -659,8 +772,9 @@ impl Worker {
     }
 
     /// Sync and run the apply step each [`SYNC_EVERY`], or at the end of
-    /// the next hold if it comes first, until the account leaves the list
-    /// of [`sync_accounts`]. Each error goes to standard error.
+    /// the next hold if it comes first, until the account leaves the list of
+    /// [`sync_accounts`] or the person signs in again. Each error goes to
+    /// standard error.
     pub fn run(mut self) {
         // False after an early wake for a written mail: the turn runs only
         // the apply step, and the sync keeps its time.
@@ -669,6 +783,9 @@ impl Worker {
         loop {
             if sync {
                 self.sync_turn();
+                if self.signed_in_again() {
+                    return;
+                }
             }
             // Read before the step, so a mark that commits during the step wakes the next one.
             // With no read, no early wake: the turn keeps its normal time.
@@ -680,24 +797,39 @@ impl Worker {
             }
             let end = Instant::now() + wait(next, now_ms());
             until = if sync { end } else { until.min(end) };
-            sync = !self.pause(until, seen);
+            sync = self.pause(until, seen);
+            if self.signed_in_again() {
+                return;
+            }
         }
     }
 
     /// Sleep until `until`, and look each [`WAKE_EVERY`] for a send mark of
     /// the write view newer than `seen` (docs/specs/2026-11-17-write.md,
-    /// section 7). Gives true if a new mark woke the thread early.
+    /// section 7), and for a new sign-in of the person. Gives false if the
+    /// next turn does not sync: a new mark woke the thread early.
     fn pause(&self, until: Instant, seen: i64) -> bool {
         loop {
             let left = until.saturating_duration_since(Instant::now());
             if left.is_zero() {
-                return false;
-            }
-            std::thread::sleep(left.min(WAKE_EVERY));
-            if matches!(iris_changeset::written_since(&self.store, seen), Ok(true)) {
                 return true;
             }
+            std::thread::sleep(left.min(WAKE_EVERY));
+            if self.signed_in_again() {
+                return true;
+            }
+            if matches!(iris_changeset::written_since(&self.store, seen), Ok(true)) {
+                return false;
+            }
         }
+    }
+
+    /// True if the store has a newer sign-in of the person than the one that
+    /// this worker is for. False if the read fails: the next look decides.
+    fn signed_in_again(&self) -> bool {
+        self.signed_in.is_some()
+            && stored_sign_in(&self.store, self.account)
+                .is_ok_and(|now| now.is_some() && now != self.signed_in)
     }
 
     fn sync_turn(&mut self) {
@@ -765,6 +897,7 @@ fn access(
     token: &mut Option<AccessToken>,
     got: &mut Instant,
     sealed_now: &mut Vec<u8>,
+    signed_in: &mut Option<Vec<u8>>,
 ) -> Result<Secret> {
     // An IMAP account: the token of each call is the sealed password. It
     // has no refresh, so a refusal is a refusal (`Worker::call`).
@@ -822,6 +955,10 @@ fn access(
                         *token = None;
                         *sealed_now = kept;
                         return Ok(r.access.token);
+                    }
+                    // The same sign-in with its next token.
+                    if signed_in.as_ref() == Some(&kept) {
+                        *signed_in = Some(next.clone());
                     }
                     kept = next;
                 }
@@ -1059,6 +1196,9 @@ impl Engine {
             if self.workers.contains_key(&account) {
                 continue;
             }
+            // Read before the server and the user: with a sign-in between the
+            // two reads, the worker ends at its first look.
+            let signed_in = stored_sign_in(&self.store, account)?;
             let mail = match provider_for(&self.store, account, &self.gmail) {
                 Ok(m) => m,
                 Err(e) => {
@@ -1066,12 +1206,13 @@ impl Engine {
                     continue;
                 }
             };
-            let worker = Worker::boxed(
+            let mut worker = Worker::boxed(
                 self.store.clone(),
                 mail,
                 account,
                 self.test_token_uri.clone(),
             );
+            worker.signed_in = signed_in;
             let handle = std::thread::Builder::new()
                 .name(format!("sync-{account}"))
                 .spawn(move || worker.run())
@@ -1146,13 +1287,45 @@ impl Engine {
         Ok(started)
     }
 
-    /// Run [`Engine::tick`] each [`SYNC_EVERY`] until the process ends.
+    /// True if a worker ended and its account is in `accounts`, the list of
+    /// [`sync_accounts`]: the person signed in again. The order of the end and
+    /// the sign-in does not count, because each worker that ended is seen here
+    /// one time. A worker that panicked waits for the next normal tick.
+    fn worker_ended(&mut self, accounts: &[i64]) -> bool {
+        let ended = self.workers.iter().filter(|(_, w)| w.is_finished());
+        let ended: Vec<i64> = ended.map(|(account, _)| *account).collect();
+        let mut again = false;
+        for account in ended {
+            let ok = self.workers.remove(&account).map(JoinHandle::join);
+            again |= matches!(ok, Some(Ok(()))) && accounts.contains(&account);
+        }
+        again
+    }
+
+    /// Run [`Engine::tick`] each [`SYNC_EVERY`] until the process ends, and
+    /// at once when the person signs in to an account: the first copy starts
+    /// while the person looks at the page.
     pub fn run(mut self) {
         loop {
+            // Read before the tick, so an account that comes during the tick
+            // starts the next one. With no read, no early tick.
+            let mut seen = sync_accounts(&self.store).ok();
             if let Err(e) = self.tick() {
                 say!("iris: schedule: {e}");
             }
-            std::thread::sleep(SYNC_EVERY);
+            let until = Instant::now() + SYNC_EVERY;
+            while Instant::now() < until {
+                std::thread::sleep(WAKE_EVERY);
+                let Ok(now) = sync_accounts(&self.store) else {
+                    continue;
+                };
+                let ended = self.worker_ended(&now);
+                if ended || seen.is_some_and(|s| now.iter().any(|a| !s.contains(a))) {
+                    break;
+                }
+                // An account that left the list is new when it comes back.
+                seen = Some(now);
+            }
         }
     }
 }
@@ -1183,6 +1356,45 @@ fn ran_out(got: Instant, expires_at: Instant, now: Instant) -> bool {
 #[cfg(test)]
 mod token_tests {
     use super::*;
+
+    /// A sign-in that comes while the worker of the account ends starts a new
+    /// worker at the next look, in each order of the two.
+    #[test]
+    fn a_worker_that_ends_starts_again_if_its_account_is_in_the_list() {
+        let dir = std::env::temp_dir().join(format!("iris-worker-ended-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let store = Arc::new(Store::open(&dir).unwrap());
+        let mut engine = Engine::new(store, iris_gmail::Config::default(), None);
+        let start = |engine: &mut Engine| {
+            let (end, wait) = std::sync::mpsc::channel::<bool>();
+            let work = std::thread::spawn(move || assert!(wait.recv().unwrap(), "a panic"));
+            engine.workers.insert(7, work);
+            end
+        };
+        let ended = |engine: &Engine| {
+            while !engine.workers[&7].is_finished() {
+                std::thread::yield_now();
+            }
+        };
+        // The person signs in while the old worker still runs.
+        let end = start(&mut engine);
+        assert!(!engine.worker_ended(&[7]));
+        end.send(true).unwrap();
+        ended(&engine);
+        assert!(engine.worker_ended(&[7]));
+        assert!(!engine.worker_ended(&[7]), "one time");
+        // The worker ends first. Then the account is new in the list.
+        let end = start(&mut engine);
+        end.send(true).unwrap();
+        ended(&engine);
+        assert!(!engine.worker_ended(&[]));
+        assert!(!engine.workers.contains_key(&7));
+        // A panic does not start the worker again each second.
+        let end = start(&mut engine);
+        end.send(false).unwrap();
+        ended(&engine);
+        assert!(!engine.worker_ended(&[7]));
+    }
 
     #[test]
     fn only_a_usable_token_at_its_end_ran_out() {

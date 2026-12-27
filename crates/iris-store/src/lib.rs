@@ -500,6 +500,63 @@ pub struct Store {
     spools: std::sync::atomic::AtomicUsize,
 }
 
+/// A removed account (a tombstone) keeps its ID and mailbox for the record
+/// of actions, and never signs in again. This frees its address for a new
+/// row (docs/specs/2026-11-24-remove-account.md). False for an account that
+/// is not removed.
+fn retire(tx: &rusqlite::Transaction, id: i64, state: Option<&str>) -> Result<bool> {
+    match state {
+        Some(STATE_REMOVING) => Err(Error::Account(
+            "Iris still deletes the mail of this account; try again in a minute",
+        )),
+        Some(STATE_REMOVED) => {
+            tx.execute(
+                "UPDATE account SET address = 'removed:' || id || ':' || address WHERE id = ?1",
+                [id],
+            )?;
+            Ok(true)
+        }
+        _ => Ok(false),
+    }
+}
+
+/// An account of an address: the ID, the state, and the provider with the host,
+/// the port and the user of an IMAP account.
+type AccountAt = (
+    i64,
+    Option<String>,
+    (String, Option<String>, Option<u16>, Option<String>),
+);
+
+/// The account that has `address`, in any case of its letters, or `None` when
+/// its address is free for a new row. Each save asks here, in its own write
+/// transaction, so one mailbox never gets two accounts. An older Iris could make
+/// two rows: the one with the same letters comes first. It changes nothing if an
+/// account is there. Else it retires each removed one.
+fn account_at(tx: &rusqlite::Transaction, address: &str) -> Result<Option<AccountAt>> {
+    let old: Vec<AccountAt> = tx
+        .prepare(
+            "SELECT id, state, provider, imap_host, imap_port, imap_user FROM account
+             WHERE address = ?1 COLLATE NOCASE ORDER BY address = ?1 DESC, id",
+        )?
+        .query_map([address], |r| {
+            Ok((
+                r.get(0)?,
+                r.get(1)?,
+                (r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?),
+            ))
+        })?
+        .collect::<rusqlite::Result<_>>()?;
+    let gone = |s: &Option<String>| matches!(s.as_deref(), Some(STATE_REMOVING | STATE_REMOVED));
+    let (gone, there): (Vec<_>, Vec<_>) = old.into_iter().partition(|(_, state, _)| gone(state));
+    if there.is_empty() {
+        for (id, state, _) in gone {
+            retire(tx, id, state.as_deref())?;
+        }
+    }
+    Ok(there.into_iter().next())
+}
+
 impl Store {
     /// Open the data folder `dir`. Make the folder (mode 0700), the key, the
     /// content folder and the database if they do not exist, and apply the
@@ -738,7 +795,8 @@ impl Store {
         })
     }
 
-    /// Save the sealed secret (`sealed`) of the account with `address`, and
+    /// Save the sealed secret (`sealed`) of the account with `address`, in any
+    /// case of its letters, and
     /// set its state to `state`, in one transaction. A new address gets a new
     /// account of `provider`. `imap` is the `(host, port, user)` of an
     /// `imap` account, and `None` for another provider. An address with an
@@ -758,33 +816,7 @@ impl Store {
             None => (None, None, None),
         };
         self.write(|tx| {
-            type Row = (i64, String, Option<String>, Option<u16>, Option<String>);
-            let old: Option<(Row, Option<String>)> = tx
-                .query_row(
-                    "SELECT id, provider, imap_host, imap_port, imap_user, state FROM account
-                     WHERE address = ?1",
-                    [address],
-                    |r| Ok(((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?), r.get(5)?)),
-                )
-                .optional()?;
-            // A removed account (a tombstone) keeps its ID and mailbox for
-            // the record of actions, and never signs in again. The address
-            // gets a new row (docs/specs/2026-11-24-remove-account.md).
-            let old = match old {
-                Some((_, Some(s))) if s == STATE_REMOVING => {
-                    return Err(Error::Account(
-                        "Iris still deletes the mail of this account; try again in a minute",
-                    ))
-                }
-                Some(((id, ..), Some(s))) if s == STATE_REMOVED => {
-                    tx.execute(
-                        "UPDATE account SET address = 'removed:' || id || ':' || address WHERE id = ?1",
-                        [id],
-                    )?;
-                    None
-                }
-                o => o.map(|(row, _)| row),
-            };
+            let old = account_at(tx, address)?;
             let id = match old {
                 None => tx.query_row(
                     "INSERT INTO account(provider, address, imap_host, imap_port, imap_user)
@@ -792,12 +824,12 @@ impl Store {
                     params![provider, address, host, port, user],
                     |r| r.get(0),
                 )?,
-                Some((_, p, ..)) if p != provider => {
+                Some((_, _, (p, ..))) if p != provider => {
                     return Err(Error::Account(
                         "the address has an account of another provider; remove that account first",
                     ))
                 }
-                Some((_, _, h, p, u))
+                Some((_, _, (_, h, p, u)))
                     if h.as_deref() != host || p != port || u.as_deref() != user =>
                 {
                     return Err(Error::Account(
@@ -811,6 +843,47 @@ impl Store {
                 params![id, sealed, state],
             )?;
             Ok(id)
+        })
+    }
+
+    /// [`Store::save_account_secret`] for a new account only, in one
+    /// transaction with the check: `Err` has the ID of the account that has
+    /// the address, in any case of its letters, and then nothing changes.
+    pub fn add_account_secret(
+        &self,
+        provider: &str,
+        address: &str,
+        imap: Option<(&str, u16, &str)>,
+        sealed: &[u8],
+        state: &str,
+    ) -> Result<std::result::Result<i64, i64>> {
+        let (host, port, user) = match imap {
+            Some((h, p, u)) => (Some(h), Some(p), Some(u)),
+            None => (None, None, None),
+        };
+        self.write(|tx| {
+            // `Err` in `Ok` keeps the writes, and there are none before it.
+            if let Some((id, ..)) = account_at(tx, address)? {
+                return Ok(Err(id));
+            }
+            Ok(Ok(tx.query_row(
+                "INSERT INTO account(provider, address, imap_host, imap_port, imap_user, token, state)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7) RETURNING id",
+                params![provider, address, host, port, user, sealed, state],
+                |r| r.get(0),
+            )?))
+        })
+    }
+
+    /// Save a new sealed secret and the state of the account `id`. False, with
+    /// no change, if there is no such account or the person removed it.
+    pub fn renew_account_secret(&self, id: i64, sealed: &[u8], state: &str) -> Result<bool> {
+        self.write(|tx| {
+            Ok(tx.execute(
+                "UPDATE account SET token = ?2, state = ?3
+                 WHERE id = ?1 AND (state IS NULL OR state NOT IN (?4, ?5))",
+                params![id, sealed, state, STATE_REMOVING, STATE_REMOVED],
+            )? > 0)
         })
     }
 
