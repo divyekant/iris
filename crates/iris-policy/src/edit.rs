@@ -487,8 +487,8 @@ pub fn edit_text(text: &str, change: Change) -> std::result::Result<Option<Strin
 
 /// `old` with the text `body` of the person. The verbs that stay keep their
 /// order. The body also says how many times a verb is in the list: a file can
-/// name one verb two times. Iris did not suggest a rule that does something else, so `by`
-/// becomes `person` for it.
+/// name one verb two times. A person who changes the effect, a verb or a
+/// condition is the author of the rule, so `by` becomes `person`.
 fn edited_rule(old: &Rule, body: RuleBody) -> std::result::Result<Rule, String> {
     let mut new = body.rule(old.id, old.by, old.added.clone(), old.job.clone(), old.line)?;
     // The page never gives a job a permission that the page of the job would not
@@ -508,7 +508,7 @@ fn edited_rule(old: &Rule, body: RuleBody) -> std::result::Result<Rule, String> 
         }
     }
     new.verbs.append(&mut add);
-    if !new.does_the_same(old) {
+    if (new.effect, &new.verbs, &new.when) != (old.effect, &old.verbs, &old.when) {
         new.by = By::Person;
     }
     Ok(new)
@@ -1179,6 +1179,8 @@ mod tests {
             seed ^= seed << 17;
             (seed % n as u64) as usize
         };
+        // The edits that change only how many times a verb is in the list.
+        let mut changes = 0;
         for case in 0..2000 {
             let bodies: Vec<RuleBody> = (0..3).map(|_| random_body(&mut next)).collect();
             let text = random_rules(&mut next, &bodies);
@@ -1187,11 +1189,18 @@ mod tests {
             let old = policy.rules[i].clone();
             let mut body = random_body(&mut next);
             // Often only a part changes.
-            match next(4) {
-                0 => {
+            match next(5) {
+                n @ (0 | 2) => {
                     body.effect = old.effect;
                     body.verbs = old.verbs.clone();
                     body.when = old.when.clone();
+                    // A verb that is in the list two times goes one time.
+                    if n == 2 {
+                        let twice = |i: usize| body.verbs[..i].contains(&body.verbs[i]);
+                        if let Some(i) = (0..body.verbs.len()).find(|i| twice(*i)) {
+                            body.verbs.remove(i);
+                        }
+                    }
                 }
                 1 if old.effect.is_action() == body.effect.is_action() => {
                     body.when = old.when.clone();
@@ -1204,6 +1213,12 @@ mod tests {
             asked.sort_unstable();
             verbs.sort_unstable();
             assert_eq!(verbs, asked, "case {case}: the verbs of the body");
+            let mut before: Vec<&str> = old.verbs.iter().map(|v| v.name()).collect();
+            before.sort_unstable();
+            let changed = (new.effect, &verbs, &new.when) != (old.effect, &before, &old.when);
+            changes += usize::from(changed && new.does_the_same(&old));
+            let by = if changed { By::Person } else { old.by };
+            assert_eq!(new.by, by, "case {case}: who wrote the rule");
             let out = edit_rule(&text, &old, &new).unwrap().unwrap();
             let why = || format!("case {case}\n{old:?}\n{new:?}\n{text}\n--- after\n{out}");
             policy.rules[i] = new.clone();
@@ -1233,6 +1248,7 @@ mod tests {
             kept.retain(|c| !gone(c));
             assert_eq!(comments(&out), kept, "{}", why());
         }
+        assert!(changes > 0, "no edit of only a repeated verb");
     }
 
     /// The check after an edit sees each difference of the policy.

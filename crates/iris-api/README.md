@@ -44,6 +44,7 @@ UTC. IDs have the format of specification 1, section 5.7 (`m-42`).
 | `/api/changesets/{id}` | One changeset (`cs-77`) in each state, as the document of specification 2, section 5.1. The answer streams. An ID that no changeset has is a 404. |
 | `/api/messages?ids=` | `{"messages": [...]}`: the summary of each message of `ids` (`m-1,m-2`, 1 to 200 IDs), in the order of `ids`, with `"gone": false` and `hostile`. `hostile` is true for a message with a hostile mark, the label `SPAM` or a hostile sender: its name and its subject can mislead the person. A message that is gone, or that is not in the mirror, is `{"id", "gone": true}`. A text that is not a message ID is a 400. The review shows the real messages of each action with it. |
 | `/api/items?form=&status=&type=&before=&sort=&limit=` | `{"items": [...], "next", "mailed", "duplicates"}`. Items newest first, by the date of the origin message. `mailed` has that date for the ID of each item of the page: the date of the mail provider, because the sender chooses the date of the header. A mail that left the mailbox keeps its date. When the store does not have the message any more, it is the time when Iris made the item. `duplicates` has the possible duplicates of the page (specification 1, section 7.5), or is not there: for an item, the IDs of the newer items of the page whose `duplicate_of` is that item. Each of them is in the list too. The older item can be on another page. With `sort=latest` (only with `form=conversation`), by the date of the latest message. `form` is one of the five forms. `type` is a record type, and needs `form=record`. `before` is the `next` value of the page before: an item ID of the form of the filter. `limit` is 1 to 200, default 50. Items with the status `gone` are not in the list, unless `status=gone`. A `status` must be a status of the form (of any form, with no `form`). A `type` must be a record type of the schema. An item has `ready` as in the brief (issue 478). |
+| `/api/lists/{name}?rows=` | A full list of the web client: `{"shelves": [{"name", "items": [...]}], "mailed", "duplicates", "bundles"}`. All shelves come from one state of the store, and a thing stands on one shelf only. `todo` has the shelves `you_owe`, `owed_to_you` (open commitments, the first due date first, then those with no date), `later` (deferred, the first day first) and `done` (`done`, `declined`, `cancelled`). `conversations` has `your_turn`, `quiet` (`active` and `quiet` conversations, with and without your turn) and `muted`, by the date of the latest message. `alerts` has `week` (active, the mail arrived in the last 7 days), `earlier` and `over` (`used`, `dismissed`, `expired`, and an active signal after its `expires`). `reading` has `new` and `read` (`read`, `skipped`) and gives `bundles` as the brief does: an item of one of these bundles is not in `new`. With no other order, the newest mail comes first. `rows` is necessary: the most things of each shelf, in this order, such as `13,13,13,13`: a number from 0 to 4294967295 for each shelf, in digits, with a comma between two. Other text, or another count of numbers, is a 400. There is no other upper limit: the answer streams, with at most 500 items or one bundle in memory. Ask for one more than you show, to know if there are more. `mailed`, `duplicates` and the items are as in `/api/items`. Another `name` is a 404. |
 | `/api/records` | The count of each record type that is not gone, for example `{"receipt": 3}`, also of the records that a rule hides or bundles. It counts what `/api/items?form=record&type=` gives, so each record of a possible duplicate pair counts. |
 | `/api/items/{id}` | One item (`c-`, `v-`, `r-`, `f-` or `s-`), also when it is gone. |
 | `/api/people?q=` | `{"people": [{"address", "name"}]}`: at most 6 people that you know (sender kind `person`) whose name or address has a word that starts with `q`, for the line To of a mail. The person that you wrote to last is first. `name` can be `null`. An empty `q` gives nobody. `without` (addresses with a comma between them, optional) leaves out the people that are in the mail now. |
@@ -315,7 +316,9 @@ engine computes them from the store. Nothing leaves the machine.
   actions of an agent or of triage. The state verbs of the person are not in
   the count.
 - `undo`: `{"applied", "undone"}`. `applied` counts the applied actions, and
-  not an undo. `undone` counts the actions of them that an undo reversed.
+  not an undo. `undone` counts the actions of them that an undo reversed, also
+  when it brought back only some of the mails. A failed action is in both counts
+  after a mail of it went back.
 - `sends`: `{"sent", "unreviewed_after_hostile"}` (issue 472). `sent` counts
   the applied sends with a hostile record. `unreviewed_after_hostile` counts the applied sends
   that no person decided and whose draft thread had hostile evidence at the
@@ -465,7 +468,7 @@ R6-41): `{"decisions", "next"}`. `limit` is 1 to 200, default 50. A decision is 
 | `kind` | `decision` | `undo` |
 |---|---|---|
 | `item` | The state verb: `close`, `decline`, `defer`, `correct`, `skip`, `mute` or `dismiss` | The undo of the ledger entry, while it can start |
-| `sender` | `accept`, `decline`, `trust` or `reopen` | The reopen, for the newest answer to the sender |
+| `sender` | `accept`, `decline`, `trust` or `reopen` | The reopen with the number of this decision, for the newest answer to the sender |
 | `change` | `deny` | `null` |
 | `topic` | `accept` or `decline`: the answer to a matter that Iris or an agent proposed. `undone` when the person deleted the accepted one | `null` |
 | `rule` | `accept` or `dismiss`: the answer to a rule that Iris proposed | The remove of the rule, while the active policy has it and `policy.toml` is the active policy |
@@ -514,12 +517,15 @@ the same list. Another `after` is a 400.
 | `POST /api/senders/{id}/reopen` | Removes the accept or the decline. The engine decides the kind again from the mail of now. |
 
 There is no body. The answer is the sender row: `{"id", "address", "name",
-"kind", "decided_by", "declined", "changed"}`. `changed` is false when the
+"kind", "decided_by", "declined", "decision", "changed"}`. `changed` is false when the
 sender had this answer already, for example from another window. The query
 `?was=` is optional: the `answer` that the person saw (`waiting`, `accepted`,
 `declined` or `trusted`). If the sender has another answer now, the answer is
 a 409 and nothing is written, but not if the sender has the wanted answer
-already. Accept and decline apply only to a
+already. `decision` is the number of the newest answer to the sender, a `reopen`
+too, or null. The query `?decision=` is optional: the number that the person saw.
+It works as `was`, and it also refuses when another window took the answer back and
+gave the same one again. Accept and decline apply only to a
 sender whose kind is `stranger` (or no kind yet) and whose mail of now gives
 `stranger` too. For another sender, the answer is a 409 and nothing is
 written. A `p-` ID that no sender has, or another answer, is a 404.
@@ -535,7 +541,7 @@ address of a known person with the same name, or null. `count` and `first`
 are the count and the first date of the mail that came from the address and
 is in the mailbox. `mails` has the IDs of its newest 5 mails, oldest first. `newest` is the mail that came last (`m-12`),
 also one that Iris did not read yet: `seen` of `POST /api/later` names it. Each sender
-of `/api/gate` has it too. It is null when no mail came from the address.
+of `/api/gate` has `newest` and `decision` too. `newest` is null when no mail came from the address.
 `items` has the newest 3 items that this mail made, that no rule hides or
 bundles and that are not from hostile mail. `letters` has the same for its
 newest 4 items to read (`feed`), also those that a rule bundles. A `p-` ID that no sender has is a 404.

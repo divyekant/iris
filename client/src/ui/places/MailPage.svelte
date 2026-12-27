@@ -6,7 +6,7 @@
 <script lang="ts">
   import { onDestroy, tick } from "svelte";
   import { accountFact } from "../../access.svelte.ts";
-  import { answerSender, download, get, own, releaseMessage, wrote, type Item, type Message } from "../../api";
+  import { answerSender, download, get, own, releaseMessage, wrote, type GateAnswer, type Item, type Message } from "../../api";
   import { capital } from "../../format";
   import { danger } from "../danger";
   import { live } from "../load.svelte.ts";
@@ -68,15 +68,15 @@
   let here = true;
   onDestroy(() => (here = false));
 
-  /** Do `step`, or with `undo` missing take it back. `did` shows the last step, so only the end of that one takes it away. */
-  async function run(step: "release" | "trust", work: () => Promise<Whole | void>, what: string, otherwise: string, undo?: () => void) {
+  /** Do `step`, or with `undo` missing take it back. `did` shows the last step, so only the end of that one takes it away. `mine`: this press did it, so its Undo is here. */
+  async function run(step: "release" | "trust", work: () => Promise<Whole | void>, what: string, otherwise: string, undo?: () => void, mine = () => true) {
     if (busy) return;
     busy = undo ? "in" : "out";
     pressed = step;
     problem = "";
     try {
       await thing.write(work);
-      change(() => (did = undo ? { step, undo } : did?.step === step ? undefined : did));
+      change(() => (did = undo ? { step, undo: mine() ? undo : undefined } : did?.step === step ? undefined : did));
     } catch (e) {
       const words = wrote(e, what, otherwise);
       const status = (e as { status?: number }).status ?? 0;
@@ -105,7 +105,9 @@
   const keepOut = () => run("release", release("unrelease"), "keeps the mail out again", "Iris could not keep the mail out. Try again.");
   const trust = () => {
     const row = mail?.near_copy?.sender;
-    if (row) void run("trust", async () => void (await answerSender(row, "trust")), "saved your answer", "Iris could not save your answer. Try again.", () => void distrust(row));
+    let made: GateAnswer | undefined;
+    // Another window can have given the trust before this press. Then its end is under More.
+    if (row) void run("trust", async () => void (made = await answerSender(row, "trust")), "saved your answer", "Iris could not save your answer. Try again.", () => void distrust(row, made?.decision), () => made?.changed !== false);
   };
   /** Iris works on the mail now, so the page can be old. */
   async function look() {
@@ -124,7 +126,8 @@
     const text = did.step === "trust" ? "Iris reads each mail from this address again." : alarm?.held ? "" : "Iris reads it again soon. What it finds comes to your brief.";
     return { title, text: did.refused ?? [text, alarm?.held && "Iris still keeps this mail out for its other reasons."].filter(Boolean).join(" ") };
   });
-  const distrust = (row: string) => run("trust", async () => void (await answerSender(row, "reopen", "trusted")), "saved your answer", "Iris could not save your answer. Try again.");
+  /** `number`: the trust that this page gave. Without it, the person ends the trust, whoever gave it. */
+  const distrust = (row: string, number?: number | null) => run("trust", async () => void (await answerSender(row, "reopen", "trusted", number)), "saved your answer", "Iris could not save your answer. Try again.");
 
   const original = () => download(id).catch((e: unknown) => tell({ text: own(e) || "Iris could not download the mail.", about: mail?.subject ?? undefined, bad: true }));
   /** The card on the page has the way back of this step, so More does not have it too. */

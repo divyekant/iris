@@ -2922,6 +2922,138 @@ fn a_part_undo_takes_back_one_message() {
     assert_eq!(b.state(a).0, "undone");
 }
 
+/// Issue 1231: a mail that goes back is a refusal of that mail, also when the
+/// others of its change stay. So Iris proposes no rule for its sender. The
+/// undo of that undo makes it an approval again.
+#[test]
+fn a_mail_that_goes_back_stops_a_rule_proposal() {
+    part_stops_a_rule("applied", "applied");
+}
+
+/// The same for an entry that failed after it changed the two mails.
+#[test]
+fn a_mail_of_a_failed_change_that_goes_back_stops_a_rule_proposal() {
+    part_stops_a_rule("failed", "applied");
+}
+
+/// The same for an undo that brought the mail back and then failed.
+#[test]
+fn a_mail_that_goes_back_in_a_failed_undo_stops_a_rule_proposal() {
+    part_stops_a_rule("applied", "failed");
+}
+
+fn part_stops_a_rule(state: &str, undo: &str) {
+    let n = iris_policy::propose::MIN_APPROVALS as usize + 1;
+    let (b, ms) = mails_of_ann(&format!("part-rule-{state}-{undo}"), n);
+    let (two, ones) = ms.split_at(2);
+    let a = b.approved("archive", two, PERSON);
+    applied(b.apply(a));
+    for &m in ones {
+        applied(b.apply(b.approved("archive", &[m], PERSON)));
+    }
+    if state == "failed" {
+        end_as_failed(&b, a);
+    }
+    let mut mark = None;
+    let mut proposed = || proposes_ann(&b, &mut mark);
+    assert!(proposed());
+    let part = b.undo_part(b.entry(a), &two[..1]).unwrap()[0];
+    // The last pass before the mail goes back.
+    assert!(proposed());
+    applied(b.apply(part));
+    if undo == "failed" {
+        end_as_failed(&b, part);
+    }
+    assert_eq!((&*b.state(a).0, &*b.state(part).0), (state, undo));
+    assert!(!proposed());
+    b.undo(part);
+    assert!(proposed());
+}
+
+/// An undo of mails of different senders is a refusal for each sender, also
+/// after the last mail of the change is back.
+#[test]
+fn mails_of_two_senders_that_go_back_stop_a_rule_proposal() {
+    let n = iris_policy::propose::MIN_APPROVALS as usize + 3;
+    let (b, ms) = mails_of_ann("part-rule-mixed", n);
+    let (three, ones) = ms.split_at(3);
+    let sql = "UPDATE header SET from_addr = 'bo@other.example' WHERE message_id = ?1";
+    b.store
+        .write(|tx| Ok(tx.execute(sql, [three[1]])?))
+        .unwrap();
+    let a = b.approved("archive", three, PERSON);
+    applied(b.apply(a));
+    for &m in ones {
+        applied(b.apply(b.approved("archive", &[m], PERSON)));
+    }
+    let mut mark = None;
+    assert!(proposes_ann(&b, &mut mark));
+    for (back, state) in [(&three[..2], "applied"), (&three[2..], "undone")] {
+        let part = b.undo_part(b.entry(a), back).unwrap()[0];
+        applied(b.apply(part));
+        assert_eq!(b.state(a).0, state);
+        assert!(!proposes_ann(&b, &mut mark), "{state}");
+    }
+}
+
+const ANN: &str = "ann@friends.example";
+
+/// A mailbox with `n` mails of Ann, whom the person knows, in the inbox.
+fn mails_of_ann(name: &str, n: usize) -> (Box, Vec<i64>) {
+    // The proposals need a policy that the parser accepts.
+    let b = setup(name, 200, Some("version = 1\nmode = \"apply\"\n"));
+    let ms = b.messages(IN_INBOX, n);
+    for m in &ms {
+        let sql = "UPDATE header SET from_addr = ?2 WHERE message_id = ?1";
+        b.store
+            .write(|tx| {
+                // The mail is not dangerous: the check of its links ended.
+                tx.execute("DELETE FROM link_check WHERE message_id = ?1", [m])?;
+                Ok(tx.execute(sql, params![m, ANN])?)
+            })
+            .unwrap();
+    }
+    b.store
+        .write(|tx| {
+            let sql = "INSERT INTO sender(address, kind) VALUES (?1, 'person')
+                       ON CONFLICT(address) DO UPDATE SET kind = 'person'";
+            Ok(tx.execute(sql, [ANN])?)
+        })
+        .unwrap();
+    (b, ms)
+}
+
+/// True when a pass proposes a rule for Ann now.
+fn proposes_ann(b: &Box, mark: &mut Option<iris_policy::propose::Mark>) -> bool {
+    iris_policy::propose::refresh(&b.store, now() / 1000, mark).unwrap();
+    let open = b.store.read(iris_policy::propose::open).unwrap();
+    open.iter().any(|p| p.when.sender.as_deref() == Some(ANN))
+}
+
+/// Makes the applied action `a` and its entry `failed`, with its changed mails.
+/// It goes past the triggers, which come back for the next undo.
+fn end_as_failed(b: &Box, a: i64) {
+    b.store
+        .write(|tx| {
+            let names = "('action_state', 'ledger_change', 'ledger_state')";
+            let sql: Vec<String> = tx
+                .prepare(&format!(
+                    "SELECT sql FROM sqlite_master WHERE type = 'trigger' AND name IN {names}"
+                ))?
+                .query_map([], |r| r.get(0))?
+                .collect::<rusqlite::Result<_>>()?;
+            assert_eq!(sql.len(), 3);
+            tx.execute_batch(&format!(
+                "DROP TRIGGER action_state; DROP TRIGGER ledger_change; DROP TRIGGER ledger_state;
+                 UPDATE ledger SET state = 'failed', error = 'Injected' WHERE action_id = {a};
+                 UPDATE changeset_action SET state = 'failed' WHERE id = {a}; {};",
+                sql.join(";\n")
+            ))?;
+            Ok(())
+        })
+        .unwrap();
+}
+
 /// The same press two times, in the open undo, after it, and after the
 /// entry is undone: one undo, and nothing more is written.
 #[test]
