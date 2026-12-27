@@ -1259,8 +1259,34 @@ test("a draft that cannot change says so and shows no field", async () => {
   assert.equal(page.target.querySelector("textarea"), null);
   page.destroy();
   page = await open("write/d-9");
-  await page.says("A new mail came into its conversation.");
-  assert.ok(page.button("Write a new reply"));
+  await page.says("A new mail came into this conversation, so Iris cannot send this draft.");
+  assert.ok(page.button("Make a new reply") && page.target.textContent.includes("Hi Sam"));
+  assert.equal(page.target.querySelector("textarea"), null);
+});
+
+test("a reply that is too late to send can go to the trash, and only as the person sees it", async () => {
+  engine.accounts[0].state = null;
+  const late = { ...DRAFT, account: "a-1", thread: "t-1", to: [dana.address], cc: [], subject: "Re: Contract", attachments: [], change: null, newer_mail: true };
+  engine.drafts["d-105"] = [200, { ...late, draft: "d-105" }];
+  const page = await open("write/d-105");
+  await until(() => (page.flushSync(), page.button("Delete draft")));
+  assert.ok(!page.button("Discard") && !page.button("Send"));
+  // It changed in another window: the page shows the newer words, and deletes nothing.
+  engine.drafts["d-105"] = [200, { ...late, draft: "d-105", body: "Newer words" }];
+  engine.drop = () => STALE;
+  await page.press("Delete draft");
+  await page.says("This draft changed in another place. Look at it before you delete it.");
+  assert.ok(page.target.textContent.includes("Newer words") && page.button("Delete draft"));
+  // A lost answer, with the draft not in the trash.
+  engine.drop = () => Promise.reject(new TypeError("Failed to fetch"));
+  await page.press("Delete draft");
+  await page.says("Iris does not know if the draft is in the trash. Press “Delete draft” again.");
+  assert.ok(!page.target.textContent.includes("if this page did it"));
+  trash("d-105");
+  sent = [];
+  await page.press("Delete draft");
+  await until(() => notice()?.text === "The draft is in the trash of your mailbox");
+  assert.deepEqual(drops(), [["drafts/d-105/delete", { version: version({ ...late, body: "Newer words" }) }]]);
 });
 
 test("a draft of a reply opens under its conversation, apart from the reply that you began", async () => {

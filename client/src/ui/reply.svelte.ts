@@ -100,8 +100,10 @@ export function keptOf(id: string): { thread: string } | undefined {
 const placeOf = (thread: string, remind: boolean) => writePlace(remind ? `${thread}.remind` : thread || "new");
 
 /** A stopped mail, or a draft that the person opens, in the form of this page. */
-const formOf = ({ draft, account, to, cc, bcc, subject, body, attachments, change, version }: DraftContent): Form => ({
-  account, to, cc, bcc, files: attachments, subject, body, key: "", sig: "", flags: [], draft: change ? { draft, account, version } : null,
+const formOf = (d: DraftContent): Form => ({
+  account: d.account, to: d.to, cc: d.cc, bcc: d.bcc, files: d.attachments, subject: d.subject, body: d.body, key: "", sig: "", flags: [],
+  // The draft that a press changes or deletes.
+  draft: d.change || shutBy(d)?.idle ? { draft: d.draft, account: d.account, version: d.version } : null,
 });
 
 /** The accounts that Iris has. The engine still names an account while it deletes its mail, but nothing leaves from it any more. */
@@ -209,7 +211,9 @@ export class Reply implements Mailed {
   /** What the person must know before the first word. `tell` of the answers. */
   readonly tell = $derived.by(() => {
     if (!this.start) return this.at?.start?.error || this.at?.status.error || "";
-    if (this.shut) return `${this.shut.why}${this.#unsure ? ` Iris does not know if this page did it.${this.#blocked ? "" : " To get an Undo, press “Delete draft” again."}` : ""}${this.#body.trim() ? " Your words here did not leave." : ""}`;
+    // The draft can be in the trash after a delete whose answer is lost. Else, the answer of a delete stands here, because the form is away.
+    const erased = this.#unsure && !this.shut?.idle ? ` Iris does not know if this page did it.${this.#blocked ? "" : " To get an Undo, press “Delete draft” again."}` : this.shut?.idle && this.#wrong ? ` ${this.#wrong}` : "";
+    if (this.shut) return `${this.shut.why}${erased}${this.#body.trim() ? " Your words here did not leave." : ""}`;
     if (this.#blocked) return `${this.#blocked}${this.#body.trim() ? " Your words stay." : ""}`;
     if (this.going) return "";
     return this.at?.outbox.data?.sending.on === false ? `Sending is off, so your mail waits in the Outbox. To turn it on, run ${iris("sending on")}.` : "";
@@ -226,9 +230,9 @@ export class Reply implements Mailed {
     const [shut, id] = [this.#shut, this.opened?.draft ?? this.#draft?.draft];
     if (!shut || !id || this.out) return undefined;
     // The page of the mail in the Outbox says where it is, also while Iris saves it.
-    const { next } = shut;
+    const { next, idle } = shut;
     if (next) return { why: shut.why, step: { label: "Open the newer mail", tone: "go" as const, act: () => open(next) } };
-    return { why: shut.why, step: shut.see ? { label: "See the mail", tone: "go" as const, act: () => open(id) } : { label: `Make a new ${this.thread ? "reply" : "mail"}`, tone: "go" as const, act: this.#anew } };
+    return { why: shut.why, idle, step: shut.see ? { label: "See the mail", tone: "go" as const, act: () => open(id) } : { label: `Make a new ${this.thread ? "reply" : "mail"}`, tone: "go" as const, act: this.#anew } };
   });
   /** The field for the words, for `words` of the answers of a page. Nothing while the mail is on its way, or when Iris cannot send. */
   readonly words = $derived(this.start && !this.going && !this.over && !this.shut && !this.#blocked ? this.#words() : undefined);
@@ -739,7 +743,7 @@ export class Reply implements Mailed {
     tell({ text: "Your words are gone", about: this.opened && "The draft stays as it was", undo });
   }
   /** The person sees the draft as it is, and Iris can change its mailbox, so the page can delete it. With words of the person here, "Discard" takes only these away. */
-  readonly whole = $derived.by(() => (this.#unsure || !!this.words) && !this.#blocked && !this.#busy && this.#bare);
+  readonly whole = $derived.by(() => (this.#unsure || !!this.words || (!!this.start && !!this.shut?.idle)) && !this.#blocked && !this.#busy && this.#bare);
   /** The form has nothing of the person: no change, no file on its way, and no address that is not whole. */
   get #bare(): boolean {
     return this.#asDraft && !this.adding && !FIELDS.some((f) => this.people[f].text);
@@ -872,7 +876,8 @@ export class Reply implements Mailed {
     if (shut?.why !== this.#shut?.why) change(() => (this.#shut = shut));
     this.#watch();
     if (draft && this.#draft?.draft === id) this.#draft = { ...this.#draft, version: draft.version };
-    if (!draft?.change) return;
+    // A draft that cannot leave any more takes the newer words too, if the person can delete it and wrote nothing here.
+    if (!draft || (!draft.change && !(shut?.idle && this.#bare))) return;
     const next = formOf(draft);
     const [form, now] = [this.#form(), this.#says(next)];
     const mine = this.#says(form);

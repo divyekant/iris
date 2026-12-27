@@ -209,10 +209,15 @@ The page of a draft (`write/d-N`) has the small action "Delete draft" while the
 person changed nothing. After a change, the action is "Discard", and it drops
 only the new words, as today. So one press never does both.
 
+A reply that Iris cannot send any more, because a new mail came into its
+conversation, has "Delete draft" too. The page shows the conversation, the words
+of the draft and "Make a new reply", which takes these words.
+
 While Iris has only read access to the account, or needs a new sign-in there,
-the page offers neither action, as today. It says why, and what to do. Iris
-cannot move a draft in that mailbox now, so "Delete draft" would promise too
-much.
+the page has no "Delete draft". It says why, and what to do. Iris cannot move a
+draft in that mailbox now, so the action would promise too much. "Discard"
+changes only this window. The page has it, as today, where it shows new words of
+the person that cannot leave because the draft cannot change any more.
 
 A draft that the person moved to the trash in the mail program (`changeset` is
 `null`): the page closes, and the notice says "The draft is in the trash
