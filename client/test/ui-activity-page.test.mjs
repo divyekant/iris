@@ -307,6 +307,26 @@ test("Iris only looks, or you stopped it: no mail counts down, and each reason c
   await first.close();
 });
 
+test("the first page of Activity says that sending is off, also when another reason stands above the mails", async () => {
+  const STOP = { stopped: true, since: NOW.toISOString(), live: 0, busy: false };
+  const only = { address: "you@example.com", state: "read_only" };
+  const says = [
+    // What else keeps the mails, the sends, and how many times the page says that sending is off.
+    [{ status: { ...STATUS, mode: "observe" } }, [send(14)], 1],
+    [{ stop: STOP }, [send(14), send(15)], 1],
+    [{}, [send(14, { account: only })], 1],
+    [{}, [send(14, { account: only }), send(15)], 1],
+    [{}, [send(14), send(15)], 0],
+  ];
+  for (const on of [false, true])
+    for (const [halt, sends, count] of says) {
+      const page = await start(PHONE, "#/activity", { ...halt, outbox: { ...box(...sends), sending: { on, since: null } } });
+      await row(page, "d-14").waitFor();
+      assert.equal(await page.locator(".list").getByText("Sending is off, so no mail leaves.", { exact: true }).count(), on ? 0 : count, JSON.stringify([on, halt, sends.length]));
+      await page.close();
+    }
+});
+
 test("long words and a small phone: nothing is cut or too wide", async () => {
   const long = "Donaudampfschifffahrtsgesellschaftskapitän".repeat(4);
   const small = { ...PHONE, viewport: { width: 320, height: 568 } };
