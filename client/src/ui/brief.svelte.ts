@@ -8,6 +8,7 @@ import { nav, pick } from "./nav.svelte.ts";
 import { screen } from "./screen.svelte.ts";
 import { answers } from "./settled.svelte.ts";
 import { patient, source } from "./sources";
+import { suspects } from "./suspect.svelte.ts";
 import { walks } from "./walk.svelte.ts";
 import { zoned } from "./zoned.svelte.ts";
 
@@ -25,8 +26,10 @@ export function briefNow() {
   const pace = (): number => (copying(status.data ?? null).length ? 5000 : 60_000);
   const brief = source("brief", pace);
   const status = source("status", pace);
+  // The brief has the new senders itself. An older engine leaves them out.
+  const has = () => !!brief.data?.gate;
   const rest = {
-    policy: source("policy"), gate: source("gate"), watches: source("watches"), notices: source("notices"),
+    policy: source("policy"), gate: source("gate", () => (has() ? undefined : 60_000)), watches: source("watches"), notices: source("notices"),
     questions: source("questions"), idle: source("idle"), changes: source("changes"), matters: source("matters"),
   };
   const all = [brief, status, ...Object.values(rest)];
@@ -41,7 +44,7 @@ export function briefNow() {
     const { policy, gate, watches, notices, questions, idle, changes, matters } = rest;
     return groups({
       brief: brief.data ?? NOTHING, status: status.data, policy: policy.data, gate: gate.data, watches: watches.data, notices: notices.data,
-      questions: questions.data, idle: idle.data, changes: changes.data, matters: matters.data,
+      questions: questions.data, idle: idle.data, changes: changes.data, matters: matters.data, suspects: { watches: suspects(watches), notices: suspects(notices) },
     }, now);
   });
   let board: Board | undefined;
@@ -138,7 +141,7 @@ export function briefNow() {
     get news() { return shown.news; },
     /** How many things need the person. */
     get count() { return count; },
-    /** A part of the brief did not load. */
-    get part() { return !!brief.data && (!!brief.data.later?.next || all.some((thing) => thing.error)); },
+    /** A part of the brief did not load. The list of the new senders is a part only while the brief does not have them. */
+    get part() { return !!brief.data && (!!brief.data.later?.next || all.some((thing) => thing.error && (thing !== rest.gate || !has()))); },
   };
 }
