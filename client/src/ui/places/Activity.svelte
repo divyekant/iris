@@ -14,13 +14,13 @@
 
   /** A group shows this many rows, and its full list shows the rest. */
   const ROWS = 12;
-  const [work, changes, sends, steps, kept] = [jobsOf("open"), requests(), box(), ledger(), hidden()];
-  const lists = [work, changes, sends, steps, kept];
+  const [work, changes, sends, steps, ended, kept] = [jobsOf("open"), requests(), box(), ledger(), jobsOf("done"), hidden()];
+  const lists = [work, changes, sends, steps, ended, kept];
   const time = clock(() => (sends.data?.sends.length ? 1000 : 30_000));
   const halt = halted(() => sends);
 
-  const job = $derived(jobs(work.data, undefined, changes.data, time.now));
-  const past = $derived(history(steps.data?.entries ?? [], kept.data?.count, time.now));
+  const job = $derived(jobs(work.data, ended.data, changes.data, time.now));
+  const past = $derived(history(steps.data, ended.data, kept.data?.count, time.now));
   const board = new Steady(
     lists,
     time,
@@ -30,7 +30,8 @@
       { name: "jobs", things: [...job.still, ...job.working, ...job.waiting] },
       ...past,
     ],
-    (id) => /^l-/.test(id),
+    // The days come in parts. A job that ended leaves the group of the jobs.
+    (_, group) => !["asks", "outbox", "jobs"].includes(group),
   );
 
   const why = $derived(reason(board.of("outbox")));
@@ -41,7 +42,7 @@
     let left = ROWS;
     const all = board.groups.slice(3).map((g) => ({ ...g, things: g.things.slice(0, Math.max(0, left)), left: (left -= g.things.length) }));
     const some = all.filter((g) => g.things.length);
-    return { cut: left < 0 || !!steps.data?.next, groups: some[0]?.name === "Today" ? some : [{ name: "Today", things: [] }, ...some] };
+    return { cut: left < 0 || !!steps.data?.next || !!ended.data?.next, groups: some[0]?.name === "Today" ? some : [{ name: "Today", things: [] }, ...some] };
   });
   const NAME: Record<string, string> = { asks: "Waits for you", outbox: "Outbox", jobs: "Jobs", Today: "What happened" };
   walks(() => board.lane((group) => NAME[group] ?? group));
@@ -53,7 +54,7 @@
   <ActivityRows rows={rows.slice(0, ROWS)} none={name === "jobs" && board.current ? "No job runs now." : ""} more={rows.length > ROWS ? () => show(list) : undefined} label="Show all in {title}" />
 {/snippet}
 
-<ActivityTop {title} {board} reads={[["your jobs", work], ["the requests of your jobs", changes], ["the Outbox", sends], ["what happened", steps], ["what your rules hide", kept]]}>
+<ActivityTop {title} {board} reads={[["your jobs", work], ["the requests of your jobs", changes], ["the Outbox", sends], ["what happened", steps], ["your jobs", ended], ["what your rules hide", kept]]}>
   {#if board.empty && board.current}Jobs, mail that leaves and changes by Iris show here.{/if}
   <StopIris />
 </ActivityTop>
@@ -71,11 +72,11 @@
       {#if work.data}{@render group("jobs", "Jobs", "jobs")}{/if}
     </Group>
   {/if}
-  <!-- The row of what the rules hide comes from another read, so it shows also when the steps do not. -->
-  {#if steps.data || (steps.ready && kept.data?.count)}
+  <!-- The row of what the rules hide comes from another read, and so do the jobs that ended. They show also when the steps do not. -->
+  {#if steps.data || (steps.ready && (kept.data?.count || ended.data?.jobs.length))}
     {#each days.groups as { name, things }, n (name)}
       <Group title={n ? name : "What happened"} way={n ? undefined : () => show("history")}>
-        <ActivityRows rows={things} none={board.current ? "Nothing yet today." : ""} more={days.cut && n === days.groups.length - 1 ? () => show("history") : undefined} label="Show older" />
+        <ActivityRows rows={things} none={board.current && steps.data && ended.data ? "Nothing yet today." : ""} more={days.cut && n === days.groups.length - 1 ? () => show("history") : undefined} label="Show older" />
       </Group>
     {/each}
   {/if}

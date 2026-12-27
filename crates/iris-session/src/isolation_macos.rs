@@ -447,8 +447,10 @@ impl Isolation for Seatbelt {
             .ok()
             .flatten()
             .ok_or("the coalition of this process cannot be read")?;
-        // The signal 0 sends nothing: it only proves that the call works.
-        if let Err(e) = self.sys.signal(std::process::id() as i32, me.version, 0) {
+        // The call refuses the signal 0 (EINVAL). `SIGCONT` to a process
+        // that runs has no effect, so it proves that the call works.
+        let own = std::process::id() as i32;
+        if let Err(e) = self.sys.signal(own, me.version, libc::SIGCONT) {
             return Err(format!(
                 "this macOS cannot send a signal to one exact process: {e}"
             ));

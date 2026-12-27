@@ -9,6 +9,8 @@ export type Watch = {
   arrived: string | null;
   /** The first new mail that matched. Null while the watch waits, and after the mail is gone. */
   message: Summary | null;
+  /** The day until which you set it aside. */
+  away?: string;
 };
 
 /** The watches, newest first. An engine from before R5-07 has no route (404): no watches. */

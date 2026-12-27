@@ -27,7 +27,7 @@ async function first<T>(path: string, all: () => boolean, read: (url: string) =>
 }
 
 const JOBS = (state: string) => `jobs?state=${state}&`;
-/** The jobs, the newest first. Of those that go on, all of them: the most urgent one can be old. */
+/** The jobs, the newest first, and the ones that ended by the time of their end. Of those that go on, all of them: the most urgent one can be old. */
 export const jobsOf = (state: "open" | "done"): Live<JobPage> =>
   live(JOBS(state), 10 * SECOND, async () => {
     const { things, next, sessions } = await first<Job>(JOBS(state), () => state === "open", (url) => get<JobPage>(url).then((p) => ({ things: p.jobs, next: p.next, sessions: p.sessions })));
@@ -202,9 +202,9 @@ export class Steady {
   }
   /** Bring the new things in. */
   show = (): void => change(() => this.#take());
-  /** Read one part more of a list, and show it. The rows that are there stay. */
-  more = async (list: Live<unknown>): Promise<void> => {
-    await more(list);
+  /** Read one part more of each of `lists`, and show it. The rows that are there stay. */
+  more = async (...lists: Live<unknown>[]): Promise<void> => {
+    await Promise.all(lists.map(more));
     this.show();
   };
 }

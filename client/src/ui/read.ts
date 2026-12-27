@@ -1,7 +1,7 @@
 // How to read each thing that more than one view shows, from the engine to the answers of `Sources` (brief.ts).
 import { get, loadBrief, readStatus, type Brief, type Changeset, type DraftView, type GatePage, type Item, type LaterPage, type MatterList, type Page, type Policy, type Status } from "../api";
 import { addPage } from "../format";
-import { loadIdle, loadQuestions } from "../jobs";
+import { aside, loadIdle, loadQuestions } from "../jobs";
 import type { NoticePage } from "../notices";
 import { mail, waits } from "../review";
 import { loadWatches } from "../watches";
@@ -54,9 +54,9 @@ async function brief(): Promise<Brief> {
 
 /** The open requests. A request that sends mail comes with its drafts, because a row says who gets the mail. */
 async function changes(): Promise<Change[]> {
-  const { changesets } = await get<{ changesets: Changeset[] }>("changesets");
+  const { changesets, away } = await get<{ changesets: Changeset[]; away?: Record<string, string> }>("changesets");
   return Promise.all(
-    changesets.map(async (c) => {
+    aside(changesets, away).map(async (c) => {
       if (!c.actions.some((a) => waits(a) && mail(a))) return c;
       // Without the drafts the row has fewer words, and it stays.
       return get<{ drafts: DraftView[] }>(`changesets/${encodeURIComponent(c.id)}/drafts`).then(({ drafts }) => ({ ...c, drafts }), () => c);
