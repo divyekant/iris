@@ -3277,12 +3277,21 @@ fn a_second_step_with_nothing_to_change_counts_the_mail_as_back() {
 }
 
 /// Migration 82 on a store of version 81: an undo that made its entry `undone`
-/// with a skipped message in the inbox is undoable again. An entry stays
-/// `undone` if the message is in place, or if the undo was taken back. The
-/// rules for a state of the ledger stay in force.
+/// with a skipped message in the inbox, or with a message in the trash, is
+/// undoable again. An entry stays `undone` if the message is in place, if the
+/// person moved it to the inbox later, or if the undo was taken back. The rules
+/// for a state of the ledger stay in force.
 #[test]
 fn an_old_undo_that_ended_too_early_can_go_on() {
-    for case in ["skipped", "in place", "taken back"] {
+    let cases = [
+        "skipped",
+        "trash",
+        "trash in Gmail",
+        "in place",
+        "moved later",
+        "taken back",
+    ];
+    for case in cases {
         let name = format!("step2-early-{}", case.replace(' ', "-"));
         let b = setup(&name, 60, Some(APPLY_POLICY));
         let ms = b.messages(IN_INBOX, 1);
@@ -3293,14 +3302,24 @@ fn an_old_undo_that_ended_too_early_can_go_on() {
         let entry = b.entry(a);
         let steps = iris_apply::undo(&b.store, entry, now()).unwrap();
         applied(b.apply(steps[0]));
-        let verb = if case == "in place" {
-            "archive"
-        } else {
-            "read"
+        let verb = match case {
+            "in place" => Some("archive"),
+            "trash" => Some("trash"),
+            "trash in Gmail" | "moved later" => None,
+            _ => Some("read"),
         };
-        let other = b.approved(verb, &ms, PERSON);
-        applied(b.apply(other));
+        let other = verb.map(|v| b.approved(v, &ms, PERSON));
+        if let Some(other) = other {
+            applied(b.apply(other));
+        } else if case == "trash in Gmail" {
+            b.fake.modify_labels(&id, &["TRASH"], &["INBOX"]);
+        } else {
+            b.fake.modify_labels(&id, &[], &["INBOX"]);
+        }
         applied(b.apply(steps[1]));
+        if case == "moved later" {
+            applied(b.apply(b.approved("inbox", &ms, PERSON)));
+        }
 
         // The state that version 81 left.
         let first = b.entry(steps[0]);
@@ -3329,7 +3348,7 @@ fn an_old_undo_that_ended_too_early_can_go_on() {
                     Ok(())
                 })
                 .unwrap();
-            b.undo(other);
+            b.undo(other.unwrap());
             b.undo(steps[0]);
             assert!(b.has(ms[0], "TRASH"));
             b.store
@@ -3339,14 +3358,26 @@ fn an_old_undo_that_ended_too_early_can_go_on() {
 
         let store = iris_store::Store::open(b.store.dir()).unwrap();
         assert_eq!(store.read(triggers).unwrap(), before, "{case}");
-        if case != "skipped" {
+        if ["in place", "moved later", "taken back"].contains(&case) {
             assert_eq!(b.entry_state(entry).0, "undone", "{case}");
             continue;
         }
         assert_eq!(b.entry_state(entry), ("applied".into(), None), "{case}");
         assert_eq!(b.state(a).0, "applied", "{case}");
-        assert!(b.has(ms[0], "INBOX"), "{case}");
+        assert_eq!(b.has(ms[0], "INBOX"), case == "skipped", "{case}");
+        assert_eq!(b.has(ms[0], "TRASH"), case != "skipped", "{case}");
         assert_eq!(b.back(entry), [(ms[0], false)], "{case}");
+
+        // The person finishes the undo.
+        if let Some(other) = other {
+            b.undo(other);
+        }
+        for step in iris_apply::undo(&store, entry, now()).unwrap() {
+            applied(b.apply(step));
+        }
+        assert!(!b.has(ms[0], "INBOX") && !b.has(ms[0], "TRASH"), "{case}");
+        assert_eq!(b.back(entry), [(ms[0], true)], "{case}");
+        assert_eq!(b.entry_state(entry).0, "undone", "{case}");
     }
 }
 

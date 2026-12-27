@@ -7,15 +7,20 @@ use crate::Result;
 /// Make each entry of a `trash` that an older undo ended too early undoable
 /// again.
 ///
-/// An older whole undo made its entry `undone`, also if its step 2 skipped a
-/// message, because a later change of a different entry stood on it. Such a
-/// message is still in the inbox, and `undone` refuses a new undo. So the entry
-/// goes back to its state before the undo. The entries of the undo stay.
+/// An older whole undo made its entry `undone`, also if step 1 changed a
+/// message and step 2 did not put it in place. `undone` refuses a new undo.
+/// So the entry goes back to its state before the undo. The entries of the
+/// undo stay.
 ///
-/// An entry changes only if the ledger shows the skip (step 1 changed the
-/// message, a different entry changed it before step 2, and step 2 has no row
-/// for it) and the mirror has the message in the inbox now. If the undo was
-/// taken back, the entry keeps its state.
+/// An entry changes only if it has a message that step 1 changed, that is
+/// not back (`ledger_message_back`, after the SQL of the migration), and that
+/// is at one of these places in the mirror now:
+/// - In the trash.
+/// - In the inbox, and a different entry changed it before step 2, so step 2
+///   skipped it. With no such entry, step 2 found it out of the inbox, and
+///   the person moved it to the inbox later. This move stays.
+///
+/// If the undo was taken back, the entry keeps its state.
 ///
 /// A state of the ledger only moves forward (the triggers `ledger_change` and
 /// `action_state`). This is the one exception, so the function removes the two
@@ -32,16 +37,19 @@ pub(crate) fn reopen_ended_too_early(tx: &Connection) -> Result<()> {
              JOIN ledger l2 ON l2.action_id = a2.id
              JOIN ledger_message x ON x.ledger_id = l1.id AND x.done = 1
              JOIN action_message t ON t.action_id = a2.id AND t.message_id = x.message_id
+             JOIN ledger_message_back k ON k.ledger_id = o.id AND k.message_id = x.message_id
+               AND k.back = 0
              JOIN message m ON m.id = x.message_id AND m.gone_at IS NULL
              WHERE o.state = 'undone'
-               AND NOT EXISTS (SELECT 1 FROM ledger_message s
-                               WHERE s.ledger_id = l2.id AND s.message_id = x.message_id)
-               AND EXISTS (SELECT 1 FROM ledger_message y
-                           WHERE y.message_id = x.message_id AND y.ledger_id > o.id
-                             AND y.ledger_id < l2.id AND y.ledger_id <> l1.id
-                             AND (y.done = 1 OR y.listed = 'unknown'))
-               AND EXISTS (SELECT 1 FROM message_label ml JOIN label b ON b.id = ml.label_id
-                           WHERE ml.message_id = x.message_id AND b.provider_id = 'INBOX')",
+               AND EXISTS (
+                 SELECT 1 FROM message_label ml JOIN label b ON b.id = ml.label_id
+                 WHERE ml.message_id = x.message_id
+                   AND (b.provider_id = 'TRASH'
+                        OR (b.provider_id = 'INBOX'
+                            AND EXISTS (SELECT 1 FROM ledger_message y
+                                        WHERE y.message_id = x.message_id AND y.ledger_id > o.id
+                                          AND y.ledger_id < l2.id AND y.ledger_id <> l1.id
+                                          AND (y.done = 1 OR y.listed = 'unknown')))))",
         )?
         .query_map([], |r| r.get(0))?
         .collect::<rusqlite::Result<_>>()?;
