@@ -1441,7 +1441,9 @@ export function writePost(body: Written): [number, unknown] {
   const all = [...(body.to ?? []), ...(body.cc ?? []), ...(body.bcc ?? [])];
   const fresh = all.filter((a) => !a.endsWith("@northwind.example") && a !== "alex@example.com");
   const flags = fresh.length ? ["new_recipient"] : [];
-  if (flags.length && !body.flags?.length) return [409, { error: "Look at the warnings, then send again.", flags, new_recipients: fresh }];
+  // The same name at another domain.
+  const alike = fresh.flatMap((address) => KNOWN.filter((k) => k.address.split("@")[0] === address.split("@")[0].toLowerCase()).map((k) => ({ address, like: k.address })));
+  if (flags.length && !body.flags?.length) return [409, { error: "Look at the warnings, then send again.", flags, new_recipients: fresh, alike }];
   writes.push({ at: Date.now(), stopped: false, mail: body });
   return [201, { write: `cs-${FIRST_WRITE + writes.length - 1}` }];
 }

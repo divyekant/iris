@@ -50,6 +50,13 @@ test("each flag of a mail is in the box, with the words that gave it", () => {
   assert.equal(said.length, flags.length);
 });
 
+test("a warning about an address says which one it can stand for", () => {
+  const said = (flags, like) => checks(act("send", { flags }), fromView(view({ cc: [{ address: "dana@acme.co", flags, like }] }))).map((c) => c.text);
+  assert.deepEqual(said(["new_recipient"], "dana@acme.example"), ["You never wrote to dana@acme.co before. It looks like dana@acme.example."]);
+  assert.deepEqual(said(["outside_thread"], "dana@acme.example"), ["dana@acme.co is not in this conversation. But dana@acme.example is."]);
+  assert.deepEqual(said(["outside_thread"]), ["dana@acme.co is not in this conversation."]);
+});
+
 test("what became of an approved mail: Iris never says that it did not leave when it does not know", () => {
   const as = (state, rest = {}) => act("send", { decision: { state, by: "person", ...rest } });
   assert.equal(became(as("held"), request([])), "");

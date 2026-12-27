@@ -4,7 +4,7 @@
 //! (`GET /api/threads/{t}/reply`). The engine makes the draft and the send
 //! (`iris_changeset::write_mail`, `iris_changeset::send_written`).
 
-use iris_changeset::{Mail, Press, Refusal, Written};
+use iris_changeset::{Alike, Mail, Press, Refusal, Written};
 use iris_store::{format_id, parse_id, Kind, Store};
 use rusqlite::{Connection, OptionalExtension};
 use serde::Deserialize;
@@ -50,9 +50,10 @@ pub enum Pressed {
     New(String),
     /// 200: an earlier try of the same press, `cs-N`.
     Again(String),
-    /// 409: the text, the flags to show (empty if none), and the addresses
-    /// that give the flag `new_recipient`.
-    Conflict(String, Vec<String>, Vec<String>),
+    /// 409: the text, the flags to show (empty if none), the addresses that
+    /// give the flag `new_recipient`, and the addresses that look like
+    /// another one.
+    Conflict(String, Vec<String>, Vec<String>, Vec<Alike>),
     /// 409: the draft has another version than the one that the person saw.
     Stale,
 }
@@ -136,10 +137,12 @@ pub fn write(store: &Store, b: &WriteBody, now_ms: i64) -> Result<Pressed> {
         Ok(Written::New(row)) => Ok(Pressed::New(cs(row))),
         Ok(Written::Again(row)) => Ok(Pressed::Again(cs(row))),
         Err(Refusal::Denied(why)) => Err(Error::Query(why)),
-        Err(Refusal::NewParent) => Ok(Pressed::Conflict(NEW_PARENT.into(), vec![], vec![])),
-        Err(Refusal::Flags { flags, new }) => Ok(Pressed::Conflict(LOOK.into(), flags, new)),
+        Err(Refusal::NewParent) => Ok(Pressed::Conflict(NEW_PARENT.into(), vec![], vec![], vec![])),
+        Err(Refusal::Flags { flags, new, alike }) => {
+            Ok(Pressed::Conflict(LOOK.into(), flags, new, alike))
+        }
         Err(Refusal::Stale) => Ok(Pressed::Stale),
-        Err(Refusal::KeyTaken) => Ok(Pressed::Conflict(KEY_TAKEN.into(), vec![], vec![])),
+        Err(Refusal::KeyTaken) => Ok(Pressed::Conflict(KEY_TAKEN.into(), vec![], vec![], vec![])),
     }
 }
 
