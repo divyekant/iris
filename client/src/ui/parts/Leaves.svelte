@@ -6,7 +6,7 @@
   import { iris } from "../../access.svelte.ts";
   import { NO_ANSWER } from "../../api";
   import { fileLine } from "../../format";
-  import { halted, noSend, wait } from "../leaving.svelte";
+  import { also, halted, noSend, wait } from "../leaving.svelte";
   import { go } from "../nav.svelte.ts";
   import type { Mailed } from "../sending.svelte.ts";
   import { screen } from "../screen.svelte.ts";
@@ -47,6 +47,15 @@
     if (reply.gone) return "Leaves now";
     return held?.note ?? "Iris saves it";
   });
+  /** The way out for a mail that does not leave by itself: its account, the send switch, or the Bcc check. */
+  const blocks = $derived.by(() => {
+    if (way.state !== "waiting") return undefined;
+    const account = noSend(way.account ?? {});
+    const run = "run this on the machine that runs Iris:";
+    if (!way.sending) return { say: `${account} ${account || held?.also ? "Sending is off too. To turn it on" : "To turn sending on"}, ${run}`, run: iris("sending on") };
+    if (account) return { say: account };
+    return way.bcc_check ? { say: `${also(held)} To check it, ${run}`, run: iris("sending bcc-test") } : undefined;
+  });
   const on = $derived(reply.going && way.state !== "stopped");
   const stop = $derived(on && reply.canStop ? { label: "Stop it", act: () => void reply.stop(), busy: reply.stopping ? "Stopping" : undefined } : undefined);
 </script>
@@ -61,17 +70,9 @@
     </Mine>
     {#if way.state === "stopped" && way.left}
       <p class="note" role="status">{way.left === "yes" ? way.reason : NO_ANSWER}</p>
-    {:else if halt.why && held}
-      <p class="note" role="status">{way.state === "saving" ? "Iris did not save your mail yet." : "Your mail waits in the Outbox."} You can still stop it.</p>
-    {:else if way.state === "waiting" && way.account?.state}
-      <p class="note" role="status">Your mail waits in the Outbox. {noSend(way.account)}{#if !way.sending}{" "}Sending is off too. To turn it on, run this on the machine that runs Iris:{/if}</p>
-      {#if !way.sending}<Command text={iris("sending on")} />{/if}
-    {:else if way.state === "waiting" && !way.sending}
-      <p class="note" role="status">Your mail waits in the Outbox. To turn sending on, run this on the machine that runs Iris:</p>
-      <Command text={iris("sending on")} />
-    {:else if way.state === "waiting" && way.bcc_check}
-      <p class="note" role="status">Your mail waits in the Outbox. To check it, run this on the machine that runs Iris:</p>
-      <Command text={iris("sending bcc-test")} />
+    {:else if (halt.why && held) || blocks}
+      <p class="note" role="status">{way.state === "saving" ? "Iris did not save your mail yet." : "Your mail waits in the Outbox."}{halt.why && held ? " You can still stop it." : ""} {blocks?.say}</p>
+      {#if blocks?.run}<Command text={blocks.run} />{/if}
     {:else if way.state === "review"}
       <p class="note" role="status">{way.reason ?? "Iris wants you to look at this mail before it leaves."}</p>
       <Way label="Open your brief" act={() => go("brief")} />
