@@ -86,7 +86,8 @@ elif "$dir/iris" help service >/dev/null 2>&1; then
     # keeps the program, and the user starts the engine by hand.
     "$dir/iris" service install || {
         echo "iris install: the program is installed, but the background service did not start (see the error above)." >&2
-        echo "iris install: start the engine with: iris serve" >&2
+        echo "iris install: try again with: iris service install" >&2
+        echo "iris install: or start the engine yourself with: iris serve" >&2
     }
 else
     echo "iris install: this version of iris has no service command. Start the engine with: iris serve"
