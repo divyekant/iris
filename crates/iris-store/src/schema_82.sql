@@ -2,9 +2,10 @@
 -- when there is evidence (docs/specs/2026-12-25-one-mail-undo-and-files.md,
 -- section 1, issue 1251).
 
--- The messages that step 2 (`archive`) of an undo read at the provider with
--- no INBOX, so that it had nothing to change. The claim of the action writes
--- the rows.
+-- The messages that step 2 (`archive`) of an undo did not change and read at
+-- the provider with no INBOX and no TRASH. A message in the trash has no INBOX
+-- too, so it gets no row. The claim of the action and the recovery write the
+-- rows.
 CREATE TABLE IF NOT EXISTS ledger_undo_in_place (
   action_id INTEGER NOT NULL REFERENCES changeset_action(id),
   -- No foreign key to message, as in ledger_message.
@@ -12,17 +13,23 @@ CREATE TABLE IF NOT EXISTS ledger_undo_in_place (
   PRIMARY KEY (action_id, message_id)
 ) WITHOUT ROWID;
 
--- An older step 2 did not save this. Its message with no confirmed change
--- was in place, except if a different entry changed the message after the
--- trash and before step 2: then step 2 did not read the message.
+-- An older step 2 did not save this. Its message with no row in the ledger, or
+-- that the recovery listed as `skipped`, was in place, except if a different
+-- entry changed the message after the trash and before step 2: then step 2 did
+-- not read the message.
 INSERT OR IGNORE INTO ledger_undo_in_place(action_id, message_id)
   SELECT s.action_id, am.message_id FROM ledger_undo s
-  JOIN changeset_action a ON a.id = s.action_id AND a.state IN ('applied', 'undone')
+  JOIN changeset_action a ON a.id = s.action_id
   JOIN ledger sl ON sl.action_id = s.action_id
   JOIN action_message am ON am.action_id = s.action_id
   WHERE s.step = 2
+    AND (a.state IN ('applied', 'undone')
+         OR EXISTS (SELECT 1 FROM ledger_message sm
+                    WHERE sm.ledger_id = sl.id AND sm.message_id = am.message_id
+                      AND sm.listed = 'skipped'))
     AND NOT EXISTS (SELECT 1 FROM ledger_message sm
-                    WHERE sm.ledger_id = sl.id AND sm.message_id = am.message_id)
+                    WHERE sm.ledger_id = sl.id AND sm.message_id = am.message_id
+                      AND sm.listed IS NOT 'skipped')
     AND NOT EXISTS (SELECT 1 FROM ledger_message x JOIN ledger xl ON xl.id = x.ledger_id
                     WHERE x.message_id = am.message_id
                       AND x.ledger_id > s.ledger_id AND x.ledger_id < sl.id
@@ -37,8 +44,7 @@ DROP VIEW ledger_message_back;
 -- entry. The chain follows step 1 links: each one reverses the entry before
 -- it, so an odd depth is back. A `trash` of a message with no INBOX also
 -- needs a later step 2 (`archive`) that confirmed the message, or that read the
--- message with no INBOX: its row is in ledger_undo_in_place, or the recovery
--- listed it as `skipped`.
+-- message in place: its row is in ledger_undo_in_place.
 --
 -- `open` is 1 when an open undo of the entry has the message: a whole undo,
 -- or a part with the message.
@@ -65,7 +71,7 @@ CREATE VIEW ledger_message_back AS
                           OR EXISTS (SELECT 1 FROM ledger sl
                                      JOIN ledger_message sm ON sm.ledger_id = sl.id
                                        AND sm.message_id = lm.message_id
-                                       AND (sm.done = 1 OR sm.listed = 'skipped')
+                                       AND sm.done = 1
                                      WHERE sl.action_id = s.action_id)))
      FROM chain r ORDER BY r.id DESC LIMIT 1) AS back,
     EXISTS (SELECT 1 FROM ledger_undo u JOIN changeset_action a ON a.id = u.action_id

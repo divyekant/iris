@@ -48,19 +48,24 @@ inbox. Each step of the chain reverses the step before it, and a row with `done`
 is a change that the provider confirmed. So the newest row with `done` decides:
 an odd number of steps from the entry is back. If the trash had taken the mail
 from outside the inbox, the mail needs a later step 2 too. Step 2 counts for the
-mail only with evidence that the mail is out of the inbox (issue 1251): the step 2
-entry has the mail with `done`, or step 2 read the mail at the provider with no
-`INBOX`. The table `ledger_undo_in_place(action_id, message_id)` holds each such
-read, and the claim of step 2 writes it. The recovery marks such a mail as
-`skipped` in the step 2 entry, which counts too. If a later change of a different
-action stands on the mail, step 2 does not change the mail, but it reads it. So a
-mail that the other action marked as read is still in the inbox and is not back,
-and a mail that the other action archived is back. So a step 2 that fails after it archived one of two
+mail only with evidence that the mail is out of the inbox and out of the trash
+(issue 1251): the step 2 entry has the mail with `done`, or step 2 read the mail at
+the provider with no `INBOX` and no `TRASH`. A mail in the trash has no `INBOX` too,
+so no `INBOX` alone is not evidence. The table
+`ledger_undo_in_place(action_id, message_id)` holds each such read. The claim of
+step 2 writes it, and the recovery of a stopped step 2 writes it too. If the
+recovery finds a mail of a started call in the trash, the result is unknown.
+If a later change of a different action stands on the mail, step 2 does not change
+the mail, but it reads it. So a mail that the other action marked as read is still
+in the inbox and is not back. A mail that the other action put in the trash again
+is not back. A mail that the other action archived is back. So a step 2 that fails after it archived one of two
 mails gives back the first mail, and the second mail stays undoable. If Gmail did
-archive the second mail (an unknown result), the next undo finds no `INBOX` on it,
+archive the second mail (an unknown result), the next undo finds no `INBOX` and no
+`TRASH` on it,
 its step 2 saves that read, and the mail is back.
 
-Migration 82 writes the rows for each older step 2 that is `applied`. It leaves out
+Migration 82 writes the rows for each older step 2 that is `applied`, and for each
+mail that a recovery listed as `skipped`. It leaves out
 a mail that a different entry changed between the entry and step 2, because step 2
 did not read that mail. Such a mail of an entry that is not `undone` gets its undo
 again.
@@ -237,7 +242,8 @@ For all other input, the safe result is a 4xx answer with no write, or a list wi
 | A part undo gives back A. A later action changes B. A whole undo gives back C and skips B. Then the person undoes the later action | The entry stays `applied`, and B can come back | `a_whole_undo_after_a_part_keeps_a_skipped_mail_undoable` |
 | The undo of a part undo (the mail is archived again) | The mail is not back, and the person can take it back again | `the_undo_of_a_part_makes_the_mail_undoable` |
 | Step 2 of a part undo of a `trash` fails after some of its mails | A mail with `done` in step 2 is back. Each other mail is not back, and a new part undo archives it | `a_failed_second_step_keeps_the_mail_undoable` |
-| A different action changes the mail between the two steps of the undo of a `trash` | The mail is back only if step 2 read it out of the inbox. Else the entry keeps its undo | `a_skipped_second_step_does_not_count_the_mail_as_back` |
+| A different action changes the mail between the two steps of the undo of a `trash` | The mail is back only if step 2 read it out of the inbox and out of the trash. Else the entry keeps its undo | `a_skipped_second_step_does_not_count_the_mail_as_back` |
+| The engine stops in step 2 of the undo of a `trash`, and the mail goes to the trash again | The recovery does not count the mail as back, and the entry keeps its undo | `a_recovered_second_step_does_not_count_a_mail_in_the_trash_as_back` |
 | The undo of the last part undo of an `undone` entry | The entry stays `undone`. The new entry has the undo | `an_undone_entry_stays_undone` |
 | Any order of part undos, whole undos and undos of undos | `back`, `returned` and the state of the entry agree with a model of the mailbox | A property test |
 | Broken MIME: no end boundary, wrong base64, cut bytes, deep nesting | A list with `cut` or a shorter file. No panic, and the size in the list is the number of bytes of the download | A property test on changed messages |

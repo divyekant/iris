@@ -323,6 +323,13 @@ impl Change {
     }
 }
 
+/// True if a message with `labels` is where the undo of a `trash` wants it:
+/// out of the inbox and out of the trash. A message in the trash has no
+/// `INBOX` too, so no `INBOX` alone is not evidence (issue 1251).
+fn in_place(labels: &[String]) -> bool {
+    !labels.iter().any(|l| l == "INBOX" || l == "TRASH")
+}
+
 /// The user label of the name `name` in `labels` (the labels of Gmail).
 /// Gmail refuses two labels whose names differ only in case, so the match
 /// has no regard to case, with the Unicode case folding of submit
@@ -623,7 +630,7 @@ pub fn apply(
         // changes only a message that an `untrash` of an undo of `o`
         // changed (section 7.4). Step 2 also reads a message on which a later
         // change stands, and does not change it: the read shows if the
-        // message is out of the inbox (issue 1251).
+        // message is in place ([`in_place`], issue 1251).
         let page: Vec<(i64, Option<String>, Eligible)> = store.read(|c| {
             let mut st = c.prepare_cached(
                 "SELECT am.message_id, m.provider_id, u.ledger_id, coalesce(u.step = 2, 0),
@@ -672,14 +679,14 @@ pub fn apply(
             break;
         };
         after = last;
-        let step_2 = page.iter().any(|(.., e)| *e == Eligible::Step2);
         let mut seen: Vec<(i64, Vec<String>)> = Vec::new();
         let mut todo: Vec<(i64, String)> = Vec::new();
         // A move with location IDs: the messages for `move_plan`, with
-        // their `pre` labels.
-        let mut plan: Vec<(i64, String, String)> = Vec::new();
-        // The messages that step 2 of an undo read out of the inbox.
-        let mut in_place: Vec<i64> = Vec::new();
+        // their `pre` labels. The last value: step 2 read it in place.
+        let mut plan: Vec<(i64, String, String, bool)> = Vec::new();
+        // The messages that step 2 of an undo does not change, because the
+        // read found them in place.
+        let mut kept: Vec<i64> = Vec::new();
         for (id, provider_id, eligible) in page {
             if eligible == Eligible::No {
                 run.counts.unchanged += 1;
@@ -691,19 +698,20 @@ pub fn apply(
             };
             match run.call(|g, t| g.minimal(t, &provider_id)) {
                 Ok(m) => {
+                    let keep = eligible != Eligible::Yes && in_place(&m.label_ids);
                     if eligible == Eligible::ReadOnly {
                         run.counts.unchanged += 1;
-                        if !change.needed(&m.label_ids) {
-                            in_place.push(id);
+                        if keep {
+                            kept.push(id);
                         }
                     } else if mv.is_some() {
-                        plan.push((id, provider_id, change.pre(&m.label_ids)));
+                        plan.push((id, provider_id, change.pre(&m.label_ids), keep));
                     } else if change.needed(&m.label_ids) {
                         todo.push((id, change.pre(&m.label_ids)));
                     } else {
                         run.counts.unchanged += 1;
-                        if eligible == Eligible::Step2 {
-                            in_place.push(id);
+                        if keep {
+                            kept.push(id);
                         }
                     }
                     seen.push((id, m.label_ids));
@@ -718,16 +726,16 @@ pub fn apply(
         mirror(store, account, &seen);
         if let (Some(mv), false) = (mv, plan.is_empty()) {
             // The folder of each ID decides; the plan only reads.
-            let ids: Vec<&str> = plan.iter().map(|(_, p, _)| p.as_str()).collect();
+            let ids: Vec<&str> = plan.iter().map(|(_, p, ..)| p.as_str()).collect();
             match run.call(|g, t| g.move_plan(t, &ids, mv)) {
                 Ok(moves) if moves.len() == plan.len() => {
-                    for ((id, _, pre), m) in plan.into_iter().zip(moves) {
+                    for ((id, _, pre, keep), m) in plan.into_iter().zip(moves) {
                         if m {
                             todo.push((id, pre));
                         } else {
                             run.counts.unchanged += 1;
-                            if step_2 {
-                                in_place.push(id);
+                            if keep {
+                                kept.push(id);
                             }
                         }
                     }
@@ -755,7 +763,7 @@ pub fn apply(
             }
             let mut add =
                 tx.prepare_cached("INSERT INTO temp.apply_in_place(message_id) VALUES (?1)")?;
-            for id in &in_place {
+            for id in &kept {
                 add.execute([id])?;
             }
             Ok(())
@@ -817,10 +825,10 @@ enum Eligible {
     /// Change it, if the change is necessary.
     Yes,
     /// The same, for step 2 of the undo of a `trash`: also save that the
-    /// message needs no change (`ledger_undo_in_place`).
+    /// message is in place (`ledger_undo_in_place`, [`in_place`]).
     Step2,
     /// Step 2 of the undo of a `trash`, and a later change stands on the
-    /// message: only save that the message needs no change.
+    /// message: only save that the message is in place.
     ReadOnly,
     /// Do not read it.
     No,
@@ -1293,12 +1301,15 @@ impl<'a, 'b> Run<'a, 'b> {
         if send::is_write(self.store, ledger)? {
             return send::recover(self, ledger);
         }
-        let (call, change) = self.store.read(|c| {
-            let call: i64 =
-                c.query_row("SELECT call FROM ledger WHERE id = ?1", [ledger], |r| {
-                    r.get(0)
-                })?;
-            Ok((call, Change::of_ledger(c, ledger)?))
+        let (call, step_2, change) = self.store.read(|c| {
+            let (call, step_2): (i64, bool) = c.query_row(
+                "SELECT call, EXISTS (SELECT 1 FROM ledger_undo u
+                                      WHERE u.action_id = ledger.action_id AND u.step = 2)
+                 FROM ledger WHERE id = ?1",
+                [ledger],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )?;
+            Ok((call, step_2, Change::of_ledger(c, ledger)?))
         })?;
         // A started move with location IDs is never confirmed by a read:
         // the old ID is not found after a move too (section 4).
@@ -1323,6 +1334,8 @@ impl<'a, 'b> Run<'a, 'b> {
             };
             after = last;
             let mut found: Vec<(i64, Found)> = Vec::new();
+            // As `kept` in `apply`, for the messages that no call changed.
+            let mut kept: Vec<i64> = Vec::new();
             let mut seen: Vec<(i64, Vec<String>)> = Vec::new();
             let mut failure = None;
             for (id, provider_id, message_call) in page {
@@ -1344,9 +1357,16 @@ impl<'a, 'b> Run<'a, 'b> {
                 match self.call(|g, t| g.minimal(t, &provider_id)) {
                     Ok(m) => {
                         let post = !change.needed(&m.label_ids);
+                        let keep = step_2 && in_place(&m.label_ids);
+                        if keep && !started {
+                            kept.push(id);
+                        }
                         found.push((
                             id,
                             match (started, post) {
+                                // In the trash: the read does not show that
+                                // step 2 archived it.
+                                (true, true) if step_2 && !keep => Found::Listed("unknown"),
                                 (true, true) => Found::Done,
                                 (true, false) => Found::Listed("unknown"),
                                 (false, true) => Found::Listed("skipped"),
@@ -1364,6 +1384,13 @@ impl<'a, 'b> Run<'a, 'b> {
             }
             // Keep what the reads confirmed, also before a read that failed.
             self.store.write(|tx| {
+                for id in &kept {
+                    tx.execute(
+                        "INSERT OR IGNORE INTO ledger_undo_in_place(action_id, message_id)
+                         SELECT action_id, ?2 FROM ledger WHERE id = ?1",
+                        params![ledger, id],
+                    )?;
+                }
                 for (id, f) in &found {
                     match f {
                         Found::Done => {

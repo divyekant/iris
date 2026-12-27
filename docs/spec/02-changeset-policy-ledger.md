@@ -1071,7 +1071,7 @@ applies it.
      of undos of the entry is an undo of the entry (the view
      `ledger_message_back`). If the trash took the message from outside the
      inbox, step 2 must also confirm or read that the message is out of the
-     inbox (`ledger_undo_in_place`). No undo of the entry, also not a whole undo,
+     inbox and out of the trash (`ledger_undo_in_place`). No undo of the entry, also not a whole undo,
      changes a message that is back.
    - Two part undos of one entry can be open at the same time, if they have
      no message in common. An undo of the entry while part undos are open is

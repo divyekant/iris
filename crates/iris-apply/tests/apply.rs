@@ -3153,6 +3153,10 @@ fn a_skipped_second_step_does_not_count_the_mail_as_back() {
         (true, "read"),
         (false, "archive"),
         (true, "archive"),
+        (false, "trash"),
+        (true, "trash"),
+        (false, "trash in Gmail"),
+        (true, "trash in Gmail"),
     ]
     .into_iter()
     .enumerate()
@@ -3172,8 +3176,15 @@ fn a_skipped_second_step_does_not_count_the_mail_as_back() {
         };
         let steps = undo(&ms);
         applied(b.apply(steps[0]));
-        let other = b.approved(between, &[m], PERSON);
-        applied(b.apply(other));
+        let other = if between == "trash in Gmail" {
+            b.fake
+                .modify_labels(&b.provider_id(m), &["TRASH"], &["INBOX"]);
+            None
+        } else {
+            let other = b.approved(between, &[m], PERSON);
+            applied(b.apply(other));
+            Some(other)
+        };
         let c = applied(b.apply(steps[1]));
         assert_eq!((c.changed, c.unchanged), (0, 1), "{case}");
 
@@ -3184,18 +3195,61 @@ fn a_skipped_second_step_does_not_count_the_mail_as_back() {
             assert_eq!(b.entry_state(entry).0, "undone", "{case}");
             continue;
         }
-        assert!(b.has(m, "INBOX"), "{case}");
+        // A message in the trash has no `INBOX`, but it is not back.
+        let in_trash = between != "read";
+        assert_eq!(b.has(m, "TRASH"), in_trash, "{case}");
+        assert_eq!(b.has(m, "INBOX"), !in_trash, "{case}");
         assert_eq!(b.back(entry), [(m, false), (ms[1], true)], "{case}");
         assert_eq!(b.entry_state(entry), ("applied".into(), None), "{case}");
 
-        // The person takes back the other action, then the trash again.
-        b.undo(other);
+        // The person takes back the other action, then the first trash again.
+        if let Some(other) = other {
+            b.undo(other);
+            assert!(b.has(m, "INBOX"), "{case}");
+            assert_eq!(b.back(entry), [(m, false), (ms[1], true)], "{case}");
+        }
         for step in undo(&[m]) {
             applied(b.apply(step));
         }
         assert!(!b.has(m, "INBOX") && !b.has(m, "TRASH"), "{case}");
         assert_eq!(b.back(entry), [(m, true), (ms[1], true)], "{case}");
         assert_eq!(b.entry_state(entry).0, "undone", "{case}");
+    }
+}
+
+/// The recovery of a stopped step 2 has the same rule: a message that it
+/// reads in the trash is not back.
+#[test]
+fn a_recovered_second_step_does_not_count_a_mail_in_the_trash_as_back() {
+    for (i, (call, trashed)) in [(0, false), (0, true), (1, false), (1, true)]
+        .into_iter()
+        .enumerate()
+    {
+        let case = format!("call: {call}, trashed: {trashed}");
+        let b = setup(&format!("step2-recover-{i}"), 60, Some(APPLY_POLICY));
+        let ms = b.messages(IN_INBOX, 1);
+        let id = b.provider_id(ms[0]);
+        b.fake.modify_labels(&id, &[], &["INBOX"]);
+        let a = b.approved("trash", &ms, PERSON);
+        applied(b.apply(a));
+        let entry = b.entry(a);
+        let steps = iris_apply::undo(&b.store, entry, now()).unwrap();
+        applied(b.apply(steps[0]));
+        b.stopped(steps[1], &ms, call);
+        let add: &[&str] = if trashed { &["TRASH"] } else { &[] };
+        b.fake.modify_labels(&id, add, &["INBOX"]);
+        b.apply(steps[1]).unwrap();
+        assert_eq!(b.back(entry), [(ms[0], !trashed)], "{case}");
+        let state = if trashed { "applied" } else { "undone" };
+        assert_eq!(b.entry_state(entry).0, state, "{case}");
+
+        if trashed {
+            for step in iris_apply::undo(&b.store, entry, now()).unwrap() {
+                applied(b.apply(step));
+            }
+            assert!(!b.has(ms[0], "INBOX") && !b.has(ms[0], "TRASH"), "{case}");
+            assert_eq!(b.back(entry), [(ms[0], true)], "{case}");
+        }
     }
 }
 
@@ -3222,8 +3276,9 @@ fn a_second_step_with_nothing_to_change_counts_the_mail_as_back() {
 /// different entry changed the message between the trash and step 2.
 #[test]
 fn an_old_second_step_keeps_its_message_back() {
-    for between in [false, true] {
-        let b = setup(&format!("step2-old-{between}"), 60, Some(APPLY_POLICY));
+    for between in [None, Some("read"), Some("trash")] {
+        let name = between.unwrap_or("none");
+        let b = setup(&format!("step2-old-{name}"), 60, Some(APPLY_POLICY));
         let ms = b.messages(IN_INBOX, 1);
         b.fake
             .modify_labels(&b.provider_id(ms[0]), &["UNREAD"], &["INBOX"]);
@@ -3232,8 +3287,8 @@ fn an_old_second_step_keeps_its_message_back() {
         let entry = b.entry(a);
         let steps = iris_apply::undo(&b.store, entry, now()).unwrap();
         applied(b.apply(steps[0]));
-        if between {
-            applied(b.apply(b.approved("read", &ms, PERSON)));
+        if let Some(verb) = between {
+            applied(b.apply(b.approved(verb, &ms, PERSON)));
         } else {
             b.fake.modify_labels(&b.provider_id(ms[0]), &[], &["INBOX"]);
         }
@@ -3245,7 +3300,7 @@ fn an_old_second_step_keeps_its_message_back() {
                 Ok(())
             })
             .unwrap();
-        assert_eq!(b.back(entry), [(ms[0], !between)], "between: {between}");
+        assert_eq!(b.back(entry), [(ms[0], between.is_none())], "{name}");
     }
 }
 
