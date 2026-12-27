@@ -1198,7 +1198,7 @@ fn done_with_one_thing_of_a_mail_ends_all_of_them() {
     let waits = s.add_watch("from:nobody", start).unwrap();
     let away = s.add_watch("from:somebody", start).unwrap();
     s.remove_watch(away, Some(start)).unwrap();
-    put(&s, &mail(), 0);
+    let seen = Some(put(&s, &mail(), 0));
     assert_eq!(s.check_watches(NOW).unwrap().len(), 2);
     let n = notice::refresh(&s, NOW).unwrap()[0].id;
     // Another mail has a notice of its own.
@@ -1232,7 +1232,7 @@ fn done_with_one_thing_of_a_mail_ends_all_of_them() {
             assert_eq!(open(), all, "{by:?} {back:?}");
             at += 1;
             let ended = match by {
-                (Kind::Watch, id) => s.end_watch(id, Some(at), None).unwrap(),
+                (Kind::Watch, id) => s.end_watch(id, Some(at), seen).unwrap(),
                 (_, id) => notice::done(&s, id, at).unwrap().unwrap(),
             };
             assert_eq!(ended, mine, "{by:?}");
@@ -1240,7 +1240,7 @@ fn done_with_one_thing_of_a_mail_ends_all_of_them() {
             // The mail comes no more, and a second press ends nothing.
             assert_eq!(s.check_watches(at).unwrap(), []);
             assert_eq!(notice::refresh(&s, at).unwrap(), []);
-            assert_eq!(s.end_watch(a, Some(at + 1), None).unwrap(), []);
+            assert_eq!(s.end_watch(a, Some(at + 1), seen).unwrap(), []);
             assert_eq!(notice::done(&s, n, at + 1).unwrap(), Some(vec![]));
             assert!(match back {
                 (Kind::Watch, id) => s.restore_watch(id).unwrap(),
@@ -1355,7 +1355,33 @@ fn a_stopped_search_is_not_done_with_its_hidden_mail() {
         (Some(mail_1), true)
     );
     // Now it is as each other watch: "Done" ends the mail with the notice of the rule.
-    assert_eq!(s.end_watch(ann, Some(NOW), None).unwrap().len(), 2);
+    let ended = s.end_watch(ann, Some(NOW), Some(mail_1)).unwrap();
+    assert_eq!(ended.len(), 2);
+}
+
+/// "Stop watching" reaches the engine some seconds after the person pressed. A mail that comes in
+/// between is a mail that the person did not see. So only this watch ends: the other watch and the
+/// notice of the rule stay, and a rule that comes later gives its notice too.
+#[test]
+fn a_stopped_search_is_not_done_with_a_mail_that_came_meanwhile() {
+    let (_d, s) = store("meanwhile");
+    let start = NOW - 30 * MIN;
+    let a = s.add_watch("from:ann", start).unwrap();
+    let b = s.add_watch("from:friends", start).unwrap();
+    let mail_1 = put(&s, &mail(), 0);
+    assert_eq!(s.check_watches(NOW).unwrap().len(), 2);
+    assert_eq!(s.end_watch(a, Some(NOW), None).unwrap(), [(Kind::Watch, a)]);
+    assert_eq!(s.watch(b).unwrap().unwrap().message, Some(mail_1));
+    activate(&s, ANN);
+    assert_eq!(notice::refresh(&s, NOW).unwrap().len(), 1);
+    // Undo brings the watch back with its mail. Then the notice is there too.
+    assert!(s.restore_watch(a).unwrap());
+    assert_eq!(s.watch(a).unwrap().unwrap().message, Some(mail_1));
+    assert_eq!(
+        s.end_watch(a, Some(NOW + 1), None).unwrap(),
+        [(Kind::Watch, a)]
+    );
+    assert_eq!(s.read(notice::list).unwrap().len(), 1);
 }
 
 /// The person stops a search while its mail is hostile, and later they are done with this mail in
@@ -1401,9 +1427,9 @@ fn a_mail_that_is_done_gives_no_later_notice() {
     activate(&s, ANN);
     let start = NOW - 30 * MIN;
     let first = s.add_watch("from:ann", start).unwrap();
-    put(&s, &mail(), 0);
+    let mail_1 = put(&s, &mail(), 0);
     s.check_watches(NOW).unwrap();
-    s.remove_watch(first, Some(NOW)).unwrap();
+    s.end_watch(first, Some(NOW), Some(mail_1)).unwrap();
     assert_eq!(notice::refresh(&s, NOW).unwrap(), []);
     // After Undo, the rule gives its notice.
     s.restore_watch(first).unwrap();
@@ -1416,4 +1442,42 @@ fn a_mail_that_is_done_gives_no_later_notice() {
     assert_eq!(s.check_watches(NOW).unwrap(), []);
     let waits = s.watches().unwrap().into_iter().find(|w| w.id == second);
     assert_eq!(waits.unwrap().message, None);
+}
+
+/// Undo of "Done" on a notice or a watch brings the watches of the mail back. When the mail has the
+/// label of sent mail now, they wait, and the notice still shows. So the limit of the watches that
+/// wait holds here too: Undo changes nothing when it would pass it.
+#[test]
+fn undo_keeps_the_limit_of_the_watches() {
+    let (_d, s) = store("room");
+    activate(&s, ANN);
+    let start = NOW - 30 * MIN;
+    let a = s.add_watch("from:ann", start).unwrap();
+    let b = s.add_watch("from:friends", start).unwrap();
+    let mail_1 = put(&s, &mail(), 0);
+    s.check_watches(NOW).unwrap();
+    let n = notice::refresh(&s, NOW).unwrap()[0].id;
+    notice::done(&s, n, NOW).unwrap();
+    let others: Vec<i64> = (0..99)
+        .map(|i| s.add_watch(&format!("word{i}"), NOW).unwrap())
+        .collect();
+    s.write(|tx| {
+        let sql = "INSERT INTO message_label(message_id, label_id)
+                   SELECT ?1, id FROM label WHERE provider_id = 'SENT'";
+        Ok(tx.execute(sql, [mail_1])?)
+    })
+    .unwrap();
+    let full = notice::reopen(&s, n);
+    assert!(matches!(full, Err(iris_store::Error::Watch(_))), "{full:?}");
+    assert!(matches!(
+        s.restore_watch(a),
+        Err(iris_store::Error::Watch(_))
+    ));
+    let done = |s: &Store| s.read(|c| Ok(notice::get(c, n)?.unwrap().1)).unwrap();
+    assert!(done(&s) && s.watches().unwrap().len() == 99);
+    // With room for both, all of it comes back.
+    s.remove_watch(others[0], None).unwrap();
+    assert!(notice::reopen(&s, n).unwrap());
+    assert!(!done(&s));
+    assert!(s.watch(a).unwrap().is_some() && s.watch(b).unwrap().is_some());
 }

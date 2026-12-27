@@ -71,7 +71,8 @@ pub fn remove_watch(store: &Store, id: &str, person_at: Option<i64>) -> Result<V
 }
 
 /// [`remove_watch`], and `seen` is the `m-` ID of the mail that the person saw with the
-/// watch. [`Error::Conflict`] when the watch has another mail now.
+/// watch: the person is done with this mail, so all that it came with ends too.
+/// [`Error::Conflict`] when the watch has another mail now.
 pub fn end_watch(
     store: &Store,
     id: &str,
@@ -83,19 +84,22 @@ pub fn end_watch(
         Some((_, Some((Kind::Message, row)))) => Some(row),
         Some((m, _)) => return Err(Error::Query(format!("not a message ID: {m:?}"))),
     };
-    match store.end_watch(row_of(id)?, person_at, seen) {
-        Err(iris_store::Error::Watch(why)) => Err(Error::Conflict(why.into())),
-        ended => Ok(crate::notice::ids(ended?)),
+    let ended = store.end_watch(row_of(id)?, person_at, seen);
+    Ok(crate::notice::ids(ended.map_err(refused)?))
+}
+
+/// The store refuses a step on a watch, because of what is there now: a 409.
+pub(crate) fn refused(e: iris_store::Error) -> Error {
+    match e {
+        iris_store::Error::Watch(why) => Error::Conflict(why.into()),
+        e => e.into(),
     }
 }
 
 /// Bring back a watch that the person removed (card R6-41). Gives false if
 /// there is no such watch. [`Error::Conflict`] when 100 watches wait already.
 pub fn restore_watch(store: &Store, id: &str) -> Result<bool> {
-    match store.restore_watch(row_of(id)?) {
-        Err(iris_store::Error::Watch(why)) => Err(Error::Conflict(why.into())),
-        done => Ok(done?),
-    }
+    store.restore_watch(row_of(id)?).map_err(refused)
 }
 
 fn row_of(id: &str) -> Result<i64> {

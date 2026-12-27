@@ -334,6 +334,27 @@ async fn a_done_notice_reads_and_opens_again() {
         let (code, n) = call(&s, Method::POST, "/api/notices/n-1/reopen").await;
         assert_eq!((code, &n["done"]), (StatusCode::OK, &json!(false)));
     }
+    // Undo would bring back one more watch that waits, and 100 wait: nothing changes.
+    call(&s, Method::POST, "/api/notices/n-1/done").await;
+    s.write(|tx| {
+        Ok(tx.execute_batch(
+            "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 100)
+             INSERT INTO watch(text, created_at, after_message) SELECT 'word' || i, 0, 0 FROM n;
+             INSERT INTO watch(text, created_at, after_message, message_id, arrived_at, removed_at)
+             SELECT 'lee', 0, 0, 1, 1, done_at FROM notice WHERE id = 1;
+             INSERT INTO label(id, account_id, provider_id, name, kind)
+             VALUES (900, 1, 'SENT', 'Sent', 'system');
+             INSERT INTO message_label(message_id, label_id) VALUES (1, 900);",
+        )?)
+    })
+    .unwrap();
+    let (code, why) = call(&s, Method::POST, "/api/notices/n-1/reopen").await;
+    assert_eq!(code, StatusCode::CONFLICT, "{why}");
+    assert_eq!(get("n-1").await.1["done"], json!(true));
+    s.write(|tx| Ok(tx.execute("DELETE FROM watch WHERE id = 1", [])?))
+        .unwrap();
+    let (code, _) = call(&s, Method::POST, "/api/notices/n-1/reopen").await;
+    assert_eq!(code, StatusCode::OK);
     let (_, page) = call(&s, Method::GET, "/api/notices").await;
     assert_eq!(page["count"], json!(2));
     // The mail of an open notice left the mailbox: it reads until it is done.

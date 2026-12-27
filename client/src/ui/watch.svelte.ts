@@ -131,6 +131,7 @@ export const mates = (all: Watch[], watch: Watch): Watch[] => (watch.message ? a
  *
  * When a mail came, "Done" is the answer to that mail. So the engine ends each watch that has the mail and its notice in
  * the same step, also those that this window did not read yet. Else the brief would show the mail a second time.
+ * A watch that waited has no mail to name. Then the engine ends only this watch, also when a mail came in the 5 seconds.
  */
 export function stop(all: Watches, watch: Watch): void {
   const { id } = watch;

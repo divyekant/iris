@@ -464,7 +464,8 @@ pub fn done(store: &Store, id: i64, now_ms: i64) -> Result<Option<Vec<(Kind, i64
 }
 
 /// Takes back [`done`]: the notice `id` is open again, and so is each watch that ended with
-/// it. False if [`get`] does not show it. A notice that is open stays as it is.
+/// it. False if [`get`] does not show it. A notice that is open stays as it is. An
+/// `Error::Watch` when more than 100 watches would wait (`iris_store::reopen_mail`).
 pub fn reopen(store: &Store, id: i64) -> Result<bool> {
     store.write(|tx| {
         let Some(was) = tx

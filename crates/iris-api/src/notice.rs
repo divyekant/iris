@@ -179,8 +179,10 @@ pub fn notice(store: &Store, id: &str) -> Result<Option<OneNotice>> {
 }
 
 /// Takes back [`notice_done`]. Gives the notice, or `None` as [`notice`] does.
+/// [`Error::Conflict`] when its watches would wait again and 100 watches wait already.
 pub fn notice_reopen(store: &Store, id: &str) -> Result<Option<OneNotice>> {
-    if !iris_policy::notice::reopen(store, row(id)?)? {
+    let there = iris_policy::notice::reopen(store, row(id)?);
+    if !there.map_err(crate::watch::refused)? {
         return Ok(None);
     }
     notice(store, id)
