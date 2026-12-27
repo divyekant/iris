@@ -1050,10 +1050,11 @@ fn insert_known(tx: &Transaction, account: i64, id: &str, thread: &str) -> iris_
          ON CONFLICT(account_id, provider_id) DO UPDATE SET provider_id = provider_id
          RETURNING id",
     )?;
-    let mut m = tx.prepare_cached(
-        "INSERT INTO message(account_id, thread_id, provider_id) VALUES (?1, ?2, ?3)
-         ON CONFLICT(account_id, provider_id) DO NOTHING",
-    )?;
+    let mut m = tx.prepare_cached(concat!(
+        "INSERT INTO message(id, account_id, thread_id, provider_id) VALUES (",
+        iris_store::past_id!("?1", "?3"),
+        ", ?1, ?2, ?3) ON CONFLICT(account_id, provider_id) DO NOTHING",
+    ))?;
     let thread: i64 = t.query_row(params![account, thread], |r| r.get(0))?;
     m.execute(params![account, thread, id])?;
     Ok(())

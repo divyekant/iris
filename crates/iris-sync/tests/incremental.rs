@@ -287,6 +287,90 @@ fn an_expired_history_starts_a_full_resync() {
     assert_eq!(count(&store, "SELECT count(*) FROM sync_seen"), 0);
 }
 
+/// The order of the row IDs is the order in which the mails came the first time. So a mail
+/// that comes back after the cleanup gets its old ID, also when a fetch failed: the first one,
+/// or the one after the cleanup.
+#[test]
+fn a_mail_that_comes_back_after_the_cleanup_keeps_its_id() {
+    let fake = FakeGmail::start(Mailbox::new(16, 100)).unwrap();
+    let store = Store::open(&data_dir("back-id")).unwrap();
+    let account = store.add_account("gmail", OWNER).unwrap();
+    // Gmail refuses one fetch with HTTP 400.
+    let refusing = || {
+        let at_fake = fake.clone();
+        client(hook_proxy(fake.addr(), "format=raw", move || {
+            at_fake.fail_next(&[400])
+        }))
+    };
+    sync(&store, &refusing(), account, TOKEN).unwrap();
+    let mail: String = store
+        .read(|c| {
+            Ok(c.query_row(
+                "SELECT provider_id FROM message WHERE fetched_at IS NULL",
+                [],
+                |r| r.get(0),
+            )?)
+        })
+        .unwrap();
+    let row = || {
+        store
+            .read(|c| {
+                Ok(c.query_row(
+                    "SELECT id, internal_date FROM message WHERE provider_id = ?1",
+                    [&mail],
+                    |r| Ok((r.get::<_, i64>(0)?, r.get::<_, Option<i64>>(1)?)),
+                )?)
+            })
+            .unwrap()
+    };
+    // A sync defect: the mail is gone here and not at Gmail. The cleanup deletes its row, and
+    // the next sync lists all mails again.
+    let clean = || {
+        store
+            .write(|tx| {
+                Ok(tx.execute(
+                    "UPDATE message SET gone_at = 1 WHERE provider_id = ?1",
+                    [&mail],
+                )?)
+            })
+            .unwrap();
+        let cleaned = store.clean_gone(2 + iris_store::GONE_KEEP_MS).unwrap();
+        assert_eq!(cleaned.unwrap().tombstones, 1);
+        // The next sync gets the content of this mail only.
+        let other = (1..100)
+            .map(FakeGmail::id_of)
+            .find(|id| *id != mail)
+            .unwrap();
+        for (add, remove) in [(&["STARRED"][..], &[][..]), (&[], &["STARRED"])] {
+            fake.modify_labels(&other, add, remove);
+        }
+        fake.expire_history_before(latest(&fake));
+    };
+    let (id, date) = row();
+    assert_eq!(date, None, "the first fetch failed");
+
+    clean();
+    sync(&store, &client(fake.base_url()), account, TOKEN).unwrap();
+    let back = row();
+    assert_eq!(back.0, id);
+    assert!(back.1.is_some());
+
+    clean();
+    sync(&store, &refusing(), account, TOKEN).unwrap();
+    assert_eq!(row(), (id, None), "the fetch after the cleanup failed");
+    let place = "SELECT internal_date FROM message_past WHERE id = ?1";
+    let kept =
+        |c: &rusqlite::Connection| Ok(c.query_row(place, [id], |r| r.get::<_, Option<i64>>(0))?);
+    clean();
+    assert_eq!(
+        store.read(kept).unwrap(),
+        back.1,
+        "the place keeps the date"
+    );
+    sync(&store, &client(fake.base_url()), account, TOKEN).unwrap();
+    assert_eq!(row(), back);
+}
+
 #[test]
 fn a_delete_during_the_label_lists_of_a_resync() {
     let (fake, store, account) = synced("resync-delete", 12, 200);

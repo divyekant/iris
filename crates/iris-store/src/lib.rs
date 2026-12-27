@@ -140,6 +140,23 @@ macro_rules! draft_or_copy {
     };
 }
 
+/// SQL: the row ID that a message had before the cleanup deleted its row, or NULL
+/// (`message_past`). `$a` is the account and `$p` the provider ID. Each insert of a message takes
+/// it, so the order of the row IDs is the order in which the mails came the first time. A
+/// message that has a row, also one with a new provider ID ([`rebind`]), keeps that row.
+#[macro_export]
+macro_rules! past_id {
+    ($a:literal, $p:literal) => {
+        concat!(
+            "(SELECT p.id FROM message_past p WHERE p.account_id = ",
+            $a,
+            " AND p.provider_id = ",
+            $p,
+            " AND NOT EXISTS (SELECT 1 FROM message o WHERE o.id = p.id))"
+        )
+    };
+}
+
 /// SQL: the message `$m` is of an account in state `removing` or
 /// `removed` (docs/specs/2026-11-24-remove-account.md). Its mail goes, so no
 /// reader passes it on: understanding and the workspace of a job skip it.
@@ -309,6 +326,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("schema_85.sql"),
     include_str!("schema_86.sql"),
     include_str!("schema_87.sql"),
+    include_str!("schema_88.sql"),
     include_str!("schema_89.sql"),
 ];
 
@@ -966,7 +984,8 @@ impl Store {
     /// labels, headers and clean text. A message that the store has gets the
     /// new values and keeps its ID. A message that was gone comes back, and
     /// its `understood_at` is cleared, so understanding runs on it again
-    /// (specification 1, section 4.4). A message with a new `content_sha256`
+    /// (specification 1, section 4.4). A message whose row the cleanup deleted
+    /// gets its old ID (`message_past`). A message with a new `content_sha256`
     /// loses its old clean text and its `understood_at`, and so does a
     /// message that gets or loses the label `SENT` or `DRAFT`. A message with the
     /// same content and an empty header keeps its saved header. Gives the row
@@ -988,9 +1007,11 @@ impl Store {
                 "DELETE FROM body WHERE message_id = (SELECT id FROM message
                    WHERE account_id = ?1 AND provider_id = ?2 AND content_sha256 IS NOT ?3)",
             )?;
-            let mut message = tx.prepare_cached(
-                "INSERT INTO message(account_id, thread_id, provider_id, content_sha256, size, internal_date, fetched_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, coalesce(?7, iif(?4 IS NULL, NULL, unixepoch() * 1000)))
+            let mut message = tx.prepare_cached(concat!(
+                "INSERT INTO message(id, account_id, thread_id, provider_id, content_sha256, size, internal_date, fetched_at)
+                 VALUES (",
+                past_id!("?1", "?3"),
+                ", ?1, ?2, ?3, ?4, ?5, ?6, coalesce(?7, iif(?4 IS NULL, NULL, unixepoch() * 1000)))
                  ON CONFLICT(account_id, provider_id) DO UPDATE SET
                    thread_id = excluded.thread_id, content_sha256 = excluded.content_sha256,
                    size = excluded.size, internal_date = excluded.internal_date,
@@ -999,7 +1020,7 @@ impl Store {
                      AND content_sha256 IS excluded.content_sha256 THEN understood_at END,
                    gone_at = NULL
                  RETURNING id",
-            )?;
+            ))?;
             // Only the rows that differ change, so the triggers on
             // message_label (SENT and DRAFT clear `understood_at`) see only
             // real changes.

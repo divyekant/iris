@@ -200,6 +200,60 @@ fn a_watch_needs_a_valid_text_and_a_free_place() {
     assert_eq!(store.watches().unwrap().len() as i64, WAIT_MAX);
 }
 
+/// Undo is on offer exactly when it works (issue #1457). "Done" ends each watch of a mail, and
+/// Undo brings all of them back. They wait again when the mail is hostile now.
+#[test]
+fn undo_is_on_offer_when_each_watch_of_the_mail_has_a_place() {
+    let dir = TempDir::new("group");
+    let (store, acc) = setup(&dir);
+    let group = ["ana", "visa"].map(|w| store.add_watch(w, NOW).unwrap());
+    let mail = put(&store, acc, msg("a", NOW, &["INBOX"], "Visa", true));
+    store.check_watches(NOW).unwrap();
+    let can = |id| {
+        let got = store.read(|c| iris_store::can_restore_watch(c, id));
+        got.unwrap().unwrap()
+    };
+    let mut others: i64 = 0;
+    for (hostile, room) in [(false, 0), (true, 2)] {
+        if hostile {
+            store
+                .write(|tx| {
+                    Ok(tx.execute(
+                        "INSERT INTO message_label(message_id, label_id)
+                         SELECT ?1, id FROM label WHERE provider_id = 'SPAM'",
+                        [mail],
+                    )?)
+                })
+                .unwrap();
+        }
+        for waiting in WAIT_MAX - 3..=WAIT_MAX {
+            for other in others..waiting {
+                store.add_watch(&format!("other{other}"), NOW).unwrap();
+            }
+            others = others.max(waiting);
+            for id in group {
+                store.end_watch(id, Some(7), Some(mail)).unwrap();
+                let works = others + room <= WAIT_MAX;
+                assert_eq!(can(id), works, "{others} others, hostile: {hostile}");
+                assert_eq!(store.restore_watch(id).is_ok(), works);
+                if !works {
+                    break;
+                }
+            }
+            store.end_watch(group[0], Some(7), Some(mail)).unwrap();
+            // The other watches go for the next round.
+            if !hostile && waiting == WAIT_MAX {
+                for w in store.watches().unwrap() {
+                    if !group.contains(&w.id) {
+                        store.remove_watch(w.id, None).unwrap();
+                    }
+                }
+                others = 0;
+            }
+        }
+    }
+}
+
 /// One mail gives one notice, so the same words have one watch that waits,
 /// also when two windows start it at the same moment.
 #[test]
@@ -721,6 +775,27 @@ fn the_cleanup_of_the_gone_message_keeps_the_notice() {
     let got = store.watch(w).unwrap().unwrap();
     assert_eq!((got.message, got.arrived_at), (Some(m), Some(NOW)));
     assert_eq!(store.check_watches(NOW).unwrap(), [], "no second notice");
+}
+
+/// A mail that was here before the watch is no new arrival, also when the cleanup deleted its row
+/// and it comes back.
+#[test]
+fn a_mail_from_before_the_watch_that_comes_back_gives_no_notice() {
+    let dir = TempDir::new("back");
+    let (store, acc) = setup(&dir);
+    let mail = || msg("a", NOW - 60_000, &["INBOX"], "Visa letter", true);
+    put(&store, acc, msg("first", NOW, &["INBOX"], "Other", true));
+    let id = put(&store, acc, mail());
+    store
+        .write(|tx| Ok(tx.execute("UPDATE message SET gone_at = 1 WHERE id = ?1", [id])?))
+        .unwrap();
+    let cleaned = store.clean_gone(2 + iris_store::GONE_KEEP_MS).unwrap();
+    assert_eq!(cleaned.unwrap().tombstones, 1);
+    let w = store.add_watch("visa", NOW).unwrap();
+    assert_eq!(put(&store, acc, mail()), id);
+    assert_eq!(store.check_watches(NOW).unwrap(), []);
+    let b = put(&store, acc, msg("b", NOW, &["INBOX"], "Visa letter", true));
+    assert_eq!(store.check_watches(NOW).unwrap(), [(w, b)]);
 }
 
 #[test]
