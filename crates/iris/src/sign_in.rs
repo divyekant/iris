@@ -1,11 +1,13 @@
 //! The sign-in to a mailbox from the page
 //! (docs/specs/2026-12-27-sign-in-from-the-page.md).
 //!
-//! [`imap`] has the two calls of an IMAP account. This module has what each
-//! sign-in needs: the refusals, and the result of a save. No answer and no
-//! text here holds a token, a password or a client secret.
+//! [`imap`] has the two calls of an IMAP account, and [`provider`] the sign-in
+//! at Google or Microsoft. This module has what both need: the refusals, and
+//! the result of a save. No answer and no text here holds a token, a
+//! password, a client secret or a part of the query of a redirect.
 
 pub mod imap;
+pub mod provider;
 
 use axum::body::Bytes;
 use axum::http::StatusCode;

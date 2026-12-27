@@ -1,6 +1,11 @@
 //! The sign-in to a mailbox from the page
 //! (docs/specs/2026-12-27-sign-in-from-the-page.md): the failure list, on the
 //! routes of the engine over HTTP, and the first sync of the real program.
+//!
+//! One fake provider serves all tests. The code of a redirect is
+//! `<what>.<address>`: `what` says how the token endpoint answers, and the
+//! access token is the address, which the fake mail API gives back. So the
+//! tests share no state, also when they run at the same time.
 
 mod common;
 
@@ -8,7 +13,7 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::path::Path;
 use std::process::{Command, Stdio};
-use std::sync::Arc;
+use std::sync::{Arc, Barrier, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use iris_fakegmail::FakeGmail;
@@ -17,8 +22,119 @@ use iris_store::Store;
 use iris_synth::Mailbox;
 use serde_json::{json, Value};
 
+const APP: &str = "11111111-2222-3333-4444-555555555555";
 /// Less than the 60 seconds of the schedule.
 const LIMIT: Duration = Duration::from_secs(30);
+
+/// The forms of the token requests that carried a code.
+static CALLS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+/// Reads one request: the first line and the headers, and the body.
+fn request(s: &mut BufReader<TcpStream>) -> (String, String) {
+    let (mut head, mut length) = (String::new(), 0);
+    loop {
+        let mut line = String::new();
+        if s.read_line(&mut line).unwrap_or(0) == 0 || line == "\r\n" {
+            break;
+        }
+        if let Some(v) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+            length = v.trim().parse().unwrap();
+        }
+        head.push_str(&line);
+    }
+    let mut body = vec![0; length];
+    s.read_exact(&mut body).unwrap();
+    (head, String::from_utf8(body).unwrap())
+}
+
+/// The fake provider: the token endpoint, Gmail and Graph. `None` closes the
+/// connection with no answer.
+fn provider(head: &str, body: &str) -> Option<(u16, Value)> {
+    if head.starts_with("POST /token") {
+        let code = body.split('&').find_map(|p| p.strip_prefix("code="));
+        let Some(code) = code else {
+            return Some((400, json!({ "error": "invalid_grant" })));
+        };
+        CALLS.lock().unwrap().push(body.to_string());
+        let code = code.replace("%40", "@");
+        let (what, address) = code.split_once('.').unwrap();
+        let scope = match what {
+            "write" => iris_auth::WRITE_SCOPE,
+            "outlook" => iris_auth::MICROSOFT_SCOPE,
+            "noscope" => "openid",
+            _ => iris_auth::SCOPE,
+        };
+        return match what {
+            "refused" => Some((400, json!({ "error": "invalid_grant" }))),
+            "drop" => None,
+            _ => {
+                if what == "slow" {
+                    std::thread::sleep(Duration::from_millis(700));
+                }
+                let mut v = json!({
+                    "access_token": address, "expires_in": 3600, "scope": scope,
+                    "refresh_token": format!("secret-refresh-{address}"),
+                });
+                if what == "testing" {
+                    v["refresh_token_expires_in"] = json!(604_800);
+                }
+                Some((200, v))
+            }
+        };
+    }
+    let address = head
+        .lines()
+        .find_map(|l| {
+            l.to_ascii_lowercase()
+                .strip_prefix("authorization: bearer ")
+                .map(str::to_string)
+        })
+        .unwrap_or_default();
+    if address == "off@example.com" {
+        let reason = json!([{ "reason": "accessNotConfigured" }]);
+        return Some((
+            403,
+            json!({ "error": { "code": 403, "message": "off", "errors": reason } }),
+        ));
+    }
+    Some((
+        200,
+        json!({
+            "emailAddress": address, "messagesTotal": 0, "threadsTotal": 0, "historyId": "1",
+            "mail": address, "userPrincipalName": address, "id": "u",
+        }),
+    ))
+}
+
+/// Starts the fake provider one time, and points this process to it.
+fn fakes() {
+    static ONE: OnceLock<()> = OnceLock::new();
+    ONE.get_or_init(|| {
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", l.local_addr().unwrap());
+        std::env::set_var("IRIS_TEST_TOKEN_URI", format!("{url}/token"));
+        std::env::set_var("IRIS_TEST_GMAIL_URL", format!("{url}/gmail/v1"));
+        std::env::set_var("IRIS_TEST_GRAPH_URL", format!("{url}/v1.0"));
+        std::env::set_var("IRIS_TEST_IMAP_PLAIN", "1");
+        std::thread::spawn(move || {
+            for s in l.incoming() {
+                std::thread::spawn(move || {
+                    let mut s = BufReader::new(s.unwrap());
+                    let (head, body) = request(&mut s);
+                    let Some((status, v)) = provider(&head, &body) else {
+                        return;
+                    };
+                    let v = v.to_string();
+                    let _ = write!(
+                        s.get_mut(),
+                        "HTTP/1.1 {status} X\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{v}",
+                        v.len()
+                    );
+                });
+            }
+        });
+    });
+}
 
 struct Iris {
     addr: SocketAddr,
@@ -28,8 +144,7 @@ struct Iris {
 
 /// The routes of the real engine on a new store, with no sync.
 fn iris(name: &str) -> Iris {
-    // The fake IMAP server has no TLS. Each test sets the same value.
-    std::env::set_var("IRIS_TEST_IMAP_PLAIN", "1");
+    fakes();
     let store = Arc::new(Store::open(&common::data_dir(&format!("page-{name}"))).unwrap());
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -63,7 +178,12 @@ fn http(addr: SocketAddr, line: &str, headers: &str, body: &str) -> (u16, String
     let mut answer = String::new();
     s.read_to_string(&mut answer).unwrap();
     // No answer holds a secret, in any test.
-    for secret in [common::CLIENT_SECRET, common::REFRESH, PASSWORD] {
+    for secret in [
+        "secret-refresh",
+        common::CLIENT_SECRET,
+        common::REFRESH,
+        PASSWORD,
+    ] {
         assert!(!answer.contains(secret), "{line}: {answer}");
     }
     let (head, body) = answer.split_once("\r\n\r\n").unwrap();
@@ -83,6 +203,50 @@ impl Iris {
         (status, serde_json::from_str(&body).unwrap_or(Value::Null))
     }
 
+    /// Starts a sign-in: its ID, and the query of the address to open.
+    fn start(&self, body: Value) -> SignIn {
+        let (status, v) = self.call("POST /api/sign-ins", body);
+        assert_eq!(status, 200, "{v}");
+        let url = v["url"].as_str().unwrap().to_string();
+        let param = |name: &str| {
+            let text = url
+                .split(['?', '&'])
+                .find_map(|p| p.strip_prefix(&format!("{name}=")))
+                .unwrap_or_default();
+            text.replace("%3A", ":")
+                .replace("%2F", "/")
+                .replace("%40", "@")
+        };
+        SignIn {
+            id: v["id"].as_str().unwrap().into(),
+            state: param("state"),
+            redirect: param("redirect_uri"),
+            scope: param("scope"),
+            hint: param("login_hint"),
+        }
+    }
+
+    fn gmail(&self) -> SignIn {
+        self.start(json!({ "provider": "gmail", "client": common::client_json() }))
+    }
+
+    /// The browser comes back from the provider.
+    fn back(&self, query: &str) -> (u16, String, String) {
+        let host = format!("host: {}\r\n", self.addr);
+        http(
+            self.addr,
+            &format!("GET /oauth/callback?{query}"),
+            &host,
+            "",
+        )
+    }
+
+    fn state(&self, id: &str) -> Value {
+        let (status, v) = self.call(&format!("GET /api/sign-ins/{id}"), Value::Null);
+        assert_eq!(status, 200, "{v}");
+        v
+    }
+
     /// `(id, address, state, sealed)` of each account.
     fn accounts(&self) -> Vec<(i64, String, String, Vec<u8>)> {
         self.store
@@ -95,6 +259,454 @@ impl Iris {
             })
             .unwrap()
     }
+
+    /// Adds a Gmail account through the page. Gives its row ID.
+    fn add(&self, what: &str, address: &str) -> i64 {
+        let s = self.gmail();
+        self.back(&s.good(what, address));
+        let v = self.state(&s.id);
+        assert_eq!(v["state"], "done", "{v}");
+        v["account"].as_i64().unwrap()
+    }
+}
+
+struct SignIn {
+    id: String,
+    state: String,
+    redirect: String,
+    scope: String,
+    hint: String,
+}
+
+impl SignIn {
+    fn good(&self, what: &str, address: &str) -> String {
+        format!("state={}&code={what}.{address}&scope=x", self.state)
+    }
+}
+
+/// How often a code went to the token endpoint.
+fn exchanges(code: &str) -> usize {
+    let code = format!("code={}&", code.replace('@', "%40"));
+    CALLS
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|c| c.contains(&code))
+        .count()
+}
+
+#[test]
+fn a_new_account_needs_only_the_calls_of_the_page() {
+    let i = iris("new");
+    let s = i.gmail();
+    assert_eq!(s.redirect, format!("http://{}/oauth/callback", i.addr));
+    assert_eq!(s.scope, iris_auth::SCOPE);
+    assert_eq!(i.state(&s.id)["state"], "waits");
+    let (status, head, page) = i.back(&s.good("testing", "new@example.com"));
+    assert_eq!(status, 200, "{page}");
+    assert!(
+        page.contains("Iris is connected to new@example.com."),
+        "{page}"
+    );
+    assert!(
+        !page.contains("<script") && !page.contains(&s.state),
+        "{page}"
+    );
+    for h in [
+        "cache-control: no-store",
+        "referrer-policy: no-referrer",
+        "x-content-type-options: nosniff",
+        "content-security-policy: default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'",
+    ] {
+        assert!(head.contains(h), "{h}: {head}");
+    }
+    let v = i.state(&s.id);
+    let row = &i.accounts()[0];
+    assert_eq!(
+        (v["state"].as_str(), v["account"].as_i64()),
+        (Some("done"), Some(row.0))
+    );
+    assert_eq!(
+        (v["address"].as_str(), v["testing"].as_bool()),
+        (Some("new@example.com"), Some(true))
+    );
+    assert_eq!(
+        (row.1.as_str(), row.2.as_str()),
+        ("new@example.com", "read_only")
+    );
+    // A reload of the page exchanges nothing again.
+    let (status, _, again) = i.back(&s.good("testing", "new@example.com"));
+    assert_eq!((status, again), (200, page));
+    assert_eq!(exchanges("testing.new@example.com"), 1);
+}
+
+#[test]
+fn an_outlook_account_comes_back_to_localhost() {
+    let i = iris("outlook");
+    let s = i.start(json!({ "provider": "outlook", "client_id": APP }));
+    assert_eq!(
+        s.redirect,
+        format!("http://localhost:{}/oauth/callback", i.addr.port())
+    );
+    let host = format!("host: localhost:{}\r\n", i.addr.port());
+    let line = format!(
+        "GET /oauth/callback?{}",
+        s.good("outlook", "dana@example.org")
+    );
+    assert_eq!(http(i.addr, &line, &host, "").0, 200);
+    let v = i.state(&s.id);
+    assert_eq!(
+        (v["state"].as_str(), v["provider"].as_str()),
+        (Some("done"), Some("outlook")),
+        "{v}"
+    );
+    // Its sign-in again uses the same app, with the address as a hint.
+    let again = i.start(json!({ "account": v["account"] }));
+    assert_eq!(again.hint, "dana@example.org");
+}
+
+/// No query but the right one changes a sign-in: random changes of a good
+/// query, with a fixed seed.
+#[test]
+fn a_wrong_state_changes_nothing() {
+    let i = iris("state");
+    let s = i.gmail();
+    let good = s.good("read", "x@example.com");
+    let mut seed = 0x9e37_79b9_u32;
+    let mut next = |n: usize| {
+        seed ^= seed << 13;
+        seed ^= seed >> 17;
+        seed ^= seed << 5;
+        seed as usize % n
+    };
+    let mut bad = vec![
+        String::new(),
+        "code=read.x@example.com".into(),
+        format!("state={}", s.state),
+        format!("state={0}&state={0}x&code=read.x@example.com", s.state),
+        format!("state=x&{good}"),
+        format!("state=&{}", &good[6..]),
+        format!("{good}&code=read.y@example.com"),
+        format!("{good}&error=access_denied"),
+        format!("state={}&code=", s.state),
+        format!("state={}&error=", s.state),
+        format!("{good}&pad={}", "x".repeat(8 * 1024)),
+    ];
+    let state = good.find('&').unwrap();
+    for _ in 0..150 {
+        let mut q = good.clone().into_bytes();
+        // One change in the value of the state: another letter, or one less.
+        let at = 6 + next(state - 6);
+        match next(2) {
+            0 => drop(q.remove(at)),
+            _ => q[at] = if q[at] == b'A' { b'B' } else { b'A' },
+        }
+        bad.push(String::from_utf8(q).unwrap());
+    }
+    for q in &bad {
+        let (status, _, page) = i.back(q);
+        assert_eq!(status, 400, "{q}: {page}");
+    }
+    assert_eq!(i.state(&s.id)["state"], "waits");
+    assert!(i.accounts().is_empty());
+    // Another host never reaches the sign-in.
+    let line = format!("GET /oauth/callback?{good}");
+    for host in ["host: evil.example\r\n", ""] {
+        let status = http(i.addr, &line, host, "").0;
+        assert!([400, 403].contains(&status), "{host}: {status}");
+    }
+    // A refusal has the headers of each answer too.
+    let own = format!("host: {}\r\n", i.addr);
+    for (line, host, status) in [
+        (line.as_str(), "host: evil.example\r\n", 403),
+        ("POST /oauth/callback", own.as_str(), 405),
+        ("GET /oauth/callback", own.as_str(), 400),
+    ] {
+        let (got, headers, _) = http(i.addr, line, host, "");
+        let headers = headers.to_lowercase();
+        assert_eq!(got, status, "{line}");
+        assert!(headers.contains("cache-control: no-store"), "{headers}");
+        assert!(
+            headers.contains("x-content-type-options: nosniff"),
+            "{headers}"
+        );
+    }
+    assert_eq!(i.state(&s.id)["state"], "waits");
+    // And each call needs the bearer token.
+    let host = format!("host: {}\r\n", i.addr);
+    for line in [
+        "POST /api/sign-ins".to_string(),
+        format!("GET /api/sign-ins/{}", s.id),
+        format!("POST /api/sign-ins/{}/answer", s.id),
+        format!("POST /api/sign-ins/{}/cancel", s.id),
+        "POST /api/accounts/imap".into(),
+        "POST /api/accounts/1/password".into(),
+    ] {
+        assert_eq!(http(i.addr, &line, &host, "{}").0, 401, "{line}");
+    }
+    assert_eq!(i.back(&good).0, 200);
+    assert_eq!(i.state(&s.id)["state"], "done");
+}
+
+/// Each way to fail saves nothing, says why, and can start again with no
+/// file.
+#[test]
+fn a_sign_in_that_fails_saves_nothing() {
+    let i = iris("fails");
+    let cases = [
+        ("error=access_denied", "you did not agree"),
+        ("error=%3Cb%3Eserver_error", "Google stopped the sign-in"),
+        ("code=refused.f@example.com", "too old or was used before"),
+        ("code=drop.f@example.com", "no clear answer"),
+        ("code=noscope.f@example.com", "did not get read access"),
+        ("code=read.off@example.com", "The Gmail API is off"),
+    ];
+    let mut s = i.gmail();
+    for (answer, text) in cases {
+        let (status, _, page) = i.back(&format!("state={}&{answer}", s.state));
+        assert_eq!(status, 200);
+        assert!(
+            page.contains(text) && !page.contains("<b>"),
+            "{answer}: {page}"
+        );
+        let v = i.state(&s.id);
+        assert_eq!(v["state"], "failed", "{answer}: {v}");
+        assert!(v["why"].as_str().unwrap().contains(text), "{answer}: {v}");
+        assert!(i.accounts().is_empty(), "{answer}");
+        let next = i.start(json!({ "again": s.id }));
+        assert!(next.state != s.state && next.id != s.id);
+        s = next;
+    }
+    // Iris never sends a code a second time.
+    assert_eq!(exchanges("drop.f@example.com"), 1);
+    i.back(&s.good("read", "f@example.com"));
+    assert_eq!(i.state(&s.id)["state"], "done");
+    let (status, _) = i.call("POST /api/sign-ins", json!({ "again": s.id }));
+    assert_eq!(status, 409, "it did not fail");
+}
+
+#[test]
+fn a_body_that_is_not_one_of_the_forms_is_refused() {
+    let i = iris("body");
+    let file = common::client_json();
+    for body in [
+        json!({}),
+        json!([]),
+        json!({ "provider": "gmail" }),
+        json!({ "provider": "imap", "client": file }),
+        json!({ "provider": "gmail", "client": file, "account": 1 }),
+        json!({ "provider": "gmail", "client": file, "typo": 1 }),
+        json!({ "provider": "gmail", "client": "secret-refresh is no client" }),
+        json!({ "provider": "gmail", "client": r#"{"web":{}}"# }),
+        json!({ "provider": "outlook", "client_id": "secret-refresh" }),
+        json!({ "provider": "outlook", "client_id": APP, "tenant": "evil.example/x" }),
+        json!({ "account": 1, "again": "x" }),
+    ] {
+        let (status, v) = i.call("POST /api/sign-ins", body.clone());
+        assert_eq!(status, 400, "{body}: {v}");
+        assert!(v["error"].is_string(), "{body}: {v}");
+    }
+    let big = json!({ "provider": "gmail", "client": "x".repeat(64 * 1024) });
+    assert_eq!(i.call("POST /api/sign-ins", big).0, 413);
+    assert_eq!(i.call("POST /api/sign-ins", json!({ "account": 1 })).0, 409);
+    assert_eq!(i.call("POST /api/sign-ins", json!({ "again": "x" })).0, 404);
+    assert_eq!(i.call("GET /api/sign-ins/x", Value::Null).0, 404);
+}
+
+/// One answer is used one time: two redirects at the same time, and the paste
+/// with the redirect.
+#[test]
+fn one_answer_is_exchanged_one_time() {
+    let i = iris("twice");
+    let s = i.gmail();
+    let start = Barrier::new(3);
+    std::thread::scope(|t| {
+        for paste in [false, false, true] {
+            let (i, s, start) = (&i, &s, &start);
+            t.spawn(move || {
+                let q = s.good("slow", "two@example.com");
+                start.wait();
+                if paste {
+                    let address = format!("{}?{q}", s.redirect);
+                    let line = format!("POST /api/sign-ins/{}/answer", s.id);
+                    let (status, v) = i.call(&line, json!({ "address": address }));
+                    assert_eq!(status, 200, "{v}");
+                    assert!(
+                        ["checks", "done"].contains(&v["state"].as_str().unwrap()),
+                        "{v}"
+                    );
+                } else {
+                    let (status, _, page) = i.back(&q);
+                    assert_eq!(status, 200, "{page}");
+                }
+            });
+        }
+    });
+    assert_eq!(exchanges("slow.two@example.com"), 1);
+    assert_eq!(i.state(&s.id)["state"], "done");
+    assert_eq!(i.accounts().len(), 1);
+}
+
+#[test]
+fn a_pasted_address_is_for_its_own_sign_in() {
+    let i = iris("paste");
+    let (a, b) = (i.gmail(), i.gmail());
+    let line = format!("POST /api/sign-ins/{}/answer", a.id);
+    let of = |s: &SignIn| format!("{}?{}", s.redirect, s.good("read", "p@example.com"));
+    for bad in [
+        "".to_string(),
+        a.redirect.clone(),
+        "https://example.com/?a=b".into(),
+        of(&b),
+    ] {
+        assert_eq!(i.call(&line, json!({ "address": bad })).0, 400, "{bad}");
+    }
+    assert_eq!(
+        (&i.state(&a.id)["state"], &i.state(&b.id)["state"]),
+        (&json!("waits"), &json!("waits"))
+    );
+    let (status, v) = i.call(&line, json!({ "address": format!(" {}\n", of(&a)) }));
+    assert_eq!((status, v["state"].as_str()), (200, Some("done")), "{v}");
+    // A cancel ends a sign-in that waits, and no other.
+    assert_eq!(
+        i.call(&format!("POST /api/sign-ins/{}/cancel", a.id), Value::Null)
+            .0,
+        409
+    );
+    assert_eq!(
+        i.call(&format!("POST /api/sign-ins/{}/cancel", b.id), Value::Null)
+            .0,
+        200
+    );
+    assert_eq!(i.back(&b.good("read", "q@example.com")).0, 400);
+    assert_eq!(i.accounts().len(), 1);
+}
+
+#[test]
+fn a_new_account_never_changes_an_account_that_is_there() {
+    let i = iris("there");
+    let id = i.add("read", "t@example.com");
+    let before = i.accounts();
+    let s = i.start(json!({ "provider": "gmail", "client": common::client_json(), "write": true }));
+    assert_eq!(s.scope, iris_auth::WRITE_SCOPE);
+    let (_, _, page) = i.back(&s.good("write", "t@example.com"));
+    assert!(
+        page.contains("Iris has the account t@example.com already."),
+        "{page}"
+    );
+    let v = i.state(&s.id);
+    assert_eq!(
+        (v["state"].as_str(), v["account"].as_i64()),
+        (Some("failed"), Some(id))
+    );
+    assert_eq!(i.accounts(), before);
+
+    // Two sign-ins for one new mailbox at the same time make one account.
+    let two = [i.gmail(), i.gmail()];
+    let start = Barrier::new(2);
+    std::thread::scope(|t| {
+        for s in &two {
+            let (i, start) = (&i, &start);
+            t.spawn(move || {
+                start.wait();
+                i.back(&s.good("slow", "race@example.com"));
+            });
+        }
+    });
+    let ends: Vec<Value> = two.iter().map(|s| i.state(&s.id)).collect();
+    let made = i.accounts().last().unwrap().0;
+    assert_eq!(i.accounts().len(), 2);
+    assert_eq!(
+        ends.iter().filter(|v| v["state"] == "done").count(),
+        1,
+        "{ends:?}"
+    );
+    assert!(ends.iter().all(|v| v["account"] == made), "{ends:?}");
+}
+
+#[test]
+fn a_sign_in_again_keeps_the_client_the_access_and_the_mailbox() {
+    let i = iris("again");
+    let id = i.add("read", "a@example.com");
+    let read = i.start(json!({ "account": id }));
+    assert_eq!(
+        (read.scope.as_str(), read.hint.as_str()),
+        (iris_auth::SCOPE, "a@example.com")
+    );
+    // A page that opens two times has one sign-in.
+    assert_eq!(i.start(json!({ "account": id })).id, read.id);
+    let write = i.start(json!({ "account": id, "write": true }));
+    assert_ne!(write.id, read.id);
+    assert_eq!(write.scope, iris_auth::WRITE_SCOPE);
+
+    // Another mailbox: nothing changes.
+    let before = i.accounts();
+    i.back(&write.good("write", "b@example.com"));
+    let v = i.state(&write.id);
+    assert_eq!(
+        v["why"],
+        "You signed in as b@example.com. This account is a@example.com."
+    );
+    assert_eq!(i.accounts(), before);
+
+    let write = i.start(json!({ "again": write.id }));
+    i.back(&write.good("write", "A@example.com"));
+    assert_eq!(i.state(&write.id)["state"], "done");
+    let after = i.accounts();
+    assert_eq!(
+        (after.len(), after[0].0, after[0].2.as_str()),
+        (1, id, "ok")
+    );
+    // The older sign-in ends now. It has read access only, so it changes nothing.
+    i.back(&read.good("read", "a@example.com"));
+    let v = i.state(&read.id);
+    assert_eq!((&v["state"], &v["account"]), (&json!("failed"), &json!(id)));
+    assert!(v["why"].as_str().unwrap().contains("that sign-in stays"));
+    assert_eq!(i.accounts(), after);
+    // The other order: the sign-in with write access ends last, and counts.
+    let other = i.add("read", "o@example.com");
+    let read = i.start(json!({ "account": other }));
+    let write = i.start(json!({ "account": other, "write": true }));
+    for (s, access, state) in [(&read, "read", "read_only"), (&write, "write", "ok")] {
+        i.back(&s.good(access, "o@example.com"));
+        assert_eq!(i.state(&s.id)["state"], "done");
+        assert_eq!(i.accounts()[1].2, state);
+    }
+    // From now on, a sign-in again asks for write access with no word.
+    let next = i.start(json!({ "account": id }));
+    assert_eq!(next.scope, iris_auth::WRITE_SCOPE);
+
+    // The command saved another sign-in in the meantime: the last one counts.
+    i.store
+        .renew_account_secret(id, b"of the command", "ok")
+        .unwrap();
+    i.back(&next.good("write", "a@example.com"));
+    assert_eq!(i.state(&next.id)["state"], "done");
+    assert!(i.accounts()[0].3 != b"of the command");
+}
+
+#[test]
+fn a_removed_account_does_not_come_back() {
+    let i = iris("removed");
+    let id = i.add("read", "r@example.com");
+    let s = i.start(json!({ "account": id }));
+    i.store
+        .write(|tx| {
+            tx.execute(
+                "UPDATE account SET state = 'removing', token = NULL WHERE id = ?1",
+                [id],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+    i.back(&s.good("read", "r@example.com"));
+    let v = i.state(&s.id);
+    assert!(
+        v["why"].as_str().unwrap().contains("not in Iris any more"),
+        "{v}"
+    );
+    let row = &i.accounts()[0];
+    assert_eq!((row.2.as_str(), row.3.len()), ("removing", 0));
 }
 
 #[test]
@@ -161,7 +773,11 @@ fn an_imap_account_needs_only_the_calls_of_the_page() {
     let (status, v) = i.call(&line, json!({ "password": PASSWORD }));
     assert_eq!((status, v["account"].as_i64()), (200, Some(id)), "{v}");
     assert_ne!(i.accounts()[0].3, before[0].3, "a new seal");
-    // The password call is for an IMAP account only.
+    // The password call is for IMAP only, and the sign-in for the others.
+    assert_eq!(
+        i.call("POST /api/sign-ins", json!({ "account": id })).0,
+        409
+    );
     assert_eq!(
         i.call("POST /api/accounts/99/password", json!({ "password": "x" }))
             .0,
@@ -381,4 +997,27 @@ fn a_new_password_starts_a_new_connection() {
     std::thread::sleep(Duration::from_secs(3));
     assert_eq!(logins(), 4, "{:?}", fake.commands());
     assert!(!p.end().contains(PASSWORD));
+}
+
+/// A sign-in with only calls of the page: the mail comes, and the log of the
+/// engine holds no secret.
+#[test]
+fn the_program_copies_the_mail_after_a_sign_in_in_the_page() {
+    let fake = FakeGmail::start(Mailbox::new(7, 5)).unwrap();
+    let tokens = common::token_server();
+    let dir = common::data_dir("page-program");
+    let p = Program::start(&dir, &fake.base_url(), &tokens.uri);
+    let s = p.page.gmail();
+    let (status, _, page) = p.page.back(&format!("state={}&code=fake-code", s.state));
+    assert_eq!(status, 200, "{page}");
+    p.wait_for_mail(5);
+    let log = p.end();
+    for secret in [
+        common::REFRESH,
+        common::CLIENT_SECRET,
+        "fake-code",
+        s.state.as_str(),
+    ] {
+        assert!(!log.contains(secret), "{log}");
+    }
 }
