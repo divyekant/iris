@@ -55,8 +55,8 @@ export const LISTS: Record<string, { none: string; shelves: Shelf[] }> = {
 
 /** A shelf with the things that Iris read for it. The first `most` of them are the rows. `more`: the engine has more than these. */
 export type Shown = { title: string; items: Item[]; most: number; more: boolean; fold: boolean; /** Rows that are no items. */ things?: Thing[] };
-/** `mailed`: the day when the mail of each thing arrived. `bundles`: what the rules put together when Iris read the list. */
-export type Answer = { shelves: Shown[]; mailed: Mailed; bundles: Bundle[] };
+/** `mailed`: the day when the mail of each thing arrived. `grouped` changes when a letter goes into a group or leaves it. */
+export type Answer = { shelves: Shown[]; mailed: Mailed; grouped?: string };
 
 /** Read the list `name`. `rows` says how many rows each shelf shows. All shelves come from one answer, so a thing stands on one of them only. */
 export async function read(name: string, rows: Record<string, number>): Promise<Answer> {
@@ -64,13 +64,13 @@ export async function read(name: string, rows: Record<string, number>): Promise<
   const most = ({ title }: Shelf) => rows[title] ?? FIRST;
   // One thing more than the rows says that there are more.
   const ask = shelves.filter((s) => s.name !== GROUPED).map((s) => most(s) + 1);
-  const { shelves: got, mailed, duplicates, bundles = [] } = await get<FullList>(`lists/${name}?rows=${ask.join(",")}`);
+  const { shelves: got, mailed, duplicates, bundles = [], grouped } = await get<FullList>(`lists/${name}?rows=${ask.join(",")}`);
   const shown = shelves.map((s): Shown => {
     const things = s.name === GROUPED ? bundles.map(bundle) : undefined;
     const items = listed({ items: got.find((g) => g.name === s.name)?.items ?? [], duplicates });
     return { title: s.title, items, things, most: most(s), more: (things ?? items).length > most(s), fold: !!s.fold };
   });
-  return { shelves: shown, mailed, bundles };
+  return { shelves: shown, mailed, grouped };
 }
 
 /** The time of a code can end while the list is open. Then it goes to the shelf of what is over, to its place by the date of its mail. */
@@ -99,9 +99,6 @@ export const short = (answer: Answer, now: Date): string[] => {
   return answer.shelves.filter((s, i) => !s.fold && s.more && s.items.length > after[i].items.length).map((s) => s.title);
 };
 
-/** What stands in each group: `takes` names its letters. The words of a thing can change, and the group is still the same. */
-const together = ({ bundles }: Answer) => JSON.stringify(bundles.map((b) => [b.rule, b.count, b.takes]));
-
 /**
  * The list with the next rows of these shelves, from a newer answer. Each row that the person sees keeps its place, also
  * when its thing changed since. The new rows go to the end of their shelf, and no other shelf gets a row.
@@ -110,7 +107,7 @@ const together = ({ bundles }: Answer) => JSON.stringify(bundles.map((b) => [b.r
  * only in the newer answer, so the press shows that one.
  */
 export function grown(old: Answer, fresh: Answer, titles: string[], now = new Date()): Answer {
-  if (together(old) !== together(fresh)) return fresh;
+  if (old.grouped !== fresh.grouped) return fresh;
   const before = ended(old, now);
   const seen = new Set(before.flatMap((s) => s.items.slice(0, s.most).map((i) => i.id)));
   // The clock of the engine can be late, and then a code that is over here is still on its shelf there.
@@ -129,8 +126,8 @@ export function grown(old: Answer, fresh: Answer, titles: string[], now = new Da
 }
 
 const ENDS: Record<string, string> = { declined: "You said no", cancelled: "Not needed" };
-/** The row of a thing on its shelf. */
-function thing(item: Listed, mailed: Mailed, now: Date): Thing {
+/** The row of a thing on its shelf, or in the results of a search. */
+export function thing(item: Listed, mailed: Mailed, now: Date): Thing {
   // The mark has a line of its own, so the row keeps its person, its day and its chip.
   if (item.again) return { ...thing({ ...item, again: false }, mailed, now), note: AGAIN };
   if (item.status === "deferred") return { ...row(item, now), chip: back(item.deferred_until ?? "", now) };
