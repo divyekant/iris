@@ -54,7 +54,7 @@ test("Activity shows what waits, what leaves, the jobs and what happened, and ea
   for (const options of [DESKTOP, PHONE]) {
     const page = await start(options, "#/activity");
     await title(page, "Four jobs wait for you. Two mails leave soon.");
-    assert.deepEqual(await groups(page), ["Waits for you", "Outbox", "Jobs", "What happened", "Yesterday", "Sun, Nov 15", "Sat, Nov 14", "Fri, Nov 13"]);
+    assert.deepEqual(await groups(page), ["Waits for you", "Outbox", "Jobs", "What you decided", "What happened", "Yesterday", "Sun, Nov 15", "Sat, Nov 14", "Fri, Nov 13"]);
     assert.deepEqual((await rows(page)).slice(0, 9), ["j-16", "j-14", "cs-77", "cs-79", "d-14", "d-15", "j-15", "j-12", "l-31"]);
     // The clock of the page also runs while the test reads.
     const left = async () => Number(/0:(\d\d)/.exec(await row(page, "d-14").innerText())[1]);
@@ -234,7 +234,8 @@ test("with nothing to show, Activity says what stands here", async () => {
   const none = { jobs: { jobs: [], next: null }, ledger: { entries: [], next: null }, changesets: { changesets: [] }, outbox: box(), "brief/hidden": { count: 0, items: [], next: null } };
   const page = await start(PHONE, "#/activity", none);
   await title(page, "Nothing runs now.");
-  assert.deepEqual(await groups(page), []);
+  // The way to your decisions is always there.
+  assert.deepEqual(await groups(page), ["What you decided"]);
   await button(page, "New job").click();
   await page.waitForFunction(() => location.hash === "#/activity/job/new");
   await page.goto(`${base}#/activity/history`);
