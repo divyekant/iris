@@ -158,7 +158,7 @@ export class Reply implements Mailed {
   #from = $state.raw<From>();
   #key = $state("");
   #sig = "";
-  #draft: Form["draft"] = null;
+  #draft = $state.raw<Form["draft"]>(null);
   /** What the draft of this form said when the form last had its words (a form of the old look does not know it), and what it says now, when the person has other words here. */
   #base = $state.raw<string>();
   #theirs = $state("");
@@ -719,7 +719,7 @@ export class Reply implements Mailed {
     tell({ text: "Your words are gone", about: this.opened && "The draft stays as it was", undo });
   }
   /** The person sees the draft as it is, so the page can delete it. With words of the person here, "Discard" takes only these away. */
-  readonly whole = $derived.by(() => !!this.words && !this.#busy && this.#asDraft && !FIELDS.some((f) => this.people[f].text));
+  readonly whole = $derived.by(() => !!this.words && !this.#busy && this.#asDraft && this.#target() === this.opened?.draft && !FIELDS.some((f) => this.people[f].text));
   /**
    * Move the draft to the trash of the mailbox (docs/specs/2026-12-27-delete-a-draft.md). `later`: Iris makes no change now.
    * It ends with true when the page has nothing more to show. A second press after a lost answer is the same delete.

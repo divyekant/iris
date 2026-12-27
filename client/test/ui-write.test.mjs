@@ -772,6 +772,10 @@ test("with words of yours, the draft page has only Discard, and it deletes no dr
   assert.ok(page.button("Discard") && !page.button("Delete draft"));
   page.type("to", "");
   assert.ok(page.button("Delete draft"));
+  // From another account, it is another mail.
+  page.type("from", "a-3");
+  assert.ok(page.button("Discard") && !page.button("Delete draft"));
+  page.type("from", "a-2");
   page.type("body", "My own words");
   assert.ok(!page.button("Delete draft"));
   await page.press("Discard");
