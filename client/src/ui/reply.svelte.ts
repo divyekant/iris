@@ -760,8 +760,9 @@ export class Reply implements Mailed {
     }
     const undo = async () => {
       try {
-        await post(`${path}/restore`, { changeset });
-        tell({ text: "The draft comes back", about: opened.subject });
+        // Without `back`, the engine must still take it out of the trash of the mailbox.
+        const { back } = await post<{ back: boolean }>(`${path}/restore`, { changeset });
+        tell({ text: back ? "The draft is back" : "The draft comes back", about: opened.subject });
       } catch (e) {
         tell({ text: silence(e) ? "Iris does not know if the draft comes back. Look in Activity." : own(e), about: opened.subject, bad: true });
       }

@@ -725,11 +725,11 @@ test("Discard of your words in a draft forgets the words of the other window too
 });
 
 /** The delete and the way back of the engine: the draft `id` is in the trash until the way back. */
-function trash(id, { changeset = "cs-9" } = {}) {
+function trash(id, { changeset = "cs-9", back = false } = {}) {
   const was = engine.drafts[id];
   engine.drop = (verb) => {
     engine.drafts[id] = verb === "delete" ? [200, { ...was[1], change: null, trashed: true }] : was;
-    return [200, { draft: id, changeset }];
+    return [200, { draft: id, changeset, ...(verb === "restore" && { back }) }];
   };
 }
 const drops = () => sent.filter((x) => x.path.startsWith("drafts/")).map((x) => [x.path, x.body]);
@@ -738,7 +738,8 @@ test("Delete draft moves the draft that you see to the trash, and Undo brings it
   engine.accounts[0].state = null;
   for (const [id, more] of [["d-80", {}], ["d-81", { thread: "t-1", account: "a-1", to: [dana.address], cc: [], subject: "Re: Contract", attachments: [] }]]) {
     engine.drafts[id] = [200, { ...DRAFT, draft: id, ...more }];
-    trash(id);
+    const back = id === "d-81";
+    trash(id, { back });
     sent = [];
     // With no page of an earlier test under it, "back" needs no browser.
     Object.assign(nav, { trail: [], below: false, deep: 0 });
@@ -758,7 +759,7 @@ test("Delete draft moves the draft that you see to the trash, and Undo brings it
     assert.ok(again.target.textContent.includes("Write a new mail") && !again.target.querySelector("textarea"));
     again.destroy();
     undo();
-    await until(() => notice()?.text === "The draft comes back");
+    await until(() => notice()?.text === (back ? "The draft is back" : "The draft comes back"));
     assert.deepEqual(drops().at(-1), [`drafts/${id}/restore`, { changeset: "cs-9" }]);
   }
 });

@@ -1414,8 +1414,11 @@ export function draftPost(path: string, body: { version?: string; changeset?: st
   const now = draftWords(draft);
   const away = draftsAway.get(draft);
   if (!now || (verb === "restore" && body.changeset !== away)) return [404, { error: "Not found." }];
-  if (verb === "restore") draftsAway.delete(draft);
-  else if (!away && body.version !== now.version) return [409, { error: "This draft changed in another place. Look at it, then send again.", stale: true }];
+  if (verb === "restore") {
+    draftsAway.delete(draft);
+    return [200, { draft, changeset: away, back: false }];
+  }
+  if (!away && body.version !== now.version) return [409, { error: "This draft changed in another place. Look at it, then send again.", stale: true }];
   else if (!away && !now.change) return [409, { error: "This draft waits to send." }];
   else draftsAway.set(draft, away ?? `cs-${800 + draftsAway.size}`);
   return [200, { draft, changeset: away ?? draftsAway.get(draft) }];

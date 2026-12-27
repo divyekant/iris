@@ -224,6 +224,10 @@ trash of your mailbox", with Undo. While Iris only looks or is stopped, the
 notice says "The draft goes to the trash when Iris works again". A refusal stays
 on the page as a line, with the reason of the engine.
 
+After Undo, the notice says "The draft is back" for `"back": true`. Else it says
+"The draft comes back", because the engine must still take the draft out of the
+trash of the mailbox.
+
 ## Options not chosen
 
 - `drafts.delete`: it has no undo, and Iris has no permanent delete.
