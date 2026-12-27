@@ -319,6 +319,9 @@ test("Iris finds a danger in the mail while its page is open: its links go away,
   let is = "good";
   let reads = 0;
   const page = await at(DESKTOP, {
+    // The row shows what the page found only until the next list. A list that comes in the same minute would hide it here,
+    // because this list, unlike the engine, still has a mail that Iris holds. So no list comes before Iris lets the mail in.
+    notices: (a) => (is === "good" ? a : 500),
     messages: (a) => ({ messages: a.messages.map((m) => ({ ...m, held: is !== "good" })) }),
     "messages/m-1": (m) => (reads++, is === "good" ? m : { ...m, holds: [is], hostile: is === "link" ? [is] : [] }),
   }, NOTICE);
