@@ -691,6 +691,9 @@ test("the days of a text: the Hungarian today, and one date in two scripts (issu
   is("Kedves Anna, ma küldöm el.", ["ma"]);
   is("Ma küldöm el, köszönöm.", [], ["Kérem, még ma."]);
   // Another language, and a name.
+  // An ordinary reply has no other word that shows its language.
+  for (const own of ["Ma küldöm.", "Ma megyek.", "Ma hívlak.", "Ma nem tudok.", "Ma is dolgozunk.", "Ma este jövök.", "Ma van.", "Rendben, ma elküldjük, köszi.", "Ma írok."]) is(own, [own.includes("ma ") ? "ma" : "Ma"]);
+  for (const other of ["Ma anche io ho un problema.", "Ma il film è bello.", "Ma sœur vient.", "C'est ma faute.", "Firma ma problem.", "Pan ma rok.", "Jack Ma took it.", "Jack Ma is right.", "Ma Müller ha scritto."]) is(other, []);
   for (const other of ["Ma non posso.", "Voici ma réponse.", "Anna ma czas.", "Thank Ma for me.", "Ask Jack Ma."]) is(other, []);
   const same = ["2026-11-20", "2026年11月20日", "2026년 11월 20일", "20 November 2026"];
   for (const one of same) for (const two of same) is(`(${one})`, [], [`(${two})`]);

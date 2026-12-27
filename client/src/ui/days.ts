@@ -26,8 +26,16 @@ const MORNING = Object.entries({
   mañana: "la|esta|una|cada|media|misma|próxima",
 }).map(([word, before]) => `(?<!(?<!\\p{L})(?:${before})\\s+)${word}`).join("|");
 
-/** The Hungarian "ma" is today. It is also another word in Italian, French and Polish, and a name. So it counts only in a text with one of these: */
-const HUNGARIAN = /[őű]|(?<!\p{L})(?:és|hogy|egy|kérem|köszi|köszönöm|szia|sziasztok|üdv|üdvözlettel|kedves|délelőtt|délután|vagyok|lesz|jó|talál\p{L}+)(?!\p{L})/iu;
+/**
+ * The Hungarian "ma" is today. It is also another word in Italian, French and Polish, and a name. So it counts only in a text
+ * that shows Hungarian: a letter or a word of it, or "ma" with a verb in "I" or "we" after it ("ma küldöm", "ma megyek").
+ * Italian and French have almost no words with these ends, and "ma" with a noun such as "problem" is Polish.
+ */
+const HUNGARIAN = new RegExp(
+  "[őű]|(?<!\\p{L})(?:és|hogy|egy|kérem|köszi|köszönöm|szia|sziasztok|üdv|üdvözlettel|kedves|reggel|délelőtt|délben|délután|este|holnap|tegnap|vagyok|lesz|jó|talál\\p{L}+)(?!\\p{L})" +
+    "|(?<!\\p{L})ma\\s+(?:(?:még|már|is|nem|meg|el)\\s+)?(?!(?:problem|system|wiek|rok|to+k)(?!\\p{L}))(?:nem|van|jön|\\p{L}+(?:[oeö]m|[oeö]k|l[ae]k|[uü]nk))(?!\\p{L})",
+  "iu",
+);
 
 /** A word as the text can write it, in one form. */
 const plain = (word: string) => word.toLowerCase().replace(/i\u0307/g, "i").normalize("NFC").replace(/[’ʼ]/g, "'").replace(/\s+/g, " ");
