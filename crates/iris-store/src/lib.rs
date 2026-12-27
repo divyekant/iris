@@ -845,6 +845,22 @@ impl Store {
         })
     }
 
+    /// The ID of the account that has `address`, in any case of its letters.
+    /// A removed account does not have it. A save checks this again in its own
+    /// transaction ([`Store::add_account_secret`]).
+    pub fn account_with(&self, address: &str) -> Result<Option<i64>> {
+        self.read(|c| {
+            Ok(c.query_row(
+                "SELECT id FROM account
+                 WHERE address = ?1 COLLATE NOCASE AND (state IS NULL OR state NOT IN (?2, ?3))
+                 ORDER BY address = ?1 DESC, id",
+                params![address, STATE_REMOVING, STATE_REMOVED],
+                |r| r.get(0),
+            )
+            .optional()?)
+        })
+    }
+
     /// [`Store::save_account_secret`] for a new account only, in one
     /// transaction with the check: `Err` has the ID of the account that has
     /// the address, in any case of its letters, and then nothing changes.

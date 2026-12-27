@@ -48,6 +48,15 @@ async fn add_imap(State(s): State<Arc<Imap>>, body: Bytes) -> Answer {
     let b: NewImap = read(&body)?;
     let address = crate::mail_address(&b.address).map_err(bad)?;
     let server = crate::imap_server(address, &b.host, b.port, b.user.as_deref()).map_err(bad)?;
+    // Before the check of the password: a second press after a lost answer finds
+    // the account, also when the server does not answer now.
+    if let Some(id) = s
+        .store
+        .account_with(address)
+        .map_err(|e| not_saved(e.into()))?
+    {
+        new_account(Ok(Err(id)), address)?;
+    }
     let sealed = s.check_password(address, &server, &b.password)?;
     let imap = (server.host.as_str(), server.port, server.user.as_str());
     let saved = s

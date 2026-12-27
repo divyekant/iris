@@ -148,9 +148,12 @@ fn an_imap_account_needs_only_the_calls_of_the_page() {
     let id = v["account"].as_i64().unwrap();
     let before = i.accounts();
     // A lost answer: the second press names the account, and changes nothing.
-    let (status, v) = add("ME@example.org", port, PASSWORD);
-    assert_eq!((status, v["account"].as_i64()), (409, Some(id)), "{v}");
-    assert_eq!(i.accounts(), before);
+    // It does so also when the server does not answer or refuses the password now.
+    for (port, password) in [(port, PASSWORD), (1, PASSWORD), (port, "wrong")] {
+        let (status, v) = add("ME@example.org", port, password);
+        assert_eq!((status, v["account"].as_i64()), (409, Some(id)), "{v}");
+        assert_eq!(i.accounts(), before);
+    }
 
     let line = format!("POST /api/accounts/{id}/password");
     assert_eq!(i.call(&line, json!({ "password": "wrong" })).0, 400);
