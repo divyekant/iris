@@ -1,6 +1,6 @@
 // What Activity reads from the engine, and the list that stays in its place while the person looks at it (card R6-39).
 import { untrack } from "svelte";
-import { get, type Brief, type EndedMail, type EndedPage, type HandledAction, type HandledPage, type Item, type Job, type JobPage, type JobSession, type LedgerEntry, type LedgerMessage, type LedgerMessages, type LedgerPage, type Outbox, type OutboxSend, type Page as Items } from "../api";
+import { get, type Brief, type Decided, type DecisionPage, type EndedMail, type EndedPage, type HandledAction, type HandledPage, type Item, type Job, type JobPage, type JobSession, type LedgerEntry, type LedgerMessage, type LedgerMessages, type LedgerPage, type Outbox, type OutboxSend, type Page as Items } from "../api";
 import { hold, type Group } from "./activity";
 import type { Change } from "./brief";
 import { live, type Live } from "./load.svelte.ts";
@@ -45,6 +45,28 @@ export const ledger = (): Live<LedgerPage> =>
 export const inList = (id: string): LedgerEntry | undefined => steps?.data?.entries.find((e) => e.id === id);
 /** The person changed something on a page, so the row in the list reads its words again. */
 export const changed = (): void => void steps?.tick();
+
+/**
+ * What you decided, the newest first. `every`: while Iris takes a decision back, the list asks more often.
+ * Many decisions can have one time, and a part can end between them. So this reads on to the end of that time: the list has each decision
+ * from the time of its last one, and `next` says only that there are older ones.
+ */
+export const decisions = (every: () => number): Live<DecisionPage> =>
+  live("decisions?", every, async () => {
+    const { things, next } = await first<Decided>("decisions?", () => false, (url) => get<DecisionPage>(url).then((p) => ({ things: p.decisions, next: p.next })));
+    const end = things.at(-1)?.at;
+    let after = next;
+    while (after && things.at(-1)!.at === end) {
+      const part = await get<DecisionPage>(`decisions?limit=${PART}&after=${encodeURIComponent(after)}`);
+      things.push(...part.decisions);
+      after = part.next;
+    }
+    const older = things.findIndex((d) => Date.parse(d.at) < Date.parse(end!));
+    if (older >= 0) things.length = older;
+    // The next press on "Show older" begins after all of these.
+    want["decisions?"] = Math.max(want["decisions?"], things.length);
+    return { decisions: things, next: older >= 0 ? next : after };
+  });
 
 /** The mails of one change. */
 export const mailsOf = (id: string): Live<LedgerMessages> =>

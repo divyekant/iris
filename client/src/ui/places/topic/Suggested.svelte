@@ -1,5 +1,6 @@
-<!-- A topic that Iris suggests: its name, and what goes into it. The engine cannot take the answer back, so it waits 5 seconds for Undo. -->
+<!-- A topic that Iris suggests: its name, and what goes into it. The answer waits 5 seconds for Undo. After that, "Take it back" stands there while the engine can go back. -->
 <script lang="ts">
+  import { untrack } from "svelte";
   import { post, type MatterView } from "../../../api";
   import { origin } from "../../../format";
   import { draft } from "../../draft.svelte.ts";
@@ -14,6 +15,7 @@
   import { suggests } from "../../say";
   import { about, clean, decide, items, parts, wrongName } from "../../topic";
   import { next } from "../../walk.svelte.ts";
+  import { wayBack } from "../../way-back.svelte.ts";
 
   let { thing, view, go }: { thing: Live<MatterView>; view: MatterView; go: () => void } = $props();
   const id = $derived(view.matter.id);
@@ -41,7 +43,8 @@
     void decide(`make/${id}`, id, body.title, "made this topic", "You made this topic", () => send("confirm", body), asks);
   }
   const refuse = () => void decide(`no/${id}`, id, view.matter.title, "saved your answer", "You said no", () => send("decline", {}), asks);
-  const undo = $derived(on?.state === "waits" ? { label: "Undo", act: () => unhold(on === make ? `make/${id}` : `no/${id}`) } : undefined);
+  const back = wayBack(untrack(() => view.matter.id), (d) => d.kind === "topic", () => (view.matter.status === "proposed" ? "" : (view.matter.decided ?? "")), () => thing.again());
+  const undo = $derived(on?.state === "waits" ? { label: "Undo", act: () => unhold(on === make ? `make/${id}` : `no/${id}`) } : on?.state === "done" ? back.step : undefined);
   const bar = $derived(
     on ? next() : {
       no: { label: "No", act: refuse },
@@ -51,6 +54,7 @@
 </script>
 
 <Page title={on ? clean(mine.name) || view.matter.title : suggests(view.matter)} face={{ icon: "topic", square: true }} line="Iris suggests a topic" {bar}>
+  {#if back.why}<p class="box look" role="alert">{back.why}</p>{/if}
   {#if on && on === make}
     <Result title="You made this topic" text="{items(kept.length)}. You find it in Find, under Topics." {undo}>
       {#if on.state === "done"}<Way label="Open this topic" act={go} />{/if}

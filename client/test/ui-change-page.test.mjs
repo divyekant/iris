@@ -76,7 +76,7 @@ test("a part: a no is final, so the answer waits for 5 seconds, also when the pe
   await end(page);
 });
 
-test("no: with nothing taken, the only answer is No, and after 5 seconds it has no way back", async () => {
+test("no: with nothing taken, the only answer is No, and it waits for 5 seconds", async () => {
   const { page, sent } = await start(PHONE);
   for (const box of await page.getByRole("checkbox").all()) await box.click();
   await page.locator("main, .dock").getByText("Nothing changes in your mailbox.").first().waitFor();
@@ -85,9 +85,57 @@ test("no: with nothing taken, the only answer is No, and after 5 seconds it has 
   await button(page, "No").click();
   await says(page, "You said no");
   await page.clock.runFor(6000);
-  await page.waitForFunction(() => !document.querySelector(".result button"));
   await until(() => sent("/decide").length);
   assert.deepEqual(sent("/decide").map(([, { actions }]) => actions.map((a) => a.approve)), [[false, false]]);
+  await end(page);
+});
+
+test("after a no, Take it back brings the request again, and a new answer goes out. A refusal says why", async () => {
+  const { page, at, sent } = await start(DESKTOP);
+  const no = async () => {
+    for (const box of await page.getByRole("checkbox").all()) await box.click();
+    await button(page, "No").click();
+    await page.clock.runFor(5100);
+  };
+  await no();
+  await comes(page, "Take it back");
+  await card(page).getByRole("button", { name: "Take it back" }).click();
+  await button(page, "Approve both").waitFor();
+  assert.deepEqual(sent("/reopen").map(([, body]) => body), [{ decision: 1 }]);
+  await button(page, "No").click().catch(() => {});
+  await page.clock.runFor(5100);
+  await comes(page, "Take it back");
+  assert.equal(sent("/decide").length, 2);
+  // The author writes a new version in the meantime, so the no stands.
+  at.noes[0].n = 9;
+  await card(page).getByRole("button", { name: "Take it back" }).click();
+  await page.getByRole("alert").getByText("Iris could not take this back: this is not a decision that stands now.").waitFor();
+  await page.clock.runFor(1000);
+  await end(page);
+});
+
+test("a part with a no: Take it back brings only what you refused", async () => {
+  const { page, at, sent } = await start(PHONE);
+  await page.getByRole("checkbox", { name: /Add the label/ }).click();
+  await button(page, "Approve 1 of 2").click();
+  await page.clock.runFor(5100);
+  await comes(page, /Iris made the change at/);
+  await comes(page, "Take it back");
+  assert.deepEqual(await misfits(page), []);
+  // The way back stands with the part that you refused: beside its title, below the change that Iris made.
+  const place = await page.evaluate(() => {
+    const press = [...document.querySelectorAll("button")].find((b) => b.innerText.startsWith("Take it back"));
+    const title = [...document.querySelectorAll("h2")].find((h) => h.innerText === "You said no to this");
+    const top = (e) => e.getBoundingClientRect();
+    const part = title.parentElement.nextElementSibling;
+    return { beside: title.parentElement.contains(press) && top(press).left >= top(title).right, below: top(document.querySelector(".steps")).bottom <= top(title).top, part: part.innerText, parts: part.children.length };
+  });
+  assert.deepEqual([place.beside, place.below, place.parts], [true, true, 1]);
+  assert.match(place.part, /label/i);
+  await page.getByRole("button", { name: /^Take it back/ }).click();
+  await button(page, "Approve").waitFor();
+  assert.equal(sent("/reopen").length, 1);
+  assert.deepEqual(at.doc.actions.map((a) => a.decision.state), ["applied", "in_review"]);
   await end(page);
 });
 
