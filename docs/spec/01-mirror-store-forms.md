@@ -158,7 +158,8 @@ HTTP 404 for the saved history ID, do a full resync:
 5. For each message that the mirror has and the list does not have, call
    `messages.get` with `format=minimal`. Mark the message as gone only if
    Gmail returns HTTP 404. Else, keep it, and correct its labels from the
-   answer.
+   answer. If Gmail refuses the answer, the state of the message is not known: it
+   is missing (section 4.7), and the next try says if it is gone.
 6. If a message that the mirror marked as gone is in the list, clear its
    `gone_at`. If its content file is deleted, fetch the message again. Then
    run understanding again on the message (section 7.1).

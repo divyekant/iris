@@ -508,7 +508,9 @@ fn come_back(store: &Store, account: i64) -> Result<()> {
 
 /// Step 5 of the full resync, and the end of a [`Provider::lists_all`] sync:
 /// a message of the mirror that the list does not have is gone only if the
-/// provider gives HTTP 404 for it. Else its labels come from the answer.
+/// provider gives HTTP 404 for it. Else its labels come from the answer. If the
+/// provider refuses the answer, the mirror cannot know the state of the message:
+/// it is missing until a new fetch ([`fetch_missing`]) says it.
 fn check_unlisted(
     store: &Store,
     mail: &dyn Provider,
@@ -517,18 +519,20 @@ fn check_unlisted(
     done: &mut Done,
 ) -> Result<()> {
     let mut after = 0i64;
+    let now = now_ms();
     loop {
         let rows: Vec<(i64, String)> = store.read(|c| {
-            let mut st = c.prepare_cached(
+            let mut st = c.prepare_cached(&format!(
                 "SELECT m.id, m.provider_id FROM message m
-                 WHERE m.account_id = ?1 AND m.gone_at IS NULL AND m.id > ?2
+                 WHERE m.account_id = ?3 AND m.gone_at IS NULL AND m.id > ?4 AND {NOT_TRIED}
                    AND NOT EXISTS (SELECT 1 FROM sync_seen s
                      WHERE s.account_id = m.account_id AND s.message_id = m.provider_id)
-                 ORDER BY m.id LIMIT ?3",
+                 ORDER BY m.id LIMIT ?5",
+            ))?;
+            let rows = st.query_map(
+                params![now, MISSING_EVERY_MS, account, after, CHUNK as i64],
+                |r| Ok((r.get(0)?, r.get(1)?)),
             )?;
-            let rows = st.query_map(params![account, after, CHUNK as i64], |r| {
-                Ok((r.get(0)?, r.get(1)?))
-            })?;
             Ok(rows.collect::<rusqlite::Result<_>>()?)
         })?;
         let Some(last) = rows.last() else {
@@ -549,8 +553,8 @@ fn check_unlisted(
                 Err(iris_provider::Error::NotFound) => {
                     done.gone += mark_gone(store, account, &[provider_id])?;
                 }
-                Err(e) if per_message(&e) => {
-                    record_failure(store, account, &provider_id, &e.into())?;
+                Err(e) if of_one_message(mail, token, &e) => {
+                    fetch_failed(store, account, &provider_id, &e.into())?;
                     done.failed += 1;
                 }
                 Err(e) => return Err(e.into()),
@@ -1060,22 +1064,6 @@ fn insert_known(tx: &Transaction, account: i64, id: &str, thread: &str) -> iris_
     Ok(())
 }
 
-/// True for an error of one message that a new try of the same call does
-/// not fix: a bad answer, or a refusal of the request (HTTP 400). For other
-/// errors, see [`of_one_message`].
-fn per_message(e: &iris_provider::Error) -> bool {
-    match e {
-        iris_provider::Error::Decode(_) => true,
-        iris_provider::Error::Api { status, .. } => *status == 400,
-        _ => false,
-    }
-}
-
-fn record_failure(store: &Store, account: i64, id: &str, e: &Error) -> Result<()> {
-    let now = now_ms();
-    log(store, account, "fetch", now, &failure(id, e))
-}
-
 fn failure(id: &str, e: &Error) -> String {
     format!("failed {id}: {e}")
 }
@@ -1488,15 +1476,23 @@ fn fetch_chunk(
     )
 }
 
-/// True if `e`, the error of a raw read, is of this message and not of the
-/// provider: a refusal (HTTP 4xx) while the provider still answers another
-/// call. Another error is never of one message: a refused token, a missing
-/// permission (HTTP 403), a rate limit, a server error (HTTP 5xx), the network
-/// and the local disk.
+/// True if `e`, the error of a read of one message, is of this message and not
+/// of the provider: a bad answer, or a refusal of the request (HTTP 400), which
+/// a new try of the same call does not fix, and another refusal (HTTP 4xx)
+/// while the provider still answers another call. Another error is never of one
+/// message: a refused token, a missing permission (HTTP 403), a rate limit, a
+/// server error (HTTP 5xx), the network and the local disk.
 fn of_one_message(mail: &dyn Provider, token: &str, e: &iris_provider::Error) -> bool {
-    let can_be = matches!(e, iris_provider::Error::Api { status, .. }
-        if (400..500).contains(status) && ![401, 403, 429].contains(status));
-    can_be && mail.profile(token).is_ok()
+    match e {
+        iris_provider::Error::Decode(_) => true,
+        iris_provider::Error::Api { status, .. } => match status {
+            400 => true,
+            401 | 403 | 429 => false,
+            402..=499 => mail.profile(token).is_ok(),
+            _ => false,
+        },
+        _ => false,
+    }
 }
 
 /// Stream one raw message to the content folder. The sync stores bytes and
@@ -1515,7 +1511,7 @@ fn fetch_one(
     let raw = match mail.raw(token, id, &mut w) {
         Ok(raw) => raw,
         Err(iris_provider::Error::NotFound) => return Ok(Fetched::Gone(id.to_string())),
-        Err(e) if per_message(&e) || of_one_message(mail, token, &e) => {
+        Err(e) if of_one_message(mail, token, &e) => {
             return Ok(Fetched::Failed(id.to_string(), e.into()))
         }
         Err(e) => return Err(e.into()),
