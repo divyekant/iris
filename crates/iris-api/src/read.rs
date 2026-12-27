@@ -1602,7 +1602,8 @@ pub fn brief(store: &Store, now: i64) -> Result<Brief> {
 /// thread. A thread has a row when it is the origin of an item of `you_owe`,
 /// when one of the [`crate::gate::GATE_ITEMS`] items that the gate gives for a
 /// sender names it, or when it has a conversation. After that, two notices or
-/// watches of one mail are one row. One of a mail that is gone has its own row.
+/// watches of one mail are one row. Of a mail that is gone, each one is a row: the
+/// lists give no mail for them, so a client cannot know that two had the same one.
 /// `promised` and `senders` are the counts of the first two, `owe` and `talks`
 /// the filters of the sections.
 fn waits(

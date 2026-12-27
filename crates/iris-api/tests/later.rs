@@ -3,7 +3,8 @@
 
 use iris_api::gate::{answer, gate_page};
 use iris_api::{
-    brief_section, later, remove_later, rest, set_later, set_later_if, take_back, Brief, Error,
+    brief_section, later, notices, remove_later, rest, set_later, set_later_if, take_back, watches,
+    Brief, Error, Notice,
 };
 use iris_changeset::{ActionId, Verb};
 use serde_json::{json, Map, Value};
@@ -1310,6 +1311,16 @@ fn the_brief_counts_one_row_for_each_thread() {
     // What the person did or set aside has no row.
     l.exec("UPDATE notice SET done_at = 1 WHERE message_id = 5");
     assert_eq!(waits(), 4);
+    // The answers of the notice and of the watch name no mail when it is gone, so
+    // a client cannot know that both had the same one: each is a row.
+    l.exec("UPDATE message SET gone_at = 1 WHERE id = 4");
+    assert_eq!(waits(), 5);
+    let watches = watches(&l.store).unwrap();
+    assert_eq!(watches.iter().filter(|w| w.message.is_none()).count(), 1);
+    let news = notices(&l.store, 9, None).unwrap().notices;
+    let gone = |n: &&Notice| n.job.is_none() && n.message.is_none();
+    assert_eq!(news.iter().filter(gone).count(), 1);
+    l.exec("UPDATE message SET gone_at = NULL WHERE id = 4");
     l.set(P, TOMORROW).unwrap().unwrap();
     assert_eq!(waits(), 4, "the notice of the mail of the sender stays");
     l.exec("UPDATE notice SET done_at = 1 WHERE message_id IS NOT NULL");
