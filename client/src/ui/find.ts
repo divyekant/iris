@@ -2,14 +2,16 @@
 // of the list (docs/specs/2026-12-25-new-look.md, "Find").
 import { access } from "../access.svelte.ts";
 import { today } from "../act";
-import { get, type AskSource, type Item, type Matter, type Page, type Summary } from "../api";
+import { get, type AskSource, type Item, type JobPage, type Matter, type Page, type Summary } from "../api";
 import { unexpired } from "../format";
 import { parts, type Turn } from "../ask.svelte.ts";
 import type { Watch } from "../watches";
-import { came, row, type Thing } from "./brief";
+import { job } from "./activity";
+import { came, question, row, type Thing } from "./brief";
 import { firm, sender } from "./mail";
-import { byMail, dated, type Mailed } from "./mailed";
+import { byMail, dated, listed, type Mailed } from "./mailed";
 import { ago, suggests } from "./say";
+import { thing } from "./shelves";
 import type { Suspects } from "./suspect.svelte.ts";
 import { items as count } from "./topic";
 
@@ -46,8 +48,17 @@ export function wanted(text: string): string {
   return words.join(" ") + (typed ? "" : " ");
 }
 
-/** The answer of `GET /api/search`: the newest mail first. `hostile` has the IDs of the dangerous ones. `watch` is the watch that waits for the same search. */
-export type Hits = { messages: Summary[]; hostile?: string[]; watch?: string | null };
+/**
+ * The answer of `GET /api/search`: the newest mail first. `hostile` has the IDs of the dangerous ones. `watch` is the watch
+ * that waits for the same search. `said` has the sentence with the words, by the ID of its mail. `things` and `jobs` are
+ * what the person has with these words, the newest first.
+ */
+export type Hits = { messages: Summary[]; hostile?: string[]; watch?: string | null; said?: Record<string, string>; things?: Page; jobs?: JobPage };
+/** How many mails Find shows first, and how many the engine gives at most. */
+export const FIRST = 12;
+export const MOST = 200;
+/** How many topics, jobs and things together stand beside so many mails. */
+export const beside = (rows: number): number => Math.ceil((rows * 5) / FIRST);
 
 /** The row of a mail. A dangerous mail says so, and shows its address, because its name proves nothing. */
 export function mailRow(mail: Summary, bad = false, now = new Date()): Thing {
@@ -59,6 +70,75 @@ export function mailRow(mail: Summary, bad = false, now = new Date()): Thing {
     face: bad ? { ...who.face, tone: "new" } : who.face,
     chip: bad ? { text: "Dangerous", tone: "bad" } : undefined,
   };
+}
+
+/** The row of a mail that a search found. The sentence with the words says why, so it is in quotes: it is of the mail, and not of Iris. */
+export function hit(mail: Summary, hits: Pick<Hits, "hostile" | "said">, now = new Date()): Thing {
+  const bad = !!hits.hostile?.includes(mail.id);
+  const said = !bad && hits.said?.[mail.id];
+  return { ...mailRow(mail, bad, now), ...(said && { note: `“${said}”` }) };
+}
+
+/** What the person has with these words: the jobs, and then the things to do, the receipts and the alerts. A code that is over is not there. */
+export function kept({ jobs, things }: Hits, now = new Date()): Thing[] {
+  const work = jobs?.jobs.map((j) => (j.state === "needs_you" ? question(j, now) : job(j, jobs, now))) ?? [];
+  const items = things ? unexpired(listed(things), now) : [];
+  // A row of the full list "Done" stands under that word. Here, the row says it.
+  return [...work, ...items.map((i) => ({ ...thing(i, things!.mailed ?? {}, now), ...(i.status === "done" && { chip: { text: "Done" } }) }))];
+}
+
+/**
+ * The rows of a search. The first mail is what Enter opens. Some of `others` (the topics, the jobs and the things) come next,
+ * so that a long list of mails does not hide them. "Show more" (`rows`) puts the next of them, and the next mails, below: no row moves.
+ */
+export function laid(mails: Thing[], others: Thing[], rows: number): Thing[] {
+  const out = mails.slice(0, 1);
+  for (let [last, n] = [0, FIRST]; ; [last, n] = [n, Math.min(MOST, n * 4)]) {
+    out.push(...others.slice(last && beside(last), beside(n)), ...mails.slice(last || 1, n));
+    if (n >= rows) return out;
+  }
+}
+
+/**
+ * The next answer for the same words, after "Show more". What the person sees (`stood`, from the answer `before`) comes
+ * first, so no row goes away: new mails can push an older one behind the end of `next`. A row that `next` has takes all
+ * its data from there, and only the other rows keep their old data. A list has at most `most` mails.
+ */
+export function joined(next: Hits, before: Hits, stood: string[], most: number): Hits {
+  const fresh = new Set([...next.messages, ...(next.things?.items ?? []), ...(next.jobs?.jobs ?? [])].map((t) => t.id));
+  const stays = (id: string) => stood.includes(id) && !fresh.has(id);
+  const old = <T>(by: Record<string, T> = {}): Record<string, T> => Object.fromEntries(Object.entries(by).filter(([id]) => stays(id)));
+  const all = <T extends { id: string }>(now: T[] = [], was: T[] = []): T[] => {
+    const seen = was.filter((t) => stood.includes(t.id)).map((t) => now.find((n) => n.id === t.id) ?? t);
+    return [...seen, ...now.filter((n) => !seen.includes(n))];
+  };
+  const [things, jobs] = [next.things ?? before.things, next.jobs ?? before.jobs];
+  // The keys of `duplicates` are other things. A row reads only the values.
+  const again = Object.values(before.things?.duplicates ?? {}).flat().filter(stays);
+  return {
+    ...next,
+    messages: all(next.messages, before.messages).slice(0, most),
+    hostile: [...(next.hostile ?? []), ...(before.hostile ?? []).filter(stays)],
+    said: { ...old(before.said), ...next.said },
+    things: things && {
+      next: things.next,
+      items: all(next.things?.items, before.things?.items),
+      duplicates: { ...next.things?.duplicates, "": again },
+      mailed: { ...old(before.things?.mailed), ...next.things?.mailed },
+    },
+    jobs: jobs && {
+      next: jobs.next,
+      jobs: all(next.jobs?.jobs, before.jobs?.jobs),
+      sessions: { ...old(before.jobs?.sessions), ...next.jobs?.sessions },
+      away: { ...old(before.jobs?.away), ...next.jobs?.away },
+    },
+  };
+}
+
+/** The rows with those of `before` first, each in its place. What came since then, such as a new job, stands below them. */
+export function steady(rows: Thing[], before: string[]): Thing[] {
+  const stay = before.flatMap((id) => rows.find((t) => t.id === id) ?? []);
+  return [...stay, ...rows.filter((t) => !stay.includes(t))];
 }
 
 const plain = (text: string) => text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);

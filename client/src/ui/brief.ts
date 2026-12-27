@@ -44,7 +44,7 @@ export type Thing = {
   who?: string;
   /** The second line is a sentence of a mail. */
   said?: boolean;
-  /** What Iris says about the row itself, on a line of its own. */
+  /** What Iris says about the row itself, on a line of its own. In a search: the sentence of the mail, in quotes. */
   note?: string;
   face: FaceLook;
   chip?: ChipLook;

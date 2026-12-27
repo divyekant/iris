@@ -152,6 +152,8 @@ pub fn decide(store: &Store, changeset: i64, decisions: &[Decision], now_ms: i64
     use iris_changeset::{ActionId, By, Error as Cs, State};
     iris_changeset::transaction(store, |c| {
         require_open(c, changeset)?;
+        // One time for the whole answer: it names the answer for `reopen`.
+        let now_ms = iris_changeset::decision_time(c, changeset, now_ms)?;
         for d in decisions {
             let action = ActionId {
                 changeset,
@@ -197,6 +199,13 @@ pub fn decide(store: &Store, changeset: i64, decisions: &[Decision], now_ms: i64
 /// [`Error::Conflict`].
 pub fn withdraw(store: &Store, changeset: i64) -> Result<()> {
     iris_changeset::withdraw(store, changeset, None)
+        .map_err(|e| conflict(e, "the changeset is not in the store"))
+}
+
+/// The person takes back the "no" of the time `at` to one changeset
+/// ([`iris_changeset::reopen`]).
+pub fn reopen(store: &Store, changeset: i64, at: i64, now_ms: i64) -> Result<()> {
+    iris_changeset::reopen(store, changeset, at, now_ms)
         .map_err(|e| conflict(e, "the changeset is not in the store"))
 }
 
