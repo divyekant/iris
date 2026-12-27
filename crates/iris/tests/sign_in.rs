@@ -415,6 +415,22 @@ fn a_wrong_state_changes_nothing() {
         let status = http(i.addr, &line, host, "").0;
         assert!([400, 403].contains(&status), "{host}: {status}");
     }
+    // A refusal has the headers of each answer too.
+    let own = format!("host: {}\r\n", i.addr);
+    for (line, host, status) in [
+        (line.as_str(), "host: evil.example\r\n", 403),
+        ("POST /oauth/callback", own.as_str(), 405),
+        ("GET /oauth/callback", own.as_str(), 400),
+    ] {
+        let (got, headers, _) = http(i.addr, line, host, "");
+        let headers = headers.to_lowercase();
+        assert_eq!(got, status, "{line}");
+        assert!(headers.contains("cache-control: no-store"), "{headers}");
+        assert!(
+            headers.contains("x-content-type-options: nosniff"),
+            "{headers}"
+        );
+    }
     assert_eq!(i.state(&s.id)["state"], "waits");
     // And each call needs the bearer token.
     let host = format!("host: {}\r\n", i.addr);
