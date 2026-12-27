@@ -1282,6 +1282,28 @@ fn a_cancel_removes_a_held_send() {
     assert_eq!(b.state(s2), "applied");
 }
 
+/// The time of a cancel is later than each decision of its change before it, also
+/// in one millisecond. The time names one decision, so the way back of a "no" to
+/// another action of the change never finds the send
+/// (docs/specs/2026-12-27-ways-back.md).
+#[test]
+fn a_cancel_has_a_time_of_its_own() {
+    let b = setup("cancel-time");
+    let (s, _) = b.new_mail(AGED);
+    let last = |b: &Box| -> i64 {
+        let sql = "SELECT max(decided_at) FROM changeset_action WHERE changeset_id = ?1";
+        b.store
+            .read(|c| Ok(c.query_row(sql, [changeset_of(b, s)], |r| r.get(0))?))
+            .unwrap()
+    };
+    let before = last(&b);
+    assert_eq!(
+        iris_changeset::cancel(&b.store, s, before).unwrap(),
+        iris_changeset::Cancel::Done
+    );
+    assert_eq!(last(&b), before + 1);
+}
+
 /// A withdraw of the changeset cancels its held send, and no send goes out.
 #[test]
 fn a_withdraw_cancels_a_held_send() {

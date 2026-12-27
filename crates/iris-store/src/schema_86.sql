@@ -4,7 +4,7 @@
 
 -- 1. A "no" to a change goes back to the review. The trigger is the one of
 --    migration 22, with one more move.
-DROP TRIGGER action_state;
+DROP TRIGGER IF EXISTS action_state;
 
 CREATE TRIGGER action_state BEFORE UPDATE OF state ON changeset_action
 WHEN coalesce(old.state, '') || '>' || coalesce(new.state, '') NOT IN (
@@ -98,7 +98,7 @@ END;
 
 -- SQLite runs the newest trigger first. The limit of migration 25 for a flagged
 -- draft or send stays before `action_state`, so its reason is the one that shows.
-DROP TRIGGER action_flagged_write;
+DROP TRIGGER IF EXISTS action_flagged_write;
 CREATE TRIGGER action_flagged_write BEFORE UPDATE OF state, flags ON changeset_action
 WHEN new.state = 'approved' AND new.verb IN ('draft', 'send')
   AND new.decided_by IS NOT 'person'
@@ -142,7 +142,7 @@ CREATE VIEW matter_member AS
                       ON hs.address = hh.from_addr COLLATE NOCASE
                     WHERE hh.message_id = msg.id AND hs.kind = 'hostile');
 
-DROP VIEW matter_live;
+DROP VIEW IF EXISTS matter_live;
 CREATE VIEW matter_live AS
   SELECT matter_id, item_id, form, thread_id FROM matter_member WHERE kept = 1;
 
@@ -189,7 +189,7 @@ CREATE VIEW matter_can_reopen AS
     AND (SELECT count(*) FROM matter_member l WHERE l.matter_id = m.id) >= 2
     AND (SELECT count(DISTINCT l.thread_id) FROM matter_member l WHERE l.matter_id = m.id) >= 2;
 
-DROP TRIGGER matter_update;
+DROP TRIGGER IF EXISTS matter_update;
 
 CREATE TRIGGER matter_update BEFORE UPDATE ON matter
 WHEN new.id IS NOT old.id OR new.author IS NOT old.author
@@ -239,7 +239,7 @@ END;
 
 -- 3. A dismissed rule proposal can open again. An accepted one cannot: the
 --    person removes its rule.
-DROP TRIGGER rule_proposal_state;
+DROP TRIGGER IF EXISTS rule_proposal_state;
 
 CREATE TRIGGER rule_proposal_state BEFORE UPDATE OF state ON rule_proposal
 WHEN old.state <> 'open' AND new.state IS NOT old.state
