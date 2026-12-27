@@ -425,10 +425,18 @@ test("Later: new mail and the day bring a thing of the dev server back (R6-41)",
   const things = () => f.laterGet("/later")[1].things.map((t) => t.id);
   const sender = f.gate.senders[1];
   const talk = f.items.find((i) => i.form === "conversation");
-  for (const [id, mail] of [[sender.id, () => (sender.latest = "2030-01-01T00:00:00Z")], [talk.id, () => (talk.latest = { ...talk.latest, at: "2030-01-01T00:00:00Z" })]]) {
+  // The number of a mail grows with each new mail. Its date does not say that it is new (issue 1308).
+  for (const [id, sources, older] of [
+    [sender.id, sender.items[0].sources, () => (sender.latest = "2030-01-01T00:00:00Z")],
+    [talk.id, talk.sources, () => (talk.latest = { ...talk.latest, at: "2030-01-01T00:00:00Z" })],
+  ]) {
     assert.equal(f.laterPost("/later", JSON.stringify({ id, until }))[0], 200);
-    assert.ok(things().includes(id));
-    mail();
+    older();
+    assert.ok(things().includes(id), id);
+    sources.push({ message: "m-99000000", thread: "t-99000000", role: "evidence" });
+    assert.equal(things().includes(id), false, id);
+    // The mail goes again: the thing came back, so it stays.
+    sources.pop();
     assert.equal(things().includes(id), false, id);
   }
   const owed = f.brief.you_owe.items[0].id;
@@ -494,6 +502,33 @@ test("an answer to a sender names the answer that the person saw, as in the engi
   }
   assert.equal((await post("senders/p-72/accept?was=yes"))[0], 400);
   await post("senders/p-72/reopen");
+});
+
+test("a way back names its answer to a sender, so it never takes back the same answer of another window (issue 1388)", async () => {
+  for (const [id, verb] of [["p-72", "accept"], ["p-72", "decline"], ["p-9102", "trust"]]) {
+    const [, mine] = await post(`senders/${id}/${verb}`);
+    assert.equal((await get(`senders/${id}`)).decision, mine.decision);
+    const old = await newest("sender");
+    assert.deepEqual([old.decision, old.id, old.undo.path], [verb, id, `/api/senders/${id}/reopen?decision=${mine.decision}`]);
+    // Another window.
+    await post(`senders/${id}/reopen`);
+    const [, other] = await post(`senders/${id}/${verb}`);
+    const { answer } = await get(`senders/${id}`);
+    assert.equal((await undoOf(old))[0], 409, id);
+    assert.deepEqual([(await get(`senders/${id}`)).answer, (await get(`senders/${id}`)).decision], [answer, other.decision]);
+    assert.equal((await undoOf(await newest("sender")))[0], 200, id);
+  }
+  assert.equal((await post("senders/p-72/reopen?decision=x"))[0], 400);
+});
+
+test("a trust of a sender that Iris holds is a decision, as in the engine (issue 1309)", async () => {
+  assert.deepEqual([(await get("senders/p-9102")).answer, (await get("senders/p-9102")).kind], [null, "hostile"]);
+  for (const [path, code] of [["p-9102/accept", 409], ["p-9102/decline", 409], ["p-9102/reopen", 200], ["p-72/trust", 409], ["p-1/trust", 404]]) assert.equal((await post(`senders/${path}`))[0], code, path);
+  await post("senders/p-9102/trust");
+  const d = await newest("sender");
+  assert.deepEqual([d.decision, d.id, d.undone, (await get("messages/m-9102")).trusted_sender], ["trust", "p-9102", false, "p-9102"]);
+  assert.equal((await undoOf(d))[0], 200);
+  assert.deepEqual([(await newest("sender")).decision, (await get("messages/m-9102")).trusted_sender], ["reopen", null]);
 });
 
 test("Done with a bundle takes any text of numbers that the engine can have, and no other one (R6-26)", async () => {

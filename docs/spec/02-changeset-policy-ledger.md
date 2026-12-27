@@ -722,9 +722,11 @@ changes:
 - It reads the newest 2,000 actions of an author other than `person`, with
   the verb `archive`, `read`, `unread`, `inbox` or `trash`, that the person
   approved (the states `approved`, `held`, `applied` and `failed`) or
-  refused (`denied` by the person, or `undone`). `label` and `unlabel` are
-  not in the list, because a rule cannot name the label. The state verbs
-  change items, not mail.
+  refused (`denied` by the person, or `undone`). When the person takes back some
+  mails of an `applied` or `failed` action, these mails are a refusal, and the
+  others stay as they were. Each mail that went back is a refusal of its own, so
+  mails of different senders are a refusal for each of these senders. `label` and `unlabel` are not in the list, because a
+  rule cannot name the label. The state verbs change items, not mail.
 - A candidate is one verb and one condition: the `sender` address, the
   `sender` domain (`@` and the domain of the address) or the `sender_kind`
   that each message of one approved action has. An action on
