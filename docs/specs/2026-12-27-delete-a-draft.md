@@ -228,6 +228,16 @@ After Undo, the notice says "The draft is back" for `"back": true`. Else it says
 "The draft comes back", because the engine must still take the draft out of the
 trash of the mailbox.
 
+If the answer of the delete is lost, the page asks for the same delete again,
+and the first answer comes back (section 2). If that answer is lost too, the
+page says that Iris does not know if the draft is in the trash, and "Delete
+draft" stays, also when the draft is in the trash now. So the way back is not
+lost. A file that is on its way to Iris is a change of the person, so the page
+then has no "Delete draft".
+
+A page that says "It is in the trash of your mailbox" reads the draft again
+while a person looks at it. It shows the draft when it is out of the trash.
+
 ## Options not chosen
 
 - `drafts.delete`: it has no undo, and Iris has no permanent delete.

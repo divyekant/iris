@@ -8,7 +8,7 @@
   import Letter from "./Letter.svelte";
   import Reply from "./Reply.svelte";
 
-  let { id, every }: { id: string; every?: number } = $props();
+  let { id, every = 2000 }: { id: string; every?: number } = $props();
   const thing = $derived(id.split("/")[1] ?? "");
 
   // A draft is a start value. A read after Send must not take the page away.
@@ -29,6 +29,16 @@
   }
   $effect(() => {
     if (thing.startsWith("d-")) void read();
+  });
+  // The Undo of a delete, or the mail program, takes the draft out of the trash. The page then shows it.
+  $effect(() => {
+    const at = thing;
+    if (!closed || !draft?.trashed) return;
+    const timer = setInterval(async () => {
+      const next = document.visibilityState === "visible" ? await get<DraftContent>(`drafts/${at}`).catch(() => undefined) : undefined;
+      if (next && !next.trashed && at === thing) change(() => (draft = next));
+    }, every);
+    return () => clearInterval(timer);
   });
   // With words of the person in this window, the page shows them and says why they cannot leave.
   const closed = $derived(draft && !draft.change && !takenOf(thing) && !keptOf(thing));

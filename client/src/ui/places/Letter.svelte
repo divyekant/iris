@@ -76,13 +76,13 @@
   const bar = $derived.by<Bar | undefined>(() => {
     if (none) return { main: { label: "Add an account", tone: "go", act: () => open("accounts", { place: "settings", list: "" }) } };
     if (out) return { main: { label: "Write another mail", act: () => (draft ? open("write") : reply.next()) } };
-    if (reply.shut) return { small: reply.touched ? [{ label: "Discard", icon: "trash", act: discard }] : undefined, main: reply.shut.step, tell: reply.tell };
+    const erase = { label: "Delete draft", icon: "trash" as const, act: remove, busy: reply.deleting ? "Deleting" : undefined };
+    if (reply.shut) return { small: reply.whole ? [erase] : reply.touched ? [{ label: "Discard", icon: "trash", act: discard }] : undefined, main: reply.shut.step, tell: reply.tell };
     if (!words) return undefined;
     return {
       small: [
         { label: "Attach", icon: "clip", act: () => busy || input?.click(), busy: reply.adding ? "Attaching" : undefined },
-        ...(reply.whole ? [{ label: "Delete draft", icon: "trash" as const, act: remove, busy: reply.deleting ? "Deleting" : undefined }]
-          : reply.touched && !busy ? [{ label: "Discard", icon: "trash" as const, act: discard }] : []),
+        ...(reply.whole ? [erase] : reply.touched && !busy ? [{ label: "Discard", icon: "trash" as const, act: discard }] : []),
       ],
       main: { ...words.send, tone: ready ? "go" : undefined, off: !ready },
       tell: reply.tell,

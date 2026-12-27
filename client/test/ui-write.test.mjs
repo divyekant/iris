@@ -736,9 +736,9 @@ const drops = () => sent.filter((x) => x.path.startsWith("drafts/")).map((x) => 
 
 test("Delete draft moves the draft that you see to the trash, and Undo brings it back", async () => {
   engine.accounts[0].state = null;
-  for (const [id, more] of [["d-80", {}], ["d-81", { thread: "t-1", account: "a-1", to: [dana.address], cc: [], subject: "Re: Contract", attachments: [] }]]) {
+  for (const [id, more] of [["d-92", {}], ["d-93", { thread: "t-1", account: "a-1", to: [dana.address], cc: [], subject: "Re: Contract", attachments: [] }]]) {
     engine.drafts[id] = [200, { ...DRAFT, draft: id, ...more }];
-    const back = id === "d-81";
+    const back = id === "d-93";
     trash(id, { back });
     sent = [];
     // With no page of an earlier test under it, "back" needs no browser.
@@ -757,11 +757,57 @@ test("Delete draft moves the draft that you see to the trash, and Undo brings it
     const again = await mount("/src/ui/places/Write.svelte", { id: `write/${id}`, every: 5 });
     await until(() => (again.flushSync(), again.target.textContent.includes("It is in the trash of your mailbox.")));
     assert.ok(again.target.textContent.includes("Write a new mail") && !again.target.querySelector("textarea"));
-    again.destroy();
     undo();
     await until(() => notice()?.text === (back ? "The draft is back" : "The draft comes back"));
     assert.deepEqual(drops().at(-1), [`drafts/${id}/restore`, { changeset: "cs-9" }]);
+    // The page that the person opened again shows the draft.
+    await until(() => (again.flushSync(), [...again.target.querySelectorAll("button")].some((b) => (b.getAttribute("aria-label") ?? b.textContent.trim()) === "Delete draft")));
+    again.destroy();
   }
+});
+
+test("a delete whose answer is lost keeps its way back", async () => {
+  // One lost answer: the page asks the same again. Two: the step stays, also when the draft is in the trash.
+  for (const [n, id] of [[1, "d-89"], [2, "d-90"]]) {
+    engine.drafts[id] = [200, { ...DRAFT, draft: id }];
+    const page = await open(`write/${id}`);
+    trash(id);
+    const drop = engine.drop;
+    let lost = 0;
+    engine.drop = (...a) => {
+      const answer = drop(...a);
+      return a[0] === "delete" && ++lost <= n ? Promise.reject(new TypeError("Failed to fetch")) : answer;
+    };
+    sent = [];
+    await page.press("Delete draft");
+    if (n === 2) {
+      await page.says("This draft is in the trash of your mailbox.");
+      await page.press("Delete draft");
+    }
+    await until(() => notice()?.text === "The draft is in the trash of your mailbox");
+    assert.equal(new Set(drops().map((x) => JSON.stringify(x))).size, 1);
+    undo();
+    await until(() => notice()?.text === "The draft comes back");
+    page.destroy();
+  }
+});
+
+test("a file that is on its way is a change, so the draft has no delete then", async () => {
+  engine.drafts["d-91"] = [200, { ...DRAFT, draft: "d-91", attachments: [] }];
+  const page = await open("write/d-91");
+  await until(() => (page.flushSync(), page.button("Delete draft")));
+  let answer;
+  engine.file = new Promise((r) => (answer = r));
+  const input = page.target.querySelector("input[type=file]");
+  Object.defineProperty(input, "files", { configurable: true, value: [new window.File(["x"], "offer.pdf")] });
+  input.dispatchEvent(new window.Event("change", { bubbles: true }));
+  await until(() => sent.some((s) => s.path.startsWith("attachments")));
+  page.flushSync();
+  assert.ok(!page.button("Delete draft"));
+  answer([200, { sha256: "cc", name: "offer.pdf", type: "application/pdf", size: 1 }]);
+  await page.says("offer.pdf");
+  assert.ok(page.button("Discard") && !page.button("Delete draft"));
+  await page.press("Discard");
 });
 
 test("with words of yours, the draft page has only Discard, and it deletes no draft", async () => {

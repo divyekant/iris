@@ -89,33 +89,62 @@ pub fn draft_trashed(c: &Connection, draft: i64) -> Result<bool> {
         )?)
 }
 
+/// The drafts that can be in the trash. It reads the headers of the mail from
+/// the addresses of the accounts one after the other, and keeps in memory only
+/// the drafts that did not leave: a mailbox can have very many sent mails.
+const MAYBE: &str = "WITH open(id, account_id, hdr) AS MATERIALIZED (
+     SELECT id, account_id, lower(trim(message_id_hdr, ' <>')) FROM draft
+     WHERE sent_at IS NULL)
+   SELECT open.id
+   FROM account a
+   CROSS JOIN header h ON h.from_addr IN (a.address, lower(a.address))
+   CROSS JOIN open ON open.hdr = lower(trim(h.message_id_hdr, ' <>')) AND open.account_id = a.id
+   CROSS JOIN message m ON m.id = h.message_id AND m.account_id = a.id AND m.gone_at IS NULL
+   WHERE EXISTS (SELECT 1 FROM message_label ml JOIN label l ON l.id = ml.label_id
+                 WHERE ml.message_id = m.id AND l.provider_id = 'TRASH')
+      OR EXISTS (SELECT 1 FROM action_message am JOIN changeset_action a ON a.id = am.action_id
+                 WHERE am.message_id = m.id AND a.verb = 'trash')";
+
 /// Each draft in the trash ([`draft_trashed`]), for a list of drafts. One pass
 /// over the mail from the addresses of the accounts, and not one for each draft.
 pub fn trashed_drafts(c: &Connection) -> Result<HashSet<i64>> {
-    let mut st = c.prepare_cached(
-        "WITH open(id, account_id, hdr) AS MATERIALIZED (
-           SELECT id, account_id, lower(trim(message_id_hdr, ' <>')) FROM draft
-           WHERE sent_at IS NULL),
-         mine(id, account_id, hdr) AS MATERIALIZED (
-           SELECT m.id, m.account_id, lower(trim(h.message_id_hdr, ' <>'))
-           FROM account a
-           CROSS JOIN header h ON h.from_addr IN (a.address, lower(a.address))
-           CROSS JOIN message m ON m.id = h.message_id
-           WHERE m.account_id = a.id AND m.gone_at IS NULL)
-         SELECT DISTINCT open.id FROM open JOIN mine USING (account_id, hdr)
-         WHERE EXISTS (SELECT 1 FROM message_label ml JOIN label l ON l.id = ml.label_id
-                       WHERE ml.message_id = mine.id AND l.provider_id = 'TRASH')
-            OR EXISTS (SELECT 1 FROM action_message am JOIN changeset_action a ON a.id = am.action_id
-                       WHERE am.message_id = mine.id AND a.verb = 'trash')",
-    )?;
-    let some = st
+    let maybe = c
+        .prepare_cached(MAYBE)?
         .query_map([], |r| r.get(0))?
-        .collect::<rusqlite::Result<Vec<i64>>>()?;
+        .collect::<rusqlite::Result<HashSet<i64>>>()?;
     let mut trashed = HashSet::new();
-    for draft in some {
+    for draft in maybe {
         if draft_trashed(c, draft)? {
             trashed.insert(draft);
         }
     }
     Ok(trashed)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The list of the Outbox reads each header of the sent mail, so it must not
+    /// keep them: the only table in memory is the one of the open drafts.
+    #[test]
+    fn the_trashed_drafts_keep_no_mail_in_memory() {
+        let dir = std::env::temp_dir().join(format!("iris-trash-plan-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let store = iris_store::Store::open(&dir).unwrap();
+        let plan: Vec<String> = store
+            .read(|c| {
+                let mut st = c.prepare(&format!("EXPLAIN QUERY PLAN {MAYBE}"))?;
+                let rows = st.query_map([], |r| r.get(3))?;
+                Ok(rows.collect::<rusqlite::Result<_>>()?)
+            })
+            .unwrap();
+        let kept: Vec<_> = plan.iter().filter(|p| p.contains("MATERIALIZE")).collect();
+        assert_eq!(kept, ["MATERIALIZE open"], "{plan:#?}");
+        assert!(!plan.iter().any(|p| p.contains("TEMP B-TREE")), "{plan:#?}");
+        let used = |part: &str| plan.iter().any(|p| p.contains(part));
+        assert!(used("SEARCH h USING INDEX header_from_addr"), "{plan:#?}");
+        assert!(used("SEARCH open USING AUTOMATIC"), "{plan:#?}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

@@ -215,13 +215,8 @@ pub fn ended(
             Ended::Stopped => stopped_sql(now_ms),
             Ended::Sent => sent_sql(),
         };
-        let trashed = match which {
-            Ended::Stopped => iris_changeset::trashed_drafts(c).map_err(|e| match e {
-                iris_changeset::Error::Store(e) => e,
-                e => iris_store::Error::Query(e.to_string()),
-            })?,
-            Ended::Sent => Default::default(),
-        };
+        // Read only when the page has a stopped mail.
+        let mut trashed = None;
         let mut st = c.prepare(&format!(
             "SELECT id, at, content FROM ({list})
              WHERE (at, id) < (?1, ?2) ORDER BY at DESC, id DESC"
@@ -231,9 +226,6 @@ pub fn ended(
         let mut last = (0, 0);
         while let Some(r) = rows.next()? {
             let (id, at, content): (i64, i64, String) = (r.get(0)?, r.get(1)?, r.get(2)?);
-            if trashed.contains(&id) {
-                continue;
-            }
             let mut v = json!({"draft": format_id(Kind::Draft, id), "at": rfc3339(at)});
             let mut words = None;
             if which == Ended::Stopped {
@@ -242,6 +234,18 @@ pub fn ended(
                     continue;
                 };
                 if send["state"] != "stopped" {
+                    continue;
+                }
+                let gone: &std::collections::HashSet<i64> = match &mut trashed {
+                    Some(t) => t,
+                    none => {
+                        none.insert(iris_changeset::trashed_drafts(c).map_err(|e| match e {
+                            iris_changeset::Error::Store(e) => e,
+                            e => iris_store::Error::Query(e.to_string()),
+                        })?)
+                    }
+                };
+                if gone.contains(&id) {
                     continue;
                 }
                 v["reason"] = send["reason"].clone();

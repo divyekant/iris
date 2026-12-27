@@ -733,7 +733,10 @@ export class Reply implements Mailed {
     tell({ text: "Your words are gone", about: this.opened && "The draft stays as it was", undo });
   }
   /** The person sees the draft as it is, so the page can delete it. With words of the person here, "Discard" takes only these away. */
-  readonly whole = $derived.by(() => !!this.words && !this.#busy && this.#asDraft && this.#target() === this.opened?.draft && !FIELDS.some((f) => this.people[f].text));
+  readonly whole = $derived.by(() => (this.#unsure || (!!this.words && this.#target() === this.opened?.draft))
+    && !this.#busy && !this.adding && this.#asDraft && !FIELDS.some((f) => this.people[f].text));
+  /** No answer came to a delete. The step stays, also when the draft is in the trash now: the same delete again gives the way back. */
+  #unsure = $state(false);
   /**
    * Move the draft to the trash of the mailbox (docs/specs/2026-12-27-delete-a-draft.md). `later`: Iris makes no change now.
    * It ends with true when the page has nothing more to show. A second press after a lost answer is the same delete.
@@ -751,8 +754,14 @@ export class Reply implements Mailed {
       // A form that this window kept does not know the version of its draft before the first answer.
       if (!this.#draft?.version) await this.#renew();
       if (this.#base !== seen) wrong = changed;
-      else if (this.whole) done = await post(`${path}/delete`, { version: this.#draft?.version ?? "" });
+      else if (this.whole) {
+        const ask = () => post<{ changeset: string | null }>(`${path}/delete`, { version: this.#draft?.version ?? "" });
+        // The engine can have a delete whose answer is lost. The same delete again gives that answer.
+        done = await ask().catch((e) => (silence(e) ? ask() : Promise.reject(e)));
+      }
+      this.#unsure = false;
     } catch (e) {
+      this.#unsure = silence(e);
       wrong = (e as Failed).body?.stale ? changed : silence(e) ? "Iris does not know if the draft is in the trash. Press “Delete draft” again." : own(e);
       await this.#renew().catch(() => {});
     }
