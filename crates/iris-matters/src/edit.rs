@@ -178,8 +178,11 @@ pub fn edit(store: &Store, matter: i64, e: &Edit, now: i64) -> Result<()> {
                 params![matter, t],
             )?;
         }
+        // Later than the confirm, also in one millisecond: an equal time says
+        // that nothing changed since then (`matter_can_reopen`).
         tx.execute(
-            "UPDATE matter SET updated_at = ?2 WHERE id = ?1 AND status = 'confirmed'",
+            "UPDATE matter SET updated_at = max(?2, updated_at + 1)
+             WHERE id = ?1 AND status = 'confirmed'",
             params![matter, now],
         )?;
         Ok(())

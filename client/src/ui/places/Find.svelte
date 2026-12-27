@@ -4,7 +4,7 @@
 -->
 <script lang="ts">
   import { tick, untrack } from "svelte";
-  import { lately, mailRow, newest, watchHint, watchRow } from "../find";
+  import { hit, laid, lately, newest, steady, watchHint, watchRow } from "../find";
   import type { IconName } from "../icons";
   import { BACK, live, type Live } from "../load.svelte.ts";
   import { nav, pick, show } from "../nav.svelte.ts";
@@ -17,7 +17,7 @@
   import Rows from "../parts/Rows.svelte";
   import { NAMES } from "../route";
   import { screen } from "../screen.svelte.ts";
-  import { askIris, MOST, seek } from "../seek.svelte.ts";
+  import { askIris, seek } from "../seek.svelte.ts";
   import { source } from "../sources";
   import { suspects } from "../suspect.svelte.ts";
   import type { Watch } from "../../watches";
@@ -35,11 +35,11 @@
     seek.matters = [...(matters.data?.confirmed ?? []), ...(matters.data?.proposed ?? [])];
   });
   // The mail can be another one since the last visit.
-  $effect(() => untrack(() => void seek.read(true)));
+  $effect(() => untrack(() => void seek.open()));
 
   const searches = $derived(!!seek.text.trim());
   // A code goes away at its minute, and "Yesterday" is another day after midnight.
-  const time = ticking(() => last.data ?? []);
+  const time = ticking(() => [...(last.data ?? []), ...(seek.shown.things?.items ?? [])]);
   const news = $derived(lately(last.data ?? [], time.now));
   const waiting = $derived((watches.data ?? []).filter((w) => !stopped(w.id, true)));
   // Each row keeps its place until the lists of Find open again. A new watch of another window comes at the end.
@@ -56,9 +56,8 @@
       return waiting.includes(w) ? row : { ...row, sub: ending(w.id), calm: true };
     });
   });
-  const mails = $derived(seek.hits.map((mail) => mailRow(mail, seek.hostile.has(mail.id), time.now)));
-  // The newest mail is what Enter opens. The topics come next, so that a long list of mails does not hide them.
-  const found = $derived([...mails.slice(0, 1), ...seek.topics, ...mails.slice(1)]);
+  const mails = $derived(seek.hits.map((mail) => hit(mail, seek.shown, time.now)));
+  const found = $derived(steady(laid(mails, seek.others(seek.shown, time.now), seek.rows), seek.stood));
   const none = $derived(seek.done && !mails.length && !seek.trouble);
   // What comes first is what Enter does.
   const asks = $derived(seek.question || !found.length || nav.page === "ask");
@@ -72,10 +71,10 @@
   let box: HTMLElement;
   async function more() {
     const from = document.activeElement;
-    const end = mails.at(-1);
-    await seek.grow();
+    const old = found.map((t) => t.id);
+    await seek.grow(old);
     await tick();
-    onward(box, mails[mails.findIndex((m) => m.id === end?.id) + 1]?.id, from);
+    onward(box, found.find((t) => !old.includes(t.id))?.id, from);
   }
 </script>
 
@@ -108,10 +107,10 @@
     </div>
     {#if asks}{@render ask()}{/if}
     {#if found.length}
-      <Group title={mails.length ? "In your mail" : "Topics"}>
+      <Group title="Found">
         <Rows things={found} />
-        {#if seek.more}<p class="next"><Btn label="Show more" tiny act={more} /></p>{/if}
-        {#if seek.full}<p class="next fine muted">These are the newest {MOST}. Add a word to find an older mail.</p>{/if}
+        {#if seek.more && !seek.trouble}<p class="next"><Btn label="Show more" tiny act={more} /></p>{/if}
+        {#if seek.full && !seek.trouble}<p class="next fine muted">{seek.full}</p>{/if}
       </Group>
     {/if}
     {#if matters.error}{@render failed(matters.data ? "Iris could not read your topics again, so they can be old." : "Iris could not search your topics.", [matters])}{/if}
