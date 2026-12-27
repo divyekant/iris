@@ -223,7 +223,7 @@ export class Reply implements Mailed {
     if (this.shut) return `${this.shut.why}${this.#body.trim() ? " Your words here did not leave." : ""}`;
     if (this.#blocked) return `${this.#blocked}${this.#body.trim() ? " Your words stay." : ""}`;
     if (this.going) return "";
-    return this.at?.outbox.data?.sending.on === false ? "Sending is off, so your mail waits in the Outbox. To turn it on, run iris sending on." : "";
+    return this.at?.outbox.data?.sending.on === false ? `Sending is off, so your mail waits in the Outbox. To turn it on, run ${iris("sending on")}.` : "";
   });
   readonly live = $derived(this.out?.live);
   readonly state = $derived<WriteState>(this.live?.data ?? { state: "saving" });

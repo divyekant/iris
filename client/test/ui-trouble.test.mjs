@@ -1,6 +1,7 @@
 // The words of the band (client/src/ui/trouble.ts): one band for each state, and never a calm word too early.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { readdirSync, readFileSync } from "node:fs";
 import { load } from "./mount.mjs";
 
 const { trouble } = await load("/src/ui/trouble.ts");
@@ -102,4 +103,19 @@ test("a fault of the page itself has words for the person, and not for a program
     }
     assert.equal(own(fault), "Iris got an answer that this page cannot read.");
   }
+});
+
+// Invariant: each command that a page shows goes through `iris(...)`, so it has the folder of this engine (issue 1273).
+test("no page has a command of Iris as plain words", () => {
+  const src = new URL("../src/", import.meta.url);
+  const verbs = "account|sending|mirror|service|open|stop|resume|serve|model|job|policy|backup|undo|review|status";
+  const plain = [];
+  for (const file of readdirSync(src, { recursive: true }).filter((f) => /\.(ts|svelte)$/.test(f))) {
+    // `trouble.ts` gives other words for the three texts of `api.ts` with a command.
+    if (file === "api.ts") continue;
+    const code = readFileSync(new URL(file, src), "utf8").replace(/<!--[^]*?-->|\/\*[^]*?\*\/|^\s*\/\/.*$/gm, "");
+    // The start of a string or of a `Command`, or "run iris ..." in a sentence.
+    for (const [found] of code.matchAll(new RegExp(`(["'\`]|[Rr]un |with )iris (${verbs})\\b.{0,20}`, "g"))) plain.push(`${file}: ${found}`);
+  }
+  assert.deepEqual(plain, []);
 });
