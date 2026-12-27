@@ -17,7 +17,6 @@
   import { live, moment } from "../../load.svelte.ts";
   import { open } from "../../nav.svelte.ts";
   import Btn from "../../parts/Btn.svelte";
-  import Command from "../../parts/Command.svelte";
   import Facts, { type Fact } from "../../parts/Facts.svelte";
   import Page from "../../parts/Page.svelte";
   import Result from "../../parts/Result.svelte";
@@ -26,6 +25,8 @@
   import { agoAt } from "../../say";
   import { copies } from "../../settings";
   import Lost from "./Lost.svelte";
+  import Repair from "./Repair.svelte";
+  import Short from "./Short.svelte";
 
   let { id }: { id: string } = $props();
   const status = live<Status>("status", 10_000);
@@ -126,11 +127,9 @@
         {#if account.state === "read_only"}<p>Iris can only read this mailbox. The changes that you approve wait.</p>{/if}
       {/if}
       {#if needs}
-        <h2 class="voice">{needs.title}</h2>
-        <p class="note">{needs.how}</p>
-        <Command text={needs.command} />
-        <p class="note">This page goes on by itself.</p>
+        <Repair of={account} done={() => void status.again()} />
       {/if}
+      <Short id={number} />
     {/if}
   </Page>
 {:else}

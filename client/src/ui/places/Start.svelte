@@ -3,9 +3,8 @@
   with no places around it. The iris grows with the copy, and it is complete only when the copy is complete.
 -->
 <script lang="ts">
-  import type { Account, Status } from "../../api";
+  import type { Status } from "../../api";
   import { across, copying, signIn } from "../../format";
-  import { todo } from "../accounts";
   import { dock } from "../dock.svelte.ts";
   import { first, keep } from "../first.svelte.ts";
   import { copied, halted, ours, step, type Kept } from "../first";
@@ -15,7 +14,6 @@
   import Answers from "../parts/Answers.svelte";
   import Btn from "../parts/Btn.svelte";
   import Chip from "../parts/Chip.svelte";
-  import Command from "../parts/Command.svelte";
   import Icon from "../parts/Icon.svelte";
   import Iris from "../parts/Iris.svelte";
   import Track from "../parts/Track.svelte";
@@ -26,6 +24,8 @@
   import Connect from "./settings/Connect.svelte";
   import Lost from "./settings/Lost.svelte";
   import Reads from "./settings/Reads.svelte";
+  import Repair from "./settings/Repair.svelte";
+  import Short from "./settings/Short.svelte";
   import Spend from "./settings/Spend.svelte";
 
   let { status }: { status: Live<Status> } = $props();
@@ -110,14 +110,6 @@
 
 {#snippet skip(text: string)}<p class="note">{text} <Way label="Do this later" act={() => goes("done")} /></p>{/snippet}
 
-{#snippet again(of: Account)}
-  {@const next = todo(of)}
-  {#if next}
-    <div class="box look"><b>{next.title}</b><span>{next.how}</span></div>
-    <Command text={next.command} />
-  {/if}
-{/snippet}
-
 <div class="start" data-k="start">
   <div class="left" data-tauri-drag-region><div class="eyes" style:transform={screen.small ? `rotate(${turn}deg)` : undefined}><Iris part={Math.max(0.04, part)} late={!!stop} /></div></div>
   <main class="pane" bind:this={side}>
@@ -137,12 +129,12 @@
             {#if at === "connect"}
               <h1 class="voice">Connect your mailbox.</h1>
               <p class="lead">Iris copies your mail to the machine that runs it. The copy changes nothing in your mailbox.</p>
-              <Connect />
+              <Connect done={() => void status.again()} />
             {:else if at === "copy" && now}
               {#if stop && !account}
                 <h1 class="voice">The copy stopped.</h1>
                 <p class="lead">{signIn(stop).who} stopped the sign-in of {stop.address}.{#if !going}{" "}Iris copied {n(mails.fetched)} of {mails.total ? n(mails.total) : "all"} mails{across(now)}.{/if}</p>
-                {@render again(stop)}
+                {#key stop.id}<Repair of={stop} done={() => void status.again()} />{/key}
                 <p class="note">Nothing in your mailbox changed. After you sign in, the copy goes on from here. This page goes on by itself.</p>
               {:else if account && part === 1}
                 <h1 class="voice">Your mail is here.</h1>
@@ -154,10 +146,11 @@
                 {#if !going}<Track {part} label="Mails that Iris copied" />{/if}
                 {#if copies(account) === "failed"}<div class="box" role="status"><b>The last try failed</b><span>Iris tries again each minute. What it copied stays.</span></div>{/if}
                 <p class="note">Iris only reads. Nothing in your mailbox changes. The copy goes on while you do the next step.</p>
+                <Short id={account.id} />
                 {#if stop}
                   <h2 class="voice">One copy stopped.</h2>
                   <p class="note">{signIn(stop).who} stopped the sign-in of {stop.address}. After you sign in, its copy goes on.</p>
-                  {@render again(stop)}
+                  {#key stop.id}<Repair of={stop} bare done={() => void status.again()} />{/key}
                 {/if}
               {/if}
             {:else if at === "model"}

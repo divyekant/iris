@@ -68,7 +68,7 @@ function when(form: Form, base?: Rule): Rule["when"] {
     sender: form.who === "one" ? (form.sender === was?.sender ? sender : senderOf(form.sender)) : undefined,
     // A rule of the file can name one sender and a kind too.
     sender_kind: form.who === "one" ? (was?.who === "one" ? sender_kind : undefined) : form.who,
-    ...(stays ? { form: kind, record_type, commitment_kind } : form.type ? { [form.what === "record" ? "record_type" : "commitment_kind"]: form.type } : { form: form.what }),
+    ...(stays ? { form: kind, record_type, commitment_kind } : form.type ? { form: kind === form.what ? kind : undefined, [form.what === "record" ? "record_type" : "commitment_kind"]: form.type } : { form: form.what }),
     older_than_days: form.days.trim() ? Number(form.days) : undefined,
     label: form.label.trim() ? form.label : undefined,
     author: acts(form.does) ? form.author : undefined,
