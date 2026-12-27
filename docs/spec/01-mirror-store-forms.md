@@ -239,14 +239,15 @@ gets its saved status again.
   keeps the state: the next sync tries again. A refusal changes the state only
   while the stored sign-in is the one that failed, so a new sign-in in the
   meantime keeps its state.
-- A refusal of one message does not stop the sync, whichever call reads it (its
-  bytes, or its labels by ID). A failed read is of the message when a new try does not fix it (a bad answer, or HTTP 400), and also
-  when the provider refuses it (another HTTP 4xx, for example 410) and still
-  answers another call. The engine records the message in the sync log with the
-  kind `fetch`, keeps it as "known, not fetched" (also if it had older content),
-  and continues. An error of the provider (HTTP 401 or 403, a rate limit, HTTP
-  5xx), of the network or of the local disk stops the sync. The failure list below
-  says where the next sync starts.
+- A refusal of one message does not stop the sync, whichever call reads it
+  (its bytes, or its labels by ID). A failed read is of the message when a new
+  try does not fix it (a bad answer, or HTTP 400), and also when the provider
+  refuses it (another HTTP 4xx, for example 410) and still answers another
+  call. The engine records the message in the sync log with the kind `fetch`,
+  keeps it as "known, not fetched" (also if it had older content), and
+  continues. An error of the provider (HTTP 401 or 403, a rate limit, HTTP
+  5xx), of the network or of the local disk stops the sync. The failure list
+  below says where the next sync starts.
 - A later sync tries each such message again, after its incremental part, at
   most one time in an hour, also after a change of its labels (table
   `missing_try`). An error that stops the sync does not count as a try. The hour
@@ -318,7 +319,10 @@ content:
    labels of the mirror.
 8. For each message that is not gone, read its content file and compute the
    SHA-256 hash. A message that is not fetched, a missing file, or a hash that is
-   not `content_sha256`, is a difference. Fetch the message again to repair the file. While the file stays
+   not `content_sha256`, is a difference. Fetch the message again to repair the file.
+   A fetch of another message with the same hash repairs it too: then the message is
+   fetched, also if its own fetch failed, because Iris has its bytes. But a message
+   that was missing before this step needs its own fetch. While the file stays
    damaged, each message with it (also of another account, or gone) is "known, not
    fetched" again (section 4.7), and no reader opens the file until a new
    fetch: the API gives no source and no file of the message, understanding and
@@ -574,7 +578,7 @@ Times are integers: milliseconds since the Unix epoch, UTC.
 | `missing_try` | `message_id` PK, `tried_at` | The time of the last new try to fetch a message that is known and not fetched (section 4.7). |
 | `label` | `id` INTEGER PK, `account_id`, `provider_id` TEXT, `name` TEXT, `kind` TEXT (`system` or `user`), UNIQUE(`account_id`, `provider_id`) | Labels of the provider. |
 | `thread` | `id` INTEGER PK, `account_id`, `provider_id` TEXT, `viewed_at` INTEGER, UNIQUE(`account_id`, `provider_id`) | Threads of the provider. Gives the `t-` IDs. `viewed_at` is the last view of the thread in Iris. |
-| `message` | `id` INTEGER PK, `account_id`, `thread_id`, `provider_id` TEXT, `content_sha256` TEXT, `size` INTEGER, `internal_date` INTEGER, `fetched_at` INTEGER, `gone_at` INTEGER, `understood_at` INTEGER, `hostile` TEXT (JSON), `tries` INTEGER, `retry_at` INTEGER, `web_link` TEXT, UNIQUE(`account_id`, `provider_id`) | One row for each message. Gives the `m-` IDs. `hostile` is the list of the hostile marks of the message (section 6.7). `tries` and `retry_at` hold the failed tries of the model (section 7.4). `fixed_rules` TEXT (migration 58) records how the last understanding completed the message, for the fixed check: NULL when the model made an item, a JSON array of the rule of each rule item when the fixed rules completed it (a rule item that a pinned item holds counts too), or `unknown` after the backfill of a store that could not show it; the fixed check runs such a message again. `released` TEXT (migration 64): the hostile marks that the person released for the current content (a JSON array of `dmarc`, `spoof` and `link`), or NULL (section 6.7). A trigger sets it to NULL when the content hash changes, and a trigger queues the fixed check at each change of it. The store clears `understood_at` when the content hash changes, when a gone message comes back, and when the message gets or loses the label `SENT`, `DRAFT`, `UNSENT`, `SENT_COPY` or `SPAM` (store migration 65). Each such change also sets `tries` to 0 and `retry_at` to NULL, also for a message that failed the model 3 times, so the message gets a new try budget (issue #110). `web_link` (migration 90) is the address of the message in Outlook on the web, or NULL: after a move that Iris could not read again, until the next sync. Gmail needs only the thread ID, and IMAP has no address. A message with `DRAFT`, `UNSENT` or `SENT_COPY` that is not gone keeps no item that a new understanding replaces: the triggers of store migration 42 delete such items when the label comes and when the message comes back. |
+| `message` | `id` INTEGER PK, `account_id`, `thread_id`, `provider_id` TEXT, `content_sha256` TEXT, `size` INTEGER, `internal_date` INTEGER, `fetched_at` INTEGER, `gone_at` INTEGER, `understood_at` INTEGER, `hostile` TEXT (JSON), `tries` INTEGER, `retry_at` INTEGER, `web_link` TEXT, UNIQUE(`account_id`, `provider_id`) | One row for each message. Gives the `m-` IDs. `hostile` is the list of the hostile marks of the message (section 6.7). `tries` and `retry_at` hold the failed tries of the model (section 7.4). `fixed_rules` TEXT (migration 58) records how the last understanding completed the message, for the fixed check: NULL when the model made an item, a JSON array of the rule of each rule item when the fixed rules completed it (a rule item that a pinned item holds counts too), or `unknown` after the backfill of a store that could not show it; the fixed check runs such a message again. `released` TEXT (migration 64): the hostile marks that the person released for the current content (a JSON array of `dmarc`, `spoof` and `link`), or NULL (section 6.7). A trigger sets it to NULL when the content hash changes, and a trigger queues the fixed check at each change of it. The store clears `understood_at` when the content hash changes, when a gone message comes back, and when the message gets or loses the label `SENT`, `DRAFT`, `UNSENT`, `SENT_COPY` or `SPAM` (store migration 65). Each such change also sets `tries` to 0 and `retry_at` to NULL, also for a message that failed the model 3 times, so the message gets a new try budget (issue #110). `web_link` (migration 90) is the address of the message in Outlook on the web, or NULL: after a move or a failed read, until Iris reads the message again. Gmail needs only the thread ID, and IMAP has no address. A message with `DRAFT`, `UNSENT` or `SENT_COPY` that is not gone keeps no item that a new understanding replaces: the triggers of store migration 42 delete such items when the label comes and when the message comes back. |
 | `message_label` | `message_id`, `label_id`, PK(`message_id`, `label_id`) | The label set of each message. |
 | `header` | `message_id` PK, `date` INTEGER, `from_addr` TEXT, `from_name` TEXT, `to_addrs` TEXT, `cc_addrs` TEXT, `subject` TEXT, `message_id_hdr` TEXT, `in_reply_to` TEXT, `list_id` TEXT, `auth` TEXT | Parsed headers that queries need. `auth` holds the SPF, DKIM and DMARC results from `Authentication-Results`. `to_addrs` and `cc_addrs` hold bare lowercase addresses joined by `,`. `from_addr` is ASCII lowercase: the triggers of store migration 39 keep this form for each write. |
 | `body` | `message_id` INTEGER PK, `subject` TEXT, `sender` TEXT, `text` TEXT | The clean text of the message (section 7.2), with the subject and the sender name and address. `message_id` is the row ID. |

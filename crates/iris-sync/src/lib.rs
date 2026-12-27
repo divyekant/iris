@@ -1103,9 +1103,9 @@ fn failure(id: &str, e: &Error) -> String {
 /// The one place for a message whose fetch failed: it is "known, not fetched",
 /// also if it had an older content, it keeps the time of the try
 /// ([`fetch_missing`]), and the log gets the first failure only. All of this is
-/// one write, so a stop loses no failure. A message with no row changes nothing:
-/// it left a folder before the mirror had it, and the changes of its new folder
-/// name it.
+/// one write, so a stop loses no failure. A message with no row (only
+/// [`read_left`]) gets the log row only. It was in no folder at the end of the
+/// rounds, so it is gone or in a new folder, and the next sync lists that folder.
 fn fetch_failed(store: &Store, account: i64, id: &str, e: &Error) -> Result<()> {
     let now = now_ms();
     store.write(|tx| {
@@ -1113,21 +1113,21 @@ fn fetch_failed(store: &Store, account: i64, id: &str, e: &Error) -> Result<()> 
             "SELECT id, NOT EXISTS (SELECT 1 FROM missing_try t WHERE t.message_id = message.id)
              FROM message WHERE account_id = ?1 AND provider_id = ?2",
             params![account, id],
-            |r| Ok((r.get::<_, i64>(0)?, r.get::<_, bool>(1)?)),
+            |r| Ok((r.get(0)?, r.get(1)?)),
         );
-        let Some((row, first)) = known.optional()? else {
-            return Ok(());
-        };
-        tx.execute(
-            "INSERT INTO missing_try(message_id, tried_at) VALUES (?1, ?2)
-             ON CONFLICT(message_id) DO UPDATE SET tried_at = excluded.tried_at",
-            params![row, now],
-        )?;
-        // The address of the message can be an old one: it can have moved.
-        tx.execute(
-            "UPDATE message SET fetched_at = NULL, web_link = NULL WHERE id = ?1",
-            [row],
-        )?;
+        let (row, first): (Option<i64>, bool) = known.optional()?.unwrap_or((None, true));
+        if let Some(row) = row {
+            tx.execute(
+                "INSERT INTO missing_try(message_id, tried_at) VALUES (?1, ?2)
+                 ON CONFLICT(message_id) DO UPDATE SET tried_at = excluded.tried_at",
+                params![row, now],
+            )?;
+            // The address of the message can be an old one: it can have moved.
+            tx.execute(
+                "UPDATE message SET fetched_at = NULL, web_link = NULL WHERE id = ?1",
+                [row],
+            )?;
+        }
         if first {
             log_row(tx, account, "fetch", now, &failure(id, e))?;
         }
