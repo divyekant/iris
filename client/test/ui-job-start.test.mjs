@@ -67,8 +67,59 @@ test("another limit goes to the job before Iris starts, and a start that fails s
   await end(page);
 });
 
+test("the engine refuses the start: the form keeps each choice, and the next try starts the same job", async () => {
+  let bad = true;
+  const { page, at, paths } = await start(DESKTOP, { fail: ({ path }) => (bad && path.endsWith("/run") ? 409 : 0) });
+  await goal(page).fill("Book a dentist on Friday.");
+  await button(page, "Due on Friday, November 20").click();
+  await button(page, /^Edit/).click();
+  await page.getByLabel("The AI costs you at most").fill("2");
+  await button(page, "Start the job").click();
+  await page.getByText("What you chose is still in the form.").waitFor();
+  await page.evaluate(() => (location.hash = "#/brief/job/new"));
+  await works(page, "New job");
+  const kept = async () => {
+    assert.equal(await goal(page).inputValue(), "Book a dentist on Friday.");
+    assert.equal(await page.getByLabel("Due").inputValue(), "2026-11-20");
+    await says(page, "The AI costs you at most 2.00 USD.");
+  };
+  await kept();
+  await page.reload();
+  await works(page, "New job");
+  await kept();
+  bad = false;
+  await button(page, "Start the job").click();
+  await works(page, "Book a dentist on Friday.");
+  await says(page, "Iris works on it now.");
+  assert.deepEqual(paths(), ["jobs", "limit", "run"]);
+  assert.equal(at.calls.at(-1)[1].limit_usd, "2");
+  await page.evaluate(() => (location.hash = "#/brief/job/new"));
+  await works(page, "New job");
+  assert.equal(await goal(page).inputValue(), "");
+  await end(page);
+});
+
+test("the person starts the job from its own page after a refused start: the form does not have it any more", async () => {
+  const { session } = await import("./ui-job-engine.mjs");
+  for (const [limit, left] of [["0.5", ""], ["3", "Book a dentist."]]) {
+    const { page, at } = await start(DESKTOP, { fail: ({ path }) => (path.endsWith("/run") ? 409 : 0) });
+    await goal(page).fill("Book a dentist.");
+    await button(page, "Start the job").click();
+    await page.getByText("What you chose is still in the form.").waitFor();
+    at.doc = { ...at.doc, session: session({ agent: "iris", state: "running", end: null, ended: null }), cost: { ...at.doc.cost, limit_usd: limit } };
+    // The form looks at its job when it opens again.
+    const read = page.waitForResponse("**/api/jobs/j-150");
+    await page.evaluate(() => (location.hash = "#/brief/job/new"));
+    await works(page, "New job");
+    await (await read).finished();
+    await page.waitForFunction((text) => document.querySelector("textarea").value === text, left);
+    await end(page);
+  }
+});
+
 test("a program of the person: the next page has its command, and nothing starts", async () => {
   const { page, paths } = await start(DESKTOP, { model: null });
+  await page.getByText("From Anthropic. You start it").click();
   await says(page, "You start Claude Code yourself, with a command.");
   await page.getByText("From OpenAI. You start it").click();
   await says(page, "Codex asks you before it sends a mail, and before each change that your rules do not allow.");
@@ -80,6 +131,21 @@ test("a program of the person: the next page has its command, and nothing starts
   await says(page, "iris job run --agent codex j-150");
   assert.deepEqual(paths(), ["jobs"]);
   await end(page);
+});
+
+test("no key: Iris stays the choice, the page says what a job needs, and no other agent gets the job", async () => {
+  for (const model of [null, { provider: "anthropic", has_key: false }, { provider: "local", has_key: true }]) {
+    const { page, at } = await start(model ? DESKTOP : PHONE, { model });
+    await says(page, "Iris needs an API key");
+    await goal(page).fill("Book a dentist.");
+    await button(page, "Start the job").click({ force: true });
+    assert.equal(at.calls.length, 0);
+    assert.equal(await page.getByText("You start Claude Code yourself").count(), 0);
+    assert.deepEqual(await misfits(page), []);
+    await button(page, "Add a key in Settings").click();
+    await page.waitForURL(/#\/settings\/model/);
+    await end(page);
+  }
 });
 
 test("a lost answer: the second try starts the job that is there, and makes no other one", async () => {
@@ -233,7 +299,6 @@ test("a lost answer, also with a reload: the same job gets its start with the li
   await goal(page).fill("Send my comments.");
   await button(page, /^Edit/).click();
   await page.getByLabel(/costs you at most/).fill("2");
-  await button(page, "Close").click();
   // The words that made the job find it again.
   await button(page, "Start the job").click();
   await works(page, "Send my comments.");
@@ -340,7 +405,7 @@ test("another page changes the words of the job after a lost answer: the same fo
     await works(page, "New job");
     assert.equal(await goal(page).inputValue(), "Book a dentist.");
     // A notice can cover the button.
-    await (i === 1 ? page.reload() : button(page, "Close").click());
+    if (i === 1) await page.reload();
   }
   await goal(page).fill("Book a hotel.");
   await button(page, "Start the job").click();
@@ -418,6 +483,38 @@ test("from a thing, a new mail comes after a lost answer: Iris never starts a jo
       assert.deepEqual(paths(), ["jobs", "run"]);
       assert.ok(at.calls[0][1].messages.includes("m-99999"));
     }
+    await end(page);
+  }
+});
+
+test("from a thing, the person starts the job from its own page after a refused start: the form stays only with a new mail", async () => {
+  const { session } = await import("./ui-job-engine.mjs");
+  for (const [fresh, again] of [[false, false], [true, false], [true, true]]) {
+    const { page, at } = await start(DESKTOP, { fail: ({ path }) => (path.endsWith("/run") ? 409 : 0) }, "give/c-311");
+    const form = async () => {
+      await page.evaluate(() => (location.hash = "#/brief/give/c-311"));
+      await works(page, "New job");
+      await page.still();
+    };
+    await goal(page).fill("Send my comments.");
+    await button(page, "Start the job").click();
+    await page.getByText("What you chose is still in the form.").waitFor();
+    if (fresh)
+      await page.route("**/api/items/c-311/job", async (route) => {
+        const answer = await route.fetch();
+        const json = await answer.json();
+        await route.fulfill({ json: { ...json, messages: [...json.messages, { ...json.messages[0], id: "m-99999", subject: "One more point" }] } });
+      });
+    if (again) {
+      await form();
+      await button(page, "Start the job").click();
+      await page.getByText("It does not read the same mails.").waitFor();
+    }
+    at.doc = { ...at.doc, session: session({ agent: "iris", state: "running", end: null, ended: null }) };
+    await form();
+    await page.waitForFunction((text) => document.querySelector("textarea").value === text, fresh ? "Send my comments." : "");
+    await page.clock.runFor(1000);
+    assert.equal(await goal(page).inputValue(), fresh ? "Send my comments." : "");
     await end(page);
   }
 });
@@ -505,7 +602,6 @@ test("a job that has only a part of the form: nothing that the person chose gets
     await works(other.page, "Book a dentist.");
     await other.page.getByText("What you chose is still in the form").waitFor();
   }
-  await button(other.page, "Close").click();
   await goal(other.page).fill("Book a hotel.");
   other.at.taken = undefined;
   await button(other.page, "Start the job").click();
@@ -561,9 +657,12 @@ test("a second try after a lost answer keeps who does it and the limit, also whe
     let bad = "down";
     const { page, at } = await start(DESKTOP, { fail: ({ path, sends }) => (sends && path === "jobs" ? bad : 0) });
     const setting = at.model;
-    if (!first) at.model = null;
     await page.reload();
     await goal(page).fill("Book a dentist.");
+    if (!first) {
+      await button(page, /^Edit/).click();
+      await page.getByText("From Anthropic. You start it").click();
+    }
     await button(page, first ? "Start the job" : "Make the job").click();
     await says(page, "The job did not start");
     bad = 0;
@@ -611,7 +710,7 @@ test("the person chose Iris, and then Iris cannot do it: nobody else gets the jo
   await page.getByText("Starts at once", { exact: true }).click();
   at.model = null;
   await page.reload();
-  await says(page, "Iris cannot do it now. Pick another one");
+  await says(page, "Iris needs an API key");
   await button(page, "Start the job").click({ force: true });
   assert.equal(at.calls.length, 0);
   await page.getByText("From Anthropic. You start it").click();
@@ -620,29 +719,51 @@ test("the person chose Iris, and then Iris cannot do it: nobody else gets the jo
   await end(page);
 });
 
-test("who does it stays with the words, as the page showed it: nobody else gets the job after a change of the AI", async () => {
-  for (const first of ["iris", "claude-code"]) {
-    const { page, at } = await start(DESKTOP);
-    const setting = at.model;
-    at.model = first === "iris" ? setting : null;
+test("who does it is Iris until the person says another one, and the choice of the person stays with the words", async () => {
+  const { page, at } = await start(DESKTOP, { model: null });
+  const key = { provider: "anthropic", has_key: true };
+  await goal(page).fill("Book a dentist.");
+  await says(page, "Iris needs an API key");
+  // The key comes: the same form can start.
+  at.model = key;
+  await page.reload();
+  await says(page, "Iris does it");
+  await button(page, /^Edit/).click();
+  await page.getByText("From Anthropic. You start it").click();
+  for (const model of [null, key]) {
+    at.model = model;
     await page.reload();
-    await goal(page).fill("Book a dentist.");
-    await (first === "iris" ? says(page, "Iris does it") : says(page, "You start Claude Code yourself"));
-    at.model = first === "iris" ? null : setting;
-    await page.reload();
-    if (first === "iris") {
-      await says(page, "Iris cannot do it now. Pick another one");
-      await button(page, "Start the job").click({ force: true });
-      assert.equal(at.calls.length, 0);
-    } else {
-      await page.getByText("Starts at once", { exact: true }).waitFor();
-      await button(page, "Make the job").waitFor();
-      // A new form has the usual choice again.
-      await button(page, "Discard").click();
-      await says(page, "Iris does it");
-    }
-    await end(page);
+    await says(page, "You start Claude Code yourself");
+    await button(page, "Make the job").waitFor();
   }
+  // A new form has the usual choice again.
+  await button(page, "Discard").click();
+  await says(page, "Iris does it");
+  await end(page);
+});
+
+test("a form of an older Iris: Claude Code could be its own choice, so the person says it again. Codex stays", async () => {
+  const { page, at } = await start(DESKTOP);
+  const old = async (who) => {
+    await page.evaluate((who) => sessionStorage.setItem("iris.job.job/new", JSON.stringify({ goal: "Book a dentist.", request: "r-1", who })), who);
+    await page.reload();
+  };
+  await old("codex");
+  await says(page, "You start Codex yourself, with a command.");
+  await old("claude-code");
+  await says(page, "Say who does this job.");
+  assert.equal(await goal(page).inputValue(), "Book a dentist.");
+  assert.equal(await page.getByText("yourself, with a command").count(), 0);
+  await goal(page).fill("Book a dentist on time.");
+  await button(page, "Make the job").click({ force: true });
+  await page.reload();
+  await says(page, "Say who does this job.");
+  assert.equal(at.calls.length, 0);
+  await page.getByText("Starts at once", { exact: true }).click();
+  assert.equal(await page.getByText("Say who does this job.").count(), 0);
+  await button(page, "Start the job").click();
+  await says(page, "Iris works on it now.");
+  await end(page);
 });
 
 test("from a thing, a start that did not end goes on with the same job", async () => {
@@ -753,7 +874,6 @@ test("another agent has the job when the start fails: the page does not say that
     await works(page, "New job");
     assert.equal(await goal(page).inputValue(), "Book a dentist.");
     await says(page, "The AI costs you at most 2.00 USD.");
-    await button(page, "Close").click();
     // The same form is the same job, also when the start of that job failed.
     await button(page, "Start the job").click();
     await works(page, "Book a dentist.");

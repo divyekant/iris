@@ -310,7 +310,11 @@ fn a_draft_is_created_read_and_sent_in_its_thread() {
     );
     let mut out = Vec::new();
     gmail.raw(TOKEN, &sent.id, &mut out).unwrap();
-    assert_eq!(out, DRAFT);
+    // Gmail sets a new Message-ID at the send. The content stays.
+    let out = String::from_utf8(out).unwrap();
+    assert!(!out.contains("iris.1@example.com"), "{out}");
+    let body = |s: &str| s.split_once("\r\n\r\n").unwrap().1.to_string();
+    assert_eq!(body(&out), body(std::str::from_utf8(DRAFT).unwrap()));
     assert!(matches!(
         gmail.draft_raw(TOKEN, &d.id),
         Err(Error::NotFound)
@@ -320,9 +324,17 @@ fn a_draft_is_created_read_and_sent_in_its_thread() {
         Err(Error::Api { status: 404, .. }) | Err(Error::NotFound)
     ));
 
-    // The search finds the sent message by its Message-ID, also in another form.
+    // The search finds the sent message by the Message-ID of Gmail only.
     let page = gmail
         .search(TOKEN, "rfc822msgid:iris.1@example.com", None)
+        .unwrap();
+    assert!(page.messages.is_empty());
+    let id = out
+        .lines()
+        .find_map(|l| l.strip_prefix("Message-ID: "))
+        .unwrap();
+    let page = gmail
+        .search(TOKEN, &format!("rfc822msgid:{id}"), None)
         .unwrap();
     assert_eq!(
         page.messages.iter().map(|m| &m.id).collect::<Vec<_>>(),
@@ -331,7 +343,7 @@ fn a_draft_is_created_read_and_sent_in_its_thread() {
 }
 
 #[test]
-fn a_draft_send_with_a_lost_answer_is_unknown_and_the_search_finds_it() {
+fn a_draft_send_with_a_lost_answer_is_unknown_and_the_sent_list_has_it() {
     let fake = FakeGmail::start(Mailbox::new(3, 5)).unwrap();
     let gmail = client(&fake);
     let d = gmail.create_draft(TOKEN, DRAFT, None).unwrap();
@@ -344,10 +356,14 @@ fn a_draft_send_with_a_lost_answer_is_unknown_and_the_search_finds_it() {
         .filter(|r| r.ends_with("/drafts/send"))
         .count();
     assert_eq!(sends, 1);
-    let page = gmail
-        .search(TOKEN, "rfc822msgid:<iris.1@example.com>", None)
-        .unwrap();
-    assert_eq!(page.messages.len(), 1);
+    let page = gmail.messages(TOKEN, &["SENT"], true, None).unwrap();
+    let mut out = Vec::new();
+    gmail.raw(TOKEN, &page.messages[0].id, &mut out).unwrap();
+    assert!(String::from_utf8(out).unwrap().contains("Subject: "));
+    assert!(matches!(
+        gmail.draft_raw(TOKEN, &d.id),
+        Err(Error::NotFound)
+    ));
 }
 
 #[test]

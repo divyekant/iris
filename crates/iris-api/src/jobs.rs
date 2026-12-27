@@ -26,6 +26,9 @@ pub struct JobPage {
     /// A working job with no session has `null`. The job document itself
     /// stays as the schema gives it.
     pub sessions: Map<String, Value>,
+    /// The day of each job that the person set aside, by job ID, also of a
+    /// job that is not on this page (`crate::later`).
+    pub away: Map<String, Value>,
 }
 
 fn job_error(e: iris_job::Error) -> Error {
@@ -36,8 +39,9 @@ fn job_error(e: iris_job::Error) -> Error {
 }
 
 /// The jobs of `state`, newest first. `state` is `open` (each state but
-/// `done`) or one state of the job. `after` is the `next` value of the
-/// page before.
+/// `done`) or one state of the job. The jobs of `done` come in the order of
+/// their end, the last one first (issue #1270). `after` is the `next` value of
+/// the page before, for the same state.
 pub fn jobs(store: &Store, state: &str, limit: u32, after: Option<&str>) -> Result<JobPage> {
     check_limit(limit)?;
     let states =
@@ -46,19 +50,45 @@ pub fn jobs(store: &Store, state: &str, limit: u32, after: Option<&str>) -> Resu
             s => vec![JobState::parse(s)
                 .ok_or_else(|| Error::Query(format!("not a job state: {s:?}")))?],
         };
-    let before = match after {
-        None => None,
-        Some(a) => Some(
+    let from = match (after, states[..] == [JobState::Done]) {
+        (a, true) => From::End(a.map(parse_end).transpose()?),
+        (None, false) => From::Id(None),
+        (Some(a), false) => From::Id(Some(
             iris_job::parse_job_id(a)
                 .ok_or_else(|| Error::Query(format!("not a job ID: {a:?}")))?,
-        ),
+        )),
     };
     // One read transaction: the page and the sessions come from the same
     // snapshot, so a working job never shows a session of a later state.
     store.read(|c| {
         let tx = c.unchecked_transaction()?;
-        Ok(page_and_sessions(&tx, &states, limit, before))
+        Ok(page_and_sessions(&tx, &states, limit, from))
     })?
+}
+
+/// The order of a page of jobs, and where the page starts.
+enum From {
+    /// By row ID.
+    Id(Option<i64>),
+    /// The jobs that ended, by the time of their end.
+    End(Option<iris_job::Ended>),
+}
+
+/// The `next` value of a page of ended jobs: `<ms of the end>-<row ID>`.
+fn format_end((at, id): iris_job::Ended) -> String {
+    format!("{at}-{id}")
+}
+
+/// Reads a text that [`format_end`] writes, and refuses each other text.
+fn parse_end(a: &str) -> Result<iris_job::Ended> {
+    a.split_once('-')
+        .and_then(|(at, id)| Some((at.parse().ok()?, id.parse().ok()?)))
+        .filter(|end| end.0 >= 0 && end.1 > 0 && format_end(*end) == a)
+        .ok_or_else(|| {
+            Error::Query(format!(
+                "not the `next` value of a page of ended jobs: {a:?}"
+            ))
+        })
 }
 
 /// The page of [`jobs`] and the newest session of each working job, in the
@@ -67,12 +97,19 @@ fn page_and_sessions(
     c: &Connection,
     states: &[JobState],
     limit: u32,
-    before: Option<i64>,
+    from: From,
 ) -> Result<JobPage> {
-    let mut jobs = iris_job::page_in(c, states, limit + 1, before).map_err(job_error)?;
+    let mut jobs = match from {
+        From::Id(before) => iris_job::page_in(c, states, limit + 1, before),
+        From::End(after) => iris_job::ended_in(c, limit + 1, after),
+    }
+    .map_err(job_error)?;
     let next = if jobs.len() > limit as usize {
         jobs.truncate(limit as usize);
-        jobs.last().map(|j| iris_job::format_job_id(j.id))
+        jobs.last().map(|j| match from {
+            From::Id(_) => iris_job::format_job_id(j.id),
+            From::End(_) => format_end((j.updated_ms, j.id)),
+        })
     } else {
         None
     };
@@ -84,6 +121,7 @@ fn page_and_sessions(
         jobs: jobs.iter().map(iris_job::job_json).collect(),
         next,
         sessions,
+        away: crate::later::away(c, "'j'", crate::now_ms())?,
     })
 }
 
@@ -170,7 +208,9 @@ fn io(e: std::io::Error) -> Error {
 /// - `changesets`: each submitted changeset of the job (`author_job`), the
 ///   first submit first: `{"id", "at", "agent", "state", "why", "actions"}`.
 ///   `at` is the first submit, and `actions` counts the actions of the newest
-///   revision in each state.
+///   revision in each state. `agent` submitted that revision. It is null if
+///   the store does not know who did (issue #1329): the revision is a draft,
+///   or older than migration 82, and more than one agent worked on the job.
 /// - `threads`: for each thread of a wait of the job, the summary of its
 ///   newest message that the agent can read, or an entry that names no
 ///   message ([`wait_threads`]).
@@ -199,7 +239,11 @@ fn write_job_in(c: &Connection, row: i64, out: &mut impl Write) -> Result<()> {
               FROM changeset_action a
               WHERE a.changeset_id = c.id AND a.revision = c.revision
               GROUP BY 1)),
-           CASE c.author_kind WHEN 'agent' THEN c.author_name END
+           CASE c.author_kind WHEN 'agent' THEN coalesce(
+             (SELECT v.agent FROM changeset_revision_agent v
+              WHERE v.changeset_id = c.id AND v.revision = c.revision),
+             (SELECT min(s.agent) FROM job_session s
+              WHERE s.job_id = ?2 HAVING min(s.agent) = max(s.agent))) END
          FROM changeset c
          JOIN (SELECT changeset_id, min(submitted_at) AS first
                FROM changeset_revision GROUP BY changeset_id) r ON r.changeset_id = c.id
@@ -207,7 +251,9 @@ fn write_job_in(c: &Connection, row: i64, out: &mut impl Write) -> Result<()> {
          ORDER BY r.first, c.id",
         )
         .map_err(sql)?;
-    let mut rows = q.query([iris_job::format_job_id(row)]).map_err(sql)?;
+    let mut rows = q
+        .query(rusqlite::params![iris_job::format_job_id(row), row])
+        .map_err(sql)?;
     let mut first = true;
     while let Some(r) = rows.next().map_err(sql)? {
         let one = summary(r).map_err(sql)?;
@@ -987,4 +1033,59 @@ fn scope_list(c: &Connection, job: i64) -> rusqlite::Result<Value> {
         }))
     })?;
     Ok(Value::Array(rows.collect::<rusqlite::Result<_>>()?))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Property: `parse_end` reads each text of `format_end` back, and takes
+    /// no other text.
+    #[test]
+    fn the_place_of_an_ended_job_has_one_text() {
+        let mut seed = 0x9e37_79b9_7f4a_7c15_u64;
+        let mut next = || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed
+        };
+        const PARTS: [&str; 16] = [
+            "-",
+            "-",
+            "0",
+            "1",
+            "7",
+            "42",
+            "+",
+            " ",
+            "\0",
+            "j-",
+            "\u{661}",
+            "\u{ff11}",
+            "\u{e9}",
+            "\u{1f600}",
+            "9223372036854775807",
+            "9223372036854775808",
+        ];
+        let mut read = 0;
+        for _ in 0..20_000 {
+            let shift = next() % 63;
+            let end = (
+                (next() >> 1 >> shift) as i64,
+                ((next() >> 1 >> shift) as i64).max(1),
+            );
+            assert_eq!(parse_end(&format_end(end)).unwrap(), end);
+
+            let text: String = (0..next() % 6)
+                .map(|_| PARTS[(next() % 16) as usize])
+                .collect();
+            if let Ok(end) = parse_end(&text) {
+                assert_eq!(format_end(end), text);
+                assert!(end.0 >= 0 && end.1 > 0, "{text:?}");
+                read += 1;
+            }
+        }
+        assert!(read > 0, "no random text was a place");
+    }
 }

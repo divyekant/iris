@@ -167,6 +167,7 @@ mod remove;
 mod search;
 mod secret;
 mod tokens;
+mod undo_back;
 pub mod verify_log;
 mod watch;
 
@@ -282,6 +283,8 @@ const MIGRATIONS: &[&str] = &[
     include_str!("schema_79.sql"),
     include_str!("schema_80.sql"),
     include_str!("schema_81.sql"),
+    include_str!("schema_82.sql"),
+    include_str!("schema_83.sql"),
 ];
 
 /// The SQLite settings of specification 1, section 5.2, for each connection,
@@ -383,10 +386,16 @@ pub const CUT_MARK: &str = "\n\n[Iris cut the text here.]";
 /// The default data folder (specification 1, section 5.1). `IRIS_DATA`
 /// changes it. The `--data` setting of the program has priority over both.
 pub fn default_data_dir() -> Option<PathBuf> {
-    let var = |name| std::env::var_os(name).filter(|v| !v.is_empty());
-    if let Some(dir) = var("IRIS_DATA") {
-        return Some(PathBuf::from(dir));
+    match std::env::var_os("IRIS_DATA").filter(|v| !v.is_empty()) {
+        Some(dir) => Some(PathBuf::from(dir)),
+        None => system_data_dir(),
     }
+}
+
+/// The data folder of this system with no `IRIS_DATA`: what a command in a new
+/// terminal uses.
+pub fn system_data_dir() -> Option<PathBuf> {
+    let var = |name| std::env::var_os(name).filter(|v| !v.is_empty());
     let home = var("HOME").map(PathBuf::from);
     if cfg!(target_os = "macos") {
         return home.map(|h| h.join("Library/Application Support/iris"));
@@ -1226,6 +1235,9 @@ fn apply_migration(tx: &Transaction, i: usize) -> Result<()> {
     tx.execute_batch(MIGRATIONS[i])?;
     if i + 1 == 81 {
         watch::number_all(tx)?;
+    }
+    if i + 1 == 83 {
+        undo_back::reopen_ended_too_early(tx)?;
     }
     tx.pragma_update(None, "user_version", i as i64 + 1)?;
     Ok(())

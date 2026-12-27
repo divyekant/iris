@@ -74,7 +74,8 @@ export type Matter = {
   additions?: string[];
   derived?: { by: "model" | "agent" | "person"; model?: string; prompt?: string };
 };
-export type MatterList = { proposed: Matter[]; confirmed: Matter[] };
+/** `away`: the day of each proposal that you set aside, by ID. An older engine leaves it out. */
+export type MatterList = { proposed: Matter[]; confirmed: Matter[]; away?: Record<string, string> };
 export type MatterView = {
   matter: Matter;
   items: Record<Exclude<MatterForm, "signal">, Item[]> & { signal?: Item[] };
@@ -111,12 +112,14 @@ export type Brief = {
   hidden?: number;
   /** The open changesets, and their actions that wait for a person (spec 2 section 5.5). */
   review?: { changesets: number; actions: number };
-  /** The senders that wait at the stranger gate: the first 20 (spec 1 section 6.7). */
+  /** The senders that wait at the stranger gate: the first 200 (spec 1 section 6.7). */
   gate?: GatePage;
   /** The count of senders that you ignored at the gate. */
   declined?: number;
   /** What you set aside until a day (R6-41): the first 20 things, and the day of each change, job, new person, topic proposal, rule proposal and watch that is away, by ID. */
   later?: LaterPage & { away: Record<string, string> };
+  /** How many rows `you_owe`, `gate`, `conversations`, the notices of mails and the watches make together, with one row for each mail thread (issue 1257). An older engine leaves it out. */
+  waits?: number;
 };
 
 /** One decision of the person (R6-41, GET /api/decisions). `undo` is the POST that takes it back now. */
@@ -199,7 +202,8 @@ export type Mode = "observe" | "apply";
 
 /** A rule that Iris proposes. `rule` is the rule that an accept adds to the file; its `line` is 0. */
 /** `kind`: `approvals` (an allow rule, R5-01) or `choices` (a hide rule from skips, mutes and dismisses, R5-02). */
-export type Proposal = { id: number; kind?: "approvals" | "choices"; approvals: number; created_at: number; rule: Rule };
+/** `away`: the day until which you set it aside. */
+export type Proposal = { id: number; kind?: "approvals" | "choices"; approvals: number; created_at: number; away?: string | null; rule: Rule };
 
 /** GET /api/policy: the active policy and the file on disk, compared to it. */
 export type Policy = {
@@ -604,9 +608,9 @@ export type Job = {
  * `sessions`: the newest session of each working job of the page, by job ID, or null for a job with no session
  * (issue 791). An engine from before the field leaves it out: then the list does not know the session.
  */
-export type JobPage = { jobs: Job[]; next: string | null; sessions?: Record<string, JobSession | null> };
+export type JobPage = { jobs: Job[]; next: string | null; sessions?: Record<string, JobSession | null>; /** The day of each job that you set aside, by ID. */ away?: Record<string, string> };
 /** A submitted changeset of a job: `actions` counts the actions of its newest revision in each state. */
-export type JobChangeset = { id: string; at: string; /** The agent that wrote it. */ agent?: string | null; state: string; why: string | null; actions: Record<string, number> };
+export type JobChangeset = { id: string; at: string; /** The agent that submitted its newest version. Null when the engine does not know it. */ agent?: string | null; state: string; why: string | null; actions: Record<string, number> };
 /** One job (GET /api/jobs/{id}): the job with its events, its changesets, and the newest mail of each wait thread. */
 /** The newest session of a job (issue #742). */
 export type JobSession = {

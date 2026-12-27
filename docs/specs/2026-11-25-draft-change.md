@@ -464,8 +464,10 @@ about 8 MiB) during one change. A create holds one copy.
 ## Assumptions
 
 - Gmail `drafts.update` replaces the message of a draft and keeps the
-  draft ID (Gmail API reference, `users.drafts.update`). Pending: check
-  on the owner's Mac before the change is on for a real mailbox. Step 6
+  draft ID (Gmail API reference, `users.drafts.update`). Evidence: one
+  draft that Iris made in the owner's mailbox kept its ID and its thread
+  after a change of its text through another Gmail client (issue #943,
+  2026-12-27). The message in the draft got a new message ID. Step 6
   always stores the ID of the answer (section 2). If the ID changes and
   the answer is lost, recovery looks for the draft by its `Message-ID`
   (section 4). If Gmail also set its own `Message-ID`, recovery finds
@@ -475,8 +477,9 @@ about 8 MiB) during one change. A create holds one copy.
   draft (send spec, assumption 3). The rule of `changed_at_gmail`
   already covers this. Evidence: `sets_draft_message_id` in
   `crates/iris-gmail/src/lib.rs`.
-- The `gmail.modify` scope allows `drafts.update` (Gmail scopes page).
-  Pending: the Mac check of #302 uses the same scope.
+- The `gmail.modify` scope allows `drafts.update`. Evidence: the list of
+  scopes of this method in the discovery document of the Gmail API
+  (`gmail.googleapis.com/$discovery/rest?version=v1`, 2026-12-27).
 - A second `drafts.update` with the same bytes has the same result as one
   call. Pending: the fake server models this. If Gmail makes a second
   message, the read back still finds one draft with the new hash.

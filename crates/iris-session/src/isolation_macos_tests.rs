@@ -123,9 +123,17 @@ impl Sys for Fake {
     }
 
     fn signal(&self, pid: i32, version: i32, sig: i32) -> io::Result<()> {
+        // As the kernel: the call has no signal 0.
+        if sig <= 0 {
+            return Err(io::Error::from_raw_os_error(libc::EINVAL));
+        }
         assert!(pid > 0, "a signal to a group: {pid}");
         if pid == std::process::id() as i32 {
-            assert_eq!((version, sig), (1, 0), "a signal to this process");
+            assert_eq!(
+                (version, sig),
+                (1, libc::SIGCONT),
+                "a signal to this process"
+            );
             return match self.w().no_signal {
                 true => Err(io::ErrorKind::Unsupported.into()),
                 false => Ok(()),
@@ -873,6 +881,20 @@ fn a_real_signal_reaches_only_the_exact_version() {
     MacSys.signal(pid, p.version, libc::SIGKILL).unwrap();
     use std::os::unix::process::ExitStatusExt;
     assert_eq!(child.wait().unwrap().signal(), Some(libc::SIGKILL));
+}
+
+/// The real check of a start. Each earlier test ran it with a fake system,
+/// so a call that this macOS refuses did not show.
+#[cfg(target_os = "macos")]
+#[test]
+fn the_real_check_passes_on_a_mac_with_a_signed_in_person() {
+    use crate::isolation::macos_sys::MacSys;
+    let d = Dir(std::env::temp_dir().join(format!("iris-real-check-{}", std::process::id())));
+    fs::create_dir_all(&d.0).unwrap();
+    let s = Seatbelt::with(&d.0, Box::new(MacSys)).unwrap();
+    if let Err(e) = s.check() {
+        assert!(e.contains("signed in"), "{e}");
+    }
 }
 
 /// A real launchd job with processes in other process groups: `stop` ends
