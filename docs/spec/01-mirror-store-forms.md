@@ -234,9 +234,10 @@ gets its saved status again.
   message when a new try does not fix it (a bad answer, or HTTP 400), and also
   when the provider refuses it (another HTTP 4xx, for example 410) and still
   answers another call. The engine records the message in the sync log with the
-  kind `fetch`, keeps it as "known, not fetched" (also if it had older content), and continues. An error of the
-  provider (HTTP 403, a rate limit, HTTP 5xx), of the network or of the local
-  disk stops the sync, and the next sync starts at the same place.
+  kind `fetch`, keeps it as "known, not fetched" (also if it had older content),
+  and continues. An error of the provider (HTTP 403, a rate limit, HTTP 5xx), of
+  the network or of the local disk stops the sync, and the next sync starts at
+  the same place.
 - A later sync tries each such message again, after its incremental part. No
   part of a sync tries one message more than one time in an hour, also not
   after a change of its labels (table `missing_try`). An error that stops the
@@ -248,6 +249,31 @@ gets its saved status again.
 - The engine never parses a message body in the sync. The sync stores bytes.
   The understanding step reads them later (section 7). A defect in a parser
   cannot stop the mirror.
+
+#### Failure list of a fetch and its new try
+
+Supported input: the raw bytes of one message, and an error of the provider with
+its HTTP status.
+
+| Input or moment | Result |
+|---|---|
+| The raw bytes | The content file, then the row with `fetched_at`. The row of `missing_try` goes. |
+| HTTP 404 | The message is gone (section 4.5). |
+| A bad answer, or HTTP 400 | The message is missing: `fetched_at` is empty, `missing_try` has the time of the try, and the first failure is in the log. The sync continues. |
+| Another HTTP 4xx, and another call gets an answer | The same. |
+| Another HTTP 4xx, and no other call gets an answer | The sync stops. |
+| HTTP 401, 403, 429 or 5xx, after the new tries above | The sync stops. |
+| An error of the network, or a part of the bytes only | The sync stops. The part is deleted. |
+| An error of the local disk or of the store | The sync stops. |
+| The program stops before the file is complete | A temporary file stays, and no row names it. The next sync starts at the same place. |
+| The program stops between the file and the row | The file stays, and no row names it. The next sync fetches the message again and uses the file if the bytes are the same. The delete of an account deletes such old files. |
+| The program stops between the failure and its record | The next sync starts at the same place and tries the message again. The record is one write. |
+| The cleanup deletes the file before the write of the row | The engine fetches the message one more time. If that fails, the message is missing, as above. |
+| The clock goes back | A try with a time later than now does not count. |
+
+A sync that stops does not move the history ID, so the next sync starts at the
+same place. All other input: the sync stops with the error, and no message counts
+as fetched.
 
 ### 4.8 Verify
 
