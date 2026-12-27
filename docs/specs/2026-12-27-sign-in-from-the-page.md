@@ -189,7 +189,9 @@ the command, and the connection has TLS always.
 
 A new sign-in of an account (each provider) ends the sync thread of the account, and
 the engine starts a new one with the new sign-in and a new connection. So a thread that
-waits for its next turn never uses the old connection again. A sync that runs at that
+waits for its next turn never uses the old connection again. A thread gets its secret
+from one function, and that function refuses the secret of another sign-in. So no step
+uses a new password on an old connection. A sync that runs at that
 moment ends first, on its old connection. The first copy of a mailbox can take hours,
 and it is the same mailbox, so a stop would only cost time. A server that does not
 answer ends the sync at the time-out of the connection (60 seconds for IMAP, 5 minutes

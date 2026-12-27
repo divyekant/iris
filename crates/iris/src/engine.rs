@@ -47,6 +47,9 @@ pub enum Error {
     Apply(iris_apply::Error),
     /// The account has no stored sign-in, or the provider refused it.
     NeedsSignIn,
+    /// The person signed in again. The secret in the store is for a new
+    /// worker with a new connection ([`Worker::run`]).
+    NewSignIn,
     /// The account row cannot give a provider: an unknown provider, an IMAP
     /// account with no server, or a test setting that is not valid.
     Setup(String),
@@ -66,6 +69,7 @@ impl fmt::Display for Error {
                 "the account needs a new sign-in: run `iris account add <client.json>` (Gmail) \
                  or `iris account add-imap` (IMAP) or `iris account add-outlook` (Outlook)",
             ),
+            Error::NewSignIn => f.write_str("the account has a new sign-in"),
             Error::Setup(why) => write!(f, "account: {why}"),
             Error::ReadOnly => f.write_str(
                 "the account has read access only, so its approved changes wait: run \
@@ -837,6 +841,8 @@ impl Worker {
             Ok(_) => {}
             // Another process syncs the account: not an error.
             Err(Error::Sync(iris_sync::Error::OtherSync)) => {}
+            // `run` ends this worker.
+            Err(Error::NewSignIn) => {}
             Err(e) => say!("iris: account {}: {e}", self.account),
         }
     }
@@ -852,6 +858,8 @@ impl Worker {
             }
             // Another apply runs now: the next turn tries again.
             Err(Error::Apply(iris_apply::Error::Busy)) => None,
+            // `run` ends this worker.
+            Err(Error::NewSignIn) => None,
             Err(e) => {
                 say!("iris: account {}: {e}", self.account);
                 None
@@ -890,6 +898,8 @@ pub fn reports(results: &[(i64, iris_apply::Result<iris_apply::Outcome>)]) -> Ve
 
 /// A valid access token of `account`: `token` while the stored sign-in is
 /// the one that gave it (`sealed`), else a new one from the stored sign-in.
+/// With `signed_in`, only that sign-in gives a token: each other one gives
+/// [`Error::NewSignIn`].
 fn access(
     store: &Store,
     account: i64,
@@ -908,15 +918,19 @@ fn access(
             |r| Ok((r.get(0)?, r.get(1)?)),
         )?)
     })?;
+    let sealed = sealed.ok_or(Error::NeedsSignIn)?;
+    // The connection of a worker is for one sign-in. With the secret of
+    // another one on it, a refusal would say that the new sign-in is bad.
+    if signed_in.as_ref().is_some_and(|mine| *mine != sealed) {
+        return Err(Error::NewSignIn);
+    }
     if provider == "imap" {
-        let sealed = sealed.ok_or(Error::NeedsSignIn)?;
         let password = String::from_utf8(store.unseal(&sealed)?)
             .map_err(|_| iris_store::Error::Key("the stored password is not valid"))?;
         *token = None;
         *sealed_now = sealed;
         return Ok(Secret::new(password));
     }
-    let sealed = sealed.ok_or(Error::NeedsSignIn)?;
     // A new sign-in (`iris account add`) replaces the token in memory too.
     if let Some(t) = token {
         if sealed == *sealed_now && t.expires_at > Instant::now() + TOKEN_MARGIN {
@@ -1394,6 +1408,35 @@ mod token_tests {
         end.send(false).unwrap();
         ended(&engine);
         assert!(!engine.worker_ended(&[7]));
+    }
+
+    /// A worker never uses the secret of another sign-in: a sync, an apply
+    /// step and a renewal all get the secret from `access`.
+    #[test]
+    fn a_worker_uses_only_its_own_sign_in() {
+        let dir = std::env::temp_dir().join(format!("iris-own-sign-in-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let store = Arc::new(Store::open(&dir).unwrap());
+        let save = |password: &[u8]| {
+            let sealed = store.seal(password).unwrap();
+            let server = Some(("127.0.0.1", 1, "me"));
+            store
+                .save_account_secret("imap", "me@example.org", server, &sealed, STATE_OK)
+                .unwrap()
+        };
+        let account = save(b"old");
+        let mail = provider_for(&store, account, &iris_gmail::Config::default()).unwrap();
+        let mut worker = Worker::boxed(store.clone(), mail, account, None);
+        worker.signed_in = stored_sign_in(&store, account).unwrap();
+        assert_eq!(worker.access().unwrap().expose(), "old");
+        // The person saves a new password between the sync and the apply step.
+        assert_eq!(save(b"new"), account);
+        assert!(matches!(worker.access(), Err(Error::NewSignIn)));
+        assert!(matches!(worker.sync(), Err(Error::NewSignIn)));
+        assert!(matches!(worker.apply_step(), Err(Error::NewSignIn)));
+        assert!(sync_accounts(&store).unwrap().contains(&account));
+        assert!(worker.signed_in_again());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
