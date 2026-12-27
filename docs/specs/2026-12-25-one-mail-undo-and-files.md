@@ -65,7 +65,10 @@ archive the second mail (an unknown result), the next undo finds no `INBOX` and 
 its step 2 saves that read, and the mail is back.
 
 Migration 82 writes the rows for each older step 2 that is `applied`, and for each
-mail that a recovery listed as `skipped`. It leaves out
+mail that a recovery listed as `skipped`. The old state alone is not evidence,
+because the old step 2 read a mail in the trash as "nothing to change" too. So
+the migration writes a row only if the mirror has the mail with no `INBOX` and no
+`TRASH`: these labels are the last read at the provider. It leaves out
 a mail that a different entry changed between the entry and step 2, because step 2
 did not read that mail. Such a mail of an entry that is not `undone` gets its undo
 again.

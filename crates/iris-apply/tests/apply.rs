@@ -3272,13 +3272,18 @@ fn a_second_step_with_nothing_to_change_counts_the_mail_as_back() {
     assert_eq!(b.entry_state(entry).0, "undone");
 }
 
-/// Migration 82: an old step 2 with no saved read counts as back, except if a
-/// different entry changed the message between the trash and step 2.
+/// Migration 82: an old step 2 with no saved read counts as back only if the
+/// mirror has the message in place, and no different entry changed the message
+/// between the trash and step 2.
 #[test]
 fn an_old_second_step_keeps_its_message_back() {
-    for between in [None, Some("read"), Some("trash")] {
+    for between in [None, Some("read"), Some("trash"), Some("trash in Gmail")] {
         let name = between.unwrap_or("none");
-        let b = setup(&format!("step2-old-{name}"), 60, Some(APPLY_POLICY));
+        let b = setup(
+            &format!("step2-old-{}", name.replace(' ', "-")),
+            60,
+            Some(APPLY_POLICY),
+        );
         let ms = b.messages(IN_INBOX, 1);
         b.fake
             .modify_labels(&b.provider_id(ms[0]), &["UNREAD"], &["INBOX"]);
@@ -3287,7 +3292,10 @@ fn an_old_second_step_keeps_its_message_back() {
         let entry = b.entry(a);
         let steps = iris_apply::undo(&b.store, entry, now()).unwrap();
         applied(b.apply(steps[0]));
-        if let Some(verb) = between {
+        if between == Some("trash in Gmail") {
+            b.fake
+                .modify_labels(&b.provider_id(ms[0]), &["TRASH"], &["INBOX"]);
+        } else if let Some(verb) = between {
             applied(b.apply(b.approved(verb, &ms, PERSON)));
         } else {
             b.fake.modify_labels(&b.provider_id(ms[0]), &[], &["INBOX"]);
