@@ -541,6 +541,8 @@ test("a write that did not arrive says so and can go again, and two topics can h
   await added(page, "Tokyo trip");
   assert.deepEqual(page.errors, []);
   const no = notice(page, "Iris did not save this.");
+  // The press does not wait for its request. The notice comes after the engine lost that request.
+  await no.waitFor();
   lost = false;
   await no.getByRole("button", { name: "Try again" }).click();
   await notice(page, "Added to “Tokyo trip”").waitFor();
