@@ -67,7 +67,7 @@ export class Door {
   /** Forget the sign-in of now, and one whose start is on its way. */
   drop(): void {
     this.#turn++;
-    this.busy = false;
+    this.busy = this.checks = false;
     const { at, view } = this;
     if (at && (!view || view.state === "waits")) end(at.id);
     [this.at, this.view, this.problem, this.wrong] = [undefined, undefined, "", ""];
@@ -80,7 +80,8 @@ export class Door {
     try {
       this.#took(at.id, await get<SignIn>(`sign-ins/${at.id}`));
     } catch (e) {
-      if ((e as { status?: number }).status === 404 && this.at?.id === at.id) {
+      // The engine can forget a sign-in after its end. The end counts.
+      if ((e as { status?: number }).status === 404 && this.at?.id === at.id && !over(this.view)) {
         this.at = undefined;
         this.problem = ENDED;
       }
@@ -91,6 +92,7 @@ export class Door {
   async answer(address: string): Promise<void> {
     const { at } = this;
     if (!at || this.checks) return;
+    const turn = this.#turn;
     this.wrong = "";
     this.checks = true;
     try {
@@ -98,17 +100,22 @@ export class Door {
     } catch (e) {
       if (this.at?.id === at.id) this.wrong = own(e) || "Iris did not answer. Try again.";
     } finally {
-      this.checks = false;
+      // Another sign-in has its own check.
+      if (turn === this.#turn) this.checks = false;
     }
   }
 
   #took(id: string, view: SignIn): void {
     // An answer that nobody can read is null. The next look can read it.
-    if (!view || this.at?.id !== id || view.state === this.view?.state) return;
+    if (!view || this.at?.id !== id) return;
+    // The engine only goes forward, so an answer with an older state came late.
+    if (STEPS[view.state] <= (this.view ? STEPS[this.view.state] : -1)) return;
     change(() => (this.view = view));
   }
 }
 
+const STEPS = { waits: 0, checks: 1, done: 2, failed: 2 };
+const over = (view?: SignIn): boolean => !!view && STEPS[view.state] === 2;
 const ENDED = "This sign-in ended. Start it again.";
 /** Nobody waits for this answer: a sign-in that nobody opens ends by itself after an hour. */
 const end = (id: string): void => void post(`sign-ins/${id}/cancel`, {}).catch(() => {});

@@ -235,6 +235,42 @@ test("the address of a browser on another machine ends the sign-in too", async (
   await page.close();
 });
 
+test("a late answer changes no sign-in that ended, and no newer one", async () => {
+  let giveLook, givePaste;
+  const look = held(new Promise((done) => (giveLook = done)));
+  let paste = held(new Promise((done) => (givePaste = done)));
+  const { api } = doors({ status: status(mine), "POST sign-ins/s1/answer": () => paste });
+  const page = await start({ ...DESKTOP, clock: true }, "#/settings/account/new", { ...api, "sign-ins/s1": () => VIEW, "sign-ins/s2": () => look, "POST sign-ins/s2/answer": () => paste });
+  const go = async () => {
+    const more = pane(page, "The last page does not open?");
+    if (await more.count()) await more.click();
+    await page.getByLabel("The address of that page").fill("http://127.0.0.1:4800/oauth/callback?code=1");
+    await pane(page, "Go on").click();
+  };
+  const input = page.locator("input[type=file]");
+  await pane(page, "Choose the file").waitFor();
+  await input.setInputFiles(FILE);
+  await link(page, "Sign in at Google").waitFor();
+  await go();
+  await pane(page, "Iris checks it").waitFor();
+  // Another file, while the address of the first sign-in is on its way: the new sign-in takes its own address.
+  await input.setInputFiles({ ...FILE, name: "other.json" });
+  await page.locator('.pane a[href="https://provider.example/2"]').waitFor();
+  // The look at the new sign-in starts before its end, and its answer comes after it.
+  await page.clock.fastForward(TICK);
+  paste = { ...VIEW, state: "failed", account: 1, why: "Iris has the account you@example.com already." };
+  await go();
+  await page.getByText("Iris has the account you@example.com already.").waitFor();
+  assert.deepEqual(page.sent.at(-1)[0], "sign-ins/s2/answer");
+  givePaste([400, { error: "This address is not the answer of this sign-in." }]);
+  giveLook(VIEW);
+  await page.still();
+  assert.equal(await page.getByText("Iris has the account you@example.com already.").count(), 1);
+  assert.equal(await link(page, "Sign in at Google").count(), 0);
+  assert.equal(await page.getByText("This address is not the answer").count(), 0);
+  await page.close();
+});
+
 test("an Outlook sign-in that did not start, or that the engine forgot, starts again with the same ID", async () => {
   const { engine, api } = doors({ status: status(mine) });
   const works = api["POST sign-ins"];
