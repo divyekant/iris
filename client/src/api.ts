@@ -449,6 +449,8 @@ export type LedgerMessages = { messages: LedgerMessage[]; next: string | null };
 /** `count` is the count of all such actions, not only of this page. */
 export type HandledPage = { count: number; actions: HandledAction[]; next: string | null };
 
+/** The account of a mail that waits. `state`: why no mail leaves from it now, or null. */
+export type MailAccount = { address: string; state: "read_only" | "needs_sign_in" | null };
 /** One send in the outbox (GET /api/outbox): approved or held, with the words of its draft. */
 export type OutboxSend = {
   draft: string;
@@ -465,9 +467,14 @@ export type OutboxSend = {
   subject?: string;
   /** The provider ("gmail" or "outlook") whose Bcc check keeps the send held, or null. An older engine leaves it out. */
   bcc_check?: string | null;
+  account?: MailAccount | null;
 };
 /** GET /api/outbox: the send switch and each send that waits. Only `iris sending on|off` changes the switch. */
 export type Outbox = { sending: { on: boolean; since: string | null }; count: number; sends: OutboxSend[]; next: string | null };
+
+/** A mail that stopped or left (GET /api/outbox/ended). `at`: when. `reason` and `left` are the ones of a stopped write. */
+export type EndedMail = { draft: string; at: string; readable: boolean; to?: string[]; cc?: string[]; bcc?: string[]; subject?: string; attachments?: FileView[]; reason?: string; left?: "yes" | "maybe" };
+export type EndedPage = { mails: EndedMail[]; next: string | null };
 
 /** GET /api/people: a person that you know. The name can be missing. */
 export type Known = { address: string; name: string | null };
@@ -477,11 +484,13 @@ export const NO_ANSWER = "Iris began to send it and got no answer. Look for it i
 
 /**
  * Why no press can change this draft now, or undefined while one can. No argument: the engine does not have the draft
- * (404). `see`: its mail is on its way or can have left, so no new mail starts from its words.
+ * (404). `see`: its mail is on its way or can have left, so no new mail starts from its words. `next`: the draft that took
+ * its place.
  */
-export function shutBy(draft?: Pick<DraftContent, "change" | "send" | "newer_mail">): { why: string; see: "" | WriteState["state"] } | undefined {
+export function shutBy(draft?: Pick<DraftContent, "change" | "send" | "newer_mail" | "next">): { why: string; see: "" | WriteState["state"]; next?: string } | undefined {
   if (!draft) return { why: "Iris does not have this draft any more. It changed in your mail program, or its account is not in Iris any more.", see: "" };
   if (draft.change) return undefined;
+  if (draft.next) return { why: "A newer mail has the words of this draft, so Iris does not send this one.", see: "", next: draft.next };
   if (draft.newer_mail) return { why: "A new mail came into this conversation, so Iris cannot send this draft.", see: "" };
   const { send } = draft;
   if (send?.state === "sent") return { why: "This draft left already, from another place.", see: "sent" };
@@ -547,10 +556,10 @@ export type ReplyStart = {
 /** GET /api/write/{cs}: the state of one press of Send (write spec, section 4). */
 export type WriteState =
   | { state: "saving"; /** The changeset to withdraw, in the answer of `drafts/d-N`. */ write?: string }
-  | { state: "waiting"; draft: string; sending: boolean; bcc_check?: string | null; leaves_at: string | null }
+  | { state: "waiting"; draft: string; sending: boolean; bcc_check?: string | null; account?: MailAccount | null; leaves_at: string | null }
   | { state: "review"; draft: string; reason: string | null }
   | { state: "sent"; draft: string }
-  | { state: "stopped"; reason: string; draft: string | null; change?: "update" | "new" | null; newer_mail?: boolean; left?: "yes" | "maybe" };
+  | { state: "stopped"; reason: string; draft: string | null; change?: "update" | "new" | null; newer_mail?: boolean; next?: string; left?: "yes" | "maybe" };
 
 /**
  * GET /api/drafts/{id}: the content of a draft, for the form of "Change and
@@ -570,6 +579,8 @@ export type DraftContent = {
   change: "update" | "new" | null;
   /** Present (true) only when a newer mail in the thread of a reply stops the change. */
   newer_mail?: boolean;
+  /** The newest draft that has these words now. This one does not change any more. */
+  next?: string;
   /** The state of the newest send of this draft, or null. */
   send?: WriteState | null;
   /** The version of these words. A press on Send names it, and the engine takes the press only while the draft has this version. */

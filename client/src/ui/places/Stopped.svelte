@@ -28,12 +28,12 @@
     if (!out && !reply.start) return void (bar = reply.retry && { main: reply.retry, tell: reply.tell });
     // The page reads the draft again and shows where its mail is now.
     if (reply.shut) return void (bar = { tell: reply.tell });
-    // Where each send makes a new mail, this one stays as it was, also for another tab. So its Send stands only in the form.
+    // Where each send makes a new mail, this one stays as it was. So its Send stands only in the form.
     bar = words && !out && draft.change === "update" ? { main: { ...words.send, tone: words.send.off ? undefined : "go" }, tell: reply.tell } : out ? undefined : { main: { label: "Edit", act: edit }, tell: reply.tell };
   });
   const note = $derived.by(() => {
     if (!draft.send) return "It does not leave before you send it.";
-    return draft.send.state === "stopped" && !byYou(draft.send) ? `It did not leave. ${draft.send.reason}` : "Stopped. It does not leave.";
+    return draft.send.state === "stopped" && !byYou(draft.send.reason) ? `It did not leave. ${draft.send.reason}` : "Stopped. It does not leave.";
   });
   // What Iris says about the mail stands at its end, so it comes into view.
   let end = $state<HTMLElement>();

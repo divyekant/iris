@@ -592,6 +592,34 @@ async fn an_undo_touches_no_other_mail() {
     }
 }
 
+/// A stopped mail that the person deletes is not in the Outbox any more. The
+/// Undo brings it back there.
+#[tokio::test]
+async fn a_deleted_draft_is_no_stopped_mail() {
+    let b = gmail("ended");
+    b.draft();
+    b.sync();
+    b.submit(Verb::Send, "d-1", json!({}));
+    iris_changeset::hold(&b.store, 1, now()).unwrap();
+    iris_changeset::cancel_draft(&b.store, 1, now()).unwrap();
+    let stopped = || async {
+        let (code, v) = b
+            .call("GET", "/api/outbox/ended?state=stopped", Value::Null)
+            .await;
+        assert_eq!(code, StatusCode::OK, "{v}");
+        v["mails"].as_array().unwrap().len()
+    };
+    assert_eq!(stopped().await, 1);
+    let (_, v) = b.delete().await;
+    assert_eq!(stopped().await, 0, "before the apply");
+    b.step();
+    assert_eq!(stopped().await, 0);
+    assert_eq!(b.restore(&v["changeset"]).await.0, StatusCode::OK);
+    b.step();
+    b.step();
+    assert_eq!(stopped().await, 1);
+}
+
 /// The person empties the trash after the delete: Undo says that the draft is
 /// not there, and does not say that it is back.
 #[tokio::test]

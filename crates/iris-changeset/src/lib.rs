@@ -44,10 +44,12 @@ pub use flags::{
     DRAFT_FLAGS,
 };
 pub use outbox::{cancel, cancel_draft, hold, send_of_draft, Cancel, CANCELLED};
-pub use trash::{draft_message, draft_trashed, DraftMessage, IN_TRASH, ONLY_ONE, SAME_ID};
+pub use trash::{
+    draft_message, draft_trashed, trashed_drafts, DraftMessage, IN_TRASH, ONLY_ONE, SAME_ID,
+};
 pub use written::{
-    draft_version, last_mark, send_written, write_mail, written_since, Mail, Press, Refusal,
-    Written, DRAFT_CHANGED, MARK_MS, NEW_WARNINGS, WRITTEN,
+    draft_version, last_mark, newer_draft, send_written, write_mail, written_since, Mail, Press,
+    Refusal, Written, DRAFT_CHANGED, MARK_MS, NEW_WARNINGS, WRITTEN,
 };
 
 /// The flag `bulk`: more than this count of messages in one action, or in
@@ -1867,9 +1869,14 @@ fn denied(
     if draft_trashed(c, draft)? {
         return Ok(Some(IN_TRASH.into()));
     }
+    // A send of the old draft would be a second mail with the same words.
+    if written::newer_draft(c, draft)?.is_some() {
+        return Ok(Some("A newer mail has the words of this draft.".into()));
+    }
     // A send that waits: an open send action, a claimed send, or the send
-    // mark of another write that made or names this draft and has no send
-    // yet (not withdrawn, and pressed less than [`MARK_MS`] ago).
+    // mark of another write that made this draft, names it or takes its
+    // words, and has no send yet (not withdrawn, and pressed less than
+    // [`MARK_MS`] ago).
     let waits: bool = c.query_row(
         &format!(
             "SELECT EXISTS (SELECT 1 FROM ledger_send WHERE draft_id = ?2)
@@ -1884,6 +1891,8 @@ fn denied(
                               AND b.state IN ('approved', 'held', 'applied')
                               AND w.created_at > ?3 - {mark}
                               AND (EXISTS (SELECT 1 FROM draft d WHERE d.id = ?2 AND d.action_id = b.id)
+                                   OR EXISTS (SELECT 1 FROM write_from f
+                                              WHERE f.action_id = b.id AND f.draft_id = ?2)
                                    OR EXISTS (SELECT 1 FROM action_draft o
                                               WHERE o.action_id = b.id AND o.draft_id = ?2)))",
             mark = written::MARK_MS,

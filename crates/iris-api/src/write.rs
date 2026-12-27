@@ -32,8 +32,9 @@ pub struct WriteBody {
     pub body: String,
     pub key: String,
     pub flags: Vec<String>,
-    /// The draft (`d-N`) that the press changes (draft change spec,
-    /// section 5). Its account and thread must be `account` or `thread`.
+    /// The draft (`d-N`) that the press changes, or whose place its new
+    /// draft takes (draft change spec, section 5). Its account and thread
+    /// must be `account` or `thread`.
     #[serde(default)]
     pub draft: Option<String>,
     /// The `version` of `draft` that the person saw. A draft with another
@@ -155,7 +156,12 @@ pub fn state(store: &Store, cs: i64, now_ms: i64) -> Result<Option<Value>> {
     Ok(store.read(|conn| {
         // One snapshot: the engine moves the write at the same time.
         let tx = conn.unchecked_transaction()?;
-        let v = state_in(store, &tx, cs, now_ms)?;
+        let mut v = state_in(&tx, cs, now_ms)?;
+        if let Some(v) = v.as_mut().filter(|v| v["state"] == "stopped") {
+            if let Some((Kind::Draft, d)) = v["draft"].as_str().and_then(parse_id) {
+                change(store, &tx, d, 0, now_ms)?.tell(v);
+            }
+        }
         tx.finish()?;
         Ok(v)
     })?)
@@ -172,12 +178,9 @@ type Mark = (
     i64,
 );
 
-fn state_in(
-    store: &Store,
-    c: &Connection,
-    cs: i64,
-    now_ms: i64,
-) -> rusqlite::Result<Option<Value>> {
+/// The state of the write `cs`. A stopped one does not say here how its draft
+/// can change ([`change`]): that check reads the files of the draft.
+fn state_in(c: &Connection, cs: i64, now_ms: i64) -> rusqlite::Result<Option<Value>> {
     let mark: Option<Mark> = c
         .query_row(
             concat!(
@@ -210,16 +213,9 @@ fn state_in(
     let Some((state, reason, send, draft, foreign, sent, changeset, pressed)) = mark else {
         return Ok(None);
     };
-    let stopped = |why: &str| stopped(store, c, draft, why, now_ms);
+    let stopped = |why: &str| stopped(c, draft, why);
     if let Some(send) = send {
-        return Ok(Some(send_state(
-            store,
-            c,
-            send,
-            draft,
-            changeset == "withdrawn",
-            now_ms,
-        )?));
+        return Ok(Some(send_state(c, send, draft, changeset == "withdrawn")?));
     }
     // Step 2a makes no send for this mark any more, whatever the state of
     // its draft action (spec section 4).
@@ -240,26 +236,12 @@ fn state_in(
 const WITHDRAWN: &str = "You stopped this mail. The draft stays in your Gmail drafts.";
 
 /// The state `stopped` of a mail with the draft `draft`, with the reason `why`.
-fn stopped(
-    store: &Store,
-    c: &Connection,
-    draft: Option<i64>,
-    why: &str,
-    now_ms: i64,
-) -> rusqlite::Result<Value> {
+fn stopped(c: &Connection, draft: Option<i64>, why: &str) -> rusqlite::Result<Value> {
     let mut v = json!({"state": "stopped", "reason": why,
                        "draft": draft.map(|d| format_id(Kind::Draft, d))});
     let Some(d) = draft else {
         return Ok(v);
     };
-    // How the next press of Send writes the draft (draft change spec,
-    // section 5). `newer_mail` says why a reply has no change: a newer mail
-    // came into its thread (issue #1077).
-    let (change, newer_mail) = change(store, c, d, 0, now_ms)?;
-    v["change"] = json!(change);
-    if newer_mail {
-        v["newer_mail"] = json!(true);
-    }
     // `left` keeps the client from a second mail: "yes" when the draft went
     // out, and "maybe" while the claim of a send has no definite end.
     let sent: bool = c.query_row(
@@ -278,12 +260,10 @@ fn stopped(
 /// The state of the `send` action `send` of the draft `draft`, section 4.
 /// `withdrawn`: the person stopped its changeset.
 fn send_state(
-    store: &Store,
     c: &Connection,
     send: i64,
     draft: Option<i64>,
     withdrawn: bool,
-    now_ms: i64,
 ) -> rusqlite::Result<Value> {
     // A send with Bcc waits for the gate of its provider, also after the hold.
     let bcc_check = match draft {
@@ -306,20 +286,33 @@ fn send_state(
             "draft": draft_id,
             "sending": on.is_some(),
             "bcc_check": bcc_check,
+            "account": match draft {
+                Some(d) => draft_account(c, d)?,
+                None => Value::Null,
+            },
             "leaves_at": on.zip(decided_at)
                 .map(|(on, at)| rfc3339(at.max(on) + iris_apply::HOLD_MS)),
         }),
         "in_review" => json!({"state": "review", "draft": draft_id, "reason": why}),
         "applied" => json!({"state": "sent", "draft": draft_id}),
-        "cancelled" if withdrawn => stopped(store, c, draft, WITHDRAWN, now_ms)?,
-        _ => stopped(
-            store,
-            c,
-            draft,
-            why.as_deref().unwrap_or("The send stopped."),
-            now_ms,
-        )?,
+        "cancelled" if withdrawn => stopped(c, draft, WITHDRAWN)?,
+        _ => stopped(c, draft, why.as_deref().unwrap_or("The send stopped."))?,
     })
+}
+
+/// The account of a draft that waits: `{"address", "state"}`. The state says
+/// why no mail of the account leaves now (issue 1369): `read_only` (Iris can
+/// only read it), `needs_sign_in`, or null.
+pub(crate) fn draft_account(c: &Connection, draft: i64) -> rusqlite::Result<Value> {
+    c.query_row(
+        "SELECT a.address, CASE WHEN a.state IN ('read_only', 'needs_sign_in') THEN a.state END
+         FROM draft d JOIN account a ON a.id = d.account_id WHERE d.id = ?1",
+        [draft],
+        |r| {
+            Ok(json!({"address": r.get::<_, String>(0)?,
+                      "state": r.get::<_, Option<String>>(1)?}))
+        },
+    )
 }
 
 /// The state of the newest send of `draft`, and the content of its press when
@@ -338,8 +331,12 @@ fn send_state(
 ///
 /// A send that can still leave comes before each newer one that stopped, as
 /// in `iris_changeset::send_of_draft`, which the cancel uses.
-fn newest_send(
-    store: &Store,
+///
+/// A press that takes the words of the draft into a new draft is a press of
+/// this draft until the new one exists (`iris_changeset::newer_draft`).
+///
+/// The caller adds how a stopped mail can change ([`Change::tell`]).
+pub(crate) fn newest_send(
     c: &Connection,
     draft: i64,
     now_ms: i64,
@@ -360,13 +357,16 @@ fn newest_send(
     // The newest press, whose own `send` action is no newer send.
     let press: Option<(i64, i64, bool)> = c
         .query_row(
-            "SELECT a.id, a.changeset_id, a.state <> 'applied' AND w.created_at >=
-                      (SELECT updated_at FROM draft WHERE id = ?1)
+            "SELECT a.id, a.changeset_id, a.state <> 'applied' AND a.id >
+                      coalesce((SELECT action_id FROM draft_press WHERE draft_id = ?1), 0)
              FROM write_send w
              JOIN changeset_action a ON a.id = w.action_id
              WHERE coalesce(w.send_action_id, a.id) >= ?2 AND NOT ?3
                AND a.id IN (SELECT action_id FROM draft WHERE id = ?1
-                            UNION ALL SELECT action_id FROM action_draft WHERE draft_id = ?1)
+                            UNION ALL SELECT action_id FROM action_draft WHERE draft_id = ?1
+                            UNION ALL SELECT f.action_id FROM write_from f WHERE f.draft_id = ?1
+                              AND NOT EXISTS (SELECT 1 FROM draft d
+                                              WHERE d.action_id = f.action_id))
              ORDER BY a.id DESC LIMIT 1",
             rusqlite::params![
                 draft,
@@ -378,14 +378,13 @@ fn newest_send(
         .optional()?;
     let Some((action, cs, newer)) = press else {
         return Ok(match send {
-            Some((send, withdrawn, _)) => Some((
-                send_state(store, c, send, Some(draft), withdrawn, now_ms)?,
-                None,
-            )),
+            Some((send, withdrawn, _)) => {
+                Some((send_state(c, send, Some(draft), withdrawn)?, None))
+            }
             None => None,
         });
     };
-    let Some(mut v) = state_in(store, c, cs, now_ms)? else {
+    let Some(mut v) = state_in(c, cs, now_ms)? else {
         return Ok(None);
     };
     if v["state"] == "saving" {
@@ -393,7 +392,7 @@ fn newest_send(
     } else if v["state"] == "stopped" {
         // A change that stopped before its apply names no draft: it is this one.
         let why = v["reason"].as_str().unwrap_or_default();
-        v = stopped(store, c, Some(draft), why, now_ms)?;
+        v = stopped(c, Some(draft), why)?;
     }
     let content = match newer {
         true => iris_changeset::action_content(c, action).map_err(|e| match e {
@@ -414,14 +413,36 @@ fn claimed(c: &Connection, draft: i64) -> rusqlite::Result<bool> {
     )
 }
 
-/// How the next press of Send writes the draft `draft` of a stopped write
-/// (draft change spec, section 5): `update` changes it in place, `new`
-/// makes a new draft (an account that is not Gmail), `None` offers no
-/// "Change and send". The value is the outcome that the apply of the next
+/// How the next press of Send writes a draft (draft change spec, section 5).
+#[derive(Debug, Default)]
+pub(crate) struct Change {
+    /// `update` changes the draft in place, `new` makes a new draft (an
+    /// account that is not Gmail), `None` offers no "Change and send".
+    how: Option<&'static str>,
+    /// Only a newer mail in the thread of a reply stops the change (issue 1077).
+    newer_mail: bool,
+    /// The newest draft that has the words of this one now (issue 1342).
+    next: Option<i64>,
+}
+
+impl Change {
+    /// Put the fields into `v`: `change`, and `newer_mail` and `next` only
+    /// when they say something.
+    pub(crate) fn tell(&self, v: &mut Value) {
+        v["change"] = json!(self.how);
+        if self.newer_mail {
+            v["newer_mail"] = json!(true);
+        }
+        if let Some(d) = self.next {
+            v["next"] = json!(format_id(Kind::Draft, d));
+        }
+    }
+}
+
+/// How the next press of Send writes the draft `draft`. The value is the outcome that the apply of the next
 /// press gives: the checks of a change in place for Gmail (section 1, the
 /// files included), and the checks of a create for another provider.
-/// The second value is true when only a newer mail in the thread of a
-/// reply stops the change. `after_deny` is a waiting send of the draft
+/// `after_deny` is a waiting send of the draft
 /// that counts as denied, or 0 (issue 1104, see
 /// [`iris_changeset::change_blocked`]).
 pub(crate) fn change(
@@ -430,7 +451,8 @@ pub(crate) fn change(
     draft: i64,
     after_deny: i64,
     now_ms: i64,
-) -> rusqlite::Result<(Option<&'static str>, bool)> {
+) -> rusqlite::Result<Change> {
+    let none = Change::default;
     let row: Option<(String, Option<i64>, String)> = c
         .query_row(
             "SELECT a.provider, d.thread_id, d.content FROM draft d
@@ -440,7 +462,7 @@ pub(crate) fn change(
         )
         .optional()?;
     let Some((provider, thread, content)) = row else {
-        return Ok((None, false));
+        return Ok(none());
     };
     let db = |e| match e {
         iris_changeset::Error::Store(iris_store::Error::Db(e)) => e,
@@ -450,14 +472,17 @@ pub(crate) fn change(
         .map_err(db)?
         .is_some()
     {
-        return Ok((None, false));
+        return Ok(Change {
+            next: iris_changeset::newer_draft(c, draft)?,
+            ..none()
+        });
     }
     // A reply: the newest eligible message of the thread is still the
     // message that the draft answers.
     if let Some(thread) = thread {
         let answers = iris_changeset::draft_parent(c, draft).map_err(db)?;
         if answers.is_none() {
-            return Ok((None, false));
+            return Ok(none());
         }
         let newest = iris_changeset::reply_parent(c, thread)?;
         if answers != newest {
@@ -474,32 +499,45 @@ pub(crate) fn change(
                 )
                 .optional()?
                 .unwrap_or(false);
-            return Ok((None, newer));
+            return Ok(Change {
+                newer_mail: newer,
+                ..none()
+            });
         }
     }
     if provider != "gmail" {
         // The next press makes a new draft from the form: the apply of a
         // create does not read the files of the old draft.
-        return Ok((Some("new"), false));
+        return Ok(Change {
+            how: Some("new"),
+            ..none()
+        });
     }
     // The next press changes the draft in place: its apply denies the
     // change when a file of the old draft is gone (section 1).
-    let files = match serde_json::from_str::<Value>(&content)
-        .ok()
-        .and_then(|v| serde_json::from_value::<iris_compose::Content>(v["content"].clone()).ok())
-    {
+    let files = match written(&content) {
         Some(content) => iris_apply::has_files(store, c, &content)
             .map_err(|e| rusqlite::Error::ToSqlConversionFailure(e.to_string().into()))?,
         None => false,
     };
-    Ok((files.then_some("update"), false))
+    Ok(Change {
+        how: files.then_some("update"),
+        ..none()
+    })
+}
+
+/// The mail in the column `content` of a draft, or `None` for content that
+/// Iris does not write.
+pub(crate) fn written(content: &str) -> Option<iris_compose::Content> {
+    let v = serde_json::from_str::<Value>(content).ok()?;
+    serde_json::from_value(v["content"].clone()).ok()
 }
 
 /// The content of the draft `d-N` for the form of a change (draft change
 /// spec, section 5): `to`, `cc`, `bcc`, `subject`, `body`, `attachments`,
 /// the account and the thread, and `change`: how the next press of Send
-/// writes the draft, and `newer_mail`, the same values as the state of a
-/// stopped write. The Outbox reads it after a cancel (issue 941). `send` is
+/// writes the draft, `newer_mail`, and `next`: the draft that took its place.
+/// These three are the same values as in the state of a stopped write. The Outbox reads it after a cancel (issue 941). `send` is
 /// the state of the newest send of the draft, with the values of the
 /// state of a write, or null (`newest_send`). `version` is the version of
 /// these words, for the next press. `trashed` is true when the draft is in
@@ -513,7 +551,7 @@ pub fn draft_content(store: &Store, id: &str, now_ms: i64) -> Result<Option<Valu
         i64,
         Option<i64>,
         String,
-        (Option<&'static str>, bool),
+        Change,
         Option<(Value, Option<iris_compose::Content>)>,
         Option<String>,
         bool,
@@ -532,7 +570,7 @@ pub fn draft_content(store: &Store, id: &str, now_ms: i64) -> Result<Option<Valu
         Ok(match found {
             Some((account, thread, content)) => {
                 let changed = change(store, &tx, row, 0, now_ms)?;
-                let send = newest_send(store, &tx, row, now_ms)?;
+                let send = newest_send(&tx, row, now_ms)?;
                 let version = iris_changeset::draft_version(&tx, row)?;
                 let trashed = iris_changeset::draft_trashed(&tx, row).map_err(|e| match e {
                     iris_changeset::Error::Store(e) => e,
@@ -543,17 +581,16 @@ pub fn draft_content(store: &Store, id: &str, now_ms: i64) -> Result<Option<Valu
             None => None,
         })
     })?;
-    let Some((account, thread, content, (change, newer_mail), send, version, trashed)) = found
-    else {
+    let Some((account, thread, content, change, send, version, trashed)) = found else {
         return Ok(None);
     };
-    let (send, words) = send.unzip();
-    let Some(m) = words.flatten().or_else(|| {
-        let v = serde_json::from_str::<Value>(&content).ok()?;
-        serde_json::from_value(v["content"].clone()).ok()
-    }) else {
+    let (mut send, words) = send.unzip();
+    let Some(m) = words.flatten().or_else(|| written(&content)) else {
         return Ok(None);
     };
+    if let Some(send) = send.as_mut().filter(|s| s["state"] == "stopped") {
+        change.tell(send);
+    }
     let mut v = json!({
         "draft": format_id(Kind::Draft, row),
         "account": format_id(Kind::Account, account),
@@ -564,14 +601,10 @@ pub fn draft_content(store: &Store, id: &str, now_ms: i64) -> Result<Option<Valu
         "subject": m.subject,
         "body": m.body,
         "attachments": m.attachments,
-        "change": change,
         "send": send,
         "version": version,
     });
-    // As in the stopped state: only when a newer mail stops the change.
-    if newer_mail {
-        v["newer_mail"] = json!(true);
-    }
+    change.tell(&mut v);
     if trashed {
         v["trashed"] = json!(true);
     }

@@ -4,9 +4,11 @@ import assert from "node:assert/strict";
 import { load, mount, until } from "./mount.mjs";
 
 Object.defineProperty(globalThis, "sessionStorage", { configurable: true, value: window.sessionStorage });
+for (const name of ["history", "location"]) Object.defineProperty(globalThis, name, { configurable: true, value: window[name] });
 window.Element.prototype.scrollIntoView ??= () => {}; // happy-dom has none.
 const { forget } = await load("/src/ui/load.svelte.ts");
 const { stopState } = await load("/src/stop.svelte.ts");
+const { nav } = await load("/src/ui/nav.svelte.ts");
 const DRAFT = { draft: "d-7", account: "a-1", thread: null, to: ["sam@acme.example"], cc: ["lena@acme.example"], bcc: ["dana@acme.example"], subject: "The quote", body: "Hi Sam", attachments: [{ sha256: "aa", name: "quote.pdf", type: "application/pdf", size: 2048 }] };
 /** The version that the engine gives to the words of a draft. */
 const version = (d) => JSON.stringify([d.to, d.cc, d.bcc, d.subject, d.body, d.attachments]);
@@ -144,6 +146,11 @@ test("each other state says what is true, and offers no send of a mail that can 
   for (const [send, words, none] of [
     [waiting({ sending: false, leaves_at: null }), ["This mail waits", "Waits, because sending is off", "iris sending on"], ["Send"]],
     [waiting({ bcc_check: "gmail" }), ["This mail waits", "hides Bcc"], ["Send"]],
+    [waiting({ account: { address: "you@example.com", state: "read_only" } }), ["This mail waits", "Waits, because Iris can only read its account", "Iris can read you@example.com, but it cannot send from it.", "--write"], ["Send"]],
+    [waiting({ account: { address: "you@example.com", state: "needs_sign_in" } }), ["This mail waits", "Waits until you sign in again to its account", "Iris cannot send from you@example.com until you sign in again."], ["Send"]],
+    [waiting({ sending: false, leaves_at: null, account: { address: "you@example.com", state: "read_only" } }), ["This mail waits", "Waits, because Iris can only read its account", "Iris can read you@example.com, but it cannot send from it.", "Sending is off too.", "iris sending on"], ["Send"]],
+    [waiting({ sending: false, leaves_at: null, account: { address: "you@example.com", state: "needs_sign_in" } }), ["This mail waits", "Waits until you sign in again to its account", "Iris cannot send from you@example.com until you sign in again.", "Sending is off too.", "iris sending on"], ["Send"]],
+    [waiting({ account: { address: "you@example.com", state: null } }), ["This mail leaves soon", "Leaves in 0:4"], ["Send"]],
     [{ state: "review", draft: "d-7", reason: "A new address." }, ["This mail waits for your yes", "A new address."], ["Send", "Stop it"]],
     [{ state: "sent", draft: "d-7" }, ["You sent this mail"], ["Send", "Stop it", "Edit"]],
     [stopped({ left: "yes" }), ["You sent this mail"], ["Send", "Stop it", "Edit"]],
@@ -307,12 +314,24 @@ test("a draft whose words went into a newer mail leads to that one, and sends no
   [engine.send, engine.change] = [stopped(), "new"];
   await open();
   await page.says("You stopped this mail", "Hi Sam", "Edit");
-  assert.ok(!page.button("Send"), "Another tab does not know of the newer mail.");
+  assert.ok(!page.button("Send"), "A send here makes another mail, so it stands in the form.");
   page.destroy();
-  window.sessionStorage.setItem("iris.write.d-10.next", "d-11");
+  // Another window wrote the newer mail: the engine says so.
+  [engine.change, engine.draft] = [null, { ...DRAFT, next: "d-11" }];
+  forget();
   await open();
   await page.says("A newer mail has these words", "This one does not leave.", "Open the newer mail");
   assert.ok(!page.button("Send") && !page.button("Edit"));
+  await page.press("Open the newer mail");
+  await until(() => nav.page === "d-11");
+  // The page of a mail that another window sends again goes on to the newer one by itself.
+  page.destroy();
+  engine.id = "d-12";
+  [engine.send, engine.change, engine.draft] = [stopped(), "new", DRAFT];
+  await open();
+  await page.says("You stopped this mail");
+  [engine.change, engine.draft] = [null, { ...DRAFT, next: "d-13" }];
+  await page.says("A newer mail has these words", "Open the newer mail");
 });
 
 test("a closed reply with no newer mail leads to a new mail, not to a reply that cannot open", async () => {
