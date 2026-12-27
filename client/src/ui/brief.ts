@@ -321,7 +321,8 @@ export function groups(sources: Sources, now = new Date()): Group[] {
     const p = from(g);
     const first = g.items[0];
     const at = Math.min(Infinity, ...g.items.map(dueTime));
-    const last = g.latest ?? g.items.reduce<string | undefined>((a, i) => (time(i.latest?.at) > time(a) ? i.latest?.at : a), undefined);
+    // Null: no mail of this sender has a date. Only an older engine does not say it, and then the items do.
+    const last = g.latest !== undefined ? g.latest : g.items.reduce<string | undefined>((a, i) => (time(i.latest?.at) > time(a) ? i.latest?.at : a), undefined);
     const asksFor = first ? `New sender. ${first.title}` : "New sender";
     const soonest = g.items.reduce((a, i) => (dueTime(i) < dueTime(a) ? i : a), first);
     const row = { thing: { id: g.id, title: party(p), holds: g.newest ? [g.newest] : [], sub: g.known_as ? parts("A new address", ago(last, now)) : asksFor, face: { ...face(p), tone: "new" as const }, chip: calm(dueChip(soonest?.due, now)), of: "senders" as const }, at, last: time(last) };

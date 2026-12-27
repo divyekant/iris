@@ -681,6 +681,8 @@ test("a row has the day of its mail or no day, and only the address of a mail th
     const suspects = new Map([["m-1", bad]]);
     assert.deepEqual([one({ watches, suspects: { watches: suspects, notices: new Map() } }), one({ notices, suspects: { watches: new Map(), notices: suspects } })], [["w-1", ...words], ["n-1", ...words]]);
   }
+  // The engine says that no mail of a new sender has a day. Then the time of a conversation is not one.
+  assert.equal(row("p-1", { brief: { ...empty, gate: gate(person(1, [talk(1)], { known_as: "dana@x.example", latest: null })) } }).sub, "A new address");
   // A mail that is gone has only the day of its notice.
   assert.equal(row("n-1", { notices: { count: 1, notices: [{ ...notices.notices[0], message: null }] } }).sub, "Harbor Clinic, 8:13 AM");
 });
