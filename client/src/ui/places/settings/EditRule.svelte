@@ -71,8 +71,10 @@
   const does = $derived(only || base?.job ? DOES.filter((d) => acts(d.value)) : DOES);
   const FIRST = ["archive", "read", "trash", "label", "draft"];
   let all = $state(false);
+  // A job writes drafts only to the people of its conversation, and its own page allows that.
+  const offers = $derived([...FIRST, ...(all ? Object.keys(VERBS) : [])].filter((v) => v !== "draft" || !base?.job));
   // A change that the rule has stays in view, also one that this page does not know.
-  const verbs = $derived(only ? ["draft"] : [...new Set([...FIRST, ...(all ? Object.keys(VERBS) : []), ...(base?.verbs ?? []), ...(form?.verbs ?? [])])]);
+  const verbs = $derived(only ? ["draft"] : [...new Set([...offers, ...(base?.verbs ?? []), ...(form?.verbs ?? [])])]);
   let more = $state(false);
   const opened = $derived(more || !!(base && (base.when.label || base.when.author)));
 

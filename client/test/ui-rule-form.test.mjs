@@ -141,6 +141,7 @@ test("an edit sends the whole rule one time, and Cancel sends nothing", async ()
   await pane(page, "Save the rule").click();
   await pane(page, "Iris saves it").click({ force: true });
   assert.equal(await page.getByRole("radio", { name: /Hide it/ }).isDisabled(), true);
+  for (const list of ["Mail from", "What it is"]) assert.equal(await page.getByLabel(list, { exact: true }).isDisabled(), true, list);
   answer.resolve();
   await page.getByText("You changed this rule").waitFor();
   assert.deepEqual(page.sent, [["policy/edit", { version: 3, id: 20, rule: { name: "A rule", effect: "deny", verbs: ["archive"], when: { sender: "a@b.example" } } }]]);
@@ -185,6 +186,8 @@ test("the permission of a job never becomes a rule for each job", async () => {
   await page.getByText("Archive: mail when a job asks for it. Only in the job j-5.").waitFor();
   // A job has no part in the brief.
   assert.equal(await page.getByRole("radio").count(), 3);
+  await pane(page, "More changes").click();
+  assert.equal(await page.getByRole("checkbox", { name: "Write a draft" }).count(), 0, "Its own page allows drafts, and only to its conversation.");
   await page.getByRole("checkbox", { name: "Mark as read" }).click();
   it.save([]);
   await page.clock.fastForward(11_000);
