@@ -122,12 +122,17 @@ export type Brief = {
   waits?: number;
 };
 
-/** One decision of the person (R6-41, GET /api/decisions). `undo` is the POST that takes it back now. */
+/**
+ * One decision of the person (R6-41, GET /api/decisions). `undo` is the POST that takes it back now. `entry`: the ledger entry of an
+ * `item`. `rule`: the rule that an accept made, while it is active.
+ */
 export type Decided = {
   kind: "item" | "sender" | "change" | "topic" | "rule" | "watch" | "later";
   decision: string;
   id: string | null;
   title: string | null;
+  entry: string | null;
+  rule: number | null;
   at: string;
   count: number;
   until: string | null;

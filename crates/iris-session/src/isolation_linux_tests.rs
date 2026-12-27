@@ -68,7 +68,8 @@ fn sh(d: &Data, session: i64, script: &str) -> String {
     run(d, session, None, "/bin/sh", &["-c", script])
 }
 
-/// The processes of the PID namespace `ns`, as host process IDs.
+/// The processes of the PID namespace `ns`, as host process IDs. A process that exited does not
+/// count: `Z` waits for its reap, and `X` is in it.
 fn in_namespace(ns: u64) -> Vec<i32> {
     fs::read_dir("/proc")
         .unwrap()
@@ -84,7 +85,7 @@ fn in_namespace(ns: u64) -> Vec<i32> {
                             .next()
                             .unwrap_or("")
                             .trim_start()
-                            .starts_with('Z')
+                            .starts_with(['Z', 'X'])
                     })
                     .unwrap_or(true)
         })

@@ -130,7 +130,7 @@ test("with no sure answer, only the list of the engine says how it ended", async
 });
 
 test("a lost answer about a change of a thing: the engine has the undo, so the row waits for it", async () => {
-  const d = one(1, { kind: "item", decision: "close", id: "c-1", title: "Pay the rent", undo: { path: "/api/ledger/l-9/undo", body: null } });
+  const d = one(1, { kind: "item", decision: "close", id: "c-1", title: "Pay the rent", entry: "l-9", undo: { path: "/api/ledger/l-9/undo", body: null } });
   let now = [d];
   let entry = { id: "l-9", state: "applied", undo_open: true };
   const page = await at(DESKTOP, { decisions: () => ({ decisions: now, next: null }) }, LIST);
@@ -210,7 +210,7 @@ test("a second press sends nothing, and the button says that the first one is on
 });
 
 test("Iris takes back a change of a thing at its next step: the row says so until then", async () => {
-  const d = one(1, { kind: "item", decision: "close", id: "c-1", title: "Pay the rent", undo: { path: "/api/ledger/l-9/undo", body: null } });
+  const d = one(1, { kind: "item", decision: "close", id: "c-1", title: "Pay the rent", entry: "l-9", undo: { path: "/api/ledger/l-9/undo", body: null } });
   let now = [d];
   let state = "applied";
   const page = await at(DESKTOP, { decisions: () => ({ decisions: now, next: null }) }, LIST);
