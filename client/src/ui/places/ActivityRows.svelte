@@ -1,19 +1,19 @@
-<!-- The rows of one group of Activity, 50 before a press, a line when it has none, and a button when there are more. -->
+<!-- The rows of one group of Activity, 50 before a press, a line when it has none, and a button when there are more. `part`: the rows of a press, if not 50. -->
 <script lang="ts">
   import type { Thing } from "../brief";
   import { pick, stands } from "../nav.svelte.ts";
   import Btn from "../parts/Btn.svelte";
   import Row from "../parts/Row.svelte";
 
-  let { rows, none = "", more, label = "Show more" }: { rows: Thing[]; none?: string; more?: () => unknown; label?: string } = $props();
-  const PART = 50;
-  let most = $state(PART);
+  let { rows, none = "", more, label = "Show more", part = 50 }: { rows: Thing[]; none?: string; more?: () => unknown; label?: string; part?: number } = $props();
+  // svelte-ignore state_referenced_locally
+  let most = $state(part);
   const long = $derived(rows.length > most);
   let busy = $state(false);
   async function go() {
     busy = true;
     if (!long) await more?.();
-    most += PART;
+    most += part;
     busy = false;
   }
 </script>

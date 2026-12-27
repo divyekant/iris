@@ -30,6 +30,8 @@ specification 2, and then confirms the file in the page (issue #1357). The page
   such a rule, and the job of it stays.
   The form never makes a rule without a job out of a rule with a job. To give an open
   job a permission, the person uses the page of that job.
+  An edit never lets a job write drafts to people outside its conversation: the engine
+  refuses it with 400, as the page of the job does.
 - A verb of the `iris` command that changes the policy. Only the person changes it.
 
 ## Design
@@ -58,7 +60,7 @@ can go another way.
 |---|---|
 | 200 | The new policy. It is active, and the file has it. |
 | 400 | The rule is not valid. The text is the one of the file check. |
-| 409 | The policy changed since `version`, the file on disk is not the active policy, the ID names no rule, another rule does the same, or the file would be too large. |
+| 409 | The policy changed since `version`, the file on disk is not the active policy, the ID names no rule, the rule is for a job that ended, another rule does the same, or the file would be too large. |
 
 ### 2. Add
 
@@ -107,6 +109,10 @@ version and the ID, so an old entry of the ledger points to the old text.
 If another rule does the same (`Rule::does_the_same`), the engine refuses, and the
 answer has the ID of that rule. The page says "You have this rule already", with a way
 to it.
+
+A file of the person can have the same rule two times already. An edit that changes only
+the name of such a rule makes no new twin, so the engine takes it. To refuse it would
+stop a harmless edit, and it would not remove the twin.
 
 ### 6. The page
 
@@ -168,7 +174,7 @@ specification 2, section 6.2 allows. All other input gets a 400, and nothing cha
 
 | Input or event | Result | Test |
 |---|---|---|
-| A field with a typo, `id` or `job` in the body, `send` as a verb, no condition | 400 | API test |
+| A field with a typo, `id` or `job` in the body, `send` as a verb, no condition, a null in place of a value | 400 | API test |
 | A name with a line break, `"""`, `#` or `]]` | Refused (line break), or written as a TOML text that reads back the same. | property test |
 | A label or a sender with quotes or other alphabets | As above. | property test |
 | Each form of the file: `[[rule]]`, inline array, `[rule.when]`, dotted keys, comments at each place | The new policy is the expected one. Each comment outside the changed fields stays, in order. | property test on edits |

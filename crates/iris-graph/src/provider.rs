@@ -301,17 +301,18 @@ impl Outlook {
         Ok(())
     }
 
-    /// Move `id` to the well-known folder `to`, only from one of `from`,
-    /// with `If-Match` on the etag of the check read. One write.
+    /// Move `id` to a well-known folder, only from one of some others, with
+    /// `If-Match` on the etag of the check read. One write. `way` gives the
+    /// folders to move from and the one to move to.
     fn move_between(
         &self,
         token: &str,
         id: &str,
-        from: &[&str],
-        to: &str,
+        way: impl Fn(&Message) -> (&'static [&'static str], &'static str),
     ) -> iris_provider::Result<Minimal> {
         let known = self.label_view(token)?;
         let m = self.graph.message(token, id).map_err(map)?;
+        let (from, to) = way(&m);
         let here = known.get(&m.parent_folder_id).copied();
         if !here.is_some_and(|h| from.contains(&h)) {
             return refuse(format!(
@@ -1076,15 +1077,22 @@ impl iris_provider::Provider for Outlook {
         Ok(())
     }
 
-    /// A move to Deleted Items, only from the inbox or the archive.
+    /// A move to Deleted Items, only from the inbox or the archive, and of a
+    /// draft also from Drafts.
     fn trash(&self, token: &str, id: &str) -> iris_provider::Result<Minimal> {
-        self.move_between(token, id, &["inbox", "archive"], "deleteditems")
+        self.move_between(token, id, |m| match m.is_draft {
+            true => (&["inbox", "archive", "drafts"], "deleteditems"),
+            false => (&["inbox", "archive"], "deleteditems"),
+        })
     }
 
-    /// A move from Deleted Items to the inbox. The apply then archives a
-    /// message that had no `INBOX` before the trash.
+    /// A move from Deleted Items to the inbox, or of a draft to Drafts. The
+    /// apply then archives a message that had no `INBOX` before the trash.
     fn untrash(&self, token: &str, id: &str) -> iris_provider::Result<Minimal> {
-        self.move_between(token, id, &["deleteditems"], "inbox")
+        self.move_between(token, id, |m| {
+            let to = if m.is_draft { "drafts" } else { "inbox" };
+            (&["deleteditems"], to)
+        })
     }
 
     /// Iris makes no category: the master list needs one more permission
@@ -1114,6 +1122,10 @@ impl iris_provider::Provider for Outlook {
         if !m.is_draft {
             return Err(iris_provider::Error::NotFound);
         }
+        let trash = self.id_of(token, "deleteditems").map_err(map)?;
+        let trash = trash.ok_or_else(|| {
+            iris_provider::Error::Decode("the mailbox has no Deleted Items folder".into())
+        })?;
         let mut sink = Capped::default();
         match self.graph.raw(token, id, &mut sink) {
             Ok(_) => {}
@@ -1124,6 +1136,7 @@ impl iris_provider::Provider for Outlook {
             id: m.id.clone(),
             message: reference(m.id, m.conversation_id),
             raw: (!sink.over).then_some(sink.bytes),
+            trashed: m.parent_folder_id == trash,
         })
     }
 

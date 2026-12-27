@@ -92,6 +92,9 @@ test("the time that is left, and each thing that holds a mail", () => {
   assert.equal(left(box(), "d-22", at(0)), null);
   assert.deepEqual(left(box({ leaves: null }, false), "d-21", at(0)), { note: "Waits, because sending is off", command: "iris sending on" });
   assert.deepEqual(left(box({ bcc_check: "gmail" }), "d-21", at(0)), { note: "Waits, because Iris did not check yet that Gmail hides Bcc", command: "iris sending bcc-test" });
+  // An account that cannot send comes first: with it, no check of Bcc can run.
+  const from = (state, more) => left(box({ account: { address: "you@example.com", state }, ...more }), "d-21", at(0)).note;
+  assert.deepEqual([from("read_only", { bcc_check: "gmail" }), from("needs_sign_in"), from(null)], ["Waits, because Iris can only read its account", "Waits until you sign in again to its account", "Leaves in 0:42"]);
   // Stopped or observe mode holds each mail, also with sending on.
   assert.deepEqual(["stopped", "looks"].map((halt) => left(box(), "d-21", at(0), halt).note), ["Waits until you press Resume", "Waits until you choose “Follow my rules”"]);
 });
