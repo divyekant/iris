@@ -312,13 +312,14 @@ export class Reply implements Mailed {
 
   #warning(): string {
     const list = unique(FIELDS.flatMap((f) => this.people[f].list));
-    // An address that looks like another one comes first, with that one.
+    // Each address that can stand for another one is here with that one. The person sees all of them before the next press.
     const like = (a: string) => this.#alike[a.toLowerCase()];
-    const [first, ...rest] = list.filter(this.#new).sort((a, b) => Number(!!like(b)) - Number(!!like(a)));
-    const other = list.find(this.#other);
+    const fresh = list.filter(this.#new).sort((a, b) => Number(!!like(b)) - Number(!!like(a)));
+    const [first, ...rest] = fresh;
+    const others = list.filter(this.#other).map((a) => `${a} is not in this conversation, but ${like(a)} is.`);
     const say: Record<string, string> = {
-      new_recipient: `You never wrote to ${first ?? "one of these addresses"}${rest.length ? ` and ${rest.length === 1 ? rest[0] : `${rest.length} others`}` : ""}.${first && like(first) ? ` ${rest.length ? first : "It"} looks like ${like(first)}.` : ""}`,
-      outside_thread: other ? `${other} is not in this conversation, but ${like(other)} is.` : "This mail goes to an address that is not in this conversation.",
+      new_recipient: `You never wrote to ${first ?? "one of these addresses"}${rest.length ? ` and ${rest.length === 1 ? rest[0] : `${rest.length} others`}` : ""}.${fresh.filter(like).map((a) => ` ${rest.length ? a : "It"} looks like ${like(a)}.`).join("")}`,
+      outside_thread: others.join(" ") || "This mail goes to an address that is not in this conversation.",
       money: "Your mail names an amount of money.",
       date: "Your mail names a date.",
       attachment: "Your mail speaks of a file, but it has none.",

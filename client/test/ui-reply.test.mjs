@@ -188,6 +188,16 @@ test("a warning says which address the person can have meant, for a new address 
   await page.press("Send");
   await page.says("lena@acme.example is not in this conversation, but lena@ortiz.example is. If this is right, press Send again.");
   assert.deepEqual(marked(), ["lena@acme.example"]);
+  // More than one pair: the person sees each one.
+  const both = (flag, fresh) => answer({ flags: [flag], new_recipients: fresh, alike: [{ address: "lena@acme.example", like: "lena@ortiz.example" }, { address: "dana@acme.exampel", like: "dana@acme.example" }] });
+  both("new_recipient", ["lena@acme.example", "dana@acme.exampel"]);
+  page.words("Hi both");
+  await page.press("Send");
+  for (const pair of ["lena@acme.example looks like lena@ortiz.example.", "dana@acme.exampel looks like dana@acme.example."]) await page.says(pair);
+  both("outside_thread", []);
+  page.words("Hi you two");
+  await page.press("Send");
+  for (const pair of ["lena@acme.example is not in this conversation, but lena@ortiz.example is.", "dana@acme.exampel is not in this conversation, but dana@acme.example is."]) await page.says(pair);
   page.destroy();
 });
 
