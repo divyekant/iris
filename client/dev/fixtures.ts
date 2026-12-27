@@ -758,9 +758,10 @@ export function noticePost(path: string): [number, unknown] | undefined {
   const notice = notices.find((n) => n.id === decodeURIComponent(step[1]));
   if (!notice) return [404, { error: "not found" }];
   if (step[2] === "reopen") return noticesDone.delete(notice.id), [200, notice];
+  // No watch of these has the mail of a notice.
   const changed = !noticesDone.has(notice.id);
   noticesDone.add(notice.id);
-  return [200, { done: notice.id, changed }];
+  return [200, { done: notice.id, changed, ended: changed ? [notice.id] : [] }];
 }
 const noticesDone = new Set<string>();
 
@@ -789,7 +790,7 @@ const canRestore = (w: (typeof watches)[number]) => w.state !== "waits" || !full
 const FULL: [number, unknown] = [409, { error: "100 watches wait already: remove one first" }];
 
 export function watchPost(path: string, body: { text?: string }): [number, unknown] {
-  const [, given, verb] = path.match(/^\/watches\/([^/?]+)\/(restore|remove)$/) ?? [];
+  const [, given, verb] = path.match(/^\/watches\/([^/?]+)\/(restore|remove)(?:\?|$)/) ?? [];
   const id = decodeURIComponent(given ?? "");
   if (verb === "restore") {
     const w = closed.find((x) => x.id === id);
@@ -811,7 +812,7 @@ export function watchPost(path: string, body: { text?: string }): [number, unkno
     later.record(() =>
       closed.includes(w) && closes.get(id) === nth ? { kind: "watch", decision: "close", id, title: w.text, count: 1, until: null, undone: false, undo: canRestore(w) ? { path: `/api/watches/${id}/restore`, body: null } : null } : null,
     );
-    return [200, { removed: id }];
+    return [200, { removed: id, ended: [id] }];
   }
   const text = (body.text ?? "").trim();
   if (!text) return [400, { error: "watch: the watch has no search text" }];
@@ -1415,7 +1416,9 @@ export function writePost(body: Written): [number, unknown] {
   const all = [...(body.to ?? []), ...(body.cc ?? []), ...(body.bcc ?? [])];
   const fresh = all.filter((a) => !a.endsWith("@northwind.example") && a !== "alex@example.com");
   const flags = fresh.length ? ["new_recipient"] : [];
-  if (flags.length && !body.flags?.length) return [409, { error: "Look at the warnings, then send again.", flags, new_recipients: fresh }];
+  // The same name at another domain.
+  const alike = fresh.flatMap((address) => KNOWN.filter((k) => k.address.split("@")[0] === address.split("@")[0].toLowerCase()).map((k) => ({ address, like: k.address })));
+  if (flags.length && !body.flags?.length) return [409, { error: "Look at the warnings, then send again.", flags, new_recipients: fresh, alike }];
   writes.push({ at: Date.now(), stopped: false, mail: body });
   return [201, { write: `cs-${FIRST_WRITE + writes.length - 1}` }];
 }

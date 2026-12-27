@@ -1689,10 +1689,11 @@ async fn post_notice_done(
     Path(id): Path<String>,
     _: NoBody,
 ) -> Result<Response> {
-    let Some(changed) = notice_done(&s, &id, now_ms())? else {
+    let Some(ended) = notice_done(&s, &id, now_ms())? else {
         return Ok(not_found());
     };
-    Ok(Json(serde_json::json!({ "done": id, "changed": changed })).into_response())
+    let changed = !ended.is_empty();
+    Ok(Json(serde_json::json!({ "done": id, "changed": changed, "ended": ended })).into_response())
 }
 
 async fn get_outbox(
@@ -1905,8 +1906,9 @@ async fn post_attachment(State(s): State<Arc<Store>>, body: Bytes) -> Result<Res
 
 /// The press of Send in the write view (docs/specs/2026-11-17-write.md,
 /// section 2): 201 for a new write, 200 for an earlier try of the same
-/// press, 409 with `flags` for warnings that the person did not see, and with
-/// `new_recipients`, the addresses that the person never wrote to.
+/// press, 409 with `flags` for warnings that the person did not see, with
+/// `new_recipients`, the addresses that the person never wrote to, and with
+/// `alike`, each address with the one that it looks like (`like`).
 async fn post_write(
     State(s): State<Arc<Store>>,
     b: std::result::Result<Json<write::WriteBody>, JsonRejection>,
@@ -1924,11 +1926,19 @@ async fn post_write(
             Json(serde_json::json!({ "error": write::STALE, "stale": true })),
         )
             .into_response(),
-        write::Pressed::Conflict(text, flags, new) => (
-            StatusCode::CONFLICT,
-            Json(serde_json::json!({ "error": text, "flags": flags, "new_recipients": new })),
-        )
-            .into_response(),
+        write::Pressed::Conflict(text, flags, new, alike) => {
+            let alike: Vec<_> = alike
+                .iter()
+                .map(|a| serde_json::json!({ "address": a.address, "like": a.like }))
+                .collect();
+            (
+                StatusCode::CONFLICT,
+                Json(serde_json::json!({
+                    "error": text, "flags": flags, "new_recipients": new, "alike": alike
+                })),
+            )
+                .into_response()
+        }
     })
 }
 
@@ -2011,15 +2021,24 @@ async fn post_watch(
     Ok((StatusCode::CREATED, Json(new)).into_response())
 }
 
+/// `mail` is the mail of the watch that the person saw.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SeenQuery {
+    mail: Option<String>,
+}
+
 async fn post_watch_remove(
     State(s): State<Arc<Store>>,
     Path(id): Path<String>,
+    q: std::result::Result<Query<SeenQuery>, QueryRejection>,
     _: NoBody,
 ) -> Result<Response> {
-    if !remove_watch(&s, &id, Some(now_ms()))? {
+    let ended = watch::end_watch(&s, &id, Some(now_ms()), query(q)?.mail.as_deref())?;
+    if ended.is_empty() {
         return Ok(not_found());
     }
-    Ok(Json(serde_json::json!({ "removed": id })).into_response())
+    Ok(Json(serde_json::json!({ "removed": id, "ended": ended })).into_response())
 }
 
 /// Bring back a watch that the person removed (card R6-41).

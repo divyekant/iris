@@ -156,20 +156,22 @@ has nothing to do.
 The attachment cleanup (`docs/specs/2026-11-25-attachment-cleanup.md`) keeps
 each file of a draft row that is not sent and not foreign. New rule: the content
 of the draft row keeps no file when the draft is **gone** in the mirror: no live
-message of the account has its `Message-ID` and the label `DRAFT` or `TRASH`.
-Two matches are not "no message". A file is deleted only when it is 30 days old,
+message of the account, from its address, has its `Message-ID` and the label
+`DRAFT` or `TRASH`. Two matches are not "no message". A file is deleted only when it is 30 days old,
 as today.
 
 The mirror is no proof that the provider has no draft: a changed draft can get a
 new ID (issue #1001), and a mirror can be behind. So a wrong answer must cost
 nothing. The row `draft` has the exact bytes of the message in `raw`, with each
 file, so the folder is only a copy of these files. One function in `iris-apply`
-gives the file of an entry, and it is the only caller of `attachment_path`. When
-the folder does not have the file, it takes the file from the `raw` of a draft
-row whose content names the SHA-256, checks the SHA-256 and the size, and writes
-the file to the folder again (`put_attachment`). Two parts read files today, and
-both call it: `has_files`, with which the API decides if it offers a change, and
-`files`, with which each apply builds a mail. So the page, the press and the
+gives the file of the folder, and it is the only caller of `attachment_path`. When
+the folder does not have the file, a second function takes it from the `raw` of a
+draft row whose content names the SHA-256, and checks the SHA-256 and the size.
+Two parts read files today, and both use the two functions in this order:
+`has_files`, with which the API decides if it offers a change, and `files`, with
+which each apply builds a mail. `files` also writes the file to the folder again
+(`put_attachment`), so the undo of the change has it. `has_files` writes nothing,
+because it runs in a read. So the page, the press and the
 apply always agree. With no valid copy, the page offers no change and the apply
 denies the action, as today.
 
@@ -221,9 +223,9 @@ No library applies.
 | A newer message in the trash with the `Message-ID` of a live draft | The message with `DRAFT` is the message of the draft | changeset test |
 | Two messages with `DRAFT`, or two with `TRASH`, and this `Message-ID` | No answer: the delete is refused, and the files stay | changeset and store test |
 | A message of another sender with the same `Message-ID` | It is not from the address of the account, so it does not match | changeset test |
-| A cleanup while another mail program gave a live draft a new ID, or while the mirror is behind | `GET /api/drafts/{d-N}` still offers a change, and the change has the files | API and apply test |
+| A cleanup while another mail program gave a live draft a new ID, or while the mirror is behind | `GET /api/drafts/{d-N}` still offers a change, and the change has the files | apply test |
 | The undo of a change that removed a file, after such a cleanup | The file is still in the folder, and the undo works | store and apply test |
-| `raw` does not parse, or a file has another SHA-256 | No change is offered, and an apply is denied | API and apply test |
+| `raw` does not parse, or a file has another SHA-256 | No change is offered, and an apply is denied | apply test |
 
 ## Impact
 

@@ -241,7 +241,7 @@ The GitHub Release is the release record. `CHANGELOG.md` is optional.
 | Workflow | Starts on | Does | Time |
 |---|---|---|---|
 | `proof-check.yml` | Each push to a PR into `develop` | Checks that the head is a local CI proof commit. Runs no tests. | Seconds |
-| `ci.yml` | Each push to a PR into `main`, and by hand | Runs every area of `starter.json` | The full suite |
+| `ci.yml` | Each push to a PR into `main`, and by hand | Runs every area of `starter.json`, and the client tests a second time with a font that is not Inter | The full suite |
 | `release.yml` | Schedule, the end of a `ci` run, and by hand | Opens, moves and merges the release PR. Makes the tag and the Release. | About 1 minute |
 | `deploy.yml` | Each push to `main`, and by hand | The deploy steps of the product | Depends on the product |
 

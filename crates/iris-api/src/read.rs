@@ -370,8 +370,7 @@ pub struct Brief {
     /// The things that the person set aside until a day (card R6-41).
     pub later: crate::later::Later,
     /// The count of the rows that `you_owe`, `gate`, `conversations`, the open
-    /// notices and the arrived watches make together, with one row for each
-    /// mail thread ([`waits`], issue 1257).
+    /// notices and the arrived watches make together ([`waits`], issue 1257).
     pub waits: i64,
 }
 
@@ -1602,8 +1601,8 @@ pub fn brief(store: &Store, now: i64) -> Result<Brief> {
 /// thread. A thread has a row when it is the origin of an item of `you_owe` or of
 /// one of the [`crate::gate::GATE_ITEMS`] items that the gate gives for a sender,
 /// or when it has a conversation. A mail of another thread can change an item, and
-/// that thread keeps its own row. After that, two notices or
-/// watches of one mail are one row. Of a mail that is gone, each one is a row: the
+/// that thread keeps its own row. After that, each mail
+/// with a notice or a watch is one row, so two mails of one thread are two rows. Of a mail that is gone, each one is a row: the
 /// lists give no mail for them, so a client cannot know that two had the same one.
 /// `promised` and `senders` are the counts of the first two, `owe` and `talks`
 /// the filters of the sections.
