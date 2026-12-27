@@ -1703,6 +1703,7 @@ mod tests {
             id: FakeGmail::id_of(0),
             thread_id: "t".into(),
             label_ids: vec![],
+            web_link: None,
         };
         let mut done = Done::default();
         let add = |done: &mut Done| {
