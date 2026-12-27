@@ -54,13 +54,13 @@ fn conflict(why: impl Into<Failure>) -> Refusal {
 }
 
 /// The result of [`Store::add_account_secret`].
-fn new_account(saved: iris_store::Result<Result<i64, i64>>, address: &str) -> Result<i64, Failure> {
+fn new_account(saved: iris_store::Result<Result<i64, i64>>, address: &str) -> Result<i64, Refusal> {
     match saved {
         Ok(Ok(id)) => Ok(id),
-        Ok(Err(there)) => Err(Failure {
+        Ok(Err(there)) => Err(conflict(Failure {
             account: Some(there),
             why: format!("Iris has the account {address} already."),
-        }),
+        })),
         Err(e) => Err(not_saved(e.into())),
     }
 }
@@ -69,13 +69,17 @@ fn gone() -> &'static str {
     "This account is not in Iris any more. Add it as a new account."
 }
 
-/// An error of the store or of the machine. The log has the reason.
-fn not_saved(e: engine::Error) -> Failure {
+/// The state of the account refuses the save (409), or the store or the
+/// machine has an error (500). Then the log has the reason.
+fn not_saved(e: engine::Error) -> Refusal {
     if let engine::Error::Store(iris_store::Error::Account(text)) = &e {
-        return format!("{text}.").into();
+        return conflict(format!("{text}."));
     }
     say!("iris: the sign-in from the page is not saved: {e}");
-    "Iris could not save the sign-in. Its log has the reason.".into()
+    Refusal(
+        StatusCode::INTERNAL_SERVER_ERROR,
+        "Iris could not save the sign-in. Its log has the reason.".into(),
+    )
 }
 
 /// Reads a body. The error never quotes it, because it can hold a secret.

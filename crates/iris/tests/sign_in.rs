@@ -158,6 +158,34 @@ fn an_imap_account_needs_only_the_calls_of_the_page() {
         409
     );
 
+    // An error of the store is no conflict: no account has the address.
+    let run = |sql: &str| i.store.write(|tx| Ok(tx.execute_batch(sql)?)).unwrap();
+    let before = i.accounts();
+    for event in ["INSERT", "UPDATE"] {
+        run(&format!(
+            "CREATE TRIGGER no_{event} BEFORE {event} ON account
+             BEGIN SELECT RAISE(ABORT, 'the disk is full'); END"
+        ));
+    }
+    let new = add("new@example.org", port, PASSWORD);
+    for (status, v) in [new, i.call(&line, json!({ "password": PASSWORD }))] {
+        assert_eq!((status, &v["account"]), (500, &Value::Null), "{v}");
+        assert!(
+            v["error"].as_str().unwrap().contains("could not save"),
+            "{v}"
+        );
+    }
+    run("DROP TRIGGER no_INSERT; DROP TRIGGER no_UPDATE");
+    assert_eq!(i.accounts(), before);
+    // The state of an account is a conflict.
+    run("INSERT INTO account(provider, address, state) VALUES ('imap', 'old@example.org', 'removing')");
+    let (status, v) = add("old@example.org", port, PASSWORD);
+    assert_eq!(status, 409, "{v}");
+    assert!(
+        v["error"].as_str().unwrap().contains("still deletes"),
+        "{v}"
+    );
+
     // One check at a time: a server that says nothing holds the first one.
     let quiet = TcpListener::bind("127.0.0.1:0").unwrap();
     let quiet_port = quiet.local_addr().unwrap().port();

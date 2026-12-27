@@ -63,7 +63,7 @@ async fn add_imap(State(s): State<Arc<Imap>>, body: Bytes) -> Answer {
     let saved = s
         .store
         .add_account_secret("imap", address, Some(imap), &sealed, engine::STATE_OK);
-    let id = new_account(saved, address).map_err(conflict)?;
+    let id = new_account(saved, address)?;
     Ok(Json(serde_json::json!({ "account": id, "address": address })).into_response())
 }
 
@@ -75,15 +75,14 @@ struct NewPassword {
 
 async fn new_password(State(s): State<Arc<Imap>>, Path(id): Path<i64>, body: Bytes) -> Answer {
     let b: NewPassword = read(&body)?;
-    let internal = |e| Refusal(StatusCode::INTERNAL_SERVER_ERROR, not_saved(e));
     let (address, server) = engine::imap_of(&s.store, id)
-        .map_err(internal)?
+        .map_err(not_saved)?
         .ok_or_else(|| conflict("this account has no IMAP password"))?;
     let sealed = s.check_password(&address, &server, &b.password)?;
     let saved = s
         .store
         .renew_account_secret(id, &sealed, engine::STATE_OK)
-        .map_err(|e| internal(e.into()))?;
+        .map_err(|e| not_saved(e.into()))?;
     if !saved {
         return Err(conflict(gone()));
     }
@@ -131,6 +130,6 @@ impl Imap {
         }
         self.store
             .seal(password.expose().as_bytes())
-            .map_err(|e| Refusal(StatusCode::INTERNAL_SERVER_ERROR, not_saved(e.into())))
+            .map_err(|e| not_saved(e.into()))
     }
 }
