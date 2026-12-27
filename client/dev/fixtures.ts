@@ -1380,6 +1380,8 @@ function outboxEnded(state: string): EndedPage {
 
 /** The drafts that the person deleted, with the changeset of each delete. */
 const draftsAway = new Map<string, string>();
+/** The draft of each delete. The first one is the changeset cs-800. */
+const deletes: string[] = [];
 /** GET /api/drafts/{d-N}: the text of a mail of the outbox. It can change after a cancel. The first one is a reply. */
 function draftOf(id: string): DraftContent | undefined {
   const draft = draftWords(id);
@@ -1413,15 +1415,17 @@ export function draftPost(path: string, body: { version?: string; changeset?: st
   if (!draft) return undefined;
   const now = draftWords(draft);
   const away = draftsAway.get(draft);
-  if (!now || (verb === "restore" && body.changeset !== away)) return [404, { error: "Not found." }];
+  if (!now || (verb === "restore" && !deletes.some((d, n) => d === draft && body.changeset === `cs-${800 + n}`))) return [404, { error: "Not found." }];
   if (verb === "restore") {
+    // An old Undo never touches a newer delete.
+    if (away && away !== body.changeset) return [409, { error: "You deleted this draft again after that. This does not bring it back." }];
     draftsAway.delete(draft);
-    return [200, { draft, changeset: away, back: false }];
+    return [200, { draft, changeset: body.changeset, back: !away }];
   }
   if (!away && body.version !== now.version) return [409, { error: "This draft changed in another place. Look at it, then send again.", stale: true }];
   else if (!away && !now.change) return [409, { error: "This draft waits to send." }];
-  else draftsAway.set(draft, away ?? `cs-${800 + draftsAway.size}`);
-  return [200, { draft, changeset: away ?? draftsAway.get(draft) }];
+  else if (!away) draftsAway.set(draft, `cs-${799 + deletes.push(draft)}`);
+  return [200, { draft, changeset: draftsAway.get(draft) }];
 }
 
 /** POST /api/outbox/<d-N>/cancel, as the API answers: 200, or 404 for a draft with no send that waits. */
