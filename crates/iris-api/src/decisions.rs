@@ -55,7 +55,7 @@ pub struct DecisionPage {
 /// The sources of the list, as (kind, the SQL of the columns `at` and `row`).
 /// The place in this list is the second sort key, so a new source goes to
 /// the end.
-fn sources() -> [(&'static str, String); 7] {
+fn sources() -> [(&'static str, String); 8] {
     [
         (
             "item",
@@ -98,6 +98,13 @@ fn sources() -> [(&'static str, String); 7] {
             "later",
             // A row with an entry is a part of the answer in `item`.
             "SELECT since AS at, id AS row FROM later WHERE entry IS NULL".to_string(),
+        ),
+        // A withdraw of the person. An old one can have no time (migration 87).
+        (
+            "withdraw",
+            "SELECT w.at AS at, c.id AS row FROM changeset_withdrawal w
+               JOIN changeset c ON c.id = w.changeset_id WHERE c.withdrawn_by = 'person'"
+                .to_string(),
         ),
     ]
 }
@@ -145,6 +152,12 @@ pub fn decisions(store: &Store, now: i64, limit: u32, after: Option<&str>) -> Re
             .collect::<iris_store::Result<_>>()?;
         Ok(DecisionPage { decisions, next })
     })?)
+}
+
+/// The way back of the decision with the number `decision`.
+fn take_back(path: String, decision: i64) -> WayBack {
+    let body = Some(json!({ "decision": decision }));
+    WayBack { path, body }
 }
 
 /// A call with no body.
@@ -226,17 +239,43 @@ fn one(
                 })
             },
         )?,
-        "change" => c.query_row(
-            "SELECT a.changeset_id, (SELECT r.why FROM changeset_revision r
+        "change" => {
+            let (id, title, count): (i64, Option<String>, i64) = c.query_row(
+                "SELECT a.changeset_id, (SELECT r.why FROM changeset_revision r
                        WHERE r.changeset_id = a.changeset_id AND r.revision = a.revision),
                     (SELECT count(*) FROM changeset_action b
                       WHERE b.changeset_id = a.changeset_id AND b.decided_at = a.decided_at
                         AND b.state = 'denied' AND b.decided_by = 'person')
                FROM changeset_action a WHERE a.id = ?1",
+                [row],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )?;
+            let back = match iris_changeset::reopen_denied(c, id, at, now) {
+                Ok(why) => why.is_none(),
+                Err(iris_changeset::Error::Store(e)) => return Err(e),
+                Err(_) => false,
+            };
+            let id = iris_changeset::format_changeset_id(id);
+            Decided {
+                decision: "deny".into(),
+                title,
+                count,
+                undo: back.then(|| take_back(format!("/api/changesets/{id}/reopen"), at)),
+                id: Some(id),
+                ..base
+            }
+        }
+        // A withdraw is final: the author got the answer, and can propose
+        // the change again.
+        "withdraw" => c.query_row(
+            "SELECT id, why, (SELECT count(*) FROM changeset_action a
+                               WHERE a.changeset_id = c.id AND a.state = 'cancelled')
+               FROM changeset c WHERE id = ?1",
             [row],
             |r| {
                 Ok(Decided {
-                    decision: "deny".into(),
+                    kind: "change",
+                    decision: "withdraw".into(),
                     id: Some(iris_changeset::format_changeset_id(r.get(0)?)),
                     title: r.get(1)?,
                     count: r.get(2)?,
@@ -247,17 +286,22 @@ fn one(
         "topic" => c.query_row(
             // Only the person deletes a topic that they accepted.
             "SELECT d.decision, m.id, m.title,
-                    d.decision = 'accept' AND m.status IS NOT 'confirmed'
+                    d.decision = 'accept' AND m.status IS NOT 'confirmed',
+                    EXISTS (SELECT 1 FROM matter_can_reopen v WHERE v.decision = d.id)
                FROM matter_decision d LEFT JOIN matter m ON m.id = d.matter_id WHERE d.id = ?1",
             [row],
             |r| {
+                let id = r
+                    .get::<_, Option<i64>>(1)?
+                    .map(|m| format_id(Kind::Matter, m));
+                let can: bool = r.get(4)?;
+                let back = id.as_ref().filter(|_| can);
                 Ok(Decided {
                     decision: r.get(0)?,
-                    id: r
-                        .get::<_, Option<i64>>(1)?
-                        .map(|m| format_id(Kind::Matter, m)),
+                    undo: back.map(|id| take_back(format!("/api/matters/{id}/reopen"), row)),
                     title: r.get(2)?,
                     undone: r.get(3)?,
+                    id,
                     ..base
                 })
             },
@@ -276,10 +320,16 @@ fn one(
                 // does not say that the person removed the rule.
                 undone: rule.is_some() && there.is_none() && active.error.is_none(),
                 // The remove refuses while the file differs from the policy.
-                undo: there.filter(|_| *file == FileState::Same).map(|n| WayBack {
-                    path: "/api/policy/remove".into(),
-                    body: Some(json!({ "version": active.version, "id": n })),
-                }),
+                undo: match rule {
+                    None => Some(WayBack {
+                        path: "/api/policy/reopen".into(),
+                        body: Some(json!({ "id": row, "decision": at / 1000 })),
+                    }),
+                    Some(_) => there.filter(|_| *file == FileState::Same).map(|n| WayBack {
+                        path: "/api/policy/remove".into(),
+                        body: Some(json!({ "version": active.version, "id": n })),
+                    }),
+                },
                 ..base
             }
         }

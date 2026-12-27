@@ -114,7 +114,9 @@ and 44 that it changes. The rules after the migration:
 
 1. **Status.** A matter starts as an unsealed proposal (as now). The
    status moves from `proposed` to `confirmed` or `declined`, and from
-   `confirmed` to `declined` (the delete). No other move. Only a
+   `confirmed` to `declined` (the delete). An answer to a proposal of the
+   author `model` or `agent` can go back to `proposed`, while the view
+   `matter_can_reopen` allows it ([the ways back](2026-12-27-ways-back.md)). No other move. Only a
    `proposed` matter, or a `confirmed` matter with fewer than 2 member
    rows, can be deleted as a row.
 2. **Decision.** A decision on a proposal of the author `model` or
@@ -124,7 +126,8 @@ and 44 that it changes. The rules after the migration:
 3. **Changes after the confirm.** A confirmed matter changes only its
    `title` and `updated_at`, or moves to `declined` with `decided_at` and
    `updated_at` set to the time of the delete and `keep` set to NULL (the
-   CHECK of migration 16). A declined matter does not change. `id`,
+   CHECK of migration 16). A declined matter does not change, other than the
+   way back of rule 1. `id`,
    `author`, `model`, `prompt`, `run_id` and `created_at` never change.
 4. **Members of a proposal.** As now: members go in only while the
    proposal is unsealed, with `kept` = 1.
@@ -134,7 +137,8 @@ and 44 that it changes. The rules after the migration:
    add of an item that the person refused before). A confirmed matter
    keeps 1 to 50 kept members: a change that leaves 0 kept members, or
    gives 51, is refused. A declined matter gets no new member row and no
-   change of `kept`.
+   change of `kept`. The way back of an accept sets `kept` to 1 for each
+   member that the person left out.
 6. **One open matter for each item.** An item is a kept member of at most
    one matter that is `proposed` or `confirmed` (rule 2 of migration 16),
    for each insert and each change of `kept` to 1.
