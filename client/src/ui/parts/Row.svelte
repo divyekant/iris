@@ -25,7 +25,7 @@
     calm?: boolean;
     /** The second line is a sentence of a mail: it can take two lines. */
     said?: boolean;
-    /** What Iris says about the row itself, on a line of its own under the others. */
+    /** What Iris says about the row itself, on a line of its own under the others. In a search: the sentence of the mail, in quotes. */
     note?: string;
     /** A button of its own at the end of the row, 120px wide, such as the copy of a code. */
     quick?: Snippet;
