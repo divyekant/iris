@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use super::{
     check, decide, gate, lock, now, sync_lock, writing_rows, Error, Outcome, Result, Run, Token,
 };
-use iris_provider::Provider;
+use iris_provider::{Capped, Provider};
 use iris_store::Store;
 
 mod change;
@@ -616,8 +616,15 @@ pub(crate) fn recover(run: &mut Run<'_, '_>, ledger: i64) -> Result<Outcome> {
             let found = run
                 .call(|g, t| g.sent_copy(t, &message_id, &provider_id))
                 .map_err(Error::Provider)?;
-            if let Some(m) = found {
-                return complete(run, ledger, draft, &m.id, &hash);
+            let found = match found {
+                Some(m) => Some(m.id),
+                None if run.mail.sets_draft_message_id() => {
+                    sent_by_content(run, draft, &provider_id, &hash, at)?
+                }
+                None => None,
+            };
+            if let Some(id) = found {
+                return complete(run, ledger, draft, &id, &hash);
             }
             if now() - at >= UNKNOWN_MS {
                 end(
@@ -635,6 +642,110 @@ pub(crate) fn recover(run: &mut Run<'_, '_>, ledger: i64) -> Result<Outcome> {
             }
         }
     }
+}
+
+/// The most messages that [`sent_by_content`] reads in one turn. With more
+/// mail to the same person since the claim, the result stays unknown.
+const MAX_COPIES: usize = 10;
+
+/// The largest message that can be a copy of a draft of Iris: the largest
+/// draft, and room for the headers that the server adds. [`sent_by_content`]
+/// keeps no more in memory.
+const MAX_COPY: usize = iris_compose::MAX_MESSAGE as usize + 64 * 1024;
+
+/// The sent copy of a draft at a server that gives it a new `Message-ID` at
+/// the send (Gmail, spec, assumption 3). It needs both: the draft is gone,
+/// and exactly one sent message since the claim (`at`) has the approved
+/// content `hash` and is not the copy of another draft of Iris. Any other
+/// case gives `None`: the result stays unknown.
+fn sent_by_content(
+    run: &mut Run<'_, '_>,
+    draft: i64,
+    provider_id: &str,
+    hash: &str,
+    at: i64,
+) -> Result<Option<String>> {
+    match run.call(|g, t| g.draft_raw(t, provider_id)) {
+        Err(GmailError::NotFound) => {}
+        Ok(_) => return Ok(None),
+        Err(e) => return Err(Error::Provider(e)),
+    }
+    let Some(content) = approved_content(run.store, draft)? else {
+        return Ok(None);
+    };
+    let fields = [
+        ("to", &content.to),
+        ("cc", &content.cc),
+        ("bcc", &content.bcc),
+    ];
+    let Some(to) = fields
+        .iter()
+        .find_map(|(f, a)| a.first().map(|a| format!("{f}:{a}")))
+    else {
+        return Ok(None);
+    };
+    // Gmail gives the time in whole seconds, and `after` leaves out its own
+    // second. The recovery runs in each turn, so it reads few messages.
+    let since = at - at % 1000;
+    let sent = run
+        .call(|g, t| g.sent_to(t, &to, since / 1000 - 1, MAX_COPIES))
+        .map_err(Error::Provider)?;
+    if sent.len() > MAX_COPIES {
+        return Ok(None);
+    }
+    let account = run.account;
+    let mut hits = Vec::new();
+    for m in sent {
+        let read = run.call(|g, t| {
+            let mut raw = Capped::new(MAX_COPY);
+            g.raw(t, &m.id, &mut raw).map(|r| (r, raw))
+        });
+        let (message, raw) = match read {
+            Ok(r) => r,
+            Err(GmailError::NotFound) => continue,
+            Err(e) => return Err(Error::Provider(e)),
+        };
+        if raw.over
+            || message.internal_date < since
+            || !message.label_ids.iter().any(|l| l == "SENT")
+        {
+            continue;
+        }
+        // No approved `bcc` here: a copy with no `Bcc` header can be of a mail
+        // to other people, so it proves nothing.
+        let same = iris_compose::read_sent(&raw.bytes, &run.address, &[])
+            .is_some_and(|r| iris_compose::hash(&r.content, r.reply.as_ref()) == hash);
+        if !same {
+            continue;
+        }
+        let taken: bool = run.store.read(|c| {
+            Ok(c.query_row(
+                "SELECT EXISTS (SELECT 1 FROM draft WHERE account_id = ?1 AND sent_message = ?2)",
+                params![account, m.id],
+                |r| r.get(0),
+            )?)
+        })?;
+        if !taken {
+            hits.push(m.id);
+        }
+    }
+    Ok(match hits.len() {
+        1 => hits.pop(),
+        _ => None,
+    })
+}
+
+/// The content of the `draft` row, if this version can read it.
+fn approved_content(store: &Store, draft: i64) -> Result<Option<Content>> {
+    Ok(store.read(|c| {
+        let content: String =
+            c.query_row("SELECT content FROM draft WHERE id = ?1", [draft], |r| {
+                r.get(0)
+            })?;
+        Ok(serde_json::from_str::<Stored>(&content)
+            .map(|s| s.content)
+            .ok())
+    })?)
 }
 
 /// The completion of a sent message (section 6): read the sent copy, then
@@ -659,15 +770,7 @@ fn complete(
     };
     // The approved `bcc`: a sent copy with no `Bcc` header takes it (send
     // content spec, section 4), and the ledger entry gets a note.
-    let approved_bcc: Vec<String> = run.store.read(|c| {
-        let content: String =
-            c.query_row("SELECT content FROM draft WHERE id = ?1", [draft], |r| {
-                r.get(0)
-            })?;
-        Ok(serde_json::from_str::<Stored>(&content)
-            .map(|s| s.content.bcc)
-            .unwrap_or_default())
-    })?;
+    let approved_bcc = approved_content(run.store, draft)?.map_or(Vec::new(), |c| c.bcc);
     let read = iris_compose::read_sent(&raw, &run.address, &approved_bcc);
     let no_bcc = read
         .as_ref()

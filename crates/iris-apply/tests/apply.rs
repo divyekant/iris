@@ -1561,6 +1561,43 @@ fn the_undo_of_trash_archives_what_was_archived() {
     b.check_document(actions[0]);
 }
 
+/// The engine applies an undo only through its step (issue #1437): one step
+/// makes each action of the undo of each mailbox verb.
+#[test]
+fn the_step_of_the_engine_makes_the_undo_of_each_verb() {
+    let b = setup("undo-step", 80, Some(APPLY_POLICY));
+    let step = || {
+        let mut token = Token {
+            token: TOKEN.into(),
+            renew: &mut || Some(TOKEN.into()),
+            refused: false,
+        };
+        iris_apply::step(&b.store, &b.gmail, &mut token, b.account, now()).unwrap();
+    };
+    for verb in ["trash", "archive", "inbox", "read", "unread"] {
+        let ms = b.messages(IN_INBOX, 2);
+        // One mail is not in the inbox, so the undo of a trash has two steps.
+        b.fake.modify_labels(&b.provider_id(ms[0]), &[], &["INBOX"]);
+        let before: Vec<Vec<String>> = ms.iter().map(|&m| b.gmail_labels(m)).collect();
+        let a = b.approved(verb, &ms, PERSON);
+        step();
+        assert_eq!(b.state(a).0, "applied", "{verb}");
+        let changed = ms
+            .iter()
+            .zip(&before)
+            .any(|(&m, l)| b.gmail_labels(m) != *l);
+        if !changed {
+            continue;
+        }
+        iris_apply::undo(&b.store, b.entry(a), now()).unwrap();
+        step();
+        assert_eq!(b.state(a).0, "undone", "{verb}");
+        for (&m, l) in ms.iter().zip(&before) {
+            assert_eq!(b.gmail_labels(m), *l, "{verb}");
+        }
+    }
+}
+
 /// A message that changed at Gmail after the entry stays as it is, and the
 /// mode `observe` does not hold an undo (section 7.4).
 #[test]
