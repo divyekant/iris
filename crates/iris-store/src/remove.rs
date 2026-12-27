@@ -415,10 +415,13 @@ fn end(c: &Connection, account: i64) -> Result<()> {
         "DELETE FROM removed_sender WHERE account_id = ?1",
         [account],
     )?;
-    c.execute(
+    // The index of a deleted row keeps its words until a merge.
+    for sql in [
         "INSERT INTO message_fts(message_fts) VALUES ('optimize')",
-        [],
-    )?;
+        "INSERT INTO thing_fts(thing_fts) VALUES ('optimize')",
+    ] {
+        c.execute(sql, [])?;
+    }
     Ok(())
 }
 

@@ -844,6 +844,20 @@ pub fn page_in(
     Ok(jobs)
 }
 
+/// The jobs whose goal has the words of the FTS5 query `words`
+/// (`iris_store::Query::words`), newest first, at most `limit`.
+pub fn find_in(c: &Connection, words: &str, limit: u32) -> Result<Vec<Job>> {
+    let mut q = c.prepare_cached(&format!(
+        "SELECT {JOB_COLUMNS} FROM job
+         WHERE id IN (SELECT rowid FROM job_fts WHERE job_fts MATCH ?1)
+         ORDER BY id DESC LIMIT ?2"
+    ))?;
+    let jobs = q
+        .query_map(params![words, limit], job_of)?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(jobs)
+}
+
 /// The place of an ended job in [`ended_in`]: the time of its end, then its
 /// row ID.
 pub type Ended = (i64, i64);

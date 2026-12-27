@@ -537,6 +537,7 @@ Times are integers: milliseconds since the Unix epoch, UTC.
 | `later` | `id` INTEGER PK AUTOINCREMENT, `kind` TEXT, `row_id` INTEGER, `until` TEXT, `mark` INTEGER, `since` INTEGER, `ended_at` INTEGER, `back` INTEGER, `entry` INTEGER | Migration 76 (card R6-41, `docs/specs/2026-12-25-later-and-decisions.md`): the things that the person set aside until the day `until`. `kind` is the ID prefix, and `mark` is the newest event of the thing at `since`. A larger value brings the thing back. At most one row of each thing has no `ended_at`. The other rows are the record. The triggers `later_item`, `later_sender`, `later_action`, `later_watch_gone` and `later_watch` (migration 77) end the row when a conversation leaves `active`, the kind or the decline of a sender changes, an action of a change starts or stops to wait for the person, or the person removes the watch. A step of the engine ends it when an event is newer than `mark`, so the thing stays back (issue 1243). `back` is 1 when the person brought the thing back. `entry` (migration 80) is the ledger entry of the answer to a commitment that also ended this conversation. The trigger `later_entry_undone` ends the row when the ledger marks this entry as undone. A commitment has no row: its status is `deferred`. |
 | `watch_mail` | `search` INTEGER, `message_id` INTEGER, PK of both | Migration 81 (card R6-38, `docs/specs/2026-11-16-watch.md`): the mails that gave a notice for a search. `search` is the number in the column `watch.search`, the same for each watch for the same search. A row stays while a watch that started before its mail is there, for any search: this watch must not take the mail again. |
 | `mail_done` | `message_id` INTEGER PK, `at` INTEGER | Migration 84 (`docs/specs/2026-11-16-watch.md`): the mails that the person is done with, by "Done" on a watch or on a notice. The rule of a mail can come later, and gives no notice then. The row goes with its message, and with Undo. |
+| `thing_fts`, `job_fts` | FTS5 tables with no content (`content = ''`): `thing_fts(title, who)` with the row ID of the `item`, `job_fts(goal)` with the row ID of the `job` | Migration 86 (issue 1293): the words of the things and the jobs, for the search of Find (section 5.6). Triggers on `item` and `job` keep them current. |
 | `model_setting` | `id` INTEGER PK (one row), `version` INTEGER, `provider` TEXT, `base_url` TEXT, `model` TEXT, `price_in`, `price_out`, `api_key` BLOB (encrypted), `max_tokens`, `timeout_s`, `budget_micro_usd` | The model of understanding, and the budget that the person approved for paid runs (`docs/specs/2026-11-16-cost-control.md`). |
 
 The `message`, `thread`, `sender` and `item` tables use `INTEGER PRIMARY KEY
@@ -561,6 +562,22 @@ The engine adds indexes for the queries of the brief: `item(form, status)`,
   last word of the text can be the start of a word: "inv" finds "invoice"
   (`GET /api/search` with `open=true`). A space, a quote or another mark after
   the word ends it. `iris search`, a watch and a job session find the same word only.
+- `GET /api/search` with `things` also gives the things and the jobs of the person. `thing_fts` has the title and the names of each
+  commitment, record and signal, also the names in the fields of a record (`vendor`, `issuer_name`,
+  `name`, `event`, `venue`, `location`, the parties and the items), and `job_fts` has the goal of each job. A commitment
+  that is done is in the answer, a signal that is over is not. The
+  tokenizer and the rules for words are the same. A conversation and a letter are
+  their mails. A filter is about a mail, so a text with a filter finds no thing
+  and no job.
+- For each mail whose text has the words, the answer has the sentence with the
+  most of them (`Query::sentence`), so that the person sees why the mail is there.
+  It is mail text, so it is data: plain text with no Markdown, no link target (a CommonMark parser reads it) and
+  no character that nobody can see. A web address with a scheme (`https://…`) is long and
+  says nothing, so it is left out, and the text beside it stays. A mail address
+  (`user@example.org`) and the name of a site with no scheme (`www.example.org/visa`) are
+  words that the person can read in the mail and can look for, so they stay. A mail with the
+  words only in an address with a scheme, in the title of a link or in an HTML tag has none, and a hostile mail
+  has none.
 - The sync stores bytes only (section 4.7). The `header` and `body` rows,
   and so the words and the `from:` and `to:` filters, come from step 8 of
   understanding (section 7.1). Until understanding reads a message, only
