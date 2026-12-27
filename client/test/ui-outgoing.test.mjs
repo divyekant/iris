@@ -148,6 +148,8 @@ test("each other state says what is true, and offers no send of a mail that can 
     [waiting({ bcc_check: "gmail" }), ["This mail waits", "hides Bcc"], ["Send"]],
     [waiting({ account: { address: "you@example.com", state: "read_only" } }), ["This mail waits", "Waits, because Iris can only read its account", "Iris can read you@example.com, but it cannot send from it.", "--write"], ["Send"]],
     [waiting({ account: { address: "you@example.com", state: "needs_sign_in" } }), ["This mail waits", "Waits until you sign in again to its account", "Iris cannot send from you@example.com until you sign in again."], ["Send"]],
+    [waiting({ sending: false, leaves_at: null, account: { address: "you@example.com", state: "read_only" } }), ["This mail waits", "Waits, because Iris can only read its account", "Iris can read you@example.com, but it cannot send from it.", "Sending is off too.", "iris sending on"], ["Send"]],
+    [waiting({ sending: false, leaves_at: null, account: { address: "you@example.com", state: "needs_sign_in" } }), ["This mail waits", "Waits until you sign in again to its account", "Iris cannot send from you@example.com until you sign in again.", "Sending is off too.", "iris sending on"], ["Send"]],
     [waiting({ account: { address: "you@example.com", state: null } }), ["This mail leaves soon", "Leaves in 0:4"], ["Send"]],
     [{ state: "review", draft: "d-7", reason: "A new address." }, ["This mail waits for your yes", "A new address."], ["Send", "Stop it"]],
     [{ state: "sent", draft: "d-7" }, ["You sent this mail"], ["Send", "Stop it", "Edit"]],

@@ -62,8 +62,9 @@ export const noSend = ({ address, state }: { address?: string; state?: string | 
 /** The same for one mail. Each page that shows a mail that leaves has these words. */
 export function wait(send: { sending: boolean; account?: MailAccount | null; bcc_check?: string | null; leaves: string | null }, now: number, halt = ""): Left {
   if (HELD[halt]) return { note: HELD[halt] };
-  if (!send.sending) return { note: "Waits, because sending is off", command: "iris sending on" };
+  // Sending can be off too. To turn it on does not help this mail, so its account comes first.
   if (send.account?.state) return { note: FROM[send.account.state] };
+  if (!send.sending) return { note: "Waits, because sending is off", command: "iris sending on" };
   if (send.bcc_check) return { note: `Waits, because Iris did not check yet that ${PROVIDER[send.bcc_check] ?? send.bcc_check} hides Bcc`, command: "iris sending bcc-test" };
   if (halt === "again") return { note: SOON };
   const ms = send.leaves ? Date.parse(send.leaves) - now : 0;

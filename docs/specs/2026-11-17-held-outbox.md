@@ -184,7 +184,8 @@ client PR merges.
 
 Each send of `GET /api/outbox` names its account: `account.address`, and
 `account.state`, which is `read_only` or `needs_sign_in` while no mail of
-the account leaves (issue 1369).
+the account leaves (issue 1369). This reason comes before the send switch: to
+turn sending on does not send such a mail. The page of the mail names both.
 
 `GET /api/outbox/ended?state=stopped|sent&limit=&after=` gives the mails that
 no longer wait (issue 1271), the newest end first, in pages. `next` is the
