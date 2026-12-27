@@ -121,6 +121,12 @@ fn each_stored_item_gets_model_1_0_and_the_attention_queue_stays() {
                 v1(bare.clone())
             ]
         );
+        // Migration 86: the search finds the things that were there before.
+        let found: Vec<i64> = tx
+            .prepare("SELECT rowid FROM thing_fts WHERE thing_fts MATCH 'pay'")?
+            .query_map([], |r| r.get(0))?
+            .collect::<rusqlite::Result<_>>()?;
+        assert_eq!(found, vec![1]);
         let due: Vec<i64> = tx
             .prepare("SELECT message_id FROM attention_due ORDER BY message_id")?
             .query_map([], |r| r.get(0))?

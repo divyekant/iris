@@ -1027,6 +1027,10 @@ struct SearchQuery {
     limit: Option<u32>,
     #[serde(default)]
     open: bool,
+    /// The most things, and the most jobs, of the answer. With no value, the
+    /// search gives mail only.
+    #[serde(default)]
+    things: u32,
 }
 
 async fn get_search(
@@ -1034,7 +1038,7 @@ async fn get_search(
     q: std::result::Result<Query<SearchQuery>, QueryRejection>,
 ) -> Result<Response> {
     let q = query(q)?;
-    let found = find(&s, &q.q, q.open, q.limit.unwrap_or(50))?;
+    let found = find(&s, &q.q, q.open, q.limit.unwrap_or(50), q.things, now_ms())?;
     Ok(Json(found).into_response())
 }
 

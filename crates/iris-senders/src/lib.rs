@@ -11,6 +11,7 @@
 //! Mail text is data: this crate only compares header bytes.
 
 use rusqlite::{params, Connection, OptionalExtension};
+use unicode_normalization::UnicodeNormalization;
 
 /// The answers of the person at the stranger gate.
 pub mod gate;
@@ -422,7 +423,7 @@ pub fn sent_to(conn: &Connection, addr: &str) -> rusqlite::Result<bool> {
 }
 
 /// The people that you know whose name or address has a word that starts with
-/// `text`: `(address, name)`, at most `limit`, the one that you wrote to last
+/// `text`, in any letter case and with or without the accents: `(address, name)`, at most `limit`, the one that you wrote to last
 /// first, by the date of your mail. A person that you never wrote to comes at
 /// the end. An address that is also in the table in other letter cases gives
 /// nobody if one of these rows is no person: the reads of a mail take the most
@@ -437,7 +438,7 @@ pub fn find(
     without: &[&str],
     limit: usize,
 ) -> rusqlite::Result<Vec<(String, Option<String>)>> {
-    let text = lower(text.trim());
+    let text = bare(text.trim());
     let mut found: Vec<(i64, String, Option<String>)> = Vec::new();
     if text.is_empty() {
         return Ok(Vec::new());
@@ -466,16 +467,29 @@ pub fn find(
     Ok(found.into_iter().map(|(_, a, n)| (a, n)).collect())
 }
 
-/// Lower case, letter by letter. `str::to_lowercase` writes a Greek sigma at
-/// the end of a word in another way, so the start of a word would not be the
-/// start of the whole word.
-fn lower(text: &str) -> String {
-    text.chars().flat_map(char::to_lowercase).collect()
+/// A text as the search of a person reads it: lower case, with no accents
+/// (issue 1303), so `oberg` finds `Öberg` and `öberg` finds `Oberg`. The mail
+/// search ignores the same marks (`remove_diacritics`). A letter that is not a
+/// letter with a mark in Unicode, such as `ø` or `ł`, stays as it is.
+///
+/// The case changes letter by letter. A Greek sigma at the end of a word has a
+/// form of its own (`ς`), and the capital letter is the same for both, so each
+/// one reads as `σ`. Only the marks of U+0300 to U+036F go: in some
+/// other scripts a mark is a vowel. The rest is composed again, so a Korean
+/// syllable stays one letter.
+fn bare(text: &str) -> String {
+    text.chars()
+        .flat_map(char::to_lowercase)
+        .map(|c| if c == 'ς' { 'σ' } else { c })
+        .nfd()
+        .filter(|c| !('\u{300}'..='\u{36f}').contains(c))
+        .nfc()
+        .collect()
 }
 
-/// True when `text` (of `lower`) starts at a word of `of`.
+/// True when `text` (of `bare`) starts at a word of `of`.
 fn starts(of: &str, text: &str) -> bool {
-    let of = lower(of);
+    let of = bare(of);
     let mut before = None;
     of.char_indices().any(|(i, c)| {
         let word = before.is_none_or(|b: char| !b.is_alphanumeric());
@@ -905,9 +919,9 @@ mod tests {
                 .collect::<String>()
         };
         for _ in 0..20_000 {
-            let (name, asked) = (made(12), super::lower(&made(4)));
+            let (name, asked) = (made(12), super::bare(&made(4)));
             let (of, text): (Vec<char>, Vec<char>) = (
-                super::lower(&name).chars().collect(),
+                super::bare(&name).chars().collect(),
                 asked.chars().collect(),
             );
             let model = (0..of.len())
@@ -917,7 +931,7 @@ mod tests {
                 for (end, c) in word.char_indices() {
                     let start = &word[..end + c.len_utf8()];
                     assert!(
-                        super::starts(&name, &super::lower(start)),
+                        super::starts(&name, &super::bare(start)),
                         "{name:?} {start:?}"
                     );
                 }
