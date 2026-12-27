@@ -1,6 +1,6 @@
 //! The undo of a ledger entry (specification 2, section 7.4).
 
-use iris_changeset::{ActionId, Author, AuthorKind, Verb, SAME_ID};
+use iris_changeset::{ActionId, Author, AuthorKind, Verb, ONLY_ONE, SAME_ID};
 use iris_store::Store;
 use rusqlite::{params, Connection, OptionalExtension};
 
@@ -96,13 +96,16 @@ pub enum Restored {
     Elsewhere,
     /// The person deleted the draft again after this delete.
     Newer,
+    /// The delete moved the draft to the trash, and it is not there any more.
+    Gone,
 }
 
 /// Take back the delete of the draft `draft` that the changeset `changeset`
 /// made (docs/specs/2026-12-27-delete-a-draft.md, section 3), in one
 /// transaction: the withdraw of a delete that did not go out, or the undo of
 /// its ledger entry. The same call again changes nothing. `None` if the
-/// changeset is no delete of this draft by the person.
+/// changeset is no delete by the person of this draft alone
+/// ([`iris_changeset::ONLY_ONE`]), so no other mail comes back with it.
 pub fn restore_draft(
     store: &Store,
     draft: i64,
@@ -110,11 +113,11 @@ pub fn restore_draft(
     now_ms: i64,
 ) -> Result<Option<Restored>> {
     start(store, 0, |c| {
-        type Row = (i64, Option<String>, Option<i64>, Option<String>);
+        type Row = (i64, bool, Option<String>, Option<i64>, Option<String>);
         let found: Option<Row> = c
             .query_row(
                 &format!(
-                    "SELECT am.message_id, a.state, l.id, l.state
+                    "SELECT am.message_id, m.gone_at IS NOT NULL, a.state, l.id, l.state
                  FROM changeset cs JOIN changeset_action a ON a.changeset_id = cs.id
                  JOIN action_message am ON am.action_id = a.id
                  JOIN message m ON m.id = am.message_id
@@ -123,15 +126,21 @@ pub fn restore_draft(
                    AND {SAME_ID}
                  LEFT JOIN ledger l ON l.action_id = a.id
                  WHERE cs.id = ?1 AND d.id = ?2 AND cs.author_kind = 'person'
-                   AND a.verb = 'trash'"
+                   AND a.verb = 'trash' AND {ONLY_ONE}"
                 ),
                 [changeset, draft],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
             )
             .optional()?;
-        let Some((message, state, ledger, entry)) = found else {
+        let Some((message, gone, state, ledger, entry)) = found else {
             return Ok(None);
         };
+        // Another mail can have the same `Message-ID`: its delete is not the
+        // one of the draft.
+        let now = iris_changeset::draft_message(c, draft)?;
+        if !gone && now.is_none_or(|n| n.message != message) {
+            return Ok(None);
+        }
         let newer: bool = c.query_row(
             "SELECT EXISTS (SELECT 1 FROM action_message am
                JOIN changeset_action a ON a.id = am.action_id
@@ -156,16 +165,20 @@ pub fn restore_draft(
             make(c, ledger, None, now_ms)?;
             return Ok(Some(Restored::Done));
         }
-        let moved: bool = c.query_row(
-            "SELECT EXISTS (SELECT 1 FROM ledger_message WHERE ledger_id = ?1 AND done = 1)",
-            [ledger],
-            |r| r.get(0),
-        )?;
-        let trashed = iris_changeset::draft_message(c, draft)?.is_some_and(|m| m.trashed);
-        Ok(Some(if trashed && !moved {
-            Restored::Elsewhere
-        } else {
-            Restored::Done
+        // No undo can start. The delete moved the mail and it did not come
+        // back, or it is back or on its way, or the delete moved nothing.
+        let moved: Option<bool> = c
+            .query_row(
+                "SELECT back OR open FROM ledger_message_back WHERE ledger_id = ?1 AND done = 1",
+                [ledger],
+                |r| r.get(0),
+            )
+            .optional()?;
+        Ok(Some(match moved {
+            Some(true) => Restored::Done,
+            Some(false) => Restored::Gone,
+            None if now.is_some_and(|n| n.trashed) => Restored::Elsewhere,
+            None => Restored::Done,
         }))
     })
 }

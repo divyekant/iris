@@ -13,6 +13,13 @@ pub const IN_TRASH: &str = "The draft is in the trash.";
 pub const SAME_ID: &str =
     "lower(trim(h.message_id_hdr, ' <>')) = lower(trim(d.message_id_hdr, ' <>'))";
 
+/// True in SQL if the action row `a` is a delete of one mail and nothing else:
+/// the only action of its changeset, with one message. To take back such a
+/// changeset touches no other mail.
+pub const ONLY_ONE: &str = "NOT EXISTS (SELECT 1 FROM changeset_action o
+       WHERE o.changeset_id = a.changeset_id AND o.id <> a.id)
+     AND (SELECT count(*) FROM action_message o WHERE o.action_id = a.id) = 1";
+
 /// The message of a draft in the mirror.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DraftMessage {

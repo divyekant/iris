@@ -124,8 +124,11 @@ person saw (`GET /api/drafts/{d-N}`). In one write transaction:
 `change` is then `null`.
 
 `POST /api/drafts/{d-N}/restore` with `{"changeset": "cs-N"}`, the changeset that
-the delete gave, takes that delete back. A changeset that is no delete of this
-draft by the person gives 404. If the person deleted the draft again after it,
+the delete gave, takes that delete back. A changeset that is no delete by the
+person of this draft alone gives 404: a changeset with other mail in it, or a
+delete of another mail with the same `Message-ID`. So no other mail comes back
+with the draft. Activity has the undo of such a changeset, and a delete of a
+draft that it moved to the trash gives `"changeset": null`. If the person deleted the draft again after it,
 the answer is 409, and nothing changes: an old Undo never touches a newer delete.
 Else:
 
@@ -140,6 +143,10 @@ Else:
    the trash in the mail program before the apply: 409, "Take the draft out of
    the trash in your mail program." Iris undoes only what Iris did. The page
    showed Undo for this delete, because Iris did not know it at the press.
+
+6. An applied entry that moved the draft, and the draft is not in the mailbox any
+   more, for example because the person emptied the trash: 409, "The draft is not
+   in the trash of your mailbox any more."
 
 A delete while the undo of the last one is open gives 409, "Iris brings the draft
 back now. Try again in a minute."
@@ -230,6 +237,8 @@ No library applies.
 | The draft changed at the provider between the press and the apply: its message has a new ID | The apply gets "not found" for the message. The entry is `failed`, and the draft stays | apply test |
 | Restore before the apply | The changeset is withdrawn, no provider call | API test |
 | Restore while the apply writes | 409, and a later try works | API test |
+| Undo after the person emptied the trash | 409 with the reason, no action | API test |
+| Undo of a changeset that also has other mail | 404, and the other delete stays | API test |
 | An old Undo after a second delete | 409, and the second delete stays | API test |
 | A `Message-ID` with angle brackets in the header row and without them in the draft row | The same ID | API test, with the header row as understanding writes it |
 | A newer message in the trash with the `Message-ID` of a live draft | The message with `DRAFT` is the message of the draft | changeset test |

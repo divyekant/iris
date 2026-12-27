@@ -4,7 +4,7 @@
 //! engine applies it at its next step, as each approved action.
 
 use iris_apply::Restored;
-use iris_changeset::{format_changeset_id, parse_changeset_id, Verb};
+use iris_changeset::{format_changeset_id, parse_changeset_id, Verb, ONLY_ONE};
 use iris_store::{format_id, parse_id, Kind, Store};
 use rusqlite::{Connection, OptionalExtension};
 use serde::Deserialize;
@@ -20,6 +20,8 @@ pub const COMES_BACK: &str = "Iris brings the draft back now. Try again in a min
 pub const GOES_NOW: &str = "Iris deletes the draft now. Try again in a minute.";
 pub const ELSEWHERE: &str = "Take the draft out of the trash in your mail program.";
 pub const NEWER: &str = "You deleted this draft again after that. This does not bring it back.";
+
+pub const GONE: &str = "The draft is not in the trash of your mailbox any more.";
 
 /// The body of `POST /api/drafts/{d-N}/delete`: the version of the draft that
 /// the person saw.
@@ -79,7 +81,7 @@ pub fn delete(store: &Store, id: &str, b: &DeleteBody, now_ms: i64) -> Result<Op
             if iris_changeset::draft_trashed(c, draft)? {
                 return match earlier(c, m.message)? {
                     Some((_, true)) => Err(refuse(COMES_BACK)),
-                    first => Ok(answer(first.map(|(cs, _)| cs))),
+                    first => Ok(answer(first.and_then(|(cs, _)| cs))),
                 };
             }
         }
@@ -110,17 +112,21 @@ pub fn delete(store: &Store, id: &str, b: &DeleteBody, now_ms: i64) -> Result<Op
 }
 
 /// The changeset of the person that moved `message` to the trash, or that
-/// waits to do it, and if its undo is open.
-fn earlier(c: &Connection, message: i64) -> rusqlite::Result<Option<(i64, bool)>> {
+/// waits to do it, and if its undo is open. The changeset is `None` if it has
+/// other mail too: only Activity can take back such a delete.
+fn earlier(c: &Connection, message: i64) -> rusqlite::Result<Option<(Option<i64>, bool)>> {
     c.query_row(
-        "SELECT a.changeset_id, coalesce(b.open, 0) FROM action_message am
+        &format!(
+            "SELECT CASE WHEN {ONLY_ONE} THEN a.changeset_id END, coalesce(b.open, 0)
+         FROM action_message am
          JOIN changeset_action a ON a.id = am.action_id
          JOIN changeset cs ON cs.id = a.changeset_id
          LEFT JOIN ledger l ON l.action_id = a.id
          LEFT JOIN ledger_message_back b ON b.ledger_id = l.id AND b.message_id = am.message_id
          WHERE am.message_id = ?1 AND a.verb = 'trash' AND cs.author_kind = 'person'
            AND (a.state = 'approved' OR l.state = 'writing' OR (b.done = 1 AND b.back = 0))
-         ORDER BY a.id DESC LIMIT 1",
+         ORDER BY a.id DESC LIMIT 1"
+        ),
         [message],
         |r| Ok((r.get(0)?, r.get(1)?)),
     )
@@ -141,6 +147,7 @@ pub fn restore(store: &Store, id: &str, b: &RestoreBody, now_ms: i64) -> Result<
         Ok(Some(Restored::Writing)) => no(GOES_NOW),
         Ok(Some(Restored::Elsewhere)) => no(ELSEWHERE),
         Ok(Some(Restored::Newer)) => no(NEWER),
+        Ok(Some(Restored::Gone)) => no(GONE),
         Err(iris_apply::Error::Store(e)) => Err(Error::Store(e)),
         Err(iris_apply::Error::Undo(why)) => Err(Error::Conflict(why)),
         Err(e) => Err(Error::Store(iris_store::Error::Query(e.to_string()))),

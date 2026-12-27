@@ -503,6 +503,87 @@ fn a_delete_during_the_release_wins() {
     assert!(!fake.requests().iter().any(|r| r.contains("drafts/send")));
 }
 
+/// The Undo of a draft takes back the delete of this draft and nothing else.
+#[tokio::test]
+async fn an_undo_touches_no_other_mail() {
+    let b = gmail("alone");
+    b.draft();
+    b.sync();
+    let mine = b
+        .store
+        .read(|c| Ok(draft_message(c, 1).unwrap().unwrap().message))
+        .unwrap();
+    let other = b.ids(
+        "SELECT ml.message_id FROM message_label ml JOIN label l ON l.id = ml.label_id
+         WHERE l.provider_id = 'INBOX' ORDER BY 1 LIMIT 1",
+    )[0];
+    let states = |cs: i64| -> Vec<String> {
+        b.store
+            .read(|c| {
+                Ok(
+                    c.prepare("SELECT state FROM changeset_action WHERE changeset_id = ?1")?
+                        .query_map([cs], |r| r.get(0))?
+                        .collect::<rusqlite::Result<_>>()?,
+                )
+            })
+            .unwrap()
+    };
+    // One action with both mails, and two actions.
+    for actions in [vec![vec![mine, other]], vec![vec![mine], vec![other]]] {
+        let cs = iris_changeset::create(&b.store, &person(), now()).unwrap();
+        for ms in &actions {
+            let ids: Vec<String> = ms.iter().map(|m| format!("m-{m}")).collect();
+            let ids: Vec<&str> = ids.iter().map(String::as_str).collect();
+            iris_changeset::add_action(
+                &b.store,
+                cs,
+                &person(),
+                Verb::Trash,
+                &ids,
+                &Map::new(),
+                None,
+            )
+            .unwrap();
+        }
+        iris_changeset::submit(&b.store, cs, &person(), "Trash.", now()).unwrap();
+        b.store
+            .write(|tx| {
+                Ok(tx.execute(
+                    "UPDATE changeset_action SET state = 'approved', decided_by = 'person',
+                       decided_at = 1 WHERE changeset_id = ?1",
+                    [cs],
+                )?)
+            })
+            .unwrap();
+        let answer = json!({"draft": "d-1", "changeset": null});
+        assert_eq!(b.delete().await, (StatusCode::OK, answer));
+        let id = json!(iris_changeset::format_changeset_id(cs));
+        assert_eq!(b.restore(&id).await.0, StatusCode::NOT_FOUND);
+        assert!(states(cs).iter().all(|s| s == "approved"));
+        iris_changeset::withdraw(&b.store, cs, None).unwrap();
+    }
+}
+
+/// The person empties the trash after the delete: Undo says that the draft is
+/// not there, and does not say that it is back.
+#[tokio::test]
+async fn an_undo_after_the_trash_is_empty_says_so() {
+    let b = gmail("empty");
+    let id = b.draft();
+    b.sync();
+    let (_, v) = b.delete().await;
+    b.step();
+    let message = b.mail.draft_raw(TOKEN, &id).unwrap().message.id;
+    let Fake::Gmail(fake) = &b.fake else {
+        unreachable!()
+    };
+    assert!(fake.delete_message(&message));
+    iris_sync::sync(&b.store, &*b.mail, 1, TOKEN).unwrap();
+    let (code, no) = b.restore(&v["changeset"]).await;
+    assert_eq!(code, StatusCode::CONFLICT, "{no}");
+    assert!(no["error"].as_str().unwrap().contains("any more"), "{no}");
+}
+
 /// Undo while the apply writes: the engine says to wait, and a later try
 /// brings the draft back.
 #[tokio::test]
