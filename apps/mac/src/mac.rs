@@ -277,21 +277,16 @@ fn start(app: AppHandle) {
     });
 }
 
-/// The notice thread: ask the engine each [`engine::POLL`], give each new
-/// notice to the delivery thread, and keep the menu bar dot current.
+/// The notice thread: ask the engine each [`engine::POLL`], show each new
+/// notice, and keep the menu bar dot current.
 fn notices(app: AppHandle, native: bool) {
-    let queue = engine::delivery(move || {
-        let center = native.then(UNUserNotificationCenter::currentNotificationCenter);
-        move |n| notify(n, center.as_deref())
-    });
+    let center = native.then(UNUserNotificationCenter::currentNotificationCenter);
     let socket = app.state::<Shell>().socket.clone();
     let mut poll = engine::Poll::default();
     loop {
         let started = Instant::now();
-        let page = engine::request(&socket, "app.notices", poll.args())
-            .ok()
-            .and_then(|r| poll.read(&r));
-        if let Some(page) = page {
+        let ask = |args| engine::request(&socket, "app.notices", args).ok();
+        let seen = |page: &engine::Page| {
             // A new start of the engine, or an engine that answers while the
             // window shows "Iris is not running": sign the window in.
             let signed_in = app.state::<Shell>().origin.lock().unwrap().is_some();
@@ -299,12 +294,10 @@ fn notices(app: AppHandle, native: bool) {
                 sign_in_again(&app);
             }
             menu_bar(&app, page.open);
-            for n in page.notices {
-                let _ = queue.send(n);
-            }
-            if page.more {
-                continue;
-            }
+        };
+        let show = |n: &engine::Notice| notify(n, center.as_deref());
+        if poll.turn(ask, || started.elapsed(), seen, show) {
+            continue;
         }
         std::thread::sleep(engine::next_poll(started.elapsed()));
     }
@@ -480,9 +473,9 @@ fn route(content: &UNNotificationContent) -> Option<String> {
 /// Show one notice through the notice center, and a click opens its route.
 /// If the center refuses the app, the fixed `osascript` of the engine shows
 /// the notice, with no click action.
-fn notify(n: engine::Notice, center: Option<&UNUserNotificationCenter>) {
+fn notify(n: &engine::Notice, center: Option<&UNUserNotificationCenter>) {
     engine::deliver(
-        &n,
+        n,
         |n| center.map_or(engine::Added::No, |c| add(c, n)),
         || center.is_some_and(turned_off),
         |script| {
