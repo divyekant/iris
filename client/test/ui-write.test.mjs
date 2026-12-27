@@ -846,20 +846,60 @@ test("a stop of a draft that became another draft opens that one, with the words
   const deep = nav.deep;
   page.type("body", "Hi Sam, one more thing.");
   await page.press("Send");
+  // The engine links the two drafts, so the press names the draft and its version, as for a change in place.
+  await until(() => sent.length);
+  assert.deepEqual([sent[0].body.draft, sent[0].body.version], ["d-17", version(DRAFT)]);
   engine.stopped = "new";
   await page.press("Stop it");
   await until(() => nav.page === "write/d-3");
   assert.equal(nav.deep, deep);
-  assert.equal(window.sessionStorage.getItem("iris.write.d-17.next"), "d-3");
   assert.deepEqual([store("d-17"), store("d-17.taken"), store("d-3").body], [null, null, "Hi Sam, one more thing."]);
   page.destroy();
   const next = await open("write/d-3");
   await next.says("Stopped. It does not leave.");
   assert.equal(next.field("body").value, "Hi Sam, one more thing.");
   next.destroy();
-  // The first draft is as it was.
+  // The first draft is closed, also in a window that knows nothing of the newer one.
+  engine.drafts["d-17"] = [200, { ...DRAFT, draft: "d-17", change: null, next: "d-3" }];
   const first = await open("write/d-17");
-  assert.equal(first.field("body").value, "Hi Sam");
+  await first.says("A newer mail has its words.");
+  assert.equal(first.field("body"), null);
+  await first.press("Open the newer mail");
+  await until(() => nav.page === "d-3");
+});
+
+test("a draft that another window sent as a new one is not sent a second time: the way goes to the newer mail", async () => {
+  engine.drafts["d-68"] = [200, { ...DRAFT, draft: "d-68", change: "new" }];
+  const page = await open("write/d-68");
+  page.type("body", "Hi Sam, from this window.");
+  engine.drafts["d-68"] = [200, { ...DRAFT, draft: "d-68", body: "Hi Sam, from the phone.", change: null, next: "d-69" }];
+  await page.press("Send");
+  await page.says("A newer mail has the words of this draft, so Iris does not send this one. Your words here did not leave.");
+  assert.deepEqual([sent, !!page.button("Send"), page.target.textContent.includes("Hi Sam, from this window.")], [[], false, true]);
+  await page.press("Open the newer mail");
+  await until(() => nav.page === "d-69");
+});
+
+test("a mail that stops before its draft is there still belongs to the draft of before", async () => {
+  engine.accounts[0].state = null;
+  for (const change of ["update", "new"]) {
+    const id = change === "new" ? "d-81" : "d-82";
+    engine.drafts[id] = [200, { ...DRAFT, draft: id, change }];
+    engine.way = { state: "saving" };
+    const page = await open(`write/${id}`);
+    page.type("body", "Hi Sam, once more.");
+    await page.press("Send");
+    await page.says("Iris saves your mail.");
+    engine.way = { state: "stopped", reason: "You stopped this mail.", draft: null };
+    // The engine gives the words of the press that stopped.
+    engine.drafts[id] = [200, { ...DRAFT, draft: id, body: "Hi Sam, once more.", change }];
+    await until(() => (page.flushSync(), page.field("body")?.value === "Hi Sam, once more."));
+    const was = sent.length;
+    await page.press("Send");
+    await until(() => sent.length > was);
+    assert.equal(sent.at(-1).body.draft, id);
+    page.destroy();
+  }
 });
 
 test("a mail of a draft that cannot change shows its end, and no field", async () => {

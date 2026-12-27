@@ -64,7 +64,7 @@ pub use matters::{
     confirm_matter, create_matter, decline_matter, delete_matter, edit_matter, matter, matters,
 };
 pub use notice::*;
-pub use outbox::{cancel_send, outbox, Cancelled, MAX_SENDS};
+pub use outbox::{cancel_send, ended, outbox, Cancelled, Ended, MAX_SENDS};
 pub use read::*;
 pub use review::*;
 pub use verbs::*;
@@ -271,6 +271,7 @@ fn routes(
         .route("/api/model/try", post(post_model_try))
         .route("/api/zone", post(post_zone))
         .route("/api/outbox", get(get_outbox))
+        .route("/api/outbox/ended", get(get_outbox_ended))
         .route("/api/outbox/{draft}/cancel", post(post_outbox_cancel))
         .route("/api/write", post(post_write))
         .route(
@@ -1693,6 +1694,30 @@ async fn get_outbox(
         &s,
         q.limit.unwrap_or(MAX_SENDS),
         q.after.as_deref(),
+    )?)
+    .into_response())
+}
+
+/// The query of `GET /api/outbox/ended`.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct EndedQuery {
+    state: Ended,
+    limit: Option<u32>,
+    after: Option<String>,
+}
+
+async fn get_outbox_ended(
+    State(s): State<Arc<Store>>,
+    q: std::result::Result<Query<EndedQuery>, QueryRejection>,
+) -> Result<Response> {
+    let q = query(q)?;
+    Ok(Json(ended(
+        &s,
+        q.state,
+        q.limit.unwrap_or(MAX_SENDS),
+        q.after.as_deref(),
+        now_ms(),
     )?)
     .into_response())
 }

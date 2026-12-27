@@ -1,6 +1,8 @@
 //! A draft of Iris in the trash (docs/specs/2026-12-27-delete-a-draft.md,
 //! sections 1 and 2). A delete is the verb `trash` on the message of the draft.
 
+use std::collections::HashSet;
+
 use rusqlite::Connection;
 
 use crate::Result;
@@ -85,4 +87,35 @@ pub fn draft_trashed(c: &Connection, draft: i64) -> Result<bool> {
             [m.message],
             |r| r.get(0),
         )?)
+}
+
+/// Each draft in the trash ([`draft_trashed`]), for a list of drafts. One pass
+/// over the mail from the addresses of the accounts, and not one for each draft.
+pub fn trashed_drafts(c: &Connection) -> Result<HashSet<i64>> {
+    let mut st = c.prepare_cached(
+        "WITH open(id, account_id, hdr) AS MATERIALIZED (
+           SELECT id, account_id, lower(trim(message_id_hdr, ' <>')) FROM draft
+           WHERE sent_at IS NULL),
+         mine(id, account_id, hdr) AS MATERIALIZED (
+           SELECT m.id, m.account_id, lower(trim(h.message_id_hdr, ' <>'))
+           FROM account a
+           CROSS JOIN header h ON h.from_addr IN (a.address, lower(a.address))
+           CROSS JOIN message m ON m.id = h.message_id
+           WHERE m.account_id = a.id AND m.gone_at IS NULL)
+         SELECT DISTINCT open.id FROM open JOIN mine USING (account_id, hdr)
+         WHERE EXISTS (SELECT 1 FROM message_label ml JOIN label l ON l.id = ml.label_id
+                       WHERE ml.message_id = mine.id AND l.provider_id = 'TRASH')
+            OR EXISTS (SELECT 1 FROM action_message am JOIN changeset_action a ON a.id = am.action_id
+                       WHERE am.message_id = mine.id AND a.verb = 'trash')",
+    )?;
+    let some = st
+        .query_map([], |r| r.get(0))?
+        .collect::<rusqlite::Result<Vec<i64>>>()?;
+    let mut trashed = HashSet::new();
+    for draft in some {
+        if draft_trashed(c, draft)? {
+            trashed.insert(draft);
+        }
+    }
+    Ok(trashed)
 }

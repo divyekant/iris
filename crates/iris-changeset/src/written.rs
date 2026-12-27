@@ -11,8 +11,9 @@ use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
 
 use crate::{
-    action_content, add_action_in, approve_in, create_in, decide_in, hash, new_recipients,
-    submit_in, transaction, ActionId, Author, AuthorKind, By, Error, Result, State, Verb,
+    action_content, add_action_in, approve_in, change_blocked, create_in, decide_in, hash,
+    new_recipients, submit_in, transaction, ActionId, Author, AuthorKind, By, Error, Result, State,
+    Verb,
 };
 
 /// The reason of each changeset of the write view.
@@ -55,9 +56,9 @@ pub struct Press<'a> {
     /// The warnings (flags) that the person saw at the press.
     pub flags: &'a [String],
     /// The draft (`d-N`) that the press changes (change spec, section 5).
-    /// It must be a draft of the account or the thread of `mail`. A draft
-    /// of an account that is not Gmail is ignored: the press makes a new
-    /// draft.
+    /// It must be a draft of the account or the thread of `mail`. For an
+    /// account that is not Gmail the press makes a new draft, which takes
+    /// the place of this one (`write_from`, see [`newer_draft`]).
     pub draft: Option<&'a str>,
     /// The [`draft_version`] of `draft` that the person saw. With `None`,
     /// the press changes the draft of now. The request hash leaves it out,
@@ -97,16 +98,35 @@ pub enum Refusal {
 
 /// The version of the words of the draft `draft` (a row ID): another one
 /// after each change of the draft and after each new action on it, because a
-/// press has newer words before its apply. `None` with no draft.
+/// press has newer words before its apply. A press that took its words into a
+/// new draft counts too. `None` with no draft.
 pub fn draft_version(c: &Connection, draft: i64) -> rusqlite::Result<Option<String>> {
     c.query_row(
         "SELECT updated_at || '.' || hash || '.' ||
-                (SELECT coalesce(max(action_id), 0) FROM action_draft WHERE draft_id = d.id)
+                max((SELECT coalesce(max(action_id), 0) FROM action_draft WHERE draft_id = d.id),
+                    (SELECT coalesce(max(action_id), 0) FROM write_from WHERE draft_id = d.id))
          FROM draft d WHERE id = ?1",
         [draft],
         |r| r.get(0),
     )
     .optional()
+}
+
+/// The newest draft that took the place of the draft `draft` (issue 1342), or
+/// `None`: a press on Send with the words of `draft` made it, or it took the
+/// place of such a draft. Only a mailbox where Iris cannot change a draft in
+/// place has one. Each step goes to a larger row ID, so the search ends.
+pub fn newer_draft(c: &Connection, draft: i64) -> rusqlite::Result<Option<i64>> {
+    c.query_row(
+        "WITH RECURSIVE newer(id) AS (
+           SELECT ?1
+           UNION
+           SELECT d.id FROM newer n JOIN write_from f ON f.draft_id = n.id
+             JOIN draft d ON d.action_id = f.action_id)
+         SELECT nullif(max(id), ?1) FROM newer",
+        [draft],
+        |r| r.get(0),
+    )
 }
 
 /// The hash of a press: the target and the args, as canonical JSON
@@ -163,13 +183,23 @@ pub fn write_mail(
             Mail::New { account } => account,
             Mail::Reply { thread, .. } => thread,
         };
+        // The draft whose words this mail takes into a new draft.
+        let mut from = None;
         if let Some(d) = press.draft {
-            if change_target(c, d, &press.mail).map_err(|why| refuse(Refusal::Denied(why)))? {
-                let row = parse_id(d).map_or(0, |(_, row)| row);
-                if press.version.is_some() && draft_version(c, row)?.as_deref() != press.version {
-                    return Err(refuse(Refusal::Stale));
-                }
+            let in_place =
+                change_target(c, d, &press.mail).map_err(|why| refuse(Refusal::Denied(why)))?;
+            let row = parse_id(d).map_or(0, |(_, row)| row);
+            if press.version.is_some() && draft_version(c, row)?.as_deref() != press.version {
+                return Err(refuse(Refusal::Stale));
+            }
+            if in_place {
                 target = d;
+            } else {
+                // The submit of a new draft does not look at the old one.
+                if let Some(why) = change_blocked(c, row, 0, now_ms)? {
+                    return Err(refuse(Refusal::Denied(why)));
+                }
+                from = Some(row);
             }
         }
         let cs = create_in(c, &author, now_ms)?;
@@ -235,6 +265,12 @@ pub fn write_mail(
                 now_ms
             ],
         )?;
+        if let Some(draft) = from {
+            c.execute(
+                "INSERT INTO write_from(action_id, draft_id) VALUES (?1, ?2)",
+                [id, draft],
+            )?;
+        }
         Ok(Written::New(cs))
     });
     match (r, refusal.into_inner()) {

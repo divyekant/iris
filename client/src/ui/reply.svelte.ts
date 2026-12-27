@@ -11,6 +11,7 @@ import { chips, named, unique } from "../chips";
 import { FLAGS } from "../review";
 import { newDays } from "./days";
 import { dock } from "./dock.svelte.ts";
+import { noSend } from "./leaving.svelte";
 import { leftOf, type Mailed } from "./sending.svelte.ts";
 import { again, live, Live } from "./load.svelte";
 import { change } from "./motion";
@@ -32,8 +33,7 @@ type Tried = { parent: string; sig: string; key: string; flags: string[] };
 type Form = {
   account: string; to: string[]; cc: string[]; bcc?: string[]; files?: Attachment[]; subject: string; body: string;
   key: string; sig: string; flags: string[]; toText?: string; ccText?: string; bccText?: string;
-  /** The draft that the next press changes, after a stop. */
-  /** The draft that Send changes. `version`: the one that the person saw. Without it, the engine refuses the first try, and `send` compares the words. */
+  /** The draft that Send changes, or whose place the new one takes. `version`: the one that the person saw. Without it, the engine refuses the first try, and `send` compares the words. */
   draft?: { draft: string; account: string; version?: string } | null;
   /** What the person told Iris to say, in the old look. */
   intent?: string;
@@ -95,31 +95,12 @@ export function keptOf(id: string): { thread: string } | undefined {
   }
 }
 
-/**
- * The draft that the engine made of the words of the draft `id`, when it could not change that one. The engine does not
- * link the two, so only this window knows it.
- */
-export function nextOf(id: string): string {
-  try {
-    return sessionStorage.getItem(`${writePlace(id)}.next`) ?? "";
-  } catch {
-    return ""; // As `read`.
-  }
-}
-function follow(id: string, next: string): void {
-  try {
-    sessionStorage.setItem(`${writePlace(id)}.next`, next);
-  } catch {
-    // As `keep`.
-  }
-}
-
 /** The place of the words. A reply has the place of the old look. A reminder is another mail to the same conversation. */
 const placeOf = (thread: string, remind: boolean) => writePlace(remind ? `${thread}.remind` : thread || "new");
 
 /** A stopped mail, or a draft that the person opens, in the form of this page. */
 const formOf = ({ draft, account, to, cc, bcc, subject, body, attachments, change, version }: DraftContent): Form => ({
-  account, to, cc, bcc, files: attachments, subject, body, key: "", sig: "", flags: [], draft: change === "update" ? { draft, account, version } : null,
+  account, to, cc, bcc, files: attachments, subject, body, key: "", sig: "", flags: [], draft: change ? { draft, account, version } : null,
 });
 
 /** The accounts that Iris has. The engine still names an account while it deletes its mail, but nothing leaves from it any more. */
@@ -211,10 +192,9 @@ export class Reply implements Mailed {
   readonly orphan = $derived.by(() => !this.thread && !!this.accounts.length && !!this.from && !this.accounts.some((a) => `a-${a.id}` === this.from));
   /** Why Iris cannot send from this account, and where to change it. */
   readonly #blocked = $derived.by(() => {
-    const { state, address } = this.accounts.find((a) => `a-${a.id}` === this.from) ?? {};
-    if (this.thread && this.from && this.at?.status.data && !address) return "The account of this conversation is not in Iris any more, so Iris cannot send a reply.";
-    if (state === "read_only") return `Iris can read ${address}, but it cannot send from it. To let it send, run iris account add client.json --write on the machine that runs Iris, and sign in again.`;
-    return state === "needs_sign_in" ? `Iris cannot send from ${address} until you sign in again. Settings shows how.` : "";
+    const account = this.accounts.find((a) => `a-${a.id}` === this.from);
+    if (this.thread && this.from && this.at?.status.data && !account) return "The account of this conversation is not in Iris any more, so Iris cannot send a reply.";
+    return noSend(account ?? {});
   });
   /** What the person must know before the first word. `tell` of the answers. */
   readonly tell = $derived.by(() => {
@@ -236,6 +216,8 @@ export class Reply implements Mailed {
     const [shut, id] = [this.#shut, this.opened?.draft ?? this.#draft?.draft];
     if (!shut || !id || this.out) return undefined;
     // The page of the mail in the Outbox says where it is, also while Iris saves it.
+    const { next } = shut;
+    if (next) return { why: shut.why, step: { label: "Open the newer mail", tone: "go" as const, act: () => open(next) } };
     return { why: shut.why, step: shut.see ? { label: "See the mail", tone: "go" as const, act: () => open(id) } : { label: `Make a new ${this.thread ? "reply" : "mail"}`, tone: "go" as const, act: this.#anew } };
   });
   /** The field for the words, for `words` of the answers of a page. Nothing while the mail is on its way, or when Iris cannot send. */
@@ -354,7 +336,7 @@ export class Reply implements Mailed {
   get #chose(): boolean {
     return !this.thread && !!this.#account && this.#account !== this.start?.account;
   }
-  /** The draft that the next press changes. It belongs to one account, and another account makes a new draft. */
+  /** The draft that the next press changes, or whose place its new draft takes. It belongs to one account, and another account makes a new draft. */
   #target = (): string | null => (this.#draft?.account === this.from ? this.#draft.draft : null);
   #form(): Form {
     const { to, cc, bcc } = this.people;
@@ -650,7 +632,6 @@ export class Reply implements Mailed {
     const { out, state } = this;
     if (!out || this.moved || this.over || (state.state !== "sent" && state.state !== "stopped")) return;
     const mine = this.#mine;
-    if (this.opened && state.draft && state.draft !== this.opened.draft) follow(this.opened.draft, state.draft);
     if (state.state === "sent" || state.left) {
       keep(`${this.#place}.taken`);
       return change(() => {
@@ -684,7 +665,8 @@ export class Reply implements Mailed {
     change(() => {
       this.#apply(form);
       this.#shut = undefined;
-      this.#draft = state.change === "update" && state.draft ? { draft: state.draft, account: form.account } : null;
+      // A mail that stopped before Iris wrote its draft leaves the draft of before as it was, and the next press names that one.
+      if (state.draft) this.#draft = state.change ? { draft: state.draft, account: form.account } : null;
       [this.#note, this.#base] = [note, this.#says(form)];
       // The engine knows of a newer mail, and this form does not name the mail that it answers.
       if (state.newer_mail && !this.#from?.parent) this.#from = { ...this.#from, parent: "older" };
@@ -881,7 +863,7 @@ function seat(place: string, every: number, at: At, make: () => Reply, start: ()
   return reply;
 }
 /** A stop changed the Outbox. The lists that show it read it now, and not at the next beat of their clock. */
-export const boxes = (): void => void again("outbox", "outbox?", "outbox/all");
+export const boxes = (): void => void again("outbox", "outbox?", "outbox/all", "outbox/ended?state=stopped&");
 /** What says if a mail can leave. Another window or the command can change it while the page is open. */
 const around = () => ({ outbox: live<Outbox>("outbox", 30_000), status: live<Status>("status", 30_000) });
 

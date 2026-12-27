@@ -1340,8 +1340,9 @@ async fn a_stopped_write_changes_its_draft() {
     assert_eq!(call(&s, "POST", &path, None).await.0, StatusCode::OK);
     // A later change in Gmail has the newest words of the mail.
     s.write(|tx| {
-        let sql = "UPDATE draft SET updated_at = ?1 WHERE id = 1";
-        Ok(tx.execute(sql, [now() + 1000])?)
+        // The clock of the computer went back meanwhile (issue 1343).
+        let sql = "UPDATE draft SET content = content, updated_at = 1 WHERE id = 1";
+        Ok(tx.execute(sql, [])?)
     })
     .unwrap();
     let (_, d) = call(&s, "GET", "/api/drafts/d-1", None).await;
@@ -1593,4 +1594,246 @@ async fn the_review_says_if_a_denied_send_can_change() {
     assert_eq!(review_change(&s).await, (Value::Null, json!(true)));
     set("UPDATE message SET gone_at = 1 WHERE id = 3");
     assert_eq!(review_change(&s).await, (json!("update"), Value::Null));
+}
+
+/// d-1 of an account where Iris cannot change a draft in place, whose send the
+/// person stopped. Gives the changeset ID of its write.
+async fn stopped_elsewhere(s: &Arc<Store>) -> String {
+    let cs = stopped_write(s).await;
+    s.write(|tx| Ok(tx.execute("UPDATE account SET provider = 'outlook'", [])?))
+        .unwrap();
+    cs
+}
+
+/// A press that names d-1 and the version that the person saw.
+fn press_of(d: &Value, key: &str, body: &str) -> Value {
+    let mut b = new_mail(key, json!(["new_recipient"]));
+    b["body"] = json!(body);
+    b["draft"] = d["draft"].clone();
+    b["version"] = d["version"].clone();
+    b
+}
+
+async fn draft(s: &Arc<Store>, id: &str) -> Value {
+    let (code, d) = call(s, "GET", &format!("/api/drafts/{id}"), None).await;
+    assert_eq!(code, StatusCode::OK, "{d}");
+    d
+}
+
+/// The draft row that the apply makes for the newest press.
+fn made_again(s: &Store, n: i64) {
+    s.write(|tx| {
+        tx.execute(
+            "INSERT INTO draft(account_id, thread_id, provider_id, message_id_hdr, content, hash,
+                               raw, action_id, created_at, updated_at)
+             SELECT account_id, thread_id, 'r' || ?1, 'iris.' || ?1 || '@example.com', content,
+                    hash, raw, (SELECT max(action_id) FROM write_send), 0, 0
+             FROM draft WHERE id = 1",
+            [n],
+        )?;
+        // The end of the ledger entry ends the action.
+        let action = "(SELECT max(action_id) FROM write_send)";
+        tx.execute_batch(&format!(
+            "INSERT INTO ledger(action_id, account_id, ops, state, undo, at)
+             SELECT {action}, 1, json_object('call', 'drafts.create', 'message_id',
+                    'iris.{n}@example.com', 'date', 1, 'hash', hash, 'thread', NULL),
+                    'writing', 'none', 0 FROM draft WHERE id = 1;
+             UPDATE ledger SET call = 1 WHERE action_id = {action};
+             UPDATE ledger SET state = 'applied' WHERE action_id = {action};"
+        ))?;
+        Ok(())
+    })
+    .unwrap();
+}
+
+/// Issue 1342: in a mailbox where Iris makes a new draft, the engine knows that
+/// the new one took the words of the old one. So each window goes to the newest
+/// draft, and no window sends the older words a second time.
+#[tokio::test]
+async fn a_draft_names_the_one_that_took_its_place() {
+    let dir = temp("next");
+    let s = store(&dir);
+    let cs = stopped_elsewhere(&s).await;
+    let d = draft(&s, "d-1").await;
+    assert_eq!((&d["change"], &d["next"]), (&json!("new"), &Value::Null));
+    // A press with the version of another moment writes nothing.
+    let marks = "SELECT count(*) FROM write_send";
+    let mut old = press_of(&d, "0123456789abcdef-a", "Old.\n");
+    old["version"] = json!("1.x.1");
+    let (code, v) = call(&s, "POST", "/api/write", Some(old)).await;
+    assert_eq!((code, &v["stale"]), (StatusCode::CONFLICT, &json!(true)));
+    assert_eq!(count(&s, marks), 1);
+    // While Iris saves the new mail, the old draft shows it.
+    let press = press_of(&d, "0123456789abcdef-b", "New.\n");
+    let (code, v) = call(&s, "POST", "/api/write", Some(press.clone())).await;
+    assert_eq!(code, StatusCode::CREATED, "{v}");
+    let now_d = draft(&s, "d-1").await;
+    assert_eq!(now_d["body"], "New.\n");
+    assert_eq!(
+        now_d["send"],
+        json!({"state": "saving", "write": v["write"]})
+    );
+    assert_eq!(now_d["change"], Value::Null);
+    assert_ne!(now_d["version"], d["version"]);
+    // A second window cannot send the older words, with the version of then or
+    // of now, or with none.
+    for (key, version) in [
+        ("0123456789abcdef-c", d["version"].clone()),
+        ("0123456789abcdef-d", now_d["version"].clone()),
+        ("0123456789abcdef-e", Value::Null),
+    ] {
+        let mut b = press_of(&d, key, "Older.\n");
+        b["version"] = version;
+        let (code, v) = call(&s, "POST", "/api/write", Some(b)).await;
+        assert!(code.is_client_error(), "{code} {v}");
+    }
+    assert_eq!(count(&s, marks), 2);
+    // Stopped before Iris made the new draft: the old one has the new words,
+    // and its next press can take them again.
+    let path = format!("/api/changesets/{}/withdraw", v["write"].as_str().unwrap());
+    assert_eq!(call(&s, "POST", &path, None).await.0, StatusCode::OK);
+    let d = draft(&s, "d-1").await;
+    assert_eq!(
+        (&d["body"], &d["change"]),
+        (&json!("New.\n"), &json!("new"))
+    );
+    assert_eq!(d["send"]["state"], "stopped");
+    assert_eq!(d["send"]["change"], "new");
+    // The new draft is there: the old one names it, for each reader.
+    let press = press_of(&d, "0123456789abcdef-f", "Newest.\n");
+    let (code, v) = call(&s, "POST", "/api/write", Some(press.clone())).await;
+    assert_eq!(code, StatusCode::CREATED, "{v}");
+    made_again(&s, 2);
+    let d = draft(&s, "d-1").await;
+    assert_eq!((&d["next"], &d["change"]), (&json!("d-2"), &Value::Null));
+    let (_, st) = call(&s, "GET", &format!("/api/write/{cs}"), None).await;
+    assert_eq!((&st["next"], &st["change"]), (&json!("d-2"), &Value::Null));
+    // The same press again finds its write.
+    let (code, again) = call(&s, "POST", "/api/write", Some(press)).await;
+    assert_eq!((code, &again), (StatusCode::OK, &v));
+    let b = press_of(&d, "0123456789abcdef-0", "Older.\n");
+    let (code, v) = call(&s, "POST", "/api/write", Some(b)).await;
+    assert_eq!(
+        (code, &v["error"]),
+        (
+            StatusCode::BAD_REQUEST,
+            &json!("A newer mail has the words of this draft.")
+        )
+    );
+    // The new draft stops and gets a newer one too: d-1 names the last one.
+    let path = "/api/changesets/cs-3/withdraw";
+    assert_eq!(call(&s, "POST", path, None).await.0, StatusCode::OK);
+    let d2 = draft(&s, "d-2").await;
+    assert_eq!((&d2["change"], &d2["next"]), (&json!("new"), &Value::Null));
+    let press = press_of(&d2, "0123456789abcdef-last", "Last.\n");
+    let (code, v) = call(&s, "POST", "/api/write", Some(press)).await;
+    assert_eq!(code, StatusCode::CREATED, "{v}");
+    made_again(&s, 3);
+    for id in ["d-1", "d-2"] {
+        assert_eq!(draft(&s, id).await["next"], "d-3");
+    }
+    assert_eq!(draft(&s, "d-3").await["next"], Value::Null);
+}
+
+/// Issue 1343: which words of a draft are the newest does not depend on the
+/// clock. The clock goes back between the draft and the press.
+#[tokio::test]
+async fn a_clock_that_goes_back_keeps_the_newest_words() {
+    let dir = temp("clock");
+    let s = store(&dir);
+    stopped_write(&s).await;
+    s.write(|tx| Ok(tx.execute("UPDATE draft SET updated_at = ?1", [now() + 3_600_000])?))
+        .unwrap();
+    let d = draft(&s, "d-1").await;
+    let press = press_of(&d, "0123456789abcdef-a", "Changed.\n");
+    let (code, v) = call(&s, "POST", "/api/write", Some(press)).await;
+    assert_eq!(code, StatusCode::CREATED, "{v}");
+    assert_eq!(draft(&s, "d-1").await["body"], "Changed.\n");
+}
+
+/// Issue 1369: a mail that waits says that Iris can only read its account.
+#[tokio::test]
+async fn a_mail_that_waits_names_the_state_of_its_account() {
+    let dir = temp("account-state");
+    let s = store(&dir);
+    let mail = new_mail(KEY, json!(["new_recipient"]));
+    let (_, v) = call(&s, "POST", "/api/write", Some(mail)).await;
+    let path = format!("/api/write/{}", v["write"].as_str().unwrap());
+    made(&s);
+    assert_eq!(iris_changeset::send_written(&s, 1, &now).unwrap(), 1);
+    for (set, want) in [
+        ("NULL", Value::Null),
+        ("'read_only'", json!("read_only")),
+        ("'needs_sign_in'", json!("needs_sign_in")),
+    ] {
+        s.write(|tx| Ok(tx.execute(&format!("UPDATE account SET state = {set}"), [])?))
+            .unwrap();
+        let want = json!({"address": OWNER, "state": want});
+        let (_, st) = call(&s, "GET", &path, None).await;
+        assert_eq!((&st["state"], &st["account"]), (&json!("waiting"), &want));
+        let (_, out) = call(&s, "GET", "/api/outbox", None).await;
+        assert_eq!(out["sends"][0]["account"], want, "{out}");
+        assert_eq!(draft(&s, "d-1").await["send"]["account"], want);
+    }
+}
+
+/// The IDs of the stopped mails of the Outbox.
+async fn stopped_mails(s: &Arc<Store>) -> Vec<(String, String, String)> {
+    let (code, v) = call(s, "GET", "/api/outbox/ended?state=stopped", None).await;
+    assert_eq!(code, StatusCode::OK, "{v}");
+    let text = |v: &Value| v.as_str().unwrap_or_default().to_string();
+    v["mails"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|m| (text(&m["draft"]), text(&m["subject"]), text(&m["reason"])))
+        .collect()
+}
+
+/// Issue 1271: a press on Send that stopped is in the list with the newest
+/// words, one time, also when a second press took the words into a new draft.
+/// While Iris saves the mail, it is not a stopped one. After 24 hours with no
+/// send it is.
+#[tokio::test]
+async fn a_press_that_stopped_is_one_mail_of_the_outbox() {
+    let dir = temp("ended-press");
+    let s = store(&dir);
+    let mail = |id: &str, subject: &str, reason: &str| {
+        vec![(id.to_string(), subject.to_string(), reason.to_string())]
+    };
+    stopped_elsewhere(&s).await;
+    let kept = "You stopped this mail. The draft stays in your Gmail drafts.";
+    assert_eq!(stopped_mails(&s).await, mail("d-1", "Q4", kept));
+    let d = draft(&s, "d-1").await;
+    let mut press = press_of(&d, "0123456789abcdef-a", "New.\n");
+    press["subject"] = json!("Q5");
+    let (code, v) = call(&s, "POST", "/api/write", Some(press)).await;
+    assert_eq!(code, StatusCode::CREATED, "{v}");
+    assert_eq!(stopped_mails(&s).await, []);
+    let path = format!("/api/changesets/{}/withdraw", v["write"].as_str().unwrap());
+    assert_eq!(call(&s, "POST", &path, None).await.0, StatusCode::OK);
+    let why = "You stopped this mail.";
+    assert_eq!(stopped_mails(&s).await, mail("d-1", "Q5", why));
+    // The next press makes its draft: the list has only the new one.
+    let press = press_of(&draft(&s, "d-1").await, "0123456789abcdef-b", "Again.\n");
+    let (code, v) = call(&s, "POST", "/api/write", Some(press)).await;
+    assert_eq!(code, StatusCode::CREATED, "{v}");
+    made_again(&s, 2);
+    assert_eq!(stopped_mails(&s).await, []);
+    s.write(|tx| {
+        tx.execute_batch(
+            "DROP TRIGGER write_send_update;
+             UPDATE write_send SET created_at = created_at - 86400000;",
+        )?;
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(
+        stopped_mails(&s).await,
+        mail(
+            "d-2",
+            "Q4",
+            "Iris did not send this mail in 24 hours, so it stopped. Look for the draft in your Gmail drafts."
+        )
+    );
 }
