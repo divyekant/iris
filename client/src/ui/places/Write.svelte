@@ -41,11 +41,11 @@
 {:else if wrong}
   <Page title="Iris cannot open this draft." voice line={wrong} bar={{ main: { label: "Try again", tone: "go", act: () => void read() } }} />
 {:else if draft && closed}
-  {@const { thread, next } = draft}
-  {@const again = draft.newer_mail && thread}
+  {@const { thread, next, trashed } = draft}
+  {@const again = !trashed && draft.newer_mail && thread}
   <Page
     title="This draft cannot change now." voice
-    line={next ? "A newer mail has its words." : again ? "A new mail came into its conversation. Write a new reply." : "Iris sends it, sent it, or cannot write to its account."}
+    line={trashed ? "It is in the trash of your mailbox." : next ? "A newer mail has its words." : again ? "A new mail came into its conversation. Write a new reply." : "Iris sends it, sent it, or cannot write to its account."}
     bar={{ main: next ? { label: "Open the newer mail", tone: "go", act: () => open(next) } : again ? { label: "Write a new reply", tone: "go", act: () => open(`write/${thread}`) } : { label: "Write a new mail", tone: "go", act: () => open("write") } }}
   />
 {:else if draft?.thread}

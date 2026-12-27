@@ -68,6 +68,10 @@
     else if (!screen.small) focus("to");
   }
 
+  async function remove() {
+    if (await reply.delete(!!halt.why)) back();
+  }
+
   const bar = $derived.by<Bar | undefined>(() => {
     if (none) return { main: { label: "Add an account", tone: "go", act: () => open("accounts", { place: "settings", list: "" }) } };
     if (out) return { main: { label: "Write another mail", act: () => (draft ? open("write") : reply.next()) } };
@@ -76,7 +80,8 @@
     return {
       small: [
         { label: "Attach", icon: "clip", act: () => busy || input?.click(), busy: reply.adding ? "Attaching" : undefined },
-        ...(reply.touched && !busy ? [{ label: "Discard", icon: "trash" as const, act: discard }] : []),
+        ...(reply.whole ? [{ label: "Delete draft", icon: "trash" as const, act: remove, busy: reply.deleting ? "Deleting" : undefined }]
+          : reply.touched && !busy ? [{ label: "Discard", icon: "trash" as const, act: discard }] : []),
       ],
       main: { ...words.send, tone: ready ? "go" : undefined, off: !ready },
       tell: reply.tell,
@@ -94,7 +99,7 @@
     {:else if reply.start && reply.shut}
       <Mine title="Your {reply.kind} to {reply.who}" text={reply.body} />
     {:else if reply.start}
-      <div class="letter" bind:this={form} inert={busy}>
+      <div class="letter" bind:this={form} inert={busy || reply.deleting}>
         {#if words?.by}<p class="by fine muted" role="status">{words.by}</p>{/if}
         <Entry label="From" why={reply.orphan ? "The account of this mail is not in Iris any more. Choose another one." : ""}>
           {#if reply.accounts.length > 1 || reply.orphan}

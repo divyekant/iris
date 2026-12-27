@@ -476,9 +476,10 @@ export const NO_ANSWER = "Iris began to send it and got no answer. Look for it i
  * (404). `see`: its mail is on its way or can have left, so no new mail starts from its words. `next`: the draft that took
  * its place.
  */
-export function shutBy(draft?: Pick<DraftContent, "change" | "send" | "newer_mail" | "next">): { why: string; see: "" | WriteState["state"]; next?: string } | undefined {
+export function shutBy(draft?: Pick<DraftContent, "change" | "send" | "newer_mail" | "next" | "trashed">): { why: string; see: "" | WriteState["state"]; next?: string } | undefined {
   if (!draft) return { why: "Iris does not have this draft any more. It changed in your mail program, or its account is not in Iris any more.", see: "" };
   if (draft.change) return undefined;
+  if (draft.trashed) return { why: "This draft is in the trash of your mailbox.", see: "" };
   if (draft.next) return { why: "A newer mail has the words of this draft, so Iris does not send this one.", see: "", next: draft.next };
   if (draft.newer_mail) return { why: "A new mail came into this conversation, so Iris cannot send this draft.", see: "" };
   const { send } = draft;
@@ -570,6 +571,8 @@ export type DraftContent = {
   newer_mail?: boolean;
   /** The newest draft that has these words now. This one does not change any more. */
   next?: string;
+  /** Present (true) only while the draft is in the trash of the mailbox, or on its way there. */
+  trashed?: boolean;
   /** The state of the newest send of this draft, or null. */
   send?: WriteState | null;
   /** The version of these words. A press on Send names it, and the engine takes the press only while the draft has this version. */

@@ -1,6 +1,6 @@
 import { defineConfig } from "vite";
 import { svelte } from "@sveltejs/vite-plugin-svelte";
-import { act, answer, answerJob, answerSender, jobPost, laterGet, laterPost, laterDone, askAnswer, replyDraft, decide, noticePost, undoPost, outboxPost, zonePost, policyPost, raw, startJob, stopPost, watchPost, withdraw, writePost, writeStop, file, undoDecision, modelPost } from "./dev/fixtures.ts";
+import { act, answer, answerJob, answerSender, jobPost, laterGet, laterPost, laterDone, askAnswer, replyDraft, decide, noticePost, undoPost, outboxPost, draftPost, zonePost, policyPost, raw, startJob, stopPost, watchPost, withdraw, writePost, writeStop, file, undoDecision, modelPost } from "./dev/fixtures.ts";
 import { skipBundle, unskipBundle } from "./dev/fixtures.ts";
 import { areMails, bodyOf, isTakes } from "./dev/later.ts";
 import { releasePost } from "./dev/mails.ts";
@@ -207,6 +207,17 @@ export default defineConfig(({ mode }) => {
             res.statusCode = cancel[0];
             res.setHeader("content-type", "application/json");
             res.end(JSON.stringify(cancel[1]));
+            return;
+          }
+          if (/^\/drafts\/[^/]+\/(delete|restore)$/.test(url) && req.method === "POST") {
+            let text = "";
+            req.on("data", (part: Buffer) => (text += part));
+            req.on("end", () => {
+              const [code, out] = draftPost(url, JSON.parse(text || "{}")) ?? [404, { error: "Not found." }];
+              res.statusCode = code;
+              res.setHeader("content-type", "application/json");
+              res.end(JSON.stringify(out));
+            });
             return;
           }
           const notice = req.method === "POST" ? noticePost(url) : undefined;

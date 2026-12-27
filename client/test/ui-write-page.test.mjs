@@ -107,3 +107,23 @@ for (const [name, options] of [["desktop", DESKTOP], ["phone", PHONE]]) {
     await page.close();
   });
 }
+
+for (const [name, options] of [["desktop", DESKTOP], ["phone", PHONE], ["small phone", SMALL]]) {
+  test(`${name}: Delete draft closes the page, and Undo brings the draft back`, async () => {
+    const page = await start(options, "#/activity/outbox", undefined, "apply");
+    const gone = page.getByText("Photos of the office");
+    await gone.first().click();
+    await button(page, "Delete draft").waitFor();
+    assert.deepEqual(await misfits(page), []);
+    await line(page, "body").first().waitFor();
+    await button(page, "Delete draft").click();
+    await page.getByText("The draft is in the trash of your mailbox").waitFor();
+    assert.ok(!page.url().includes("write/"));
+    assert.deepEqual(await misfits(page), []);
+    await button(page, "Undo").click();
+    await page.getByText("The draft comes back").waitFor();
+    await gone.first().waitFor();
+    assert.deepEqual(page.errors, []);
+    await page.close();
+  });
+}

@@ -6,7 +6,7 @@
 // form as the old look. One key belongs to one mail: a press after a lost answer sends the same key,
 // so the engine makes the mail only once.
 import { untrack } from "svelte";
-import { get, own, post, shutBy, upload, writePlace, type Attachment, type DraftContent, type Known, type Outbox, type ReplyStart, type Status, type ThreadDraft, type WriteState } from "../api";
+import { get, own, post, shutBy, silence, upload, writePlace, type Attachment, type DraftContent, type Known, type Outbox, type ReplyStart, type Status, type ThreadDraft, type WriteState } from "../api";
 import { chips, named, unique } from "../chips";
 import { FLAGS } from "../review";
 import { newDays } from "./days";
@@ -130,10 +130,12 @@ export class Reply implements Mailed {
   /** Why no press can change the draft of this form now (`shutBy`). The words stay, and there is no Send. */
   #shut = $state.raw<ReturnType<typeof shutBy>>();
   /** This form has nothing to do with the draft that the person opened: a new mail of its words, or a mail after it. */
-  #free = false;
+  #free = $state(false);
   /** The engine began to send it: nobody can stop it any more. */
   gone = $state(false);
   stopping = $state(false);
+  /** The engine moves the draft to the trash of the mailbox now. */
+  deleting = $state(false);
   /** Why the last stop failed. */
   stuck = $state("");
   /** The count of the pages that show it, and the ms between two reads of the way of the mail. */
@@ -158,7 +160,7 @@ export class Reply implements Mailed {
   #sig = "";
   #draft: Form["draft"] = null;
   /** What the draft of this form said when the form last had its words (a form of the old look does not know it), and what it says now, when the person has other words here. */
-  #base?: string;
+  #base = $state.raw<string>();
   #theirs = $state("");
   #intent = "";
   #tried = $state.raw<Tried>();
@@ -521,7 +523,7 @@ export class Reply implements Mailed {
   }
   send = async (): Promise<void> => {
     const { start } = this;
-    if (!start || !this.words || this.#busy || (this.thread && !this.#body.trim())) return;
+    if (!start || !this.words || this.#busy || this.deleting || (this.thread && !this.#body.trim())) return;
     const stop = this.#blocks() || (this.#body.trim() ? "" : "body");
     if (stop === "files") return void (this.#wrong = "A file is still on its way. Press Send again in a moment.");
     for (const f of FIELDS) this.typed(f, this.people[f].text, true);
@@ -715,6 +717,59 @@ export class Reply implements Mailed {
       now.renew();
     };
     tell({ text: "Your words are gone", about: this.opened && "The draft stays as it was", undo });
+  }
+  /** The person sees the draft as it is, so the page can delete it. With words of the person here, "Discard" takes only these away. */
+  readonly whole = $derived.by(() => !!this.words && !this.#busy && this.#asDraft && !FIELDS.some((f) => this.people[f].text));
+  /**
+   * Move the draft to the trash of the mailbox (docs/specs/2026-12-27-delete-a-draft.md). `later`: Iris makes no change now.
+   * It ends with true when the page has nothing more to show. A second press after a lost answer is the same delete.
+   */
+  async delete(later = false): Promise<boolean> {
+    const { opened } = this;
+    if (!opened || !this.whole || this.deleting) return false;
+    const path = `drafts/${opened.draft}`;
+    this.deleting = true;
+    this.#wrong = this.#note = "";
+    let done: { changeset: string | null } | undefined;
+    let wrong = "";
+    const [seen, changed] = [this.#base, "This draft changed in another place. Look at it before you delete it."];
+    try {
+      // A form that this window kept does not know the version of its draft before the first answer.
+      if (!this.#draft?.version) await this.#renew();
+      if (this.#base !== seen) wrong = changed;
+      else if (this.whole) done = await post(`${path}/delete`, { version: this.#draft?.version ?? "" });
+    } catch (e) {
+      wrong = (e as Failed).body?.stale ? changed : silence(e) ? "Iris does not know if the draft is in the trash. Press “Delete draft” again." : own(e);
+      await this.#renew().catch(() => {});
+    }
+    // The person can write while the engine works. These words stay, and the page says that the draft is away.
+    const mine = !this.#asDraft;
+    change(() => {
+      this.deleting = false;
+      if (!done) this.#wrong = wrong;
+      else if (!mine) this.#empty();
+    });
+    if (!done) return false;
+    const { changeset } = done;
+    boxes();
+    if (mine) this.renew();
+    else {
+      keep(this.#place);
+      replies.delete(this.#place);
+    }
+    const undo = async () => {
+      try {
+        await post(`${path}/restore`, { changeset });
+        tell({ text: "The draft comes back", about: opened.subject });
+      } catch (e) {
+        tell({ text: silence(e) ? "Iris does not know if the draft comes back. Look in Activity." : own(e), about: opened.subject, bad: true });
+      }
+      boxes();
+      replies.get(this.#place)?.renew();
+    };
+    const text = !changeset ? "The draft is in the trash already" : later ? "The draft goes to the trash when Iris works again" : "The draft is in the trash of your mailbox";
+    tell({ text, about: opened.subject, undo: changeset ? () => void undo() : undefined });
+    return !mine && !!this.users;
   }
   /** Write one more mail. The one before can still be on its way, and the Outbox has it. */
   next(): void {

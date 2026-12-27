@@ -8,8 +8,8 @@ Object.defineProperty(globalThis, "sessionStorage", { configurable: true, value:
 Object.assign(globalThis, { history: window.history, location: window.location });
 window.Element.prototype.scrollIntoView ??= () => {}; // happy-dom has none.
 const { again, forget, last } = await load("/src/ui/load.svelte.ts");
-const { nav, open: go } = await load("/src/ui/nav.svelte.ts");
-const { undo, hush } = await load("/src/ui/notice.svelte.ts");
+const { nav, open: go, swap } = await load("/src/ui/nav.svelte.ts");
+const { undo, hush, notice } = await load("/src/ui/notice.svelte.ts");
 const store = (place, value) => (value === undefined ? JSON.parse(window.sessionStorage.getItem(`iris.write.${place}`) ?? "null") : window.sessionStorage.setItem(`iris.write.${place}`, JSON.stringify(value)));
 const dana = { name: "Dana Whitfield", address: "dana@acme.example" };
 const START = {
@@ -43,7 +43,7 @@ beforeEach(() => {
     const draft = path === "write" && engine.drafts[body.draft];
     const stale = draft && (draft[0] !== 200 || body.version !== version(draft[1]));
     if (init.method === "POST" && !stale) sent.push({ path, body });
-    const answer = stale ? STALE : path === "attachments" ? await engine.file : init.method === "POST" ? (path === "write" ? engine.write(sent.at(-1).body) : ((engine.way = { state: "stopped", reason: "Cancelled in the outbox.", draft: engine.into ?? "d-3", change: engine.stopped ?? "update" }), [200, {}]))
+    const answer = stale ? STALE : path === "attachments" ? await engine.file : init.method === "POST" && path.startsWith("drafts/") ? await engine.drop(path.split("/")[2], body, path.split("/")[1]) : init.method === "POST" ? (path === "write" ? engine.write(sent.at(-1).body) : ((engine.way = { state: "stopped", reason: "Cancelled in the outbox.", draft: engine.into ?? "d-3", change: engine.stopped ?? "update" }), [200, {}]))
       : path === "status" ? [200, { accounts: engine.accounts, messages: {} }]
       : path.startsWith("people?q=") ? [200, { people: await known(new URLSearchParams(path.slice(7))) }]
       : path === "outbox" ? [200, { sending: { on: true, since: null }, count: 0, sends: engine.way.state === "waiting" ? [{ draft: "d-3" }] : [], next: null }]
@@ -722,6 +722,148 @@ test("Discard of your words in a draft forgets the words of the other window too
   undo();
   await until(() => (page.flushSync(), page.field("body").value === "My own words"));
   await page.says("This draft has other words in another place.");
+});
+
+/** The delete and the way back of the engine: the draft `id` is in the trash until the way back. */
+function trash(id, { changeset = "cs-9" } = {}) {
+  const was = engine.drafts[id];
+  engine.drop = (verb) => {
+    engine.drafts[id] = verb === "delete" ? [200, { ...was[1], change: null, trashed: true }] : was;
+    return [200, { draft: id, changeset }];
+  };
+}
+const drops = () => sent.filter((x) => x.path.startsWith("drafts/")).map((x) => [x.path, x.body]);
+
+test("Delete draft moves the draft that you see to the trash, and Undo brings it back", async () => {
+  engine.accounts[0].state = null;
+  for (const [id, more] of [["d-80", {}], ["d-81", { thread: "t-1", account: "a-1", to: [dana.address], cc: [], subject: "Re: Contract", attachments: [] }]]) {
+    engine.drafts[id] = [200, { ...DRAFT, draft: id, ...more }];
+    trash(id);
+    sent = [];
+    // With no page of an earlier test under it, "back" needs no browser.
+    Object.assign(nav, { trail: [], below: false, deep: 0 });
+    swap(`write/${id}`);
+    const page = await open(`write/${id}`);
+    await until(() => (page.flushSync(), page.button("Delete draft")));
+    assert.ok(!page.button("Discard"));
+    await page.press("Delete draft");
+    await until(() => notice()?.text === "The draft is in the trash of your mailbox");
+    assert.deepEqual(drops(), [[`drafts/${id}/delete`, { version: version({ ...DRAFT, ...more }) }]]);
+    await until(() => !nav.page.endsWith(id));
+    assert.equal(store(id), null);
+    page.destroy();
+    // The page of a draft in the trash says where it is.
+    const again = await mount("/src/ui/places/Write.svelte", { id: `write/${id}`, every: 5 });
+    await until(() => (again.flushSync(), again.target.textContent.includes("It is in the trash of your mailbox.")));
+    assert.ok(again.target.textContent.includes("Write a new mail") && !again.target.querySelector("textarea"));
+    again.destroy();
+    undo();
+    await until(() => notice()?.text === "The draft comes back");
+    assert.deepEqual(drops().at(-1), [`drafts/${id}/restore`, { changeset: "cs-9" }]);
+  }
+});
+
+test("with words of yours, the draft page has only Discard, and it deletes no draft", async () => {
+  engine.drafts["d-82"] = [200, { ...DRAFT, draft: "d-82" }];
+  const page = await open("write/d-82");
+  await until(() => (page.flushSync(), page.button("Delete draft")));
+  // Half an address is a change too.
+  page.type("to", "da");
+  assert.ok(page.button("Discard") && !page.button("Delete draft"));
+  page.type("to", "");
+  assert.ok(page.button("Delete draft"));
+  page.type("body", "My own words");
+  assert.ok(!page.button("Delete draft"));
+  await page.press("Discard");
+  assert.deepEqual([notice().text, notice().about], ["Your words are gone", "The draft stays as it was"]);
+  assert.deepEqual(drops(), []);
+  // A new mail has no draft.
+  const next = await open();
+  next.type("body", "Hello");
+  assert.ok(next.button("Discard") && !next.button("Delete draft"));
+});
+
+test("a draft that changed in another place is not deleted: the page shows its new words first", async () => {
+  engine.drafts["d-83"] = [200, { ...DRAFT, draft: "d-83" }];
+  const page = await open("write/d-83");
+  await until(() => (page.flushSync(), page.button("Delete draft")));
+  engine.drafts["d-83"] = [200, { ...DRAFT, draft: "d-83", body: "Words of the other window" }];
+  engine.drop = (verb, body) => (body.version === version(engine.drafts["d-83"][1]) ? [200, { draft: "d-83", changeset: "cs-9" }] : STALE);
+  await page.press("Delete draft");
+  await page.says("This draft changed in another place. Look at it before you delete it.");
+  assert.equal(page.field("body").value, "Words of the other window");
+  await page.press("Delete draft");
+  await until(() => notice()?.text === "The draft is in the trash of your mailbox");
+  // A page that opens again deletes the version that the draft has now.
+  for (const body of ["Hi Sam", "Words of the other window"]) {
+    sent = [];
+    engine.drafts["d-84"] = [200, { ...DRAFT, draft: "d-84" }];
+    const first = await open("write/d-84");
+    first.destroy();
+    engine.drafts["d-84"] = [200, { ...DRAFT, draft: "d-84", body }];
+    engine.drop = () => [200, { draft: "d-84", changeset: "cs-9" }];
+    const again = await open("write/d-84");
+    await until(() => (again.flushSync(), again.field("body").value === body && again.button("Delete draft")));
+    await again.press("Delete draft");
+    await until(() => drops().length);
+    assert.equal(drops()[0][1].version, version({ ...DRAFT, body }));
+    again.destroy();
+  }
+});
+
+test("a refusal and a lost answer of a delete stay on the page, and a second press is the same delete", async () => {
+  engine.drafts["d-85"] = [200, { ...DRAFT, draft: "d-85" }];
+  const page = await open("write/d-85");
+  const why = "Iris does not see this draft in your mailbox yet. Try again in a minute.";
+  engine.drop = () => [409, { error: why }];
+  await page.press("Delete draft");
+  await page.says(why);
+  assert.equal(notice(), null);
+  engine.drop = () => Promise.reject(new TypeError("Failed to fetch"));
+  await page.press("Delete draft");
+  await page.says("Iris does not know if the draft is in the trash. Press “Delete draft” again.");
+  // The person moved it to the trash in the mail program: Iris has nothing to take back.
+  engine.drop = () => [200, { draft: "d-85", changeset: null }];
+  await page.press("Delete draft");
+  await until(() => notice()?.text === "The draft is in the trash already");
+  assert.equal(notice().undo, undefined);
+});
+
+test("words that you write while the draft goes to the trash stay", async () => {
+  engine.drafts["d-86"] = [200, { ...DRAFT, draft: "d-86" }];
+  const page = await open("write/d-86");
+  let answer;
+  trash("d-86");
+  const drop = engine.drop;
+  engine.drop = async (...a) => (await new Promise((r) => (answer = r)), drop(...a));
+  await page.press("Delete draft");
+  await until(() => answer);
+  page.type("body", "My own words");
+  // Send waits for the answer.
+  await page.press("Send");
+  answer();
+  await page.says("This draft is in the trash of your mailbox. Your words here did not leave.");
+  assert.ok(page.target.textContent.includes("My own words") && page.button("Make a new mail"));
+  assert.ok(!sent.some((x) => x.path === "write"));
+  await page.press("Discard");
+});
+
+test("a way back that the engine refuses says why, and while Iris is stopped the draft goes to the trash later", async () => {
+  const { stopState } = await load("/src/stop.svelte.ts");
+  engine.drafts["d-87"] = [200, { ...DRAFT, draft: "d-87" }];
+  const page = await open("write/d-87");
+  const no = "Iris deletes the draft now. Try again in a minute.";
+  engine.drop = (verb) => (verb === "delete" ? [200, { draft: "d-87", changeset: "cs-9" }] : [409, { error: no }]);
+  stopState.stopped = true;
+  try {
+    await page.press("Delete draft");
+    await until(() => notice()?.text === "The draft goes to the trash when Iris works again");
+  } finally {
+    stopState.stopped = false;
+  }
+  undo();
+  await until(() => notice()?.text === no);
+  assert.ok(notice().bad);
 });
 
 test("a new mail of the words of a locked draft stays a new mail after a reload, and after a stop", async () => {
