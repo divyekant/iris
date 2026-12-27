@@ -192,17 +192,18 @@ struct SignIn {
     code: String,
 }
 
-/// The guard of a path with no bearer token: only the `Host`. The handler
-/// needs a proof of its own ([`crate::with_no_token`]).
+/// The guard of a path with no bearer token: only the `Host`, and the headers
+/// of each answer. The handler needs a proof of its own
+/// ([`crate::with_no_token`]).
 pub(crate) async fn host_guard(
     State(auth): State<Arc<Auth>>,
     req: Request,
     next: Next,
 ) -> Response {
-    if auth.host(req.headers()).is_none() {
-        return other_host();
-    }
-    next.run(req).await
+    with_headers(match auth.host(req.headers()) {
+        Some(_) => next.run(req).await,
+        None => other_host(),
+    })
 }
 
 fn other_host() -> Response {
@@ -215,7 +216,11 @@ fn other_host() -> Response {
 /// Check each request, answer the code exchange, and add the headers of
 /// each answer.
 pub(crate) async fn guard(State(auth): State<Arc<Auth>>, req: Request, next: Next) -> Response {
-    let mut res = check(&auth, req, next).await;
+    with_headers(check(&auth, req, next).await)
+}
+
+/// The headers of each answer, also of a refusal.
+fn with_headers(mut res: Response) -> Response {
     let h = res.headers_mut();
     h.insert(
         header::X_CONTENT_TYPE_OPTIONS,

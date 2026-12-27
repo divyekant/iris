@@ -635,9 +635,7 @@ async fn redirected(State(s): Shared, RawQuery(query): RawQuery) -> Response {
         },
     };
     let headers = [
-        (header::CACHE_CONTROL, "no-store"),
         (header::REFERRER_POLICY, "no-referrer"),
-        (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
         (
             header::CONTENT_SECURITY_POLICY,
             "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'",
