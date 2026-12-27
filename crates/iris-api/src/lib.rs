@@ -138,7 +138,7 @@ fn not_found() -> Response {
 /// The routes of the API, under `/api`, with no model: `POST /api/ask`
 /// answers 503. See [`router_with_model`].
 pub fn router(store: Arc<Store>, auth: Arc<Auth>) -> Router {
-    routes(store, auth, None, None)
+    routes(store, auth, None, None, Router::new())
 }
 
 /// The routes of the API, under `/api`. Merge them before the fallback of
@@ -146,7 +146,7 @@ pub fn router(store: Arc<Store>, auth: Arc<Auth>) -> Router {
 /// of `auth` (see [`Auth`]). `connect` makes the model client of
 /// `POST /api/ask`.
 pub fn router_with_model(store: Arc<Store>, auth: Arc<Auth>, connect: Connect) -> Router {
-    routes(store, auth, Some(connect), None)
+    routes(store, auth, Some(connect), None, Router::new())
 }
 
 /// Starts a session of the agent `iris` on a job, and gives the session. The
@@ -157,14 +157,17 @@ pub type RunJob =
     Arc<dyn Fn(i64, Option<i64>, bool) -> std::result::Result<i64, String> + Send + Sync>;
 
 /// [`router_with_model`] of the engine: `run` starts the sessions of
-/// `POST /api/jobs/{id}/run`. With the other routers, it answers 503.
+/// `POST /api/jobs/{id}/run`. With the other routers, it answers 503. `more`
+/// has the calls under `/api` that the engine answers itself, with the same
+/// guards as each other call.
 pub fn router_with_engine(
     store: Arc<Store>,
     auth: Arc<Auth>,
     connect: Connect,
     run: RunJob,
+    more: Router,
 ) -> Router {
-    routes(store, auth, Some(connect), Some(run))
+    routes(store, auth, Some(connect), Some(run), more)
 }
 
 fn routes(
@@ -172,6 +175,7 @@ fn routes(
     auth: Arc<Auth>,
     connect: Option<Connect>,
     run: Option<RunJob>,
+    more: Router,
 ) -> Router {
     let engine = Router::new()
         .route("/api/jobs/{id}/run", post(post_job_run))
@@ -305,6 +309,7 @@ fn routes(
         .with_state(store.clone())
         .merge(ask)
         .merge(engine)
+        .merge(more)
         // The code exchange has no handler: the guard answers it.
         .route(SIGN_IN, any(|| async { not_found() }))
         // Inside the guard: only a request with the sign-in counts.

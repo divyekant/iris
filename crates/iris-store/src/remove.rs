@@ -59,7 +59,8 @@ impl Store {
         self.dir().join(format!("sync-{account}.lock"))
     }
 
-    /// Remove the account with `address`, in one transaction: end its
+    /// Remove the account with `address` (in any case of its letters; one that
+    /// is not removed comes first, then the same letters), in one transaction: end its
     /// sign-in and sync state, deny its open actions, delete its items, and
     /// set the state [`STATE_REMOVING`]. The mail stays until
     /// [`Store::delete_removed`] deletes it. Refuses an account that is not
@@ -95,8 +96,10 @@ impl Store {
             let tx = &tx;
             let row: Option<(i64, Option<String>)> = tx
                 .query_row(
-                    "SELECT id, state FROM account WHERE address = ?1 AND (?2 IS NULL OR id = ?2)",
-                    rusqlite::params![address, only],
+                    "SELECT id, state FROM account
+                     WHERE address = ?1 COLLATE NOCASE AND (?2 IS NULL OR id = ?2)
+                     ORDER BY coalesce(state IN (?3, ?4), 0), address = ?1 DESC, id",
+                    rusqlite::params![address, only, STATE_REMOVING, STATE_REMOVED],
                     |r| Ok((r.get(0)?, r.get(1)?)),
                 )
                 .optional()?;

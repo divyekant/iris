@@ -52,7 +52,7 @@ async fn send(
     let router = match run {
         Some(run) => {
             let no_model: iris_api::Connect = Arc::new(|_| Err("no model".into()));
-            iris_api::router_with_engine(store.clone(), auth, no_model, run)
+            iris_api::router_with_engine(store.clone(), auth, no_model, run, axum::Router::new())
         }
         None => iris_api::router(store.clone(), auth),
     };
