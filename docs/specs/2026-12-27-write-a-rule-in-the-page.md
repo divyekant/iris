@@ -124,7 +124,7 @@ The form is one page, and the same for both:
 
 | Part | Content |
 |---|---|
-| Mail from | A field for an address or a domain, or empty for each sender. "acme.example" becomes "@acme.example". Under it, the kinds of senders as small choices: people that you know, companies, senders that you do not know. |
+| Mail from | One choice: everybody, one sender, people that you know, companies and services, senders that you do not know. "One sender" opens a field for an address or a domain. "acme.example" becomes "@acme.example". |
 | What it is | One choice: any mail, to-dos, conversations, news, alerts, receipts and files. A second choice for the types of to-dos and of receipts. |
 | Older than | A number of days, or empty. |
 | What Iris does | Choices: Show it as one line. Hide it in the brief. Tell you at once. Do it by itself. Ask first. Never do it. |
@@ -140,8 +140,10 @@ pages of the rules use. So the person reads the same words before and after.
   only the change "write a draft".
 - "Do it by itself" says what is true: the rule allows a change that Iris or a job
   proposes, and it starts none by itself. Iris itself proposes only to archive.
-- For a rule with no sender and no kind that allows a change, the page says "This rule
-  is about all your mail" in the sentence, before the press.
+- For a rule that allows a change and names no sender, no kind and no label, the page
+  says "This rule is about all your mail" below the sentence, before the press.
+- A new rule must say which mail it is about. "Who asks for the change" alone is not
+  enough. The permission of a job has only that, and the person can edit it.
 - While Iris only looks or is stopped, the page says when the rule starts to count, as
   the page of a suggestion does.
 - What the person typed stays when the engine refuses. When the policy changed
@@ -220,7 +222,10 @@ None. `policy.toml` is a file of Iris in the data folder.
 
 ## Open questions
 
-- Which of the 15 verbs come first in the form, and which stay behind "More"?
+- Which of the 15 verbs come first in the form, and which stay behind "More"? Answer of
+  the build: archive, mark as read, move to the trash, add a label and write a draft come
+  first. The other ones are one press away ("More changes"). A verb that the rule has
+  already is always in view.
 
 ## Acceptance criteria
 

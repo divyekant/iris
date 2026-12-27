@@ -485,22 +485,24 @@ export const NO_ANSWER = "Iris began to send it and got no answer. Look for it i
 /**
  * Why no press can change this draft now, or undefined while one can. No argument: the engine does not have the draft
  * (404). `see`: its mail is on its way or can have left, so no new mail starts from its words. `next`: the draft that took
- * its place.
+ * its place. `soon`: this can end by itself, so a page looks again. `idle`: nothing sends this draft, so the page
+ * offers to delete it, and the engine decides. `trashed`: it is in the trash.
  */
-export function shutBy(draft?: Pick<DraftContent, "change" | "send" | "newer_mail" | "next">): { why: string; see: "" | WriteState["state"]; next?: string } | undefined {
+export function shutBy(draft?: Pick<DraftContent, "change" | "send" | "newer_mail" | "next" | "trashed">): { why: string; see: "" | WriteState["state"]; next?: string; soon?: boolean; idle?: boolean; trashed?: boolean } | undefined {
   if (!draft) return { why: "Iris does not have this draft any more. It changed in your mail program, or its account is not in Iris any more.", see: "" };
   if (draft.change) return undefined;
+  if (draft.trashed) return { why: "This draft is in the trash of your mailbox.", see: "", soon: true, trashed: true };
   if (draft.next) return { why: "A newer mail has the words of this draft, so Iris does not send this one.", see: "", next: draft.next };
-  if (draft.newer_mail) return { why: "A new mail came into this conversation, so Iris cannot send this draft.", see: "" };
+  if (draft.newer_mail) return { why: "A new mail came into this conversation, so Iris cannot send this draft.", see: "", idle: true };
   const { send } = draft;
   if (send?.state === "sent") return { why: "This draft left already, from another place.", see: "sent" };
   // The person sent it from Gmail, so Iris has no record of a send.
   if (send?.state === "stopped" && send.left === "yes") return { why: "This draft left already. Look for it in your sent mail.", see: "stopped" };
   if (send?.state === "stopped" && send.left) return { why: "Iris does not know if this draft left. Look for it in your sent mail.", see: "stopped" };
-  if (send?.state === "saving") return { why: "Iris saves this draft now, from another place. In a moment it waits in the Outbox.", see: "saving" };
+  if (send?.state === "saving") return { why: "Iris saves this draft now, from another place. In a moment it waits in the Outbox.", see: "saving", soon: true };
   if (send?.state === "review") return { why: "This draft waits for your yes.", see: "review" };
   if (send?.state === "waiting") return { why: "This draft is on its way, from another place.", see: "waiting" };
-  return { why: "Iris cannot change this draft now.", see: "" };
+  return { why: "Iris cannot change this draft now.", see: "", idle: true };
 }
 
 /** The session storage place of a form of the write view: a draft link (`d-N`), a reply (`t-N`) or `new`. */
@@ -581,6 +583,8 @@ export type DraftContent = {
   newer_mail?: boolean;
   /** The newest draft that has these words now. This one does not change any more. */
   next?: string;
+  /** Present (true) only while the draft is in the trash of the mailbox, or on its way there. */
+  trashed?: boolean;
   /** The state of the newest send of this draft, or null. */
   send?: WriteState | null;
   /** The version of these words. A press on Send names it, and the engine takes the press only while the draft has this version. */
@@ -671,7 +675,7 @@ export const UNREACHABLE = "Iris did not answer.";
 /**
  * The most time for the sign-in and for a read of JSON. The engine reads it from its store, and no model works for it, so
  * mostly it is there in less than a second. After this time the engine does not answer (issue 1272). A write, a question to
- * a model and a download have no limit here: each of them can take longer.
+ * a model and a download have no limit here: each of them can take longer. Only a write through `quick` has this limit.
  */
 export const LIMIT = 20_000;
 /** `work` with this limit. It ends all requests that have the signal. */
@@ -835,7 +839,7 @@ async function call(path: string, accept: string, body?: unknown, signal?: Abort
         ? { headers, signal }
         : // keepalive: a POST that starts as the page closes still reaches the engine.
           // A browser refuses a keepalive body over 64 KiB, so a larger body (a long mail) goes without it.
-          { method: "POST", keepalive: keepable(json), headers: { ...headers, "content-type": "application/json" }, body: json };
+          { method: "POST", signal, keepalive: keepable(json), headers: { ...headers, "content-type": "application/json" }, body: json };
   const response = await fetch(`/api/${path}`, init).catch(() => fail(UNREACHABLE));
   if (response.status === 401) {
     // The engine does not know the token (for example after a restart of iris serve).
@@ -937,6 +941,19 @@ export async function post<T>(path: string, body: unknown): Promise<T> {
   const response = await call(path, "application/json", body);
   const answer = await response.json().catch(() => null);
   // The body goes with the error too: a 409 of a start names the open job.
+  if (!response.ok) throw Object.assign(new Error(answer?.error ?? `The engine answered ${response.status}.`), { status: response.status, body: answer });
+  return answer as T;
+}
+
+/**
+ * A change that the engine only writes to its store, with the time limit of a read. After the limit, or with a cut answer, it
+ * throws UNREACHABLE (`silence`): the engine can have the change.
+ */
+export async function quick<T>(path: string, body: unknown): Promise<T> {
+  const [response, answer] = await within(async (signal) => {
+    const response = await call(path, "application/json", body, signal);
+    return [response, await whole(response)];
+  });
   if (!response.ok) throw Object.assign(new Error(answer?.error ?? `The engine answered ${response.status}.`), { status: response.status, body: answer });
   return answer as T;
 }
