@@ -9,7 +9,7 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::mpsc::Receiver;
+use std::sync::mpsc::{Receiver, Sender};
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
@@ -155,7 +155,7 @@ pub fn kept_view(value: &str) -> Option<String> {
 }
 
 /// One notice to show.
-#[derive(Debug, PartialEq)]
+#[derive(Debug, Default, PartialEq)]
 pub struct Notice {
     /// The ID of the notice, for example `n-12`.
     pub id: String,
@@ -321,6 +321,19 @@ pub fn deliver(
     }
 }
 
+/// A thread that shows each notice in order, so that a slow notice center
+/// never delays the next `app.notices` call (issue #1202). `start` runs on
+/// the thread and gives the function that shows one notice. The thread ends
+/// when the sender is gone.
+pub fn delivery<S: FnMut(Notice)>(start: impl FnOnce() -> S + Send + 'static) -> Sender<Notice> {
+    let (send, notices) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut show = start();
+        notices.iter().for_each(&mut show);
+    });
+    send
+}
+
 /// Wait for the answer of the notice center: `true` if it took the notice.
 pub fn added(answer: &Receiver<bool>, wait: Duration) -> Added {
     match answer.recv_timeout(wait) {
@@ -354,6 +367,33 @@ pub fn osascript(title: &str, body: &str) -> Command {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A full page and a second page, with a notice center that does not
+    /// answer: the poll gives each notice away at once, and each one shows
+    /// one time, in order.
+    #[test]
+    fn a_slow_notice_center_does_not_delay_the_poll() {
+        let (go, wait) = std::sync::mpsc::channel::<()>();
+        let (shown, seen) = std::sync::mpsc::channel();
+        let queue = delivery(move || {
+            move |n: Notice| {
+                let _ = wait.recv();
+                shown.send(n.title).unwrap();
+            }
+        });
+        let titles: Vec<String> = (0..2 * PAGE).map(|i| format!("Notice {i}")).collect();
+        // This loop would not end if a send waited for the notice center.
+        for title in &titles {
+            let n = Notice {
+                title: title.clone(),
+                ..Default::default()
+            };
+            queue.send(n).unwrap();
+        }
+        assert!(seen.try_recv().is_err());
+        drop((go, queue));
+        assert_eq!(seen.iter().collect::<Vec<_>>(), titles);
+    }
 
     #[test]
     fn a_new_sign_in_keeps_only_a_route_of_the_web_client() {

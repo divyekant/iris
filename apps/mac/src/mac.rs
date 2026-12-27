@@ -277,10 +277,13 @@ fn start(app: AppHandle) {
     });
 }
 
-/// The notice thread: ask the engine each [`engine::POLL`], show each new
-/// notice, and keep the menu bar dot current.
+/// The notice thread: ask the engine each [`engine::POLL`], give each new
+/// notice to the delivery thread, and keep the menu bar dot current.
 fn notices(app: AppHandle, native: bool) {
-    let center = native.then(UNUserNotificationCenter::currentNotificationCenter);
+    let queue = engine::delivery(move || {
+        let center = native.then(UNUserNotificationCenter::currentNotificationCenter);
+        move |n| notify(n, center.as_deref())
+    });
     let socket = app.state::<Shell>().socket.clone();
     let mut poll = engine::Poll::default();
     loop {
@@ -297,7 +300,7 @@ fn notices(app: AppHandle, native: bool) {
             }
             menu_bar(&app, page.open);
             for n in page.notices {
-                notify(n, center.as_deref());
+                let _ = queue.send(n);
             }
             if page.more {
                 continue;
