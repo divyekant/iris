@@ -319,7 +319,10 @@ content:
    labels of the mirror.
 8. For each message that is not gone, read its content file and compute the
    SHA-256 hash. A message that is not fetched, a missing file, or a hash that is
-   not `content_sha256`, is a difference. Fetch the message again to repair the file. While the file stays
+   not `content_sha256`, is a difference. Fetch the message again to repair the file.
+   A fetch of another message with the same hash repairs it too: then the message is
+   fetched, also if its own fetch failed, because Iris has its bytes. But a message
+   that was missing before this step needs its own fetch. While the file stays
    damaged, each message with it (also of another account, or gone) is "known, not
    fetched" again (section 4.7), and no reader opens the file until a new
    fetch: the API gives no source and no file of the message, understanding and
