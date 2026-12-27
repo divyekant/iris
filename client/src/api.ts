@@ -486,12 +486,12 @@ export const NO_ANSWER = "Iris began to send it and got no answer. Look for it i
  * Why no press can change this draft now, or undefined while one can. No argument: the engine does not have the draft
  * (404). `see`: its mail is on its way or can have left, so no new mail starts from its words. `next`: the draft that took
  * its place. `soon`: this can end by itself, so a page looks again. `idle`: nothing sends this draft, so the page
- * offers to delete it, and the engine decides.
+ * offers to delete it, and the engine decides. `trashed`: it is in the trash.
  */
-export function shutBy(draft?: Pick<DraftContent, "change" | "send" | "newer_mail" | "next" | "trashed">): { why: string; see: "" | WriteState["state"]; next?: string; soon?: boolean; idle?: boolean } | undefined {
+export function shutBy(draft?: Pick<DraftContent, "change" | "send" | "newer_mail" | "next" | "trashed">): { why: string; see: "" | WriteState["state"]; next?: string; soon?: boolean; idle?: boolean; trashed?: boolean } | undefined {
   if (!draft) return { why: "Iris does not have this draft any more. It changed in your mail program, or its account is not in Iris any more.", see: "" };
   if (draft.change) return undefined;
-  if (draft.trashed) return { why: "This draft is in the trash of your mailbox.", see: "", soon: true };
+  if (draft.trashed) return { why: "This draft is in the trash of your mailbox.", see: "", soon: true, trashed: true };
   if (draft.next) return { why: "A newer mail has the words of this draft, so Iris does not send this one.", see: "", next: draft.next };
   if (draft.newer_mail) return { why: "A new mail came into this conversation, so Iris cannot send this draft.", see: "", idle: true };
   const { send } = draft;

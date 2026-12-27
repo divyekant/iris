@@ -212,7 +212,7 @@ export class Reply implements Mailed {
   readonly tell = $derived.by(() => {
     if (!this.start) return this.at?.start?.error || this.at?.status.error || "";
     // The draft can be in the trash after a delete whose answer is lost. Else, the answer of a delete stands here, because the form is away.
-    const erased = this.#unsure && !this.shut?.idle ? ` Iris does not know if this page did it.${this.#blocked ? "" : " To get an Undo, press “Delete draft” again."}` : this.shut?.idle && this.#wrong ? ` ${this.#wrong}` : "";
+    const erased = this.#unsure && this.shut?.trashed ? ` Iris does not know if this page did it.${this.#blocked ? "" : " To get an Undo, press “Delete draft” again."}` : this.shut?.idle && this.#wrong ? ` ${this.#wrong}` : "";
     if (this.shut) return `${this.shut.why}${erased}${this.#body.trim() ? " Your words here did not leave." : ""}`;
     if (this.#blocked) return `${this.#blocked}${this.#body.trim() ? " Your words stay." : ""}`;
     if (this.going) return "";
@@ -230,9 +230,9 @@ export class Reply implements Mailed {
     const [shut, id] = [this.#shut, this.opened?.draft ?? this.#draft?.draft];
     if (!shut || !id || this.out) return undefined;
     // The page of the mail in the Outbox says where it is, also while Iris saves it.
-    const { next, idle } = shut;
+    const { next, idle, trashed } = shut;
     if (next) return { why: shut.why, step: { label: "Open the newer mail", tone: "go" as const, act: () => open(next) } };
-    return { why: shut.why, idle, step: shut.see ? { label: "See the mail", tone: "go" as const, act: () => open(id) } : { label: `Make a new ${this.thread ? "reply" : "mail"}`, tone: "go" as const, act: this.#anew } };
+    return { why: shut.why, idle, trashed, step: shut.see ? { label: "See the mail", tone: "go" as const, act: () => open(id) } : { label: `Make a new ${this.thread ? "reply" : "mail"}`, tone: "go" as const, act: this.#anew } };
   });
   /** The field for the words, for `words` of the answers of a page. Nothing while the mail is on its way, or when Iris cannot send. */
   readonly words = $derived(this.start && !this.going && !this.over && !this.shut && !this.#blocked ? this.#words() : undefined);
@@ -743,7 +743,7 @@ export class Reply implements Mailed {
     tell({ text: "Your words are gone", about: this.opened && "The draft stays as it was", undo });
   }
   /** The person sees the draft as it is, and Iris can change its mailbox, so the page can delete it. With words of the person here, "Discard" takes only these away. */
-  readonly whole = $derived.by(() => (this.#unsure || !!this.words || (!!this.start && !!this.shut?.idle)) && this.#reach && !this.#busy && this.#bare);
+  readonly whole = $derived.by(() => !!(this.words || (this.start && (this.shut?.idle || (this.#unsure && this.shut?.trashed)))) && this.#reach && !this.#busy && this.#bare);
   /**
    * The one small step that takes something away, for each page: the draft, while the form has nothing of the person, or else
    * the words of the person. Nothing while a press works, or while only the account stops the form.
@@ -758,7 +758,7 @@ export class Reply implements Mailed {
   get #bare(): boolean {
     return this.#asDraft && !this.adding && !FIELDS.some((f) => this.people[f].text);
   }
-  /** No answer came to a delete. The step stays, also when the draft is in the trash now: the same delete again gives the way back. */
+  /** No answer came to a delete. If the draft is in the trash now, the step stays: the same delete again gives the way back. */
   #unsure = $state(false);
   /**
    * Move the draft to the trash of the mailbox (docs/specs/2026-12-27-delete-a-draft.md). `later`: Iris makes no change now.

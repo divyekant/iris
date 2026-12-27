@@ -248,7 +248,7 @@ If the answer of the delete is lost, or does not come in 20 seconds, the page
 asks again by itself, one time, with the version of the press. The first answer
 comes back (section 2). If that answer is lost too, the page reads the draft
 again, says that Iris does not know if the draft is in the trash, and "Delete
-draft" stays.
+draft" stays while nothing sends the draft.
 
 A new press is a new decision of the person about the draft that the page shows
 at that time. So it names the version of that draft, not the version of the

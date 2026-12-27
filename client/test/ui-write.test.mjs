@@ -921,6 +921,26 @@ test("in a new window, kept words change the draft that came back, and make no s
   }
 });
 
+test("after two lost answers, the page offers the delete again only if nothing sends the draft", async () => {
+  const { shutBy } = await load("/src/api.ts");
+  engine.accounts[0].state = null;
+  let n = 310;
+  for (const [more, offers] of [[{}, true], [{ change: null }, true], [{ change: null, trashed: true }, true], [{ change: null, next: "d-1" }, false], ...["sent", "waiting", "saving", "review"].map((state) => [{ change: null, send: { state, draft: "d-1" } }, false])]) {
+    const id = `d-${n++}`;
+    engine.drafts[id] = [200, { ...DRAFT, draft: id }];
+    const page = await open(`write/${id}`);
+    engine.drop = () => {
+      engine.drafts[id] = [200, { ...DRAFT, draft: id, ...more }];
+      return Promise.reject(new TypeError("Failed to fetch"));
+    };
+    await page.press("Delete draft");
+    await page.says(shutBy({ ...DRAFT, ...more })?.why ?? "Iris does not know if the draft is in the trash.");
+    await until(() => (page.flushSync(), !page.target.textContent.includes("Deleting")));
+    assert.equal(!!page.button("Delete draft"), offers, JSON.stringify(more));
+    page.destroy();
+  }
+});
+
 test("no draft page offers a delete before Iris knows the state of the account", async () => {
   const before = engine.accounts;
   for (const [id, more] of [["d-106", {}], ["d-107", { change: null, newer_mail: true }]]) {
