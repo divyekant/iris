@@ -210,9 +210,14 @@ test("a form from the browser is whole or not there, also when somebody changed 
   const kept = new Map();
   const store = { getItem: (k) => kept.get(k) ?? null, setItem: (k, v) => kept.set(k, v), removeItem: (k) => kept.delete(k) };
   Object.assign(globalThis, { sessionStorage: store, localStorage: store });
-  const form = { goal: "Book a dentist.", due: "2026-11-20", who: "iris", limit: "2", request: "r-1", asked: ["m-1"], made: "j-1", until: null, sent: "2026-11-20 Book a dentist.", shown: "2026-11-20 Book a dentist." };
+  const form = { goal: "Book a dentist.", due: "2026-11-20", who: "iris", picked: true, limit: "2", request: "r-1", asked: ["m-1"], made: "j-1", until: null, sent: "2026-11-20 Book a dentist.", shown: "2026-11-20 Book a dentist." };
   keepForm("job/new", form);
   assert.deepEqual(formOf("job/new"), form);
+  // Only the person gives the job to a program: also not a form of an older Iris, before it went out.
+  for (const who of ["claude-code", "codex"]) for (const picked of [undefined, true, "true", 1]) for (const sent of [undefined, form.sent]) {
+    kept.set("iris.job.job/new", JSON.stringify({ ...form, who, picked, sent }));
+    assert.equal(formOf("job/new").who, picked === true || sent ? who : undefined, `${who} ${picked} ${sent}`);
+  }
   // Each part of a good form gets each of these values, and the text of it is cut at each place.
   const odd = ["codex; touch x #", "codex", null, 0, 1, true, "", "x", [], [null], [1], [{}], [{ goal: 1, due: null }], [{ goal: "a", due: 2 }], [{ goal: "a" }], [[]], {}, { goal: "a" }];
   const text = (v) => typeof v === "string";

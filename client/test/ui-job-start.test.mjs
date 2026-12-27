@@ -662,6 +662,17 @@ test("who does it is Iris until the person says another one, and the choice of t
   await end(page);
 });
 
+test("a form of an older Iris that chose Claude Code by itself: the job is for Iris, and the words stay", async () => {
+  const { page, at } = await start(DESKTOP, { model: null });
+  await page.evaluate(() => sessionStorage.setItem("iris.job.job/new", JSON.stringify({ goal: "Book a dentist.", request: "r-1", who: "claude-code" })));
+  await page.reload();
+  await says(page, "Iris needs an API key");
+  assert.equal(await goal(page).inputValue(), "Book a dentist.");
+  await button(page, "Start the job").click({ force: true });
+  assert.equal(at.calls.length, 0);
+  await end(page);
+});
+
 test("from a thing, a start that did not end goes on with the same job", async () => {
   let bad = true;
   const { page, paths } = await start(DESKTOP, { fail: ({ path, sends }) => (bad && sends && path !== "jobs" ? 500 : 0) }, "give/c-311");

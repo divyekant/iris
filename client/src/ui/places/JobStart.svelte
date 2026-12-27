@@ -244,7 +244,7 @@
       {#if off}
         <div class="box look"><b>Iris cannot do it now</b><span>{lacks(model.data)} <Way label="Add a key in Settings" act={() => open("model", { place: "settings", list: "" })} /></span></div>
       {/if}
-      <Choice label="Who does it" value={who} options={WHO} still={busy} act={(v) => set({ who: v })} />
+      <Choice label="Who does it" value={who} options={WHO} still={busy} act={(v) => set({ who: v, picked: true })} />
       {#if who === "iris"}
         <Input label="The AI costs you at most, in USD" kind="number" why={bad.limit} still={busy} note="This is the cost of the work, not of what you buy. The job stops at this amount and asks you." bind:value={() => limit, (v) => set({ limit: v })} />
       {:else}
