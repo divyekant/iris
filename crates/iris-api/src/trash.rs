@@ -4,7 +4,7 @@
 //! engine applies it at its next step, as each approved action.
 
 use iris_apply::Restored;
-use iris_changeset::{format_changeset_id, parse_changeset_id, Verb, ONLY_ONE};
+use iris_changeset::{format_changeset_id, parse_changeset_id, Verb, DELETED_DRAFT, ONLY_ONE};
 use iris_store::{format_id, parse_id, Kind, Store};
 use rusqlite::{Connection, OptionalExtension};
 use serde::Deserialize;
@@ -12,7 +12,6 @@ use serde_json::{json, Map, Value};
 
 use crate::{verbs::approve_in, Error, Result};
 
-const WHY: &str = "You deleted the draft.";
 /// The mirror has no message of the draft, or more than one.
 pub const NOT_SEEN: &str =
     "Iris does not see this draft in your mailbox yet. Try again in a minute.";
@@ -78,11 +77,14 @@ pub fn delete(store: &Store, id: &str, b: &DeleteBody, now_ms: i64) -> Result<Op
         };
         let message = iris_changeset::draft_message(c, draft)?;
         if let Some(m) = message {
+            // An undo has two steps. After the first one the draft is not in the
+            // trash, and the second one can still wait.
+            let first = earlier(c, m.message)?;
+            if matches!(first, Some((_, true))) {
+                return Err(refuse(COMES_BACK));
+            }
             if iris_changeset::draft_trashed(c, draft)? {
-                return match earlier(c, m.message)? {
-                    Some((_, true)) => Err(refuse(COMES_BACK)),
-                    first => Ok(answer(first.and_then(|(cs, _)| cs))),
-                };
+                return Ok(answer(first.and_then(|(cs, _)| cs)));
             }
         }
         if iris_changeset::draft_version(c, draft)?.as_deref() != Some(b.version.as_str()) {
@@ -95,12 +97,18 @@ pub fn delete(store: &Store, id: &str, b: &DeleteBody, now_ms: i64) -> Result<Op
             return Err(refuse(NOT_SEEN));
         };
         let target = format_id(Kind::Message, m.message);
-        let (cs, _) = approve_in(c, &[&target], Verb::Trash, &Map::new(), WHY, now_ms).map_err(
-            |e| match e {
-                iris_changeset::Error::Store(_) => e,
-                e => refuse(&e.to_string()),
-            },
-        )?;
+        let (cs, _) = approve_in(
+            c,
+            &[&target],
+            Verb::Trash,
+            &Map::new(),
+            DELETED_DRAFT,
+            now_ms,
+        )
+        .map_err(|e| match e {
+            iris_changeset::Error::Store(_) => e,
+            e => refuse(&e.to_string()),
+        })?;
         Ok(answer(Some(cs)))
     });
     match (done, refused.into_inner()) {

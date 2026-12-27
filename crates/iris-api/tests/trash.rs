@@ -584,6 +584,80 @@ async fn an_undo_after_the_trash_is_empty_says_so() {
     assert!(no["error"].as_str().unwrap().contains("any more"), "{no}");
 }
 
+/// The undo of a delete has two steps. After the first one the draft is out of
+/// the trash. A delete before the second one waits for it.
+#[tokio::test]
+async fn a_delete_waits_for_both_steps_of_the_undo() {
+    for b in both("steps") {
+        let id = b.draft();
+        b.sync();
+        let (_, v) = b.delete().await;
+        b.step();
+        assert_eq!(b.restore(&v["changeset"]).await.0, StatusCode::OK);
+        let open = || b.ids("SELECT id FROM changeset_action WHERE state = 'approved' ORDER BY id");
+        // The engine can stop between the two steps.
+        let mut renew = || Some(TOKEN.to_string());
+        let mut token = Token {
+            token: TOKEN.into(),
+            renew: &mut renew,
+            refused: false,
+        };
+        iris_apply::apply(&b.store, &*b.mail, &mut token, 1, open()[0]).unwrap();
+        assert!(!b.trashed(&id));
+        assert_eq!(open().len(), 1, "the second step waits");
+        let all = b.ids("SELECT id FROM changeset");
+        let (code, no) = b.delete().await;
+        assert_eq!(code, StatusCode::CONFLICT, "{no}");
+        assert!(
+            no["error"]
+                .as_str()
+                .unwrap()
+                .contains("brings the draft back"),
+            "{no}"
+        );
+        assert_eq!(b.ids("SELECT id FROM changeset"), all);
+        b.step();
+        assert!(open().is_empty());
+        assert_eq!(b.restore(&v["changeset"]).await.0, StatusCode::OK);
+        assert_eq!(b.delete().await.0, StatusCode::OK);
+        b.step();
+        assert!(b.trashed(&id));
+    }
+}
+
+/// A mail with the `Message-ID` of the draft goes to the trash from its own
+/// page, and then it is gone. The Undo of the draft does not touch its delete.
+#[tokio::test]
+async fn an_undo_does_not_take_the_delete_of_a_mail_that_is_gone() {
+    let b = gmail("gone-other");
+    b.draft();
+    b.sync();
+    let other = b.ids(
+        "SELECT ml.message_id FROM message_label ml JOIN label l ON l.id = ml.label_id
+         WHERE l.provider_id = 'INBOX' ORDER BY 1 LIMIT 1",
+    )[0];
+    b.store
+        .write(|tx| {
+            tx.execute(
+                "INSERT OR REPLACE INTO header(message_id, from_addr, message_id_hdr)
+                 SELECT ?1, 'owner@example.com', message_id_hdr FROM draft",
+                [other],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+    let (state, _, action) = b.submit(Verb::Trash, &format!("m-{other}"), json!({}));
+    assert_eq!(state, "proposed");
+    let cs = b.ids("SELECT max(id) FROM changeset")[0];
+    b.store
+        .write(|tx| Ok(tx.execute("UPDATE message SET gone_at = 1 WHERE id = ?1", [other])?))
+        .unwrap();
+    let id = json!(iris_changeset::format_changeset_id(cs));
+    assert_eq!(b.restore(&id).await.0, StatusCode::NOT_FOUND);
+    let approved = b.ids("SELECT id FROM changeset_action WHERE state = 'approved'");
+    assert_eq!(approved, [action]);
+}
+
 /// Undo while the apply writes: the engine says to wait, and a later try
 /// brings the draft back.
 #[tokio::test]

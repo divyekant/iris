@@ -8,6 +8,10 @@ use crate::Result;
 /// The reason of a change or a send of a draft in the trash.
 pub const IN_TRASH: &str = "The draft is in the trash.";
 
+/// The reason of the changeset that deletes a draft from its page. It says that
+/// the changeset is about the draft, also when its message is gone.
+pub const DELETED_DRAFT: &str = "You deleted the draft.";
+
 /// True in SQL if the header row `h` has the `Message-ID` of the draft row
 /// `d`. One of them can have the angle brackets and the other one not.
 pub const SAME_ID: &str =

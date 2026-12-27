@@ -1,6 +1,6 @@
 //! The undo of a ledger entry (specification 2, section 7.4).
 
-use iris_changeset::{ActionId, Author, AuthorKind, Verb, ONLY_ONE, SAME_ID};
+use iris_changeset::{ActionId, Author, AuthorKind, Verb, DELETED_DRAFT, ONLY_ONE, SAME_ID};
 use iris_store::Store;
 use rusqlite::{params, Connection, OptionalExtension};
 
@@ -113,11 +113,11 @@ pub fn restore_draft(
     now_ms: i64,
 ) -> Result<Option<Restored>> {
     start(store, 0, |c| {
-        type Row = (i64, bool, Option<String>, Option<i64>, Option<String>);
+        type Row = (i64, bool, bool, Option<String>, Option<i64>, Option<String>);
         let found: Option<Row> = c
             .query_row(
                 &format!(
-                    "SELECT am.message_id, m.gone_at IS NOT NULL, a.state, l.id, l.state
+                    "SELECT am.message_id, m.gone_at IS NOT NULL, cs.why IS ?3, a.state, l.id, l.state
                  FROM changeset cs JOIN changeset_action a ON a.changeset_id = cs.id
                  JOIN action_message am ON am.action_id = a.id
                  JOIN message m ON m.id = am.message_id
@@ -128,17 +128,31 @@ pub fn restore_draft(
                  WHERE cs.id = ?1 AND d.id = ?2 AND cs.author_kind = 'person'
                    AND a.verb = 'trash' AND {ONLY_ONE}"
                 ),
-                [changeset, draft],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+                params![changeset, draft, DELETED_DRAFT],
+                |r| {
+                    Ok((
+                        r.get(0)?,
+                        r.get(1)?,
+                        r.get(2)?,
+                        r.get(3)?,
+                        r.get(4)?,
+                        r.get(5)?,
+                    ))
+                },
             )
             .optional()?;
-        let Some((message, gone, state, ledger, entry)) = found else {
+        let Some((message, gone, page, state, ledger, entry)) = found else {
             return Ok(None);
         };
         // Another mail can have the same `Message-ID`: its delete is not the
-        // one of the draft.
+        // one of the draft. The mirror cannot tell for a message that is gone, so
+        // only a delete from the page of the draft counts then.
         let now = iris_changeset::draft_message(c, draft)?;
-        if !gone && now.is_none_or(|n| n.message != message) {
+        if if gone {
+            !page
+        } else {
+            now.is_none_or(|n| n.message != message)
+        } {
             return Ok(None);
         }
         let newer: bool = c.query_row(
@@ -176,6 +190,7 @@ pub fn restore_draft(
             .optional()?;
         Ok(Some(match moved {
             Some(true) => Restored::Done,
+            Some(false) if now.is_some_and(|n| !n.trashed) => Restored::Done,
             Some(false) => Restored::Gone,
             None if now.is_some_and(|n| n.trashed) => Restored::Elsewhere,
             None => Restored::Done,

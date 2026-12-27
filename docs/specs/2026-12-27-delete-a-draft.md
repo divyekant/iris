@@ -149,7 +149,12 @@ Else:
    in the trash of your mailbox any more."
 
 A delete while the undo of the last one is open gives 409, "Iris brings the draft
-back now. Try again in a minute."
+back now. Try again in a minute." The undo has two steps, and the draft is out of
+the trash after the first one. The answer is the same until the second one ends.
+
+The mirror does not tell if a message that is gone was the draft or another mail
+with its `Message-ID`. So for such a message, only a changeset that this endpoint
+made counts: its reason is "You deleted the draft."
 
 ### 4. Outlook
 
@@ -239,6 +244,8 @@ No library applies.
 | Restore while the apply writes | 409, and a later try works | API test |
 | Undo after the person emptied the trash | 409 with the reason, no action | API test |
 | Undo of a changeset that also has other mail | 404, and the other delete stays | API test |
+| A delete between the two steps of an undo | 409, and no new changeset | API test |
+| Undo of the delete of another mail with the same `Message-ID`, and that mail is gone | 404, and the other delete stays | API test |
 | An old Undo after a second delete | 409, and the second delete stays | API test |
 | A `Message-ID` with angle brackets in the header row and without them in the draft row | The same ID | API test, with the header row as understanding writes it |
 | A newer message in the trash with the `Message-ID` of a live draft | The message with `DRAFT` is the message of the draft | changeset test |
