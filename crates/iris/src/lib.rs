@@ -2652,8 +2652,15 @@ pub fn app(store: Arc<Store>, auth: Arc<iris_api::Auth>) -> axum::Router {
             .ok_or("the sessions of the engine did not start")?
             .run_api(job, limit, unstarted)
     });
-    let calls = sign_in::imap::calls(store.clone());
-    iris_api::router_with_engine(store, auth, connect, run, calls).merge(iris_web::router())
+    // The redirect of a mail provider has no bearer token: its proof is the
+    // `state` of the sign-in.
+    let sign_ins = Arc::new(sign_in::provider::SignIns::new(store.clone(), auth.addr()));
+    let calls = sign_in::provider::calls(sign_ins.clone());
+    let calls = calls.merge(sign_in::imap::calls(store.clone()));
+    let callback = sign_in::provider::callback(sign_ins);
+    iris_api::router_with_engine(store, auth.clone(), connect, run, calls)
+        .merge(iris_api::with_no_token(auth, callback))
+        .merge(iris_web::router())
 }
 
 /// The API has no TLS, so only this machine may connect (specification 2,

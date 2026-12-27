@@ -24,7 +24,9 @@ Each user makes an own app registration, as for Google:
 
 1. The registration is a public client (no client secret) of the type
    "Mobile and desktop applications", with the redirect URI
-   `http://localhost` [1][2].
+   `http://localhost/oauth/callback` [1][2]. Microsoft ignores the port, but
+   it compares the path. An earlier version of this record gave the address
+   with no path, which does not match.
 2. The account type is "Accounts in any organizational directory and
    personal Microsoft accounts". With it, Iris uses the tenant `common`,
    for an Outlook.com account and for a work or school account [3].
@@ -42,8 +44,10 @@ The code (`iris_auth::Client::microsoft`) does these checks:
 - The client ID and the tenant are GUIDs (the tenant can also be
   `common`), so a wrong value cannot move the endpoints to another host.
 - The redirect URI is `http://localhost:<port>/oauth/callback`. Microsoft
-  ignores the port of a `localhost` redirect [2]. The listener binds
-  `127.0.0.1` only.
+  ignores the port of a `localhost` redirect, and the path must match [2]. The
+  listener of the command binds `127.0.0.1` only. A sign-in from the page
+  comes back to the port of the engine
+  (`docs/specs/2026-12-27-sign-in-from-the-page.md`).
 - Each code exchange and each refresh that names a `scope` must hold
   `Mail.ReadWrite`, `Mail.Send` and `MailboxSettings.Read`. Else the
   sign-in fails with
@@ -90,7 +94,7 @@ account has no tenant.
    Microsoft Entra ID tenant - Multitenant) and personal Microsoft accounts
    (e.g. Skype, Xbox)".
 5. Redirect URI: select the platform "Public client/native (mobile &
-   desktop)" and type `http://localhost`.
+   desktop)" and type `http://localhost/oauth/callback`.
 6. Click Register.
 7. On the Overview page, copy the "Application (client) ID".
 

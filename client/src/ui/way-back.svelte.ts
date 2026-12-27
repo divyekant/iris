@@ -2,7 +2,7 @@
 // The engine says for each decision if there is a way back, and gives the call. So nothing here guesses.
 import { untrack } from "svelte";
 import { barred, get, own, quick, silence, type Decided, type DecisionPage, type LedgerEntry } from "../api";
-import { before, entryOf, nameOf, outcome, pageOf, refusal, wayOf, words, type Press } from "./decided";
+import { before, nameOf, outcome, pageOf, refusal, wayOf, words, type Press } from "./decided";
 import { forgo } from "./hold.svelte.ts";
 import { BACK, live, moment, wake } from "./load.svelte.ts";
 import { change } from "./motion";
@@ -30,7 +30,7 @@ async function decisions(fits: (d: Decided) => boolean, since: string): Promise<
 /** The engine took a change of a thing. It undoes that at its next step, so the thing is back a moment later. */
 async function applied(d: Decided): Promise<boolean> {
   for (let i = 0; i < 10; i++) {
-    const { state } = await get<LedgerEntry>(`ledger/${entryOf(d)}`).catch(() => ({ state: "" }));
+    const { state } = await get<LedgerEntry>(`ledger/${d.entry}`).catch(() => ({ state: "" }));
     if (state === "undone") return true;
     await wait(1000);
   }
@@ -40,7 +40,7 @@ async function applied(d: Decided): Promise<boolean> {
 /** What the engine has of `d` after a press with no sure answer. For a change of a thing, `runs` says that the engine has the undo. */
 async function found(d: Decided): Promise<"runs" | ReturnType<typeof outcome>> {
   if (d.kind === "item") {
-    const { state, undo_open } = await get<LedgerEntry>(`ledger/${entryOf(d)}`);
+    const { state, undo_open } = await get<LedgerEntry>(`ledger/${d.entry}`);
     if (state === "undone" || undo_open) return "runs";
   }
   return outcome(d, await decisions((x) => words(x) === words(d), d.at));
