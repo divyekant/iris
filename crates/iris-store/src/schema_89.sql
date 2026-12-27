@@ -1,4 +1,4 @@
--- Migration 88: the sync tries the mails that it could not get again
+-- Migration 89: the sync tries the mails that it could not get again
 -- (specification 1, section 4.7).
 -- The time (ms) of the last such try of each mail.
 CREATE TABLE IF NOT EXISTS missing_try (
