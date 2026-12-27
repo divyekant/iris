@@ -334,6 +334,28 @@ fn no_old_address_stays_while_a_move_runs() {
         assert_eq!(seen(), [None], "{verb}, refused");
         assert_eq!((b.link(m), b.outlook_link(m)), (before.clone(), before));
     }
+    // Another program moved the mail after the read of step 2, so the stored address is old when
+    // the call starts. The refusal brings the address of now. A read that fails leaves the
+    // address to the next sync.
+    b.store
+        .write(|tx| {
+            Ok(tx.execute_batch(&format!(
+                "CREATE TRIGGER other_program AFTER INSERT ON ledger
+                   BEGIN UPDATE message SET web_link = 'https://old.example/' WHERE id = {m}; END;"
+            ))?)
+        })
+        .unwrap();
+    for read in [0, 400] {
+        let a = b.approved("trash", "{}", &[m]);
+        let refused = [(0, None), (0, None), (0, None), (400, None), (read, None)];
+        b.fake.fail_next(&refused);
+        failed(b.apply(a));
+        let want = match read {
+            0 => b.outlook_link(m),
+            _ => Some("https://old.example/".to_string()),
+        };
+        assert_eq!(b.link(m), want);
+    }
 }
 
 /// Each verb changes Outlook, the undo returns it, and the mirror has the

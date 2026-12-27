@@ -1134,8 +1134,9 @@ impl<'a, 'b> Run<'a, 'b> {
                 }
                 // Gmail can have applied the call: read, never call again.
                 Err(e) if e.write_result_unknown() => return self.recover(ledger),
-                // A clear refusal, or a second 401: no later call. Nothing moved, so each
-                // address is right.
+                // A clear refusal, or a second 401: no later call. Iris moved nothing, so each
+                // address comes back. The refusal can come from a move of another program, so the
+                // reads give the address of now. If a read fails, the next sync brings that move.
                 Err(e) => {
                     self.store.write(|tx| {
                         for (id, link) in &links {
@@ -1143,6 +1144,9 @@ impl<'a, 'b> Run<'a, 'b> {
                         }
                         Ok(())
                     })?;
+                    if moves {
+                        self.mirror_read(&live);
+                    }
                     return self.end(ledger, Some(e.to_string()));
                 }
             }
