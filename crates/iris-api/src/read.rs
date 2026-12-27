@@ -870,13 +870,16 @@ pub(crate) fn message_in(c: &Connection, row: i64) -> rusqlite::Result<Option<Me
 }
 
 /// The path of the raw source (RFC 5322) of one message, or `None` if the
-/// message or its content file is not there. Iris does not have a mail with no
-/// `fetched_at`: its old file can be damaged (spec 1 section 4.8).
+/// message or its content file is not there.
 pub fn raw(store: &Store, id: &str) -> Result<Option<PathBuf>> {
     let row = row_of(id, Kind::Message)?;
     let sha: Option<String> = store.read(|c| {
         Ok(c.query_row(
-            "SELECT content_sha256 FROM message WHERE id = ?1 AND fetched_at IS NOT NULL",
+            concat!(
+                "SELECT ",
+                iris_store::content_sha!("m"),
+                " FROM message m WHERE m.id = ?1"
+            ),
             [row],
             |r| r.get(0),
         )

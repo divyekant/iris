@@ -32,7 +32,7 @@ pub enum Error {
     /// [`Seen`] is what the call read: the state of the message, the
     /// sender kind and the other inputs.
     Model(iris_model::Error, Vec<i64>, Box<Seen>),
-    /// The message is not in the store, or it has no content file.
+    /// The message is not in the store, or Iris does not have its content.
     NoMessage(i64),
     /// A finished item is not valid: a defect of the engine. Nothing of
     /// step 8 is written.
@@ -1028,16 +1028,17 @@ fn read_raw(path: &std::path::Path) -> Result<(Vec<u8>, bool, bool)> {
 
 fn read_row(store: &Store, message: i64) -> Result<Row> {
     let row = store.read(|c| {
-        let r = c
+        let r: Option<(Row, bool)> = c
             .query_row(
                 "SELECT m.account_id, m.thread_id, m.content_sha256, m.internal_date,
                         m.gone_at IS NOT NULL, a.address, m.tries, m.retry_at,
                         EXISTS (SELECT 1 FROM json_each(coalesce(m.hostile, '[]')) WHERE value = 'phishing'),
-                        a.provider, m.released
+                        a.provider, m.released,
+                        m.gone_at IS NULL AND m.content_sha256 IS NOT NULL AND m.fetched_at IS NULL
                  FROM message m JOIN account a ON a.id = m.account_id WHERE m.id = ?1",
                 [message],
                 |r| {
-                    Ok(Row {
+                    let row = Row {
                         account: r.get(0)?,
                         thread: r.get(1)?,
                         sha: r.get(2)?,
@@ -1053,11 +1054,16 @@ fn read_row(store: &Store, message: i64) -> Result<Row> {
                             .get::<_, Option<String>>(10)?
                             .and_then(|j| serde_json::from_str(&j).ok())
                             .unwrap_or_default(),
-                    })
+                    };
+                    Ok((row, r.get(11)?))
                 },
             )
             .optional()?;
-        let Some(mut row) = r else { return Ok(None) };
+        // A damaged file that waits for a new fetch is no content
+        // (`iris_store::content_sha`): each run and each check waits too.
+        let Some((mut row, false)) = r else {
+            return Ok(None);
+        };
         let mut st = c.prepare_cached(
             "SELECT l.provider_id FROM message_label ml JOIN label l ON l.id = ml.label_id
              WHERE ml.message_id = ?1",

@@ -230,14 +230,18 @@ gets its saved status again.
   keeps the state: the next sync tries again. A refusal changes the state only
   while the stored sign-in is the one that failed, so a new sign-in in the
   meantime keeps its state.
-- A message that gives an error that a new try does not fix (a bad answer,
-  or HTTP 400) does not stop the sync. The engine records the message in the
-  sync log with the kind `fetch`, keeps it as "known, not fetched", and
-  continues. A later sync tries each such message again, after its
-  incremental part. No part of a sync tries one message more than one time in an
-  hour, also not after a change of its labels (table `missing_try`). After
-  an error that stops the sync here, the next sync tries the messages that this
-  one did not reach. A refused token (HTTP 401) does not count as a try. A new
+- One message never stops the sync. A failed read is of the message when a new
+  try does not fix it (a bad answer, or HTTP 400), and also when the provider
+  still answers another call after the error (for example HTTP 410). After a
+  network error, the engine first tries the message one more time. The engine
+  records the message in the sync log with the kind `fetch`, keeps it as
+  "known, not fetched", and continues. An error of the provider, of the network
+  or of the local disk stops the sync, and the next sync starts at the same
+  place.
+- A later sync tries each such message again, after its incremental part. No
+  part of a sync tries one message more than one time in an hour, also not
+  after a change of its labels (table `missing_try`). An error that stops the
+  sync does not count as a try. A new
   failure adds no row to the log. Verify (section 4.8) also finds the message
   and fetches it again. `GET /api/status` counts these messages for each
   account (`missing`), so the client never says "Up to date" while one is
@@ -278,8 +282,10 @@ content:
 8. For each message that is not gone, read its content file and compute the
    SHA-256 hash. A missing file, or a hash that is not `content_sha256`, is a
    difference. Fetch the message again to repair the file. If that fails, the
-   message is "known, not fetched" again (section 4.7), and the API gives
-   no source and no file of the message until a new fetch. If a fetch gets
+   message is "known, not fetched" again (section 4.7), and no reader
+   opens the damaged file until a new fetch: the API gives no source and no
+   file of the message, understanding and its checks wait, and the export has
+   no file for it. If a fetch gets
    an error that stops each fetch (for example HTTP 401), start no more
    fetches. Save the result, then give the error to the caller.
 9. Print each difference, and the total. Save the result in the sync log.

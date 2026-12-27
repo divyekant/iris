@@ -87,7 +87,7 @@ fn read_all(s: &Store) {
                  AND NOT EXISTS (SELECT 1 FROM message_label ml JOIN label l ON l.id = ml.label_id
                                  WHERE ml.message_id = m.id AND l.provider_id = 'DRAFT');
              CREATE TEMP TABLE checks AS SELECT message_id FROM link_check;
-             UPDATE message SET content_sha256 = (SELECT sha FROM raw WHERE raw.id = message.id)
+             UPDATE message SET fetched_at = 1, content_sha256 = (SELECT sha FROM raw WHERE raw.id = message.id)
                WHERE id IN (SELECT id FROM was);
              DROP TABLE raw;
              -- The test state stays: the same link checks and understanding.
@@ -561,7 +561,7 @@ async fn a_reply_to_old_mail_reads_reply_to_from_the_raw_content() {
         .unwrap();
     s.write(|tx| {
         Ok(tx.execute(
-            "UPDATE message SET content_sha256 = ?1 WHERE id = 2",
+            "UPDATE message SET content_sha256 = ?1, fetched_at = 1 WHERE id = 2",
             [&sha],
         )?)
     })
@@ -581,6 +581,16 @@ async fn a_reply_to_old_mail_reads_reply_to_from_the_raw_content() {
     // does not open. It does not give `From` in place of the `Reply-To`.
     s.write(|tx| Ok(tx.execute_batch("UPDATE header SET reply_to = NULL WHERE message_id = 2")?))
         .unwrap();
+    // The same with a damaged file that waits for a new fetch.
+    for (sql, want) in [
+        ("fetched_at = NULL", StatusCode::CONFLICT),
+        ("fetched_at = 1", StatusCode::OK),
+    ] {
+        let sql = format!("UPDATE message SET {sql} WHERE id = 2");
+        s.write(|tx| Ok(tx.execute_batch(&sql)?)).unwrap();
+        let (code, v) = call(&s, "GET", "/api/threads/t-1/reply", None).await;
+        assert_eq!(code, want, "{v}");
+    }
     std::fs::remove_file(s.content_path(&sha).unwrap()).unwrap();
     let (code, v) = call(&s, "GET", "/api/threads/t-1/reply", None).await;
     assert_eq!(code, StatusCode::CONFLICT, "{v}");

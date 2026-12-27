@@ -232,6 +232,27 @@ fn a_missing_raw_message_fails_the_export() {
     assert_eq!(iris_api::export(&store, &dest.0).unwrap().files, 3);
 }
 
+/// A damaged file that verify could not repair (spec 1 section 4.8): Iris does
+/// not have the mail, and the export says so. It gives no damaged file as mail.
+#[test]
+fn a_mail_that_is_not_fetched_has_no_file_in_the_export() {
+    let dir = temp("damaged");
+    let dest = temp("damaged-out");
+    let store = Store::open(&dir.0).unwrap();
+    let shas = mailbox(&store, 2);
+    exec(
+        &store,
+        "UPDATE message SET fetched_at = NULL WHERE content_sha256 = ?1",
+        [&shas[0]],
+    );
+    fs::write(store.content_path(&shas[0]).unwrap(), b"bad").unwrap();
+    let n = iris_api::export(&store, &dest.0).unwrap();
+    assert_eq!((n.messages, n.files), (2, 1));
+    let messages = lines(&dest.0.join("messages.jsonl"));
+    let files: Vec<bool> = messages.iter().map(|m| m["file"].is_null()).collect();
+    assert_eq!(files, [true, false]);
+}
+
 /// #819: each message line says if the message is hostile mail, so that a
 /// tool that reads the export can tell the items of hostile mail.
 #[test]

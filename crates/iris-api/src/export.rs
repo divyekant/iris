@@ -34,7 +34,7 @@ fn line(out: &mut impl Write, v: &impl serde::Serialize) -> io::Result<()> {
 /// - `items.jsonl`: one item document of the open model on each line.
 /// - `messages.jsonl`: one message on each line, as `/api/messages/{id}`
 ///   gives it, with `file`: the path of its raw message in the export, or
-///   `null` when the message has no content (`content_sha256` is null), and
+///   `null` when the message has no content (Iris does not have it), and
 ///   `hostile_mail`: `true` if the message has a hostile mark, the label
 ///   SPAM or a hostile sender. The other reads of the API hide the items of
 ///   such a message; the export keeps them, and `items` of the message names
@@ -112,7 +112,8 @@ fn write(store: &Store, dest: &Path) -> iris_store::Result<Exported> {
             n.items += 1;
         }
         let mut st = tx.prepare(&format!(
-            "SELECT m.id, m.content_sha256, {} FROM message m ORDER BY m.id",
+            "SELECT m.id, {}, {} FROM message m ORDER BY m.id",
+            iris_store::content_sha!("m"),
             iris_store::hostile_mail!()
         ))?;
         let mut links = tx.prepare(

@@ -903,6 +903,39 @@ fn drafts_and_sent_copies_are_not_pending() {
     assert!(b.understood(last));
 }
 
+/// The state after verify finds a damaged content file and cannot fetch the
+/// mail again (spec 1 section 4.8): no run and no check reads the file, and
+/// no queue forgets the mail. After the new fetch, the run reads it.
+#[test]
+fn a_damaged_file_waits_for_a_new_fetch() {
+    let b = store("damaged");
+    b.model(false, None);
+    let m = b.add("1", "a", 1, &["INBOX"]);
+    let other = b.add("2", "b", 2, &["INBOX"]);
+    let set = |sql: &str| b.store.write(|tx| Ok(tx.execute_batch(sql)?)).unwrap();
+    set(&format!(
+        "UPDATE message SET fetched_at = NULL WHERE id = {m};
+         INSERT INTO fixed_due(message_id) VALUES ({m});"
+    ));
+    let queues = || {
+        b.col(&format!(
+            "SELECT (SELECT count(*) FROM link_check WHERE message_id = {m})
+               + (SELECT count(*) FROM fixed_due WHERE message_id = {m})"
+        ))
+    };
+    assert_eq!(queues(), Some(2));
+    assert_eq!(batch::estimate(&b.store, NOW).unwrap().messages, 1);
+    let r = b.run(&Limits::default()).unwrap();
+    assert_eq!((r.stop.as_deref(), r.messages), (Some("done"), 1));
+    assert!(b.understood(other) && !b.understood(m));
+    assert_eq!(queues(), Some(2));
+
+    set(&format!("UPDATE message SET fetched_at = 1 WHERE id = {m}"));
+    assert_eq!(b.run(&Limits::default()).unwrap().messages, 1);
+    assert!(b.understood(m));
+    assert_eq!(queues(), Some(0));
+}
+
 #[test]
 fn the_estimate_counts_each_message_and_changes_nothing() {
     let b = store("estimate");
