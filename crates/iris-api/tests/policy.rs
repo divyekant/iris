@@ -353,6 +353,28 @@ async fn a_rule_of_the_page_goes_into_the_file() {
         let (code, e) = add(bad.clone(), json!(null)).await;
         assert_eq!(code, StatusCode::BAD_REQUEST, "{bad}: {e}");
     }
+    // A null is not "no condition": such a rule would be wider than its text.
+    let mut nulls = vec![with("verbs", json!(null)), with("when", json!(null))];
+    for key in [
+        "sender",
+        "sender_kind",
+        "label",
+        "record_type",
+        "commitment_kind",
+        "author",
+        "older_than_days",
+        "recipients",
+    ] {
+        nulls.push(with("when", json!({ "form": "feed", key: null })));
+    }
+    nulls.push(with(
+        "when",
+        json!({ "sender": "@b.example", "form": null }),
+    ));
+    for bad in nulls {
+        let (code, e) = add(bad.clone(), json!(null)).await;
+        assert_eq!(code, StatusCode::BAD_REQUEST, "{bad}: {e}");
+    }
     let (_, e) = add(allow(json!(["send"])), json!(null)).await;
     assert!(
         e["error"]

@@ -168,7 +168,7 @@ specification 2, section 6.2 allows. All other input gets a 400, and nothing cha
 
 | Input or event | Result | Test |
 |---|---|---|
-| A field with a typo, `id` or `job` in the body, `send` as a verb, no condition | 400 | API test |
+| A field with a typo, `id` or `job` in the body, `send` as a verb, no condition, a null in place of a value | 400 | API test |
 | A name with a line break, `"""`, `#` or `]]` | Refused (line break), or written as a TOML text that reads back the same. | property test |
 | A label or a sender with quotes or other alphabets | As above. | property test |
 | Each form of the file: `[[rule]]`, inline array, `[rule.when]`, dotted keys, comments at each place | The new policy is the expected one. Each comment outside the changed fields stays, in order. | property test on edits |

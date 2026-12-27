@@ -406,12 +406,23 @@ struct RawRule {
     job: Option<String>,
 }
 
+/// A field that is there has a value. JSON has `null`, and the file has no such
+/// thing: a null that counts as "no condition" makes a rule wider than its text.
+fn given<'de, D, T>(d: D) -> Result<Option<T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    T::deserialize(d).map(Some)
+}
+
 /// The fields of a rule that a person writes in the web client.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RawBody {
     name: String,
     effect: String,
+    #[serde(default, deserialize_with = "given")]
     verbs: Option<Vec<String>>,
     when: RawWhen,
 }
@@ -419,14 +430,23 @@ struct RawBody {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RawWhen {
+    #[serde(default, deserialize_with = "given")]
     form: Option<String>,
+    #[serde(default, deserialize_with = "given")]
     sender: Option<String>,
+    #[serde(default, deserialize_with = "given")]
     sender_kind: Option<String>,
+    #[serde(default, deserialize_with = "given")]
     label: Option<String>,
+    #[serde(default, deserialize_with = "given")]
     record_type: Option<String>,
+    #[serde(default, deserialize_with = "given")]
     commitment_kind: Option<String>,
+    #[serde(default, deserialize_with = "given")]
     author: Option<String>,
+    #[serde(default, deserialize_with = "given")]
     older_than_days: Option<i64>,
+    #[serde(default, deserialize_with = "given")]
     recipients: Option<String>,
 }
 
