@@ -325,6 +325,18 @@ test("the first page of Activity says that sending is off, also when another rea
       assert.equal(await page.locator(".list").getByText("Sending is off, so no mail leaves.", { exact: true }).count(), on ? 0 : count, JSON.stringify([on, halt, sends.length]));
       await page.close();
     }
+  // Another window stops the mails. Their rows stay, and no words above them speak of mails that wait.
+  const answers = { stop: STOP, outbox: { ...box(send(14), send(15)), sending: { on: false, since: null } } };
+  const page = await start(PHONE, "#/activity", answers);
+  const off = page.locator(".list").getByText("Sending is off, so no mail leaves.", { exact: true });
+  await off.waitFor();
+  for (const [left, count] of [[[send(15)], 1], [[], 0]]) {
+    answers.outbox = { ...answers.outbox, count: left.length, sends: left };
+    await later(page, 31_000);
+    assert.match(await row(page, "d-14").innerText(), /It does not wait any more/);
+    assert.equal(await off.count(), count);
+  }
+  await page.close();
 });
 
 test("long words and a small phone: nothing is cut or too wide", async () => {

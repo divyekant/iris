@@ -35,8 +35,8 @@
   );
 
   const why = $derived(reason(board.of("outbox")));
-  // Another reason can stand above the mails. Then this one still keeps each of them.
-  const off = $derived(!!sends.data && !sends.data.sending.on && why !== OFF);
+  // Another reason can stand above the mails. Then this one still keeps each mail that waits. A row can stay when its mail is gone.
+  const off = $derived(!!sends.data && !sends.data.sending.on && why !== OFF && board.of("outbox").some((row) => !row.calm));
   const known = $derived(!!(work.data && changes.data && sends.data));
   const title = $derived(board.empty && board.current ? "Nothing runs now." : known ? headline(board.of("asks"), board.of("outbox"), board.current) : NAMES.activity);
   // The newest steps, day by day. "What happened" is the title of today.
