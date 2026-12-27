@@ -316,7 +316,9 @@ async fn a_deleted_draft_goes_to_the_trash_and_comes_back() {
         let (state, why, _) = b.submit(Verb::Draft, "d-1", args);
         assert_eq!(state, "denied", "{why:?}");
 
-        assert_eq!(b.restore(cs).await, (StatusCode::OK, first.clone()));
+        let (code, starts) = b.restore(cs).await;
+        assert_eq!((code, &starts["changeset"]), (StatusCode::OK, cs));
+        assert_eq!(starts["back"], false);
         // The undo waits for its apply.
         let (code, v) = b.delete().await;
         assert_eq!(code, StatusCode::CONFLICT, "{v}");
@@ -324,7 +326,8 @@ async fn a_deleted_draft_goes_to_the_trash_and_comes_back() {
         b.step();
         assert!(!b.trashed(&id));
         let writes = b.writes();
-        assert_eq!(b.restore(cs).await, (StatusCode::OK, first.clone()));
+        let (code, back) = b.restore(cs).await;
+        assert_eq!((code, &back["back"]), (StatusCode::OK, &json!(true)));
         b.step();
         assert_eq!(b.writes(), writes, "it is back already");
         let (_, v) = b.call("GET", "/api/drafts/d-1", Value::Null).await;
@@ -681,6 +684,55 @@ async fn an_undo_does_not_take_the_delete_of_a_mail_that_is_gone() {
     assert_eq!(b.restore(&id).await.0, StatusCode::NOT_FOUND);
     let approved = b.ids("SELECT id FROM changeset_action WHERE state = 'approved'");
     assert_eq!(approved, [action]);
+}
+
+/// The same before the next sync: the engine cannot know it, so `back` is
+/// `false`. The provider does not have the draft, and the entry of the undo says
+/// that it moved nothing.
+#[tokio::test]
+async fn an_undo_that_the_provider_refuses_is_never_back() {
+    let b = gmail("empty-early");
+    let id = b.draft();
+    b.sync();
+    let (_, v) = b.delete().await;
+    b.step();
+    let message = b.mail.draft_raw(TOKEN, &id).unwrap().message.id;
+    let Fake::Gmail(fake) = &b.fake else {
+        unreachable!()
+    };
+    assert!(fake.delete_message(&message));
+    let (code, first) = b.restore(&v["changeset"]).await;
+    assert_eq!((code, &first["back"]), (StatusCode::OK, &json!(false)));
+    b.step();
+    let done = b.ids(
+        "SELECT lm.done FROM ledger_message lm JOIN ledger l ON l.id = lm.ledger_id
+         JOIN changeset_action a ON a.id = l.action_id WHERE a.verb = 'untrash'",
+    );
+    assert!(!done.contains(&1), "the entry of the undo moved nothing");
+    let (_, now) = b.call("GET", "/api/drafts/d-1", Value::Null).await;
+    assert_ne!(now["trashed"], Value::Null, "{now}");
+    iris_sync::sync(&b.store, &*b.mail, 1, TOKEN).unwrap();
+    let (code, no) = b.restore(&v["changeset"]).await;
+    assert_eq!(code, StatusCode::CONFLICT, "{no}");
+}
+
+/// The person takes the draft out of the trash in the mail program. The Undo of
+/// the delete then has nothing to do.
+#[tokio::test]
+async fn an_undo_of_a_draft_that_is_back_makes_no_call() {
+    for b in both("back") {
+        let id = b.draft();
+        b.sync();
+        let (_, v) = b.delete().await;
+        b.step();
+        b.move_there(&id, false);
+        b.sync();
+        let writes = b.writes();
+        let (code, done) = b.restore(&v["changeset"]).await;
+        assert_eq!((code, &done["back"]), (StatusCode::OK, &json!(true)));
+        b.step();
+        assert_eq!((b.writes(), b.trashed(&id)), (writes, false));
+    }
 }
 
 /// Undo while the apply writes: the engine says to wait, and a later try

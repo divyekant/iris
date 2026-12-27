@@ -42,9 +42,7 @@ pub use flags::{
     DRAFT_FLAGS,
 };
 pub use outbox::{cancel, cancel_draft, hold, send_of_draft, Cancel, CANCELLED};
-pub use trash::{
-    draft_message, draft_trashed, DraftMessage, DELETED_DRAFT, IN_TRASH, ONLY_ONE, SAME_ID,
-};
+pub use trash::{draft_message, draft_trashed, DraftMessage, IN_TRASH, ONLY_ONE, SAME_ID};
 pub use written::{
     draft_version, last_mark, send_written, write_mail, written_since, Mail, Press, Refusal,
     Written, DRAFT_CHANGED, MARK_MS, NEW_WARNINGS, WRITTEN,

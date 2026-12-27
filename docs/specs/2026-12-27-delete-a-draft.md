@@ -128,34 +128,34 @@ the delete gave, takes that delete back. A changeset that is no delete by the
 person of this draft alone gives 404: a changeset with other mail in it, or a
 delete of another mail with the same `Message-ID`. So no other mail comes back
 with the draft. Activity has the undo of such a changeset, and a delete of a
-draft that it moved to the trash gives `"changeset": null`. If the person deleted the draft again after it,
-the answer is 409, and nothing changes: an old Undo never touches a newer delete.
-Else:
+draft that it moved to the trash gives `"changeset": null`.
 
-1. An action that is still `approved` with no ledger entry: the engine
-   withdraws the changeset. Nothing went out. If the mirror has the draft in
-   the trash, the person moved it there: the answer is the 409 of step 5.
-2. An entry in `writing`: 409, "Iris deletes the draft now. Try again in a
-   minute."
-3. An applied entry: the undo of the entry (`iris_apply::undo`), as
-   `POST /api/ledger/{l-N}/undo` does.
-4. A delete that is back already: the answer is the same, and nothing changes.
-5. An applied entry that moved nothing, because the person moved the draft to
-   the trash in the mail program before the apply: 409, "Take the draft out of
-   the trash in your mail program." Iris undoes only what Iris did. The page
-   showed Undo for this delete, because Iris did not know it at the press.
+The state of the draft in the mirror decides. The first row that applies gives
+the answer:
 
-6. An applied entry that moved the draft, and the draft is not in the mailbox any
-   more, for example because the person emptied the trash: 409, "The draft is not
-   in the trash of your mailbox any more."
+| State | Result |
+|---|---|
+| The message of the delete is gone, and so is the draft | 409, "The draft is not in the trash of your mailbox any more." Nothing changes. With both gone, the mirror cannot tell which mail it was |
+| The person deleted the draft again in Iris after this delete | 409, and nothing changes: an old Undo never touches a newer delete |
+| The provider call of the delete goes out now | 409, "Iris deletes the draft now. Try again in a minute." |
+| An undo of this delete is open | 200 with `"back": false`. Nothing changes |
+| The draft is not in the trash | 200 with `"back": true`. A delete that waits is withdrawn |
+| The draft is in the trash, and the ledger entry of the delete moved it | The undo of the entry starts (`iris_apply::undo`), as `POST /api/ledger/{l-N}/undo` does. 200 with `"back": false` |
+| The draft is in the trash, and the delete did not move it there | 409, "Take the draft out of the trash in your mail program." A delete that waits is withdrawn |
+
+`back` is `false` until the engine did the undo, because the provider can have
+another state than the mirror. For example, the person emptied the trash a moment
+ago. The entry of the undo then moved nothing, and the draft stays "in the trash"
+in Iris until the next sync says that it is gone.
+
+The mirror has the labels of now and not their history. So if the person takes
+the draft out of the trash in the mail program and moves it there again, the Undo
+of the delete still brings it back. This is the meaning of the Undo: the draft
+that Iris deleted comes out of the trash. The undo in Activity has the same rule.
 
 A delete while the undo of the last one is open gives 409, "Iris brings the draft
 back now. Try again in a minute." The undo has two steps, and the draft is out of
 the trash after the first one. The answer is the same until the second one ends.
-
-The mirror does not tell if a message that is gone was the draft or another mail
-with its `Message-ID`. So for such a message, only a changeset that this endpoint
-made counts: its reason is "You deleted the draft."
 
 ### 4. Outlook
 
@@ -248,6 +248,8 @@ No library applies.
 | The person moves the draft to the trash in the mail program between the press and the apply, then presses Undo | The changeset is withdrawn, and 409: "Take the draft out of the trash in your mail program." | API test |
 | A delete between the two steps of an undo | 409, and no new changeset | API test |
 | Undo of the delete of another mail with the same `Message-ID`, and that mail is gone | 404, and the other delete stays | API test |
+| Undo after the person emptied the trash, before the next sync | 200 with `"back": false`. The entry of the undo moved nothing | API test |
+| Undo of a draft that the person took out of the trash in the mail program | 200 with `"back": true`, and no provider call | API test |
 | An old Undo after a second delete | 409, and the second delete stays | API test |
 | A `Message-ID` with angle brackets in the header row and without them in the draft row | The same ID | API test, with the header row as understanding writes it |
 | A newer message in the trash with the `Message-ID` of a live draft | The message with `DRAFT` is the message of the draft | changeset test |

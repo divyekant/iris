@@ -4,7 +4,7 @@
 //! engine applies it at its next step, as each approved action.
 
 use iris_apply::Restored;
-use iris_changeset::{format_changeset_id, parse_changeset_id, Verb, DELETED_DRAFT, ONLY_ONE};
+use iris_changeset::{format_changeset_id, parse_changeset_id, Verb, ONLY_ONE};
 use iris_store::{format_id, parse_id, Kind, Store};
 use rusqlite::{Connection, OptionalExtension};
 use serde::Deserialize;
@@ -12,6 +12,7 @@ use serde_json::{json, Map, Value};
 
 use crate::{verbs::approve_in, Error, Result};
 
+const WHY: &str = "You deleted the draft.";
 /// The mirror has no message of the draft, or more than one.
 pub const NOT_SEEN: &str =
     "Iris does not see this draft in your mailbox yet. Try again in a minute.";
@@ -97,18 +98,12 @@ pub fn delete(store: &Store, id: &str, b: &DeleteBody, now_ms: i64) -> Result<Op
             return Err(refuse(NOT_SEEN));
         };
         let target = format_id(Kind::Message, m.message);
-        let (cs, _) = approve_in(
-            c,
-            &[&target],
-            Verb::Trash,
-            &Map::new(),
-            DELETED_DRAFT,
-            now_ms,
-        )
-        .map_err(|e| match e {
-            iris_changeset::Error::Store(_) => e,
-            e => refuse(&e.to_string()),
-        })?;
+        let (cs, _) = approve_in(c, &[&target], Verb::Trash, &Map::new(), WHY, now_ms).map_err(
+            |e| match e {
+                iris_changeset::Error::Store(_) => e,
+                e => refuse(&e.to_string()),
+            },
+        )?;
         Ok(answer(Some(cs)))
     });
     match (done, refused.into_inner()) {
@@ -142,7 +137,8 @@ fn earlier(c: &Connection, message: i64) -> rusqlite::Result<Option<(Option<i64>
 }
 
 /// Take back the delete `changeset` of the draft `id`. Gives the answer of the
-/// delete again. `None` if the changeset is no delete of this draft.
+/// delete again, and `back`: `false` while the undo waits for the engine, as the
+/// provider can still refuse it. `None` if the changeset is no delete of this draft.
 pub fn restore(store: &Store, id: &str, b: &RestoreBody, now_ms: i64) -> Result<Option<Value>> {
     let (Some((Kind::Draft, draft)), Some(cs)) = (parse_id(id), parse_changeset_id(&b.changeset))
     else {
@@ -151,7 +147,9 @@ pub fn restore(store: &Store, id: &str, b: &RestoreBody, now_ms: i64) -> Result<
     let no = |why: &str| Err(Error::Conflict(why.into()));
     match iris_apply::restore_draft(store, draft, cs, now_ms) {
         Ok(None) => Ok(None),
-        Ok(Some(Restored::Done)) => Ok(Some(json!({"draft": id, "changeset": b.changeset}))),
+        Ok(Some(done @ (Restored::Done | Restored::Starts))) => Ok(Some(
+            json!({"draft": id, "changeset": b.changeset, "back": done == Restored::Done}),
+        )),
         Ok(Some(Restored::Writing)) => no(GOES_NOW),
         Ok(Some(Restored::Elsewhere)) => no(ELSEWHERE),
         Ok(Some(Restored::Newer)) => no(NEWER),
