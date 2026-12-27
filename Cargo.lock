@@ -1151,6 +1151,7 @@ dependencies = [
  "regex",
  "rusqlite",
  "serde_json",
+ "unicode-normalization",
 ]
 
 [[package]]

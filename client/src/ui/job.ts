@@ -172,7 +172,8 @@ function fate(c: JobChangeset): string {
 
 type Dated = Passed & { from: number };
 function change(d: JobDetail, c: JobChangeset, open: (page: string) => void, now: Date): Dated {
-  const who = named(c.agent ?? d.session?.agent);
+  // The engine names the agent of this version. When it does not know, this is "The agent", and not the one that works now.
+  const who = named(c.agent ?? undefined);
   const { replaced: _, ...actions } = c.actions;
   const n = Object.values(actions).reduce((a, b) => a + b, 0);
   // The newest version of a draft is not a request yet, so it has no number.
@@ -227,6 +228,12 @@ export function spent({ cost }: JobDetail): string {
 
 /** Can Iris do a job itself? It needs a key for the server of its AI. */
 export const able = (m: ModelSetting | undefined): boolean => m?.model?.provider === "anthropic" && m.model.has_key;
+/** Why Iris cannot do a job itself, or "". */
+export const lacks = (m: ModelSetting | undefined): string => {
+  if (able(m)) return "";
+  if (!m) return "Iris could not read its settings, so it cannot do a job now.";
+  return `${m.model?.provider === "local" ? "A local AI cannot do a job yet. " : ""}Iris needs an API key of Anthropic to do a job.`;
+};
 /** The most that the AI costs when Iris does this job, with what it cost so far. */
 export const limit = (d: JobDetail, m: ModelSetting): string => d.cost?.limit_usd ?? m.jobs.limit_usd;
 /**
