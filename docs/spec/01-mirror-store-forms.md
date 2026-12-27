@@ -205,7 +205,9 @@ gets its saved status again.
   second or two after its end. A first copy can take hours. A server that does not
   answer ends a sync at the time-out of the connection.
 - Each account has its own sync thread and its own quota count, so a long
-  first sync of one account does not delay the syncs of another account.
+  first sync of one account does not delay the syncs of another account. The
+  housekeeping of the store (for example the delete of a removed account) has a
+  thread too, so it delays no first sync.
 - Gmail push notifications need Google Cloud Pub/Sub and a public endpoint.
   A self-hosted engine often has no public endpoint, so release 1 does not use
   push. A later release can add push as an option.

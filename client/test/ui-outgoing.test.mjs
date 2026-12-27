@@ -194,6 +194,30 @@ test("while Iris is stopped or only looks, the mail waits and has no clock, and 
   await open();
 });
 
+test("while Iris is stopped or only looks, the page also says what the mail waits for after that", async () => {
+  const account = (state) => ({ account: { address: "you@example.com", state } });
+  const cases = [
+    [account("read_only"), ["Iris can read you@example.com, but it cannot send from it."]],
+    [account("needs_sign_in"), ["Iris cannot send from you@example.com until you sign in again."]],
+    [{ sending: false, leaves_at: null }, ["Sending is off too.", "iris sending on"]],
+    [{ sending: false, leaves_at: null, ...account("read_only") }, ["it cannot send from it.", "Sending is off too.", "iris sending on"]],
+    [{ bcc_check: "gmail" }, ["It also waits, because Iris did not check yet that Gmail hides Bcc. To check it,", "iris sending bcc-test"]],
+  ];
+  for (const [halt, words] of [["stopped", "Waits until you press Resume"], ["looks", "Waits until you choose “Follow my rules”"]]) {
+    [engine.mode, stopState.stopped] = [halt === "looks" ? "observe" : "apply", halt === "stopped"];
+    for (const [more, says] of cases) {
+      engine.send = waiting(more);
+      forget();
+      await open();
+      await page.says("This mail waits", words, "You can still stop it.", ...says);
+      page.destroy();
+    }
+  }
+  [engine.mode, stopState.stopped, engine.send] = ["apply", false, waiting()];
+  forget();
+  await open();
+});
+
 test("Resume gives each mail a new minute: no page shows a time from before it, also when the engine does not answer or answers late", async () => {
   const over = () => new Date(Date.now() - 5000).toISOString();
   const mail = (leaves) => ({ draft: "d-90", state: "held", approved: "2026-11-17T10:00:00Z", leaves, flags: [], readable: true, to: ["sam@acme.example"], cc: [], subject: "The quote" });
@@ -332,6 +356,14 @@ test("a draft whose words went into a newer mail leads to that one, and sends no
   await page.says("You stopped this mail");
   [engine.change, engine.draft] = [null, { ...DRAFT, next: "d-13" }];
   await page.says("A newer mail has these words", "Open the newer mail");
+});
+
+test("a draft in the trash of the mailbox says so, and nothing sends or changes it", async () => {
+  engine.id = "d-79";
+  [engine.send, engine.change, engine.draft] = [stopped(), null, { ...DRAFT, trashed: true }];
+  await open();
+  await page.says("This draft is in the trash of your mailbox", "This one does not leave.", "Write a new mail");
+  assert.ok(!page.button("Send") && !page.button("Edit"));
 });
 
 test("a closed reply with no newer mail leads to a new mail, not to a reply that cannot open", async () => {

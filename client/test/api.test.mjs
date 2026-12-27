@@ -297,6 +297,34 @@ test("a sign-in that does not reach the engine, or gets a server error, keeps th
   }
 });
 
+test("a quick change that gets no whole answer in time is no answer, and a refusal keeps its words", async () => {
+  const { LIMIT, quick, UNREACHABLE } = await load("/src/api.ts");
+  const saved = globalThis.fetch;
+  mock.timers.enable({ apis: ["setTimeout"] });
+  try {
+    // The answer never starts, or it stops after its first part.
+    const ends = (init, fail) => init.signal.addEventListener("abort", () => fail(init.signal.reason));
+    for (const stall of [
+      (_url, init) => new Promise((_done, fail) => ends(init, fail)),
+      async (_url, init) => new Response(new ReadableStream({ start: (body) => (body.enqueue(new TextEncoder().encode('{"ch')), ends(init, (e) => body.error(e))) })),
+    ]) {
+      globalThis.fetch = stall;
+      const asked = quick("drafts/d-1/delete", {});
+      asked.catch(() => {});
+      await new Promise(setImmediate);
+      mock.timers.tick(LIMIT);
+      await assert.rejects(asked, { message: UNREACHABLE });
+    }
+    globalThis.fetch = async () => new Response('{"error":"No.","stale":true}', { status: 409 });
+    await assert.rejects(quick("drafts/d-1/delete", {}), { message: "No.", status: 409, body: { error: "No.", stale: true } });
+    globalThis.fetch = async () => new Response('{"changeset":null}');
+    assert.deepEqual(await quick("drafts/d-1/delete", {}), { changeset: null });
+  } finally {
+    mock.timers.reset();
+    globalThis.fetch = saved;
+  }
+});
+
 // Invariant: the code goes only after a complete answer of the engine.
 test("an answer that stops in the middle is no answer, and a sign-in keeps its code for a reload", async () => {
   const { access } = await load("/src/access.svelte.ts");

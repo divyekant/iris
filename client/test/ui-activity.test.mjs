@@ -91,6 +91,23 @@ test("a mail whose account cannot send waits under that reason, apart from the o
   assert.deepEqual(outbox(box(sends, false), NOW).map((g) => [g.name, ...g.things.map((t) => t.id)]), [["Waits, because Iris can only read its account", "d-1", "d-4"], ["Waits, because sending is off", "d-2"], ["Waits until you sign in again to its account", "d-3"]]);
 });
 
+test("while Iris is stopped or only looks, a mail that waits for more says it, also when sending is off", () => {
+  const from = (state) => ({ account: { address: "you@example.com", state } });
+  const sends = [mail(1, from("read_only")), mail(2, from(null)), mail(3, from("needs_sign_in")), mail(4, { bcc_check: "gmail" })];
+  for (const halt of ["stopped", "looks"]) for (const on of [true, false]) {
+    const rows = new Map(outbox(box(sends, on), NOW, halt).flatMap((g) => g.things).map((t) => [t.id, t]));
+    // One title above the list says that Iris is stopped, and the page says that sending is off.
+    assert.equal(new Set([...rows.values()].map((t) => t.why)).size, 1);
+    const begins = (id, words) => assert.ok(rows.get(id).sub.startsWith(`${words}. To `), rows.get(id).sub);
+    begins("d-1", "Waits, because Iris can only read its account");
+    begins("d-3", "Waits until you sign in again to its account");
+    begins("d-4", "Waits, because Iris did not check yet that Gmail hides Bcc");
+    assert.ok(!rows.get("d-2").sub.includes("Waits"));
+  }
+  // The title of the group says it when Iris works.
+  assert.ok(outbox(box(sends), NOW).every((g) => g.things.every((t) => !t.sub.includes("Waits"))));
+});
+
 test("a mail that stopped or left says how and when, also at its place among the mails that wait", () => {
   const past = (n, more) => ({ draft: `d-${n}`, at: "2026-11-17T09:41:00Z", readable: true, to: ["sam@ortiz.example"], cc: ["dana@acme.example"], bcc: [], subject: `Mail ${n}`, ...more });
   const stopped = [past(1, { reason: "Cancelled in the outbox." }), past(2, { reason: "Gmail refused the mail.", at: "2026-11-16T09:41:00Z" }), past(3, { reason: "No answer.", left: "maybe" }), past(4, { reason: "You stopped this mail.", readable: false, to: undefined, cc: undefined, subject: undefined })];
@@ -144,7 +161,7 @@ test("while Iris makes no change at all, no mail counts down, and the list says 
   for (const [halt, why] of [["stopped", "Waits until you press Resume"], ["looks", "Waits until you choose “Follow my rules”"]])
     for (const on of [true, false]) {
       const rows = leaving(box(sends, on), NOW, halt);
-      assert.deepEqual([HELD[halt], reason(rows), below(rows, why).map(text)], [why, why, (on ? [1, 3, 2] : [1, 2, 3]).map((n) => `Mail ${n} | To sam@ortiz.example`)]);
+      assert.deepEqual([HELD[halt], reason(rows), below(rows, why).map(text)], [why, why, (on ? [1, 3, 2] : [1, 2, 3]).map((n) => `Mail ${n} | ${n === 2 ? "Waits, because Iris did not check yet that Gmail hides Bcc. " : ""}To sam@ortiz.example`)]);
       // Each mail keeps its group: the one title above all of them moves no row.
       assert.deepEqual(outbox(box(sends, on), NOW, halt).map((g) => g.name), outbox(box(sends, on), NOW).map((g) => g.name));
       assert.equal(headline([], rows), "No mail leaves now.");

@@ -209,14 +209,58 @@ The page of a draft (`write/d-N`) has the small action "Delete draft" while the
 person changed nothing. After a change, the action is "Discard", and it drops
 only the new words, as today. So one press never does both.
 
+A draft that cannot change now, but that nothing sends, has "Delete draft" too.
+Examples: a new mail came into its conversation, or the mail that it answers is
+in the trash. The page shows the words of the draft and "Make a new reply" or
+"Make a new mail", which takes these words. The page does not guess if the engine
+takes the delete: a refusal shows its reason there, and nothing changes. A draft
+that is sent, that waits to send or that a newer draft replaced has no "Delete
+draft".
+
+While Iris has only read access to the account, or needs a new sign-in there,
+the page has no "Delete draft". It says why, and what to do. Iris cannot move a
+draft in that mailbox now, so the action would promise too much. "Discard"
+changes only this window. The page has it, as today, where it shows new words of
+the person that cannot leave because the draft cannot change any more. While
+only the account stops the form, the page has no action, as today: the words stay
+until Iris can write there again.
+
 A draft that the person moved to the trash in the mail program (`changeset` is
 `null`): the page closes, and the notice says "The draft is in the trash
 already", with no Undo.
 
-After "Delete draft" the page closes, and the notice says "The draft is in the
+After "Delete draft" the page closes, and with it the page of the mail in the
+Outbox (`d-N`) if the draft opened from there. Words that the person writes
+before the answer comes stay, and with the answer the page says that the draft is
+in the trash. If the draft changed in another place, the page shows its new words
+first, and deletes nothing.
+
+After the page closed, the notice says "The draft is in the
 trash of your mailbox", with Undo. While Iris only looks or is stopped, the
 notice says "The draft goes to the trash when Iris works again". A refusal stays
 on the page as a line, with the reason of the engine.
+
+After Undo, the notice says "The draft is back" for `"back": true`. Else it says
+"The draft comes back", because the engine must still take the draft out of the
+trash of the mailbox.
+
+If the answer of the delete is lost, or does not come in 20 seconds, the page
+asks again by itself, one time, with the version of the press. The first answer
+comes back (section 2). If that answer is lost too, the page reads the draft
+again, says that Iris does not know if the draft is in the trash, and "Delete
+draft" stays while nothing sends the draft.
+
+A new press is a new decision of the person about the draft that the page shows
+at that time. So it names the version of that draft, not the version of the
+press before it. If the draft is in the trash now, the version does not count
+(section 2): the page says that the draft is in the trash, and that "Delete
+draft" gives the Undo. So the way back is not lost.
+
+A file that is on its way to Iris is a change of the person, so the page then
+has no "Delete draft".
+
+A page that says "It is in the trash of your mailbox" reads the draft again
+while a person looks at it. It shows the draft when it is out of the trash.
 
 ## Options not chosen
 
