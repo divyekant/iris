@@ -1035,9 +1035,9 @@ impl<'a, 'b> Run<'a, 'b> {
                 )?)
             })?;
             // A move changes the address of a mail. So the old one goes before the call, in one
-            // transaction with its number: whatever stops Iris later, no old address stays.
+            // transaction with its number, and only an answer of the provider brings one back:
+            // whatever comes later, no old address stays.
             let moves = self.mail.moves_folders() && (change.moves() || change.single());
-            let mut links: Vec<(i64, Option<String>)> = Vec::new();
             let outside = self.store.write(|tx| {
                 if iris_store::stopped(tx)?.is_some() {
                     return Ok(Some(STOPPED_CALL.to_string()));
@@ -1046,8 +1046,6 @@ impl<'a, 'b> Run<'a, 'b> {
                     return Ok(Some(why));
                 }
                 for (id, _) in live.iter().filter(|_| moves) {
-                    let sql = "SELECT web_link FROM message WHERE id = ?1";
-                    links.push((*id, tx.query_row(sql, [id], |r| r.get(0))?));
                     set_link(tx, *id, None)?;
                 }
                 tx.execute(
@@ -1134,16 +1132,9 @@ impl<'a, 'b> Run<'a, 'b> {
                 }
                 // Gmail can have applied the call: read, never call again.
                 Err(e) if e.write_result_unknown() => return self.recover(ledger),
-                // A clear refusal, or a second 401: no later call. Iris moved nothing, so each
-                // address comes back. The refusal can come from a move of another program, so the
-                // reads give the address of now. If a read fails, the next sync brings that move.
+                // A clear refusal, or a second 401: no later call. It can come from a move of
+                // another program, so only the reads give the address of now.
                 Err(e) => {
-                    self.store.write(|tx| {
-                        for (id, link) in &links {
-                            set_link(tx, *id, link.as_deref())?;
-                        }
-                        Ok(())
-                    })?;
                     if moves {
                         self.mirror_read(&live);
                     }

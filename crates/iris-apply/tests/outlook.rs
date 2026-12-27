@@ -284,7 +284,7 @@ fn a_move_leaves_no_old_link() {
 }
 
 /// Iris can stop at each point of a move. So the old address goes in the transaction that starts
-/// the call, and the answer of Outlook brings the new one. A refusal moves nothing.
+/// the call, and only an answer of Outlook brings the one of now, also after a refusal.
 #[test]
 fn no_old_address_stays_while_a_move_runs() {
     let b = setup("link-stop");
@@ -335,8 +335,8 @@ fn no_old_address_stays_while_a_move_runs() {
         assert_eq!((b.link(m), b.outlook_link(m)), (before.clone(), before));
     }
     // Another program moved the mail after the read of step 2, so the stored address is old when
-    // the call starts. The refusal brings the address of now. A read that fails leaves the
-    // address to the next sync.
+    // the call starts. The read after the refusal brings the address of now. When that read
+    // fails, there is none: the old one is wrong.
     b.store
         .write(|tx| {
             Ok(tx.execute_batch(&format!(
@@ -352,7 +352,7 @@ fn no_old_address_stays_while_a_move_runs() {
         failed(b.apply(a));
         let want = match read {
             0 => b.outlook_link(m),
-            _ => Some("https://old.example/".to_string()),
+            _ => None,
         };
         assert_eq!(b.link(m), want);
     }
