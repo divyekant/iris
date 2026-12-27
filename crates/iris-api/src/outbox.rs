@@ -190,7 +190,8 @@ fn sent_sql() -> String {
 /// and the files. A stopped one has the `reason` too, and `left` (`maybe`) when
 /// Iris does not know if it left, as in the state of a write. Its words are the
 /// ones of the draft page. A press that made no draft is in no list: only its
-/// own form has the words.
+/// own form has the words. A draft in the trash is in no list of the stopped
+/// mails.
 pub fn ended(
     store: &Store,
     which: Ended,
@@ -214,6 +215,8 @@ pub fn ended(
             Ended::Stopped => stopped_sql(now_ms),
             Ended::Sent => sent_sql(),
         };
+        // Read only when the page has a stopped mail.
+        let mut trashed = None;
         let mut st = c.prepare(&format!(
             "SELECT id, at, content FROM ({list})
              WHERE (at, id) < (?1, ?2) ORDER BY at DESC, id DESC"
@@ -231,6 +234,18 @@ pub fn ended(
                     continue;
                 };
                 if send["state"] != "stopped" {
+                    continue;
+                }
+                let gone: &std::collections::HashSet<i64> = match &mut trashed {
+                    Some(t) => t,
+                    none => {
+                        none.insert(iris_changeset::trashed_drafts(c).map_err(|e| match e {
+                            iris_changeset::Error::Store(e) => e,
+                            e => iris_store::Error::Query(e.to_string()),
+                        })?)
+                    }
+                };
+                if gone.contains(&id) {
                     continue;
                 }
                 v["reason"] = send["reason"].clone();
