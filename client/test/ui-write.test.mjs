@@ -840,6 +840,40 @@ test("another account is a change, also while the draft goes to the trash and af
   await page.press("Discard");
 });
 
+test("each try of a delete names the version of the press, also when a newer draft came in the meantime", async () => {
+  engine.accounts[0].state = null;
+  const draft = { ...DRAFT, draft: "d-99" };
+  engine.drafts["d-99"] = [200, draft];
+  const page = await open("write/d-99");
+  sent = [];
+  let other;
+  engine.drop = async (_verb, body) => {
+    if (other) return body.version === version(draft) ? STALE : [200, { draft: "d-99", changeset: "cs-9" }];
+    // Another page of this draft looks again while the first answer is on its way, and that answer is lost.
+    engine.drafts["d-99"] = [200, { ...draft, body: "Newer words" }];
+    other = await open("write/d-99");
+    await until(() => (page.flushSync(), page.field("body")?.value === "Newer words"));
+    throw new TypeError("Failed to fetch");
+  };
+  await page.press("Delete draft");
+  await page.says("This draft changed in another place. Look at it before you delete it.");
+  assert.deepEqual(drops(), Array(2).fill(["drafts/d-99/delete", { version: version(draft) }]));
+  assert.ok(page.button("Delete draft") && page.field("body").value === "Newer words");
+});
+
+test("Iris offers no delete of a draft in a mailbox that it cannot change now", async () => {
+  const before = engine.accounts;
+  for (const [id, state, says] of [["d-100", "read_only", "it cannot send from it"], ["d-101", "needs_sign_in", "until you sign in again"]]) {
+    engine.drafts[id] = [200, { ...DRAFT, draft: id }];
+    engine.accounts = before.map((a) => (`a-${a.id}` === DRAFT.account ? { ...a, state } : a));
+    const page = await open(`write/${id}`);
+    await page.says(says);
+    assert.ok(!page.button("Delete draft") && !page.button("Discard"));
+    page.destroy();
+  }
+  engine.accounts = before;
+});
+
 test("a file that is on its way is a change, so the draft has no delete then", async () => {
   engine.drafts["d-91"] = [200, { ...DRAFT, draft: "d-91", attachments: [] }];
   const page = await open("write/d-91");

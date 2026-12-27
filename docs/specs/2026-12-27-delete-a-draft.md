@@ -209,6 +209,11 @@ The page of a draft (`write/d-N`) has the small action "Delete draft" while the
 person changed nothing. After a change, the action is "Discard", and it drops
 only the new words, as today. So one press never does both.
 
+While Iris has only read access to the account, or needs a new sign-in there,
+the page offers neither action, as today. It says why, and what to do. Iris
+cannot move a draft in that mailbox now, so "Delete draft" would promise too
+much.
+
 A draft that the person moved to the trash in the mail program (`changeset` is
 `null`): the page closes, and the notice says "The draft is in the trash
 already", with no Undo.
@@ -229,7 +234,7 @@ After Undo, the notice says "The draft is back" for `"back": true`. Else it says
 trash of the mailbox.
 
 If the answer of the delete is lost, or does not come in 20 seconds, the page asks for the same delete again,
-and the first answer comes back (section 2). If that answer is lost too, the
+with the version of the first press, and the first answer comes back (section 2). If that answer is lost too, the
 page says that Iris does not know if the draft is in the trash, and "Delete
 draft" stays. If the draft is in the trash now, the page says that too, and that
 "Delete draft" gives the Undo. So the way back is not lost. A file that is on its way to Iris is a change of the person, so the page

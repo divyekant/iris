@@ -738,7 +738,7 @@ export class Reply implements Mailed {
     };
     tell({ text: "Your words are gone", about: this.opened && "The draft stays as it was", undo });
   }
-  /** The person sees the draft as it is, so the page can delete it. With words of the person here, "Discard" takes only these away. */
+  /** The person sees the draft as it is, and Iris can change its mailbox, so the page can delete it. With words of the person here, "Discard" takes only these away. */
   readonly whole = $derived.by(() => (this.#unsure || !!this.words)
     && !this.#busy && !this.adding && this.#asDraft && !FIELDS.some((f) => this.people[f].text));
   /** No answer came to a delete. The step stays, also when the draft is in the trash now: the same delete again gives the way back. */
@@ -761,7 +761,9 @@ export class Reply implements Mailed {
       if (!this.#draft?.version) await this.#renew();
       if (this.#base !== seen) wrong = changed;
       else if (this.whole) {
-        const ask = () => quick<{ changeset: string | null }>(`${path}/delete`, { version: this.#draft?.version ?? "" }).then((a) => sure(a, "changeset"));
+        // Each try names the version of the press. A newer draft, also one that came here in the meantime, is not the one to delete.
+        const version = this.#draft?.version ?? "";
+        const ask = () => quick<{ changeset: string | null }>(`${path}/delete`, { version }).then((a) => sure(a, "changeset"));
         // The engine can have a delete whose answer is lost. The same delete again gives that answer.
         done = await ask().catch((e) => (silence(e) ? ask() : Promise.reject(e)));
       }
