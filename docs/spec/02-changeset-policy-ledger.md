@@ -73,7 +73,7 @@ not have the label `SPAM` or `TRASH`.
 | `skip` | feed item | reason | none (Iris state) | set the old value (below) | 5 |
 | `mute` | conversation | reason | none (Iris state) | set the old value (below) | 5 |
 | `dismiss` | signal | reason | none (Iris state) | set the old value (below) | 5 |
-| `draft` | one thread (a reply), one account (`a-N`, a new mail), or one Gmail draft of Iris (`d-N`, a change by the person, since `iris/1.3`) | recipients, subject, text | `drafts.create`, or `drafts.update` for a change (section 7.5) | a create: none, because Iris never deletes a draft. A change: `drafts.update` with the old content (`docs/specs/2026-11-25-draft-change.md`) | 3 |
+| `draft` | one thread (a reply), one account (`a-N`, a new mail), or one Gmail draft of Iris (`d-N`, a change by the person, since `iris/1.3`) | recipients, subject, text | `drafts.create`, or `drafts.update` for a change (section 7.5) | a create: none. The person can move the draft to the trash of the mailbox: the verb `trash` on its message (`docs/specs/2026-12-27-delete-a-draft.md`). Iris never deletes a draft for good. A change: `drafts.update` with the old content (`docs/specs/2026-11-25-draft-change.md`) | 3 |
 | `send` | one draft (`d-N`) | none | `drafts.send`, after the hold (section 7.5) | none: final after the hold | 3 |
 | `nudge` | commitment `owed_to_you` | none | makes a `draft` action, then a `send` action | as `draft` and `send` | not built (decision D8, section 7.5) |
 | `wait` | thread, or a date | until | none | not applicable | 5 |
@@ -1184,7 +1184,9 @@ outbox. The verb `nudge` is not built (decision D8). `docs/specs/2026-11-16-send
   send of the same draft.
 - The undo of a `draft` action that changes a draft restores the old
   content of the draft. It never deletes a draft of the person. So a
-  draft create has no undo. `docs/specs/2026-11-25-draft-change.md`
+  draft create has no undo. A delete by the person is a `trash` of the message
+  of the draft, with the undo of a `trash`
+  (`docs/specs/2026-12-27-delete-a-draft.md`). `docs/specs/2026-11-25-draft-change.md`
   (decision D6) defines the change of a Gmail draft and its undo
   together.
 - Each verb records its result in the ledger and has a crash test.
@@ -1578,7 +1580,8 @@ another OS user, if it must not approve. The documentation must say this.
   `drafts.create` and `drafts.send`, and does not allow a permanent delete of
   a message (Gmail scopes page, checked on 2026-11-15). It allows
   `drafts.delete`, which is a permanent delete of a draft, so the release 3
-  specification must not delete a draft of the person.
+  specification must not delete a draft of the person. A delete in Iris moves
+  the draft to the trash with `messages.trash`.
 - One person uses one install. The policy has no users and no roles.
 - The person reviews in the web client. There is no review in the terminal
   and none by mail.

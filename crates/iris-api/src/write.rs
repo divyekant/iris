@@ -502,7 +502,8 @@ pub(crate) fn change(
 /// stopped write. The Outbox reads it after a cancel (issue 941). `send` is
 /// the state of the newest send of the draft, with the values of the
 /// state of a write, or null (`newest_send`). `version` is the version of
-/// these words, for the next press. `None` for a draft that does not exist,
+/// these words, for the next press. `trashed` is true when the draft is in
+/// the trash, or on its way there. `None` for a draft that does not exist,
 /// of an account that Iris removes, or with content that Iris does not write.
 pub fn draft_content(store: &Store, id: &str, now_ms: i64) -> Result<Option<Value>> {
     let Some((Kind::Draft, row)) = parse_id(id) else {
@@ -515,6 +516,7 @@ pub fn draft_content(store: &Store, id: &str, now_ms: i64) -> Result<Option<Valu
         (Option<&'static str>, bool),
         Option<(Value, Option<iris_compose::Content>)>,
         Option<String>,
+        bool,
     );
     let found: Option<Found> = store.read(|c| {
         let tx = c.unchecked_transaction()?;
@@ -532,12 +534,17 @@ pub fn draft_content(store: &Store, id: &str, now_ms: i64) -> Result<Option<Valu
                 let changed = change(store, &tx, row, 0, now_ms)?;
                 let send = newest_send(store, &tx, row, now_ms)?;
                 let version = iris_changeset::draft_version(&tx, row)?;
-                Some((account, thread, content, changed, send, version))
+                let trashed = iris_changeset::draft_trashed(&tx, row).map_err(|e| match e {
+                    iris_changeset::Error::Store(e) => e,
+                    e => iris_store::Error::Query(e.to_string()),
+                })?;
+                Some((account, thread, content, changed, send, version, trashed))
             }
             None => None,
         })
     })?;
-    let Some((account, thread, content, (change, newer_mail), send, version)) = found else {
+    let Some((account, thread, content, (change, newer_mail), send, version, trashed)) = found
+    else {
         return Ok(None);
     };
     let (send, words) = send.unzip();
@@ -564,6 +571,9 @@ pub fn draft_content(store: &Store, id: &str, now_ms: i64) -> Result<Option<Valu
     // As in the stopped state: only when a newer mail stops the change.
     if newer_mail {
         v["newer_mail"] = json!(true);
+    }
+    if trashed {
+        v["trashed"] = json!(true);
     }
     Ok(Some(v))
 }
