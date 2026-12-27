@@ -253,7 +253,8 @@ impl Poll {
 
     /// One turn of the notice thread: ask the engine, give the page to
     /// `seen`, and show its notices in order. `elapsed` is the time since the
-    /// start of the turn. After [`POLL`], the turn stops and the cursor stays
+    /// start of the turn, read after each notice. From [`POLL`] on, the turn
+    /// stops and the cursor stays
     /// at the last notice that it showed: the next call comes on time also
     /// with a slow notice center (issue #1202), and the engine checks the
     /// other notices again. True: ask again at once.
