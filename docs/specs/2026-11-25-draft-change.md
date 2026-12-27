@@ -341,8 +341,8 @@ the conversation of its thread. The form of a draft link has its own
 place in the session storage (`iris.write.d-N`), so it never replaces
 the unfinished form of a new mail or of a reply, and a reload keeps its
 changes. The form never takes an automatic draft of the thread. The next
-press sends `draft` only when `change` is `"update"` now. A write that
-the engine took from a draft link stays in that place until it ends: a
+press sends `draft` and its `version` while `change` is not `null` now. A
+write that the engine took from a draft link stays in that place until it ends: a
 reload or a new link of the same draft shows the state of that write,
 not the form, while it can still leave (for `"new"`, the old draft can
 still change). This is also true when the send of that write stops the
@@ -394,8 +394,8 @@ so it has no change link in this version. A limit issue records this.
 
 The write view, in the state `stopped` with `change` not `null`, shows
 "Change and send". The press opens the form with the content of the
-draft. For `"update"`, it keeps `d-N`, and the next press of Send sends
-`draft`. The layout of the button needs a before/after page and the pick
+draft. It keeps `d-N`, and the next press of Send sends `draft`. The
+layout of the button needs a before/after page and the pick
 of the owner.
 
 ### 6. The ledger view
