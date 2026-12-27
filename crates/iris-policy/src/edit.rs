@@ -486,18 +486,18 @@ pub fn edit_text(text: &str, change: Change) -> std::result::Result<Option<Strin
 }
 
 /// `old` with the text `body` of the person. The verbs that stay keep their
-/// order. Iris did not suggest a rule that does something else, so `by`
+/// order. The body also says how many times a verb is in the list: a file can
+/// name one verb two times. Iris did not suggest a rule that does something else, so `by`
 /// becomes `person` for it.
 fn edited_rule(old: &Rule, body: RuleBody) -> std::result::Result<Rule, String> {
     let mut new = body.rule(old.id, old.by, old.added.clone(), old.job.clone(), old.line)?;
-    let mut verbs = old.verbs.clone();
-    verbs.retain(|v| new.verbs.contains(v));
-    for v in std::mem::take(&mut new.verbs) {
-        if !verbs.contains(&v) {
-            verbs.push(v);
+    let mut add = std::mem::take(&mut new.verbs);
+    for v in &old.verbs {
+        if let Some(i) = add.iter().position(|a| a == v) {
+            new.verbs.push(add.remove(i));
         }
     }
-    new.verbs = verbs;
+    new.verbs.append(&mut add);
     if !new.does_the_same(old) {
         new.by = By::Person;
     }
@@ -703,12 +703,22 @@ fn suffix(v: &Value) -> String {
 }
 
 /// Changes the list to `verbs`: the verbs that stay, in their order, then the
-/// new ones. A verb that stays keeps its comments: those above it, and the
+/// new ones. Of a verb that is in the list too many times, the first ones stay. A verb that stays keeps its comments: those above it, and the
 /// one at the end of its line, which TOML has after the comma.
 fn set_verbs(a: &mut Array, verbs: &[Verb]) {
-    let has = |a: &Array, name: &str| a.iter().any(|v| v.as_str() == Some(name));
-    for v in verbs {
-        if has(a, v.name()) {
+    let count = |a: &Array, end: usize, name: Option<&str>| {
+        a.iter().take(end).filter(|v| v.as_str() == name).count()
+    };
+    let wanted = |end: usize, name: Option<&str>| {
+        verbs
+            .iter()
+            .take(end)
+            .filter(|v| Some(v.name()) == name)
+            .count()
+    };
+    for (i, v) in verbs.iter().enumerate() {
+        let name = Some(v.name());
+        if count(a, a.len(), name) >= wanted(i + 1, name) {
             continue;
         }
         // The text between the last verb and the `]`.
@@ -735,9 +745,11 @@ fn set_verbs(a: &mut Array, verbs: &[Verb]) {
         }
         a.push_formatted(new);
     }
-    let goes = |v: &Value| !verbs.iter().any(|w| v.as_str() == Some(w.name()));
     loop {
-        let i = a.iter().position(goes);
+        let i = (0..a.len()).find(|&i| {
+            let name = a.get(i).and_then(Value::as_str);
+            count(a, i + 1, name) > wanted(verbs.len(), name)
+        });
         let Some(i) = i else { break };
         let comma = a.trailing_comma();
         let gone = a.remove(i);
@@ -984,6 +996,11 @@ mod tests {
         if action && verbs.is_empty() {
             verbs.push(Verb::Unread);
         }
+        // A list can name one verb more than one time.
+        while action && next(3) == 0 {
+            let again = verbs[next(verbs.len())];
+            verbs.insert(next(verbs.len() + 1), again);
+        }
         RuleBody {
             name: TEXTS[next(8)].into(),
             effect,
@@ -1004,6 +1021,13 @@ mod tests {
                 String::new()
             }
         }
+    }
+
+    /// The name of the verb `k` in a comment. The second `read` of a list is
+    /// `read'`.
+    fn nth(verbs: &[Verb], k: usize) -> String {
+        let before = verbs[..k].iter().filter(|v| **v == verbs[k]).count();
+        verbs[k].name().to_string() + &"'".repeat(before)
     }
 
     fn quote(s: &str) -> String {
@@ -1034,11 +1058,11 @@ mod tests {
             if !shared.is_empty() {
                 s += &format!("\n\n  {shared}\n");
             }
-            let above = notes.one(next, id, v.name());
+            let above = notes.one(next, id, &nth(verbs, k));
             if !above.is_empty() {
                 s += &format!("\n  {above}");
             }
-            let after = notes.one(next, id, v.name());
+            let after = notes.one(next, id, &nth(verbs, k));
             s += &format!("\n  {}{end} {after}", quote(v.name()));
         }
         if lines {
@@ -1164,7 +1188,12 @@ mod tests {
                 }
                 _ => {}
             }
+            let mut asked: Vec<&str> = body.verbs.iter().map(|v| v.name()).collect();
             let new = edited_rule(&old, body).unwrap();
+            let mut verbs: Vec<&str> = new.verbs.iter().map(|v| v.name()).collect();
+            asked.sort_unstable();
+            verbs.sort_unstable();
+            assert_eq!(verbs, asked, "case {case}: the verbs of the body");
             let out = edit_rule(&text, &old, &new).unwrap().unwrap();
             let why = || format!("case {case}\n{old:?}\n{new:?}\n{text}\n--- after\n{out}");
             policy.rules[i] = new.clone();
@@ -1176,7 +1205,7 @@ mod tests {
                 continue;
             }
             let has = |r: &Rule, about: &str| {
-                r.verbs.iter().any(|v| v.name() == about)
+                (0..r.verbs.len()).any(|k| nth(&r.verbs, k) == about)
                     || conditions(&r.when)
                         .iter()
                         .any(|(k, v)| *k == about && v.is_some())
