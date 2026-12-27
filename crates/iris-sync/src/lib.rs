@@ -1701,7 +1701,7 @@ mod tests {
         assert!(!here(), "its hour did not end");
         for _ in 0..2 {
             assert_eq!(
-                mark_gone(&store, account, &[message.id.clone()]).unwrap(),
+                mark_gone(&store, account, std::slice::from_ref(&message.id)).unwrap(),
                 1
             );
             add(&mut done);
