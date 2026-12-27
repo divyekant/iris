@@ -668,7 +668,9 @@ export function decide(id: string, body: { actions: { revision: number; n: numbe
   // All or none, as the engine: a stale action number changes nothing.
   const named = body.actions.map((d) => ({ ...d, action: c.actions.find((x) => x.revision === d.revision && x.n === d.n) }));
   if (c.state !== "open" || named.some((d) => !["proposed", "in_review"].includes(d.action?.decision?.state ?? ""))) return [409, { error: "An action does not wait for you now." }];
-  for (const d of named) d.action!.decision = d.approve ? { state: "approved", by: "person" } : { state: "denied", by: "person", reason: "The person denied it in the review." };
+  // As the engine: the time has only seconds.
+  const at = new Date().toISOString().replace(/\.\d+/, "");
+  for (const d of named) d.action!.decision = d.approve ? { state: "approved", by: "person", at } : { state: "denied", by: "person", at, reason: "The person denied it in the review." };
   later.end(id);
   // One "no" to more actions is one decision.
   const denied = named.flatMap((d) => (d.approve ? [] : [d.action!]));

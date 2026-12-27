@@ -3,6 +3,7 @@
   What Iris wants to add stands first, because the person decides about it.
 -->
 <script lang="ts">
+  import { untrack } from "svelte";
   import { post, type Item, type MatterView } from "../../../api";
   import { backs, draft } from "../../draft.svelte.ts";
   import { held, unhold } from "../../hold.svelte.ts";
@@ -22,6 +23,7 @@
   import { settle } from "../../settled.svelte.ts";
   import { about, clean, decide, failed, items, parts, wrongName } from "../../topic";
   import { next } from "../../walk.svelte.ts";
+  import { wayBack } from "../../way-back.svelte.ts";
 
   let { thing, view }: { thing: Live<MatterView>; view: MatterView } = $props();
   const matter = $derived(view.matter);
@@ -123,6 +125,11 @@
     return () => void delete backs[topic];
   });
 
+  // Your answer to the suggestion that this topic was. A topic that you deleted has none that stands.
+  const mark = $derived(matter.decided ?? "");
+  const answers = wayBack(untrack(() => id), (d) => d.kind === "topic", () => mark, () => thing.again());
+  const refused = $derived(!yours && !!answers.step);
+
   let asks = $state(false);
   const gone = $derived(held(`delete/${id}`));
   const deleted = $derived(gone && gone.state !== "failed");
@@ -131,7 +138,7 @@
     void decide(`delete/${id}`, id, matter.title, "deleted this topic", "You deleted it", () => send("delete", {}));
   }
 
-  const more = $derived(yours && !edits && !deleted ? [{ label: "Edit", note: "Its name and its items", act: edit }, { label: "Delete", note: "The items stay in Iris", act: () => (asks = true) }] : []);
+  const more = $derived(yours && !edits && !deleted ? [{ label: "Edit", note: "Its name and its items", act: edit }, { label: "Delete", note: "The items stay in Iris", act: () => (asks = true) }, ...(answers.step ? [{ label: "Take it back", note: "It is a suggestion again", act: answers.step.act }] : [])] : []);
   const bar = $derived.by((): Bar | undefined => {
     if (asks) return { ask: { title: "Delete this topic?", text: "Its items stay in Iris. Iris does not suggest this group again.", no: { label: "Keep it", act: () => (asks = false) }, yes: { label: "Delete it", tone: "danger", act: erase } } };
     if (deleted) return next();
@@ -151,13 +158,15 @@
 
 <Page
   title={edits ? "Edit this topic" : matter.title} voice={edits} face={{ icon: "topic", square: true }}
-  line={yours ? `Your topic. ${items(all.length)} since ${shortDay(matter.decided ?? matter.created)}` : "Not one of your topics. You said no to it, or you deleted it"}
+  line={yours ? `Your topic. ${items(all.length)} since ${shortDay(matter.decided ?? matter.created)}` : refused ? "Not one of your topics" : "Not one of your topics. You said no to it, or you deleted it"}
   {more} {bar}
 >
   {#if gone && deleted}
     <Result title="You deleted this topic" text="Its items stay in Iris. Iris does not suggest this group again." undo={gone.state === "waits" ? { label: "Undo", act: () => unhold(`delete/${id}`) } : undefined} />
   {:else}
     {#if gone?.why}<p class="box look" role="alert">{gone.why}</p>{/if}
+    {#if answers.why}<p class="box look" role="alert">{answers.why}</p>{/if}
+    {#if refused}<Result title="You said no to this topic" text="Iris does not suggest this group again." undo={answers.step} />{/if}
     {#if thing.error}
       <div class="box look"><span>Iris could not read this topic again, so it can be old. {thing.error}</span><div class="two"><Btn label="Try again" tiny act={() => void thing.again()} /></div></div>
     {/if}

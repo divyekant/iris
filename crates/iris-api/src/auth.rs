@@ -111,6 +111,11 @@ impl Auth {
         format!("http://{}/#code={code}", self.addr)
     }
 
+    /// The address that the server is bound to.
+    pub fn addr(&self) -> SocketAddr {
+        self.addr
+    }
+
     /// The `Authorization` header of a signed-in client. Only for a client
     /// in the same process, for example a test.
     pub fn bearer(&self) -> String {
@@ -143,11 +148,15 @@ impl Auth {
             .is_some_and(|v| same(v, &self.secret))
     }
 
+    /// The `Host` of a request, if it is the bound address.
+    fn host<'a>(&self, headers: &'a HeaderMap) -> Option<&'a str> {
+        let host = headers.get(header::HOST).and_then(|v| v.to_str().ok());
+        host.filter(|h| self.hosts.iter().any(|a| a.eq_ignore_ascii_case(h)))
+    }
+
     /// The `Host` is the bound address, and an `Origin` is the same origin.
     fn same_origin(&self, headers: &HeaderMap) -> bool {
-        let host = headers.get(header::HOST).and_then(|v| v.to_str().ok());
-        let Some(host) = host.filter(|h| self.hosts.iter().any(|a| a.eq_ignore_ascii_case(h)))
-        else {
+        let Some(host) = self.host(headers) else {
             return false;
         };
         // The server speaks plain HTTP, so its own origin is `http://` and
@@ -183,10 +192,35 @@ struct SignIn {
     code: String,
 }
 
+/// The guard of a path with no bearer token: only the `Host`, and the headers
+/// of each answer. The handler needs a proof of its own
+/// ([`crate::with_no_token`]).
+pub(crate) async fn host_guard(
+    State(auth): State<Arc<Auth>>,
+    req: Request,
+    next: Next,
+) -> Response {
+    with_headers(match auth.host(req.headers()) {
+        Some(_) => next.run(req).await,
+        None => other_host(),
+    })
+}
+
+fn other_host() -> Response {
+    crate::error(
+        StatusCode::FORBIDDEN,
+        "only requests to the bound address are allowed",
+    )
+}
+
 /// Check each request, answer the code exchange, and add the headers of
 /// each answer.
 pub(crate) async fn guard(State(auth): State<Arc<Auth>>, req: Request, next: Next) -> Response {
-    let mut res = check(&auth, req, next).await;
+    with_headers(check(&auth, req, next).await)
+}
+
+/// The headers of each answer, also of a refusal.
+fn with_headers(mut res: Response) -> Response {
     let h = res.headers_mut();
     h.insert(
         header::X_CONTENT_TYPE_OPTIONS,
@@ -198,10 +232,7 @@ pub(crate) async fn guard(State(auth): State<Arc<Auth>>, req: Request, next: Nex
 
 async fn check(auth: &Auth, req: Request, next: Next) -> Response {
     if !auth.same_origin(req.headers()) {
-        return crate::error(
-            StatusCode::FORBIDDEN,
-            "only requests to the bound address are allowed",
-        );
+        return other_host();
     }
     if req.uri().path() == SIGN_IN {
         if req.method() != Method::POST {

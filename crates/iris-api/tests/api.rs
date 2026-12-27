@@ -217,6 +217,30 @@ fn ids(list: &Value) -> Vec<&str> {
         .collect()
 }
 
+/// A route with no token still needs the bound address, and its answer has the
+/// headers of each answer. The routes beside it still need the token.
+#[tokio::test]
+async fn a_route_with_no_token_checks_the_host() {
+    let dir = temp("no-token");
+    let store = Arc::new(Store::open(&dir.0).unwrap());
+    let auth = auth();
+    let open = axum::Router::new().route("/back", axum::routing::get(|| async { "open" }));
+    let app = iris_api::router(store, auth.clone()).merge(iris_api::with_no_token(auth, open));
+    for (host, uri, code) in [
+        ("127.0.0.1:4800", "/back", StatusCode::OK),
+        ("localhost:4800", "/back", StatusCode::OK),
+        ("127.0.0.1:4801", "/back", StatusCode::FORBIDDEN),
+        ("evil.example", "/back", StatusCode::FORBIDDEN),
+        ("127.0.0.1:4800", "/api/status", StatusCode::UNAUTHORIZED),
+    ] {
+        let req = Request::get(uri).header("host", host);
+        let res = app.clone().oneshot(req.body(Body::empty()).unwrap());
+        let res = res.await.unwrap();
+        assert_eq!(res.status(), code, "{host} {uri}");
+        assert_eq!(res.headers()[header::X_CONTENT_TYPE_OPTIONS], "nosniff");
+    }
+}
+
 #[tokio::test]
 async fn refuses_a_host_or_origin_that_is_not_the_bound_address() {
     let dir = temp("host");

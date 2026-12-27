@@ -170,6 +170,15 @@ pub fn router_with_engine(
     routes(store, auth, Some(connect), Some(run), more)
 }
 
+/// Routes that a request can reach with no bearer token: the redirect of a
+/// provider. Only the `Host` is checked, so each handler needs a proof of
+/// its own. The handlers run in the slots of the API.
+pub fn with_no_token(auth: Arc<Auth>, routes: Router) -> Router {
+    routes
+        .layer(middleware::from_fn(off_runtime))
+        .layer(middleware::from_fn_with_state(auth, auth::host_guard))
+}
+
 fn routes(
     store: Arc<Store>,
     auth: Arc<Auth>,
