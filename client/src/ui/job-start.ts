@@ -48,8 +48,9 @@ export type Form = {
   goal: string;
   /** A day as `YYYY-MM-DD`. Undefined: the person did not choose. */
   due?: string;
+  /** Undefined: Iris, as usual. "": the person must say it. */
   who?: string;
-  /** The person chose `who`. An older Iris kept Claude Code here by itself when there was no key. */
+  /** The person chose `who`. */
   picked?: boolean;
   /** USD, as the person wrote it. */
   limit?: string;
@@ -92,9 +93,10 @@ const isProgram = (v: unknown): v is string => v === "claude-code" || v === "cod
 /** The form of `page` from before a reload. Somebody can change what the browser keeps, so each part has its check. */
 export function formOf(page: string): Form | undefined {
   const { goal, due, who: kept, picked, limit, request, asked, made, until, shown, sent } = parsed(() => sessionStorage, FORM(page)) ?? {};
-  if (!text(goal) || !request || !text(request) || !maybe(due) || (kept !== undefined && kept !== "iris" && !isProgram(kept)) || !maybe(limit) || !maybe(shown) || !maybe(sent)) return undefined;
-  // A program gets the job only when the person chose it. A form that went out keeps who it went out for.
-  const who = picked === true || kept === "iris" || sent !== undefined ? kept : undefined;
+  if (!text(goal) || !request || !text(request) || !maybe(due) || (kept !== undefined && kept !== "" && kept !== "iris" && !isProgram(kept)) || !maybe(limit) || !maybe(shown) || !maybe(sent)) return undefined;
+  // An older Iris kept Claude Code here by itself when it had no key, so nobody knows if the person chose it. They say it
+  // again. A form that went out keeps who it went out for.
+  const who = kept === "claude-code" && picked !== true && sent === undefined ? "" : kept;
   return { goal, due, who, picked: picked === true || undefined, limit, request, shown, sent, asked: Array.isArray(asked) && asked.every(text) ? asked : undefined, made: text(made) && /^j-\d+$/.test(made) ? made : undefined, until: until === null || text(until) ? until : undefined };
 }
 export const keepForm = (page: string, form?: Form): void => put(() => sessionStorage, FORM(page), form);

@@ -662,14 +662,27 @@ test("who does it is Iris until the person says another one, and the choice of t
   await end(page);
 });
 
-test("a form of an older Iris that chose Claude Code by itself: the job is for Iris, and the words stay", async () => {
-  const { page, at } = await start(DESKTOP, { model: null });
-  await page.evaluate(() => sessionStorage.setItem("iris.job.job/new", JSON.stringify({ goal: "Book a dentist.", request: "r-1", who: "claude-code" })));
-  await page.reload();
-  await says(page, "Iris needs an API key");
+test("a form of an older Iris: Claude Code could be its own choice, so the person says it again. Codex stays", async () => {
+  const { page, at } = await start(DESKTOP);
+  const old = async (who) => {
+    await page.evaluate((who) => sessionStorage.setItem("iris.job.job/new", JSON.stringify({ goal: "Book a dentist.", request: "r-1", who })), who);
+    await page.reload();
+  };
+  await old("codex");
+  await says(page, "You start Codex yourself, with a command.");
+  await old("claude-code");
+  await says(page, "Say who does this job.");
   assert.equal(await goal(page).inputValue(), "Book a dentist.");
-  await button(page, "Start the job").click({ force: true });
+  assert.equal(await page.getByText("yourself, with a command").count(), 0);
+  await goal(page).fill("Book a dentist on time.");
+  await button(page, "Make the job").click({ force: true });
+  await page.reload();
+  await says(page, "Say who does this job.");
   assert.equal(at.calls.length, 0);
+  await page.getByText("Starts at once", { exact: true }).click();
+  assert.equal(await page.getByText("Say who does this job.").count(), 0);
+  await button(page, "Start the job").click();
+  await says(page, "Iris works on it now.");
   await end(page);
 });
 

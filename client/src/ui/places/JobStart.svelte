@@ -81,7 +81,7 @@
   const lost = $derived(!!access.problem || !!item?.error || !!mails?.error);
   // A request with no sure answer can have made the job. The same request finds that job, also after the thing closed, and when Iris cannot work now.
   const again = $derived(!!f.asked || !!f.made);
-  const ready = $derived(model.ready && (!off || again) && !!f.goal.trim() && !Object.keys(bad).length && (!thing || again || (!!it && !!mails?.data && !lost)));
+  const ready = $derived(model.ready && !!who && (!off || again) && !!f.goal.trim() && !Object.keys(bad).length && (!thing || again || (!!it && !!mails?.data && !lost)));
   const NONE = "Iris got no answer from its engine. Your words are still here.";
 
   async function start() {
@@ -231,7 +231,7 @@
       {#if quote}<blockquote>{quote}</blockquote>{/if}
     {/if}
     {#if !thing}<Choice label="What you start" bare slim value="job" options={[{ value: "write", title: "Write a mail" }, { value: "job", title: "Give Iris a job" }]} act={() => pick("write")} />{/if}
-    <p class="note">{named(who)} asks you before it sends a mail, and before each change that your rules do not allow.</p>
+    <p class="note">{who ? named(who) : "The one who does it"} asks you before it sends a mail, and before each change that your rules do not allow.</p>
     {#if trouble}<div class="box bad" role="alert"><b>The job did not start</b><span>{trouble}</span></div>
     {:else if thing && lost}<div class="box bad" role="alert"><b>You cannot start a job from this now</b><span>{item?.error || mails?.error || "Iris does not answer."}</span></div>{/if}
     <Input label="What should get done?" kind="area" hint="For example: Send Dana my comments on section 4." why={bad.goal} still={busy} bind:value={() => f.goal, (v) => set({ goal: v })} />
@@ -244,10 +244,10 @@
       {#if off}
         <div class="box look"><b>Iris cannot do it now</b><span>{lacks(model.data)} <Way label="Add a key in Settings" act={() => open("model", { place: "settings", list: "" })} /></span></div>
       {/if}
-      <Choice label="Who does it" value={who} options={WHO} still={busy} act={(v) => set({ who: v, picked: true })} />
+      <Choice label="Who does it" value={who} options={WHO} still={busy} why={who ? "" : "Say who does this job."} act={(v) => set({ who: v, picked: true })} />
       {#if who === "iris"}
         <Input label="The AI costs you at most, in USD" kind="number" why={bad.limit} still={busy} note="This is the cost of the work, not of what you buy. The job stops at this amount and asks you." bind:value={() => limit, (v) => set({ limit: v })} />
-      {:else}
+      {:else if who}
         <p class="note">You start {named(who)} yourself, with a command. The next page shows it.</p>
       {/if}
     {:else}
