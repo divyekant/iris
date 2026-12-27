@@ -203,6 +203,22 @@ fn a_repair_fetch_that_fails_is_reported_as_not_repaired() {
     let id = FakeGmail::id_of(3);
     let path = store.content_path(&sha_of(&store, &id).unwrap()).unwrap();
     std::fs::write(&path, b"bad").unwrap();
+    // The decision of the person on this content.
+    store
+        .write(|tx| {
+            tx.execute(
+                "UPDATE message SET released = '[\"link\"]' WHERE provider_id = ?1",
+                [&id],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+    let released = |store: &Store| {
+        count(
+            store,
+            "SELECT count(*) FROM message WHERE released = '[\"link\"]'",
+        )
+    };
     let at_fake = fake.clone();
     let gmail = client(hook_proxy(fake.addr(), "format=raw", move || {
         at_fake.fail_next(&[400])
@@ -214,10 +230,11 @@ fn a_repair_fetch_that_fails_is_reported_as_not_repaired() {
 
     // Issue #1350: the mirror does not have this message, and it says so
     // until a sync gets it.
-    assert_eq!(missing(&store), 1);
+    assert_eq!((missing(&store), released(&store)), (1, 1));
     let gmail = client(fake.base_url());
     assert_eq!(sync(&store, &gmail, account, TOKEN).unwrap().fetched, 1);
-    assert_eq!(missing(&store), 0);
+    // The same content again: the decision is still there.
+    assert_eq!((missing(&store), released(&store)), (0, 1));
     assert_eq!(
         verify(&store, &gmail, account, TOKEN).unwrap().differences,
         vec![]

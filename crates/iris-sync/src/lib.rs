@@ -121,8 +121,22 @@ pub struct Done {
     /// The messages that Gmail deleted after the list (HTTP 404), in this call.
     pub gone: u64,
     /// The messages that gave an error that is not retried, in this call.
-    /// Each one is in `sync_log` with the kind `fetch`.
+    /// The first failure of each one is in `sync_log` with the kind `fetch`.
     pub failed: u64,
+    /// True for a new try ([`fetch_missing`]): then a failure adds no row to
+    /// the log, which has the first failure already.
+    again: bool,
+}
+
+impl Done {
+    /// The one place that counts a message whose fetch failed.
+    fn failure(&mut self, store: &Store, account: i64, id: &str, e: &Error) -> Result<()> {
+        self.failed += 1;
+        match self.again {
+            true => Ok(()),
+            false => record_failure(store, account, id, e),
+        }
+    }
 }
 
 /// The result of [`sync`].
@@ -360,7 +374,7 @@ fn first_steps(
         step = STEP_FETCH;
     }
     if step == STEP_FETCH {
-        fetch(store, mail, account, token, true, done)?;
+        fetch(store, mail, account, token, done)?;
         set_step(store, account, STEP_INCREMENTAL)?;
     }
     Ok(start)
@@ -401,7 +415,7 @@ fn resync_steps(
     if step == RESYNC_FETCH {
         come_back(store, account)?;
         // Step 4. A 404 marks the new row gone: the row stays as a tombstone.
-        fetch(store, mail, account, token, true, done)?;
+        fetch(store, mail, account, token, done)?;
         set_step(store, account, RESYNC_GONE)?;
         step = RESYNC_GONE;
     }
@@ -1336,19 +1350,20 @@ fn fetch_missing(
         )?;
         Ok(())
     })?;
-    fetch(store, mail, account, token, false, done)
+    done.again = true;
+    let result = fetch(store, mail, account, token, done);
+    done.again = false;
+    result
 }
 
 /// Step 4: fetch by thread, newest thread first. The thread row IDs keep
 /// the order in which the newest-first list named each thread first. A
 /// message that fails stays "known, not fetched": the loop goes on after it.
-/// `first` is false for a new try: then a failure adds no row to the log.
 fn fetch(
     store: &Store,
     mail: &dyn Provider,
     account: i64,
     token: &str,
-    first: bool,
     done: &mut Done,
 ) -> Result<()> {
     let mut after = (0i64, 0i64);
@@ -1385,12 +1400,9 @@ fn fetch(
         }
         save(store, mail, token, account, messages, done)?;
         done.gone += mark_gone(store, account, &gone)?;
-        if first {
-            for (id, e) in &failed {
-                record_failure(store, account, id, e)?;
-            }
+        for (id, e) in &failed {
+            done.failure(store, account, id, e)?;
         }
-        done.failed += failed.len() as u64;
         if let Some(e) = error {
             return Err(e);
         }
@@ -1510,8 +1522,7 @@ fn save(
                 Fetched::Gone(id) => done.gone += mark_gone(store, account, &[id])?,
                 Fetched::Failed(id, e) => {
                     store.write(|tx| insert_known(tx, account, &id, &m.thread_provider_id))?;
-                    record_failure(store, account, &id, &e)?;
-                    done.failed += 1;
+                    done.failure(store, account, &id, &e)?;
                 }
             }
         }
@@ -1530,6 +1541,46 @@ mod tests {
     use iris_fakegmail::FakeGmail;
     use iris_gmail::Gmail;
     use iris_synth::Mailbox;
+
+    /// The log has the first failure of a message only, also when the file of a
+    /// new try goes away before its row and the second fetch fails.
+    #[test]
+    fn a_new_try_adds_no_failure_to_the_log() {
+        let fake = FakeGmail::start(Mailbox::new(1, 3)).unwrap();
+        let gmail = Gmail::new(iris_gmail::Config {
+            base_url: fake.base_url(),
+            ..iris_gmail::Config::default()
+        });
+        let dir = std::env::temp_dir().join(format!("iris-sync-again-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let store = Store::open(&dir).unwrap();
+        let account = store.add_account("gmail", iris_synth::OWNER).unwrap();
+        for (again, rows) in [(true, 0), (false, 1)] {
+            let lost = NewMessage {
+                provider_id: FakeGmail::id_of(0),
+                thread_provider_id: "t".into(),
+                content_sha256: Some("0".repeat(64)),
+                fetched_at: Some(1),
+                ..NewMessage::default()
+            };
+            let mut done = Done {
+                again,
+                ..Done::default()
+            };
+            fake.fail_next_matching("format=raw", 400);
+            save(&store, &gmail, "token", account, vec![lost], &mut done).unwrap();
+            let logged: i64 = store
+                .read(|c| {
+                    Ok(c.query_row(
+                        "SELECT count(*) FROM sync_log WHERE kind = 'fetch'",
+                        [],
+                        |r| r.get(0),
+                    )?)
+                })
+                .unwrap();
+            assert_eq!((done.failed, logged), (1, rows));
+        }
+    }
 
     #[test]
     fn a_missing_content_file_makes_a_new_fetch() {
