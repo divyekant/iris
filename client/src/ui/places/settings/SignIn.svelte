@@ -1,7 +1,9 @@
 <!-- The sign-in at Google or Microsoft: the way there, the wait, and how it ended. -->
 <script lang="ts">
   import { untrack } from "svelte";
+  import type { Status } from "../../../api";
   import { signed, type Door } from "../../connect.svelte.ts";
+  import { live } from "../../load.svelte.ts";
   import { open } from "../../nav.svelte.ts";
   import Btn from "../../parts/Btn.svelte";
   import Input from "../../parts/Input.svelte";
@@ -23,12 +25,14 @@
   let lost = $state(false);
   let address = $state("");
 
+  // The page reads the status by its own clock.
+  const status = live<Status>("status", () => undefined);
   // One look at a time, until it is over.
   $effect(() => {
     if (!door.at || over) return;
     let gone = false;
     let timer = setTimeout(async function look() {
-      await door.look();
+      await door.look(status);
       if (!gone) timer = setTimeout(look, 2_000);
     }, 2_000);
     return () => ((gone = true), clearTimeout(timer));

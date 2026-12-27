@@ -273,6 +273,63 @@ test("a late answer changes no sign-in that ended, and no newer one", async () =
   await page.close();
 });
 
+test("a sign-in that Iris forgot after it saved the account says that the account is connected", async () => {
+  let now = status(mine);
+  const { engine, api } = doors({ status: () => now });
+  const forgot = [404, { error: "this sign-in ended" }];
+  // A new account. The page cannot read the status one time, so it says nothing yet.
+  const page = await start({ ...DESKTOP, clock: true }, "#/settings/account/new", api);
+  await pane(page, "Choose the file").waitFor();
+  await page.locator("input[type=file]").setInputFiles(FILE);
+  await link(page, "Sign in at Google").waitFor();
+  engine.now = forgot;
+  now = [503, { error: "busy" }];
+  await page.clock.fastForward(TICK);
+  await page.still();
+  assert.equal(await page.getByText("This sign-in ended.").count(), 0);
+  now = status(mine, { ...work, id: 3, provider: "gmail", address: "new@example.com", mirror_ready_at: null });
+  await page.clock.fastForward(TICK);
+  await page.getByText("new@example.com is connected").waitFor();
+  await page.getByText("Iris reads new@example.com now.").waitFor();
+  assert.equal(await page.getByText("This sign-in ended.").count(), 0);
+  await page.close();
+  // An account that is there.
+  now = status({ ...mine, state: "needs_sign_in" }, work);
+  engine.now = VIEW;
+  const other = await start({ ...DESKTOP, clock: true }, "#/settings/account/1", api);
+  await link(other, "Sign in at Google").waitFor();
+  engine.now = forgot;
+  now = status(mine, work);
+  await other.clock.fastForward(TICK);
+  await other.getByText("Up to date. Iris looks for new mail each minute.").waitFor();
+  assert.equal(await other.getByText("This sign-in ended.").count(), 0);
+  await other.close();
+});
+
+test("a sign-in that ended well starts again only when a newer status asks for it", async () => {
+  let now = status({ ...mine, state: "needs_sign_in" }, work);
+  const { engine, api } = doors({ status: () => now });
+  const page = await start({ ...DESKTOP, clock: true }, "#/settings/account/1", api);
+  await link(page, "Sign in at Google").waitFor();
+  engine.now = { ...VIEW, account: 1, address: "you@example.com", state: "done" };
+  // The page cannot read the status now, so it still has the old one.
+  const old = now;
+  now = [503, { error: "busy" }];
+  await page.clock.fastForward(TICK);
+  await page.getByText("You are signed in").waitFor();
+  await row(page, /^Time zone/).click();
+  await row(page, /^you@example\.com/).click();
+  await page.getByText("You are signed in").waitFor();
+  await page.still();
+  assert.deepEqual(page.sent, [["sign-ins", { account: 1 }]]);
+  engine.now = VIEW;
+  now = old;
+  await page.clock.fastForward(5_100);
+  await link(page, "Sign in at Google").waitFor();
+  assert.deepEqual(page.sent, Array(2).fill(["sign-ins", { account: 1 }]));
+  await page.close();
+});
+
 test("an Outlook sign-in that did not start, or that the engine forgot, starts again with the same ID", async () => {
   const { engine, api } = doors({ status: status(mine) });
   const works = api["POST sign-ins"];

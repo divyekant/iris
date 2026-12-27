@@ -1,7 +1,8 @@
 // A sign-in at Google or Microsoft that started in this window (docs/specs/2026-12-27-sign-in-from-the-page.md).
 // The provider comes back to the engine, and this page asks the engine how it went. The page never has a token, and it
 // forgets the client file after the engine took it.
-import { FAR, get, own, post, quick } from "../api";
+import { FAR, get, own, post, quick, type Account, type Status } from "../api";
+import { last, moment, type Live } from "./load.svelte.ts";
 import { change } from "./motion";
 
 /** How a sign-in goes (GET /api/sign-ins/{id}). `testing`: Google ends it after 7 days. `account`: also the one that has the address already. */
@@ -29,7 +30,11 @@ export class Door {
   problem = $state("");
   /** What is wrong with the address of the browser. */
   wrong = $state("");
+  /** The `moment` when it ended well. A status that is older does not know it. */
+  ended = $state(0);
   #turn = 0;
+  /** What it is for, and the accounts of before. */
+  #about?: { ask: Ask; had?: number[] };
 
   /**
    * Start a sign-in. The one before it ends, because nobody can open it any more. `ask` can come later (a file that the
@@ -44,6 +49,7 @@ export class Door {
       const body = await ask;
       if (turn !== this.#turn) return;
       again = "again" in body;
+      if (!("again" in body)) this.#about = { ask: body, had: (last("status") as Status | undefined)?.accounts.map((a) => a.id) };
       const at = await quick<{ id: string; url: string } | null>("sign-ins", body, FAR);
       // The engine can start it, and its answer comes with a part missing. Without the address nobody can open it.
       if (!at?.id || !at.url) throw new TypeError();
@@ -74,17 +80,20 @@ export class Door {
   }
 
   /** Ask how it goes. A failed read says nothing: the frame shows that Iris does not answer. */
-  async look(): Promise<void> {
+  async look(status: Live<Status>): Promise<void> {
     const { at } = this;
     if (!at) return;
     try {
       this.#took(at.id, await get<SignIn>(`sign-ins/${at.id}`));
     } catch (e) {
-      // The engine can forget a sign-in after its end. The end counts.
-      if ((e as { status?: number }).status === 404 && this.at?.id === at.id && !over(this.view)) {
-        this.at = undefined;
-        this.problem = ENDED;
-      }
+      if ((e as { status?: number }).status !== 404) return;
+      // The engine forgets a sign-in after its end, and when it starts again. What it saved is in the status.
+      await status.again();
+      if (this.at?.id !== at.id || over(this.view) || status.failed) return;
+      const saved = this.#saved(status.data?.accounts ?? []);
+      if (saved) return this.#took(at.id, { state: "done", provider: saved.provider as SignIn["provider"], account: saved.id, address: saved.address, testing: false, why: null });
+      this.at = undefined;
+      this.problem = ENDED;
     }
   }
 
@@ -105,11 +114,20 @@ export class Door {
     }
   }
 
+  /** The account that this sign-in made or changed, if it did. */
+  #saved(accounts: Account[]): Account | undefined {
+    const { ask, had } = this.#about ?? {};
+    if (!ask) return;
+    if ("account" in ask) return accounts.find((a) => a.id === ask.account && a.state !== "needs_sign_in" && !(ask.write && a.state === "read_only"));
+    return had && accounts.find((a) => a.provider === ask.provider && !had.includes(a.id));
+  }
+
   #took(id: string, view: SignIn): void {
     // An answer that nobody can read is null. The next look can read it.
     if (!view || this.at?.id !== id) return;
     // The engine only goes forward, so an answer with an older state came late.
     if (STEPS[view.state] <= (this.view ? STEPS[this.view.state] : -1)) return;
+    if (view.state === "done") this.ended = moment();
     change(() => (this.view = view));
   }
 }

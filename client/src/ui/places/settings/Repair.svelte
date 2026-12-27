@@ -1,10 +1,11 @@
 <!-- What an account needs from the person: a new sign-in, or the permission to change mail. -->
 <script lang="ts">
   import { untrack } from "svelte";
-  import { FAR, quick, wrote, type Account } from "../../../api";
+  import { FAR, quick, wrote, type Account, type Status } from "../../../api";
   import { signIn } from "../../../format";
   import { SCOPES, todo } from "../../accounts";
   import { door } from "../../connect.svelte.ts";
+  import { live } from "../../load.svelte.ts";
   import Btn from "../../parts/Btn.svelte";
   import Command from "../../parts/Command.svelte";
   import Input from "../../parts/Input.svelte";
@@ -19,8 +20,11 @@
   let terminal = $state(false);
 
   // A link must have its address before the press, so the sign-in starts with the page. The engine gives the one that waits.
+  // After a good end, only a newer status can say that the account needs one more.
+  const status = live<Status>("status", () => undefined);
+  const again = $derived(at.view?.state === "done" && status.since > at.ended);
   $effect(() => {
-    if (needs && of.provider !== "imap" && (!write || wants)) untrack(() => (!at.at || at.view?.state === "done") && !at.busy && start());
+    if (needs && of.provider !== "imap" && (!write || wants)) again ? untrack(start) : untrack(() => !at.at && !at.busy && start());
   });
 
   let password = $state("");

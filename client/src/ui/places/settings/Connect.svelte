@@ -64,7 +64,7 @@
   const why = (field: string) => (wrong.field === field ? wrong.why : "");
   const fine = () => (wrong = { field: "", why: "" });
   // The answer can be lost after Iris saved the account. The status has the account then, so the password goes.
-  const status = live<Status>("status", 5_000);
+  const status = live<Status>("status", () => undefined);
   let sending = $state.raw<{ address: string; had: number[] }>();
   $effect(() => {
     if (!sending || busy || !status.data?.accounts.some((a) => !sending!.had.includes(a.id) && a.address.toLowerCase() === sending!.address)) return;
