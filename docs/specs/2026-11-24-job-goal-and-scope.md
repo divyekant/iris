@@ -134,8 +134,9 @@ a second job on purpose is a second form.
   | The engine makes the job and refuses its start (for example, the key does not work any more) | It opens the job and says why. The form stays with each choice, and "Start the job" with the same words goes on with this job. The job keeps the limit |
   | An agent has the job already, or the job ended, or its session could not launch | It opens the job and says why. The form stays |
 
-  A form that stayed goes away when it opens again and its job has a session
-  with each choice of the form. So a job that the person started from its own
+  A form that stayed goes away when it opens again, its job has a session with
+  each choice of the form, and the job reads the mails that the thing has now.
+  When the form opens again, the notice about it closes. So a job that the person started from its own
   page is not in the form a second time.
 
   A copy of a browser tab has the same request ID. A form that sent nothing
