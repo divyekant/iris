@@ -896,7 +896,27 @@ impl Store {
     /// Save a new sealed secret and the state of the account `id`. False, with
     /// no change, if there is no such account or the person removed it.
     pub fn renew_account_secret(&self, id: i64, sealed: &[u8], state: &str) -> Result<bool> {
+        self.renew_account_secret_if(id, sealed, state, |_| true)
+    }
+
+    /// [`Store::renew_account_secret`], if `may` accepts the sealed secret that
+    /// the account has now. Both are in one transaction. False if it does not.
+    pub fn renew_account_secret_if(
+        &self,
+        id: i64,
+        sealed: &[u8],
+        state: &str,
+        may: impl FnOnce(&[u8]) -> bool,
+    ) -> Result<bool> {
         self.write(|tx| {
+            let now: Option<Option<Vec<u8>>> = tx
+                .query_row("SELECT token FROM account WHERE id = ?1", [id], |r| {
+                    r.get(0)
+                })
+                .optional()?;
+            if now.flatten().is_some_and(|now| !may(&now)) {
+                return Ok(false);
+            }
             Ok(tx.execute(
                 "UPDATE account SET token = ?2, state = ?3
                  WHERE id = ?1 AND (state IS NULL OR state NOT IN (?4, ?5))",
