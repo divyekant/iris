@@ -256,25 +256,13 @@ pub fn save_imap(
     Ok(store.save_account_secret("imap", address, Some(imap), &sealed, STATE_OK)?)
 }
 
-/// The saved server of the IMAP account with `address`, or `None` if no
-/// IMAP account has the address.
+/// The saved server of the IMAP account with `address`, in any case of its
+/// letters as each save, or `None` if no IMAP account has the address.
 pub fn saved_imap(store: &Store, address: &str) -> Result<Option<ImapServer>> {
-    use rusqlite::OptionalExtension;
-    Ok(store.read(|c| {
-        Ok(c.query_row(
-            "SELECT imap_host, imap_port, imap_user FROM account
-             WHERE address = ?1 AND provider = 'imap' AND imap_host IS NOT NULL",
-            [address],
-            |r| {
-                Ok(ImapServer {
-                    host: r.get(0)?,
-                    port: r.get(1)?,
-                    user: r.get(2)?,
-                })
-            },
-        )
-        .optional()?)
-    })?)
+    let Some(id) = store.account_with(address)? else {
+        return Ok(None);
+    };
+    Ok(imap_of(store, id)?.map(|(_, server)| server))
 }
 
 /// The address and the server of the IMAP account `id`. `None` if there is no
@@ -1167,6 +1155,78 @@ pub fn attention_turn(store: &Store, turn: &mut AttentionState) -> Vec<crate::no
     system
 }
 
+/// The housekeeping of the store, each [`SYNC_EVERY`], on its own thread: the
+/// delete of a removed account or the cleanup can take long, and the schedule
+/// does not wait for it.
+fn housekeeping_loop(store: Arc<Store>) {
+    let mut last_clean = None;
+    loop {
+        housekeeping_turn(&store, &mut last_clean);
+        std::thread::sleep(SYNC_EVERY);
+    }
+}
+
+/// One turn of the housekeeping: continue the delete of a removed account,
+/// open the deferred commitments whose date came, expire the signals and the
+/// changeset actions 14 days after their submit, apply the state actions, check
+/// the watches and store the triage proposals. If [`CLEAN_EVERY`] passed since
+/// `last_clean`, also clean the content and remove the grants of ended jobs.
+pub fn housekeeping_turn(store: &Store, last_clean: &mut Option<Instant>) {
+    // The delete of a removed account continues after a crash or a
+    // held lock.
+    if let Err(e) = delete_removed(store, None) {
+        say!("iris: delete of a removed account: {e}");
+    }
+    if let Err(e) = store.reopen_deferred(now_ms()) {
+        say!("iris: deferred commitments: {e}");
+    }
+    if let Err(e) = iris_api::settle_later(store, now_ms()) {
+        say!("iris: Later: {e}");
+    }
+    if let Err(e) = store.expire_signals(now_ms()) {
+        say!("iris: signal expiry: {e}");
+    }
+    if let Err(e) = iris_changeset::expire(store, now_ms()) {
+        say!("iris: changeset expiry: {e}");
+    }
+    // The state verbs change no mailbox, so they apply here, with no
+    // account and no token (R2-10).
+    if let Err(e) = iris_apply::apply_states(store) {
+        say!("iris: state actions: {e}");
+    }
+    // Watches (R5-07): the one notice of each watch whose mail came.
+    if let Err(e) = store.check_watches(now_ms()) {
+        say!("iris: watches: {e}");
+    }
+    // Triage (R2-05): store the proposal of each account. A run with no
+    // change writes nothing.
+    match sync_accounts(store) {
+        Ok(accounts) => {
+            for account in accounts {
+                if let Err(e) = iris_triage::run(store, account, now_ms()) {
+                    say!("iris: account {account}: triage: {e}");
+                }
+            }
+        }
+        Err(e) => say!("iris: triage: {e}"),
+    }
+    if last_clean.is_none_or(|t| t.elapsed() >= CLEAN_EVERY) {
+        *last_clean = Some(Instant::now());
+        if let Err(e) = store.clean_gone(now_ms()) {
+            say!("iris: content cleanup: {e}");
+        }
+        if let Err(e) = store.clean_attachments(now_ms()) {
+            say!("iris: attachment cleanup: {e}");
+        }
+        // The grants of an ended job match nothing: remove them from
+        // the policy (issue #385). A held lock or a file with a change
+        // to confirm waits for the next pass.
+        if let Err(e) = iris_policy::end_grants(store, now_ms().div_euclid(1000)) {
+            say!("iris: grants of ended jobs: {e}");
+        }
+    }
+}
+
 /// Delete the mail of each removed account, with the workspaces of its
 /// jobs: [`iris_api::delete_removed`].
 pub fn delete_removed(store: &Store, only: Option<i64>) -> Result<Option<iris_store::Deleted>> {
@@ -1181,7 +1241,7 @@ pub struct Engine {
     gmail: iris_gmail::Config,
     test_token_uri: Option<String>,
     workers: HashMap<i64, JoinHandle<()>>,
-    last_clean: Option<Instant>,
+    housekeeper: Option<JoinHandle<()>>,
     understander: Option<JoinHandle<()>>,
     attention: Option<JoinHandle<()>>,
 }
@@ -1197,18 +1257,18 @@ impl Engine {
             gmail,
             test_token_uri,
             workers: HashMap::new(),
-            last_clean: None,
+            housekeeper: None,
             understander: None,
             attention: None,
         }
     }
 
-    /// Start a sync thread for each account that has none, open the
-    /// deferred commitments whose date came, expire the changeset actions
-    /// 14 days after their submit, check the watches, and run the content cleanup
-    /// and the removal of the grants of ended jobs if [`CLEAN_EVERY`] passed. So an account that
+    /// Start a sync thread for each account that has none, and each other
+    /// thread of the engine that does not run. So an account that
     /// `iris account add` adds or signs in again starts to sync without a
-    /// restart. Gives the accounts that got a new thread.
+    /// restart. Gives the accounts that got a new thread. It only reads the
+    /// store and does no work of its own, so no long work delays the first
+    /// sync of an account.
     pub fn tick(&mut self) -> Result<Vec<i64>> {
         self.workers.retain(|_, w| !w.is_finished());
         let mut started = Vec::new();
@@ -1256,53 +1316,13 @@ impl Engine {
                 .map_err(iris_store::Error::Io)?;
             self.attention = Some(handle);
         }
-        // The delete of a removed account continues after a crash or a
-        // held lock.
-        if let Err(e) = delete_removed(&self.store, None) {
-            say!("iris: delete of a removed account: {e}");
-        }
-        if let Err(e) = self.store.reopen_deferred(now_ms()) {
-            say!("iris: deferred commitments: {e}");
-        }
-        if let Err(e) = iris_api::settle_later(&self.store, now_ms()) {
-            say!("iris: Later: {e}");
-        }
-        if let Err(e) = self.store.expire_signals(now_ms()) {
-            say!("iris: signal expiry: {e}");
-        }
-        if let Err(e) = iris_changeset::expire(&self.store, now_ms()) {
-            say!("iris: changeset expiry: {e}");
-        }
-        // The state verbs change no mailbox, so they apply here, with no
-        // account and no token (R2-10).
-        if let Err(e) = iris_apply::apply_states(&self.store) {
-            say!("iris: state actions: {e}");
-        }
-        // Watches (R5-07): the one notice of each watch whose mail came.
-        if let Err(e) = self.store.check_watches(now_ms()) {
-            say!("iris: watches: {e}");
-        }
-        // Triage (R2-05): store the proposal of each account. A run with no
-        // change writes nothing.
-        for account in sync_accounts(&self.store)? {
-            if let Err(e) = iris_triage::run(&self.store, account, now_ms()) {
-                say!("iris: account {account}: triage: {e}");
-            }
-        }
-        if self.last_clean.is_none_or(|t| t.elapsed() >= CLEAN_EVERY) {
-            self.last_clean = Some(Instant::now());
-            if let Err(e) = self.store.clean_gone(now_ms()) {
-                say!("iris: content cleanup: {e}");
-            }
-            if let Err(e) = self.store.clean_attachments(now_ms()) {
-                say!("iris: attachment cleanup: {e}");
-            }
-            // The grants of an ended job match nothing: remove them from
-            // the policy (issue #385). A held lock or a file with a change
-            // to confirm waits for the next pass.
-            if let Err(e) = iris_policy::end_grants(&self.store, now_ms().div_euclid(1000)) {
-                say!("iris: grants of ended jobs: {e}");
-            }
+        if self.housekeeper.as_ref().is_none_or(|h| h.is_finished()) {
+            let store = self.store.clone();
+            let handle = std::thread::Builder::new()
+                .name("housekeeping".into())
+                .spawn(move || housekeeping_loop(store))
+                .map_err(iris_store::Error::Io)?;
+            self.housekeeper = Some(handle);
         }
         Ok(started)
     }
