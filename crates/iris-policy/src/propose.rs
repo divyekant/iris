@@ -474,11 +474,14 @@ pub(crate) fn pass(conn: &Connection, now: i64) -> Result<Found> {
         })?
         .collect::<rusqlite::Result<_>>()?;
     // Each action one time, and an action with some mails back two times: the
-    // mails that stayed, only if the person approved them, and the others.
+    // mails that stayed, only if the person approved them, and the others. A
+    // mail that went back is a refusal of its own (`alone`): the mails that
+    // the person takes back have no sender in common.
     let rows = rows.into_iter().flat_map(|row| {
         let (id, verb, state, author, job, bulk, person, part) = row;
         let approved = !matches!(state.as_str(), "denied" | "undone");
-        let each = move |(which, approved)| {
+        let undone = state == "undone";
+        let each = move |(which, approved, alone)| {
             (
                 id,
                 verb.clone(),
@@ -487,12 +490,13 @@ pub(crate) fn pass(conn: &Connection, now: i64) -> Result<Found> {
                 job.clone(),
                 bulk,
                 which,
+                alone,
             )
         };
         match (part, person == Some(true)) {
-            (false, _) => vec![(Which::All, approved)],
-            (true, true) => vec![(Which::Stayed, true), (Which::Back, false)],
-            (true, false) => vec![(Which::Back, false)],
+            (false, _) => vec![(Which::All, approved, undone)],
+            (true, true) => vec![(Which::Stayed, true, false), (Which::Back, false, true)],
+            (true, false) => vec![(Which::Back, false, true)],
         }
         .into_iter()
         .map(each)
@@ -500,7 +504,7 @@ pub(crate) fn pass(conn: &Connection, now: i64) -> Result<Found> {
     });
     let mut counts: BTreeMap<(Verb, &'static str, String), Count> = BTreeMap::new();
     let mut blocked = BTreeSet::new();
-    for (id, verb, approved, author, job, bulk, which) in rows {
+    for (id, verb, approved, author, job, bulk, which, alone) in rows {
         if bulk {
             continue;
         }
@@ -539,52 +543,55 @@ pub(crate) fn pass(conn: &Connection, now: i64) -> Result<Found> {
             marked,
             now,
         };
-        let base = allows(&policy, &action, &messages);
-        let hostile = messages.iter().any(|m| kind(m) == SenderKind::Hostile);
-        // An allow rule with one condition matches an action only when each
-        // message has the value, so these two keys are the only rules that
-        // can change this action.
-        let address = |m: &Facts| {
-            crate::check_sender(m.sender.clone())
-                .ok()
-                .filter(|s| !s.starts_with('@'))
-        };
-        let keys = [
-            same(&messages, address).map(|s| ("sender", s)),
-            same(&messages, |m| address(m).and_then(|a| domain(&a))).map(|d| ("sender", d)),
-            same(&messages, |m| Some(kind(m))).map(|k| ("sender_kind", k.name().to_string())),
-        ];
-        for (cond, value) in keys.into_iter().flatten() {
-            // `when` refuses a value that a rule cannot have, and `hostile`.
-            let Some(when) = when(cond, &value) else {
-                continue;
+        let size = if alone { 1 } else { messages.len().max(1) };
+        for messages in messages.chunks(size) {
+            let base = allows(&policy, &action, messages);
+            let hostile = messages.iter().any(|m| kind(m) == SenderKind::Hostile);
+            // An allow rule with one condition matches an action only when each
+            // message has the value, so these two keys are the only rules that
+            // can change this action.
+            let address = |m: &Facts| {
+                crate::check_sender(m.sender.clone())
+                    .ok()
+                    .filter(|s| !s.starts_with('@'))
             };
-            let rule = Proposal {
-                id: 0,
-                verb: Some(verb),
-                when,
-                approvals: 0,
-                created_at: 0,
-            }
-            .rule(u32::MAX, "");
-            policy.rules.push(rule);
-            let changed = !base && allows(&policy, &action, &messages);
-            policy.rules.pop();
-            let is_domain = value.starts_with('@');
-            let c = counts.entry((verb, cond, value)).or_default();
-            // An action on hostile mail gives no candidate: Iris does not
-            // propose a rule from it, even one that the hard limits allow.
-            c.sourced |= approved && !hostile;
-            // An approval on hostile mail does not count either; a refusal does.
-            match (changed, approved) {
-                (true, true) if !hostile => {
-                    c.yes += 1;
-                    if is_domain && c.from.len() < 2 {
-                        c.from.extend(messages.iter().filter_map(address));
-                    }
+            let keys = [
+                same(messages, address).map(|s| ("sender", s)),
+                same(messages, |m| address(m).and_then(|a| domain(&a))).map(|d| ("sender", d)),
+                same(messages, |m| Some(kind(m))).map(|k| ("sender_kind", k.name().to_string())),
+            ];
+            for (cond, value) in keys.into_iter().flatten() {
+                // `when` refuses a value that a rule cannot have, and `hostile`.
+                let Some(when) = when(cond, &value) else {
+                    continue;
+                };
+                let rule = Proposal {
+                    id: 0,
+                    verb: Some(verb),
+                    when,
+                    approvals: 0,
+                    created_at: 0,
                 }
-                (true, false) => c.no += 1,
-                _ => {}
+                .rule(u32::MAX, "");
+                policy.rules.push(rule);
+                let changed = !base && allows(&policy, &action, messages);
+                policy.rules.pop();
+                let is_domain = value.starts_with('@');
+                let c = counts.entry((verb, cond, value)).or_default();
+                // An action on hostile mail gives no candidate: Iris does not
+                // propose a rule from it, even one that the hard limits allow.
+                c.sourced |= approved && !hostile;
+                // An approval on hostile mail does not count either; a refusal does.
+                match (changed, approved) {
+                    (true, true) if !hostile => {
+                        c.yes += 1;
+                        if is_domain && c.from.len() < 2 {
+                            c.from.extend(messages.iter().filter_map(address));
+                        }
+                    }
+                    (true, false) => c.no += 1,
+                    _ => {}
+                }
             }
         }
     }

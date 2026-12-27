@@ -2943,31 +2943,8 @@ fn a_mail_that_goes_back_in_a_failed_undo_stops_a_rule_proposal() {
 }
 
 fn part_stops_a_rule(state: &str, undo: &str) {
-    // The proposals need a policy that the parser accepts.
-    let b = setup(
-        &format!("part-rule-{state}-{undo}"),
-        200,
-        Some("version = 1\nmode = \"apply\"\n"),
-    );
-    let ms = b.messages(IN_INBOX, iris_policy::propose::MIN_APPROVALS as usize + 1);
-    let ann = "ann@friends.example";
-    for m in &ms {
-        let sql = "UPDATE header SET from_addr = ?2 WHERE message_id = ?1";
-        b.store
-            .write(|tx| {
-                // The mail is not dangerous: the check of its links ended.
-                tx.execute("DELETE FROM link_check WHERE message_id = ?1", [m])?;
-                Ok(tx.execute(sql, params![m, ann])?)
-            })
-            .unwrap();
-    }
-    b.store
-        .write(|tx| {
-            let sql = "INSERT INTO sender(address, kind) VALUES (?1, 'person')
-                       ON CONFLICT(address) DO UPDATE SET kind = 'person'";
-            Ok(tx.execute(sql, [ann])?)
-        })
-        .unwrap();
+    let n = iris_policy::propose::MIN_APPROVALS as usize + 1;
+    let (b, ms) = mails_of_ann(&format!("part-rule-{state}-{undo}"), n);
     let (two, ones) = ms.split_at(2);
     let a = b.approved("archive", two, PERSON);
     applied(b.apply(a));
@@ -2978,12 +2955,7 @@ fn part_stops_a_rule(state: &str, undo: &str) {
         end_as_failed(&b, a);
     }
     let mut mark = None;
-    let mut proposed = || {
-        let now = now() / 1000;
-        iris_policy::propose::refresh(&b.store, now, &mut mark).unwrap();
-        let open = b.store.read(iris_policy::propose::open).unwrap();
-        open.iter().any(|p| p.when.sender.as_deref() == Some(ann))
-    };
+    let mut proposed = || proposes_ann(&b, &mut mark);
     assert!(proposed());
     let part = b.undo_part(b.entry(a), &two[..1]).unwrap()[0];
     // The last pass before the mail goes back.
@@ -2996,6 +2968,66 @@ fn part_stops_a_rule(state: &str, undo: &str) {
     assert!(!proposed());
     b.undo(part);
     assert!(proposed());
+}
+
+/// An undo of mails of different senders is a refusal for each sender, also
+/// after the last mail of the change is back.
+#[test]
+fn mails_of_two_senders_that_go_back_stop_a_rule_proposal() {
+    let n = iris_policy::propose::MIN_APPROVALS as usize + 3;
+    let (b, ms) = mails_of_ann("part-rule-mixed", n);
+    let (three, ones) = ms.split_at(3);
+    let sql = "UPDATE header SET from_addr = 'bo@other.example' WHERE message_id = ?1";
+    b.store
+        .write(|tx| Ok(tx.execute(sql, [three[1]])?))
+        .unwrap();
+    let a = b.approved("archive", three, PERSON);
+    applied(b.apply(a));
+    for &m in ones {
+        applied(b.apply(b.approved("archive", &[m], PERSON)));
+    }
+    let mut mark = None;
+    assert!(proposes_ann(&b, &mut mark));
+    for (back, state) in [(&three[..2], "applied"), (&three[2..], "undone")] {
+        let part = b.undo_part(b.entry(a), back).unwrap()[0];
+        applied(b.apply(part));
+        assert_eq!(b.state(a).0, state);
+        assert!(!proposes_ann(&b, &mut mark), "{state}");
+    }
+}
+
+const ANN: &str = "ann@friends.example";
+
+/// A mailbox with `n` mails of Ann, whom the person knows, in the inbox.
+fn mails_of_ann(name: &str, n: usize) -> (Box, Vec<i64>) {
+    // The proposals need a policy that the parser accepts.
+    let b = setup(name, 200, Some("version = 1\nmode = \"apply\"\n"));
+    let ms = b.messages(IN_INBOX, n);
+    for m in &ms {
+        let sql = "UPDATE header SET from_addr = ?2 WHERE message_id = ?1";
+        b.store
+            .write(|tx| {
+                // The mail is not dangerous: the check of its links ended.
+                tx.execute("DELETE FROM link_check WHERE message_id = ?1", [m])?;
+                Ok(tx.execute(sql, params![m, ANN])?)
+            })
+            .unwrap();
+    }
+    b.store
+        .write(|tx| {
+            let sql = "INSERT INTO sender(address, kind) VALUES (?1, 'person')
+                       ON CONFLICT(address) DO UPDATE SET kind = 'person'";
+            Ok(tx.execute(sql, [ANN])?)
+        })
+        .unwrap();
+    (b, ms)
+}
+
+/// True when a pass proposes a rule for Ann now.
+fn proposes_ann(b: &Box, mark: &mut Option<iris_policy::propose::Mark>) -> bool {
+    iris_policy::propose::refresh(&b.store, now() / 1000, mark).unwrap();
+    let open = b.store.read(iris_policy::propose::open).unwrap();
+    open.iter().any(|p| p.when.sender.as_deref() == Some(ANN))
 }
 
 /// Makes the applied action `a` and its entry `failed`, with its changed mails.
