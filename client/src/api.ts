@@ -227,6 +227,8 @@ export type Policy = {
 };
 
 // `next` goes back unchanged as `before=` (a form list) or `after=` (a brief section, an opaque cursor). Null on the last page.
+/** GET /api/lists/{name}: a full list of Find. `shelves`: the first things of each shelf, in their order. `bundles`: only of `reading`, the bundles of the brief. */
+export type FullList = Omit<Page, "items" | "next" | "mailed"> & { shelves: { name: string; items: Item[] }[]; mailed: Record<string, string>; bundles?: Bundle[] };
 export type Page = { items: Item[]; next: string | null; duplicates?: Record<string, string[]>; mailed?: Record<string, string> };
 
 export type Address = { name?: string | null; address?: string | null };

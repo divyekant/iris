@@ -33,6 +33,7 @@ pub mod gate;
 mod jobs;
 mod later;
 mod ledger;
+mod lists;
 mod matters;
 pub mod measures;
 mod model;
@@ -60,6 +61,7 @@ pub use ledger::{
     dismiss_unconfirmed, entry_messages, ledger, ledger_entry, undo_entry, unknown_messages,
     LedgerEntry, LedgerPage, Unconfirmed,
 };
+pub use lists::write_list;
 pub use matters::{
     confirm_matter, create_matter, decline_matter, delete_matter, edit_matter, matter, matters,
 };
@@ -201,6 +203,7 @@ fn routes(
         .route("/api/senders/{id}/{answer}", post(post_answer))
         .route("/api/records", get(get_records))
         .route("/api/items", get(get_items))
+        .route("/api/lists/{name}", get(get_list))
         .route("/api/items/{id}", get(get_item))
         .route("/api/items/{id}/job", get(get_start))
         .route("/api/items/{id}/summary", get(get_summary))
@@ -819,6 +822,24 @@ async fn get_items(
         latest: q.sort.is_some(),
     };
     Ok(Json(items(&s, &filter, q.limit.unwrap_or(50))?).into_response())
+}
+
+#[derive(Deserialize)]
+struct ListQuery {
+    rows: String,
+}
+
+/// One full list of the web client. `rows` has a number for each shelf: `13,13,49,13`.
+async fn get_list(
+    State(s): State<Arc<Store>>,
+    Path(name): Path<String>,
+    q: std::result::Result<Query<ListQuery>, QueryRejection>,
+) -> Result<Response> {
+    let rows = lists::rows(&query(q)?.rows)?;
+    if !lists::check(&name, &rows)? {
+        return Ok(not_found());
+    }
+    Ok(stream(move |w| write_list(&s, now_ms(), &name, &rows, w).map(drop)).await)
 }
 
 async fn get_item(State(s): State<Arc<Store>>, Path(id): Path<String>) -> Result<Response> {
