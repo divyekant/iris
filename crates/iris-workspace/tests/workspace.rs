@@ -1198,7 +1198,7 @@ fn a_granted_message_shows_its_attachment_text_and_other_mail_does_not() {
         store
             .write(|tx| {
                 tx.execute(
-                    "UPDATE message SET content_sha256 = ?1 WHERE id = ?2",
+                    "UPDATE message SET content_sha256 = ?1, fetched_at = 1 WHERE id = ?2",
                     rusqlite::params![sha, id],
                 )?;
                 // New content waits for understanding and the link check:

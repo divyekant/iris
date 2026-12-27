@@ -461,10 +461,25 @@ fn a_message_that_failed_is_tried_again_each_hour() {
     assert_eq!(mirror_state(&store), fake_state(&fake));
 }
 
-/// A missing mail whose fetch stops the sync (an answer that Iris cannot use)
-/// keeps no other mail away: no new mail, and no other missing mail. It gives
-/// one failed sync in an hour. A refused token is no try: the next sync, with a
-/// new token, gets each mail.
+/// A mail that the provider never gives (HTTP 410) stops no sync: not as a new
+/// mail in the change records, and later mail still comes. Before, each sync
+/// stopped at that record.
+#[test]
+fn a_new_message_that_never_comes_stops_no_later_mail() {
+    let (fake, store, account) = synced("never-comes", 15, 40);
+    let gmail = client(fake.base_url());
+    let bad = fake.add_message(b"Subject: bad\r\n\r\nx\r\n", &["INBOX"]);
+    fake.add_message(b"Subject: later\r\n\r\nx\r\n", &["INBOX"]);
+    fake.fail_next_matching(&format!("/messages/{bad}?"), 410);
+    let s = sync(&store, &gmail, account, TOKEN).unwrap();
+    assert_eq!((s.fetched, s.failed), (1, 1));
+    let s = sync(&store, &gmail, account, TOKEN).unwrap();
+    assert_eq!((s.fetched, s.failed), (0, 0));
+}
+
+/// A missing mail that fails again keeps no other mail away: no new mail, and
+/// no other missing mail. A refused token stops the sync and is no try: the
+/// next sync, with a new token, gets each mail.
 #[test]
 fn a_missing_message_stops_no_other_mail() {
     // The status of the error, and the mails that are missing after the next sync.
@@ -492,10 +507,16 @@ fn a_missing_message_stops_no_other_mail() {
         assert_eq!(missing(), 33);
         assert!(fake.modify_labels(&FakeGmail::id_of(3), &["STARRED"], &["INBOX"]));
         fake.fail_next_matching("format=raw", status);
-        assert!(sync(&store, &gmail, account, TOKEN).is_err());
+        let first = sync(&store, &gmail, account, TOKEN);
         // The labels of the other mail came first.
         assert_eq!(mirror_state(&store), fake_state(&fake));
-        assert!(missing() > left, "the error stops this sync");
+        match status {
+            401 => {
+                assert!(first.is_err());
+                assert!(missing() > left, "the error stops this sync");
+            }
+            _ => assert_eq!(first.unwrap().failed, 1),
+        }
         // The history ID is saved: the next sync has only the missing mails.
         assert_eq!(sync(&store, &gmail, account, TOKEN).unwrap().failed, 0);
         assert_eq!(missing(), left, "{status}");

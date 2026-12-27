@@ -126,13 +126,14 @@ pub fn people(store: &Store, account: i64) -> Result<Vec<Person>> {
             "SELECT m.id, m.thread_id, coalesce(m.internal_date, h.date, 0), h.from_addr,
                h.from_name, h.to_addrs, h.cc_addrs, {sent}, {draft},
                (m.hostile IS NOT NULL AND m.hostile NOT IN ('', '[]')) OR {spam},
-               m.content_sha256
+               {content}
              FROM message m JOIN header h ON h.message_id = m.id
              WHERE m.account_id = ?1 AND m.gone_at IS NULL",
             sent = flag("SENT"),
             // A draft or a sent copy is no history (IMAP spec section 4).
             draft = iris_store::draft_or_copy!("m"),
             spam = flag("SPAM"),
+            content = iris_store::content_sha!("m"),
         ))?;
         // Pass 1: your addresses (with aliases) and the threads where you sent mail.
         // For each thread: your last sent message, as (date, message ID).

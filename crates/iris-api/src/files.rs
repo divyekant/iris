@@ -44,14 +44,15 @@ static PARSE: Mutex<()> = Mutex::new(());
 
 /// The content hash of the mail, and the reason why its files are blocked.
 /// `None` when no mail has the ID. A mail with no raw file is a 409: Iris
-/// does not call the provider for a file. The old file of a mail with no
-/// `fetched_at` can be damaged (spec 1 section 4.8), so it is no raw file.
+/// does not call the provider for a file.
 fn content(store: &Store, id: &str) -> Result<Option<(String, Option<&'static str>)>> {
     let row = crate::read::row_of(id, Kind::Message)?;
     let found: Option<(Option<String>, bool, bool)> = store.read(|c| {
         Ok(c.query_row(
             concat!(
-                "SELECT CASE WHEN m.fetched_at IS NOT NULL THEN m.content_sha256 END, ",
+                "SELECT ",
+                iris_store::content_sha!("m"),
+                ", ",
                 iris_store::hostile_mail!(),
                 ", ",
                 iris_store::may_be_hostile!(),

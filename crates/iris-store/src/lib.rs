@@ -68,6 +68,24 @@ macro_rules! model_read {
     };
 }
 
+/// The SQL value "the hash of the content of message `$m` that a reader may
+/// open", or NULL. A message with a hash and no `fetched_at` has a damaged
+/// file that verify could not repair (specification 1, section 4.8). Iris
+/// does not have that mail until a sync gets it again, so each reader of a
+/// content file asks with this value.
+#[macro_export]
+macro_rules! content_sha {
+    ($m:literal) => {
+        concat!(
+            "iif(",
+            $m,
+            ".fetched_at IS NULL, NULL, ",
+            $m,
+            ".content_sha256)"
+        )
+    };
+}
+
 /// The SQL condition "message `m` is hostile mail": a hostile mark, the
 /// label `SPAM`, or a `hostile` sender (specification 1, section 6.7).
 /// Understanding deletes the unpinned items of such a message. Each read
@@ -421,6 +439,8 @@ pub struct NewMessage {
     pub content_sha256: Option<String>,
     pub size: Option<i64>,
     pub internal_date: Option<i64>,
+    /// The time of the fetch (ms). With content and no time, it is now: Iris
+    /// has the content of a message only with a time ([`content_sha`]).
     pub fetched_at: Option<i64>,
     /// Provider IDs of the labels. A label that the store does not have is
     /// skipped (specification 1, section 4.3).
@@ -969,7 +989,7 @@ impl Store {
             )?;
             let mut message = tx.prepare_cached(
                 "INSERT INTO message(account_id, thread_id, provider_id, content_sha256, size, internal_date, fetched_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, coalesce(?7, iif(?4 IS NULL, NULL, unixepoch() * 1000)))
                  ON CONFLICT(account_id, provider_id) DO UPDATE SET
                    thread_id = excluded.thread_id, content_sha256 = excluded.content_sha256,
                    size = excluded.size, internal_date = excluded.internal_date,
