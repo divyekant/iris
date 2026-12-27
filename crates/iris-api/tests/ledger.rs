@@ -1469,10 +1469,31 @@ async fn an_entry_lists_its_unconfirmed_messages() {
         all["messages"][1]["gmail"],
         json!({"account": "owner@example.com", "thread": "first"})
     );
-    s.write(|tx| Ok(tx.execute("UPDATE account SET provider = 'outlook'", [])?))
-        .unwrap();
+    assert_eq!(all["messages"][1]["outlook"], Value::Null);
+    // Outlook gives the address of a mail (issue 1313). A mail with no address yet, and each
+    // mail of IMAP, has no way.
+    s.write(|tx| {
+        tx.execute("UPDATE account SET provider = 'outlook'", [])?;
+        Ok(tx.execute(
+            "UPDATE message SET web_link = 'https://outlook.example/2' WHERE id = 2",
+            [],
+        )?)
+    })
+    .unwrap();
     let (_, other) = call(&s, false, &format!("/api/ledger/l-{l}/unknown")).await;
     assert_eq!(other["messages"][1]["gmail"], Value::Null);
+    assert_eq!(other["messages"][1]["outlook"], "https://outlook.example/2");
+    assert_eq!(other["messages"][0]["outlook"], Value::Null);
+    // Outlook does not have a mail that is gone, so its address finds nothing.
+    let gone = |at: &str| {
+        let sql = format!("UPDATE message SET gone_at = {at} WHERE id = 2");
+        s.write(|tx| Ok(tx.execute(&sql, [])?)).unwrap();
+    };
+    gone("1");
+    let (_, after) = call(&s, false, &format!("/api/ledger/l-{l}/unknown")).await;
+    assert_eq!(after["messages"][1]["gone"], true);
+    assert_eq!(after["messages"][1]["outlook"], Value::Null);
+    gone("NULL");
 
     let (_, first) = call(&s, false, &format!("/api/ledger/l-{l}/unknown?limit=1")).await;
     assert_eq!(ids(&first), ["m-1"]);

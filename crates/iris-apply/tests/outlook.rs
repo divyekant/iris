@@ -167,6 +167,24 @@ impl Box {
         l
     }
 
+    /// The address of a message in the mirror.
+    fn link(&self, message: i64) -> Option<String> {
+        self.store
+            .read(|c| {
+                let sql = "SELECT web_link FROM message WHERE id = ?1";
+                Ok(c.query_row(sql, [message], |r| r.get(0))?)
+            })
+            .unwrap()
+    }
+
+    /// The address of a message at Outlook.
+    fn outlook_link(&self, message: i64) -> Option<String> {
+        self.outlook
+            .minimal(TOKEN, &self.provider_id(message))
+            .unwrap()
+            .web_link
+    }
+
     fn mirror_labels(&self, message: i64) -> Vec<String> {
         self.store
             .read(|c| {
@@ -231,6 +249,38 @@ fn failed(o: Outcome) -> String {
         }
         other => panic!("{other:?}"),
     }
+}
+
+/// Outlook can give a message a new address when it moves. So the mirror has the
+/// address of now after each write of Iris, before the next sync.
+#[test]
+fn a_move_leaves_no_old_link() {
+    let b = setup("link");
+    let m = b.in_folder("F-inbox", 1)[0];
+    let (link, now) = (|| b.link(m), || b.outlook_link(m));
+    assert!(link().is_some());
+    // A mark or a category is not a move.
+    let read = if b.outlook_labels(m).contains(&"UNREAD".to_string()) {
+        "read"
+    } else {
+        "unread"
+    };
+    b.apply(b.approved(read, "{}", &[m]));
+    b.apply(b.approved("label", r#"{"label":"Blue category"}"#, &[m]));
+    assert_eq!(link(), now());
+    for verb in ["archive", "trash"] {
+        let before = link();
+        let a = b.approved(verb, "{}", &[m]);
+        assert_eq!(changed(b.apply(a)), 1);
+        assert_ne!(before, now(), "{verb}: the fake gives a new address");
+        assert_eq!(link(), now(), "{verb}");
+        b.undo(a);
+        assert_eq!(link(), now(), "undo of {verb}");
+    }
+    // Outlook gives no address with a mark: the stored one goes, as in a sync.
+    b.fake.hide_web_links(true);
+    b.apply(b.approved(if read == "read" { "unread" } else { "read" }, "{}", &[m]));
+    assert_eq!(link(), None);
 }
 
 /// Each verb changes Outlook, the undo returns it, and the mirror has the
@@ -378,6 +428,32 @@ fn a_failed_read_after_a_move_keeps_the_labels_of_before() {
         .outlook_labels(m)
         .contains(&"folder:F-archive".to_string()));
     assert_eq!(b.mirror_labels(m), before);
+    // The address of before the move can be wrong now, so there is none.
+    assert_eq!(b.link(m), None);
     b.sync();
     assert_eq!(b.mirror_labels(m), b.outlook_labels(m));
+    assert_eq!(b.link(m), b.outlook_link(m));
+}
+
+/// Iris does not know if Outlook moved the mail. The person looks at it, so its address is
+/// the one of now.
+#[test]
+fn a_mail_to_check_has_the_address_of_now() {
+    let b = setup("check-link");
+    let m = b.in_folder("F-inbox", 1)[0];
+    // The profile, the read of step 2 and the read of the plan pass; the move gets no answer.
+    b.fake
+        .fail_next(&[(0, None), (0, None), (0, None), (500, None)]);
+    let a = b.approved("archive", "{}", &[m]);
+    b.apply(a);
+    let unknown: i64 = b
+        .store
+        .read(|c| {
+            let sql = "SELECT count(*) FROM ledger_message WHERE listed = 'unknown'";
+            Ok(c.query_row(sql, [], |r| r.get(0))?)
+        })
+        .unwrap();
+    assert_eq!(unknown, 1);
+    assert!(b.link(m).is_some());
+    assert_eq!(b.link(m), b.outlook_link(m));
 }

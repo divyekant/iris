@@ -84,6 +84,7 @@ fn filled_n(dir: &TempDir, count: usize) -> (Arc<Store>, Mailbox) {
             size: Some(raw.len() as i64),
             internal_date: Some(truth.date * 1000),
             fetched_at: Some(truth.date * 1000),
+            web_link: None,
             labels: vec![label.into()],
             header: Header {
                 date: Some(truth.date * 1000),

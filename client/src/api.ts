@@ -441,8 +441,8 @@ export type LedgerMessage = ListedMail & {
   can_undo: boolean;
 };
 
-/** GET /api/ledger/{id}/unknown: a message that Iris could not confirm. `gmail` is the way to it at Gmail, or null for another provider. */
-export type LedgerUnknown = { messages: (ListedMail & { gmail: { account: string; thread: string } | null })[]; next: string | null };
+/** GET /api/ledger/{id}/unknown: a message that Iris could not confirm. `gmail` is the way to it at Gmail, and `outlook` its address at Outlook, or null for another provider. IMAP has none. */
+export type LedgerUnknown = { messages: (ListedMail & { gmail: { account: string; thread: string } | null; outlook?: string | null })[]; next: string | null };
 
 export type LedgerMessages = { messages: LedgerMessage[]; next: string | null };
 

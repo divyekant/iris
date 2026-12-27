@@ -309,6 +309,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("schema_86.sql"),
     include_str!("schema_87.sql"),
     include_str!("schema_88.sql"),
+    include_str!("schema_89.sql"),
 ];
 
 /// The SQLite settings of specification 1, section 5.2, for each connection,
@@ -440,6 +441,9 @@ pub struct NewMessage {
     pub size: Option<i64>,
     pub internal_date: Option<i64>,
     pub fetched_at: Option<i64>,
+    /// The address of the message on the web, from a provider that gives one. `None` takes
+    /// the one of the store away: it can be wrong after a move.
+    pub web_link: Option<String>,
     /// Provider IDs of the labels. A label that the store does not have is
     /// skipped (specification 1, section 4.3).
     pub labels: Vec<String>,
@@ -878,14 +882,15 @@ impl Store {
                    WHERE account_id = ?1 AND provider_id = ?2 AND content_sha256 IS NOT ?3)",
             )?;
             let mut message = tx.prepare_cached(concat!(
-                "INSERT INTO message(id, account_id, thread_id, provider_id, content_sha256, size, internal_date, fetched_at)
+                "INSERT INTO message(id, account_id, thread_id, provider_id, content_sha256, size, internal_date, fetched_at, web_link)
                  VALUES (",
                 past_id!("?1", "?3"),
-                ", ?1, ?2, ?3, ?4, ?5, ?6, ?7)
+                ", ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
                  ON CONFLICT(account_id, provider_id) DO UPDATE SET
                    thread_id = excluded.thread_id, content_sha256 = excluded.content_sha256,
                    size = excluded.size, internal_date = excluded.internal_date,
                    fetched_at = excluded.fetched_at,
+                   web_link = excluded.web_link,
                    understood_at = CASE WHEN gone_at IS NULL
                      AND content_sha256 IS excluded.content_sha256 THEN understood_at END,
                    gone_at = NULL
@@ -936,7 +941,8 @@ impl Store {
                         m.content_sha256,
                         m.size,
                         m.internal_date,
-                        m.fetched_at
+                        m.fetched_at,
+                        m.web_link
                     ],
                     |r| r.get(0),
                 )?;

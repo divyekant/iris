@@ -580,6 +580,7 @@ fn history_message(f: &Folder, validity: u32, e: &Entry) -> HistoryMessage {
         thread_id: thread_of(e.headers.as_deref(), &id),
         label_ids: labels_of(f, &e.flags),
         id,
+        web_link: None,
     }
 }
 
@@ -698,6 +699,7 @@ fn deleted(validity: u32, uid: u32, folder: &str) -> Change {
         thread_id: id.clone(),
         id,
         label_ids: Vec::new(),
+        web_link: None,
     })
 }
 
@@ -1039,6 +1041,7 @@ impl<S: Read + Write + Send> Provider for Imap<S> {
             Ok(Minimal {
                 id: id.to_owned(),
                 label_ids: labels_of(&f, &e.flags),
+                web_link: None,
             })
         })
     }
@@ -1074,6 +1077,7 @@ impl<S: Read + Write + Send> Provider for Imap<S> {
                     .and_then(internal_ms)
                     .ok_or_else(|| Error::Decode("INTERNALDATE".into()))?,
                 size,
+                web_link: None,
             })
         })
     }

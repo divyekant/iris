@@ -330,6 +330,7 @@ impl Outlook {
         Ok(Minimal {
             id: moved.id.clone(),
             label_ids: self.labels(&moved, &known)?,
+            web_link: web_link(&moved),
         })
     }
 }
@@ -709,11 +710,18 @@ fn headers_of(head: &[u8], names: &[&str]) -> Vec<iris_provider::Header> {
         .collect()
 }
 
+/// The address of the message on the web. The web client makes a link of it, so only an
+/// `https` address goes to the mirror.
+fn web_link(m: &Message) -> Option<String> {
+    m.web_link.clone().filter(|l| l.starts_with("https://"))
+}
+
 fn history(m: &Message, label_ids: Vec<String>) -> HistoryMessage {
     HistoryMessage {
         id: m.id.clone(),
         thread_id: m.conversation_id.clone(),
         label_ids,
+        web_link: web_link(m),
     }
 }
 
@@ -946,6 +954,7 @@ impl iris_provider::Provider for Outlook {
                 id: id.to_string(),
                 thread_id: String::new(),
                 label_ids: Vec::new(),
+                web_link: None,
             }),
             Err(e) => return Err(map(e)),
         })
@@ -957,6 +966,7 @@ impl iris_provider::Provider for Outlook {
         Ok(Minimal {
             id: m.id.clone(),
             label_ids: self.labels(&m, &known)?,
+            web_link: web_link(&m),
         })
     }
 
@@ -1003,6 +1013,7 @@ impl iris_provider::Provider for Outlook {
             label_ids: self.labels(&m, &known)?,
             internal_date,
             size,
+            web_link: web_link(&m),
         })
     }
 
@@ -1407,6 +1418,51 @@ mod tests {
         }
     }
 
+    /// Property: only an `https` address goes to the mirror, from the delta and from each read
+    /// of a message. The web client makes a link of it.
+    #[test]
+    fn only_an_https_address_is_a_link() {
+        let mut rng = Rng(13);
+        let start = [
+            "https://",
+            "http://",
+            "HTTPS://",
+            "javascript:",
+            "//",
+            " https://",
+            "",
+            "https:",
+        ];
+        let rest = ["outlook.example/owa/?ItemID=1", "alert(1)", "", "\n", "a"];
+        for _ in 0..500 {
+            let link = format!("{}{}", rng.pick(&start), rng.pick(&rest));
+            let m: Message = serde_json::from_value(serde_json::json!({
+                "id": "m", "conversationId": "c", "parentFolderId": "I", "categories": [],
+                "isRead": true, "flag": {"flagStatus": "notFlagged"}, "isDraft": false, "webLink": link,
+            }))
+            .unwrap();
+            let want = link.starts_with("https://").then_some(link);
+            assert_eq!(web_link(&m), want);
+            assert_eq!(history(&m, Vec::new()).web_link, want);
+        }
+        for json in [
+            serde_json::json!({"webLink": null}),
+            serde_json::json!({}),
+            serde_json::json!({"webLink": 7}),
+            serde_json::json!({"webLink": ["https://a.example"]}),
+        ] {
+            let mut item = serde_json::json!({
+                "id": "m", "conversationId": "c", "parentFolderId": "I", "categories": [],
+                "isRead": true, "flag": {"flagStatus": "notFlagged"}, "isDraft": false,
+            });
+            item.as_object_mut()
+                .unwrap()
+                .extend(json.as_object().unwrap().clone());
+            let m: Message = serde_json::from_value(item).unwrap();
+            assert_eq!(web_link(&m), None, "{json}");
+        }
+    }
+
     /// Property: each message has exactly one folder label, and `DRAFT`
     /// only when it is in Drafts and Graph says that it is a draft.
     #[test]
@@ -1438,6 +1494,7 @@ mod tests {
                 received_date_time: None,
                 created_date_time: None,
                 internet_message_id: None,
+                web_link: None,
                 etag: None,
             };
             let ids = label_ids(&m, &known);
@@ -1565,6 +1622,7 @@ mod tests {
                 received_date_time: None,
                 created_date_time: None,
                 internet_message_id: None,
+                web_link: None,
                 etag: Some("e".into()),
             };
             let add: Vec<&str> = (0..rng.below(3)).map(|_| rng.pick(&labels)).collect();

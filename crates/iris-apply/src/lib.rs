@@ -50,7 +50,7 @@ pub use stop::{
 };
 
 use iris_policy::Mode;
-use iris_provider::{Move, Provider, BATCH_LIMIT};
+use iris_provider::{Minimal, Move, Provider, BATCH_LIMIT};
 use iris_store::Store;
 use rusqlite::{params, Connection, OptionalExtension};
 use unicase::UniCase;
@@ -684,7 +684,7 @@ pub fn apply(
             break;
         };
         after = last;
-        let mut seen: Vec<(i64, Vec<String>)> = Vec::new();
+        let mut seen: Vec<(i64, Minimal)> = Vec::new();
         let mut todo: Vec<(i64, String)> = Vec::new();
         // A move with location IDs: the messages for `move_plan`, with
         // their `pre` labels. The last value: step 2 read it in place.
@@ -719,7 +719,7 @@ pub fn apply(
                             kept.push(id);
                         }
                     }
-                    seen.push((id, m.label_ids));
+                    seen.push((id, m));
                 }
                 Err(iris_provider::Error::NotFound) => run.counts.gone.push(id),
                 Err(e) => {
@@ -1095,7 +1095,7 @@ impl<'a, 'b> Run<'a, 'b> {
                         g.trash(t, p)
                     }
                 })
-                .map(|m| vec![(*id, m.label_ids)])
+                .map(|m| vec![(*id, m)])
             } else {
                 let ids: Vec<&str> = live.iter().map(|(_, p)| p.as_str()).collect();
                 let add: Vec<&str> = change.add.iter().map(String::as_str).collect();
@@ -1104,8 +1104,15 @@ impl<'a, 'b> Run<'a, 'b> {
                     .map(|()| Vec::new())
             };
             match result {
-                Ok(labels) => {
+                Ok(seen) => {
+                    // The reads after the move give the new addresses, and a read can fail.
+                    let moved = change.moves() && self.mail.moves_folders();
                     self.store.write(|tx| {
+                        if moved {
+                            for (id, _) in &live {
+                                set_link(tx, *id, None)?;
+                            }
+                        }
                         Ok(tx.execute(
                             "UPDATE ledger_message SET done = 1
                              WHERE ledger_id = ?1 AND call = ?2 AND listed IS NULL",
@@ -1113,9 +1120,9 @@ impl<'a, 'b> Run<'a, 'b> {
                         )?)
                     })?;
                     if change.single() {
-                        mirror(self.store, self.account, &labels);
+                        mirror(self.store, self.account, &seen);
                     } else {
-                        if change.moves() && self.mail.moves_folders() {
+                        if moved {
                             self.mirror_read(&live);
                         } else {
                             let ids: Vec<i64> = live.iter().map(|(id, _)| *id).collect();
@@ -1135,13 +1142,13 @@ impl<'a, 'b> Run<'a, 'b> {
     /// The mirror gets the labels that the provider gives now for each of
     /// `messages`, after a successful move. The write is done, so a failed
     /// read stops only these reads. A message with no read keeps its
-    /// complete labels from before the move (one folder label), and the
-    /// next sync writes the new labels.
+    /// complete labels from before the move (one folder label) and has no
+    /// address, and the next sync writes the new ones.
     fn mirror_read(&mut self, messages: &[(i64, String)]) {
         let mut seen = Vec::with_capacity(messages.len());
         for (id, provider_id) in messages {
             match self.call(|g, t| g.minimal(t, provider_id)) {
-                Ok(m) => seen.push((*id, m.label_ids)),
+                Ok(m) => seen.push((*id, m)),
                 Err(_) => break,
             }
         }
@@ -1349,7 +1356,7 @@ impl<'a, 'b> Run<'a, 'b> {
             let mut found: Vec<(i64, Found)> = Vec::new();
             // As `kept` in `apply`, for the messages that no call changed.
             let mut kept: Vec<i64> = Vec::new();
-            let mut seen: Vec<(i64, Vec<String>)> = Vec::new();
+            let mut seen: Vec<(i64, Minimal)> = Vec::new();
             let mut failure = None;
             for (id, provider_id, message_call) in page {
                 let started = message_call <= call;
@@ -1386,7 +1393,7 @@ impl<'a, 'b> Run<'a, 'b> {
                                 (false, false) => Found::Pre(change.pre(&m.label_ids)),
                             },
                         ));
-                        seen.push((id, m.label_ids));
+                        seen.push((id, m));
                     }
                     Err(iris_provider::Error::NotFound) => found.push((id, Found::Listed("gone"))),
                     Err(e) => {
@@ -1874,7 +1881,7 @@ fn check(
 /// that the store does not have adds no row (specification 1, section
 /// 4.3). The provider made the change, so a store error here loses only
 /// the mirror write: the next sync writes the labels from Gmail.
-fn mirror(store: &Store, account: i64, messages: &[(i64, Vec<String>)]) {
+fn mirror(store: &Store, account: i64, messages: &[(i64, Minimal)]) {
     if messages.is_empty() {
         return;
     }
@@ -1891,7 +1898,8 @@ fn mirror(store: &Store, account: i64, messages: &[(i64, Vec<String>)]) {
             "INSERT OR IGNORE INTO message_label(message_id, label_id)
              SELECT ?1, id FROM label WHERE account_id = ?2 AND provider_id = ?3",
         )?;
-        for (id, labels) in messages {
+        for (id, m) in messages {
+            let labels = &m.label_ids;
             let have: Vec<(i64, String)> = now
                 .query_map([id], |r| Ok((r.get(0)?, r.get(1)?)))?
                 .collect::<rusqlite::Result<_>>()?;
@@ -1905,6 +1913,7 @@ fn mirror(store: &Store, account: i64, messages: &[(i64, Vec<String>)]) {
                     add.execute(params![id, account, l])?;
                 }
             }
+            set_link(tx, *id, m.web_link.as_deref())?;
         }
         Ok(())
     });
@@ -1933,6 +1942,17 @@ fn mirror_change(store: &Store, account: i64, messages: &[i64], change: &Change)
         }
         Ok(())
     });
+}
+
+/// Write the address of a message on the web, from an answer of the provider. An answer with no
+/// address leaves none, because a move can make the old one wrong.
+fn set_link(
+    tx: &rusqlite::Transaction,
+    message: i64,
+    link: Option<&str>,
+) -> rusqlite::Result<usize> {
+    tx.prepare_cached("UPDATE message SET web_link = ?2 WHERE id = ?1 AND web_link IS NOT ?2")?
+        .execute(params![message, link])
 }
 
 /// A decision of the engine on an approved action: `denied` or `in_review`.

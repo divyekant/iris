@@ -225,6 +225,7 @@ test("an answer is only for the changes on the page, and a change that Iris stil
   await page.getByText("Gmail did not answer when Iris wanted to move 3 mails to the trash. Look if these changed.").waitFor();
   assert.equal(await page.getByRole("link", { name: "Gmail" }).count(), 2);
   assert.equal(await page.getByText("Your mailbox did not answer").count(), 4);
+  assert.equal(await page.getByText("Iris has no link to it, so look in your mail app.").count(), 4);
   await page.getByText("Iris still checks 2 mails.").waitFor();
   // The engine sends the old brief one time more. What the person looked at does not come back.
   await button(page, "I looked at these 6").click();
@@ -236,6 +237,46 @@ test("an answer is only for the changes on the page, and a change that Iris stil
   await page.getByText("The store is locked.").first().waitFor();
   await title(page, "Check 3 mails in your mailbox");
   await end(page);
+});
+
+test("a mail to check opens in Outlook, and a mailbox with no web address says where to look", async () => {
+  const outlook = (n) => ({ ...mail(n, null), outlook: `https://outlook.example/${n}` });
+  for (const options of [DESKTOP, PHONE]) {
+    const answers = { brief: unsure(["l-50"]), "ledger/l-50": entry("l-50"), "ledger/l-50/unknown": { messages: [outlook(1)], next: null } };
+    const page = await start(options, "#/brief/check", answers);
+    await page.getByText("Outlook did not answer when Iris wanted to move 1 mail to the trash. Look if it changed.", { exact: true }).waitFor();
+    const way = page.getByRole("link", { name: "Open it in Outlook" });
+    assert.equal(await way.getAttribute("href"), "https://outlook.example/1");
+    assert.equal(await way.getAttribute("target"), "_blank");
+    assert.deepEqual(await misfits(page), []);
+    // More than one mail: each row has its own way.
+    answers["ledger/l-50"] = entry("l-50", { messages: 2, unknown: 2 });
+    answers["ledger/l-50/unknown"] = { messages: [outlook(1), outlook(2)], next: null };
+    answers.brief = unsure(["l-50"], 2);
+    await page.reload();
+    const each = page.locator("[data-k='m:m-2']").getByRole("link", { name: "Outlook" });
+    assert.equal(await each.getAttribute("href"), "https://outlook.example/2");
+    assert.deepEqual(await misfits(page), []);
+    // Outlook gave no address for one of them.
+    answers["ledger/l-50/unknown"] = { messages: [outlook(1), mail(2, null)], next: null };
+    await page.reload();
+    await page.getByText("Look if these changed. If a mail has no link here, look for it in your mail app.").waitFor();
+    assert.equal(await page.getByRole("link", { name: "Outlook" }).count(), 1);
+    assert.deepEqual(await misfits(page), []);
+    // IMAP has no web address, so there is no button, and the page says where to look.
+    answers["ledger/l-50/unknown"] = { messages: [mail(1, null), mail(2, null)], next: null };
+    await page.reload();
+    await page.getByText("Your mailbox did not answer when Iris wanted to move 2 mails to the trash. Look if these changed. Iris has no link to them, so look in your mail app.").waitFor();
+    assert.equal(await page.getByRole("link", { name: /Gmail|Outlook/ }).count(), 0);
+    assert.deepEqual(await misfits(page), []);
+    // The first 12 of 13 mails have no address. The words are right for the last one too, before and after it comes.
+    answers.brief = unsure(["l-50"], 13);
+    answers["ledger/l-50"] = entry("l-50", { messages: 13, unknown: 13 });
+    answers["ledger/l-50/unknown"] = { messages: Array.from({ length: 12 }, (_, n) => mail(n + 1, null)), next: "m-12" };
+    await page.reload();
+    await page.getByText("Look if these changed. If a mail has no link here, look for it in your mail app.").waitFor();
+    await end(page);
+  }
 });
 
 test("a state action of a rule names its thing, not the mails that it comes from", async () => {

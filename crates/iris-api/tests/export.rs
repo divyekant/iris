@@ -82,6 +82,7 @@ fn the_export_has_each_item_and_each_message_and_no_secret() {
             size: Some(raw(i).len() as i64),
             internal_date: Some(1_000 * i as i64),
             fetched_at: Some(1_000),
+            web_link: None,
             labels: vec!["INBOX".into()],
             header: Header {
                 subject: Some(format!("s{i}")),

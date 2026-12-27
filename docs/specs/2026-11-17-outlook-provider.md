@@ -120,9 +120,21 @@ parent changes in the mirror.
 `delta(token, folder, link)`:
 
 - With no link: `GET /me/mailFolders/{id}/messages/delta` with
-  `$select=id,conversationId,parentFolderId,categories,isRead,flag,isDraft,receivedDateTime,internetMessageId`
+  `$select=id,conversationId,parentFolderId,categories,isRead,flag,isDraft,receivedDateTime,createdDateTime,internetMessageId,webLink`
   and `Prefer: odata.maxpagesize=200`.
-- With a link: the stored `nextLink` or `deltaLink`, as it is.
+- With a link: the stored `nextLink` or `deltaLink`, as it is. Such a link
+  keeps the `$select` of its first request, so a new field needs a new
+  round. Migration 89 empties the cursor for `webLink`: the next sync lists
+  each folder one time, and downloads no mail again.
+
+`webLink` is the address that opens the message in Outlook on the web. The
+mirror keeps it in `message.web_link`, only when it starts with `https://`. A
+move can change it. So when Iris moves a mail, the mirror gets the address of
+the answer or of the read after the move. If that read fails, the mirror has no
+address until the next sync. An address that is no text counts as none. The page of
+the changes to check shows it (issue #1313). If Graph gives a message with no
+`webLink`, the mirror has no address, because the old one can be wrong after a
+move.
 
 A page gives a list of changes and one of two links:
 
