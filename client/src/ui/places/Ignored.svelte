@@ -27,11 +27,11 @@
   type Answer = OneSender["answer"] | "unknown";
   /**
    * `at`: the `moment` when the engine said it. A read of the list from after it knows more.
-   * `mine`: the answer that this page gave, when it changed something. Undo takes back only this one, and never the answer
-   * of another window.
    * `number`: the number of the answer that the sender has, so that a press never takes back a newer one.
+   * `mine`: the number of the answer that this page gave, when it changed something. Undo is there only while the sender
+   * has this one, and never for the same answer of another window.
    */
-  type Step = { is: Answer; number?: number | null; mine?: Answer; now: boolean; at: number; wrong: string };
+  type Step = { is: Answer; number?: number | null; mine?: number | null; now: boolean; at: number; wrong: string };
   const steps: Record<string, Step> = $state({});
 
   /** The answer that the engine has now. */
@@ -70,6 +70,9 @@
   /** Iris asks about the sender, or has the answer. Another window, or a mail from you, can make a sender that you know: then there is no question any more. */
   const asks = (is: Answer) => is === "waiting" || is === "accepted" || is === "declined";
 
+  /** The answer that the sender has is the one that this page gave. While a press runs, both numbers are 0. */
+  const own = (s: Step) => s.mine != null && s.number === s.mine;
+
   const ANSWERS = { accept: "accepted", reopen: "waiting", decline: "declined" } as const;
   async function say(s: GateSender, verb: keyof typeof ANSWERS) {
     if (steps[s.id]?.now) return;
@@ -80,7 +83,7 @@
     const was = is === "accepted" || is === "waiting" ? is : "declined";
     // An answer of before stands until the engine has the next one.
     let mine = steps[s.id]?.mine;
-    change(() => (steps[s.id] = { is: ANSWERS[verb], mine: ANSWERS[verb], now: true, at: 0, wrong: "" }));
+    change(() => (steps[s.id] = { is: ANSWERS[verb], number: 0, mine: 0, now: true, at: 0, wrong: "" }));
     let sure = true;
     try {
       await list.write(async () => {
@@ -90,11 +93,11 @@
           const back = await answerSender(s.id, "reopen", was, number);
           if (back.changed === false) return void (sure = false);
           number = back.decision;
-          mine = "waiting";
+          mine = number;
         }
         const { changed, decision } = await answerSender(s.id, verb, was === "accepted" ? "waiting" : was, number);
         number = decision;
-        mine = changed === false ? undefined : ANSWERS[verb];
+        mine = changed === false ? undefined : decision;
       });
       // Iris can know the sender now, and then it asks nothing. Only a read says that.
       if (!sure || (verb === "reopen" && list.failed)) await look(s, mine);
@@ -106,7 +109,7 @@
     void refresh();
   }
   /** Ask the engine which answer the sender has now. */
-  async function look(s: GateSender, mine?: Answer, wrong = "") {
+  async function look(s: GateSender, mine?: number | null, wrong = "") {
     change(() => (steps[s.id].now = true));
     const { is, number } = await now(s.id);
     change(() => (steps[s.id] = { is, number, mine, now: false, at: moment(), wrong: is === "unknown" ? "Iris could not read which answer this sender has now. Look again before you go on." : wrong }));
@@ -123,7 +126,7 @@
           <div class="ways">
             {#if now?.is === "unknown"}
               <Btn label="Look again" more={s.name || s.address} busy={now.now ? "One moment" : ""} tiny k="b:{s.id}" act={() => void look(s, now.mine)} />
-            {:else if now && now.is !== "declined" && (now.is !== now.mine || !asks(now.is))}
+            {:else if now && now.is !== "declined" && (!own(now) || !asks(now.is))}
               <!-- No answer of this page to take back. The page of the sender has the way on. -->
             {:else if now && now.is !== "declined"}
               <Btn label="Undo" more={s.name || s.address} busy={now.now ? "One moment" : ""} tiny k="b:{s.id}" act={() => void say(s, "decline")} />

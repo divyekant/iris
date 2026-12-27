@@ -227,6 +227,18 @@ test("another window gives the same answer again: Undo never takes that one back
   await line.getByRole("button", { name: /^Undo/ }).click();
   await line.getByRole("button", { name: /^Accept/ }).waitFor();
   assert.equal(await answerOf(list, "p-74"), "declined");
+  // Also after a read of the list: the words are the same, and Undo is not there for the answer of the other window.
+  await line.getByRole("button", { name: /^Ask again/ }).click();
+  await line.getByRole("button", { name: /^Undo/ }).waitFor();
+  await list.clock.runFor(61_000);
+  assert.equal(await line.getByRole("button", { name: /^Undo/ }).count(), 1);
+  await other(list, "p-74/decline");
+  await other(list, "p-74/reopen");
+  await list.clock.runFor(61_000);
+  await line.getByRole("button", { name: /^Undo/ }).waitFor({ state: "detached" });
+  await line.getByText("This sender waits for your answer in your brief.").waitFor();
+  // The next tests need the sender on the list.
+  await other(list, "p-74/decline");
   assert.deepEqual(list.errors, []);
   await list.close();
 });
