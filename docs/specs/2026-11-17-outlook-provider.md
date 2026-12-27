@@ -424,7 +424,8 @@ section 4 on these rules:
   the apply reads the labels and never calls again (provider spec
   section 6). An error of the first write is the error of that write.
 - `trash` moves the message to `deleteditems`, only from the inbox or the
-  archive. `untrash` moves it to the inbox, only from `deleteditems`.
+  archive, and a draft also from `drafts`. `untrash` moves it to the inbox, or a
+  draft to `drafts`, only from `deleteditems`.
   Each move has `If-Match` on the etag of the check read (A17).
 - `create_label` gives a definite refusal: Iris makes no category,
   because a write of the master list needs `MailboxSettings.ReadWrite`,

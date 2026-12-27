@@ -37,7 +37,9 @@ Nothing tells the attachment cleanup that the draft is gone (issue #1094).
 ### 1. A delete is the verb `trash`
 
 The mirror has the message of a draft, with the label `DRAFT` and the header
-`Message-ID`. The row `draft` has the same ID in `message_id_hdr`. The delete is
+`Message-ID`. The row `draft` has the same ID in `message_id_hdr`. One of the two
+can have the angle brackets and the other one not, so the comparison leaves them
+out. The delete is
 the verb `trash` (specification 2, section 4) on this message. So the ledger,
 the recovery, the undo, the mode and the emergency stop are the ones of `trash`,
 and the mailbox keeps the draft in its trash.
@@ -54,8 +56,8 @@ uses it. Its rule:
 3. No match, or two or more matches in one step: no answer. Iris then does not
    know the message. It deletes nothing, and it keeps the files.
 
-The function starts from the labels `DRAFT` and `TRASH` of the account, so it
-needs no new index.
+The function starts from the mail with `From` as the address of the account
+(index `header_from_addr`), so it needs no new index.
 
 ### 2. A draft in the trash
 
@@ -118,7 +120,14 @@ person saw (`GET /api/drafts/{d-N}`). In one write transaction:
    the message, submits it and approves it. The answer is
    `{"draft": "d-N", "changeset": "cs-N"}`.
 
-`POST /api/drafts/{d-N}/restore` takes the delete back:
+`GET /api/drafts/{d-N}` gives `"trashed": true` for a draft in the trash, and its
+`change` is then `null`.
+
+`POST /api/drafts/{d-N}/restore` with `{"changeset": "cs-N"}`, the changeset that
+the delete gave, takes that delete back. A changeset that is no delete of this
+draft by the person gives 404. If the person deleted the draft again after it,
+the answer is 409, and nothing changes: an old Undo never touches a newer delete.
+Else:
 
 1. An action that is still `approved` with no ledger entry: the engine
    withdraws the changeset. Nothing went out.
@@ -126,11 +135,14 @@ person saw (`GET /api/drafts/{d-N}`). In one write transaction:
    minute."
 3. An applied entry: the undo of the entry (`iris_apply::undo`), as
    `POST /api/ledger/{l-N}/undo` does.
-4. A draft that is not in the trash: the answer is the same, and nothing
-   changes.
-5. A draft that the person moved to the trash in the mail program: 409, "Take
-   the draft out of the trash in your mail program." Iris undoes only what
-   Iris did.
+4. A delete that is back already: the answer is the same, and nothing changes.
+5. An applied entry that moved nothing, because the person moved the draft to
+   the trash in the mail program before the apply: 409, "Take the draft out of
+   the trash in your mail program." Iris undoes only what Iris did. The page
+   showed Undo for this delete, because Iris did not know it at the press.
+
+A delete while the undo of the last one is open gives 409, "Iris brings the draft
+back now. Try again in a minute."
 
 ### 4. Outlook
 
@@ -141,8 +153,8 @@ moves to the inbox. Two changes in `crates/iris-graph`:
 - `untrash` moves a message with `isDraft` to Drafts, and each other message to
   the inbox.
 
-Outlook gives a moved message a new ID. The apply handles this for each move
-already (`Minimal`).
+Iris reads Outlook with immutable IDs, so a moved draft keeps its ID, and the row
+`draft` stays correct.
 
 ### 5. The undo
 
@@ -218,6 +230,8 @@ No library applies.
 | The draft changed at the provider between the press and the apply: its message has a new ID | The apply gets "not found" for the message. The entry is `failed`, and the draft stays | apply test |
 | Restore before the apply | The changeset is withdrawn, no provider call | API test |
 | Restore while the apply writes | 409, and a later try works | API test |
+| An old Undo after a second delete | 409, and the second delete stays | API test |
+| A `Message-ID` with angle brackets in the header row and without them in the draft row | The same ID | API test, with the header row as understanding writes it |
 | A newer message in the trash with the `Message-ID` of a live draft | The message with `DRAFT` is the message of the draft | changeset test |
 | Two messages with `DRAFT`, or two with `TRASH`, and this `Message-ID` | No answer: the delete is refused, and the files stay | changeset and store test |
 | A message of another sender with the same `Message-ID` | It is not from the address of the account, so it does not match | changeset test |

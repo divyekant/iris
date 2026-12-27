@@ -316,7 +316,7 @@ impl Store {
     }
 
     fn draft_json(&self, id: &str, i: usize) -> Value {
-        json!({ "id": id, "message": { "id": gmail_id(i as u64), "threadId": self.msgs[i].thread, "labelIds": ["DRAFT"] } })
+        json!({ "id": id, "message": { "id": gmail_id(i as u64), "threadId": self.msgs[i].thread, "labelIds": self.msgs[i].labels } })
     }
 
     /// True if the `Message-ID` of message `i` is `want` (with or without

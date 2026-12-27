@@ -1,0 +1,81 @@
+//! A draft of Iris in the trash (docs/specs/2026-12-27-delete-a-draft.md,
+//! sections 1 and 2). A delete is the verb `trash` on the message of the draft.
+
+use rusqlite::Connection;
+
+use crate::Result;
+
+/// The reason of a change or a send of a draft in the trash.
+pub const IN_TRASH: &str = "The draft is in the trash.";
+
+/// True in SQL if the header row `h` has the `Message-ID` of the draft row
+/// `d`. One of them can have the angle brackets and the other one not.
+pub const SAME_ID: &str =
+    "lower(trim(h.message_id_hdr, ' <>')) = lower(trim(d.message_id_hdr, ' <>'))";
+
+/// The message of a draft in the mirror.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DraftMessage {
+    /// The row ID of the message.
+    pub message: i64,
+    /// It has the label `TRASH`.
+    pub trashed: bool,
+}
+
+/// The message of the draft `draft` (a row ID): the live message of its
+/// account with its `Message-ID`, from the address of the account, and with
+/// the label `DRAFT` and not `TRASH`, or else with `TRASH`. `None` if there is
+/// none, or if two or more match: Iris then does not know the message.
+///
+/// `Message-ID` has no index, so it reads the headers of the mail from the
+/// address of the account (index `header_from_addr`).
+pub fn draft_message(c: &Connection, draft: i64) -> Result<Option<DraftMessage>> {
+    let mut st = c.prepare_cached(&format!(
+        "WITH found AS MATERIALIZED (
+           SELECT m.id, EXISTS (SELECT 1 FROM message_label ml JOIN label l ON l.id = ml.label_id
+                                WHERE ml.message_id = m.id AND l.provider_id = 'DRAFT') AS draft,
+                  EXISTS (SELECT 1 FROM message_label ml JOIN label l ON l.id = ml.label_id
+                          WHERE ml.message_id = m.id AND l.provider_id = 'TRASH') AS trash
+           FROM draft d
+           CROSS JOIN account a ON a.id = d.account_id
+           CROSS JOIN header h ON h.from_addr IN (a.address, lower(a.address))
+           CROSS JOIN message m ON m.id = h.message_id
+           WHERE d.id = ?1 AND {SAME_ID}
+             AND m.account_id = d.account_id AND m.gone_at IS NULL)
+         SELECT id, trash FROM found WHERE trash OR draft ORDER BY trash LIMIT 3",
+    ))?;
+    let found = st
+        .query_map([draft], |r| {
+            Ok(DraftMessage {
+                message: r.get(0)?,
+                trashed: r.get(1)?,
+            })
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    // The drafts come first. A second one of the same kind is no answer.
+    Ok(match found[..] {
+        [] => None,
+        [first, second, ..] if first.trashed == second.trashed => None,
+        [first, ..] => Some(first),
+    })
+}
+
+/// True if the draft `draft` is in the trash, or if a `trash` of its message
+/// is approved or goes out now. It then takes no change and no send. The
+/// mirror can be behind, so the apply also asks the provider
+/// (`DraftRaw::trashed`).
+pub fn draft_trashed(c: &Connection, draft: i64) -> Result<bool> {
+    let Some(m) = draft_message(c, draft)? else {
+        return Ok(false);
+    };
+    Ok(m.trashed
+        || c.query_row(
+            "SELECT EXISTS (SELECT 1 FROM action_message am
+               JOIN changeset_action a ON a.id = am.action_id
+               LEFT JOIN ledger l ON l.action_id = a.id
+               WHERE am.message_id = ?1 AND a.verb = 'trash'
+                 AND (a.state = 'approved' OR l.state = 'writing'))",
+            [m.message],
+            |r| r.get(0),
+        )?)
+}

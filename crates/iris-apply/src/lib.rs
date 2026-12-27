@@ -56,7 +56,7 @@ use rusqlite::{params, Connection, OptionalExtension};
 use unicase::UniCase;
 
 mod undo;
-pub use undo::{undo, undo_messages, CHANGE_LATER};
+pub use undo::{restore_draft, undo, undo_messages, Restored, CHANGE_LATER};
 
 #[derive(Debug)]
 pub enum Error {

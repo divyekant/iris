@@ -1,6 +1,6 @@
 //! The undo of a ledger entry (specification 2, section 7.4).
 
-use iris_changeset::{ActionId, Author, AuthorKind, Verb};
+use iris_changeset::{ActionId, Author, AuthorKind, Verb, SAME_ID};
 use iris_store::Store;
 use rusqlite::{params, Connection, OptionalExtension};
 
@@ -85,11 +85,96 @@ pub fn undo_messages(
     })
 }
 
-fn start(
+/// The result of [`restore_draft`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Restored {
+    /// The delete is taken back, or it left nothing in the trash.
+    Done,
+    /// The provider call of the delete goes out now.
+    Writing,
+    /// The delete moved nothing: the draft was in the trash before.
+    Elsewhere,
+    /// The person deleted the draft again after this delete.
+    Newer,
+}
+
+/// Take back the delete of the draft `draft` that the changeset `changeset`
+/// made (docs/specs/2026-12-27-delete-a-draft.md, section 3), in one
+/// transaction: the withdraw of a delete that did not go out, or the undo of
+/// its ledger entry. The same call again changes nothing. `None` if the
+/// changeset is no delete of this draft by the person.
+pub fn restore_draft(
+    store: &Store,
+    draft: i64,
+    changeset: i64,
+    now_ms: i64,
+) -> Result<Option<Restored>> {
+    start(store, 0, |c| {
+        type Row = (i64, Option<String>, Option<i64>, Option<String>);
+        let found: Option<Row> = c
+            .query_row(
+                &format!(
+                    "SELECT am.message_id, a.state, l.id, l.state
+                 FROM changeset cs JOIN changeset_action a ON a.changeset_id = cs.id
+                 JOIN action_message am ON am.action_id = a.id
+                 JOIN message m ON m.id = am.message_id
+                 JOIN header h ON h.message_id = m.id
+                 JOIN draft d ON d.account_id = m.account_id
+                   AND {SAME_ID}
+                 LEFT JOIN ledger l ON l.action_id = a.id
+                 WHERE cs.id = ?1 AND d.id = ?2 AND cs.author_kind = 'person'
+                   AND a.verb = 'trash'"
+                ),
+                [changeset, draft],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            )
+            .optional()?;
+        let Some((message, state, ledger, entry)) = found else {
+            return Ok(None);
+        };
+        let newer: bool = c.query_row(
+            "SELECT EXISTS (SELECT 1 FROM action_message am
+               JOIN changeset_action a ON a.id = am.action_id
+               WHERE am.message_id = ?1 AND a.verb = 'trash' AND a.changeset_id > ?2
+                 AND a.state IN ('approved', 'applied'))",
+            [message, changeset],
+            |r| r.get(0),
+        )?;
+        if newer {
+            return Ok(Some(Restored::Newer));
+        }
+        let Some(ledger) = ledger else {
+            if state.as_deref() == Some("approved") {
+                iris_changeset::withdraw_in(c, changeset, None)?;
+            }
+            return Ok(Some(Restored::Done));
+        };
+        if entry.as_deref() == Some("writing") {
+            return Ok(Some(Restored::Writing));
+        }
+        if free(c, ledger)? {
+            make(c, ledger, None, now_ms)?;
+            return Ok(Some(Restored::Done));
+        }
+        let moved: bool = c.query_row(
+            "SELECT EXISTS (SELECT 1 FROM ledger_message WHERE ledger_id = ?1 AND done = 1)",
+            [ledger],
+            |r| r.get(0),
+        )?;
+        let trashed = iris_changeset::draft_message(c, draft)?.is_some_and(|m| m.trashed);
+        Ok(Some(if trashed && !moved {
+            Restored::Elsewhere
+        } else {
+            Restored::Done
+        }))
+    })
+}
+
+fn start<T>(
     store: &Store,
     ledger: i64,
-    f: impl FnOnce(&Connection) -> iris_changeset::Result<Vec<i64>>,
-) -> Result<Vec<i64>> {
+    f: impl FnOnce(&Connection) -> iris_changeset::Result<T>,
+) -> Result<T> {
     iris_changeset::transaction(store, f).map_err(|e| match e {
         iris_changeset::Error::Store(e) => Error::Store(e),
         iris_changeset::Error::NotFound => Error::Undo(format!("l-{ledger} is not in the ledger")),

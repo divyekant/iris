@@ -30,6 +30,7 @@ use unicase::UniCase;
 mod comment;
 mod flags;
 mod outbox;
+mod trash;
 mod written;
 
 pub use comment::{
@@ -41,6 +42,7 @@ pub use flags::{
     DRAFT_FLAGS,
 };
 pub use outbox::{cancel, cancel_draft, hold, send_of_draft, Cancel, CANCELLED};
+pub use trash::{draft_message, draft_trashed, DraftMessage, IN_TRASH, SAME_ID};
 pub use written::{
     draft_version, last_mark, send_written, write_mail, written_since, Mail, Press, Refusal,
     Written, DRAFT_CHANGED, MARK_MS, NEW_WARNINGS, WRITTEN,
@@ -1578,6 +1580,9 @@ fn check_write(
         if let Some(why) = draft_busy(c, action, draft)? {
             return Ok(Some(why));
         }
+        if draft_trashed(c, draft)? {
+            return Ok(Some(IN_TRASH.into()));
+        }
         // The mirror of the change check (change spec, section 1): a send
         // waits while a change of its draft is open.
         if changing(c, action, draft)? {
@@ -1843,6 +1848,9 @@ fn denied(
         return Ok(Some(
             "The draft has a form that Iris does not write. Change it in Gmail.".into(),
         ));
+    }
+    if draft_trashed(c, draft)? {
+        return Ok(Some(IN_TRASH.into()));
     }
     // A send that waits: an open send action, a claimed send, or the send
     // mark of another write that made or names this draft and has no send
