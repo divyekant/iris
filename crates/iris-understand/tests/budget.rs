@@ -44,6 +44,8 @@ struct Fake {
     /// A data folder whose run table the call drops, so the settle write
     /// after the call fails.
     drop_runs: RefCell<Option<PathBuf>>,
+    /// The size of each request, if it is not 1000 bytes.
+    bytes: Option<u64>,
 }
 
 impl Fake {
@@ -61,7 +63,7 @@ impl Model for Fake {
     }
 
     fn request_bytes(&self, _: &str, _: &str) -> u64 {
-        1000
+        self.bytes.unwrap_or(1000)
     }
 
     fn ask(&self, _: &str, _: &str) -> Result<Reply, ModelError> {
@@ -215,6 +217,40 @@ fn each_call_reserves_its_worst_case_and_settles_its_cost() {
             ..State::default()
         }
     );
+}
+
+/// Issue #1205: Haiku 5.5 costs 5 times as much over 100,000 prompt tokens.
+/// The reservation and the settle use the same rule, each with its own count:
+/// the reservation with the bytes of the request, the settle with the tokens
+/// that the provider counted. No call costs more than its reservation.
+#[test]
+fn a_long_prompt_of_haiku_reserves_and_settles_the_higher_price() {
+    const LONG: u64 = 100_000;
+    // (bytes of the request, prompt tokens, worst case, cost), 1 micro-USD
+    // for each token of a short prompt.
+    for (model, bytes, prompt, worst, cost) in [
+        ("claude-haiku-5-5", LONG, LONG, 100_100, 100_010),
+        ("claude-haiku-5-5", LONG + 1, LONG, 500_505, 100_010),
+        ("claude-haiku-5-5", LONG + 1, LONG + 1, 500_505, 500_055),
+        ("claude-haiku-4-5", LONG + 1, LONG + 1, 100_101, 100_011),
+    ] {
+        // One micro-USD less than the worst case: no call goes out.
+        for (budget, left) in [(worst - 1, None), (worst, Some(worst - cost))] {
+            let r = setup("long", true, Some(budget));
+            r.store
+                .write(|tx| Ok(tx.execute("UPDATE model_setting SET model = ?1", [model])?))
+                .unwrap();
+            let fake = Fake {
+                bytes: Some(bytes),
+                ..Fake::with(vec![Ok(usage(prompt, 10))])
+            };
+            let m = r.model(&fake);
+            let answer = m.ask("i", "d");
+            assert_eq!(answer.is_ok(), left.is_some(), "{model} {bytes}");
+            assert_eq!(r.budget(), left.or(Some(budget)), "{model} {bytes}");
+            assert!(!m.state().overrun, "{model} {bytes}");
+        }
+    }
 }
 
 #[test]

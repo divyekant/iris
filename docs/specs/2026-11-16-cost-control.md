@@ -560,7 +560,13 @@ CREATE TABLE understand_estimate (
   count. `Decision`, `Outcome` and `Error::Model` keep their counts for
   one message only; the run row does not use them.
 - The cost is the cost that Iris computes from the price of the row (from
-  the table of the program or from the person). A price that is too low lets the provider charge more. The commands
+  the table of the program or from the person). A request of Haiku 5.5 with
+  more than 100,000 prompt tokens costs 5 times as much, for its input and its
+  output (issue #1205). The factor belongs to the model, so it also counts for
+  a price that the person gave. The estimate, the reservation and the settle
+  use one function (`iris_model::cost`), for one request at a time. The
+  reservation uses the byte count of the request as its prompt tokens, so it
+  is never too low. A price that is too low lets the provider charge more. The commands
   say this. The run row keeps the tokens, so the person can check them
   against the bill of the provider.
 

@@ -187,6 +187,12 @@ pub fn show_model(store: &Store) -> Result<String, String> {
                 usd(p.input_micro_usd_per_mtok as i64),
                 usd(p.output_micro_usd_per_mtok as i64)
             );
+            if let Some(n) = p.long() {
+                out += &format!(
+                    "Price of a request with more than {} prompt tokens: {n} times as much\n",
+                    iris_model::LONG_PROMPT
+                );
+            }
             out += &match r.budget_micro_usd {
                 Some(b) => format!("Budget left: {} USD\n", usd(b)),
                 None => "Budget: none approved. Paid calls are refused.\n".into(),

@@ -56,10 +56,7 @@ fn client(p: Provider, base_url: String) -> Client {
         api_key: Some(ApiKey::new("test-key-not-real")),
         max_tokens: 100,
         timeout: Duration::from_secs(5),
-        price: Some(Price {
-            input_micro_usd_per_mtok: 1,
-            output_micro_usd_per_mtok: 1,
-        }),
+        price: Some(Price::new("m", 1, 1)),
     })
 }
 
