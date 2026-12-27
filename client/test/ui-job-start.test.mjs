@@ -476,10 +476,9 @@ test("from a thing, the person starts the job from its own page after a refused 
   for (const [fresh, again] of [[false, false], [true, false], [true, true]]) {
     const { page, at } = await start(DESKTOP, { fail: ({ path }) => (path.endsWith("/run") ? 409 : 0) }, "give/c-311");
     const form = async () => {
-      const read = Promise.all(["**/api/jobs/j-150", "**/api/items/c-311/job"].map((url) => page.waitForResponse(url).then((r) => r.finished())));
       await page.evaluate(() => (location.hash = "#/brief/give/c-311"));
       await works(page, "New job");
-      await read;
+      await page.still();
     };
     await goal(page).fill("Send my comments.");
     await button(page, "Start the job").click();
