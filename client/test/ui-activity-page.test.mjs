@@ -394,7 +394,7 @@ test("below the mails that wait, the Outbox has the ones that stopped and the on
     await row(page, "d-20").waitFor();
     assert.deepEqual([await groups(page), (await rows(page)).length], [["Leaves soon", "Stopped", "Sent"], 15]);
     assert.match(await row(page, "d-1").innerText(), /You stopped it, .*To sam@ortiz\.example/s);
-    assert.match(await row(page, "d-2").innerText(), /It did not leave, /);
+    assert.match(await row(page, "d-2").innerText(), /It did not leave, .*Gmail refused the mail\. To sam@ortiz\.example/s);
     assert.deepEqual(await misfits(page), []);
     await button(page, "Show more").click();
     await row(page, "d-43").waitFor();

@@ -113,10 +113,11 @@ export function outbox(box: Outbox, now = new Date(), halt = ""): Group[] {
 }
 /** The titles of the mails that do not wait any more. */
 export const [STOPPED, SENT] = ["Stopped", "Sent"];
-/** The mails that stopped and the ones that left. Each row says what happened first, also at its place among the mails that wait. */
+/** The mails that stopped and the ones that left. Each row says what happened first, also at its place among the mails that wait. One that Iris could not send says why. */
 export function closed(stopped: EndedMail[] = [], sent: EndedMail[] = [], now = new Date()): Group[] {
   const how = (m: EndedMail) => (m.left === "yes" ? "It left" : m.left ? "Iris does not know if it left" : byYou(m.reason) ? "You stopped it" : "It did not leave");
-  const rows = (mails: EndedMail[], say: (m: EndedMail) => string) => mails.map((m) => ((row) => ({ ...row, sub: `${say(m)}, ${ago(m.at, now)}. ${row.sub}` }))(mail(m)));
+  const cause = (m: EndedMail) => (m.reason && !m.left && !byYou(m.reason) ? ` ${capital(m.reason.trim().replace(/\.$/, ""))}.` : "");
+  const rows = (mails: EndedMail[], say: (m: EndedMail) => string) => mails.map((m) => ((row) => ({ ...row, sub: `${say(m)}, ${ago(m.at, now)}.${cause(m)} ${row.sub}` }))(mail(m)));
   return [{ name: STOPPED, things: rows(stopped, how), over: true }, { name: SENT, things: rows(sent, () => "Sent"), over: true }];
 }
 /**

@@ -62,11 +62,12 @@
       <p class="note" role="status">{way.left === "yes" ? way.reason : NO_ANSWER}</p>
     {:else if halt.why && held}
       <p class="note" role="status">{way.state === "saving" ? "Iris did not save your mail yet." : "Your mail waits in the Outbox."} You can still stop it.</p>
+    {:else if way.state === "waiting" && way.account?.state}
+      <p class="note" role="status">Your mail waits in the Outbox. {noSend(way.account)}{#if !way.sending}{" "}Sending is off too. To turn it on, run this on the machine that runs Iris:{/if}</p>
+      {#if !way.sending}<Command text="iris sending on" />{/if}
     {:else if way.state === "waiting" && !way.sending}
       <p class="note" role="status">Your mail waits in the Outbox. To turn sending on, run this on the machine that runs Iris:</p>
       <Command text="iris sending on" />
-    {:else if way.state === "waiting" && way.account?.state}
-      <p class="note" role="status">Your mail waits in the Outbox. {noSend(way.account)}</p>
     {:else if way.state === "waiting" && way.bcc_check}
       <p class="note" role="status">Your mail waits in the Outbox. To check it, run this on the machine that runs Iris:</p>
       <Command text="iris sending bcc-test" />

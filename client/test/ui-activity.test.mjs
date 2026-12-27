@@ -87,6 +87,8 @@ test("a mail whose account cannot send waits under that reason, apart from the o
   const from = (state) => ({ account: { address: "you@example.com", state } });
   const sends = [mail(1, from("read_only")), mail(2, from(null)), mail(3, from("needs_sign_in")), mail(4, from("read_only"))];
   assert.deepEqual(outbox(box(sends), NOW).map((g) => [g.name, ...g.things.map((t) => t.id)]), [["Leaves soon", "d-2"], ["Waits, because Iris can only read its account", "d-1", "d-4"], ["Waits until you sign in again to its account", "d-3"]]);
+  // To turn sending on does not send these mails, so they keep their own reason while it is off.
+  assert.deepEqual(outbox(box(sends, false), NOW).map((g) => [g.name, ...g.things.map((t) => t.id)]), [["Waits, because Iris can only read its account", "d-1", "d-4"], ["Waits, because sending is off", "d-2"], ["Waits until you sign in again to its account", "d-3"]]);
 });
 
 test("a mail that stopped or left says how and when, also at its place among the mails that wait", () => {
@@ -94,7 +96,7 @@ test("a mail that stopped or left says how and when, also at its place among the
   const stopped = [past(1, { reason: "Cancelled in the outbox." }), past(2, { reason: "Gmail refused the mail.", at: "2026-11-16T09:41:00Z" }), past(3, { reason: "No answer.", left: "maybe" }), past(4, { reason: "You stopped this mail.", readable: false, to: undefined, cc: undefined, subject: undefined })];
   const groups = closed(stopped, [past(5)], NOW);
   assert.deepEqual(groups.map((g) => [g.name, g.over, ...g.things.map(text)]), [
-    ["Stopped", true, "Mail 1 | You stopped it, 9:41 AM. To sam@ortiz.example and 1 more", "Mail 2 | It did not leave, Yesterday. To sam@ortiz.example and 1 more", "Mail 3 | Iris does not know if it left, 9:41 AM. To sam@ortiz.example and 1 more", "A mail | You stopped it, 9:41 AM. Iris cannot read this draft"],
+    ["Stopped", true, "Mail 1 | You stopped it, 9:41 AM. To sam@ortiz.example and 1 more", "Mail 2 | It did not leave, Yesterday. Gmail refused the mail. To sam@ortiz.example and 1 more", "Mail 3 | Iris does not know if it left, 9:41 AM. To sam@ortiz.example and 1 more", "A mail | You stopped it, 9:41 AM. Iris cannot read this draft"],
     ["Sent", true, "Mail 5 | Sent, 9:41 AM. To sam@ortiz.example and 1 more"],
   ]);
   // The row of a mail that leaves while the person looks keeps its place and says it.
