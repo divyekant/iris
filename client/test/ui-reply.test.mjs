@@ -692,8 +692,16 @@ test("the days of a text: the Hungarian today, and one date in two scripts (issu
   is("Ma küldöm el, köszönöm.", [], ["Kérem, még ma."]);
   // Another language, and a name.
   // An ordinary reply has no other word that shows its language.
-  for (const own of ["Ma küldöm.", "Ma megyek.", "Ma hívlak.", "Ma nem tudok.", "Ma is dolgozunk.", "Ma este jövök.", "Ma van.", "Rendben, ma elküldjük, köszi.", "Ma írok."]) is(own, [own.includes("ma ") ? "ma" : "Ma"]);
-  for (const other of ["Ma anche io ho un problema.", "Ma il film è bello.", "Ma sœur vient.", "C'est ma faute.", "Firma ma problem.", "Pan ma rok.", "Jack Ma took it.", "Jack Ma is right.", "Ma Müller ha scritto."]) is(other, []);
+  for (const own of ["Ma küldöm.", "Ma megyek.", "Ma hívlak.", "Ma nem tudok.", "Ma is dolgozunk.", "Ma este jövök.", "Rendben, ma elküldjük, köszi.", "Ma írok.", "Ma elintézzük az ügyet.", "Ma befejezem."]) is(own, [own.includes("ma ") ? "ma" : "Ma"]);
+  for (const other of ["Ma anche io ho un problema.", "Ma il film è bello.", "Ma sœur vient.", "C'est ma faute.", "Firma ma problem.", "Pan ma rok.", "Jack Ma took it.", "Jack Ma is right.", "Ma Müller ha scritto.", "Ma küsin homme.", "Ma söök on valmis.", "Nu ma simt bine, este greu."]) is(other, []);
+  // Each word that Polish letters can make after "ma", with the ends of its nouns: "Anna ma domek."
+  const starts = ["", "b", "d", "dr", "g", "k", "kr", "l", "m", "p", "r", "s", "st", "sz", "t", "w", "z", "ż"];
+  const middles = ["ad", "an", "ar", "as", "at", "el", "em", "es", "ił", "in", "ob", "om", "or", "ot", "ow", "ół", "uch", "ur", "ys"];
+  const words = starts.flatMap((a) => middles.flatMap((b) => ["", "a", "ak", "ek", "em", "ik", "ok", "om", "unek", "y", "ę", "ów"].map((c) => a + b + c)));
+  // These two are words of the Hungarian list, and no Polish words.
+  assert.deepEqual(words.filter((word) => newDays(`Anna ma ${word}.`, []).length), ["adok", "adom"]);
+  // Each verb with a short "ö" or "ü" in its end.
+  for (const stem of ["küld", "elküld", "jöv", "köt", "töröl", "gyűjt", "tölt"]) for (const end of ["öm", "ök", "ünk"]) is(`Ma ${stem}${end}.`, ["Ma"]);
   for (const other of ["Ma non posso.", "Voici ma réponse.", "Anna ma czas.", "Thank Ma for me.", "Ask Jack Ma."]) is(other, []);
   const same = ["2026-11-20", "2026年11月20日", "2026년 11월 20일", "20 November 2026"];
   for (const one of same) for (const two of same) is(`(${one})`, [], [`(${two})`]);

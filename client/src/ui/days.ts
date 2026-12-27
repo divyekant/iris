@@ -27,13 +27,16 @@ const MORNING = Object.entries({
 }).map(([word, before]) => `(?<!(?<!\\p{L})(?:${before})\\s+)${word}`).join("|");
 
 /**
- * The Hungarian "ma" is today. It is also another word in Italian, French and Polish, and a name. So it counts only in a text
- * that shows Hungarian: a letter or a word of it, or "ma" with a verb in "I" or "we" after it ("ma küldöm", "ma megyek").
- * Italian and French have almost no words with these ends, and "ma" with a noun such as "problem" is Polish.
+ * The Hungarian "ma" is today. In Polish it is "has", in Italian "but", in French "my", in Estonian "I", and it is a name. So it
+ * counts only in a text with a sign that none of these has: "ő" or "ű", a short "ö" or "ü" in the end of a verb ("küldöm",
+ * "jövök", "küldünk"), or a whole word of this list. Do not add an end such as "-ek" or "-om": the Polish "domek" has it too.
  */
 const HUNGARIAN = new RegExp(
-  "[őű]|(?<!\\p{L})(?:és|hogy|egy|kérem|köszi|köszönöm|szia|sziasztok|üdv|üdvözlettel|kedves|reggel|délelőtt|délben|délután|este|holnap|tegnap|vagyok|lesz|jó|talál\\p{L}+)(?!\\p{L})" +
-    "|(?<!\\p{L})ma\\s+(?:(?:még|már|is|nem|meg|el)\\s+)?(?!(?:problem|system|wiek|rok|to+k)(?!\\p{L}))(?:nem|van|jön|\\p{L}+(?:[oeö]m|[oeö]k|l[ae]k|[uü]nk))(?!\\p{L})",
+  "[őű]|\\p{L}[^\\P{L}aeiouyáéíóúäõöü](?:ö[mk]|ünk)(?!\\p{L})|(?<!\\p{L})(?:" +
+    "és|hogy|egy|az|nem|még|már|csak|mert|kérem|köszi|köszönöm|szia|sziasztok|üdv|üdvözlettel|kedves|reggel|délelőtt|délben|délután|holnap|tegnap|vagyok|lesz|jó|talál\\p{L}+" +
+    "|(?:meg|el|át|fel|le|be|ki|vissza)?(?:megyek|leszek|tudok|tudom|kérek|írok|írom|hívlak|hívom|adok|adom|nézem|várok|várom|hozom|viszem|teszem|érek|érkezem|indulok|utazom|maradok|fizetek" +
+    "|csinálom|olvasom|válaszolok|beszélek|dolgozom|dolgozok|dolgozunk|fejezem)" +
+    ")(?!\\p{L})",
   "iu",
 );
 
