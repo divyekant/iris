@@ -208,30 +208,28 @@ export function day(at: string, now = new Date()): string {
 const ended = (j: Job): Thing => ({ id: j.id, title: j.goal, sub: `${j.end === "cancel" ? "You ended this job" : "Job done"}, ${clockTime(j.updated)}`, face: agent });
 /**
  * What happened, one group for each day: the changes, and the jobs that ended (`done`). `hidden` is the count of what the rules
- * keep out of the brief now. Both lists come in parts. Below the oldest row of a part, more rows can be missing, so the rows of
- * the other list stop there too. One more part only adds rows.
+ * keep out of the brief now. Both lists come in parts, and one more part only adds rows below: the rows stop where one of the
+ * lists stops. The engine gives the changes in the order in which it made them. When its clock went back, a change can have a
+ * later time than the one after it. So the place of a row is never later than the place of the row before it in its list, or now.
  */
 export function history(steps?: Pick<LedgerPage, "entries" | "next">, done?: Pick<JobPage, "jobs" | "next">, hidden = 0, now = new Date()): Group[] {
-  const time = Date.parse;
-  const lists = [
-    { next: steps?.next, rows: (steps?.entries ?? []).map((e) => ({ at: e.at, row: step(e) })) },
-    { next: done?.next, rows: (done?.jobs ?? []).map((j) => ({ at: j.updated, row: ended(j) })) },
-  ];
-  const [last, first] = lists.map(({ next, rows }) => (next ? Math.min(...rows.map((r) => time(r.at))) : -Infinity));
-  // The engine gives the changes in the order of their numbers. After a change of its clock, that is not the order of their times.
-  const rows = [...lists[0].rows.filter((r) => time(r.at) >= first), ...lists[1].rows.filter((r) => time(r.at) >= last)].sort((a, b) => time(b.at) - time(a.at));
+  const placed = <T>(all: T[] = [], at: (t: T) => string, row: (t: T) => Thing) => {
+    let place = now.getTime();
+    return all.map((t) => ({ place: (place = Math.min(place, Date.parse(at(t)))), row: row(t) }));
+  };
+  const [changes, ends] = [placed(steps?.entries, (e) => e.at, step), placed(done?.jobs, (j) => j.updated, ended)];
+  const [last, first] = [(steps?.next && changes.at(-1)?.place) || -Infinity, (done?.next && ends.at(-1)?.place) || -Infinity];
+  // At one time, the changes stand above the jobs. A change that is not there yet can have the time of the last one.
+  const rows = [...changes.filter((r) => r.place >= first), ...ends.filter((r) => r.place > last)].sort((a, b) => b.place - a.place);
   const out: Group[] = [];
-  for (const { at, row } of rows) {
-    const name = day(at, now);
-    const group = out.find((g) => g.name === name);
-    if (group) group.things.push(row);
-    else out.push({ name, things: [row] });
+  for (const { place, row } of rows) {
+    const name = day(new Date(place).toISOString(), now);
+    if (out.at(-1)?.name !== name) out.push({ name, things: [] });
+    out.at(-1)!.things.push(row);
   }
-  let today = out.find((g) => g.name === "Today");
-  if (today) out.unshift(...out.splice(out.indexOf(today), 1));
   if (hidden) {
-    if (!today) out.unshift((today = { name: "Today", things: [] }));
-    today.things.push(keptRow(hidden));
+    if (out[0]?.name !== "Today") out.unshift({ name: "Today", things: [] });
+    out[0].things.push(keptRow(hidden));
   }
   return out;
 }

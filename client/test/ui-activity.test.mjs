@@ -45,7 +45,7 @@ test("each thing has one row, also when a job ends while Iris reads, or the cloc
   // The end has the time of the step before it, and it is still the true one.
   const got = Object.entries(jobs(page([job(1, { state: "needs_you", question: "Go on?" }), job(2)]), page([job(1, { state: "done" })]), [], NOW)).flatMap(([name, rows]) => rows.map((t) => `${name} ${t.id}`));
   assert.deepEqual(got, ["working j-2", "done j-1"]);
-  // Property: for any order of the days, each day is one group, and today is the first one.
+  // Property: for any order of the days, each day is one group, and today is the first one. The first change says which day it is.
   const AT = ["2026-11-17T09:00:00Z", "2026-11-16T09:00:00Z", "2026-11-15T09:00:00Z"];
   for (let n = 0; n < 81; n++)
     for (const hidden of [0, 4]) {
@@ -54,7 +54,7 @@ test("each thing has one row, also when a job ends while Iris reads, or the cloc
       const names = days.map((g) => g.name);
       assert.equal(new Set(names).size, names.length);
       assert.ok(names.indexOf("Today") <= 0);
-      assert.equal(names.includes("Today"), at.includes(AT[0]) || !!hidden);
+      assert.equal(names.includes("Today"), at[0] === AT[0] || !!hidden);
       assert.equal(days.flatMap((g) => g.things).length, 4 + (hidden ? 1 : 0));
     }
 });
@@ -222,20 +222,20 @@ test("the days have no hole: a row shows only when each newer row is there too",
       assert.deepEqual(got, all.slice(0, got.length).map((t) => t.id));
       assert.ok(got.length >= Math.min(part, 7));
     }
-  // Property: also when the clock of the engine went back, the rows stand by time, a new part takes no row away, and at the end each row is there.
-  const HOURS = [1, 2, 3];
-  for (let mix = 0; mix < 243; mix++) {
-    const entries = [0, 1, 2, 3, 4].map((k) => entry({ id: `l-${9 - k}`, at: at(HOURS[Math.floor(mix / 3 ** k) % 3]) }));
-    const ends = [0.5, 1.5, 2.5, 3.5].map((h, n) => job(n, { state: "done", end: "complete", updated: at(h) }));
-    const when = Object.fromEntries([...entries.map((e) => [e.id, e.at]), ...ends.map((j) => [j.id, j.updated])]);
+  // Property: for any clock of the engine and any parts, one more part only adds rows below, and at the end each row is there.
+  for (let mix = 0; mix < 4 ** 6; mix += 5) {
+    const hour = (k) => Math.floor(mix / 4 ** k) % 4;
+    const entries = [0, 1, 2, 3].map((k) => entry({ id: `l-${9 - k}`, at: at(12 * hour(k) - 6) }));
+    const ends = [0, 1, 2].map((n) => 12 * n - 6 + 6 * (hour(n + 3) % 3)).sort((a, b) => a - b).map((h, n) => job(n, { state: "done", end: "complete", updated: at(h) }));
     let was = [];
-    for (let n = 1; n <= 5; n++) {
-      const got = history({ entries: entries.slice(0, n), next: n < 5 ? "more" : null }, { jobs: ends.slice(0, n), next: n < 4 ? "more" : null }, 0, NOW).flatMap((g) => g.things.map((t) => t.id));
-      assert.deepEqual(got.map((id) => when[id]), got.map((id) => when[id]).sort().reverse());
-      assert.deepEqual(was.filter((id) => !got.includes(id)), []);
+    for (let n = 1; n <= 4; n++) {
+      const days = history({ entries: entries.slice(0, n), next: n < 4 ? "more" : null }, { jobs: ends.slice(0, n), next: n < 3 ? "more" : null }, 0, NOW);
+      const got = days.flatMap((g) => g.things.map((t) => `${g.name} ${t.id}`));
+      assert.deepEqual(got.slice(0, was.length), was);
+      assert.equal(new Set(days.map((g) => g.name)).size, days.length);
       was = got;
     }
-    assert.equal(was.length, 9);
+    assert.equal(was.length, 7);
   }
 });
 
