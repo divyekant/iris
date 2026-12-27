@@ -166,6 +166,7 @@ mod id;
 mod remove;
 mod search;
 mod secret;
+mod sentence;
 mod tokens;
 mod undo_back;
 pub mod verify_log;
@@ -288,6 +289,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("schema_83.sql"),
     include_str!("schema_84.sql"),
     include_str!("schema_85.sql"),
+    include_str!("schema_86.sql"),
     include_str!("schema_87.sql"),
 ];
 

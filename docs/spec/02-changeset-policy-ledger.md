@@ -597,11 +597,15 @@ An `allow` rule never matches an action with no message.
   of a rule that an earlier active policy removed, and the brief names the
   line. The status of the file shows the same error before a confirmation.
 - When the person changes the policy in the web client (a change of `mode`,
-  an accepted proposal or the removal of a rule), the engine writes the file
-  and makes it the active policy in one step. The engine starts from the text
-  of the active policy, changes only the lines of that change, and keeps all
-  other text and comments. If the file on disk is not the same as the active
-  policy, the person first confirms or discards that difference.
+  an accepted proposal, or a rule that the person adds, edits or removes),
+  the engine writes the file and makes it the active policy in one step. The
+  engine starts from the text of the active policy, changes only the lines of
+  that change, and keeps all other text and comments. For a rule that the
+  person adds or edits, the engine reads the new text again before the write.
+  If the result is not the active policy with that one change, it writes
+  nothing (`docs/specs/2026-12-27-write-a-rule-in-the-page.md`). If the file
+  on disk is not the same as the active policy, the person first confirms or
+  discards that difference.
   A discard names the file that the person saw, and another file stays. So
   does a file that Iris cannot read or that is too large, because nobody can
   name it.
@@ -722,9 +726,11 @@ changes:
 - It reads the newest 2,000 actions of an author other than `person`, with
   the verb `archive`, `read`, `unread`, `inbox` or `trash`, that the person
   approved (the states `approved`, `held`, `applied` and `failed`) or
-  refused (`denied` by the person, or `undone`). `label` and `unlabel` are
-  not in the list, because a rule cannot name the label. The state verbs
-  change items, not mail.
+  refused (`denied` by the person, or `undone`). When the person takes back some
+  mails of an `applied` or `failed` action, these mails are a refusal, and the
+  others stay as they were. Each mail that went back is a refusal of its own, so
+  mails of different senders are a refusal for each of these senders. `label` and `unlabel` are not in the list, because a
+  rule cannot name the label. The state verbs change items, not mail.
 - A candidate is one verb and one condition: the `sender` address, the
   `sender` domain (`@` and the domain of the address) or the `sender_kind`
   that each message of one approved action has. An action on

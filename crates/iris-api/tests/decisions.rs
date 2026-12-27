@@ -96,7 +96,7 @@ async fn a_verb_of_an_item() {
 #[tokio::test]
 async fn the_answers_to_a_sender() {
     let l = Later::new("dec-sender");
-    let path = "/api/senders/p-2/reopen";
+    let path = "/api/senders/p-2/reopen?decision=1";
     for at in [1, 2] {
         answer(&l.store, P, "decline", NOW + at).unwrap().unwrap();
     }
@@ -105,7 +105,8 @@ async fn the_answers_to_a_sender() {
     // An accept from the list of the ignored senders replaces the decline.
     answer(&l.store, P, "accept", NOW + 3).unwrap().unwrap();
     let all = list(&l);
-    assert_eq!(short(&all[0]), row("sender", "accept", P, false, path));
+    let next = "/api/senders/p-2/reopen?decision=2";
+    assert_eq!(short(&all[0]), row("sender", "accept", P, false, next));
     assert_eq!(short(&all[1]), row("sender", "decline", P, false, ""));
     assert_eq!(all[0].title.as_deref(), Some("Ana@paypal.com"));
     undo(&l).await;

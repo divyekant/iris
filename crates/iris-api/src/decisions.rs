@@ -218,7 +218,7 @@ fn one(
                 Ok(Decided {
                     undone: decision != "reopen" && then.as_deref() == Some("reopen"),
                     undo: (decision != "reopen" && then.is_none())
-                        .then(|| call(format!("/api/senders/{id}/reopen"))),
+                        .then(|| call(format!("/api/senders/{id}/reopen?decision={row}"))),
                     decision,
                     id: Some(id),
                     title: r.get(2)?,

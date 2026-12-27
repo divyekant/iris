@@ -1,5 +1,5 @@
 // Fixtures: the mails that the page of a mail shows in its own way, and the answers that change them.
-import type { GateAnswer, Message, Summary } from "../src/api";
+import type { Message, Summary } from "../src/api";
 
 /** A mail as the engine gives it. The sender writes `date`, so the type of the client does not have it (issue 1372). */
 export type Sent = Message & { date?: string | null };
@@ -38,14 +38,13 @@ export function releasePost(id: string, verb: string): [number, unknown] {
   // Iris reads the mail again after each of them. The next look at it comes after that.
   return [200, { ...SPECIAL[id], reading: true }];
 }
-/** The trust of the look-alike senders p-9102 and p-9110, and its end. */
-export function trust(sender: string, answer: string): GateAnswer {
-  const on = answer === "trust";
+/** The senders that Iris holds because they look like a known one, and their mails. */
+export const lookalike = (sender: string): Sent | undefined => (["p-9102", "p-9110"].includes(sender) ? SPECIAL[`m-${sender.slice(2)}`] : undefined);
+/** The trust of a look-alike sender, and its end. */
+export function trust(sender: string, on: boolean): void {
   const id = `m-${sender.slice(2)}`;
   const m = SPECIAL[id];
-  const changed = on !== !!m.trusted_sender;
   SPECIAL[id] = holding({ ...m, sender_kind: on ? "person" : "hostile", near_copy: on ? null : { sender, of: "northwind.example" }, trusted_sender: on ? sender : null });
-  return { id: sender, address: m.from.address ?? "", name: "Northwind Finance", kind: on ? "person" : "hostile", decided_by: on ? "person" : "engine", declined: false, changed };
 }
 /** GET /api/held: the mails that Iris keeps out now, newest first. */
 export function held(query: URLSearchParams): { count: number; messages: Summary[]; next: string | null } {

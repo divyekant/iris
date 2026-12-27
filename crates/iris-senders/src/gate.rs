@@ -118,6 +118,17 @@ fn refuse(conn: &Connection, row: &Row) -> rusqlite::Result<Option<Answer>> {
     Ok((now != Kind::Stranger).then_some(Answer::NotStranger(Some(now))))
 }
 
+/// The number of the newest answer of the person to the sender `id`, `reopen`
+/// too (`sender_decision`). It changes with each answer, so an answer can name
+/// the state that the person saw (issue 1388).
+pub fn last_decision(conn: &Connection, id: i64) -> rusqlite::Result<Option<i64>> {
+    conn.query_row(
+        "SELECT max(id) FROM sender_decision WHERE sender_id = ?1",
+        [id],
+        |r| r.get(0),
+    )
+}
+
 /// Keep the record of an answer that changed the sender `id` (migration 77).
 fn record(conn: &Connection, id: i64, decision: &str, now_ms: i64) -> rusqlite::Result<()> {
     conn.execute(

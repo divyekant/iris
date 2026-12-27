@@ -168,6 +168,9 @@ fn find_gives_known_people_by_the_start_of_a_word() {
         ("t2", "\"Åsa Öberg\" <asa.oberg@example.org>"),
         ("t3", "sam@dana.example"),
         ("t4", "Bogdana <bo@example.org>"),
+        ("t6", "Zoe Muller <zm@example.net>"),
+        ("t7", "\"Renée Łuk\" <r@example.net>"),
+        ("t8", "\"Νικόλας Σας\" <nik@example.net>"),
     ] {
         c.put(t, &["SENT"], &format!("From: {OWNER}\r\nTo: {to}"));
     }
@@ -187,8 +190,21 @@ fn find_gives_known_people_by_the_start_of_a_word() {
         |r: &rusqlite::Connection| Ok(iris_senders::find(r, "dan", &["Sam@dana.example"], 1)?);
     assert_eq!(c.store.read(next).unwrap()[0].0, "dana@northwind.example");
     assert_eq!(find(" dana whit", 6), "dana@northwind.example");
-    assert_eq!(find("ö", 6), "asa.oberg@example.org");
+    assert_eq!(find("öb", 6), "asa.oberg@example.org");
     assert_eq!(find("oberg@", 6), "asa.oberg@example.org");
+    // The accents do not count, on each of the two sides.
+    for text in ["muller", "Müller", "MU\u{308}L", "zoë mull"] {
+        assert_eq!(find(text, 6), "zm@example.net", "{text:?}");
+    }
+    // A Greek sigma at the end of a word is the same letter.
+    for text in ["ΝΙΚΟΛΑΣ", "νικολας σ", "Νικόλασ", "ΣΑΣ"] {
+        assert_eq!(find(text, 6), "nik@example.net", "{text:?}");
+    }
+    for text in ["renee", "Renée", "rene\u{301}e łu"] {
+        assert_eq!(find(text, 6), "r@example.net", "{text:?}");
+    }
+    // `ł` is a letter of its own, as in the mail search.
+    assert_eq!(find("luk", 6), "");
     // The first sync takes the newest mail first, so the order is by the date
     // of the mail, not by its row. A mail that is gone counts no more.
     let date = |provider: &str, sql: &str| {

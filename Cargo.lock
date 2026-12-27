@@ -1246,6 +1246,7 @@ dependencies = [
  "iris-synth",
  "psl",
  "rusqlite",
+ "unicode-normalization",
 ]
 
 [[package]]
@@ -1304,10 +1305,12 @@ dependencies = [
  "iris-synth",
  "jiff",
  "libc",
+ "pulldown-cmark",
  "rusqlite",
  "serde_json",
  "sha2",
  "unicase",
+ "unicode-general-category",
 ]
 
 [[package]]
@@ -1857,6 +1860,17 @@ name = "psl-types"
 version = "2.0.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "33cb294fe86a74cbcf50d4445b37da762029549ebeea341421c7c70370f86cac"
+
+[[package]]
+name = "pulldown-cmark"
+version = "0.13.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3db2be46835f013dd3f4fa7f5f7402c537787b54ebb6fe2b94bbdd7e2669bb7b"
+dependencies = [
+ "bitflags",
+ "memchr",
+ "unicase",
+]
 
 [[package]]
 name = "quote"
