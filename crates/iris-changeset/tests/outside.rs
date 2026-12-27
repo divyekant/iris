@@ -884,3 +884,87 @@ fn a_recipient_that_stands_for_another_address_says_which_one() {
         );
     }
 }
+
+/// Your sent mail to `to`, with its evidence, in the thread `gt9`.
+fn sent_mail(s: &Store, to: &str) {
+    s.put_messages(
+        1,
+        &[NewMessage {
+            provider_id: "g9".into(),
+            labels: vec!["SENT".into()],
+            thread_provider_id: "gt9".into(),
+            internal_date: Some(9),
+            header: Header {
+                from_addr: Some(OWNER.into()),
+                to_addrs: Some(to.into()),
+                message_id_hdr: Some("<g9@x.org>".into()),
+                ..Default::default()
+            },
+            ..Default::default()
+        }],
+    )
+    .unwrap();
+    s.write(|tx| {
+        Ok(tx.execute(
+            "INSERT INTO sender_evidence(message_id, address, rule, content_sha256)
+             SELECT id, ?1, 'sent', content_sha256 FROM message WHERE provider_id = 'g9'",
+            [to],
+        )?)
+    })
+    .unwrap();
+}
+
+/// An address of old mail that no mail can go to is never the one that you
+/// meant: not one that you wrote to, and not one of the conversation.
+#[test]
+fn an_address_that_is_not_valid_is_no_suggestion() {
+    for (bad, like) in [
+        ("dana@acme-.com", "dana@acme.com"),
+        ("da..na@acme.com", "da.na@acme.com"),
+        ("dana@acme", "dana@acme.com"),
+        ("dana smith@acme.com", "danasmith@acme.com"),
+    ] {
+        let dir = TempDir::new("alike-valid");
+        let s = store(&dir);
+        sent_mail(&s, bad);
+        assert_eq!(alike(&s, "a-1", &[like], &[]), [], "{bad}");
+    }
+    let dir = TempDir::new("alike-valid");
+    let s = store(&dir);
+    sent_mail(&s, "dana@acmes.com");
+    assert_eq!(alike(&s, "a-1", &["dana@acme.com"], &[]).len(), 1);
+}
+
+/// The check reads your sent mails only when two addresses look alike. The
+/// sender of one sent mail is no UTF-8 here, so a read of it is an error.
+#[test]
+fn the_check_of_the_addresses_does_not_read_each_sent_mail() {
+    let dir = TempDir::new("alike-read");
+    let s = store(&dir);
+    sent_mail(&s, "dana@acmes.com");
+    let found = |to: &str| {
+        let (a, _) = draft(&s, &author(AuthorKind::Person, None), "a-1", &[to], &[]);
+        let sender = |v: &str| {
+            let sql = format!(
+                "UPDATE header SET from_addr = {v}
+                 WHERE message_id = (SELECT id FROM message WHERE provider_id = 'g9')"
+            );
+            s.write(|tx| Ok(tx.execute(&sql, [])?)).unwrap();
+        };
+        sender("x'ff'");
+        let got = s
+            .read(|c| {
+                let (account, content) = iris_changeset::action_content(c, a).unwrap().unwrap();
+                Ok(iris_changeset::alikes(c, a, &account, &content).map(|l| l.len()))
+            })
+            .unwrap();
+        sender(&format!("'{OWNER}'"));
+        got
+    };
+    assert_eq!(found("x@nobody.example").unwrap(), 0);
+    assert_eq!(found("dana@acmes.com").unwrap(), 0);
+    assert!(
+        found("dana@acme.com").is_err(),
+        "this pair needs your addresses"
+    );
+}

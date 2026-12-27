@@ -47,6 +47,36 @@ struct Open {
     like: Option<String>,
 }
 
+/// Your addresses. The read goes through your sent mail, so it waits until two
+/// addresses look like each other: most mails never need it.
+#[derive(Default)]
+struct Mine(Option<HashSet<String>>);
+
+impl Mine {
+    fn has(&mut self, c: &Connection, a: &str) -> rusqlite::Result<bool> {
+        if self.0.is_none() {
+            let mut all = HashSet::new();
+            iris_talk::each_your_address(c, |a| {
+                all.insert(a);
+                true
+            })?;
+            self.0 = Some(all);
+        }
+        Ok(self.0.as_ref().is_some_and(|all| all.contains(a)))
+    }
+}
+
+/// Each address that has `sent` evidence, one time, in order. Each step is one
+/// read of the primary key, so the time follows the count of the addresses and
+/// not the count of the mails. The evidence can be stale ([`sent_to`]).
+const KNOWN: &str = "WITH RECURSIVE known(a) AS (
+   SELECT min(address) FROM sender_evidence
+   UNION ALL
+   SELECT (SELECT min(address) FROM sender_evidence WHERE address > a)
+   FROM known WHERE a IS NOT NULL)
+ SELECT a FROM known WHERE a IS NOT NULL
+   AND EXISTS (SELECT 1 FROM sender_evidence WHERE address = a AND rule = 'sent')";
+
 /// Each recipient of `content` that looks like another address that gets no
 /// copy of the mail:
 /// - You never wrote to it, and it looks like an address that you wrote to,
@@ -61,7 +91,11 @@ struct Open {
 /// person sees these addresses, and a warning on a reply to all would come too
 /// often. A new mail has no conversation, so only the first rule applies.
 ///
-/// Memory holds the recipients and one row, not a list of the addresses.
+/// An address of a mail can be anything. One that is not valid is never the
+/// address that you meant.
+///
+/// Memory holds the recipients and one row, and your own addresses when a pair
+/// looks alike. It never holds a list of the addresses.
 pub fn alikes(c: &Connection, action: i64, account: &str, content: &Content) -> Result<Vec<Alike>> {
     let get: HashSet<String> = recipients(content)
         .map(|(_, a)| a.trim().to_ascii_lowercase())
@@ -82,12 +116,7 @@ pub fn alikes(c: &Connection, action: i64, account: &str, content: &Content) -> 
         );
     }
     // An address of yours is never a mistake, and never the one that you meant.
-    let mut mine: HashSet<String> = HashSet::from([account.to_ascii_lowercase()]);
-    iris_talk::each_your_address(c, |a| {
-        open.remove(&a);
-        mine.insert(a);
-        !open.is_empty()
-    })?;
+    let mut mine = Mine::default();
     if open.is_empty() {
         return Ok(Vec::new());
     }
@@ -107,11 +136,8 @@ pub fn alikes(c: &Connection, action: i64, account: &str, content: &Content) -> 
             iris_senders::head::each_address(&list, |k, _| {
                 if let Some(o) = open.get_mut(&k) {
                     o.in_thread = true;
-                } else if error.is_none()
-                    && !mine.contains(&k)
-                    && open.values().any(|o| o.like.is_none())
-                {
-                    error = meet(c, &mut open, &k).err();
+                } else if error.is_none() && open.values().any(|o| o.like.is_none()) {
+                    error = meet(c, &mut open, &mut mine, &k).err();
                 }
             });
             if let Some(e) = error {
@@ -126,37 +152,50 @@ pub fn alikes(c: &Connection, action: i64, account: &str, content: &Content) -> 
     // Only an address that you never wrote to reads the people that you wrote
     // to. Most mails have none.
     if open.values().any(|o| o.new && o.like.is_none()) {
-        let mut st =
-            c.prepare_cached("SELECT DISTINCT address FROM sender_evidence WHERE rule = 'sent'")?;
+        let mut st = c.prepare_cached(KNOWN)?;
         let mut rows = st.query([])?;
         while let Some(r) = rows.next()? {
             let k: String = r.get(0)?;
-            if get.contains(&k) || mine.contains(&k) {
+            if get.contains(&k) {
                 continue;
             }
             for (a, o) in open.iter_mut().filter(|(_, o)| o.new && o.like.is_none()) {
-                if looks_like(a, &k) && sent_to(c, &k)? {
+                if looks_like(a, &k) && valid(&k) && !mine.has(c, &k)? && sent_to(c, &k)? {
                     o.like = Some(k.clone());
                 }
             }
         }
     }
-    Ok(recipients(content)
-        .filter_map(|(field, a)| {
-            let o = open.get(&a.trim().to_ascii_lowercase())?;
-            Some(Alike {
+    let mut out = Vec::new();
+    for (field, a) in recipients(content) {
+        let key = a.trim().to_ascii_lowercase();
+        let Some((new, Some(like))) = open.get(&key).map(|o| (o.new, o.like.clone())) else {
+            continue;
+        };
+        if !mine.has(c, &key)? {
+            out.push(Alike {
                 field,
                 address: a.clone(),
-                like: o.like.clone()?,
-                new: o.new,
-            })
-        })
-        .collect())
+                like,
+                new,
+            });
+        }
+    }
+    Ok(out)
+}
+
+fn valid(a: &str) -> bool {
+    iris_compose::check_address(a).is_ok()
 }
 
 /// Note the address `k` of the conversation on each recipient that can stand
 /// for it.
-fn meet(c: &Connection, open: &mut HashMap<String, Open>, k: &str) -> rusqlite::Result<()> {
+fn meet(
+    c: &Connection,
+    open: &mut HashMap<String, Open>,
+    mine: &mut Mine,
+    k: &str,
+) -> rusqlite::Result<()> {
     let local = |a: &str| a.split_once('@').map(|(l, _)| l.to_string());
     let mut first = None;
     for (a, o) in open.iter_mut().filter(|(_, o)| o.like.is_none()) {
@@ -168,7 +207,7 @@ fn meet(c: &Connection, open: &mut HashMap<String, Open>, k: &str) -> rusqlite::
                 (!is_role(a) && local(a) == local(k))
                     || (o.name.is_some() && o.name == *first.as_ref().expect("set"))
             });
-        if same {
+        if same && valid(k) && !mine.has(c, k)? {
             o.like = Some(k.to_string());
         }
     }
@@ -189,4 +228,39 @@ fn name(c: &Connection, address: &str) -> rusqlite::Result<Option<String>> {
         .flatten()
         .and_then(|n| n.split_whitespace().next().map(str::to_lowercase))
         .filter(|w| w.chars().count() >= 2 && w.chars().all(char::is_alphabetic)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 300 addresses with 100 mails each: the read gives each address that you
+    /// wrote to one time, and it takes steps for the addresses, not the mails.
+    #[test]
+    fn the_read_of_the_known_addresses_does_not_read_each_mail() {
+        let c = Connection::open_in_memory().unwrap();
+        c.execute_batch(
+            "CREATE TABLE sender_evidence (
+               message_id INTEGER NOT NULL, address TEXT NOT NULL, rule TEXT NOT NULL,
+               PRIMARY KEY (address, rule, message_id)) WITHOUT ROWID;
+             WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < 29999)
+             INSERT INTO sender_evidence
+             SELECT i, printf('p%03d@example.com', i % 300),
+                    CASE WHEN i % 300 < 200 THEN 'sent' ELSE 'service' END FROM n;",
+        )
+        .unwrap();
+        let steps = |sql: &str| {
+            let mut st = c.prepare(sql).unwrap();
+            let got: Vec<String> = (st.query_map([], |r| r.get(0)).unwrap())
+                .collect::<rusqlite::Result<_>>()
+                .unwrap();
+            let steps = st.get_status(rusqlite::StatementStatus::VmStep);
+            (got, steps)
+        };
+        let (got, few) = steps(KNOWN);
+        let (all, many) = steps("SELECT DISTINCT address FROM sender_evidence WHERE rule = 'sent'");
+        assert_eq!(got, all);
+        assert_eq!(got.len(), 200);
+        assert!(few * 3 < many, "{few} steps, and {many} for each mail");
+    }
 }
