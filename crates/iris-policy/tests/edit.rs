@@ -378,6 +378,9 @@ fn an_edit_keeps_the_id_the_date_and_the_job() {
         assert!(matches!(&refused, Edited::Refused(why) if why.contains("conversation")));
     }
     assert_eq!(disk(&s), before);
+    // The person can write that by hand. The file of an older Iris stays valid.
+    let by_hand = text.replace("[\"read\", \"archive\"]", "[\"draft\"]");
+    assert_eq!(parse(&by_hand).unwrap().rules[1].verbs, [Verb::Draft]);
     // The permission of the page of the job, and a rule that forbids, are fine.
     let thread = When {
         recipients: Some(Recipients::Thread),

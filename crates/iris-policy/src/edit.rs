@@ -491,6 +491,16 @@ pub fn edit_text(text: &str, change: Change) -> std::result::Result<Option<Strin
 /// becomes `person` for it.
 fn edited_rule(old: &Rule, body: RuleBody) -> std::result::Result<Rule, String> {
     let mut new = body.rule(old.id, old.by, old.added.clone(), old.job.clone(), old.line)?;
+    // The page never gives a job a permission that the page of the job would not
+    // give (decision D3). A file that the person wrote by hand can have such a
+    // rule, so only the edit checks it, and not the parser.
+    if new.job.is_some()
+        && new.effect == Effect::Allow
+        && new.verbs.contains(&Verb::Draft)
+        && new.when.recipients.is_none()
+    {
+        return Err("a job can write drafts only to the people of its conversation; allow that on the page of the job".into());
+    }
     let mut add = std::mem::take(&mut new.verbs);
     for v in &old.verbs {
         if let Some(i) = add.iter().position(|a| a == v) {
