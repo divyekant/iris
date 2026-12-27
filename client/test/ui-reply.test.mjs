@@ -595,3 +595,38 @@ test("the days of a text: each day that no mail names comes once, in each way to
     assert.deepEqual(newDays(around(one), [around(two)]), [], `${one} is ${two}`);
   }
 });
+
+test("the days of a text: weeks, the 20th, and the names of other languages (issue 1255)", () => {
+  const is = (text, days, mails = []) => assert.deepEqual(newDays(text, mails), days, text);
+  is("See you next week, this weekend or on the 20th.", ["next week", "this weekend", "the 20th"]);
+  // A number that is not a day.
+  is("The 1st draft, the 2nd floor, the 3rd of three, the 4th party and the 32nd.", []);
+  is("Does the 21st work? The 22nd is fine.\nBy the 23rd", ["the 21st", "The 22nd", "the 23rd"]);
+  is("The 20th works.", [], ["Can we meet on November 20?"]);
+  is("The 20th works.", ["The 20th"], ["We have 20 boxes, on November 2, for 3 weeks"]);
+  is("On November 20", ["November 20"], ["the 20th"]);
+  is("On se voit mercredi, demain ou la semaine prochaine. Le 1er mai ?", ["mercredi", "demain", "semaine prochaine", "1er mai"]);
+  is("Nos vemos el 20 de noviembre de 2026", [], ["20 November 2026"]);
+  is("Aujourd'hui", [], ["aujourd’hui"]);
+  // The morning is not tomorrow.
+  is("Guten Morgen! Am Morgen, jeden Morgen, por la mañana.", []);
+  is("Bis morgen. Hasta mañana por la mañana.", ["morgen"]);
+  // These languages write no space around a day.
+  is("明日お願いします。11月20日は大丈夫です。", ["明日"], ["2026年11月20日"]);
+  is("내일은 괜찮아요", ["내일"]);
+  // Words of other languages that are common words here.
+  is("Ma, I set 5 things, mark 3 items and may do 2.", []);
+  // Property: each weekday and each date, in each language, is the same day in each other one.
+  const languages = ["en", "de", "fr", "es", "it", "pt", "nl", "sv", "da", "nb", "fi", "pl", "cs", "tr", "ru", "uk", "ro", "hu", "el", "ja", "zh", "ko"];
+  for (let day = 0; day < 365; day += 5) {
+    const at = Date.UTC(2026, 0, 1 + day);
+    const say = (language, how) => new Intl.DateTimeFormat(language, { timeZone: "UTC", ...how }).format(at);
+    for (const how of [{ weekday: "long" }, { day: "numeric", month: "long" }, { day: "numeric", month: "long", year: "numeric" }]) {
+      for (const [n, language] of languages.entries()) {
+        const [one, two] = [say(language, how), say(languages[(n + day) % languages.length], how)];
+        assert.equal(newDays(`(${one})`, []).length, 1, one);
+        is(`(${one})`, [], [`${two}, ok`]);
+      }
+    }
+  }
+});
