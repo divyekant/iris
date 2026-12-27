@@ -513,7 +513,7 @@ pub(crate) fn change(
     // The next press changes the draft in place: its apply denies the
     // change when a file of the old draft is gone (section 1).
     let files = match written(&content) {
-        Some(content) => iris_apply::has_files(store, &content)
+        Some(content) => iris_apply::has_files(store, c, &content)
             .map_err(|e| rusqlite::Error::ToSqlConversionFailure(e.to_string().into()))?,
         None => false,
     };

@@ -18,5 +18,8 @@ export function learn(mail: Message, from: number): void {
   if (from >= (untrack(() => found.get(mail.id))?.from ?? 0)) found.set(mail.id, { held, bad: !waits, from, at: moment() });
 }
 
-/** What the pages found after the last read of `list` started. */
+/**
+ * What the pages found after the last read of `list` started. When a page and the list read at the same time, nobody knows which
+ * answer is newer. Then the danger counts, because a false name is worse than a minute with a wrong warning (issue 1447).
+ */
 export const suspects = (list: { since: number }): Suspects => new Map([...found].filter(([, { held, at }]) => held && at > list.since).map(([id, { bad }]) => [id, bad]));

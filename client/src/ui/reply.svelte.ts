@@ -6,6 +6,7 @@
 // form as the old look. One key belongs to one mail: a press after a lost answer sends the same key,
 // so the engine makes the mail only once.
 import { untrack } from "svelte";
+import { iris } from "../access.svelte.ts";
 import { get, own, post, shutBy, upload, writePlace, type Attachment, type DraftContent, type Known, type Outbox, type ReplyStart, type Status, type ThreadDraft, type WriteState } from "../api";
 import { chips, named, unique } from "../chips";
 import { FLAGS } from "../review";
@@ -202,7 +203,7 @@ export class Reply implements Mailed {
     if (this.shut) return `${this.shut.why}${this.#body.trim() ? " Your words here did not leave." : ""}`;
     if (this.#blocked) return `${this.#blocked}${this.#body.trim() ? " Your words stay." : ""}`;
     if (this.going) return "";
-    return this.at?.outbox.data?.sending.on === false ? "Sending is off, so your mail waits in the Outbox. To turn it on, run iris sending on." : "";
+    return this.at?.outbox.data?.sending.on === false ? `Sending is off, so your mail waits in the Outbox. To turn it on, run ${iris("sending on")}.` : "";
   });
   readonly live = $derived(this.out?.live);
   readonly state = $derived<WriteState>(this.live?.data ?? { state: "saving" });

@@ -68,8 +68,8 @@ The script does these steps:
 5. It installs and starts the background service with
    `iris service install`. The service needs launchd (macOS) or systemd
    (Linux). If the service install fails (for example, on Linux with no
-   systemd), the program stays installed, and the script tells you to start
-   `iris serve` yourself. An older program with no `service` command gets
+   systemd), the program stays installed, and the script tells you to run
+   `iris service install` again, or to start `iris serve` yourself. An older program with no `service` command gets
    the same message.
 
 By default, the script connects only to `github.com` and to the GitHub

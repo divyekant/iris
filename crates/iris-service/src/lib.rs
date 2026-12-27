@@ -12,6 +12,7 @@
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::time::{Duration, Instant};
 
 /// The launchd label of the agent. The plist file is `<LABEL>.plist`.
 pub const LABEL: &str = "io.github.divyekant.iris";
@@ -318,22 +319,47 @@ fn uid() -> io::Result<String> {
     Ok(out.trim().to_string())
 }
 
-/// Stop the launchd agent in `domain` if it is loaded. A failed stop of a
-/// loaded agent is an error.
+/// The time that a loaded agent has to stop. launchd kills it after 20
+/// seconds (`ExitTimeOut` of `launchd.plist`).
+const STOP_WAIT: Duration = Duration::from_secs(40);
+
+/// Stop the launchd agent in `domain` if it is loaded, and wait until it is
+/// gone. A failed stop of a loaded agent is an error.
 fn stop_agent(domain: &str) -> io::Result<()> {
-    stop_agent_with("launchctl", domain)
+    stop_agent_with("launchctl", domain, STOP_WAIT)
 }
 
 /// The exit code of `launchctl print` for a service that is not loaded
 /// ("Could not find service").
 const LAUNCHCTL_NOT_FOUND: i32 = 113;
 
-fn stop_agent_with(launchctl: &str, domain: &str) -> io::Result<()> {
+fn stop_agent_with(launchctl: &str, domain: &str, wait: Duration) -> io::Result<()> {
     let target = format!("{domain}/{LABEL}");
-    let out = output(launchctl, &["print", &target])?;
+    if !loaded(launchctl, &target)? {
+        return Ok(());
+    }
+    run(launchctl, &["bootout", &target])?;
+    // `bootout` returns before the agent stopped. Until then, a `bootstrap`
+    // of the same label fails with the error 5 (issue #1419).
+    let end = Instant::now() + wait;
+    while loaded(launchctl, &target)? {
+        if Instant::now() >= end {
+            return Err(io::Error::other(format!(
+                "the service did not stop in {} seconds: {target}",
+                wait.as_secs()
+            )));
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    Ok(())
+}
+
+/// True if launchd has the service `target`, also while the service stops.
+fn loaded(launchctl: &str, target: &str) -> io::Result<bool> {
+    let out = output(launchctl, &["print", target])?;
     match out.status.code() {
-        Some(0) => run(launchctl, &["bootout", &target]).map(|_| ()),
-        Some(LAUNCHCTL_NOT_FOUND) => Ok(()),
+        Some(0) => Ok(true),
+        Some(LAUNCHCTL_NOT_FOUND) => Ok(false),
         // Any other result does not say if the agent runs: stop with an error.
         _ => Err(io::Error::other(format!(
             "cannot find out if the service runs: launchctl print {target} failed: {}",
@@ -417,12 +443,17 @@ mod tests {
     }
 
     /// A fake launchctl: `print` exits with `code`, other calls go to `log`.
+    /// After a `bootout`, the first `print` still finds the service, and the
+    /// next ones do not. With the file `stuck`, each one finds it.
     fn fake_launchctl(dir: &Path, code: i32) -> PathBuf {
         let tool = dir.join(format!("launchctl-{code}"));
         let log = dir.join(format!("calls-{code}"));
         let script = format!(
-            "#!/bin/sh\nif [ \"$1\" = print ]; then echo why >&2; exit {code}; fi\necho \"$@\" >> '{}'\n",
-            log.display()
+            "#!/bin/sh\ncd '{}' || exit 1\nif [ \"$1\" = print ]; then\n  echo why >&2\n  \
+             if [ -e '{log}' ] && [ ! -e stuck ]; then\n    [ -e seen ] && exit {LAUNCHCTL_NOT_FOUND}\n    \
+             touch seen\n  fi\n  exit {code}\nfi\necho \"$@\" >> '{log}'\n",
+            dir.display(),
+            log = log.display()
         );
         std::fs::write(&tool, script).unwrap();
         assert!(Command::new("chmod")
@@ -442,7 +473,11 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let call = |code| {
             let tool = fake_launchctl(&dir, code);
-            let result = stop_agent_with(tool.to_str().unwrap(), "gui/501");
+            let result = stop_agent_with(
+                tool.to_str().unwrap(),
+                "gui/501",
+                Duration::from_millis(300),
+            );
             (
                 result,
                 std::fs::read_to_string(dir.join(format!("calls-{code}"))).ok(),
@@ -454,6 +489,11 @@ mod tests {
             calls.as_deref(),
             Some(format!("bootout gui/501/{LABEL}\n").as_str())
         );
+        // It waited for the end of the stop: `print` found the service again.
+        assert!(dir.join("seen").exists());
+        std::fs::write(dir.join("stuck"), "").unwrap();
+        let (err, _) = call(0);
+        assert!(err.unwrap_err().to_string().contains("did not stop"));
         let (ok, calls) = call(LAUNCHCTL_NOT_FOUND);
         assert!(ok.is_ok());
         assert_eq!(calls, None);

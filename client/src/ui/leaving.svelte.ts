@@ -1,7 +1,7 @@
 // A mail that leaves: Iris holds it for one minute, and you can stop it in that time
 // (docs/specs/2026-11-17-held-outbox.md). The clock of the engine decides, not this one.
 import { untrack } from "svelte";
-import { access } from "../access.svelte.ts";
+import { access, iris } from "../access.svelte.ts";
 import { loadOutbox, own, post, type MailAccount, type Outbox } from "../api";
 import { PROVIDER } from "../format";
 import { stopState } from "../stop.svelte.ts";
@@ -57,15 +57,15 @@ export function left(box: Outbox, draft: string, now: number, halt = ""): Left |
 const FROM: Record<string, string> = { read_only: "Waits, because Iris can only read its account", needs_sign_in: "Waits until you sign in again to its account" };
 /** The same for the page of a mail, with the way out, or "". */
 export const noSend = ({ address, state }: { address?: string; state?: string | null }): string =>
-  state === "read_only" ? `Iris can read ${address}, but it cannot send from it. To let it send, run iris account add client.json --write on the machine that runs Iris, and sign in again.`
+  state === "read_only" ? `Iris can read ${address}, but it cannot send from it. To let it send, run ${iris("account add client.json --write")} on the machine that runs Iris, and sign in again.`
   : state === "needs_sign_in" ? `Iris cannot send from ${address} until you sign in again. Settings shows how.` : "";
 /** The same for one mail. Each page that shows a mail that leaves has these words. */
 export function wait(send: { sending: boolean; account?: MailAccount | null; bcc_check?: string | null; leaves: string | null }, now: number, halt = ""): Left {
   if (HELD[halt]) return { note: HELD[halt] };
   // Sending can be off too. To turn it on does not help this mail, so its account comes first.
   if (send.account?.state) return { note: FROM[send.account.state] };
-  if (!send.sending) return { note: "Waits, because sending is off", command: "iris sending on" };
-  if (send.bcc_check) return { note: `Waits, because Iris did not check yet that ${PROVIDER[send.bcc_check] ?? send.bcc_check} hides Bcc`, command: "iris sending bcc-test" };
+  if (!send.sending) return { note: "Waits, because sending is off", command: iris("sending on") };
+  if (send.bcc_check) return { note: `Waits, because Iris did not check yet that ${PROVIDER[send.bcc_check] ?? send.bcc_check} hides Bcc`, command: iris("sending bcc-test") };
   if (halt === "again") return { note: SOON };
   const ms = send.leaves ? Date.parse(send.leaves) - now : 0;
   if (!(ms > 0)) return { note: "Leaves now", part: 0 };

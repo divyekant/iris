@@ -250,7 +250,14 @@ async fn a_dismissed_rule_has_no_way_back() {
 async fn a_closed_watch_comes_back() {
     let l = Later::new("dec-watch");
     let (_, before) = call(&l.store, "GET", "/api/watches", "").await;
-    assert!(remove_watch(&l.store, W, Some(NOW)).unwrap());
+    for (mail, code) in [("m-999", 409), ("w-1", 400)] {
+        let uri = format!("/api/watches/w-1/remove?mail={mail}");
+        assert_eq!(call(&l.store, "POST", &uri, "").await.0, code, "{mail}");
+    }
+    let mail = before[0]["message"]["id"].as_str().unwrap();
+    let uri = format!("/api/watches/w-1/remove?mail={mail}");
+    let removed = call(&l.store, "POST", &uri, "").await;
+    assert_eq!(removed, (200, json!({ "removed": W, "ended": [W] })));
     assert_eq!(call(&l.store, "GET", "/api/watches", "").await.1, json!([]));
     assert_eq!(
         newest(&l),
@@ -281,7 +288,7 @@ async fn a_closed_watch_comes_back() {
 #[test]
 fn only_the_person_removes_with_a_record() {
     let l = Later::new("dec-agent");
-    assert!(remove_watch(&l.store, W, None).unwrap());
+    assert_eq!(remove_watch(&l.store, W, None).unwrap(), [W]);
     assert!(list(&l).is_empty());
     assert_eq!(l.one::<i64>("SELECT count(*) FROM watch"), 0);
 }

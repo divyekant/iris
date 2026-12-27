@@ -167,7 +167,10 @@ pub fn watch(store: &Store, command: &crate::WatchCommand) -> Output {
         }
         crate::WatchCommand::Remove { id } => {
             // The tool `watch_remove` of an agent runs this verb too.
-            if iris_api::remove_watch(store, id, None).map_err(err)? {
+            if !iris_api::remove_watch(store, id, None)
+                .map_err(err)?
+                .is_empty()
+            {
                 Ok(format!("{} removed.\n", field(id)))
             } else {
                 Err(format!("no watch has the ID {}", field(id)))
