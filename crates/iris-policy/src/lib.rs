@@ -260,6 +260,18 @@ impl RuleBody {
                 effect.name()
             ));
         }
+        // A job writes drafts only to the people of its conversation, also when
+        // the page of the job did not make the rule (decision D3).
+        if job.is_some()
+            && effect == Effect::Allow
+            && verbs.contains(&Verb::Draft)
+            && when.recipients.is_none()
+        {
+            return Err(
+                "a job can write drafts only to the people of its conversation; allow that on the page of the job"
+                    .into(),
+            );
+        }
         Ok(Rule {
             id,
             name,

@@ -357,13 +357,34 @@ fn an_edit_keeps_the_id_the_date_and_the_job() {
     };
     // The order of the verbs does not count, and a new one goes to the end.
     let verbs = [Verb::Archive, Verb::Unread, Verb::Read];
-    let (_, all) = done(edit(5, body("g", Effect::Allow, &verbs, agent)));
+    let (_, all) = done(edit(5, body("g", Effect::Allow, &verbs, agent.clone())));
     assert_eq!(all[1].job.as_deref(), Some("j-4"));
     assert_eq!(all[1].verbs, [Verb::Read, Verb::Archive, Verb::Unread]);
     let before = disk(&s);
     let refused = edit(5, body("g", Effect::Hide, &[], feed));
     assert!(matches!(&refused, Edited::Refused(why) if why.contains("job")));
+    // No edit lets a job write a draft to somebody outside its conversation.
+    let drafts = [Verb::Archive, Verb::Draft];
+    let any = When {
+        older_than_days: Some(1),
+        ..When::default()
+    };
+    for (verbs, when) in [
+        (&drafts[..], &agent),
+        (&drafts[1..], &agent),
+        (&drafts[1..], &any),
+    ] {
+        let refused = edit(5, body("g", Effect::Allow, verbs, when.clone()));
+        assert!(matches!(&refused, Edited::Refused(why) if why.contains("conversation")));
+    }
     assert_eq!(disk(&s), before);
+    // The permission of the page of the job, and a rule that forbids, are fine.
+    let thread = When {
+        recipients: Some(Recipients::Thread),
+        ..agent.clone()
+    };
+    done(edit(5, body("g", Effect::Allow, &[Verb::Draft], thread)));
+    done(edit(5, body("g", Effect::Deny, &drafts, agent)));
 }
 
 /// A file can have the same rule two times. A new name for one of them is no

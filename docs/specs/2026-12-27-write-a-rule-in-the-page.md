@@ -30,6 +30,8 @@ specification 2, and then confirms the file in the page (issue #1357). The page
   such a rule, and the job of it stays.
   The form never makes a rule without a job out of a rule with a job. To give an open
   job a permission, the person uses the page of that job.
+  An edit never lets a job write drafts to people outside its conversation: the engine
+  refuses it with 400, as the page of the job does.
 - A verb of the `iris` command that changes the policy. Only the person changes it.
 
 ## Design
