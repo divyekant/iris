@@ -154,7 +154,7 @@ test("an account that Iris can only read asks for more only after a press", asyn
 test("a new password of an IMAP account goes only to its call", async () => {
   let now = status(mine, { ...work, provider: "imap", state: "needs_sign_in" });
   let answer = [400, { error: "The server refused the password.", account: null }];
-  const page = await start(DESKTOP, "#/settings/account/2", { status: () => now, "POST accounts/2/password": () => answer });
+  const page = await start({ ...DESKTOP, clock: true }, "#/settings/account/2", { status: () => now, "POST accounts/2/password": () => answer });
   const field = page.getByLabel("The password of you@northwind.example");
   await pane(page, "Sign in").click();
   await page.getByText("Type the password.").waitFor();
@@ -169,6 +169,17 @@ test("a new password of an IMAP account goes only to its call", async () => {
   await pane(page, "Sign in").click();
   await page.getByText("Up to date. Iris looks").waitFor();
   assert.deepEqual(page.sent, Array(2).fill(["accounts/2/password", { password: "app-1" }]));
+  // The answer is lost, and Iris has the password: the field forgets it too.
+  const needs = async (state) => ((now = status(mine, { ...work, provider: "imap", state })), page.clock.fastForward(5_100));
+  await needs("needs_sign_in");
+  await field.fill("app-2");
+  answer = "lost";
+  now = status(mine, { ...work, provider: "imap" });
+  await pane(page, "Sign in").click();
+  await page.getByText("Up to date. Iris looks").waitFor();
+  await needs("needs_sign_in");
+  await field.waitFor();
+  assert.equal(await field.inputValue(), "");
   await page.close();
 });
 
@@ -304,6 +315,10 @@ test("only the last choice gets a sign-in, also when an older one is slow", asyn
   });
   await input.setInputFiles({ ...FILE, name: "old.json", buffer: Buffer.from("old") });
   await page.getByText("old.json").waitFor();
+  // Another page and back: the steps are new, and the older file is still on its way.
+  await row(page, /^Time zone/).click();
+  await row(page, /^Add an account/).click();
+  await pane(page, "Choose the file").or(pane(page, "Choose another file")).waitFor();
   await input.setInputFiles({ ...FILE, name: "new.json", buffer: Buffer.from("new") });
   await link(page, "Sign in at Google").waitFor();
   await page.evaluate(() => new Promise((done) => (window.slow(), setTimeout(done))));
@@ -351,6 +366,43 @@ test("an IMAP account says what is missing, and forgets the password after it", 
   await page.getByText("me@post.example is connected").waitFor();
   assert.equal(await page.getByLabel("Password").inputValue(), "");
   assert.deepEqual(page.sent, Array(3).fill(["accounts/imap", { address: "me@post.example", host: "imap.post.example", port: 1993, password: "app-1" }]));
+  await page.close();
+});
+
+test("a request that never ends gives the person a way on, and the password goes when the account is there", async () => {
+  const { FAR } = await load("/src/api.ts");
+  let give;
+  const never = held(new Promise((done) => (give = done)));
+  let now = status(mine);
+  const { api } = doors({ status: () => now });
+  const works = api["POST sign-ins"];
+  let answer = never;
+  const page = await start({ ...DESKTOP, clock: true }, "#/settings/account/new", { ...api, "POST sign-ins": () => answer, "POST accounts/imap": () => answer });
+  await page.getByText("Outlook", { exact: true }).click();
+  await page.getByLabel("The ID from Microsoft").fill("11111111-2222-3333-4444-555555555555");
+  await page.getByText("Iris gets the sign-in ready…").waitFor();
+  await page.clock.fastForward(FAR);
+  await page.getByText("Iris could not start the sign-in.").waitFor();
+  answer = works();
+  await pane(page, "Try again").click();
+  await link(page, "Sign in at Microsoft").waitFor();
+  // The engine saves the account, and its answer never comes.
+  answer = never;
+  await page.getByText("Other", { exact: true }).click();
+  await page.getByLabel("Mail address").fill("Me@post.example");
+  await page.getByLabel("IMAP server").fill("imap.post.example");
+  await page.getByLabel("Password").fill("app-1");
+  await pane(page, "Connect").click();
+  await pane(page, "Iris signs in").waitFor();
+  await page.clock.fastForward(FAR);
+  await page.getByText("Iris does not know if it connected this mailbox.").waitFor();
+  assert.equal(await page.getByLabel("Password").inputValue(), "app-1");
+  now = status(mine, { ...work, id: 3, address: "me@post.example", provider: "imap", mirror_ready_at: null });
+  await page.clock.fastForward(5_100);
+  await page.getByText("me@post.example is connected").waitFor();
+  assert.equal(await page.getByLabel("Password").inputValue(), "");
+  assert.equal(await page.getByText("Iris does not know").count(), 0);
+  give({});
   await page.close();
 });
 

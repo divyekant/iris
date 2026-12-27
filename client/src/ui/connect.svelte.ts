@@ -1,7 +1,7 @@
 // A sign-in at Google or Microsoft that started in this window (docs/specs/2026-12-27-sign-in-from-the-page.md).
 // The provider comes back to the engine, and this page asks the engine how it went. The page never has a token, and it
 // forgets the client file after the engine took it.
-import { get, own, post } from "../api";
+import { FAR, get, own, post, quick } from "../api";
 import { change } from "./motion";
 
 /** How a sign-in goes (GET /api/sign-ins/{id}). `testing`: Google ends it after 7 days. `account`: also the one that has the address already. */
@@ -31,13 +31,20 @@ export class Door {
   wrong = $state("");
   #turn = 0;
 
-  /** Start a sign-in. The one before it ends, because nobody can open it any more. */
-  async start(body: Ask | { again: string }): Promise<void> {
+  /**
+   * Start a sign-in. The one before it ends, because nobody can open it any more. `ask` can come later (a file that the
+   * browser reads): the last start counts, and not the last file.
+   */
+  async start(ask: Ask | { again: string } | Promise<Ask>): Promise<void> {
     this.drop();
     const turn = this.#turn;
     this.busy = true;
+    let again = false;
     try {
-      const at = await post<{ id: string; url: string } | null>("sign-ins", body);
+      const body = await ask;
+      if (turn !== this.#turn) return;
+      again = "again" in body;
+      const at = await quick<{ id: string; url: string } | null>("sign-ins", body, FAR);
       // The engine can start it, and its answer comes with a part missing. Without the address nobody can open it.
       if (!at?.id || !at.url) throw new TypeError();
       if (turn === this.#turn) change(() => (this.at = at));
@@ -45,7 +52,7 @@ export class Door {
     } catch (e) {
       if (turn !== this.#turn) return;
       // A second try needs the one before it, and the engine forgets that after an hour or a restart.
-      const gone = "again" in body && (e as { status?: number }).status === 404;
+      const gone = again && (e as { status?: number }).status === 404;
       this.problem = gone ? ENDED : own(e) || "Iris could not start the sign-in.";
     } finally {
       if (turn === this.#turn) this.busy = false;
@@ -87,9 +94,9 @@ export class Door {
     this.wrong = "";
     this.checks = true;
     try {
-      this.#took(at.id, await post<SignIn>(`sign-ins/${at.id}/answer`, { address }));
+      this.#took(at.id, await quick<SignIn>(`sign-ins/${at.id}/answer`, { address }, FAR));
     } catch (e) {
-      if (this.at?.id === at.id) this.wrong = own(e);
+      if (this.at?.id === at.id) this.wrong = own(e) || "Iris did not answer. Try again.";
     } finally {
       this.checks = false;
     }

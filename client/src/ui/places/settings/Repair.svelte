@@ -1,7 +1,7 @@
 <!-- What an account needs from the person: a new sign-in, or the permission to change mail. -->
 <script lang="ts">
   import { untrack } from "svelte";
-  import { post, wrote, type Account } from "../../../api";
+  import { FAR, quick, wrote, type Account } from "../../../api";
   import { signIn } from "../../../format";
   import { SCOPES, todo } from "../../accounts";
   import { door } from "../../connect.svelte.ts";
@@ -30,7 +30,7 @@
     if (!password) return void (problem = "Type the password.");
     [busy, problem] = [true, ""];
     try {
-      await post(`accounts/${of.id}/password`, { password });
+      await quick(`accounts/${of.id}/password`, { password }, FAR);
       password = "";
     } catch (e) {
       problem = wrote(e, "has the new password", "Iris could not sign in. Try again.");

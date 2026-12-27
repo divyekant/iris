@@ -10,10 +10,10 @@
 
 <script lang="ts">
   import { untrack } from "svelte";
-  import { post, wrote, type Status } from "../../../api";
+  import { FAR, quick, wrote, type Status } from "../../../api";
   import { isId, lacks, WAYS, type Way } from "../../accounts";
   import { door } from "../../connect.svelte.ts";
-  import { last } from "../../load.svelte.ts";
+  import { last, live } from "../../load.svelte.ts";
   import { open } from "../../nav.svelte.ts";
   import Btn from "../../parts/Btn.svelte";
   import Choice from "../../parts/Choice.svelte";
@@ -32,21 +32,17 @@
   const way = $derived(WAYS.find((w) => w.value === value) as Way);
 
   let input = $state<HTMLInputElement>();
-  let choice = 0;
-  async function chosen() {
+  function chosen() {
     const [f] = input?.files ?? [];
     // The same file again is a new choice.
     if (input) input.value = "";
     if (!f) return;
     file = f.name;
-    const mine = ++choice;
-    google.drop();
     // The file of Google is smaller than 1 KB. The engine reads what is in it, and says what is wrong.
-    if (f.size > 32_768) return void (google.problem = "This is not the file from Google.");
+    if (f.size > 32_768) return (google.drop(), void (google.problem = "This is not the file from Google."));
     // The engine says what is wrong with a file that the browser cannot read.
-    const client = await f.text().catch(() => "");
-    // A slow read of an older choice does not replace the newer one.
-    if (mine === choice) await google.start({ provider: "gmail", client });
+    const text = f.text().catch(() => "");
+    void google.start(text.then((client) => ({ provider: "gmail", client })));
   }
 
   // The sign-in starts when the ID is complete, so that the button has its address before the press.
@@ -67,14 +63,24 @@
   let wrong = $state<{ field: string; why: string; account?: number | null }>({ field: "", why: "" });
   const why = (field: string) => (wrong.field === field ? wrong.why : "");
   const fine = () => (wrong = { field: "", why: "" });
+  // The answer can be lost after Iris saved the account. The status has the account then, so the password goes.
+  const status = live<Status>("status", 5_000);
+  let sending = $state.raw<{ address: string; had: number[] }>();
+  $effect(() => {
+    if (!sending || busy || !status.data?.accounts.some((a) => !sending!.had.includes(a.id) && a.address.toLowerCase() === sending!.address)) return;
+    sending = undefined;
+    password = "";
+    fine();
+  });
   async function connect() {
     const missing = lacks({ ...typed, password });
     if (missing) return void (wrong = { field: missing[0], why: missing[1] });
     fine();
     busy = true;
     const { address, server, user = "", port = "" } = typed;
+    sending = { address: address.trim().toLowerCase(), had: (status.data?.accounts ?? []).map((a) => a.id) };
     try {
-      await post("accounts/imap", { address: address.trim(), host: server.trim(), ...(port.trim() && { port: Number(port) }), ...(user.trim() && { user: user.trim() }), password });
+      await quick("accounts/imap", { address: address.trim(), host: server.trim(), ...(port.trim() && { port: Number(port) }), ...(user.trim() && { user: user.trim() }), password }, FAR);
       password = "";
     } catch (e) {
       wrong = { field: "all", why: wrote(e, "connected this mailbox", "Iris could not sign in. Try again."), account: (e as { body?: { account?: number | null } }).body?.account };
