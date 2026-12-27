@@ -3,6 +3,7 @@
   in the page after the mails. It shows nothing before Send, and after a stop the words are back in the field.
 -->
 <script lang="ts">
+  import { iris } from "../../access.svelte.ts";
   import { NO_ANSWER } from "../../api";
   import { fileLine } from "../../format";
   import { halted, wait } from "../leaving.svelte";
@@ -64,10 +65,10 @@
       <p class="note" role="status">{way.state === "saving" ? "Iris did not save your mail yet." : "Your mail waits in the Outbox."} You can still stop it.</p>
     {:else if way.state === "waiting" && !way.sending}
       <p class="note" role="status">Your mail waits in the Outbox. To turn sending on, run this on the machine that runs Iris:</p>
-      <Command text="iris sending on" />
+      <Command text={iris("sending on")} />
     {:else if way.state === "waiting" && way.bcc_check}
       <p class="note" role="status">Your mail waits in the Outbox. To check it, run this on the machine that runs Iris:</p>
-      <Command text="iris sending bcc-test" />
+      <Command text={iris("sending bcc-test")} />
     {:else if way.state === "review"}
       <p class="note" role="status">{way.reason ?? "Iris wants you to look at this mail before it leaves."}</p>
       <Way label="Open your brief" act={() => go("brief")} />

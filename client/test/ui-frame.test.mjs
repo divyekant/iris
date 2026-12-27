@@ -244,6 +244,46 @@ test("each control is at least 44 px and nothing scrolls sideways, from 320 px o
   }
 });
 
+test("the strip of the smallest phone holds each of its buttons, also with a larger text of the browser", async () => {
+  const page = await start({ ...PHONE, viewport: { width: 320, height: 560 } }, "#/brief/p-73");
+  const more = page.locator(".strip").getByRole("button", { name: "More", exact: true });
+  await more.waitFor();
+  const word = () => more.evaluate((e) => {
+    const text = document.createRange();
+    text.selectNodeContents(e);
+    return [...text.getClientRects()].at(-1).top < e.getBoundingClientRect().bottom;
+  });
+  // With wider letters than those of Inter, the word can have no room here. It has room on a usual phone.
+  await page.setViewportSize({ width: 390, height: 740 });
+  assert.ok(await word(), "The word has room with the usual text.");
+  await page.setViewportSize({ width: 320, height: 560 });
+  for (const size of [20, 24, 32, 48]) {
+    const style = await page.addStyleTag({ content: `:root { font-size: ${size}px }` });
+    assert.deepEqual((await misfits(page)).filter((line) => /"(More|Brief|The one before|The next one)"/.test(line)), [], `${size} px`);
+    const [left, right, tops, cut] = await page.locator(".strip").evaluate((e) => {
+      const p = e.querySelector(".spot p");
+      const number = document.createRange();
+      number.selectNode(p.lastChild);
+      const box = p.getBoundingClientRect();
+      const line = number.getBoundingClientRect();
+      return [
+        e.querySelector(".spot").getBoundingClientRect().right, e.querySelector(".more").getBoundingClientRect().left,
+        [...e.querySelectorAll("button")].map((b) => Math.round(b.getBoundingClientRect().top)), Math.max(box.left - line.left, line.right - box.right),
+      ];
+    });
+    assert.ok(left <= right + 0.5, `${size} px: More lies over the arrows.`);
+    assert.equal(new Set(tops).size, 1, `${size} px: the buttons stand in one line.`);
+    if (size <= 24) assert.ok(cut <= 0.5, `${size} px: the number is cut by ${cut} px.`);
+    // The word is there as a whole, or the dots stand alone. The screen reader has the word.
+    if (size > 24) assert.equal(await word(), false);
+    await style.evaluate((e) => e.remove());
+  }
+  await more.tap();
+  assert.ok(await page.locator(".menu").isVisible(), "The strip does not cut the menu.");
+  assert.deepEqual(page.errors, []);
+  await page.close();
+});
+
 test("on the smallest phone, each name and each button still reads well", async () => {
   const open = (hash) => start({ ...PHONE, viewport: { width: 320, height: 560 } }, hash);
   const [person, rules, table] = await Promise.all([open("#/brief/p-73"), open("#/brief/rules"), open("#/find/records/type/receipt")]);

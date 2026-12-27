@@ -1,5 +1,6 @@
 // The words of an account, and the ways to connect one. Iris signs in on the machine that runs it, so
 // each way ends with a command for that machine.
+import { iris } from "../access.svelte.ts";
 import type { Account } from "../api";
 import { shellArg, signIn } from "../format";
 import { copies } from "./settings";
@@ -33,7 +34,7 @@ export function todo(a: Account): Todo | undefined {
     return {
       title: "Let Iris change it",
       how: "Add the scope gmail.modify to your Google project. Then, on the machine that runs Iris, run this command with the client file of this account. " + `${FILE} ${AWAY}`,
-      command: "iris account add client.json --write",
+      command: iris("account add client.json --write"),
     };
 }
 
@@ -59,7 +60,7 @@ export const WAYS: Way[] = [
       { title: "Get the file", how: "Press Create client, select Desktop app, and download the file at once. Google shows its secret only one time. Give the file the name client.json.", to: `${GOOGLE}auth/clients` },
     ],
     last: `Run this command in the folder of the file. Google says that it did not check this app. That is normal, because the app is yours: press Advanced, then continue. ${AWAY}`,
-    command: () => "iris account add client.json",
+    command: () => iris("account add client.json"),
   },
   {
     value: "outlook",
@@ -81,7 +82,7 @@ export const WAYS: Way[] = [
       { title: "Paste the ID", how: "The Overview page shows it as “Application (client) ID”.", ask: [{ key: "id", label: "The ID from Microsoft", hint: "" }] },
     ],
     last: `Run this command, and sign in to Microsoft. For an app of only one directory, add --tenant with the ID of the directory. ${AWAY}`,
-    command: ({ id }) => `iris account add-outlook ${part(id, "client ID")}`,
+    command: ({ id }) => iris(`account add-outlook ${part(id, "client ID")}`),
   },
   {
     value: "imap",
@@ -101,6 +102,6 @@ export const WAYS: Way[] = [
     // `--` ends the options, so an address that starts with a dash stays an address.
     // `--user=` keeps a name that starts with a dash with its option.
     command: ({ address = "", server, user = "", port = "" }) =>
-      `iris account add-imap --host ${part(server, "server")} ${port.trim() ? `--port ${/^\d{1,5}$/.test(port.trim()) && +port > 0 && +port < 65536 ? port.trim() : "<port>"} ` : ""}${user.trim() ? `--user=${shellArg(user.trim())} ` : ""}${address.trim().startsWith("-") ? "-- " : ""}${part(address, "address")}`,
+      iris(`account add-imap --host ${part(server, "server")} ${port.trim() ? `--port ${/^\d{1,5}$/.test(port.trim()) && +port > 0 && +port < 65536 ? port.trim() : "<port>"} ` : ""}${user.trim() ? `--user=${shellArg(user.trim())} ` : ""}${address.trim().startsWith("-") ? "-- " : ""}${part(address, "address")}`),
   },
 ];

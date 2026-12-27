@@ -297,6 +297,91 @@ test("a sign-in that does not reach the engine, or gets a server error, keeps th
   }
 });
 
+// Invariant: the code goes only after a complete answer of the engine.
+test("an answer that stops in the middle is no answer, and a sign-in keeps its code for a reload", async () => {
+  const { access } = await load("/src/access.svelte.ts");
+  const { get, LIMIT, signIn, SIGN_IN_FAILED, UNREACHABLE } = await load("/src/api.ts");
+  const saved = globalThis.fetch;
+  const memory = new Map([["iris.code", "c-13"]]);
+  const store = { getItem: (k) => memory.get(k) ?? null, setItem: (k, v) => memory.set(k, v), removeItem: (k) => memory.delete(k) };
+  const again = () => signIn({ hash: "#/", pathname: "/", search: "" }, undefined, store);
+  mock.timers.enable({ apis: ["setTimeout"] });
+  try {
+    // The status and the first bytes come, and then nothing. As a browser does, the abort ends the body.
+    globalThis.fetch = async (_url, init) =>
+      new Response(new ReadableStream({
+        start(body) {
+          body.enqueue(new TextEncoder().encode('{"tok'));
+          init.signal.addEventListener("abort", () => body.error(init.signal.reason));
+        },
+      }));
+    const stalled = again();
+    stalled.catch(() => {});
+    await new Promise(setImmediate);
+    mock.timers.tick(LIMIT);
+    await assert.rejects(stalled, { message: UNREACHABLE });
+    assert.deepEqual([access.problem, memory.get("iris.code")], [UNREACHABLE, "c-13"]);
+    // The connection breaks in the middle.
+    globalThis.fetch = async () => new Response(new ReadableStream({ start: (body) => body.error(new TypeError("network error")) }));
+    await assert.rejects(again(), { message: UNREACHABLE });
+    assert.equal(memory.get("iris.code"), "c-13");
+    await assert.rejects(get("brief"), { message: UNREACHABLE });
+    // The text ends too early, with no error of the connection.
+    for (const part of ["", '{"token":', '{"token": "t']) {
+      globalThis.fetch = async () => new Response(part);
+      await assert.rejects(again(), { message: UNREACHABLE });
+      assert.equal(memory.get("iris.code"), "c-13");
+      await assert.rejects(get("brief"), { message: UNREACHABLE });
+    }
+    // The engine used the code before the answer stopped: now it refuses the code, and the code goes.
+    globalThis.fetch = async () => new Response("{}", { status: 401 });
+    await assert.rejects(again(), { message: SIGN_IN_FAILED });
+    assert.equal(memory.has("iris.code"), false);
+    globalThis.fetch = async () => new Response(JSON.stringify({ token: "t-13" }));
+    await signIn({ hash: "#code=c-14", pathname: "/", search: "" }, undefined, store);
+  } finally {
+    mock.timers.reset();
+    globalThis.fetch = saved;
+  }
+});
+
+test("a sign-in and a read that never get an answer end after 20 seconds, and the code stays for a reload", async () => {
+  const { access } = await load("/src/access.svelte.ts");
+  const { get, LIMIT, signIn, UNREACHABLE } = await load("/src/api.ts");
+  const saved = globalThis.fetch;
+  const memory = new Map();
+  const store = { getItem: (k) => memory.get(k) ?? null, setItem: (k, v) => memory.set(k, v), removeItem: (k) => memory.delete(k) };
+  const asked = [];
+  mock.timers.enable({ apis: ["setTimeout"] });
+  try {
+    globalThis.fetch = (url, init) => (asked.push(url), new Promise((_, no) => init.signal.addEventListener("abort", () => no(init.signal.reason))));
+    let ended = false;
+    const signs = signIn({ hash: "#code=c-12", pathname: "/", search: "" }, { replaceState: () => {} }, store).finally(() => (ended = true));
+    signs.catch(() => {});
+    mock.timers.tick(LIMIT - 1);
+    await new Promise(setImmediate);
+    assert.equal(ended, false);
+    mock.timers.tick(1);
+    await assert.rejects(signs, { message: UNREACHABLE });
+    assert.deepEqual([access.problem, memory.get("iris.code")], [UNREACHABLE, "c-12"]);
+    // The next sign-in works, and then a read hangs.
+    const hung = globalThis.fetch;
+    globalThis.fetch = async () => new Response(JSON.stringify({ token: "t-12" }));
+    await signIn({ hash: "#/", pathname: "/", search: "" }, undefined, store);
+    assert.equal(access.problem, "");
+    globalThis.fetch = hung;
+    const read = get("brief");
+    read.catch(() => {});
+    await new Promise(setImmediate);
+    mock.timers.tick(LIMIT);
+    await assert.rejects(read, { message: UNREACHABLE });
+    assert.deepEqual(asked, ["/api/session", "/api/brief"]);
+  } finally {
+    mock.timers.reset();
+    globalThis.fetch = saved;
+  }
+});
+
 test("a sign-in address with a bad escape gives the sign-in error, not a crash", async () => {
   const { signIn, SIGN_IN_FAILED } = await load("/src/api.ts");
   const urls = [];

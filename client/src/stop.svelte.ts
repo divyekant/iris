@@ -1,4 +1,5 @@
 // If all agent work is stopped, and the two steps Stop and Resume (card R4-11).
+import { iris } from "./access.svelte.ts";
 import { barred, get as read, post, own } from "./api";
 
 type Answer = { stopped: boolean; since: string | null; live?: number; busy?: boolean; resumed?: boolean };
@@ -73,7 +74,7 @@ export async function act(kind: "stop" | "resume") {
     resumed = kind === "resume" && !!a.resumed;
   } catch (e) {
     if (wanted === kind) {
-      stopState.error = own(e) || (kind === "stop" ? "Iris did not answer the Stop. Try again, or run iris stop at the terminal." : "Iris did not answer the Resume. Try again.");
+      stopState.error = own(e) || (kind === "stop" ? `Iris did not answer the Stop. Try again, or run ${iris("stop")} at the terminal.` : "Iris did not answer the Resume. Try again.");
     }
   }
   open--;
