@@ -25,9 +25,9 @@ export const VERBS: Record<string, string> = {
   draft: "write a draft",
 };
 // What a rule is about: the kinds of the brief and of Find.
-const FORMS: Record<string, string> = { commitment: "to-dos", conversation: "conversations", record: "receipts and files", feed: "news", signal: "alerts" };
-const RECORDS: Record<string, string> = { receipt: "receipts", booking: "bookings", statement: "statements", ticket: "tickets", contract: "contracts", event: "events", other: "other files" };
-const TASKS: Record<string, string> = { task: "tasks", reply: "replies that somebody waits for", payment: "payments", invitation: "invitations", decision: "decisions" };
+export const FORMS: Record<string, string> = { commitment: "to-dos", conversation: "conversations", record: "receipts and files", feed: "news", signal: "alerts" };
+export const RECORDS: Record<string, string> = { receipt: "receipts", booking: "bookings", statement: "statements", ticket: "tickets", contract: "contracts", event: "events", other: "other files" };
+export const TASKS: Record<string, string> = { task: "tasks", reply: "replies that somebody waits for", payment: "payments", invitation: "invitations", decision: "decisions" };
 const SENDERS: Record<string, string> = {
   self: "from you",
   person: "from people that you know",
@@ -78,6 +78,9 @@ function says(rule: Rule): string {
   const alone = rule.effect === "allow" && (form || record_type || commitment_kind) ? ", if the mail has nothing else" : "";
   return `${cap(list(rule.verbs.map((v) => VERBS[v] ?? v)))}: ${about(rule)}${alone}.`;
 }
+
+/** The name of a rule that the person gave no name: the sentence, without its last words. A name is one line. */
+export const nameFor = (rule: Rule): string => says(rule).replace(/(, if the mail has nothing else)?\.$/, "").replace(/\p{Cc}+/gu, " ");
 
 /** The limits in the engine are stricter than a rule that allows (spec 2 section 6.5): many changes at one time, a dangerous mail, a draft to a new person. */
 const LIMITS = "It still asks about large or risky changes.";
