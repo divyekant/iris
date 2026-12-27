@@ -152,6 +152,8 @@ pub fn decide(store: &Store, changeset: i64, decisions: &[Decision], now_ms: i64
     use iris_changeset::{ActionId, By, Error as Cs, State};
     iris_changeset::transaction(store, |c| {
         require_open(c, changeset)?;
+        // One time for the whole answer: it names the answer for `reopen`.
+        let now_ms = iris_changeset::decision_time(c, changeset, now_ms)?;
         for d in decisions {
             let action = ActionId {
                 changeset,

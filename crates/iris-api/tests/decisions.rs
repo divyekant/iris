@@ -215,6 +215,36 @@ async fn a_no_that_cannot_go_back() {
     }
 }
 
+/// All of this comes in one millisecond. The way back of an older answer
+/// still never takes back a newer answer or an edit.
+#[tokio::test]
+async fn two_answers_in_one_millisecond_are_two_decisions() {
+    let l = Later::new("dec-one-ms");
+    let no = [iris_api::Decision {
+        revision: 1,
+        n: 1,
+        approve: false,
+        hash: None,
+    }];
+    let at = |l: &Later| l.one::<i64>("SELECT decided_at FROM changeset_action");
+    iris_api::decide(&l.store, 1, &no, NOW).unwrap();
+    let first = at(&l);
+    iris_api::reopen(&l.store, 1, first, NOW).unwrap();
+    iris_api::decide(&l.store, 1, &no, NOW).unwrap();
+    assert!(iris_api::reopen(&l.store, 1, first, NOW).is_err());
+    iris_api::reopen(&l.store, 1, at(&l), NOW).unwrap();
+
+    iris_matters::confirm(&l.store, 1, "Lease", &[1, 2], NOW).unwrap();
+    let e = iris_matters::Edit {
+        title: Some("My lease".into()),
+        ..Default::default()
+    };
+    iris_matters::edit(&l.store, 1, &e, NOW).unwrap();
+    let decision = l.one::<i64>("SELECT max(id) FROM matter_decision");
+    assert!(iris_matters::reopen(&l.store, 1, decision, NOW).is_err());
+    assert_eq!(l.one::<String>("SELECT status FROM matter"), "confirmed");
+}
+
 /// The withdraw of the person has its time. The withdraw of the author, and
 /// one with no time, are not in the list.
 #[tokio::test]

@@ -2218,6 +2218,18 @@ pub fn approve_in(c: &Connection, action: ActionId, hash: &str, now_ms: i64) -> 
     set_state(c, action, State::Approved, By::Person, None, now_ms)
 }
 
+/// The time of a decision of the person to `changeset` at `now_ms`: later
+/// than each decision before it. So the time names one decision, also when two
+/// come in one millisecond, and [`reopen`] never takes back a different one.
+pub fn decision_time(c: &Connection, changeset: i64, now_ms: i64) -> Result<i64> {
+    let last: Option<i64> = c.query_row(
+        "SELECT max(decided_at) FROM changeset_action WHERE changeset_id = ?1",
+        [changeset],
+        |r| r.get(0),
+    )?;
+    Ok(last.map_or(now_ms, |last| now_ms.max(last + 1)))
+}
+
 /// The reason of an action that is in review again after a "no" of the
 /// person.
 pub const REOPENED: &str = "You took back your no.";
@@ -2278,6 +2290,17 @@ pub fn reopen_denied(
         if now_ms >= submitted + EXPIRY_MS {
             return Ok(Some("the action expired 14 days after its submit".into()));
         }
+        // A denied action does not pin its items (section 7.5), so an item
+        // can be gone since then.
+        let gone: bool = c.query_row(
+            "SELECT EXISTS (SELECT 1 FROM action_item a WHERE a.action_id = ?1
+                            AND NOT EXISTS (SELECT 1 FROM item i WHERE i.id = a.item_id))",
+            [id],
+            |r| r.get(0),
+        )?;
+        if gone {
+            return Ok(Some("an item of the change is not in Iris any more".into()));
+        }
         // The checks of the submit that can change with time.
         let why = match grant_denial(c, id)? {
             Some(why) => Some(why),
@@ -2302,6 +2325,7 @@ pub fn reopen(store: &Store, changeset: i64, at: i64, now_ms: i64) -> Result<()>
         if let Some(why) = reopen_denied(c, changeset, at, now_ms)? {
             return Err(refused(why));
         }
+        let now_ms = decision_time(c, changeset, now_ms)?;
         c.execute(
             "UPDATE changeset_action SET state = 'in_review', decided_by = 'engine', rule = NULL,
                policy = NULL, reason = ?3, decided_at = ?4
