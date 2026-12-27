@@ -595,6 +595,37 @@ test("a key that worked and stops working shows while Settings stays open, and a
   await page.close();
 });
 
+test("the price of a listed model is behind one press, and a corrected one goes to the engine", async () => {
+  const old = { id: "claude-old", name: "Old", price_in: "1", price_out: "5" };
+  const list = { "POST model/list": { models: [old, { id: "claude-other", name: "Other", price_in: "2", price_out: "10" }], prices_from: "2026-12-22" } };
+  const page = await start(DESKTOP, "#/settings/model", engine({ model: "claude-old", price_in: "1", price_out: "5" }, list));
+  const [reads, writes] = ["reads", "writes"].map((x) => page.getByLabel(`USD for 1 million tokens that it ${x}`));
+  const values = async () => [await reads.inputValue(), await writes.inputValue()];
+  const model = page.getByLabel("Model", { exact: true }).first();
+  const correct = pane(page, "Correct the price");
+  await correct.waitFor();
+  assert.equal(await reads.count(), 0, "Most people never need the fields.");
+  await correct.click();
+  await reads.waitFor();
+  assert.equal(await correct.count(), 0);
+  assert.deepEqual(await values(), ["1", "5"]);
+  await page.getByText("Iris counts with these prices.").waitFor();
+  assert.equal(await page.getByText("Not saved yet.").count(), 0, "The same price changes nothing.");
+  // The correction is for one model.
+  await model.selectOption("claude-other");
+  await correct.waitFor();
+  await correct.click();
+  assert.deepEqual(await values(), ["2", "10"]);
+  await model.selectOption("claude-old");
+  await correct.click();
+  await writes.fill("6");
+  await page.getByText("After that, you approve the money again.").waitFor();
+  await pane(page, "Test and save").click();
+  await page.getByText("Iris may not spend anything yet").waitFor();
+  assert.deepEqual(sent(page, "model"), [{ provider: "anthropic", model: "claude-old", price_in: "1", price_out: "6" }]);
+  await page.close();
+});
+
 test("the price that Iris counts with is there to correct, also when Anthropic does not list the model or its list has another price", async () => {
   const listed = [{ id: "claude-old", name: "Old", price_in: "1", price_out: "5" }];
   for (const list of [[502, { error: "No connection to Anthropic." }], { models: fixtures.models, prices_from: "2026-12-22" }, { models: listed, prices_from: "2026-12-22" }]) {

@@ -45,6 +45,8 @@ export class Reader {
   #mute = $state.raw<string>();
   /** The engine asked for the price of this model. */
   #unpriced = $state("");
+  /** You correct the list price of this model. */
+  #corrects = $state("");
 
   constructor(readonly setting: Live<ModelSetting>) {
     // The form lives as long as the window. So does the answer that it reads: with a second one for the same setting, the
@@ -92,9 +94,9 @@ export class Reader {
   get #listed(): Listed | undefined {
     return this.models?.find((m) => m.id === this.model.trim());
   }
-  /** The price of this hosted model comes from you: Iris knows none, or it counts with one that you gave. */
+  /** The price of this hosted model comes from you: Iris knows none, it counts with one that you gave, or you correct the one of the list. */
   get priceless(): boolean {
-    return this.by === "anthropic" && (this.kept || (this.#listed ? this.#listed.price_in === null : !!this.model && this.#unpriced === this.model.trim()));
+    return this.by === "anthropic" && (this.kept || (!!this.model && this.#corrects === this.model.trim()) || (this.#listed ? this.#listed.price_in === null : !!this.model && this.#unpriced === this.model.trim()));
   }
   /** Iris counts with the price of the saved setting, and no list has the same one. So you see it here, and you can correct it. */
   get kept(): boolean {
@@ -103,9 +105,21 @@ export class Reader {
     if (!listed) return this.mute || !!this.models;
     return listed.price_in !== null && PRICES.some((f) => Number(listed[f]) !== Number(now[f]));
   }
-  /** The price that you typed, or the one that you gave the last time. */
+  /** The price that you typed, the one that Iris counts with, or the one of the list. */
   price(field: keyof Prices): string {
-    return this.#prices[this.model.trim()]?.[field] ?? (this.same?.model === this.model.trim() ? this.same[field] : "") ?? "";
+    return this.#prices[this.model.trim()]?.[field] ?? (this.same?.model === this.model.trim() ? this.same[field] : null) ?? this.#listed?.[field] ?? "";
+  }
+  /** A saved setting counts with the list price of this model, and that price can be old (issue 1386). */
+  get correctable(): boolean {
+    return !!this.same && this.by === "anthropic" && !this.priceless && !!this.#listed?.price_in;
+  }
+  /** Iris has a price for this model: from you, or from the list. */
+  get known(): boolean {
+    return this.kept || !!this.#listed?.price_in;
+  }
+  /** Show the two prices, so that you can correct them. */
+  correct(): void {
+    this.#corrects = this.model.trim();
   }
 
   /** Another provider, server, model or price: the engine starts a new setting, and the approved money goes. */
@@ -149,6 +163,7 @@ export class Reader {
     this.typed = {};
     this.#typed = {};
     this.#prices = {};
+    this.#corrects = "";
     if (before !== this.#where) this.#mute = undefined;
     this.problem = { field: "", text: "" };
   }
