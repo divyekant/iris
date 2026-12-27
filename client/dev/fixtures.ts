@@ -41,6 +41,7 @@ export const status: Status = {
       mirror_ready_at: "2026-11-16T08:00:00Z",
       sync: null,
       last_sync: { kind: "incremental", started: "2026-11-16T09:00:00Z", ended: "2026-11-16T09:00:02Z", result: "ok: history 9120, fetched 3, gone 0, failed 0" },
+      messages: { total: 60112, fetched: 60112, understood: 60112, gone: 0, missing: 0 },
     },
     {
       id: 2,
@@ -50,9 +51,10 @@ export const status: Status = {
       mirror_ready_at: "2026-11-16T08:30:00Z",
       sync: null,
       last_sync: { kind: "incremental", started: "2026-11-16T09:00:00Z", ended: "2026-11-16T09:00:01Z", result: "ok: history 4410, fetched 1, gone 0, failed 0" },
+      messages: { total: 24100, fetched: 24100, understood: 24100, gone: 0, missing: 0 },
     },
   ],
-  messages: { total: 84212, fetched: 84212, understood: 84212, gone: 0 },
+  messages: { total: 84212, fetched: 84212, understood: 84212, gone: 0, missing: 0 },
 };
 
 const stranger = (id: string, name: string | null, address: string) => ({ kind: "sender" as const, sender: id, ...(name ? { name } : {}), address });

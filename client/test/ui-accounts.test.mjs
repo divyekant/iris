@@ -24,7 +24,12 @@ test("an account says how its copy goes, and never that it is up to date when it
   assert.equal(says({ ...failed, sync: { kind: "full", step: 1 } }), "The last copy failed. Iris tries again each minute.");
   // A check of the copy that failed: the copy is still there.
   assert.equal(says({ last_sync: { ...mine.last_sync, kind: "verify", result: "3 differences, 0 skipped, then error: 503" } }), "Iris could not check its copy the last time. It tries again.");
-  assert.equal(says({ last_sync: { ...mine.last_sync, result: "ok: history 1, fetched 4, gone 0, failed 2" } }), "Iris could not get each mail the last time. It looks for the others when it checks its copy.");
+  // The count of the engine says it, and not the last run: the copy after the bad one ends well (issue 1350).
+  const missing = (n) => ({ messages: { ...mine.messages, missing: n } });
+  assert.equal(says(missing(2)), "Iris could not get 2 mails of this mailbox. It tries again each hour.");
+  assert.equal(says(missing(1)), "Iris could not get 1 mail of this mailbox. It tries again each hour.");
+  // In a first copy, the missing mails are the ones to come.
+  assert.equal(says({ ...missing(9), mirror_ready_at: null }), "Iris copies this mailbox now. Your brief has the mail that it copied so far.");
   assert.equal(words.host({ provider: "imap", address: "me@post.example" }), "post.example");
   assert.equal(words.line(mine, "work"), "Gmail account, “work” in your brief");
   assert.equal(words.line({ ...mine, provider: "imap" }), "Mail account");
@@ -83,11 +88,16 @@ test("a stopped sign-in shows the command, and the page goes on by itself", asyn
   await page.close();
 });
 
-test("with more than one account, no count of mails stands beside an account", async () => {
-  for (const [accounts, count] of [[[mine], 1], [[mine, work], 0]]) {
-    const page = await start(DESKTOP, "#/settings/account/1", { status: status(...accounts) });
-    await page.getByText("Last copy", { exact: true }).waitFor();
-    assert.equal(await page.getByText("Mails that Iris copied").count(), count);
+test("each account shows its own number of mails, and how far its own first copy is", async () => {
+  const first = { ...work, mirror_ready_at: null, messages: { total: 400, fetched: 100, understood: 0, gone: 0, missing: 300 } };
+  for (const [id, mails, bar] of [[1, "60,112", 0], [2, "100 of 400", 1]]) {
+    const page = await start(DESKTOP, `#/settings/account/${id}`, { status: status(mine, first) });
+    await page.locator(".pane").getByText(mails, { exact: true }).waitFor();
+    assert.equal(await page.getByText("Mails that Iris copied").count(), 1);
+    const track = page.locator(".pane").getByRole("progressbar");
+    assert.equal(await track.count(), bar);
+    if (bar) assert.equal(await track.getAttribute("aria-valuenow"), "25");
+    assert.deepEqual(page.errors, []);
     await page.close();
   }
 });

@@ -2,7 +2,7 @@
 // each way ends with a command for that machine.
 import type { Account } from "../api";
 import { shellArg, signIn } from "../format";
-import { copies } from "./settings";
+import { copies, some } from "./settings";
 
 const HOSTS: Record<string, string> = { gmail: "Gmail", outlook: "Outlook" };
 /** Where the mailbox is: "Gmail", or the domain of another provider. */
@@ -20,7 +20,7 @@ export function lead(a: Account): string {
   if (copies(a) === "failed") return `${a.mirror_ready_at ? "The last copy" : "The first copy"} failed. Iris tries again each minute.`;
   if (copies(a) === "first") return "Iris copies this mailbox now. Your brief has the mail that it copied so far.";
   if (copies(a) === "again") return "Iris copies this mailbox again now, to find each change.";
-  if (copies(a) === "part") return "Iris could not get each mail the last time. It looks for the others when it checks its copy.";
+  if (copies(a) === "part") return `Iris could not get ${some(a.messages!.missing!, "mail")} of this mailbox. It tries again each hour.`;
   return "Up to date. Iris looks for new mail each minute.";
 }
 

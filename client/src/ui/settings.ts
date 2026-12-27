@@ -115,14 +115,13 @@ export function measuresRow(measures: Measures): Said {
   return { sub: opens ? `You opened ${some(opens, "mail")} today` : "You opened no mail today" };
 }
 
-/** How the copy of a mailbox goes. `unchecked`: the copy is here, but its check failed. `part`: the last run could not get each mail. `first`: Iris does not have all of it yet. `again`: a full copy of a mailbox that is here already (`iris mirror resync`). */
-export function copies({ last_sync: last, mirror_ready_at, sync }: Account): "failed" | "unchecked" | "first" | "again" | "part" | "good" {
+/** How the copy of a mailbox goes. `unchecked`: the copy is here, but its check failed. `part`: a mail is missing, whatever the last run says. `first`: Iris does not have all of it yet. `again`: a full copy of a mailbox that is here already (`iris mirror resync`). */
+export function copies({ last_sync: last, mirror_ready_at, sync, messages }: Account): "failed" | "unchecked" | "first" | "again" | "part" | "good" {
   // "error: …" of a sync, "3 differences, then error: …" of a check, "stopped: …" of a run that did not end.
   if (last?.result?.includes("error:") || last?.result?.startsWith("stopped:") || (last && !last.ended && !last.result && last.after_failure)) return last.kind === "verify" ? "unchecked" : "failed";
   if (!mirror_ready_at) return "first";
   if (sync) return "again";
-  // "ok: …, failed 2" of a sync, and "message …: bad content file, the new fetch failed" of a check.
-  return /^ok:.*\bfailed [1-9]|the new fetch failed$/m.test(last?.result ?? "") ? "part" : "good";
+  return messages?.missing ? "part" : "good";
 }
 
 export function accountRow(a: Account): Said {
