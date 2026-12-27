@@ -24,7 +24,7 @@ Iris cannot limit it.
   (Assumption 7). If it is wrong, one call can pass the limit, and it is the last
   call of the job.
 - Claude Code, Codex and the agents of `agents.toml` work as before.
-- After a measurement (card 6), `iris` is the default agent.
+- `iris` is the default agent of a job. The measurement (R6-37b) comes later.
 
 ## Not in scope
 
@@ -78,7 +78,7 @@ Commands:
 |---|---|
 | `iris model jobs` | Shows the job model and the default limit. |
 | `iris model jobs --model <id> --limit-usd <n>` | Changes one or both. The model must have a built-in price, and the key must have access to it. HTTP 401, 403 or 404 changes nothing. |
-| `iris job run <job> --agent iris` | Starts an API session. |
+| `iris job run <job>` | Starts an API session. `--agent` names another agent. |
 | `iris job limit <job> --usd <n>` | Sets the limit of one job. The new limit can be below the cost so far; then no call starts. |
 | `iris job session <job>` | Also shows the model, the calls, the cost and the limit. |
 
@@ -345,9 +345,17 @@ holds no mail text, no tool input and no key. It goes after 30 days, as today.
 
 ### Which agent is the default
 
-In cards 1 to 5, `iris job run` still needs `--agent`. Card 6 measures. Then
-`--agent` gets the default `iris` if the model setting has an Anthropic key,
-else `claude-code`. A wake still uses the agent of the last session of the job.
+The default is `iris`, in `iris job run` with no `--agent` and on the page of a
+new job. The default does not depend on the key. If the model setting has no
+Anthropic key, the start fails and writes nothing. The command and the page say
+that a job needs a key. Iris never starts Claude Code or Codex in place of
+`iris`: the person must name it. A wake still uses the agent of the last session
+of the job.
+
+The first plan made `iris` the default only after the measurement, and used
+`claude-code` when there was no key. The owner asked for the API approach again
+on 2026-12-27, so the default does not wait for the measurement. A default that depends on the key would send
+the mail to another program with no choice of the person.
 
 ## Options not chosen
 
@@ -460,8 +468,8 @@ policy rule that it needs today.
 
 ## Open questions
 
-- Is `medium` effort (the default of the model) the best value for a job? Card 6
-  measures it.
+- Is `medium` effort (the default of the model) the best value for a job? The
+  measurement (R6-37b) can show it.
 - Is 32 KiB for one tool result the best cut?
 
 ## Acceptance criteria
@@ -486,8 +494,10 @@ policy rule that it needs today.
 6. The key is not in the log, the store in clear text, a question or an error.
 7. The memory of the engine grows by less than 5 MB during a session with
    100,000 tokens of messages. Red if the loop keeps copies of the messages.
-8. Card 6 gives the time, the memory and the cost of the same job with `iris`
-   and with `claude-code`.
+8. The measurement (R6-37b) gives the time, the memory and the cost of the same
+   job with `iris` and with `claude-code`.
+9. With no key, `iris job run` with no `--agent` names the key and registers no
+   session. The page keeps Iris as the choice and starts nothing.
 
 ## Verify
 
@@ -528,14 +538,15 @@ and 5.
    session, so a refused start does not change the limit (R6-27). Its optional
    `unstarted` refuses a job that had a session, in the same transaction.
 5. R6-36: the script of the measurement (`scripts/probes/job-agents.py`).
-6. R6-37: the result of the measurement and the default agent. The measurement
-   needs a real key, so the owner runs the script of R6-36 first.
+6. R6-37: `iris` is the default agent.
+7. R6-37b: the result of the measurement, and the memory criterion (#1222). The
+   measurement needs a real key, so the owner runs the script of R6-36 first.
 
 ## Test plan
 
 A fake Anthropic server in the tests gives a script of answers, counts what it
 charges, and can delay, cut or refuse an answer. The loop test uses the
-synthetic mailbox. No test uses a real key. The measurement of card 6 with the
+synthetic mailbox. No test uses a real key. The measurement (R6-37b) with the
 real API runs only with a key of the owner on the owner's Mac.
 
 ## Spec checks

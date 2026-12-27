@@ -86,11 +86,13 @@ test("each step names the program that took it, also after another one took the 
 });
 
 test("a request of the job says what became of each change, and opens its page", () => {
-  const of = (actions, state = "open") => job("working", { changesets: [{ id: "cs-88", revision: 1, state, at: time(Date.now() - HOUR), why: null, actions }] });
+  const of = (actions, state = "open") => job("working", { changesets: [{ id: "cs-88", revision: 1, agent: "claude-code", state, at: time(Date.now() - HOUR), why: null, actions }] });
   const say = (d) => texts(d).at(-1);
   assert.equal(say(of({ in_review: 1 })), "Claude Code asked for 1 change. It waits for your answer.");
   assert.equal(say(of({ in_review: 2, applied: 1, denied: 1, replaced: 5 })), "Claude Code asked for 4 changes. 2 of them wait for your answer. Iris did 1 of them. 1 of them was not allowed.");
   assert.equal(say(of({}, "draft")), "Claude Code writes a new version of its request.");
+  // The engine does not know who asked, and the agent that works now is not the answer (issue 1329).
+  assert.equal(say({ ...of({ applied: 1 }), changesets: of({ applied: 1 }).changesets.map((c) => ({ ...c, agent: null })) }), "The agent asked for 1 change. Iris did it.");
   const opened = [];
   j.passed(of({ in_review: 1 }), (page) => opened.push(page)).at(-1).act.act();
   assert.deepEqual(opened, ["cs-88"]);
@@ -128,6 +130,10 @@ test("what it costs, and who can start it", () => {
   const model = (m) => ({ model: m, jobs: { model: "a", limit_usd: "0.5" } });
   assert.equal(j.able(model({ provider: "anthropic", has_key: true })), true);
   for (const m of [null, { provider: "anthropic", has_key: false }, { provider: "local", has_key: true }]) assert.equal(j.able(model(m)), false);
+  assert.equal(j.lacks(model({ provider: "anthropic", has_key: true })), "");
+  for (const m of [null, { provider: "anthropic", has_key: false }]) assert.equal(j.lacks(model(m)), "Iris needs an API key of Anthropic to do a job.");
+  assert.match(j.lacks(model({ provider: "local", has_key: true })), /^A local AI cannot do a job yet\. Iris needs an API key of Anthropic/);
+  assert.equal(j.lacks(undefined), "Iris could not read its settings, so it cannot do a job now.");
   assert.equal(j.command(job(), "codex"), "iris job run --agent codex j-150");
   // The last program goes on. The choice of the person counts before the first start.
   assert.deepEqual(j.programs(job(), "codex"), ["claude-code"]);
@@ -206,9 +212,14 @@ test("a form from the browser is whole or not there, also when somebody changed 
   const kept = new Map();
   const store = { getItem: (k) => kept.get(k) ?? null, setItem: (k, v) => kept.set(k, v), removeItem: (k) => kept.delete(k) };
   Object.assign(globalThis, { sessionStorage: store, localStorage: store });
-  const form = { goal: "Book a dentist.", due: "2026-11-20", who: "iris", limit: "2", request: "r-1", asked: ["m-1"], made: "j-1", until: null, sent: "2026-11-20 Book a dentist.", shown: "2026-11-20 Book a dentist." };
+  const form = { goal: "Book a dentist.", due: "2026-11-20", who: "iris", picked: true, limit: "2", request: "r-1", asked: ["m-1"], made: "j-1", until: null, sent: "2026-11-20 Book a dentist.", shown: "2026-11-20 Book a dentist." };
   keepForm("job/new", form);
   assert.deepEqual(formOf("job/new"), form);
+  // An older Iris kept Claude Code by itself, and Codex only for the person. When nobody knows, the person says it again.
+  for (const who of ["claude-code", "codex"]) for (const picked of [undefined, true, "true", 1]) for (const sent of [undefined, form.sent]) {
+    kept.set("iris.job.job/new", JSON.stringify({ ...form, who, picked, sent }));
+    assert.equal(formOf("job/new").who, picked === true || sent || who === "codex" ? who : "", `${who} ${picked} ${sent}`);
+  }
   // Each part of a good form gets each of these values, and the text of it is cut at each place.
   const odd = ["codex; touch x #", "codex", null, 0, 1, true, "", "x", [], [null], [1], [{}], [{ goal: 1, due: null }], [{ goal: "a", due: 2 }], [{ goal: "a" }], [[]], {}, { goal: "a" }];
   const text = (v) => typeof v === "string";
@@ -219,7 +230,7 @@ test("a form from the browser is whole or not there, also when somebody changed 
     const f = formOf("job/new");
     if (!f) return;
     assert.ok(text(f.goal) && text(f.request) && f.request && [f.due, f.limit, f.sent, f.shown, f.until ?? undefined].every((v) => v === undefined || text(v)), raw);
-    assert.ok([undefined, "iris", "claude-code", "codex"].includes(f.who), raw);
+    assert.ok([undefined, "", "iris", "claude-code", "codex"].includes(f.who), raw);
     assert.ok(f.asked === undefined || (Array.isArray(f.asked) && f.asked.every(text)), raw);
     assert.ok(f.made === undefined || /^j-\d+$/.test(f.made), raw);
   };

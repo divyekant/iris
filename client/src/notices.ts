@@ -1,6 +1,6 @@
 // Notices by rule (card R5-08): one notice for each new mail that a `notify` rule matched.
 // Job notices (docs/specs/2026-11-25-job-notices.md): one notice for each move of a job to needs you.
-import { post, type Summary } from "./api";
+import { post, type Job, type Summary } from "./api";
 
 export type Notice = {
   id: string;
@@ -19,6 +19,10 @@ export type Notice = {
   checked?: boolean;
   /** The mail. Null for a job notice, and when the mail left the mailbox. */
   message: Summary | null;
+  /** The job of a job notice, with its question of now. An older engine leaves it out. */
+  asks?: Job;
+  /** The day until which you set the job of the notice aside. */
+  away?: string;
 };
 
 /** One page of the notices. `count` is the count of all open notices. `next` is the `after` value of the next page. */

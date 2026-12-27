@@ -196,6 +196,138 @@ async fn pages_the_jobs_of_a_state_newest_first() {
     }
 }
 
+/// Issue #1270: the jobs that ended come in the order of their end, and a page
+/// never drops or repeats one, also when two jobs ended at the same time.
+#[tokio::test]
+async fn pages_the_ended_jobs_by_their_end() {
+    let dir = temp("ended");
+    let s = store(&dir);
+    let mut jobs = Vec::new();
+    for at in [50, 10, 30, 30, 30, 40, 20] {
+        let job = iris_job::create(&s, "A goal.", None, NOW).unwrap();
+        finish(&s, job, By::Person, End::Complete, None, NOW + at).unwrap();
+        jobs.push((at, job));
+    }
+    iris_job::create(&s, "Goes on.", None, NOW + 99).unwrap();
+    jobs.sort_by(|a, b| b.cmp(a));
+    let want: Vec<String> = jobs
+        .iter()
+        .map(|(_, id)| iris_job::format_job_id(*id))
+        .collect();
+    for limit in 1..=8 {
+        let (mut got, mut after) = (Vec::new(), String::new());
+        loop {
+            let uri = format!("/api/jobs?state=done&limit={limit}{after}");
+            let (code, page) = get(&s, &uri).await;
+            assert_eq!(code, StatusCode::OK, "{uri}");
+            got.extend(ids(&page).iter().map(|id| id.to_string()));
+            let Some(next) = page["next"].as_str() else {
+                break;
+            };
+            after = format!("&after={next}");
+        }
+        assert_eq!(got, want, "limit {limit}");
+    }
+    for bad in [
+        "",
+        "j-1",
+        "7",
+        "-",
+        "5-",
+        "-5",
+        "5--5",
+        "%2B5-1",
+        "5-1-1",
+        "05-1",
+        "5-0",
+        "99999999999999999999-1",
+    ] {
+        let (code, v) = get(&s, &format!("/api/jobs?state=done&after={bad}")).await;
+        assert_eq!(code, StatusCode::BAD_REQUEST, "{bad}");
+        assert!(v["error"].is_string(), "{bad}");
+    }
+    // The place in one order is no place in the other one.
+    let (code, _) = get(&s, "/api/jobs?state=open&after=5-1").await;
+    assert_eq!(code, StatusCode::BAD_REQUEST);
+}
+
+/// Issue #1329: the job names the agent that submitted the newest version of a
+/// changeset. It names nobody when the store does not know.
+#[tokio::test]
+async fn a_changeset_names_the_agent_of_its_newest_version() {
+    let dir = temp("agent");
+    let s = store(&dir);
+    let job = iris_job::create(&s, "Tidy the news.", None, NOW).unwrap();
+    let id = iris_job::format_job_id(job);
+    let session = |name: &str, at: i64| {
+        let se = iris_job::register(&s, job, name, at).unwrap();
+        iris_job::end(&s, se, iris_job::EndReason::LaunchFailed, None, at + 1).unwrap();
+        iris_job::reap(&s, se, at + 1).unwrap();
+    };
+    let named =
+        || async { get(&s, &format!("/api/jobs/{id}")).await.1["changesets"][0]["agent"].clone() };
+    let forget = || {
+        s.write(|c| {
+            Ok(c.execute_batch(
+                "DROP TRIGGER changeset_revision_agent_delete;
+                 DELETE FROM changeset_revision_agent;",
+            )?)
+        })
+        .unwrap()
+    };
+    session("claude-code", NOW + 1);
+    let cs = changeset(&s, Some(&id), Some(NOW + 10));
+    assert_eq!(named().await, "Claude Code");
+
+    // Another agent goes on with the job, and changes the request.
+    session("codex", NOW + 11);
+    assert_eq!(named().await, "Claude Code");
+    let codex = Author {
+        name: Some("codex".into()),
+        session: Some("se-2".into()),
+        ..agent(Some(&id))
+    };
+    iris_changeset::revise(&s, cs, &codex).unwrap();
+    // The store does not say who writes a draft.
+    assert_eq!(named().await, Value::Null);
+    let sql = "SELECT thread_id FROM message WHERE provider_id = 'g3'";
+    let news: i64 = s.read(|c| Ok(c.query_row(sql, [], |r| r.get(0))?)).unwrap();
+    let news = format!("t-{news}");
+    let news = [news.as_str()];
+    add_action(&s, cs, &codex, Verb::Archive, &news, &Map::new(), None).unwrap();
+    submit(&s, cs, &codex, "Old news.", NOW + 12).unwrap();
+    assert_eq!(named().await, "codex");
+
+    // No write changes the agent of a version.
+    for sql in [
+        "UPDATE changeset_revision_agent SET agent = 'other'",
+        "UPDATE OR REPLACE changeset_revision_agent SET revision = 2",
+        "DELETE FROM changeset_revision_agent",
+        "INSERT OR REPLACE INTO changeset_revision_agent VALUES (1, 2, 'other')",
+        "INSERT INTO changeset_revision_agent VALUES (1, 2, 'other')
+         ON CONFLICT DO UPDATE SET agent = excluded.agent",
+    ] {
+        let e = s.write(|c| Ok(c.execute_batch(sql)?)).unwrap_err();
+        assert!(e.to_string().contains("does not change"), "{sql}: {e}");
+    }
+    assert_eq!(named().await, "codex");
+
+    // A version from before migration 82 has no agent in the store.
+    forget();
+    assert_eq!(named().await, Value::Null);
+
+    // With one agent on the job, it is that one.
+    let job = iris_job::create(&s, "Tidy it again.", None, NOW).unwrap();
+    let id = iris_job::format_job_id(job);
+    let se = iris_job::register(&s, job, "codex", NOW + 20).unwrap();
+    iris_job::end(&s, se, iris_job::EndReason::LaunchFailed, None, NOW + 21).unwrap();
+    changeset(&s, Some(&id), Some(NOW + 22));
+    s.write(|c| Ok(c.execute("DELETE FROM changeset_revision_agent", [])?))
+        .unwrap();
+    let (_, v) = get(&s, &format!("/api/jobs/{id}")).await;
+    assert_eq!(v["changesets"][0]["agent"], "codex");
+}
+
 #[tokio::test]
 async fn one_job_with_its_changesets_and_the_mail_of_its_waits() {
     let dir = temp("one");

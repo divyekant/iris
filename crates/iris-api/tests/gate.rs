@@ -504,6 +504,20 @@ async fn accept_runs_understanding_again_on_a_new_look_alike() {
     assert_eq!(g.get("/api/gate").await["count"], 1);
 }
 
+/// The client reads the senders and their count only from the brief (issue 1348).
+#[tokio::test]
+async fn the_brief_has_as_many_senders_as_a_page_of_the_gate() {
+    let g = Gate::new("whole");
+    for n in 0..201 {
+        let p = g.sender(&format!("s{n}@new.example"), Some("stranger"));
+        g.item("commitment", "open", 1, owe(&p));
+    }
+    let gate = g.get("/api/brief").await["gate"].clone();
+    assert_eq!(gate["senders"].as_array().unwrap().len(), 200);
+    assert_eq!(gate["count"], 201);
+    assert_eq!(gate, g.get("/api/gate?limit=200").await);
+}
+
 #[tokio::test]
 async fn the_gate_pages_by_sender() {
     let g = Gate::new("pages");

@@ -1,7 +1,7 @@
 <!-- Each mail that you approved waits here for one minute before it leaves. Below stand the mails that stopped, and the ones that left. -->
 <script lang="ts">
   import { untrack } from "svelte";
-  import { below, ended as over, once, outbox, SENT, STOPPED } from "../activity";
+  import { below, closed, once, outbox, SENT, STOPPED } from "../activity";
   import { box, clock, ended, FEW, Steady } from "../activity.svelte.ts";
   import { halted, HELD, SOON } from "../leaving.svelte";
   import Command from "../parts/Command.svelte";
@@ -17,7 +17,7 @@
   const board = new Steady(
     [sends, stopped, sent],
     time,
-    () => once(sends.data ? outbox(sends.data, time.now, halt.clock) : [], over(stopped.data?.mails, sent.data?.mails, time.now)),
+    () => once(sends.data ? outbox(sends.data, time.now, halt.clock) : [], closed(stopped.data?.mails, sent.data?.mails, time.now)),
     // These come in parts, so newer ones can push a mail out of the answer.
     (_, group) => !!from[group]?.data?.next,
     // While no mail leaves at all, that reason is the title of all mails that wait.
