@@ -8,7 +8,7 @@ import { agoAt } from "./say";
 export type Fix = "stop" | "resume" | "check" | "copy" | "reload";
 export type Trouble = {
   title: string;
-  /** Fixed words of Iris. A part between two ` is a command for the terminal. */
+  /** Fixed words of Iris. `parts` gives its commands for the terminal. */
   text: string;
   /** The words for a small window, where they are shorter. */
   short?: string;
@@ -28,12 +28,18 @@ export type Now = {
   mails: number | undefined;
 };
 
-const terminal = (words: string) => `Open Terminal on the machine that runs Iris, type \`${iris(words)}\` and press Enter.`;
+// Around each command. The folder in a command can have each character other than this one.
+const MARK = "\0";
+const code = (words: string) => `${MARK}${iris(words)}${MARK}`;
+/** The words of a band: each second part is a command. */
+export const parts = (text: string): string[] => text.split(MARK);
+
+const terminal = (words: string) => `Open Terminal on the machine that runs Iris, type ${code(words)} and press Enter.`;
 /** The words for each reason of `api.ts`. */
 const PROBLEM: Record<string, () => Trouble> = {
   // The engine can be away, or it runs and is stuck. The first command starts it in each case. The second one works with no engine.
   [UNREACHABLE]: () => {
-    const text = `On the machine that runs Iris, type \`${iris("service install")}\` in Terminal to start it, or \`${iris("stop")}\` to stop its work.`;
+    const text = `On the machine that runs Iris, type ${code("service install")} in Terminal to start it, or ${code("stop")} to stop its work.`;
     return { title: "Iris does not answer.", text: `${text} This page tries again by itself.`, short: text, fixes: ["copy"] };
   },
   [SIGN_IN]: () => ({ title: "Iris does not know this browser.", text: `${terminal("open")} Iris then opens in a new tab.`, fixes: ["copy"] }),
@@ -61,7 +67,7 @@ export function trouble({ problem, stop, wanted, lost, mails }: Now, now = new D
       const more = why(problem);
       return { title, text: [still, more.title, more.text].filter(Boolean).join(" "), fixes: more.fixes };
     }
-    const also = problem ? ` You can also type \`${iris(command)}\` in Terminal on the machine that runs Iris.` : "";
+    const also = problem ? ` You can also type ${code(command)} in Terminal on the machine that runs Iris.` : "";
     return { title, text: still + also, short: still, fixes };
   };
   if (stop.busyAction === "stop") return { title: "Iris stops now.", text: "This can take 20 seconds.", fixes: [] };

@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { load } from "./mount.mjs";
 
-const { trouble } = await load("/src/ui/trouble.ts");
+const { parts, trouble } = await load("/src/ui/trouble.ts");
 const { folder } = await load("/src/access.svelte.ts");
 const { signIn } = await load("/src/format.ts");
 const { SIGN_IN, SIGN_IN_FAILED, SIGN_IN_RETRY, UNREACHABLE } = await load("/src/api.ts");
@@ -75,17 +75,20 @@ test("each reason of the API has a sentence and a command that exists", () => {
   for (const [problem, command] of [[UNREACHABLE, "iris service install"], [SIGN_IN, "iris open"], [SIGN_IN_FAILED, "iris open"], [SIGN_IN_RETRY, undefined]]) {
     const t = say({ problem });
     assert.notEqual(t.title, problem);
-    assert.equal(t.text.split("`")[1], command);
+    assert.equal(parts(t.text)[1], command);
   }
   // The person can stop the work also while the engine does not answer.
-  assert.equal(say({ problem: UNREACHABLE }).text.split("`")[3], "iris stop");
+  assert.equal(parts(say({ problem: UNREACHABLE }).text)[3], "iris stop");
   // Another data folder is in each command, also in the short words of the phone.
   folder("--data '/srv/my mail'");
-  const commands = (t) => [t.text, t.short ?? t.text].map((words) => words.split("`").filter((_, i) => i % 2));
+  const commands = (t) => [t.text, t.short ?? t.text].map((words) => parts(words).filter((_, i) => i % 2));
   for (const [state, ...want] of [[{ problem: UNREACHABLE }, "service install", "stop"], [{ problem: SIGN_IN }, "open"], [{ problem: SIGN_IN_FAILED }, "open"]])
     assert.deepEqual(commands(say(state)), Array(2).fill(want.map((words) => `iris --data '/srv/my mail' ${words}`)));
-  for (const wanted of ["stop", "resume"]) assert.ok(say({ known: false, wanted, problem: UNREACHABLE }).text.includes(`\`iris --data '/srv/my mail' ${wanted}\``));
+  for (const wanted of ["stop", "resume"]) assert.ok(parts(say({ known: false, wanted, problem: UNREACHABLE }).text).includes(`iris --data '/srv/my mail' ${wanted}`));
   assert.equal(signIn({ provider: "imap", address: "-a@x.example" }).command, "iris --data '/srv/my mail' account add-imap -- -a@x.example");
+  // A folder can have each character.
+  folder("--data '/srv/a`b'");
+  assert.equal(parts(say({ problem: UNREACHABLE }).text)[1], "iris --data '/srv/a`b' service install");
   folder("");
   // A new reason still shows.
   assert.equal(say({ problem: "Something new." }).title, "Something new.");

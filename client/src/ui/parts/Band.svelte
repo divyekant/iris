@@ -13,7 +13,7 @@
   import { tell } from "../notice.svelte.ts";
   import { screen } from "../screen.svelte.ts";
   import { patient } from "../sources";
-  import { leave, trouble, type Fix, type Trouble } from "../trouble";
+  import { leave, parts, trouble, type Fix, type Trouble } from "../trouble";
   import Btn from "./Btn.svelte";
 
   // The mails that leave after Resume. A view that changes the Outbox reads the same thing. This reads all its pages,
@@ -125,7 +125,7 @@
   };
   // Nobody types a command on the phone, so it has no button for it.
   const fixes = $derived(shown?.fixes.filter((f) => f !== "copy" || !screen.small) ?? []);
-  const words = $derived(((screen.small && shown?.short) || shown?.text || "").split("`"));
+  const words = $derived(parts((screen.small && shown?.short) || shown?.text || ""));
 </script>
 
 <svelte:window onfocus={seen} />

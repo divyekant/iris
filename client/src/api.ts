@@ -118,7 +118,7 @@ export type Brief = {
   declined?: number;
   /** What you set aside until a day (R6-41): the first 20 things, and the day of each change, job, new person, topic proposal, rule proposal and watch that is away, by ID. */
   later?: LaterPage & { away: Record<string, string> };
-  /** How many rows `you_owe`, `gate`, `conversations`, the notices of mails and the watches make together, with one row for each mail thread (issue 1257). An older engine leaves it out. */
+  /** How many rows `you_owe`, `gate`, `conversations`, the notices of mails and the watches make together. No thing about the thread of another row counts again (issue 1257). An older engine leaves it out. */
   waits?: number;
 };
 
