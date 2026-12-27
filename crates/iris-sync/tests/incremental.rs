@@ -427,48 +427,85 @@ fn a_message_that_failed_is_tried_again_each_hour() {
     refuse();
     let s = sync(&store, &gmail, account, TOKEN).unwrap();
     assert_eq!((failed(s), missing(&store)), ((39, 1), 1));
-    // The next sync tries again, and fails. The log has the first failure only.
-    refuse();
-    let s = sync(&store, &gmail, account, TOKEN).unwrap();
-    assert_eq!((failed(s), missing(&store)), ((0, 1), 1));
-    assert_eq!(failures(&store), 1);
-    // Within the hour, no request for it.
+    // Within the hour, no request for it, also when its labels change. Another
+    // missing mail does not wait for it.
+    let other = FakeGmail::id_of(9);
+    store
+        .write(|tx| {
+            tx.execute(
+                "UPDATE message SET fetched_at = NULL WHERE provider_id = ?1",
+                [&other],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+    assert!(fake.modify_labels(&bad, &["STARRED"], &["INBOX"]));
     let before = fake.requests().len();
+    let s = sync(&store, &gmail, account, TOKEN).unwrap();
+    assert_eq!((failed(s), missing(&store)), ((1, 0), 1));
     let s = sync(&store, &gmail, account, TOKEN).unwrap();
     assert_eq!((failed(s), missing(&store)), ((0, 0), 1));
     assert!(fake.requests()[before..].iter().all(|r| !r.contains(&bad)));
-    // After the hour, it comes.
+    // After the hour, one try. It fails, and the log has the first failure only.
+    hour_ago();
+    refuse();
+    let s = sync(&store, &gmail, account, TOKEN).unwrap();
+    assert_eq!((failed(s), missing(&store)), ((0, 1), 1));
+    let s = sync(&store, &gmail, account, TOKEN).unwrap();
+    assert_eq!((failed(s), missing(&store)), ((0, 0), 1));
+    assert_eq!(failures(&store), 1);
+    // The next one works, and the mail has the labels of now.
     hour_ago();
     let s = sync(&store, &gmail, account, TOKEN).unwrap();
     assert_eq!((failed(s), missing(&store)), ((1, 0), 0));
     assert_eq!(mirror_state(&store), fake_state(&fake));
 }
 
-/// A missing mail whose fetch stops the sync (a server error) keeps no new
-/// mail away, and gives one failed sync in an hour.
+/// A missing mail whose fetch stops the sync (an answer that Iris cannot use)
+/// keeps no other mail away: no new mail, and no other missing mail. It gives
+/// one failed sync in an hour. A refused token is no try: the next sync, with a
+/// new token, gets each mail.
 #[test]
-fn a_missing_message_never_stops_the_new_mail() {
-    let fake = FakeGmail::start(Mailbox::new(15, 40)).unwrap();
-    let store = Store::open(&data_dir("failed-stop")).unwrap();
-    let account = store.add_account("gmail", OWNER).unwrap();
-    let gmail = client(fake.base_url());
-    sync(&store, &gmail, account, TOKEN).unwrap();
-    store
-        .write(|tx| {
-            tx.execute(
-                "UPDATE message SET fetched_at = NULL, content_sha256 = NULL WHERE provider_id = ?1",
-                [FakeGmail::id_of(7)],
-            )?;
-            Ok(())
-        })
-        .unwrap();
-    assert!(fake.modify_labels(&FakeGmail::id_of(3), &["STARRED"], &["INBOX"]));
-    fake.fail_next_matching("format=raw", 401);
-    assert!(sync(&store, &gmail, account, TOKEN).is_err());
-    // The labels of the other mail came first.
-    assert_eq!(mirror_state(&store), fake_state(&fake));
-    // The history ID is saved: the next sync has nothing to do and works.
-    assert_eq!(sync(&store, &gmail, account, TOKEN).unwrap().failed, 0);
+fn a_missing_message_stops_no_other_mail() {
+    // The status of the error, and the mails that are missing after the next sync.
+    for (status, left) in [(410, 1), (401, 0)] {
+        let fake = FakeGmail::start(Mailbox::new(15, 100)).unwrap();
+        let store = Store::open(&data_dir(&format!("failed-stop-{status}"))).unwrap();
+        let account = store.add_account("gmail", OWNER).unwrap();
+        let gmail = client(fake.base_url());
+        sync(&store, &gmail, account, TOKEN).unwrap();
+        store
+            .write(|tx| {
+                tx.execute(
+                    "UPDATE message SET fetched_at = NULL, content_sha256 = NULL WHERE id % 3 = 0",
+                    [],
+                )?;
+                Ok(())
+            })
+            .unwrap();
+        let missing = || {
+            count(
+                &store,
+                "SELECT count(*) FROM message WHERE fetched_at IS NULL AND gone_at IS NULL",
+            )
+        };
+        assert_eq!(missing(), 33);
+        assert!(fake.modify_labels(&FakeGmail::id_of(3), &["STARRED"], &["INBOX"]));
+        fake.fail_next_matching("format=raw", status);
+        assert!(sync(&store, &gmail, account, TOKEN).is_err());
+        // The labels of the other mail came first.
+        assert_eq!(mirror_state(&store), fake_state(&fake));
+        assert!(missing() > left, "the error stops this sync");
+        // The history ID is saved: the next sync has only the missing mails.
+        assert_eq!(sync(&store, &gmail, account, TOKEN).unwrap().failed, 0);
+        assert_eq!(missing(), left, "{status}");
+        // Within the hour, no request for the one that stopped the sync.
+        let before = fake.requests().len();
+        sync(&store, &gmail, account, TOKEN).unwrap();
+        let all = fake.requests();
+        assert!(all[before..].iter().all(|r| !r.contains("format=raw")));
+        assert_eq!(missing(), left, "{status}");
+    }
 }
 
 #[test]

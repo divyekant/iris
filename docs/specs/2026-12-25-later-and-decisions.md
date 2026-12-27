@@ -249,7 +249,7 @@ that takes the decision back now.
 | `kind` | `decision` | Source and time | `undo` |
 |---|---|---|---|
 | `item` | the state verb | `ledger.at` of an applied or undone entry that the person decided | `/api/ledger/{id}/undo`, while `ledger_can_undo` has the entry |
-| `sender` | `accept`, `decline`, `trust`, `reopen` | the new table `sender_decision` | `/api/senders/{id}/reopen`, for the newest decision of a sender if it is not `reopen` |
+| `sender` | `accept`, `decline`, `trust`, `reopen` | the new table `sender_decision` | `/api/senders/{id}/reopen?decision=<row>`, for the newest decision of a sender if it is not `reopen`. `<row>` is the row of `sender_decision`. If the newest decision has another row, the call changes nothing: it is a 409, or a 200 with `changed: false` when the sender waits already (a repeat of the same Undo) |
 | `change` | `deny` | `changeset_action.decided_at` of the actions in `denied` with `decided_by = 'person'`, by change and time. An action that the engine denied is not in the list and not in `count` | `null` |
 | `topic` | `accept`, `decline` | the new table `matter_decision`: the answer to a matter that Iris or an agent proposed | `null` |
 | `rule` | `accept`, `dismiss` | `rule_proposal.updated_at` | `/api/policy/remove` for an accepted rule that the active policy has, while `policy.toml` is the active policy |

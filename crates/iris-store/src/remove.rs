@@ -302,7 +302,7 @@ impl Store {
                     "DELETE FROM use_open WHERE message_id = ?1",
                     "DELETE FROM notice WHERE message_id = ?1",
                     // The cascades delete attention_due, fixed_due, link_check, link_recheck,
-                    // mail_done, model_declined, sender_evidence and reply_draft.
+                    // mail_done, missing_try, model_declined, sender_evidence and reply_draft.
                     "DELETE FROM message WHERE id = ?1",
                 ] {
                     tx.execute(sql, [id])?;
@@ -396,7 +396,6 @@ fn end(c: &Connection, account: i64) -> Result<()> {
         "DELETE FROM label WHERE account_id = ?1",
         "DELETE FROM sync_log WHERE account_id = ?1",
         "DELETE FROM sync_seen WHERE account_id = ?1",
-        "DELETE FROM missing_try WHERE account_id = ?1",
     ] {
         c.execute(sql, [account])?;
     }
@@ -416,10 +415,13 @@ fn end(c: &Connection, account: i64) -> Result<()> {
         "DELETE FROM removed_sender WHERE account_id = ?1",
         [account],
     )?;
-    c.execute(
+    // The index of a deleted row keeps its words until a merge.
+    for sql in [
         "INSERT INTO message_fts(message_fts) VALUES ('optimize')",
-        [],
-    )?;
+        "INSERT INTO thing_fts(thing_fts) VALUES ('optimize')",
+    ] {
+        c.execute(sql, [])?;
+    }
     Ok(())
 }
 

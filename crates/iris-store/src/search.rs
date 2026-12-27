@@ -31,10 +31,10 @@ enum Filter {
 #[derive(Clone, Debug, PartialEq, Eq, Default)]
 pub struct Query {
     /// Words and phrases, as the person wrote them.
-    terms: Vec<String>,
+    pub(crate) terms: Vec<String>,
     filters: Vec<Filter>,
     /// The last term is the start of a word: see [`Query::parse_open`].
-    open: bool,
+    pub(crate) open: bool,
 }
 
 /// What a search looks for, without the way in which a person wrote it: two
@@ -147,7 +147,17 @@ impl Query {
         (!parts.is_empty()).then(|| parts.join(" "))
     }
 
-    pub(crate) fn run(&self, conn: &Connection, limit: u32) -> Result<Vec<i64>> {
+    /// The words as an FTS5 query for the search of the things and the jobs
+    /// (`thing_fts` and `job_fts`), with the rules of the mail search. `None`
+    /// when the search has no words, and when it has a filter: a filter is about
+    /// a mail, and a thing has no sender, no date of arrival and no label.
+    pub fn words(&self) -> Option<String> {
+        self.filters.is_empty().then(|| self.fts()).flatten()
+    }
+
+    /// The row IDs of the messages that match and are not gone, newest first,
+    /// at most `limit`.
+    pub fn run(&self, conn: &Connection, limit: u32) -> Result<Vec<i64>> {
         self.run_with(conn, limit, None)
     }
 

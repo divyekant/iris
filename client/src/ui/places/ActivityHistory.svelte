@@ -19,5 +19,5 @@
   {#if board.empty && board.current}Iris did not change anything yet, and no job ended.{/if}
 </ActivityTop>
 {#each board.groups as { name, things }, n (name)}
-  <Group title={name}><ActivityRows rows={things} more={older.length && n === board.groups.length - 1 ? () => board.more(...older) : undefined} label="Show older" /></Group>
+  <Group title={name}><ActivityRows rows={things} more={older.length && n === board.groups.length - 1 ? () => board.more(older) : undefined} label="Show older" /></Group>
 {/each}

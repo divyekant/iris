@@ -1,9 +1,10 @@
 //! The read functions of the local API. The HTTP handlers and the read verbs
 //! of the `iris` program call the same functions, so both give the same data.
 
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::{collections::BTreeMap, path::PathBuf};
 
-use iris_store::{format_id, parse_id, Kind, Store};
+use iris_store::{format_id, parse_id, Kind, Query, Store};
 use rusqlite::{params, types::Value as SqlValue, Connection, OptionalExtension};
 use serde::Serialize;
 use serde_json::Value;
@@ -406,7 +407,7 @@ pub struct Bundle {
 /// name who sent them. `/api/brief/bundle-<rule>` gives all.
 pub const BUNDLE_ITEMS: u32 = 20;
 
-#[derive(Debug, Serialize, PartialEq)]
+#[derive(Debug, Default, Serialize, PartialEq)]
 pub struct Page {
     pub items: Vec<Value>,
     /// The `before` value of the next page, or `None` on the last page.
@@ -622,39 +623,81 @@ pub struct Found {
     /// The watch that waits for the same search. An add of a watch for this
     /// text gives this one.
     pub watch: Option<String>,
+    /// For each mail whose text has the words, by its ID: the sentence with
+    /// them ([`iris_store::Query::sentence`]). A mail with the words only in its
+    /// subject or its sender has none. A hostile mail never has one. It is mail
+    /// text: show it as text.
+    pub said: BTreeMap<String, String>,
+    /// The things of the person that have the words (issue 1293): the title or
+    /// a name of a commitment, a record or an alert that is not over, the newest
+    /// first. No thing of a hostile mail. Empty for a text with a filter.
+    pub things: Page,
+    /// The jobs whose goal has the words, the newest first.
+    pub jobs: crate::JobPage,
 }
 
-/// [`search`] for the screen, with the hits that are hostile mail and the
-/// watch for this search. With `open`, the person still types: the last word
-/// can be the start of a word. A watch takes the full words.
-pub fn find(store: &Store, text: &str, open: bool, limit: u32) -> Result<Found> {
+/// [`search`] for the screen, with the hits that are hostile mail, the
+/// sentence of each hit, the watch for this search, and at most `things` things
+/// and `things` jobs. With `open`, the person still types: the last word can be
+/// the start of a word. A watch takes the full words.
+pub fn find(
+    store: &Store,
+    text: &str,
+    open: bool,
+    limit: u32,
+    things: u32,
+    now: i64,
+) -> Result<Found> {
     check_limit(limit)?;
-    let ids = match open {
-        true => store.search_open(text, limit)?,
-        false => store.search(text, limit)?,
+    if things != 0 {
+        check_limit(things)?;
+    }
+    let query = match open {
+        true => Query::parse_open(text)?,
+        false => Query::parse(text)?,
     };
-    // One snapshot: a hit and its danger are of the same moment.
-    Ok(store.read_snapshot(|c| {
+    let words = query.words().filter(|_| things != 0);
+    // One snapshot: a hit, its danger and its sentence are of the same moment.
+    store.read_snapshot(|c| {
+        let ids = query.run(c, limit)?;
         let mut st = c.prepare_cached(concat!(
             "SELECT EXISTS (SELECT 1 FROM message m
                WHERE m.id = ?1 AND m.gone_at IS NULL AND ",
             iris_store::hostile_mail!(),
-            ")"
+            "), (SELECT text FROM body WHERE message_id = ?1)"
         ))?;
         let mut hostile = Vec::new();
+        let mut said = BTreeMap::new();
         for id in &ids {
-            if st.query_row([id], |r| r.get(0))? {
-                hostile.push(format!("m-{id}"));
+            let (bad, body): (bool, Option<String>) =
+                st.query_row([id], |r| Ok((r.get(0)?, r.get(1)?)))?;
+            let mail = format_id(Kind::Message, *id);
+            if bad {
+                hostile.push(mail);
+            } else if let Some(sentence) =
+                body.map(|b| query.sentence(c, &b)).transpose()?.flatten()
+            {
+                said.insert(mail, sentence);
             }
         }
         let messages = summaries(c, &ids)?;
         let watch = iris_store::waiting_watch(c, text)?.map(|id| format!("w-{id}"));
-        Ok(Found {
+        let (things, jobs) = match &words {
+            Some(w) => (
+                items_in(c, &Filter::default(), None, things, Some((w, now)))?,
+                crate::jobs::matching(c, w, things),
+            ),
+            None => (Page::default(), Ok(crate::JobPage::default())),
+        };
+        Ok(jobs.map(|jobs| Found {
             messages,
             hostile,
             watch,
-        })
-    })?)
+            said,
+            things,
+            jobs,
+        }))
+    })?
 }
 
 /// One page of [`held`].
@@ -827,12 +870,13 @@ pub(crate) fn message_in(c: &Connection, row: i64) -> rusqlite::Result<Option<Me
 }
 
 /// The path of the raw source (RFC 5322) of one message, or `None` if the
-/// message or its content file is not there.
+/// message or its content file is not there. Iris does not have a mail with no
+/// `fetched_at`: its old file can be damaged (spec 1 section 4.8).
 pub fn raw(store: &Store, id: &str) -> Result<Option<PathBuf>> {
     let row = row_of(id, Kind::Message)?;
     let sha: Option<String> = store.read(|c| {
         Ok(c.query_row(
-            "SELECT content_sha256 FROM message WHERE id = ?1",
+            "SELECT content_sha256 FROM message WHERE id = ?1 AND fetched_at IS NOT NULL",
             [row],
             |r| r.get(0),
         )
@@ -910,6 +954,21 @@ pub fn items(store: &Store, filter: &Filter, limit: u32) -> Result<Page> {
         },
         None => None,
     };
+    Ok(store.read_snapshot(|c| items_in(c, filter, before, limit, None))?)
+}
+
+/// The page of [`items`] in the transaction `c`, for a filter that is valid.
+/// `before` is the row of its cursor. With `words` (an FTS5 query of
+/// [`iris_store::Query::words`], and the time of now), only the things that have them, and no
+/// alert or code that is over: its mail is a result of the search too. An alert can still be
+/// `active` some time after its end.
+fn items_in(
+    c: &Connection,
+    filter: &Filter,
+    before: Option<i64>,
+    limit: u32,
+    words: Option<(&str, i64)>,
+) -> iris_store::Result<Page> {
     // Newest by the date of the origin message: the first sync fetches newest
     // first, so the row order is not the mail order.
     let date = |t: &str| {
@@ -920,69 +979,96 @@ pub fn items(store: &Store, filter: &Filter, limit: u32) -> Result<Page> {
         }
     };
     let (outer, inner) = (date("item"), date("i"));
-    let items = store.read(|c| {
-        let mut st = c.prepare(&format!(
-            "SELECT id, form, status, doc, {MATTER}, {ready}, {mailed} AS mailed,
-                    (SELECT o.id FROM item o WHERE o.id = item.duplicate_of
-                       AND o.status != 'gone' AND NOT {hostile}) AS original
-             FROM item
-             WHERE (?1 IS NULL OR form = ?1)
+    let found = match words {
+        Some((_, now)) => format!(
+            "id IN (SELECT rowid FROM thing_fts WHERE thing_fts MATCH ?6)
+             AND (form != 'signal' OR status = 'active'
+                  AND (json_extract(doc, '$.expires') IS NULL
+                       OR unixepoch(json_extract(doc, '$.expires'), 'subsec') * 1000 > {now}))"
+        ),
+        None => "?6 IS NULL".into(),
+    };
+    let ids: Vec<i64> = c
+        .prepare(&format!(
+            "SELECT id FROM item
+             WHERE {found}
+               AND (?1 IS NULL OR form = ?1)
                AND (status = ?2 OR (?2 IS NULL AND status != 'gone'))
                AND (?3 IS NULL OR json_extract(doc, '$.type') = ?3)
                AND NOT {FROM_HOSTILE}
                AND (?4 IS NULL OR ({outer}, id) <
                     (SELECT {inner}, i.id FROM item i WHERE i.id = ?4))
-             ORDER BY {outer} DESC, id DESC LIMIT ?5",
-            ready = ready_columns(c)?,
-            mailed = mailed_sql("item"),
-            hostile = iris_store::from_hostile_mail!("o")
-        ))?;
-        let rows = st.query_map(
-            params![filter.form, filter.status, filter.kind, before, limit + 1],
-            |r| {
-                // A pair has one form.
-                let form: String = r.get("form")?;
-                let original = r
-                    .get::<_, Option<i64>>("original")?
-                    .and_then(|row| item_id(row, &form));
-                Ok((ready_doc_of(r)?, r.get::<_, i64>("mailed")?, original))
-            },
-        )?;
-        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
-    })?;
-    let mut items = items;
-    let next = if items.len() > limit as usize {
-        items.truncate(limit as usize);
-        items
-            .last()
-            .and_then(|(d, ..)| d["id"].as_str().map(str::to_string))
-    } else {
-        None
-    };
-    let mailed = items
-        .iter()
-        .filter_map(|(d, at, _)| Some((d["id"].as_str()?.to_string(), rfc3339(*at).into())))
-        .collect();
-    let mut duplicates = BTreeMap::<_, Vec<_>>::new();
-    for (doc, _, original) in &items {
+             ORDER BY {outer} DESC, id DESC LIMIT ?5"
+        ))?
+        .query_map(
+            params![
+                filter.form,
+                filter.status,
+                filter.kind,
+                before,
+                limit + 1,
+                words.map(|(w, _)| w)
+            ],
+            |r| r.get(0),
+        )?
+        .collect::<rusqlite::Result<_>>()?;
+    page_of(c, &ids, limit)
+}
+
+/// The page of the items `ids`, in this order, in the transaction `c`. `ids` has
+/// one item more than `limit` when there is a next page.
+pub(crate) fn page_of(c: &Connection, ids: &[i64], limit: u32) -> iris_store::Result<Page> {
+    let shown = &ids[..ids.len().min(limit as usize)];
+    // One statement for all, because `ready` reads all items that need the
+    // person one time for each statement.
+    let mut st = c.prepare(&format!(
+        "SELECT id, form, status, doc, {MATTER}, {ready}, {mailed} AS mailed, {original} AS original
+         FROM item WHERE id IN (SELECT value FROM json_each(?1))",
+        ready = ready_columns(c)?,
+        mailed = mailed_sql("item"),
+        original = original_sql()
+    ))?;
+    let mut rows = st
+        .query_map([Value::from(shown).to_string()], |r| {
+            // A pair has one form.
+            let form: String = r.get("form")?;
+            let original = r
+                .get::<_, Option<i64>>("original")?
+                .and_then(|row| item_id(row, &form));
+            let row = (ready_doc_of(r)?, r.get::<_, i64>("mailed")?, original);
+            Ok((r.get("id")?, row))
+        })?
+        .collect::<rusqlite::Result<BTreeMap<i64, _>>>()?;
+    let mut page = Page::default();
+    for (doc, mailed, original) in shown.iter().filter_map(|id| rows.remove(id)) {
+        let id = doc["id"].as_str().unwrap_or_default().to_string();
+        page.mailed.insert(id.clone(), rfc3339(mailed).into());
         if let Some(original) = original {
-            let all = duplicates.entry(original.clone()).or_default();
-            all.push(doc["id"].clone());
+            let all = page.duplicates.entry(original).or_default();
+            all.push(id.clone().into());
         }
+        if ids.len() > shown.len() {
+            page.next = Some(id);
+        }
+        page.items.push(doc);
     }
-    let items = items.into_iter().map(|(d, ..)| d).collect();
-    Ok(Page {
-        items,
-        next,
-        mailed,
-        duplicates,
-    })
+    Ok(page)
+}
+
+/// The row ID of the older item that the row `item` is a possible duplicate of, when the
+/// person can see it.
+pub(crate) fn original_sql() -> String {
+    format!(
+        "(SELECT o.id FROM item o WHERE o.id = item.duplicate_of
+            AND o.status != 'gone' AND NOT {})",
+        iris_store::from_hostile_mail!("o")
+    )
 }
 
 /// The date of the origin message of the item row `t`, also when the message
 /// left the mailbox (`gone_at`), or the time when Iris made the item when the
 /// store does not have the message any more (milliseconds since the Unix epoch).
-fn mailed_sql(t: &str) -> String {
+pub(crate) fn mailed_sql(t: &str) -> String {
     format!(
         "coalesce((SELECT m.internal_date FROM item_source s JOIN message m ON m.id = s.message_id
            WHERE s.item_id = {t}.id AND s.role = 'origin'), {t}.created_at)"
@@ -1116,7 +1202,7 @@ fn heads(now: i64) -> String {
 
 /// The filter of each possible duplicate that goes with its original: an
 /// item of the brief that is not a head.
-fn tails(now: i64) -> String {
+pub(crate) fn tails(now: i64) -> String {
     let all = places(now)
         .iter()
         .map(|f| format!("({f})"))
@@ -1240,6 +1326,11 @@ fn base_sql(now: i64) -> [(String, String); 6] {
 /// items in this file leaves such an item out (issue 112).
 pub(crate) const FROM_HOSTILE: &str = iris_store::from_hostile_mail!("item");
 
+/// When a commitment is due. Times are compared as instants: RFC 3339 text with
+/// an offset does not sort in time order. A date with no time is midnight UTC.
+pub(crate) const DUE: &str =
+    "unixepoch(coalesce(json_extract(doc, '$.due.at'), json_extract(doc, '$.due.date')), 'subsec')";
+
 /// [`base_sql`] with no hostile condition.
 fn sections_of(now: i64) -> [(String, String); 6] {
     let counter = kind_sql("doc", "$.counterparty.sender");
@@ -1247,9 +1338,7 @@ fn sections_of(now: i64) -> [(String, String); 6] {
     let known = "IN ('person', 'service')";
     let stranger_participant = participant_sql("= 'stranger'");
     let commitment = "form = 'commitment' AND status = 'open'";
-    // Times are compared as instants: RFC 3339 text with an offset does
-    // not sort in time order. A date with no time is midnight UTC.
-    let due = "unixepoch(coalesce(json_extract(doc, '$.due.at'), json_extract(doc, '$.due.date')), 'subsec')";
+    let due = DUE;
     let you_owe = (
         format!(
             "{commitment} AND json_extract(doc, '$.direction') = 'you_owe' AND {counter} {known}"
@@ -1553,33 +1642,13 @@ pub fn brief(store: &Store, now: i64) -> Result<Brief> {
                 |r| r.get::<_, Option<i64>>(0),
             )?
             .map(rfc3339);
-        let all = heads(now);
         // The same filter as the list of `/api/brief/hidden`.
         let hidden = c.query_row(
             &format!("SELECT count(*) FROM item WHERE {}", hidden_sql(now).0),
             [],
             |r| r.get(0),
         )?;
-        let rules: Vec<u32> = c
-            .prepare(&format!(
-                "SELECT DISTINCT json_extract(doc, '$.attention.rule') FROM item
-                 WHERE ({all}) AND json_extract(doc, '$.attention.state') = 'bundled'
-                   AND json_extract(doc, '$.attention.rule') IS NOT NULL
-                 ORDER BY 1"
-            ))?
-            .query_map([], |r| r.get(0))?
-            .collect::<rusqlite::Result<_>>()?;
-        let policy = iris_policy::active(c)?.policy;
-        let mut bundles = Vec::new();
-        for rule in rules {
-            let (section, _) = read_section(c, &bundle_sql(now, rule), &tails, BUNDLE_ITEMS, None)?;
-            bundles.push(Bundle {
-                rule,
-                name: rule_name(&policy, rule),
-                takes: takes(c, rule, now)?,
-                section,
-            });
-        }
+        let bundles = bundles(c, now, &tails)?;
         let by_rule = verb_counts(c, BY_RULE)?;
         let talks = not_later(c, now, conversations)?;
         let owe = section(&you_owe)?;
@@ -1675,6 +1744,74 @@ fn waits(
         |r| r.get(0),
     )?;
     Ok(promised + senders + others)
+}
+
+/// The bundles of the brief at the time `now`: one for each `bundle` rule that has an
+/// item. `tails` is [`tails`].
+fn bundles(c: &Connection, now: i64, tails: &str) -> iris_store::Result<Vec<Bundle>> {
+    let mut bundles = Vec::new();
+    each_bundle(c, now, tails, &bundle_rules(c, now)?, |bundle| {
+        bundles.push(bundle);
+        Ok(())
+    })?;
+    Ok(bundles)
+}
+
+/// The rules that have a bundle at the time `now`, in the order of the bundles.
+pub(crate) fn bundle_rules(c: &Connection, now: i64) -> iris_store::Result<Vec<u32>> {
+    Ok(c.prepare(&format!(
+        "SELECT DISTINCT json_extract(doc, '$.attention.rule') FROM item
+             WHERE ({}) AND json_extract(doc, '$.attention.state') = 'bundled'
+               AND json_extract(doc, '$.attention.rule') IS NOT NULL
+             ORDER BY 1",
+        heads(now)
+    ))?
+    .query_map([], |r| r.get(0))?
+    .collect::<rusqlite::Result<_>>()?)
+}
+
+/// Give the bundle of each of `rules` to `f`, one at a time: a policy can have many rules.
+pub(crate) fn each_bundle(
+    c: &Connection,
+    now: i64,
+    tails: &str,
+    rules: &[u32],
+    mut f: impl FnMut(Bundle) -> iris_store::Result<()>,
+) -> iris_store::Result<()> {
+    let policy = iris_policy::active(c)?.policy;
+    for &rule in rules {
+        let (section, _) = read_section(c, &bundle_sql(now, rule), tails, BUNDLE_ITEMS, None)?;
+        f(Bundle {
+            rule,
+            name: rule_name(&policy, rule),
+            takes: takes(c, rule, now)?,
+            section,
+        })?;
+    }
+    Ok(())
+}
+
+/// A text that changes when something goes into a bundle of `rules`, leaves it or goes to
+/// another one. `count` and [`takes`] do not show it when a letter after the first
+/// [`BUNDLE_DONE`] goes away and a different one comes. The text is a hash, so the memory for it does not
+/// grow with the bundles. It has a letter also when only the shelf `new` of
+/// [`crate::lists`] leaves it out.
+pub(crate) fn grouped(c: &Connection, now: i64, rules: &[u32]) -> iris_store::Result<String> {
+    let rules = rules.iter().map(u32::to_string).collect::<Vec<_>>();
+    let mut st = c.prepare(&format!(
+        "SELECT id, json_extract(doc, '$.attention.rule') FROM item
+         WHERE ({} OR form = 'feed' AND status = 'new') AND NOT {FROM_HOSTILE}
+           AND json_extract(doc, '$.attention.state') = 'bundled'
+           AND json_extract(doc, '$.attention.rule') IN ({}) ORDER BY id",
+        heads(now),
+        rules.join(", ")
+    ))?;
+    let mut rows = st.query([])?;
+    let mut hash = DefaultHasher::new();
+    while let Some(r) = rows.next()? {
+        (r.get::<_, i64>(0)?, r.get::<_, i64>(1)?).hash(&mut hash);
+    }
+    Ok(format!("{:016x}", hash.finish()))
 }
 
 /// The section `sql` of the conversations with no conversation that the
