@@ -75,6 +75,8 @@ test("each reason of the API has a sentence and a command that exists", () => {
   for (const [problem, command] of [[UNREACHABLE, "iris service install"], [SIGN_IN, "iris open"], [SIGN_IN_FAILED, "iris open"], [SIGN_IN_RETRY, undefined]]) {
     const t = say({ problem });
     assert.notEqual(t.title, problem);
+    // A page can show these words with no band, so they have no command: it would not have the folder.
+    assert.doesNotMatch(problem, /\biris [a-z]/);
     assert.equal(parts(t.text)[1], command);
   }
   // The person can stop the work also while the engine does not answer.
@@ -114,8 +116,6 @@ test("no page has a command of Iris as plain words", () => {
   const verbs = "account|sending|mirror|service|open|stop|resume|serve|model|job|policy|backup|undo|review|status";
   const plain = [];
   for (const file of readdirSync(src, { recursive: true }).filter((f) => /\.(ts|svelte)$/.test(f))) {
-    // `trouble.ts` gives other words for the three texts of `api.ts` with a command.
-    if (file === "api.ts") continue;
     const code = readFileSync(new URL(file, src), "utf8").replace(/<!--[^]*?-->|\/\*[^]*?\*\/|^\s*\/\/.*$/gm, "");
     // The start of a string or of a `Command`, or "run iris ..." in a sentence.
     for (const [found] of code.matchAll(new RegExp(`(["'\`]|[Rr]un |with )iris (${verbs})\\b.{0,20}`, "g"))) plain.push(`${file}: ${found}`);

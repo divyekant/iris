@@ -644,11 +644,13 @@ export type JobDetail = {
 /** What reads the mail (GET /api/model), and what the jobs of Iris use. */
 export type ModelSetting = { model: { provider: "anthropic" | "local"; has_key: boolean } | null; jobs: { model: string; limit_usd: string } };
 
-export const SIGN_IN = "Sign in: run iris open in Terminal.";
-export const SIGN_IN_FAILED = "This sign-in address was used, ended or is not valid. Run iris open in Terminal for a new address.";
+// Why Iris cannot answer. The band has the command for each of them (`ui/trouble.ts`). A page can show these words after another
+// read worked, so no command is in them: it would not have the folder of this engine.
+export const SIGN_IN = "This browser is not signed in to Iris.";
+export const SIGN_IN_FAILED = "This sign-in address was used, ended or is not valid.";
 export const NOT_COPIED = "Iris has not copied the original of this mail yet. Try again after the copy of the mailbox.";
 export const SIGN_IN_RETRY = "The engine of Iris could not sign you in. Load this page again to try again.";
-export const UNREACHABLE = "Iris cannot reach its engine. Start it with iris service install, then run iris open.";
+export const UNREACHABLE = "Iris did not answer.";
 
 /**
  * The most time for the sign-in and for a read of JSON. The engine reads it from its store, and no model works for it, so
