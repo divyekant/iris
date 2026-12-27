@@ -1,6 +1,6 @@
 // Answers of the local API, made from the examples of docs/spec/schema/examples.
 // The dev server (`pnpm dev --mode fixtures`) and the tests use them. They are not in the build.
-import type { Address, DraftContent, Outbox, Action, AskAnswer, DraftView, Brief, GateAnswer, GatePage, GateSender, Changeset, HandledPage, Item, ItemSummary, LedgerEntry, LedgerMessage, LedgerPage, LaterThing, Decided, Job, JobDetail, Matter, MatterList, MatterView, Message, Policy, ReplyStart, Rule, Status, Summary, Target, WriteState, Mode } from "../src/api";
+import type { Address, DraftContent, EndedMail, EndedPage, Outbox, Action, AskAnswer, DraftView, Brief, GateAnswer, GatePage, GateSender, Changeset, HandledPage, Item, ItemSummary, LedgerEntry, LedgerMessage, LedgerPage, LaterThing, Decided, Job, JobDetail, Matter, MatterList, MatterView, Message, Policy, ReplyStart, Rule, Status, Summary, Target, WriteState, Mode } from "../src/api";
 import { laterOf, type Seen } from "./later.ts";
 import type { MailFiles, OneSender } from "../src/api";
 import type { Measures } from "../src/measures";
@@ -486,6 +486,46 @@ const itemPage = (list: Item[], next: string | null = null) => ({
   })),
 });
 
+/** GET /api/lists/{name}: the shelves of a full list, by the rules of the engine (`crates/iris-api/src/lists.rs`). */
+function fullList(name: string, rows: number[]) {
+  const all = [...items, alexNotes, aside, ...earlier];
+  const { mailed } = itemPage(all);
+  const bundles = briefNow().bundles ?? [];
+  const now = Date.now();
+  const of = (form: string, ...status: string[]) => all.filter((i) => i.form === form && status.includes(i.status));
+  const at = (day?: string | null) => (day ? Date.parse(day) : Infinity);
+  const newest = (a: Item, b: Item) => at(b.latest?.at ?? mailed[b.id]) - at(a.latest?.at ?? mailed[a.id]);
+  const first = (day: (i: Item) => number) => (a: Item, b: Item) => (day(a) === day(b) ? newest(a, b) : day(a) - day(b));
+  const due = first((i) => at(i.due?.at ?? i.due?.date));
+  const over = (i: Item) => at(i.expires) <= now;
+  const week = (i: Item) => at(mailed[i.id]) > now - 7 * 86_400_000;
+  const grouped = (i: Item) => i.attention?.state === "bundled" && bundles.some((b) => b.rule === i.attention?.rule);
+  const shelves: Record<string, [string, Item[], ((a: Item, b: Item) => number)?][]> = {
+    todo: [
+      ["you_owe", of("commitment", "open").filter((i) => i.direction === "you_owe"), due],
+      ["owed_to_you", of("commitment", "open").filter((i) => i.direction !== "you_owe"), due],
+      ["later", of("commitment", "deferred"), first((i) => at(i.deferred_until))],
+      ["done", of("commitment", "done", "declined", "cancelled")],
+    ],
+    conversations: [
+      ["your_turn", of("conversation", "active", "quiet").filter((i) => i.your_turn)],
+      ["quiet", of("conversation", "active", "quiet").filter((i) => !i.your_turn)],
+      ["muted", of("conversation", "muted")],
+    ],
+    alerts: [
+      ["week", of("signal", "active").filter((i) => !over(i) && week(i))],
+      ["earlier", of("signal", "active").filter((i) => !over(i) && !week(i))],
+      ["over", [...of("signal", "used", "dismissed", "expired"), ...of("signal", "active").filter(over)]],
+    ],
+    reading: [
+      ["new", of("feed", "new").filter((i) => !grouped(i))],
+      ["read", of("feed", "read", "skipped")],
+    ],
+  };
+  if (!Object.hasOwn(shelves, name)) return undefined;
+  return { shelves: shelves[name].map(([name, items, order = newest], n) => ({ name, items: [...items].sort(order).slice(0, rows[n]) })), mailed, ...(name === "reading" && { bundles }) };
+}
+
 /** A summary for each fixture message ID. The triage IDs get a newsletter head. */
 function summaryOf(id: string): Target {
   const num = Number(id.slice(2));
@@ -953,7 +993,7 @@ function reply(path: string): unknown {
   }
   if (name === "ledger" && url.pathname.endsWith("/messages")) return ledger.entries.some((e) => e.id === id) ? { messages: entryMails(id) ?? [], next: null } : undefined;
   if (name === "ledger") return ledger.entries.find((e) => e.id === id);
-  if (name === "outbox") return outbox();
+  if (name === "outbox") return id === "ended" ? outboxEnded(url.searchParams.get("state") ?? "") : outbox();
   if (name === "senders" && id) return oneSender(id);
   if (name === "gate") return id === "declined" ? page("declined") : gateNow();
   if (name === "brief" && id) {
@@ -979,6 +1019,7 @@ function reply(path: string): unknown {
     const page = all.slice(from, from + Number(q.get("limit") ?? 50));
     return itemPage(page, from + page.length < all.length ? page.at(-1)!.id : null);
   }
+  if (name === "lists" && id) return fullList(id, (q.get("rows") ?? "").split(",").map(Number));
   if (name === "messages" && id && url.pathname.endsWith("/files")) return files(id);
   if (name === "messages" && id) return message(id);
   if (name === "messages" && q.get("ids")) return { messages: q.get("ids")!.split(",").map(summaryOf) };
@@ -1361,12 +1402,37 @@ export function outbox(): Outbox {
   return { sending: { on: true, since: soon(-3600) }, count: sends.length, next: null, sends };
 }
 
+/** GET /api/outbox/ended: the mails that stopped, and the ones that left. */
+const stoppedMails: EndedMail[] = [
+  { draft: "d-12", at: soon(-9000), reason: "Gmail refused the mail. An address does not exist.", readable: true, to: ["lena@northwnd.example"], cc: [], bcc: [], subject: "Notes from Tuesday" },
+  { draft: "d-9", at: soon(-172_800), reason: "Iris began to send it and got no answer.", left: "maybe", readable: true, to: ["sam@northwind.example"], cc: [], bcc: [], subject: "Room for the workshop" },
+];
+const sentMails: EndedMail[] = [
+  { draft: "d-13", at: soon(-3600), readable: true, to: ["dana@northwind.example"], cc: ["priya@northwind.example"], bcc: [], subject: "Re: Contract for next year" },
+  { draft: "d-11", at: soon(-90_000), readable: true, to: ["priya@northwind.example"], cc: [], bcc: [], subject: "The numbers for October" },
+];
+function outboxEnded(state: string): EndedPage {
+  const cancelled = outboxAll().filter((x) => outboxCancelled.has(x.draft)).map((x) => ({ ...x, at: new Date().toISOString(), reason: "Cancelled in the outbox." }));
+  const pressed = writes.flatMap((x, n) => {
+    const draft = `d-${FIRST_WRITE + n}`;
+    const send = writeState(`cs-${FIRST_WRITE + n}`)!;
+    return send.state === state ? [{ ...x.mail, draft, at: new Date(x.at + 61_000).toISOString(), readable: true, ...(send.state === "stopped" && { reason: send.reason }) }] : [];
+  });
+  return { mails: state === "stopped" ? [...pressed, ...cancelled, ...stoppedMails] : [...pressed, ...sentMails], next: null };
+}
+
 /** GET /api/drafts/{d-N}: the text of a mail of the outbox. It can change after a cancel. The first one is a reply. */
 function draftOf(id: string): DraftContent | undefined {
   const write = writes[Number(id.slice(2)) - FIRST_WRITE];
   if (write) {
     const { account = "a-1", thread = null, to = [], cc = [], bcc = [], subject = "", body = "", attachments = [] } = write.mail;
     return { draft: id, account, thread, to, cc, bcc, subject, body, attachments, change: write.stopped ? "update" : null, send: writeState(id.replace("d-", "cs-")), version: "1" };
+  }
+  const past = [...stoppedMails, ...sentMails].find((x) => x.draft === id);
+  if (past) {
+    const change = past.reason && !past.left ? ("update" as const) : null;
+    const send: WriteState = past.reason ? { state: "stopped", reason: past.reason, draft: id, change, ...(past.left && { left: past.left }) } : { state: "sent", draft: id };
+    return { draft: id, account: "a-1", thread: null, to: past.to ?? [], cc: past.cc ?? [], bcc: [], subject: past.subject ?? "", body: "Hi,\n\nhere it is.\n\nThanks", attachments: [], change, send, version: "1" };
   }
   const mail = outboxAll().find((x) => x.draft === id);
   const send: WriteState = outboxCancelled.has(id)

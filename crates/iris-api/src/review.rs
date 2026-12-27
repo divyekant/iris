@@ -463,7 +463,7 @@ pub(crate) fn parse_after(t: &str) -> Option<i64> {
 
 /// The `after` value of [`handled`]: the time of the decision and the row ID
 /// (`1766650000000-12`), only in the text that `next` gives.
-fn parse_decided(t: &str) -> Option<(i64, i64)> {
+pub(crate) fn parse_decided(t: &str) -> Option<(i64, i64)> {
     let (at, id) = t.split_once('-')?;
     let ms = at
         .parse::<i64>()

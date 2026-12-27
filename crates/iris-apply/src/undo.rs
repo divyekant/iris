@@ -1,6 +1,6 @@
 //! The undo of a ledger entry (specification 2, section 7.4).
 
-use iris_changeset::{ActionId, Author, AuthorKind, Verb};
+use iris_changeset::{ActionId, Author, AuthorKind, Verb, ONLY_ONE, SAME_ID};
 use iris_store::Store;
 use rusqlite::{params, Connection, OptionalExtension};
 
@@ -85,11 +85,111 @@ pub fn undo_messages(
     })
 }
 
-fn start(
+/// The result of [`restore_draft`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Restored {
+    /// The draft is not in the trash, and the delete does not go out.
+    Done,
+    /// The undo waits for the engine. The provider can still have no such draft:
+    /// the entry of the undo then moved nothing.
+    Starts,
+    /// The provider call of the delete goes out now.
+    Writing,
+    /// The draft is in the trash, and this delete did not move it there.
+    Elsewhere,
+    /// The person deleted the draft again after this delete.
+    Newer,
+    /// The message of the delete is gone, and so is the draft.
+    Gone,
+}
+
+/// Take back the delete of the draft `draft` that the changeset `changeset`
+/// made (docs/specs/2026-12-27-delete-a-draft.md, section 3), in one
+/// transaction. The state of the draft in the mirror decides: a draft that is
+/// not in the trash needs only the withdraw of a delete that waits. The same
+/// call again changes nothing. `None` if the changeset is no delete by the
+/// person of this draft alone ([`iris_changeset::ONLY_ONE`]), so no other mail
+/// comes back with it.
+pub fn restore_draft(
+    store: &Store,
+    draft: i64,
+    changeset: i64,
+    now_ms: i64,
+) -> Result<Option<Restored>> {
+    start(store, 0, |c| {
+        type Row = (i64, bool, Option<String>, Option<i64>, Option<String>);
+        let found: Option<Row> = c
+            .query_row(
+                &format!(
+                    "SELECT am.message_id, m.gone_at IS NOT NULL, a.state, l.id, l.state
+                 FROM changeset cs JOIN changeset_action a ON a.changeset_id = cs.id
+                 JOIN action_message am ON am.action_id = a.id
+                 JOIN message m ON m.id = am.message_id
+                 JOIN header h ON h.message_id = m.id
+                 JOIN draft d ON d.account_id = m.account_id
+                   AND {SAME_ID}
+                 LEFT JOIN ledger l ON l.action_id = a.id
+                 WHERE cs.id = ?1 AND d.id = ?2 AND cs.author_kind = 'person'
+                   AND a.verb = 'trash' AND {ONLY_ONE}"
+                ),
+                [changeset, draft],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+            )
+            .optional()?;
+        let Some((message, gone, state, ledger, entry)) = found else {
+            return Ok(None);
+        };
+        // Another mail can have the same `Message-ID`: its delete is not the
+        // one of the draft. With both gone, the mirror cannot tell. Nothing is
+        // written then.
+        let now = match iris_changeset::draft_message(c, draft)? {
+            Some(n) if n.message == message => n,
+            None if gone => return Ok(Some(Restored::Gone)),
+            _ => return Ok(None),
+        };
+        let newer: bool = c.query_row(
+            "SELECT EXISTS (SELECT 1 FROM action_message am
+               JOIN changeset_action a ON a.id = am.action_id
+               WHERE am.message_id = ?1 AND a.verb = 'trash' AND a.changeset_id > ?2
+                 AND a.state IN ('approved', 'applied'))",
+            [message, changeset],
+            |r| r.get(0),
+        )?;
+        if newer {
+            return Ok(Some(Restored::Newer));
+        }
+        if entry.as_deref() == Some("writing") {
+            return Ok(Some(Restored::Writing));
+        }
+        if state.as_deref() == Some("approved") {
+            iris_changeset::withdraw_in(c, changeset, None)?;
+        }
+        let open: bool = c.query_row(
+            "SELECT EXISTS (SELECT 1 FROM ledger_message_back WHERE ledger_id = ?1 AND open)",
+            [ledger],
+            |r| r.get(0),
+        )?;
+        if open {
+            return Ok(Some(Restored::Starts));
+        }
+        if !now.trashed {
+            return Ok(Some(Restored::Done));
+        }
+        Ok(Some(match ledger {
+            Some(l) if free(c, l)? => {
+                make(c, l, None, now_ms)?;
+                Restored::Starts
+            }
+            _ => Restored::Elsewhere,
+        }))
+    })
+}
+
+fn start<T>(
     store: &Store,
     ledger: i64,
-    f: impl FnOnce(&Connection) -> iris_changeset::Result<Vec<i64>>,
-) -> Result<Vec<i64>> {
+    f: impl FnOnce(&Connection) -> iris_changeset::Result<T>,
+) -> Result<T> {
     iris_changeset::transaction(store, f).map_err(|e| match e {
         iris_changeset::Error::Store(e) => Error::Store(e),
         iris_changeset::Error::NotFound => Error::Undo(format!("l-{ledger} is not in the ledger")),

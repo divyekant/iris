@@ -386,3 +386,136 @@ async fn a_cancelled_send_offers_a_change_of_its_draft() {
     let (_, d) = call(&s, "GET", "/api/drafts/d-1").await;
     assert_eq!(d["send"]["state"], "waiting", "{d}");
 }
+
+/// The mails of `GET /api/outbox/ended`, page by page.
+async fn ended(s: &Arc<Store>, state: &str, limit: usize) -> Vec<Value> {
+    let mut got = Vec::new();
+    let mut after = String::new();
+    loop {
+        let uri = format!("/api/outbox/ended?state={state}&limit={limit}&after={after}");
+        let (code, v) = call(s, "GET", &uri).await;
+        assert_eq!(code, StatusCode::OK, "{v}");
+        let page = v["mails"].as_array().unwrap();
+        assert!(page.len() <= limit, "{v}");
+        got.extend(page.iter().cloned());
+        match v["next"].as_str() {
+            Some(n) => after = n.to_string(),
+            None => return got,
+        }
+    }
+}
+
+fn ids(mails: &[Value]) -> Vec<&str> {
+    mails.iter().map(|m| m["draft"].as_str().unwrap()).collect()
+}
+
+/// Issue 1271: the mails that stopped and the mails that left, the newest end
+/// first, for each page size. A mail is in one list only: the outbox, stopped
+/// or sent. A draft that nobody sent is in none.
+#[tokio::test]
+async fn the_outbox_lists_the_mails_that_stopped_and_left() {
+    let dir = temp("ended");
+    let s = store(&dir);
+    s.write(|tx| {
+        let content = iris_compose::Content {
+            to: vec!["priya@example.com".into()],
+            subject: "Q4 plan".into(),
+            body: "Hello".into(),
+            ..Default::default()
+        };
+        Ok(tx.execute(
+            "UPDATE draft SET content = ?1",
+            [json!({ "content": content }).to_string()],
+        )?)
+    })
+    .unwrap();
+    more_drafts(&s, 8);
+    let at = now() - 60_000;
+    // d-1 to d-3 stop, the smaller ID later. d-4 waits. d-5 to d-7 left at two
+    // times. No one sent d-8.
+    for n in 1..=4 {
+        approved_send_of(&s, &format!("d-{n}"), at);
+    }
+    for n in [3, 2, 1] {
+        iris_changeset::cancel_draft(&s, n, at + 10 - n).unwrap();
+    }
+    s.write(|tx| {
+        tx.execute_batch(
+            "UPDATE draft SET sent_message = 's' || id, sent_at = 5000 WHERE id IN (5, 6);
+             UPDATE draft SET sent_message = 's7', sent_at = 6000 WHERE id = 7;",
+        )?;
+        Ok(())
+    })
+    .unwrap();
+    for limit in 1..=4 {
+        let stopped = ended(&s, "stopped", limit).await;
+        assert_eq!(ids(&stopped), ["d-1", "d-2", "d-3"], "limit {limit}");
+        let sent = ended(&s, "sent", limit).await;
+        assert_eq!(ids(&sent), ["d-7", "d-6", "d-5"], "limit {limit}");
+    }
+    let stopped = ended(&s, "stopped", 9).await;
+    let (_, d) = call(&s, "GET", "/api/drafts/d-1").await;
+    assert_eq!(
+        stopped[0],
+        json!({"draft": "d-1", "at": iris_api::rfc3339(at + 9), "reason": d["send"]["reason"],
+               "readable": true, "to": ["priya@example.com"], "cc": [], "bcc": [],
+               "subject": "Q4 plan", "attachments": []})
+    );
+    let sent = ended(&s, "sent", 9).await;
+    assert_eq!(sent[0]["at"], iris_api::rfc3339(6000));
+    assert_eq!(sent[0]["reason"], Value::Null);
+    // A stopped mail that the person sends again waits: the outbox has it.
+    approved_send_of(&s, "d-2", now());
+    assert_eq!(ids(&ended(&s, "stopped", 9).await), ["d-1", "d-3"]);
+    // A draft in a form that Iris does not write, and an account that goes.
+    s.write(|tx| Ok(tx.execute("UPDATE draft SET foreign_at = 1 WHERE id IN (1, 7)", [])?))
+        .unwrap();
+    assert_eq!(ids(&ended(&s, "stopped", 9).await), ["d-3"]);
+    assert_eq!(ids(&ended(&s, "sent", 9).await), ["d-6", "d-5"]);
+    // d-8 took the words of a stopped draft, so that one is not in the list any
+    // more. A mail that left stays in it, also when a newer draft has its words.
+    s.write(|tx| {
+        tx.execute_batch(
+            "DROP TRIGGER write_send_insert;
+             DROP TRIGGER action_state;
+             UPDATE changeset_action SET state = 'applied', decided_by = 'person', decided_at = 0
+               WHERE id = (SELECT action_id FROM draft WHERE id = 8);
+             INSERT INTO write_send(action_id, request_key, request_hash, flags, created_at)
+               SELECT action_id, '0123456789abcdef', printf('%064d', 1), '[]', 0
+               FROM draft WHERE id = 8;
+             INSERT INTO write_from SELECT action_id, 3 FROM draft WHERE id = 8;",
+        )?;
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(ids(&ended(&s, "stopped", 9).await), ["d-8"]);
+    s.write(|tx| Ok(tx.execute("UPDATE write_from SET draft_id = 6", [])?))
+        .unwrap();
+    assert_eq!(ids(&ended(&s, "sent", 9).await), ["d-6", "d-5"]);
+    s.write(|tx| Ok(tx.execute("UPDATE account SET state = 'removing'", [])?))
+        .unwrap();
+    for state in ["stopped", "sent"] {
+        assert!(ended(&s, state, 9).await.is_empty(), "{state}");
+    }
+    for bad in [
+        "",
+        "?state=open",
+        "?state=sent&limit=0",
+        "?state=sent&limit=201",
+    ] {
+        let uri = format!("/api/outbox/ended{bad}");
+        assert_eq!(
+            call(&s, "GET", &uri).await.0,
+            StatusCode::BAD_REQUEST,
+            "{uri}"
+        );
+    }
+    for after in ["x", "5", "5-x", "05-1", "5-0"] {
+        let uri = format!("/api/outbox/ended?state=sent&after={after}");
+        assert_eq!(
+            call(&s, "GET", &uri).await.0,
+            StatusCode::BAD_REQUEST,
+            "{uri}"
+        );
+    }
+}

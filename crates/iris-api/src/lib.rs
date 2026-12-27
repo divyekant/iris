@@ -33,6 +33,7 @@ pub mod gate;
 mod jobs;
 mod later;
 mod ledger;
+mod lists;
 mod matters;
 pub mod measures;
 mod model;
@@ -41,6 +42,7 @@ mod outbox;
 pub mod policy;
 mod read;
 mod review;
+mod trash;
 mod verbs;
 mod watch;
 mod write;
@@ -59,11 +61,12 @@ pub use ledger::{
     dismiss_unconfirmed, entry_messages, ledger, ledger_entry, undo_entry, unknown_messages,
     LedgerEntry, LedgerPage, Unconfirmed,
 };
+pub use lists::write_list;
 pub use matters::{
     confirm_matter, create_matter, decline_matter, delete_matter, edit_matter, matter, matters,
 };
 pub use notice::*;
-pub use outbox::{cancel_send, outbox, Cancelled, MAX_SENDS};
+pub use outbox::{cancel_send, ended, outbox, Cancelled, Ended, MAX_SENDS};
 pub use read::*;
 pub use review::*;
 pub use verbs::*;
@@ -200,6 +203,7 @@ fn routes(
         .route("/api/senders/{id}/{answer}", post(post_answer))
         .route("/api/records", get(get_records))
         .route("/api/items", get(get_items))
+        .route("/api/lists/{name}", get(get_list))
         .route("/api/items/{id}", get(get_item))
         .route("/api/items/{id}/job", get(get_start))
         .route("/api/items/{id}/summary", get(get_summary))
@@ -270,6 +274,7 @@ fn routes(
         .route("/api/model/try", post(post_model_try))
         .route("/api/zone", post(post_zone))
         .route("/api/outbox", get(get_outbox))
+        .route("/api/outbox/ended", get(get_outbox_ended))
         .route("/api/outbox/{draft}/cancel", post(post_outbox_cancel))
         .route("/api/write", post(post_write))
         .route(
@@ -278,6 +283,8 @@ fn routes(
         )
         .route("/api/write/{id}", get(get_write))
         .route("/api/drafts/{id}", get(get_draft_content))
+        .route("/api/drafts/{id}/delete", post(post_draft_delete))
+        .route("/api/drafts/{id}/restore", post(post_draft_restore))
         .route("/api/threads/{id}/reply", get(get_reply))
         .route("/api/threads/{id}/draft", get(get_draft))
         .route("/api/matters", get(get_matters).post(post_matter_create))
@@ -816,6 +823,24 @@ async fn get_items(
         latest: q.sort.is_some(),
     };
     Ok(Json(items(&s, &filter, q.limit.unwrap_or(50))?).into_response())
+}
+
+#[derive(Deserialize)]
+struct ListQuery {
+    rows: String,
+}
+
+/// One full list of the web client. `rows` has a number for each shelf: `13,13,49,13`.
+async fn get_list(
+    State(s): State<Arc<Store>>,
+    Path(name): Path<String>,
+    q: std::result::Result<Query<ListQuery>, QueryRejection>,
+) -> Result<Response> {
+    let rows = lists::rows(&query(q)?.rows)?;
+    if !lists::check(&name, &rows)? {
+        return Ok(not_found());
+    }
+    Ok(stream(move |w| write_list(&s, now_ms(), &name, &rows, w).map(drop)).await)
 }
 
 async fn get_item(State(s): State<Arc<Store>>, Path(id): Path<String>) -> Result<Response> {
@@ -1695,6 +1720,30 @@ async fn get_outbox(
     .into_response())
 }
 
+/// The query of `GET /api/outbox/ended`.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct EndedQuery {
+    state: Ended,
+    limit: Option<u32>,
+    after: Option<String>,
+}
+
+async fn get_outbox_ended(
+    State(s): State<Arc<Store>>,
+    q: std::result::Result<Query<EndedQuery>, QueryRejection>,
+) -> Result<Response> {
+    let q = query(q)?;
+    Ok(Json(ended(
+        &s,
+        q.state,
+        q.limit.unwrap_or(MAX_SENDS),
+        q.after.as_deref(),
+        now_ms(),
+    )?)
+    .into_response())
+}
+
 /// `GET /api/stop`: `{"stopped": bool, "since": time|null, "sessions": 0,
 /// "live": n, "busy": bool}` (docs/specs/2026-11-17-stop.md, section 5).
 /// `live` and `busy` are measured now, also while Iris runs, so a client
@@ -1950,6 +1999,36 @@ async fn get_draft_content(
         Some(v) => Json(v).into_response(),
         None => not_found(),
     })
+}
+
+/// The person deletes a draft: it goes to the trash of the mailbox
+/// (docs/specs/2026-12-27-delete-a-draft.md). 409 with `stale` when the draft
+/// changed since the person saw it.
+async fn post_draft_delete(
+    State(s): State<Arc<Store>>,
+    Path(id): Path<String>,
+    b: std::result::Result<Json<trash::DeleteBody>, JsonRejection>,
+) -> Result<Response> {
+    let b = body(b)?;
+    Ok(match trash::delete(&s, &id, &b, now_ms())? {
+        None => not_found(),
+        Some(trash::Deleted::Trash(v)) => Json(v).into_response(),
+        Some(trash::Deleted::Stale) => (
+            StatusCode::CONFLICT,
+            Json(serde_json::json!({ "error": write::STALE, "stale": true })),
+        )
+            .into_response(),
+    })
+}
+
+/// The person takes back the delete `changeset` of a draft.
+async fn post_draft_restore(
+    State(s): State<Arc<Store>>,
+    Path(id): Path<String>,
+    b: std::result::Result<Json<trash::RestoreBody>, JsonRejection>,
+) -> Result<Response> {
+    let b = body(b)?;
+    Ok(trash::restore(&s, &id, &b, now_ms())?.map_or_else(not_found, |v| Json(v).into_response()))
 }
 
 /// The draft of a thread (`t-N`) that the person can use now: a reply in

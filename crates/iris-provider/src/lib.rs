@@ -302,6 +302,9 @@ pub struct DraftRaw {
     pub message: MessageRef,
     /// The message, or `None` if it is larger than the limit of the provider.
     pub raw: Option<Vec<u8>>,
+    /// The draft is in the trash of the mailbox. The provider says so in the
+    /// same answer. If it does not say it, the read is an error.
+    pub trashed: bool,
 }
 
 /// One mail provider. `token` is the secret of the call: the provider does

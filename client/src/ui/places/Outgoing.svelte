@@ -9,7 +9,6 @@
   import Mine from "../parts/Mine.svelte";
   import Page from "../parts/Page.svelte";
   import type { Bar } from "../parts/types";
-  import { nextOf } from "../reply.svelte.ts";
   import { Sending, whereabouts } from "../sending.svelte.ts";
   import Stopped from "./Stopped.svelte";
 
@@ -28,9 +27,7 @@
   let bar = $state.raw<Bar>();
   let again = $state("");
   /** Another mail has these words now. A press on Send here would send them a second time. */
-  // svelte-ignore state_referenced_locally
-  const went = nextOf(id);
-  const later = $derived(mail.going || mail.left ? "" : went);
+  const later = $derived(mail.going || mail.left ? "" : (data?.next ?? ""));
   // From the press on, the mail of `Stopped` is the one that shows. The Outbox knows it a moment later.
   const own = $derived((!!data?.change && !later) || !!again);
   const line = $derived(again || (!data ? "" : later ? "A newer mail has these words" : data.send ? whereabouts(mail, halt.why) : "This mail is a draft"));
