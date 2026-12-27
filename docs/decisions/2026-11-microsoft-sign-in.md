@@ -44,8 +44,10 @@ The code (`iris_auth::Client::microsoft`) does these checks:
 - The client ID and the tenant are GUIDs (the tenant can also be
   `common`), so a wrong value cannot move the endpoints to another host.
 - The redirect URI is `http://localhost:<port>/oauth/callback`. Microsoft
-  ignores the port of a `localhost` redirect [2]. The listener binds
-  `127.0.0.1` only.
+  ignores the port of a `localhost` redirect, and the path must match [2]. The
+  listener of the command binds `127.0.0.1` only. A sign-in from the page
+  comes back to the port of the engine
+  (`docs/specs/2026-12-27-sign-in-from-the-page.md`).
 - Each code exchange and each refresh that names a `scope` must hold
   `Mail.ReadWrite`, `Mail.Send` and `MailboxSettings.Read`. Else the
   sign-in fails with
