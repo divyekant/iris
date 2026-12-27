@@ -730,7 +730,8 @@ test("an approval of 0 USD is for the model of that moment, and another model en
   await page.getByLabel("Iris may spend", { exact: true }).fill("0");
   await pane(page, "Approve").click();
   await page.getByText("You approved 0 USD").waitFor();
-  // Another window or a command changes the model.
+  // Another window or a command changes the model, when the page has all its answers about the approval.
+  await page.still();
   now = model(2, null);
   await page.clock.fastForward(31_000);
   await page.getByText("about 200 mails").waitFor();
@@ -746,6 +747,7 @@ test("the words about an approval end when another window approves another amoun
     await page.getByLabel("Iris may spend", { exact: true }).fill(mine);
     await pane(page, "Approve").click();
     await page.getByText(said).waitFor();
+    await page.still();
     budget(theirs);
     await page.clock.fastForward(31_000);
     await row(page, new RegExp(`^What reads your mail ${theirs}\\.00 USD left$`)).waitFor();
