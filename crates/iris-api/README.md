@@ -598,18 +598,26 @@ too: fetch it, then save the blob. For a new code, run `iris open`.
 
 ## Sign in to a mailbox
 
-These calls add an account, or give it a new password
+These calls add an account, or sign in to it again
 (`docs/specs/2026-12-27-sign-in-from-the-page.md`). The engine answers them
 (`crates/iris/src/sign_in.rs`), and they need the token as each other call. No
-answer holds a password.
+answer holds a token, a password or the client secret.
 
 | Endpoint | Does |
 |---|---|
+| `POST /api/sign-ins` | Starts a sign-in. The body has one of these forms: `{"provider": "gmail", "client", "write"}`, where `client` is the text of the client file; `{"provider": "outlook", "client_id", "tenant"}`; `{"account", "write"}` for an account that is there; `{"again"}` with the ID of a sign-in that failed. `write` and `tenant` can be absent. The answer is `{"id", "url", "ends"}`: open `url` in a browser. The list has at most 8 sign-ins, each for 1 hour, in memory only. A second start for the same account and access gives the sign-in that waits. |
+| `GET /api/sign-ins/{id}` | `{"state", "provider", "account", "address", "testing", "why"}`. `state` is `waits`, `checks`, `done` or `failed`. `account` is the row ID when it is known: also that of the account that has the address already. `testing` is true when Google ends the sign-in after 7 days. 404 for a sign-in that ended. |
+| `POST /api/sign-ins/{id}/answer` | Body `{"address"}`: the address of a browser that cannot reach Iris. The answer is that of the `GET`, after the check. |
+| `POST /api/sign-ins/{id}/cancel` | Ends a sign-in that waits. |
 | `POST /api/accounts/imap` | Body `{"address", "host", "port", "user", "password"}`. `port` (993) and `user` (the address) can be absent. Signs in one time, then saves the account. Gives `{"account", "address"}`. |
 | `POST /api/accounts/{id}/password` | Body `{"password"}`: a new password for an IMAP account. The answer is that of the call above. |
 
 A refusal of these calls is `{"error", "account"}`. `account` is the account that
 has the address already, or null.
+
+`GET /oauth/callback` is the redirect of the provider. It is outside `/api` and
+needs no token: its proof is the OAuth `state`, which works one time. It answers
+with a page that has no script.
 
 ## Bound address only
 

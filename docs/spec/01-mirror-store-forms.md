@@ -320,7 +320,10 @@ The exit criterion of release 1 is 0 differences each day for 7 days.
 ### 4.9 Account and credentials
 
 - The person signs in with OAuth 2.0 in the browser. The engine uses the
-  loopback redirect (`http://127.0.0.1:<port>/oauth/callback`) and PKCE.
+  loopback redirect (`http://127.0.0.1:<port>/oauth/callback`) and PKCE. The
+  command listens on a free port. A sign-in from the page uses the port of the
+  engine, and a page of the client never gets a token
+  (`docs/specs/2026-12-27-sign-in-from-the-page.md`).
 - `iris account add` asks only for the scope
   `https://www.googleapis.com/auth/gmail.readonly`.
 - `iris account add --write` asks only for

@@ -1462,6 +1462,10 @@ policy. The one exception is the model budget of release 1 (section 8.1). The en
 - The engine refuses a request whose `Host` header is not the bound address,
   and a request whose `Origin` header is another origin. So a web page cannot
   send a request to the engine, also through DNS rebinding.
+- One path needs no web secret: `GET /oauth/callback`, the redirect of a mail
+  provider after a sign-in that the person started in the page. Its `Host` is
+  checked, and its proof is the OAuth `state` of 256 random bits, which works
+  one time (`docs/specs/2026-12-27-sign-in-from-the-page.md`).
 
 The engine trusts the OS user that runs it. A process of that user outside a
 sandbox can read the data folder: the key, `iris.db`, the policy file and the
