@@ -1840,6 +1840,48 @@ fn a_sent_copy_with_no_bcc_takes_the_approved_bcc_with_a_note() {
     assert_eq!(b.ledger_note(plain), None);
 }
 
+/// The recovery finds a copy by its content only with the `Bcc` that it
+/// shows. A copy with no `Bcc` header can be of a mail to other people.
+#[test]
+fn an_unknown_send_with_a_bcc_needs_a_copy_with_the_bcc() {
+    for (dropped, other, want) in [
+        (false, false, "applied"),
+        (true, false, "writing"),
+        (true, true, "writing"),
+        (false, true, "writing"),
+    ] {
+        let b = setup(&format!("copy-bcc-{dropped}-{other}"));
+        iris_apply::bcc_test(&b.store, "gmail", "x@example.org", "y@example.org").unwrap();
+        if dropped {
+            b.fake.drop_sent_bcc();
+        }
+        let s = b.send_of(bcc_mail(&[]), AGED);
+        let (raw, provider): (Vec<u8>, String) = b
+            .store
+            .read(|c| {
+                Ok(c.query_row("SELECT raw, provider_id FROM draft", [], |r| {
+                    Ok((r.get(0)?, r.get(1)?))
+                })?)
+            })
+            .unwrap();
+        b.fake.fail_next_write(&[503], false);
+        assert_eq!(b.release(s).unwrap(), Outcome::Pending);
+        // The person sends the same text, possibly to another `Bcc`.
+        let mut text = String::from_utf8(raw).unwrap();
+        if other {
+            let line = text.lines().find(|l| l.starts_with("Bcc:")).unwrap();
+            text = text.replace(line, "Bcc: <else@example.org>");
+        }
+        let d = b.gmail.create_draft(TOKEN, text.as_bytes(), None).unwrap();
+        b.gmail
+            .send_draft(TOKEN, &d.id, text.as_bytes(), None)
+            .unwrap();
+        assert!(b.fake.delete_draft(&provider));
+        iris_apply::recover(&b.store, &b.gmail, &mut tok(), b.account).unwrap();
+        assert_eq!(ledger(&b.store, s).0, want, "{dropped} {other}");
+    }
+}
+
 impl Box {
     /// A new mail draft at Gmail and a person change of it, approved.
     /// Gives the change action, the `d-N` ID and the Gmail draft ID.

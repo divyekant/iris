@@ -711,7 +711,9 @@ fn sent_by_content(
         {
             continue;
         }
-        let same = iris_compose::read_sent(&raw.bytes, &run.address, &content.bcc)
+        // No approved `bcc` here: a copy with no `Bcc` header can be of a mail
+        // to other people, so it proves nothing.
+        let same = iris_compose::read_sent(&raw.bytes, &run.address, &[])
             .is_some_and(|r| iris_compose::hash(&r.content, r.reply.as_ref()) == hash);
         if !same {
             continue;
