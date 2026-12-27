@@ -483,12 +483,12 @@ export const NO_ANSWER = "Iris began to send it and got no answer. Look for it i
 /**
  * Why no press can change this draft now, or undefined while one can. No argument: the engine does not have the draft
  * (404). `see`: its mail is on its way or can have left, so no new mail starts from its words. `next`: the draft that took
- * its place.
+ * its place. `soon`: this can end by itself, so a page looks again.
  */
-export function shutBy(draft?: Pick<DraftContent, "change" | "send" | "newer_mail" | "next" | "trashed">): { why: string; see: "" | WriteState["state"]; next?: string } | undefined {
+export function shutBy(draft?: Pick<DraftContent, "change" | "send" | "newer_mail" | "next" | "trashed">): { why: string; see: "" | WriteState["state"]; next?: string; soon?: boolean } | undefined {
   if (!draft) return { why: "Iris does not have this draft any more. It changed in your mail program, or its account is not in Iris any more.", see: "" };
   if (draft.change) return undefined;
-  if (draft.trashed) return { why: "This draft is in the trash of your mailbox.", see: "" };
+  if (draft.trashed) return { why: "This draft is in the trash of your mailbox.", see: "", soon: true };
   if (draft.next) return { why: "A newer mail has the words of this draft, so Iris does not send this one.", see: "", next: draft.next };
   if (draft.newer_mail) return { why: "A new mail came into this conversation, so Iris cannot send this draft.", see: "" };
   const { send } = draft;
@@ -496,7 +496,7 @@ export function shutBy(draft?: Pick<DraftContent, "change" | "send" | "newer_mai
   // The person sent it from Gmail, so Iris has no record of a send.
   if (send?.state === "stopped" && send.left === "yes") return { why: "This draft left already. Look for it in your sent mail.", see: "stopped" };
   if (send?.state === "stopped" && send.left) return { why: "Iris does not know if this draft left. Look for it in your sent mail.", see: "stopped" };
-  if (send?.state === "saving") return { why: "Iris saves this draft now, from another place. In a moment it waits in the Outbox.", see: "saving" };
+  if (send?.state === "saving") return { why: "Iris saves this draft now, from another place. In a moment it waits in the Outbox.", see: "saving", soon: true };
   if (send?.state === "review") return { why: "This draft waits for your yes.", see: "review" };
   if (send?.state === "waiting") return { why: "This draft is on its way, from another place.", see: "waiting" };
   return { why: "Iris cannot change this draft now.", see: "" };

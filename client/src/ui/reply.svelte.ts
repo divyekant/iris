@@ -7,7 +7,7 @@
 // so the engine makes the mail only once.
 import { untrack } from "svelte";
 import { iris } from "../access.svelte.ts";
-import { get, own, post, shutBy, silence, upload, writePlace, type Attachment, type DraftContent, type Known, type Outbox, type ReplyStart, type Status, type ThreadDraft, type WriteState } from "../api";
+import { get, own, post, shutBy, silence, UNREACHABLE, upload, writePlace, type Attachment, type DraftContent, type Known, type Outbox, type ReplyStart, type Status, type ThreadDraft, type WriteState } from "../api";
 import { chips, named, unique } from "../chips";
 import { FLAGS } from "../review";
 import { newDays } from "./days";
@@ -107,6 +107,11 @@ const formOf = ({ draft, account, to, cc, bcc, subject, body, attachments, chang
 /** The accounts that Iris has. The engine still names an account while it deletes its mail, but nothing leaves from it any more. */
 const having = (status?: Status) => (status?.accounts ?? []).filter((a) => a.state !== "removing");
 
+/** An answer that was cut, or that has no `part`, says nothing about the write. It counts as no answer. */
+function sure<T>(answer: T | null, part: keyof T): T {
+  if (answer?.[part] === undefined) throw new Error(UNREACHABLE);
+  return answer;
+}
 export class Reply implements Mailed {
   /** The mail that this reply answers, from the engine. */
   start = $state.raw<ReplyStart>();
@@ -755,7 +760,7 @@ export class Reply implements Mailed {
       if (!this.#draft?.version) await this.#renew();
       if (this.#base !== seen) wrong = changed;
       else if (this.whole) {
-        const ask = () => post<{ changeset: string | null }>(`${path}/delete`, { version: this.#draft?.version ?? "" });
+        const ask = () => post<{ changeset: string | null }>(`${path}/delete`, { version: this.#draft?.version ?? "" }).then((a) => sure(a, "changeset"));
         // The engine can have a delete whose answer is lost. The same delete again gives that answer.
         done = await ask().catch((e) => (silence(e) ? ask() : Promise.reject(e)));
       }
@@ -783,7 +788,7 @@ export class Reply implements Mailed {
     const undo = async () => {
       try {
         // Without `back`, the engine must still take it out of the trash of the mailbox.
-        const { back } = await post<{ back: boolean }>(`${path}/restore`, { changeset });
+        const { back } = sure(await post<{ back: boolean }>(`${path}/restore`, { changeset }), "back");
         tell({ text: back ? "The draft is back" : "The draft comes back", about: opened.subject });
       } catch (e) {
         tell({ text: silence(e) ? "Iris does not know if the draft comes back. Look in Activity." : own(e), about: opened.subject, bad: true });
@@ -840,11 +845,11 @@ export class Reply implements Mailed {
     return step;
   }
   #reads: Promise<unknown> = Promise.resolve();
-  /** Another window sends the draft, and Iris saves it now: the page says what comes next. */
+  /** This end can pass: Iris saves the draft now, or an Undo or the mail program takes it out of the trash. So the page looks again. */
   #watch(): void {
-    if (this.#shut?.see !== "saving" || this.out || !this.users) return;
+    if (!this.#shut?.soon || this.out || !this.users) return;
     clearTimeout(this.#timer);
-    this.#timer = setTimeout(() => void this.#renew().catch(() => this.#watch()), this.every);
+    this.#timer = setTimeout(() => (document.visibilityState === "visible" ? void this.#renew().catch(() => this.#watch()) : this.#watch()), this.every);
   }
   async #compare(): Promise<void> {
     const id = this.opened?.draft ?? this.#draft?.draft;

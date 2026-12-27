@@ -768,7 +768,9 @@ test("Delete draft moves the draft that you see to the trash, and Undo brings it
 
 test("a delete whose answer is lost keeps its way back", async () => {
   // One lost answer: the page asks the same again. Two: the step stays, also when the draft is in the trash.
-  for (const [n, id] of [[1, "d-89"], [2, "d-90"]]) {
+  // An answer that was cut, or that has no changeset, is a lost one too.
+  const none = () => Promise.reject(new TypeError("Failed to fetch"));
+  for (const [n, id, lose] of [[1, "d-89", none], [2, "d-90", none], [1, "d-94", () => [200, undefined]], [2, "d-95", () => [200, { draft: "d-95" }]]]) {
     engine.drafts[id] = [200, { ...DRAFT, draft: id }];
     const page = await open(`write/${id}`);
     trash(id);
@@ -776,7 +778,7 @@ test("a delete whose answer is lost keeps its way back", async () => {
     let lost = 0;
     engine.drop = (...a) => {
       const answer = drop(...a);
-      return a[0] === "delete" && ++lost <= n ? Promise.reject(new TypeError("Failed to fetch")) : answer;
+      return a[0] === "delete" && ++lost <= n ? lose() : answer;
     };
     sent = [];
     await page.press("Delete draft");
@@ -790,6 +792,21 @@ test("a delete whose answer is lost keeps its way back", async () => {
     await until(() => notice()?.text === "The draft comes back");
     page.destroy();
   }
+});
+
+test("words of yours stay with a draft in the trash, and they can leave when the mail program takes it out", async () => {
+  engine.drafts["d-96"] = [200, { ...DRAFT, draft: "d-96" }];
+  let page = await open("write/d-96");
+  page.type("body", "My own words");
+  await until(() => store("d-96"));
+  page.destroy();
+  engine.drafts["d-96"] = [200, { ...DRAFT, draft: "d-96", change: null, trashed: true }];
+  page = await open("write/d-96");
+  await page.says("This draft is in the trash of your mailbox.");
+  assert.ok(!page.field("body"));
+  engine.drafts["d-96"] = [200, { ...DRAFT, draft: "d-96" }];
+  await until(() => (page.flushSync(), page.field("body")?.value === "My own words"));
+  await page.press("Discard");
 });
 
 test("a file that is on its way is a change, so the draft has no delete then", async () => {
