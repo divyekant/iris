@@ -562,8 +562,7 @@ The engine adds indexes for the queries of the brief: `item(form, status)`,
   last word of the text can be the start of a word: "inv" finds "invoice"
   (`GET /api/search` with `open=true`). A space, a quote or another mark after
   the word ends it. `iris search`, a watch and a job session find the same word only.
-- The search of the client also finds the things and the jobs of the person
-  (`GET /api/search` with `things`). `thing_fts` has the title and the names of each
+- `GET /api/search` with `things` also gives the things and the jobs of the person. `thing_fts` has the title and the names of each
   commitment, record and signal, also the names in the fields of a record (`vendor`, `issuer_name`,
   `name`, `event`, `venue`, `location`, the parties and the items), and `job_fts` has the goal of each job. A commitment
   that is done is in the answer, a signal that is over is not. The
