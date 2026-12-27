@@ -163,6 +163,14 @@ pub fn dismiss(store: &Store, id: i64, now: i64) -> Result<Value> {
     policy(store)
 }
 
+/// Takes back the dismiss of the time `at` (seconds) of a proposal.
+pub fn reopen(store: &Store, id: i64, at: i64, now: i64) -> Result<Value> {
+    if !iris_policy::propose::reopen(store, id, at, now)? {
+        return Err(conflict("You decided about this rule again since then."));
+    }
+    policy(store)
+}
+
 /// Reads a mode name of a request.
 pub fn mode(name: &str) -> Result<Mode> {
     Mode::from_name(name).ok_or_else(|| {

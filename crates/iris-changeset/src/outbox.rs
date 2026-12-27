@@ -2,7 +2,7 @@
 //! approved send to `held`, and the cancel of a person.
 
 use iris_store::Store;
-use rusqlite::params;
+use rusqlite::{params, OptionalExtension};
 
 use crate::{expire_in, write, Result};
 
@@ -44,6 +44,18 @@ pub enum Cancel {
 /// two commits.
 pub fn cancel(store: &Store, action: i64, now_ms: i64) -> Result<Cancel> {
     write(store, |c| {
+        // The cancel is a decision of the person: its time names it.
+        let changeset: Option<i64> = c
+            .query_row(
+                "SELECT changeset_id FROM changeset_action WHERE id = ?1",
+                [action],
+                |r| r.get(0),
+            )
+            .optional()?;
+        let now_ms = match changeset {
+            Some(id) => crate::decision_time(c, id, now_ms)?,
+            None => now_ms,
+        };
         let n = c.execute(
             "UPDATE changeset_action SET state = 'denied', decided_by = 'person', rule = NULL,
                policy = NULL, reason = ?3, decided_at = ?2
@@ -72,7 +84,6 @@ pub fn cancel(store: &Store, action: i64, now_ms: i64) -> Result<Cancel> {
 /// `approved` or `held`, else the newest send of the draft. `None` if the
 /// draft has no send.
 pub fn send_of_draft(c: &rusqlite::Connection, draft: i64) -> rusqlite::Result<Option<i64>> {
-    use rusqlite::OptionalExtension;
     c.query_row(
         "SELECT a.id FROM action_draft ad JOIN changeset_action a ON a.id = ad.action_id
          WHERE ad.draft_id = ?1 AND a.verb = 'send'

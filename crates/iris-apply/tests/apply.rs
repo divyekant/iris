@@ -2996,6 +2996,36 @@ fn mails_of_two_senders_that_go_back_stop_a_rule_proposal() {
     }
 }
 
+/// The person takes the undo of a mail back: the mail stands again, so it is an
+/// approval, although its action stays `undone` (issue 1465).
+#[test]
+fn a_mail_that_stands_again_is_an_approval_again() {
+    let n = iris_policy::propose::MIN_APPROVALS as usize + 1;
+    let (b, ms) = mails_of_ann("part-rule-again", n);
+    let (two, ones) = ms.split_at(2);
+    let sql = "UPDATE header SET from_addr = 'bo@other.example' WHERE message_id = ?1";
+    b.store.write(|tx| Ok(tx.execute(sql, [two[1]])?)).unwrap();
+    let a = b.approved("archive", two, PERSON);
+    applied(b.apply(a));
+    for &m in ones {
+        applied(b.apply(b.approved("archive", &[m], PERSON)));
+    }
+    let mut mark = None;
+    // The proposal needs the mail of Ann in the change of two mails.
+    let mut last = 0;
+    for (m, proposed) in [(two[1], true), (two[0], false)] {
+        last = b.undo_part(b.entry(a), &[m]).unwrap()[0];
+        applied(b.apply(last));
+        assert_eq!(proposes_ann(&b, &mut mark), proposed);
+    }
+    assert_eq!(b.state(a).0, "undone");
+    for o in b.undo(last) {
+        applied(Ok(o));
+    }
+    assert_eq!(b.state(a).0, "undone");
+    assert!(proposes_ann(&b, &mut mark));
+}
+
 const ANN: &str = "ann@friends.example";
 
 /// A mailbox with `n` mails of Ann, whom the person knows, in the inbox.

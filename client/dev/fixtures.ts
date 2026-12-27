@@ -2,6 +2,7 @@
 // The dev server (`pnpm dev --mode fixtures`) and the tests use them. They are not in the build.
 import type { Address, DraftContent, EndedMail, EndedPage, Outbox, Action, AskAnswer, DraftView, Brief, GateAnswer, GatePage, GateSender, Changeset, HandledPage, Item, ItemSummary, LedgerEntry, LedgerMessage, LedgerPage, LaterThing, Decided, Job, JobDetail, Matter, MatterList, MatterView, Message, Policy, ReplyStart, Rule, Status, Summary, Target, WriteState, Mode } from "../src/api";
 import { laterOf, type Seen } from "./later.ts";
+import type { Hits } from "../src/ui/find";
 import type { MailFiles, OneSender } from "../src/api";
 import type { Measures } from "../src/measures";
 import { counts, kept, records } from "./records.ts";
@@ -523,7 +524,7 @@ function fullList(name: string, rows: number[]) {
     ],
   };
   if (!Object.hasOwn(shelves, name)) return undefined;
-  return { shelves: shelves[name].map(([name, items, order = newest], n) => ({ name, items: [...items].sort(order).slice(0, rows[n]) })), mailed, ...(name === "reading" && { bundles }) };
+  return { shelves: shelves[name].map(([name, items, order = newest], n) => ({ name, items: [...items].sort(order).slice(0, rows[n]) })), mailed, ...(name === "reading" && { bundles, grouped: all.filter(grouped).map((i) => i.id + i.status).join() }) };
 }
 
 /** A summary for each fixture message ID. The triage IDs get a newsletter head. */
@@ -536,19 +537,35 @@ function summaryOf(id: string): Target {
   return { id, thread, received: date, from: { name, address }, subject, labels: ["INBOX"] };
 }
 
-/** The mails with a head, by the words of their head and text. With `open`, the last word can be the start of a word. */
-function search(text: string, open: boolean, limit: number): { messages: Summary[]; hostile: string[]; watch: string | null } | [number, unknown] {
+const fold = (words: string) => words.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+/** What a search finds: the mails with a head, by the words of their head and text, and the things and jobs by their title and their names. With `open`, the last word can be the start of a word. */
+function search(text: string, open: boolean, limit: number, things: number): Hits | [number, unknown] {
   const empty = /(^|\s)(from|to|after|before|label|form):(\s|$)/.exec(text);
   if (empty) return [400, { error: `search: the filter ${empty[2]}: has no value` }];
-  const split = (words: string) => words.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+  const split = (words: string) => fold(words).split(/[^\p{L}\p{N}]+/u).filter(Boolean);
   const words = split(text.replace(/(^|\s)(from|to|label|form):/g, " "));
+  const is = (word: string, i: number) => (h: string) => h === word || (open && i === words.length - 1 && !/\s$/.test(text) && h.startsWith(word));
+  const fits = (of: string) => words.every((word, i) => split(of).some(is(word, i)));
   const messages = Object.keys(HEADS).filter((id) => {
     const [, name, address, subject] = HEADS[id];
-    const has = split(`${name} ${address} ${subject} ${ASK_MAIL[id] ?? ""}`);
-    return words.every((word, i) => has.some((h) => h === word || (open && i === words.length - 1 && !/\s$/.test(text) && h.startsWith(word))));
-  }).map((id) => summaryOf(id)).filter((m): m is Summary => !("gone" in m)).sort((a, b) => (b.received ?? "").localeCompare(a.received ?? ""));
+    return fits(`${name} ${address} ${subject} ${ASK_MAIL[id] ?? ""}`);
+  }).map((id) => summaryOf(id)).filter((m): m is Summary => !("gone" in m)).sort((a, b) => (b.received ?? "").localeCompare(a.received ?? "")).slice(0, limit);
+  const said = messages.flatMap(({ id }) => {
+    const sentence = (ASK_MAIL[id] ?? "").replace(/\s+/g, " ").split(/(?<=[.?!]) /).find((part) => words.some((word, i) => split(part).some(is(word, i))));
+    return sentence ? [[id, sentence]] : [];
+  });
+  const plain = things > 0 && words.length > 0 && !/(^|\s)(from|to|after|before|label|form):/.test(text);
+  const items = plain ? everyItem().filter((i) => ["commitment", "record", "signal"].includes(i.form) && i.status !== "gone" && (i.form !== "signal" || i.status === "active") && fits(`${i.title} ${[i.counterparty, i.owner, i.issuer].map((p) => p?.name ?? "").join(" ")}`)) : [];
+  const own = plain ? Object.values(jobs).filter((j) => fits(j.goal)) : [];
   const same = watches.find((w) => w.state === "waits" && w.text === text.trim());
-  return { messages: messages.slice(0, limit), watch: same?.id ?? null, hostile: messages.map((m) => m.id).filter((id) => id === "m-9003") };
+  return {
+    messages,
+    watch: same?.id ?? null,
+    hostile: messages.map((m) => m.id).filter((id) => id === "m-9003"),
+    said: Object.fromEntries(said),
+    things: itemPage(items.slice(0, things), items.length > things ? "more" : null),
+    jobs: { ...jobPage(null), jobs: own.slice(0, things), next: own.length > things ? "more" : null },
+  };
 }
 
 const action = (a: Partial<Action> & Pick<Action, "n" | "verb" | "resolved">): Action => ({
@@ -656,8 +673,30 @@ export function decide(id: string, body: { actions: { revision: number; n: numbe
   for (const d of named) d.action!.decision = d.approve ? { state: "approved", by: "person" } : { state: "denied", by: "person", reason: "The person denied it in the review." };
   later.end(id);
   // One "no" to more actions is one decision.
-  const denied = named.filter((d) => !d.approve).length;
-  if (denied) later.record(() => ({ kind: "change", decision: "deny", id, title: c.why ?? null, count: denied, until: null, undone: false, undo: null }));
+  const denied = named.flatMap((d) => (d.approve ? [] : [d.action!]));
+  if (denied.length) {
+    const no = { id, n: ++lastNo, actions: denied, back: false };
+    noes.push(no);
+    later.record(() => (no.back ? null : { kind: "change", decision: "deny", id, title: c.why ?? null, count: denied.length, until: null, undone: false, undo: canReopen(c, no) ? takeBack(`/api/changesets/${id}/reopen`, no.n) : null }));
+  }
+  return [200, c];
+}
+
+/** The way back of the decision with this number (docs/specs/2026-12-27-ways-back.md). */
+export const takeBack = (path: string, decision: number) => ({ path, body: { decision } });
+/** Each "no" of the person to a change. The number of the engine is its time. */
+const noes: { id: string; n: number; actions: Changeset["actions"]; back: boolean }[] = [];
+let lastNo = 0;
+const canReopen = (c: Changeset, no: (typeof noes)[number]) =>
+  !no.back && c.state !== "withdrawn" && no.actions.every((a) => a.revision === c.revision && a.verb !== "send" && a.decision?.state === "denied");
+/** POST /api/changesets/{id}/reopen: the actions of one "no" wait for the person again. */
+export function reopenChange(id: string, body: { decision?: number }): [number, unknown] {
+  const c = changesets.find((x) => x.id === id);
+  if (!c) return [404, { error: "Not found." }];
+  const no = noes.find((x) => x.id === id && x.n === body.decision);
+  if (!no || !canReopen(c, no)) return [409, { error: "this is not a decision that stands now" }];
+  no.back = true;
+  for (const a of no.actions) a.decision = { state: "in_review", by: "engine", reason: "You took back your no." };
   return [200, c];
 }
 
@@ -666,6 +705,8 @@ export function withdraw(id: string): Changeset | undefined {
   const c = changesets.find((x) => x.id === id);
   if (!c) return undefined;
   later.end(id);
+  const count = c.actions.filter((a) => a.decision && ["proposed", "in_review", "approved"].includes(a.decision.state)).length;
+  if (c.state !== "withdrawn") later.record(() => ({ kind: "change", decision: "withdraw", id, title: c.why ?? null, count, until: null, undone: false, undo: null }));
   c.state = "withdrawn";
   c.withdrawn_by = "person";
   for (const a of c.actions) {
@@ -1029,13 +1070,13 @@ function reply(path: string): unknown {
   if (name === "changesets" && id) return changesets.find((c) => c.id === id);
   if (name === "changesets") return { changesets };
   if (name === "people") {
-    const text = (q.get("q") ?? "").trim().toLowerCase();
-    // The rule of the engine: a word of the name or of the address starts with the text.
-    const at = (of: string) => [...of].some((_, i) => !/[\p{L}\p{N}]/u.test(of[i - 1] ?? "") && of.toLowerCase().startsWith(text, i));
+    const text = fold((q.get("q") ?? "").trim());
+    // The rule of the engine: a word of the name or of the address starts with the text, with or without its accents.
+    const at = (of: string) => [...fold(of)].some((_, i) => !/[\p{L}\p{N}]/u.test(fold(of)[i - 1] ?? "") && fold(of).startsWith(text, i));
     const without = (q.get("without") ?? "").toLowerCase().split(",");
     return { people: text ? KNOWN.filter((p) => (at(p.name) || at(p.address)) && !without.includes(p.address)).slice(0, 6) : [] };
   }
-  if (name === "search") return search(q.get("q") ?? "", q.get("open") === "true", Number(q.get("limit") ?? 50));
+  if (name === "search") return search(q.get("q") ?? "", q.get("open") === "true", Number(q.get("limit") ?? 50), Number(q.get("things") ?? 0));
   if (name === "jobs" && id && url.pathname.includes("/scope/")) return jobDetails[id] && scopePreview(decodeURIComponent(url.pathname.split("/").pop()!));
   if (name === "policy") return policy;
   if (name === "watches") return watches;
@@ -1187,7 +1228,7 @@ function look(id: string): Seen | undefined {
 const commitment = (id: string) => everyItem().find((x) => x.id === id && x.form === "commitment");
 /** Today for the owner. A test with a fixed clock in its page gives its day in `IRIS_DEV_TODAY`. */
 const today = () => process.env.IRIS_DEV_TODAY ?? new Intl.DateTimeFormat("en-CA", { timeZone: status.time_zone ?? "UTC" }).format(new Date());
-const later = laterOf(
+export const later = laterOf(
   {
     today,
     look,
@@ -1377,8 +1418,10 @@ export function jobPost(path: string, body: { goal?: string; due?: string | null
 export function startJob(): [number, unknown] {
   return [201, jobs["j-12"]];
 }
+/** The proposals that the person dismissed, with the number of each dismiss (its time in the engine). */
+const dismissed: { n: number; proposal: NonNullable<Policy["proposals"]>[number]; back: boolean }[] = [];
 /** POST /api/policy/grant, /api/policy/remove and /api/policy/mode on the fixture policy. */
-export function policyPost(path: string, body: { job?: string; verbs?: string[]; id?: number; mode?: Mode; sha256?: string; seen?: string }): [number, unknown] {
+export function policyPost(path: string, body: { job?: string; verbs?: string[]; id?: number; mode?: Mode; sha256?: string; seen?: string; decision?: number }): [number, unknown] {
   const { file } = policy;
   const suggested = policy.proposals?.find((p) => p.id === body.id);
   let saved: string | null = null;
@@ -1400,8 +1443,24 @@ export function policyPost(path: string, body: { job?: string; verbs?: string[];
     policy.file = { state: "same" };
   } else if ((path === "/policy/accept" || path === "/policy/dismiss") && suggested) {
     policy.proposals = policy.proposals?.filter((p) => p !== suggested);
-    if (path === "/policy/dismiss") return [200, policy];
-    policy.rules = [...policy.rules, { ...suggested.rule, id: policy.next_id++ }];
+    const [id, title] = [`rp-${suggested.id}`, suggested.rule.name];
+    later.end(id);
+    if (path === "/policy/dismiss") {
+      const no = { n: dismissed.length + 1, proposal: suggested, back: false };
+      dismissed.push(no);
+      later.record(() => (no.back ? null : { kind: "rule", decision: "dismiss", id, title, count: 1, until: null, undone: false, undo: { path: "/api/policy/reopen", body: { id: suggested.id, decision: no.n } } }));
+      return [200, policy];
+    }
+    const made = { ...suggested.rule, id: policy.next_id++ };
+    policy.rules = [...policy.rules, made];
+    const there = () => policy.rules.some((r) => r.id === made.id);
+    later.record(() => ({ kind: "rule", decision: "accept", id, title, count: 1, until: null, undone: !there(), undo: there() && policy.file.state === "same" ? { path: "/api/policy/remove", body: { version: policy.version, id: made.id } } : null }));
+  } else if (path === "/policy/reopen") {
+    const no = dismissed.find((x) => x.proposal.id === body.id && x.n === body.decision && !x.back);
+    if (!no) return [409, { error: "You decided about this rule again since then." }];
+    no.back = true;
+    policy.proposals = [...(policy.proposals ?? []), no.proposal];
+    return [200, policy];
   } else return [404, { error: "Not found." }];
   policy.version = (policy.version ?? 0) + 1;
   return [200, path === "/policy/discard" ? { ...policy, saved } : policy];
