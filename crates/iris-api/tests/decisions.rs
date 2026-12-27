@@ -80,7 +80,12 @@ async fn a_verb_of_an_item() {
     );
     assert_eq!((d.title.as_deref(), d.count), (Some("commitment 3"), 1));
     undo(&l).await;
+    // The entry has its name also with no way back: while the undo waits,
+    // and after it.
+    let entry = |d: &Decided| (d.entry.clone(), d.undo.is_none());
+    assert_eq!(entry(&list(&l)[0]), (Some("l-1".into()), true));
     iris_apply::apply_states(&l.store).unwrap();
+    assert_eq!(entry(&list(&l)[0]), (Some("l-1".into()), true));
     // The undo is no decision of its own.
     assert_eq!(list(&l).len(), 1);
     assert_eq!(newest(&l), row("item", "close", C, true, ""));
@@ -380,13 +385,18 @@ added = 2026-11-17
     // While the file differs from the active policy, the remove refuses.
     let path = l.dir.join(iris_policy::FILE);
     std::fs::write(&path, format!("{file}# mine\n")).unwrap();
-    assert_eq!(short(&rule(&l)), row("rule", "accept", RP, false, ""));
+    let shut = rule(&l);
+    assert_eq!(short(&shut), row("rule", "accept", RP, false, ""));
+    // The rule has its number also with no way back.
+    assert_eq!((d.rule, shut.rule), (Some(1), Some(1)));
     std::fs::write(&path, file).unwrap();
     // The list has the topic and the rule: send the undo of the rule.
     let u = d.undo.unwrap();
     let (code, doc) = call(&l.store, "POST", &u.path, &u.body.unwrap().to_string()).await;
     assert_eq!(code, 200, "{doc}");
-    assert_eq!(short(&rule(&l)), row("rule", "accept", RP, true, ""));
+    let gone = rule(&l);
+    assert_eq!(short(&gone), row("rule", "accept", RP, true, ""));
+    assert_eq!((gone.rule, gone.entry), (None, None));
 }
 
 /// The accept of a topic stays in the list with its time after an edit and

@@ -72,12 +72,14 @@ function pageOf<T>(list: { key: Key; value: T }[], like: string, q: URLSearchPar
   return { values: part.map((x) => x.value), next: rest.length > part.length ? hex(part[part.length - 1].key) : null };
 }
 
+/** A decision with no `at`. `entry` and `rule` are here only when it has one. */
+type Said = Omit<Decided, "at" | "entry" | "rule"> & Partial<Pick<Decided, "entry" | "rule">>;
 /** What a decision says now, or `null` when it left the list. */
-type View = () => Omit<Decided, "at"> | null;
+type View = () => Said | null;
 /** The order of two decisions with one time, as `sources` of the engine. */
 const SOURCES: Decided["kind"][] = ["item", "sender", "change", "topic", "rule", "watch", "later"];
 
-export function laterOf(world: World, seed: Decided[]) {
+export function laterOf(world: World, seed: (Said & { at: string })[]) {
   const rows: Row[] = [];
   const log: { n: number; at: string; view: View }[] = [...seed].reverse().map(({ at, ...rest }, n) => ({ n, at, view: () => rest }));
   const record = (view: View, at = new Date().toISOString()) => void log.push({ n: log.length, at, view });
@@ -112,7 +114,7 @@ export function laterOf(world: World, seed: Decided[]) {
     // The newest first: the time, then the source, then the row. Each part is negative, so the list rises.
     const all = log.flatMap(({ n, at, view }) => {
       const v = view();
-      return v ? [{ key: [-Date.parse(at), -SOURCES.indexOf(v.kind), -n], value: { ...v, at } }] : [];
+      return v ? [{ key: [-Date.parse(at), -SOURCES.indexOf(v.kind), -n], value: { entry: null, rule: null, ...v, at } }] : [];
     });
     const got = pageOf(all.sort((a, b) => compare(a.key, b.key)), "number,number,number", q);
     return typeof got === "string" ? [400, { error: got }] : [200, { decisions: got.values, next: got.next }];

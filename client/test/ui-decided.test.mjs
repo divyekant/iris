@@ -11,11 +11,14 @@ const { access } = await load("/src/access.svelte.ts");
 access.zone = "Europe/London";
 const NOW = new Date("2026-11-17T10:00:00Z");
 const post = (path, body = null) => ({ path: `/api/${path}`, body });
-const one = (kind, decision, more = {}) => ({ kind, decision, id: "c-1", title: "Lisbon", at: "2026-11-17T09:30:00Z", count: 1, until: null, undone: false, undo: null, ...more });
+const one = (kind, decision, more = {}) => ({ kind, decision, id: "c-1", title: "Lisbon", entry: null, rule: null, at: "2026-11-17T09:30:00Z", count: 1, until: null, undone: false, undo: null, ...more });
 
 /** Each decision that the engine can give (crates/iris-api/src/decisions.rs), with its words, its page, and its page after the way back. */
 const ALL = [
-  [one("item", "close", { undo: post("ledger/l-7/undo") }), "Marked as done", "c-1", "c-1"],
+  [one("item", "close", { entry: "l-7", undo: post("ledger/l-7/undo") }), "Marked as done", "c-1", "c-1"],
+  // More things, or one that is gone: the page of the change, also with no way back.
+  [one("item", "close", { count: 3, entry: "l-7" }), "Marked as done", "l-7", "l-7"],
+  [one("item", "close", { id: null, title: null, entry: "l-7" }), "Marked as done", "l-7", "l-7"],
   [one("item", "decline"), "You said no", "c-1", "c-1"],
   [one("item", "defer", { until: "2026-11-20" }), "Moved to Later, until Fri, Nov 20", "c-1", "c-1"],
   [one("item", "correct"), "You corrected it", "c-1", "c-1"],
@@ -30,8 +33,10 @@ const ALL = [
   [one("change", "withdraw", { id: "cs-3" }), "You ended the request", "cs-3", "cs-3"],
   [one("topic", "accept", { id: "g-3" }), "You made this topic", "g-3", "g-3"],
   [one("topic", "decline", { id: "g-3" }), "You said no to this topic", "g-3", "g-3"],
-  [one("rule", "accept", { id: "rp-3", undo: post("policy/remove", { version: 4, id: 9 }) }), "You made this rule", "rule/9", ""],
-  // The rules file differs, so the rule stands and the engine does not say which one it is.
+  [one("rule", "accept", { id: "rp-3", rule: 9, undo: post("policy/remove", { version: 4, id: 9 }) }), "You made this rule", "rule/9", ""],
+  // The rules file differs: the rule stands with no way back.
+  [one("rule", "accept", { id: "rp-3", rule: 9 }), "You made this rule", "rule/9", ""],
+  // Iris cannot read its rules, so nobody knows the number.
   [one("rule", "accept", { id: "rp-3" }), "You made this rule", "rules", ""],
   [one("rule", "dismiss", { id: "rp-3" }), "You said no to this rule", "", "suggested/3"],
   [one("watch", "close", { id: "w-3" }), "You stopped this watch", "", "w-3"],
@@ -57,8 +62,8 @@ test("each decision of the engine has its words, and opens a page that Iris has"
 
 test("a thing with no name, more things, and a decision that this page does not know have words too", () => {
   assert.deepEqual(["item", "sender", "change", "topic", "rule", "watch", "later"].map((kind) => about(one(kind, "x", { title: null }))), ["A thing", "A sender", "A request", "A topic", "A rule", "A watch", "A thing"]);
-  const many = one("item", "close", { count: 12, undo: post("ledger/l-7/undo") });
-  assert.deepEqual([about(many), pageOf(many), pageOf({ ...many, undo: null })], ["12 things", "l-7", ""]);
+  const many = one("item", "close", { count: 12, entry: "l-7", undo: post("ledger/l-7/undo") });
+  assert.deepEqual([about(many), pageOf(many), pageOf({ ...many, undo: null }), pageOf({ ...many, entry: null })], ["12 things", "l-7", "l-7", ""]);
   assert.equal(pageOf(one("topic", "decline", { id: null })), "");
   const strange = one("moon", "howl");
   assert.deepEqual([about(strange), said(strange), !!told(strange, "x").face], ["Lisbon", "You decided “howl”", true]);
@@ -125,7 +130,7 @@ test("a name belongs to one decision, also when more decisions about one thing h
       let all = [];
       for (let n = 1; n <= 6; n++) {
         // A new decision ends the way back of each one before it, and can come before the next read.
-        all = [{ n, d: one(kind, "x", { undo: way(n) }) }, ...all.map(({ n, d }) => ({ n, d: { ...d, undo: null, undone: !any(2) } }))];
+        all = [{ n, d: one(kind, "x", { entry: kind === "item" ? `l-${n}` : null, undo: way(n) }) }, ...all.map(({ n, d }) => ({ n, d: { ...d, undo: null, undone: !any(2) } }))];
         if (n > 1 && any(3) === 0) continue;
         const ids = names(all.map((x) => x.d), known);
         assert.equal(new Set(ids).size, ids.length);
@@ -153,6 +158,13 @@ test("after a press with no sure answer, only an undone decision counts as taken
   assert.equal(outcome(d, [undone]), "done");
   assert.equal(outcome(d, []), "gone");
   assert.equal(outcome(d, [other]), "gone");
+  // The entry of a change of a thing always has its number, so an entry with another number is never `d`.
+  const item = (n, more) => one("item", "close", { entry: `l-${n}`, ...more });
+  const did = item(7, { undo: post("ledger/l-7/undo") });
+  assert.equal(outcome(did, [item(8, { undone: true }), did]), "can");
+  assert.equal(outcome(did, [item(7), item(8, { undone: true })]), "no");
+  assert.equal(outcome(did, [item(7, { undone: true }), item(8)]), "done");
+  assert.equal(outcome(did, [item(8)]), "gone");
   // Two with the same words: nobody knows which one is `d`.
   assert.equal(outcome(d, [undone, shut]), "no");
 });
