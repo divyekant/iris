@@ -281,6 +281,33 @@ fn a_kept_category_list_turns_off_category_writes() {
     outlook.modify(TOKEN, &[&b], &["STARRED"], &[]).unwrap();
 }
 
+/// The trash takes a draft from Drafts and gives it back there, with the same
+/// ID. A mail that is no draft moves as before.
+#[test]
+fn a_draft_goes_to_the_trash_and_back_to_drafts() {
+    let fake = FakeGraph::start(Mailbox::new(3, 60)).unwrap();
+    let (outlook, a, _) = warm(&fake);
+    let raw = b"From: <owner@example.com>\r\nMessage-ID: <d@example.com>\r\nSubject: x\r\n\r\nHi";
+    let id = fake.add_message(raw, "F-drafts");
+    let at = |id: &str| fake.messages()[id].clone();
+    for from in ["F-drafts", "F-inbox", "F-archive"] {
+        fake.move_message(&id, from);
+        assert!(!outlook.draft_raw(TOKEN, &id).unwrap().trashed, "{from}");
+        assert_eq!(outlook.trash(TOKEN, &id).unwrap().id, id);
+        assert_eq!(at(&id), "F-deleted");
+        assert!(outlook.draft_raw(TOKEN, &id).unwrap().trashed);
+        assert_eq!(outlook.untrash(TOKEN, &id).unwrap().id, id);
+        assert_eq!(at(&id), "F-drafts");
+    }
+    // A mail that the person moved to Drafts is no draft.
+    fake.move_message(&a, "F-drafts");
+    assert!(outlook.trash(TOKEN, &a).is_err());
+    assert_eq!(at(&a), "F-drafts");
+    fake.move_message(&a, "F-deleted");
+    outlook.untrash(TOKEN, &a).unwrap();
+    assert_eq!(at(&a), "F-inbox");
+}
+
 /// The draft calls of the provider: a draft above the limit has no raw
 /// bytes, a message that is not a draft is gone, and a send with no
 /// `Message-ID` is refused before any request.

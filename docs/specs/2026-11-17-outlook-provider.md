@@ -424,7 +424,8 @@ section 4 on these rules:
   the apply reads the labels and never calls again (provider spec
   section 6). An error of the first write is the error of that write.
 - `trash` moves the message to `deleteditems`, only from the inbox or the
-  archive. `untrash` moves it to the inbox, only from `deleteditems`.
+  archive, and a draft also from `drafts`. `untrash` moves it to the inbox, or a
+  draft to `drafts`, only from `deleteditems`.
   Each move has `If-Match` on the etag of the check read (A17).
 - `create_label` gives a definite refusal: Iris makes no category,
   because a write of the master list needs `MailboxSettings.ReadWrite`,
@@ -563,13 +564,16 @@ well-known folder (`INBOX` is `inbox`, `DRAFT` is `drafts`, `TRASH` is
 folder. The move guard reads this, not the label name.
 Iris moves a message with `archive`, `inbox` or `trash` only from
 `inbox` or `archive`. Such a verb on a message in any other folder
-(`deleteditems`, a user folder, `junkemail`, `sentitems`) gets a definite
+(`deleteditems`, a user folder, `junkemail`, `sentitems`, `drafts`) gets a definite
 refusal before any write. The undo of a `trash` (spec 2) is the only move
 out of `deleteditems`, and it goes back to the folder that the ledger
 `pre` labels name (`INBOX` for `inbox`, no `INBOX` for `archive`). Thus
 the mirror labels of spec 2 stay inverse pairs: the undo of `archive` is
 `inbox` and the reverse, both between the two folders, and a trash of an
-archived message goes back to `archive`. The read state, the flag and the
+archived message goes back to `archive`. A draft (`isDraft`) is the exception:
+`trash` moves it also from `drafts`, and its undo moves it back to `drafts`,
+whichever folder it was in (`docs/specs/2026-12-27-delete-a-draft.md`, section
+4). The read state, the flag and the
 categories are not moves, and work in each folder. R6-10 keeps the same rule for each folder provider.
 
 ### 7. Sign-in

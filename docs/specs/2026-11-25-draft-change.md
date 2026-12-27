@@ -27,7 +27,8 @@ as spec 2 section 7.5 says."
    that draft at Gmail in place (`drafts.update`). It makes no new
    draft.
 2. The ledger entry of a change has an undo. The undo restores the
-   content of the draft before the change. No step deletes a draft.
+   content of the draft before the change. No step deletes a draft. Only the
+   person does, with a move to the trash (`docs/specs/2026-12-27-delete-a-draft.md`).
 3. In the write view, after the person stops a mail, "Change and send"
    opens the form with the content of the draft. The next press changes
    the same draft and sends it.

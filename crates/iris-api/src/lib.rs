@@ -41,6 +41,7 @@ mod outbox;
 pub mod policy;
 mod read;
 mod review;
+mod trash;
 mod verbs;
 mod watch;
 mod write;
@@ -279,6 +280,8 @@ fn routes(
         )
         .route("/api/write/{id}", get(get_write))
         .route("/api/drafts/{id}", get(get_draft_content))
+        .route("/api/drafts/{id}/delete", post(post_draft_delete))
+        .route("/api/drafts/{id}/restore", post(post_draft_restore))
         .route("/api/threads/{id}/reply", get(get_reply))
         .route("/api/threads/{id}/draft", get(get_draft))
         .route("/api/matters", get(get_matters).post(post_matter_create))
@@ -1975,6 +1978,36 @@ async fn get_draft_content(
         Some(v) => Json(v).into_response(),
         None => not_found(),
     })
+}
+
+/// The person deletes a draft: it goes to the trash of the mailbox
+/// (docs/specs/2026-12-27-delete-a-draft.md). 409 with `stale` when the draft
+/// changed since the person saw it.
+async fn post_draft_delete(
+    State(s): State<Arc<Store>>,
+    Path(id): Path<String>,
+    b: std::result::Result<Json<trash::DeleteBody>, JsonRejection>,
+) -> Result<Response> {
+    let b = body(b)?;
+    Ok(match trash::delete(&s, &id, &b, now_ms())? {
+        None => not_found(),
+        Some(trash::Deleted::Trash(v)) => Json(v).into_response(),
+        Some(trash::Deleted::Stale) => (
+            StatusCode::CONFLICT,
+            Json(serde_json::json!({ "error": write::STALE, "stale": true })),
+        )
+            .into_response(),
+    })
+}
+
+/// The person takes back the delete `changeset` of a draft.
+async fn post_draft_restore(
+    State(s): State<Arc<Store>>,
+    Path(id): Path<String>,
+    b: std::result::Result<Json<trash::RestoreBody>, JsonRejection>,
+) -> Result<Response> {
+    let b = body(b)?;
+    Ok(trash::restore(&s, &id, &b, now_ms())?.map_or_else(not_found, |v| Json(v).into_response()))
 }
 
 /// The draft of a thread (`t-N`) that the person can use now: a reply in

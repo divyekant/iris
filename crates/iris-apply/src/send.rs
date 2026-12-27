@@ -8,6 +8,7 @@
 
 use std::path::PathBuf;
 
+use iris_changeset::IN_TRASH;
 use iris_compose::{Attachment, Content, Reply};
 use iris_provider::Error as GmailError;
 use rusqlite::{params, Connection, OptionalExtension};
@@ -476,6 +477,17 @@ fn claim(
         )?;
         if !free {
             return Ok(None);
+        }
+        // The person can delete the draft during its read at the provider.
+        if let Some(d) = draft {
+            if iris_changeset::draft_trashed(tx, d).map_err(changeset_error)? {
+                tx.execute(
+                    "UPDATE changeset_action SET state = 'denied', decided_by = 'engine',
+                       rule = NULL, policy = NULL, reason = ?2, decided_at = ?3 WHERE id = ?1",
+                    params![action, IN_TRASH, now()],
+                )?;
+                return Ok(Some(Err(Outcome::Denied(IN_TRASH.into()))));
+            }
         }
         // A send keeps its hostile evidence of now, for the measure of
         // sends without review after hostile mail (issue #472).
@@ -1035,6 +1047,11 @@ pub fn release(
         }
         Err(e) => return Err(Error::Provider(e)),
     };
+    // The mirror can be behind (delete spec, section 2).
+    if at_gmail.trashed {
+        decide(store, action, "denied", IN_TRASH)?;
+        return Ok(Outcome::Denied(IN_TRASH.into()));
+    }
     // A draft over DRAFT_LIMIT has no raw: it is not in the form of Iris.
     let raw = at_gmail.raw.unwrap_or_default();
     let read = iris_compose::read(&raw, &run.address);
