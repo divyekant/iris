@@ -129,9 +129,10 @@ parent changes in the mirror.
 
 `webLink` is the address that opens the message in Outlook on the web. The
 mirror keeps it in `message.web_link`, only when it starts with `https://`. A
-move can change it. So when Iris moves a mail, the mirror gets the address of
-the answer or of the read after the move. If that read fails, the mirror has no
-address until the next sync. An address that is no text counts as none. The page of
+move can change it. So when Iris moves a mail, the old address goes before the
+call, in the transaction that starts it. The mirror gets the address of the answer
+or of the read after the move. If that read fails or Iris stops, the mirror has no
+address until the next sync. After a clear refusal, the old address comes back. An address that is no text counts as none. The page of
 the changes to check shows it (issue #1313). If Graph gives a message with no
 `webLink`, the mirror has no address, because the old one can be wrong after a
 move.
