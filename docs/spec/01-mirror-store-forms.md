@@ -234,7 +234,7 @@ gets its saved status again.
   message when a new try does not fix it (a bad answer, or HTTP 400), and also
   when the provider refuses it (another HTTP 4xx, for example 410) and still
   answers another call. The engine records the message in the sync log with the
-  kind `fetch`, keeps it as "known, not fetched", and continues. An error of the
+  kind `fetch`, keeps it as "known, not fetched" (also if it had older content), and continues. An error of the
   provider (HTTP 403, a rate limit, HTTP 5xx), of the network or of the local
   disk stops the sync, and the next sync starts at the same place.
 - A later sync tries each such message again, after its incremental part. No
@@ -281,7 +281,7 @@ content:
 8. For each message that is not gone, read its content file and compute the
    SHA-256 hash. A missing file, or a hash that is not `content_sha256`, is a
    difference. Fetch the message again to repair the file. While the file stays
-   damaged, each message with it, also of another account, is "known, not
+   damaged, each message with it (also of another account, or gone) is "known, not
    fetched" again (section 4.7), and no reader opens the file until a new
    fetch: the API gives no source and no file of the message, understanding and
    its checks wait, and the export has no file for it. A backup copies the file

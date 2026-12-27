@@ -1079,10 +1079,10 @@ fn failure(id: &str, e: &Error) -> String {
     format!("failed {id}: {e}")
 }
 
-/// The one place for a message whose fetch failed: it keeps the time of the
-/// try ([`fetch_missing`]), and the log gets the first failure only. The two
-/// are one write, so a stop between them loses no failure. The message has a
-/// row.
+/// The one place for a message whose fetch failed: it is "known, not fetched",
+/// also if it had an older content, it keeps the time of the try
+/// ([`fetch_missing`]), and the log gets the first failure only. All of this is
+/// one write, so a stop loses no failure. The message has a row.
 fn fetch_failed(store: &Store, account: i64, id: &str, e: &Error) -> Result<()> {
     let now = now_ms();
     store.write(|tx| {
@@ -1097,6 +1097,7 @@ fn fetch_failed(store: &Store, account: i64, id: &str, e: &Error) -> Result<()> 
              ON CONFLICT(message_id) DO UPDATE SET tried_at = excluded.tried_at",
             params![row, now],
         )?;
+        tx.execute("UPDATE message SET fetched_at = NULL WHERE id = ?1", [row])?;
         if first {
             log_row(tx, account, "fetch", now, &failure(id, e))?;
         }
@@ -1632,6 +1633,12 @@ mod tests {
         save(&store, &gmail, "token", account, vec![lost()], &mut done).unwrap();
         assert_eq!((done.fetched, done.failed), (1, 2));
         assert_eq!(count("SELECT count(*) FROM missing_try"), 0);
+        // Its new content does not come: a later sync tries it again.
+        fake.fail_next_matching("format=raw", 400);
+        save(&store, &gmail, "token", account, vec![lost()], &mut done).unwrap();
+        let missing = "SELECT count(*) FROM message JOIN missing_try ON message_id = id
+                       WHERE fetched_at IS NULL";
+        assert_eq!((done.failed, count(missing)), (3, 1));
     }
 
     /// The SHA-256 of the message of [`Answers`].

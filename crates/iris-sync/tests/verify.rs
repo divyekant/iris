@@ -266,9 +266,19 @@ fn a_damaged_file_is_missing_for_each_account_that_shares_it() {
         content_sha256: Some(sha.clone()),
         ..Default::default()
     };
-    store.put_messages(other, &[copy]).unwrap();
+    let gone = iris_store::NewMessage {
+        provider_id: "gone".into(),
+        ..copy.clone()
+    };
+    let ids = store.put_messages(other, &[copy, gone]).unwrap();
+    store
+        .write(|tx| {
+            let sql = "UPDATE message SET gone_at = 1 WHERE id = ?1";
+            Ok(tx.execute(sql, [ids[1]])?)
+        })
+        .unwrap();
     assert_eq!(missing(&store), 0);
-    std::fs::write(store.content_path(&sha).unwrap(), b"bad").unwrap();
+    std::fs::remove_file(store.content_path(&sha).unwrap()).unwrap();
     let at_fake = fake.clone();
     let gmail = client(hook_proxy(fake.addr(), "format=raw", move || {
         at_fake.fail_next(&[400])
@@ -276,6 +286,10 @@ fn a_damaged_file_is_missing_for_each_account_that_shares_it() {
     let r = verify(&store, &gmail, account, TOKEN).unwrap();
     assert_eq!(r.differences, vec![Difference::Unrepaired(id)]);
     assert_eq!(missing(&store), 2);
+    // So the backup knows that the file is not there, also for the mail that
+    // is gone.
+    let dest = data_dir("v-shared-accounts-copy");
+    assert_eq!(store.backup(&dest).unwrap().files, 49);
 }
 
 /// A provider can give other bytes for the same mail (Graph writes the MIME

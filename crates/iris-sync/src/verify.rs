@@ -453,7 +453,8 @@ fn repair(
 /// The rule of step 8: after it, no message counts as fetched while its
 /// content file is damaged. If the file of `sha` is still damaged, each message
 /// with it is "known, not fetched" again, as in step 6 of the resync: also of
-/// another account, and also after the repair of one message got other bytes.
+/// another account, one that is gone, and also after the repair of one message
+/// got other bytes.
 /// So the status counts it as missing, and the sync tries it again. The hash
 /// stays: the content did not change, so the clean text and what the person
 /// released stay too.
@@ -464,7 +465,7 @@ fn forget_content(store: &Store, sha: &str) -> Result<()> {
     store.write(|tx| {
         tx.execute(
             "UPDATE message SET fetched_at = NULL
-             WHERE content_sha256 = ?1 AND gone_at IS NULL AND fetched_at IS NOT NULL",
+             WHERE content_sha256 = ?1 AND fetched_at IS NOT NULL",
             [sha],
         )?;
         Ok(())
