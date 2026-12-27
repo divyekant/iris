@@ -39,11 +39,20 @@ the verb `trash` (specification 2, section 4) on this message. So the ledger,
 the recovery, the undo, the mode and the emergency stop are the ones of `trash`,
 and the mailbox keeps the draft in its trash.
 
-The **message of a draft** is the live message of the same account with this
-`Message-ID` and the label `DRAFT` or `TRASH`. One function in `iris-changeset`
-gives it: `draft_message(c, draft)`. It starts from the labels `DRAFT` and
-`TRASH` of the account, so it needs no new index. If two messages match, it
-gives the newest.
+The **message of a draft** is a live message of the same account with this
+`Message-ID` and with `From` as the address of the account. One function in
+`iris-changeset` gives it, `draft_message(c, draft)`, and each part of this spec
+uses it. Its rule:
+
+1. Look at the messages with the label `DRAFT` and not `TRASH`. One match is the
+   answer.
+2. With no match in step 1, look at the messages with the label `TRASH`. One
+   match is the answer, and the draft is in the trash.
+3. No match, or two or more matches in one step: no answer. Iris then does not
+   know the message. It deletes nothing, and it keeps the files.
+
+The function starts from the labels `DRAFT` and `TRASH` of the account, so it
+needs no new index.
 
 ### 2. A draft in the trash
 
@@ -51,6 +60,7 @@ A draft is **in the trash** when one of these is true:
 
 - Its message has the label `TRASH`. The person can also do this in the mail
   program.
+- The provider says that the draft is in the trash (see below).
 - A `trash` action on its message is `approved`, or its ledger entry is in
   `writing`.
 
@@ -64,6 +74,24 @@ the trash." These checks get the rule:
   claim (`claim` in `crates/iris-apply/src/send.rs`). Today the release does not
   run `draft_busy` again.
 
+The mirror can be behind: the person moves the draft to the trash in the mail
+program, and the release comes before the next sync. So the provider decides,
+not the mirror. The release of a send and the apply of a change read the draft
+at the provider before each claim already (`draft_raw`). `DraftRaw` gets the
+field `trashed`:
+
+- Gmail: `TRASH` is in `message.labelIds` of the answer of `users.drafts.get`.
+- Outlook: the `parentFolderId` of the message is the folder Deleted Items.
+  `draft_raw` reads the message first already. If the ID of that folder is not
+  known, the read is an error.
+
+With `trashed`, the engine denies the action: "The draft is in the trash." An
+answer with no `labelIds`, or an error of the read, is not a "no": the apply
+ends with the error before its claim, makes no write, and tries again later, as
+for each failed read today. A move to the trash between this read and the send
+call stays possible, as for each change at the provider today. It takes less
+than the time of one request.
+
 The reply page and the write page do not offer such a draft.
 
 ### 3. API
@@ -72,12 +100,14 @@ The reply page and the write page do not offer such a draft.
 person saw (`GET /api/drafts/{d-N}`). In one write transaction:
 
 1. An unknown draft gives 404.
-2. A draft that is in the trash gives the answer of the first call. So a second
-   try after a lost answer changes nothing.
+2. A draft that is in the trash: 200, and nothing changes. If Iris deletes it
+   or deleted it, `changeset` is the changeset of that delete, so a second try
+   after a lost answer gets the answer of the first one. If the person moved it
+   to the trash in the mail program, `changeset` is `null`.
 3. Another version gives 409 with `stale`, as a press on Send does.
 4. A reason of `change_blocked` (the draft is sent, or waits to send) gives 409
    with the reason.
-5. With no message of the draft in the mirror: 409, "Iris does not see this
+5. With no answer of `draft_message`: 409, "Iris does not see this
    draft in your mailbox yet. Try again in a minute." The sync brings a new
    draft with the next run. A draft that is gone gives the same answer, because
    the engine cannot know the difference.
@@ -121,30 +151,40 @@ has nothing to do.
 ### 6. The files of a gone draft
 
 The attachment cleanup (`docs/specs/2026-11-25-attachment-cleanup.md`) keeps
-each file of a draft row that is not sent and not foreign. New rule: a draft row
-keeps its files only while its message (section 1) is in the mirror. The rule is
-also for the content before each change of the draft (`ledger.pre`). A file is
-deleted only when it is 30 days old, as today, so the sync had 30 days to bring
-a new draft.
+each file of a draft row that is not sent and not foreign, and each file of the
+content before a change of the draft (`ledger.pre`). New rule: a draft that is
+**gone** keeps no file. A draft is gone when both are true:
 
-A `Message-ID` that is not in the mirror is no proof that the draft is gone. The
-provider can give a changed draft a new ID (issue #1001), and a mirror can be
-behind. So a wrong answer must cost nothing: the row `draft` has the exact bytes
-of the message in `raw`, with each file. When the apply of a change does not
-find a file in the folder, it takes the file from `raw`, checks its SHA-256 and
-writes it to the folder again (`put_attachment`). Only then it denies with "an
-attachment file is missing or changed", as today.
+- The mirror has no live message of the account with its `Message-ID` and the
+  label `DRAFT` or `TRASH`. Two matches are not "no message".
+- The mirror has a message of the account that is newer (`internal_date`) than
+  the last change of the draft row. So a sync ran after that change, and the
+  mirror is not behind the draft.
 
-The undo of a change needs the files before the change. If one of them is only
-in `ledger.pre`, `raw` does not have it, and the undo is denied. This needs a
-draft that is live, that the mirror does not have for 30 days, and that lost a
-file in the change.
+A file is deleted only when it is 30 days old, as today.
+
+This is no proof that the provider has no draft: a changed draft can get a new
+ID (issue #1001). So a wrong answer must cost nothing:
+
+- A change of the draft. The row `draft` has the exact bytes of the message in
+  `raw`, with each file. When the apply does not find a file in the folder, it
+  takes the file from `raw`, checks its SHA-256 and writes it to the folder
+  again (`put_attachment`). Only then it denies with "an attachment file is
+  missing or changed", as today.
+- The undo of a change, for a file that only `ledger.pre` has. A draft with
+  another `Message-ID` was saved by another mail program after the change of
+  Iris. The undo would write the old words of Iris over the draft of that
+  program. So the undo is denied, and the draft stays as the person left it.
 
 ### 7. Screen
 
 The page of a draft (`write/d-N`) has the small action "Delete draft" while the
 person changed nothing. After a change, the action is "Discard", and it drops
 only the new words, as today. So one press never does both.
+
+A draft that the person moved to the trash in the mail program (`changeset` is
+`null`): the page closes, and the notice says "The draft is in the trash
+already", with no Undo.
 
 After "Delete draft" the page closes, and the notice says "The draft is in the
 trash of your mailbox", with Undo. While Iris only looks or is stopped, the
@@ -157,14 +197,12 @@ on the page as a line, with the reason of the engine.
 - A draft target (`d-N`) for the verb `trash`: agents and rules would get a new
   way to touch drafts, and the open model would change. A message target does
   the same work.
-- A question before the delete: the look uses Undo in place of a question
-  (`docs/DESIGN.md`).
+- A question before the delete: the look uses Undo (`docs/DESIGN.md`).
 - A column `draft.gone_at`: a sync, an apply and a recovery must keep it
   correct. The mirror already has the state.
-- Delete the files on a `NotFound` of the draft ID: this is no proof (issue
-  #1001).
+- Delete the files on a `NotFound` of the draft ID: no proof (issue #1001).
 
-No library applies: the change uses the calls that Iris has.
+No library applies.
 
 ## Failure list
 
@@ -174,13 +212,17 @@ No library applies: the change uses the calls that Iris has.
 | The draft changed since the person saw it | 409 `stale`, no action | API test |
 | The draft waits to send, or is sent | 409 with the reason, no action | API test |
 | A press on Send, or a change, after the delete and before its apply | Refused: "The draft is in the trash." | changeset test |
-| A send that was approved, and the person moves the draft to the trash in the mail program before the release | The claim denies the send | apply test |
+| A send that was approved, and the person moves the draft to the trash in the mail program before the release. The mirror still has `DRAFT` | The read of the draft at the provider says `trashed`. The send is denied, and the provider gets no `drafts.send` | apply test, for Gmail and Outlook |
+| The provider does not say if the draft is in the trash (no `labelIds`, no folder ID, an error) | No claim and no write. The next turn reads again | apply test |
+| The person moved the draft to the trash in the mail program, then presses "Delete draft" | 200 with `changeset: null`, no action | API test |
 | The draft changed at the provider between the press and the apply: its message has a new ID | The apply gets "not found" for the message. The entry is `failed`, and the draft stays | apply test |
 | Restore before the apply | The changeset is withdrawn, no provider call | API test |
 | Restore while the apply writes | 409, and a later try works | API test |
-| Two messages with the `Message-ID` of the draft | The newest one | changeset test |
-| A message of another sender with the same `Message-ID` | No `DRAFT` label, so it does not match. In `TRASH` it matches only with no `DRAFT` message, and only if it is from an address of the account | changeset test |
-| A cleanup while the mirror does not have a live draft | The next change takes the files from `raw` | store and apply test |
+| A newer message in the trash with the `Message-ID` of a live draft | The message with `DRAFT` is the message of the draft | changeset test |
+| Two messages with `DRAFT`, or two with `TRASH`, and this `Message-ID` | No answer: the delete is refused, and the files stay | changeset and store test |
+| A message of another sender with the same `Message-ID` | It is not from the address of the account, so it does not match | changeset test |
+| The mirror is behind: no mail is newer than the draft | The files stay | store test |
+| A cleanup while another mail program gave a live draft a new ID | The next change takes the files from `raw` | store and apply test |
 | `raw` does not parse, or a file has another SHA-256 | Denied, "an attachment file is missing or changed" | apply test |
 
 ## Impact
@@ -189,9 +231,10 @@ No library applies: the change uses the calls that Iris has.
   and the restore.
 - `crates/iris-api`: two endpoints. `GET /api/drafts/{d-N}` gives the reason of
   section 2 in the field that it has for a draft that cannot change.
-- `crates/iris-graph`: `trash` and `untrash` of a draft.
+- `crates/iris-provider`, `crates/iris-gmail`, `crates/iris-graph`: the field
+  `trashed` of `DraftRaw`. `crates/iris-graph`: `trash` and `untrash` of a draft.
 - `crates/iris-store`: the query of the live files. No migration.
-- `crates/iris-apply`: the files from `raw`.
+- `crates/iris-apply`: the check of `trashed`, and the files from `raw`.
 - `client`: the page of a draft.
 - Changes of other specs, in the PR that builds each part: specification 2,
   section 4 (the row `draft`: "Iris never deletes a draft for good"), the send
@@ -205,6 +248,7 @@ No library applies: the change uses the calls that Iris has.
 | The mirror has the drafts of Gmail and Outlook with the label `DRAFT` and the `Message-ID` | `crates/iris-understand/src/store.rs` writes the header row before it stops at a draft. `label_ids` in `crates/iris-graph/src/provider.rs` gives `DRAFT`. |
 | The row `draft` has the `Message-ID` that Gmail gave | `crates/iris-apply/src/send.rs` reads the new draft back and keeps the ID. If that read fails, the row has the ID of Iris, and section 3 step 5 refuses the delete. |
 | `messages.trash` of Gmail works on the message of a draft, and the message then has `DRAFT` and `TRASH` | Pending on a real account. A report of another program says so: https://github.com/bulwarkmail/legacy-proxy/issues/86. If Gmail refuses, the entry is `failed` with the reason and the draft stays. If Gmail removes `DRAFT`, `TRASH` alone still marks the draft. |
+| `users.drafts.get` gives the `labelIds` of the message, also with `format=raw` | The Gmail reference of `Format`: `RAW` gives "the full email message data" and leaves out only `payload`. Pending on a real account. If it is missing, the apply writes nothing (section 2). |
 | `messages.untrash` brings the draft back as a draft | Pending on a real account. If Gmail does not make it a draft again, the next change or send reads the draft, gets "not found", and is denied. The words stay in the mail and in Iris. |
 | Outlook keeps `isDraft` in Deleted Items | Pending on a real account. If not, `untrash` puts the message in the inbox, and the apply archives it, as for each mail. |
 
@@ -217,16 +261,16 @@ No library applies: the change uses the calls that Iris has.
 
 ## Open questions
 
-- The words of the ledger entry in Activity: "Moved 1 mail to the trash" is
-  correct. The build decides if "1 draft" is easy to say.
+None.
 
 ## Acceptance criteria
 
 1. "Delete draft" on `write/d-N` puts the message in the trash of the fake
    Gmail and the fake Graph, and Undo brings it back as a draft that Iris can
    change and send. Red if the message is in the inbox, or the change is denied.
-2. No send and no change of a draft in the trash reaches the provider. Red if
-   the fake server gets `drafts.send` or `drafts.update`.
+2. No send and no change of a draft in the trash reaches the provider, also when
+   the mirror does not know of the trash yet. Red if the fake server gets
+   `drafts.send` or `drafts.update`.
 3. The cleanup deletes an old file of a draft whose message is gone, and keeps
    it while the message is in the mirror, also in the trash. Red if one of the
    two is wrong.
@@ -236,7 +280,7 @@ No library applies: the change uses the calls that Iris has.
 ## Verify
 
 ```bash
-cargo test -p iris-changeset -p iris-api -p iris-apply -p iris-store -p iris-graph
+cargo test -p iris-changeset -p iris-api -p iris-apply -p iris-store -p iris-gmail -p iris-graph
 npm --prefix client test
 ```
 
@@ -246,9 +290,8 @@ None.
 
 ## Risks
 
-A draft goes to the trash with one press. The notice has Undo, Activity has the
-undo for 30 days, and the mailbox has the draft in its trash. To go back, revert
-the client PR: the endpoints then have no caller.
+A draft goes to the trash with one press. The notice and Activity have the undo.
+To go back, revert the client PR: the endpoints then have no caller.
 
 ## Plan
 
