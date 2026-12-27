@@ -1649,29 +1649,47 @@ fn waits(
 
 /// The bundles of the brief at the time `now`: one for each `bundle` rule that has an
 /// item. `tails` is [`tails`].
-pub(crate) fn bundles(c: &Connection, now: i64, tails: &str) -> iris_store::Result<Vec<Bundle>> {
-    let rules: Vec<u32> = c
-        .prepare(&format!(
-            "SELECT DISTINCT json_extract(doc, '$.attention.rule') FROM item
+fn bundles(c: &Connection, now: i64, tails: &str) -> iris_store::Result<Vec<Bundle>> {
+    let mut bundles = Vec::new();
+    each_bundle(c, now, tails, &bundle_rules(c, now)?, |bundle| {
+        bundles.push(bundle);
+        Ok(())
+    })?;
+    Ok(bundles)
+}
+
+/// The rules that have a bundle at the time `now`, in the order of the bundles.
+pub(crate) fn bundle_rules(c: &Connection, now: i64) -> iris_store::Result<Vec<u32>> {
+    Ok(c.prepare(&format!(
+        "SELECT DISTINCT json_extract(doc, '$.attention.rule') FROM item
              WHERE ({}) AND json_extract(doc, '$.attention.state') = 'bundled'
                AND json_extract(doc, '$.attention.rule') IS NOT NULL
              ORDER BY 1",
-            heads(now)
-        ))?
-        .query_map([], |r| r.get(0))?
-        .collect::<rusqlite::Result<_>>()?;
+        heads(now)
+    ))?
+    .query_map([], |r| r.get(0))?
+    .collect::<rusqlite::Result<_>>()?)
+}
+
+/// Give the bundle of each of `rules` to `f`, one at a time: a policy can have many rules.
+pub(crate) fn each_bundle(
+    c: &Connection,
+    now: i64,
+    tails: &str,
+    rules: &[u32],
+    mut f: impl FnMut(Bundle) -> iris_store::Result<()>,
+) -> iris_store::Result<()> {
     let policy = iris_policy::active(c)?.policy;
-    let mut bundles = Vec::new();
-    for rule in rules {
+    for &rule in rules {
         let (section, _) = read_section(c, &bundle_sql(now, rule), tails, BUNDLE_ITEMS, None)?;
-        bundles.push(Bundle {
+        f(Bundle {
             rule,
             name: rule_name(&policy, rule),
             takes: takes(c, rule, now)?,
             section,
-        });
+        })?;
     }
-    Ok(bundles)
+    Ok(())
 }
 
 /// The section `sql` of the conversations with no conversation that the

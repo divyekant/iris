@@ -45,19 +45,51 @@ fn the_memory_for_a_full_list_does_not_grow_with_it() {
         })
         .unwrap();
     // The answer goes to nothing, so only the work of the engine counts.
-    let peak = |rows: u32| {
+    let peak = |name: &str, rows: &[u32]| {
         let before = NOW.load(SeqCst);
         PEAK.store(before, SeqCst);
-        let done = iris_api::write_list(&store, 1, "todo", &[rows, 0, 0, 0], &mut std::io::sink());
+        let done = iris_api::write_list(&store, 1, name, rows, &mut std::io::sink());
         assert!(done.unwrap());
         PEAK.load(SeqCst) - before
     };
-    peak(2_000);
-    let (few, many) = (peak(2_000), peak(20_000));
-    let _ = std::fs::remove_dir_all(&dir);
+    let todo = |rows: u32| peak("todo", &[rows, 0, 0, 0]);
+    todo(2_000);
+    let (few, many) = (todo(2_000), todo(20_000));
     // 18,000 row IDs alone are 144 KB.
     assert!(
         many < few + 20_000,
         "{few} bytes for 2,000, {many} for 20,000"
+    );
+
+    // A policy can have many rules, each with a bundle of 20 letters.
+    let bundles = |rules: u32| {
+        store
+            .write(|tx| {
+                tx.execute_batch(&format!(
+                    r#"DELETE FROM item;
+                       WITH RECURSIVE n(n) AS (VALUES (0) UNION ALL SELECT n + 1 FROM n WHERE n < {rules} * 20 - 1)
+                       INSERT INTO item(form, account_id, status, doc, created_at, updated_at)
+                       SELECT 'feed', 1, 'new', json_object('form', 'feed', 'title', 'A long title of a letter',
+                         'attention', json_object('state', 'bundled', 'rule', n / 20 + 1)), n, n FROM n;"#
+                ))?;
+                Ok(())
+            })
+            .unwrap();
+        let mut out = Vec::new();
+        iris_api::write_list(&store, 1, "reading", &[13, 13], &mut out).unwrap();
+        let v: serde_json::Value = serde_json::from_slice(&out).unwrap();
+        let all = v["bundles"].as_array().unwrap();
+        assert_eq!(all.len(), rules as usize);
+        assert!(all
+            .iter()
+            .all(|b| b["items"].as_array().unwrap().len() == 20));
+        drop((v, out));
+        peak("reading", &[13, 13])
+    };
+    let (few, many) = (bundles(10), bundles(40));
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(
+        many < few + 20_000,
+        "{few} bytes for 10 bundles, {many} for 40"
     );
 }

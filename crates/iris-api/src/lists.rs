@@ -8,7 +8,8 @@ use iris_store::Store;
 use rusqlite::Connection;
 
 use crate::read::{
-    bundles, item_id, mailed_sql, original_sql, page_of, rfc3339, tails, DUE, FROM_HOSTILE,
+    bundle_rules, each_bundle, item_id, mailed_sql, original_sql, page_of, rfc3339, tails, DUE,
+    FROM_HOSTILE,
 };
 use crate::{Error, Result};
 
@@ -183,17 +184,18 @@ fn write_in(
     rows: &[u32],
     w: &mut impl Write,
 ) -> iris_store::Result<()> {
-    let bundles = (name == "reading")
-        .then(|| bundles(c, now, &tails(now)))
+    let rules = (name == "reading")
+        .then(|| bundle_rules(c, now))
         .transpose()?;
-    let rules: Vec<u32> = bundles.iter().flatten().map(|b| b.rule).collect();
     // The rows of the list, in their order: the shelves one after the other. The table is in a
     // file and not in memory, and it goes away with the read transaction.
     c.execute_batch("CREATE TEMP TABLE list_row(at INTEGER PRIMARY KEY, id INTEGER NOT NULL)")?;
     let mut next =
         c.prepare("SELECT at, id FROM temp.list_row WHERE at > ?1 ORDER BY at LIMIT ?2")?;
     let mut last = 0;
-    let shelves = shelves_of(name, now, &rules).into_iter().flatten();
+    let shelves = shelves_of(name, now, rules.as_deref().unwrap_or_default())
+        .into_iter()
+        .flatten();
     w.write_all(b"{\"shelves\":[")?;
     for (n, ((shelf, filter, order), limit)) in shelves.zip(rows).enumerate() {
         w.write_all(if n > 0 { b",{\"name\":" } else { b"{\"name\":" })?;
@@ -271,9 +273,14 @@ fn write_in(
     if open.is_some() {
         w.write_all(b"]}")?;
     }
-    if let Some(bundles) = bundles {
-        w.write_all(b",\"bundles\":")?;
-        json(w, &bundles)?;
+    if let Some(rules) = rules {
+        w.write_all(b",\"bundles\":[")?;
+        let mut first = true;
+        each_bundle(c, now, &tails(now), &rules, |bundle| {
+            comma(w, &mut first)?;
+            json(w, &bundle)
+        })?;
+        w.write_all(b"]")?;
     }
     Ok(w.write_all(b"}")?)
 }
