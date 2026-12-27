@@ -165,7 +165,8 @@ END;
 
 -- The answers that can go back now, with their `matter_decision` row: an
 -- accept while the topic did not change since then, or a decline, while each
--- member of the proposal is there. A confirmed topic that the person deleted
+-- member of the proposal is there: it has its row, and its mail is not gone.
+-- A confirmed topic that the person deleted
 -- has the decision `accept`, so it is not here. The proposal must be free and
 -- valid again: no member is in another open topic, and 2 or more live members
 -- are from 2 or more threads.
@@ -178,7 +179,9 @@ CREATE VIEW matter_can_reopen AS
     AND ((m.status = 'confirmed' AND d.decision = 'accept' AND m.updated_at = m.decided_at)
       OR (m.status = 'declined' AND d.decision = 'decline'))
     AND NOT EXISTS (SELECT 1 FROM json_each(w.members)
-                    WHERE value NOT IN (SELECT item_id FROM matter_item WHERE matter_id = m.id))
+                    WHERE value NOT IN (SELECT mi.item_id FROM matter_item mi
+                                        JOIN item i ON i.id = mi.item_id
+                                        WHERE mi.matter_id = m.id AND i.status <> 'gone'))
     AND NOT EXISTS (SELECT 1 FROM matter_item mi
                     JOIN matter_item o ON o.item_id = mi.item_id AND o.matter_id <> m.id AND o.kept = 1
                     JOIN matter om ON om.id = o.matter_id AND om.status IN ('proposed', 'confirmed')

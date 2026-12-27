@@ -255,6 +255,10 @@ async fn a_topic_with_a_lost_member_does_not_go_back() {
             "member",
             "DELETE FROM item WHERE id = (SELECT max(id) FROM item)",
         ),
+        (
+            "gone",
+            "UPDATE item SET status = 'gone' WHERE id = (SELECT max(id) FROM item)",
+        ),
         ("record", "DELETE FROM matter_answer"),
     ] {
         for accept in [true, false] {

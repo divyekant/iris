@@ -261,7 +261,7 @@ pub fn reopen(store: &Store, id: i64, at: i64, now: i64) -> Result<bool> {
 
 /// What a pass read last. A pass runs again only when it changes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Mark([i64; 9]);
+pub struct Mark([i64; 10]);
 
 /// Writes the open proposals again from the decided actions, if the
 /// decisions, the active policy or the hour changed since `last`. Gives the
