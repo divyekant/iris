@@ -44,7 +44,7 @@ fn an_old_store_keeps_its_answers_and_its_watches() {
     }
     let s = Store::open(&dir).unwrap();
     s.write(|tx| {
-        assert_eq!(iris_store::schema_version(tx)?, 84);
+        assert_eq!(iris_store::schema_version(tx)?, 85);
         let rows: Vec<(i64, String, i64)> = tx
             .prepare("SELECT sender_id, decision, at FROM sender_decision ORDER BY id")?
             .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
@@ -73,7 +73,7 @@ fn an_old_store_keeps_its_answers_and_its_watches() {
     let _ = fs::remove_dir_all(&dir);
 }
 
-/// Migration 84 gives an older withdraw the time of the actions that it
+/// Migration 85 gives an older withdraw the time of the actions that it
 /// cancelled. A withdraw that cancelled nothing has no time, so it gets no row.
 #[test]
 fn an_old_withdraw_gets_the_time_of_its_cancelled_actions() {
@@ -85,11 +85,11 @@ fn an_old_withdraw_gets_the_time_of_its_cancelled_actions() {
     {
         let c = Connection::open(&db).unwrap();
         let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-        for n in 1..=83 {
+        for n in 1..=84 {
             let sql = fs::read_to_string(src.join(format!("schema_{n}.sql"))).unwrap();
             c.execute_batch(&sql).unwrap();
         }
-        c.pragma_update(None, "user_version", 83).unwrap();
+        c.pragma_update(None, "user_version", 84).unwrap();
         c.execute_batch(
             "DROP TRIGGER changeset_insert; DROP TRIGGER action_insert;
              INSERT INTO changeset(id, author_kind, created_at, state, withdrawn_by) VALUES

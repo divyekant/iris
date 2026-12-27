@@ -10,7 +10,7 @@
   import type { FaceLook, Step } from "../parts/types";
   import { factDay } from "../say";
   import { source } from "../sources";
-  import { again, forgetEnded, keep, starts, stop, stopped, watching } from "../watch.svelte.ts";
+  import { again, forgetEnded, keep, mates, starts, stop, stopped, watching } from "../watch.svelte.ts";
   import WatchMail from "./WatchMail.svelte";
 
   let { id }: { id: string } = $props();
@@ -35,7 +35,7 @@
 
 {#if watch?.message}
   <!-- Another mail can take the place of the first one, such as after a mark of danger. -->
-  {#key watch.message.id}<WatchMail {watch} message={watch.message} done={done(watch)} />{/key}
+  {#key watch.message.id}<WatchMail {watch} others={mates(watches.data ?? [], watch)} message={watch.message} done={done(watch)} />{/key}
 {:else if watch}
   <Page face={bell} line={watch.state === "waits" ? "Iris watches for this" : "You asked Iris to watch for this"} title={watch.text} bar={{ main: watch.state === "waits" ? { label: "Stop watching", act: () => stop(watches, watch) } : done(watch) }}>
     <p class="lead">
