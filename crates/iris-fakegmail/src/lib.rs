@@ -1128,9 +1128,8 @@ async fn batch_modify(
     StatusCode::NO_CONTENT.into_response()
 }
 
-/// shortcut: the fake trash adds `TRASH` and removes `INBOX`; check the
-/// real label effect at Gmail before a test depends on `INBOX` after it
-/// (issue #172).
+/// The trash adds `TRASH` and removes `INBOX`, as at Gmail (a check with one
+/// mail on the owner's Mac, 2026-12-27, issue #172).
 async fn trash(
     State(s): State<Shared>,
     Path((user, id)): Path<(String, String)>,
