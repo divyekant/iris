@@ -34,7 +34,7 @@ test("a watch says since when, or when the mail came", () => {
   const came = (received) => ({ ...watch, state: "arrived", arrived: "2026-11-17T08:00:00Z", message: { id: "m-1", thread: "t-1", received, from: { name: "Visa Office", address: "visa@consulate.example" }, subject: "x", labels: [] } });
   assert.deepEqual([came("2026-11-14T08:00:00Z"), came(null)].map((w) => watchRow(w, NOW).sub), ["The mail came Nov 14", "The mail came"]);
   // The name of a dangerous mail proves nothing.
-  assert.deepEqual(watchRow(came(null), NOW, new Map([["m-1", true]])), { id: "w-1", title: watch.text, sub: "The mail came", face: { text: "V" }, chip: { text: "Dangerous", tone: "bad" } });
+  assert.deepEqual(watchRow(came(null), NOW, new Map([["m-1", true]])), { id: "w-1", title: watch.text, sub: "visa@consulate.example", face: { text: "V" }, chip: { text: "Dangerous", tone: "bad" } });
   assert.equal(dayWord("2026-11-16T23:30:00Z", NOW), "yesterday");
   assert.equal(factDay("2026-11-12T09:00:00Z", NOW), "November 12");
   assert.equal(factDay("2025-11-12T09:00:00Z", NOW), "November 12, 2025");

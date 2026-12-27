@@ -345,6 +345,13 @@ test("Iris finds a danger in the mail while its page is open: its links go away,
   const had = reads;
   await page.clock.runFor(61_000);
   assert.equal(reads, had);
+  // The page closes, and another window lets the mail in. The next list has the mail, so the row has its name again.
+  await row(page, "s-901").click();
+  await row(page, "n-4").getByText("Dangerous").waitFor();
+  is = "good";
+  await page.clock.runFor(61_000);
+  await row(page, "n-4").getByText("Harbor Clinic").waitFor();
+  assert.equal(await row(page, "n-4").getByText("Dangerous").count(), 0);
   assert.deepEqual(page.errors, []);
   await page.close();
 });

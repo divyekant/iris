@@ -6,10 +6,11 @@ import { get, type AskSource, type Item, type Matter, type Page, type Summary } 
 import { unexpired } from "../format";
 import { parts, type Turn } from "../ask.svelte.ts";
 import type { Watch } from "../watches";
-import { came, row, type Sources, type Thing } from "./brief";
+import { came, row, type Thing } from "./brief";
 import { firm, sender } from "./mail";
 import { byMail, dated, type Mailed } from "./mailed";
 import { ago, suggests } from "./say";
+import type { Suspects } from "./suspect.svelte.ts";
 import { items as count } from "./topic";
 
 const STARTS = "when what where who whose whom how why which did does do is are am can could was were will would shall should has have had".split(" ");
@@ -116,10 +117,13 @@ export function dayWord(value: string | null, now = new Date()): string {
 }
 
 /** The row of a watch: what Iris watches for, and since when, or when the mail came. Then the row has the face of the sender, as its page and the row in the brief. */
-export function watchRow({ id, text: title, state, message, arrived, created }: Watch, now = new Date(), suspects?: Sources["suspects"]): Thing {
+export function watchRow({ id, text: title, state, message, arrived, created }: Watch, now = new Date(), suspects?: Suspects): Thing {
   // The day of the mail, and the day when Iris found it only for a mail that is gone.
   const sub = state === "arrived" ? `The mail came ${dayWord(message ? message.received : arrived, now)}`.trim() : `Since ${dayWord(created, now)}`;
-  return { id, title, ...(message ? came(message, now, suspects) : { face: { icon: "bell", square: true } }), sub };
+  if (!message) return { id, title, sub, face: { icon: "bell", square: true } };
+  const row = came(message, now, suspects);
+  // The words of the watch are no warning. So the row of a dangerous mail has its address, as in the brief.
+  return { id, title, ...row, sub: suspects?.has(message.id) ? row.sub : sub };
 }
 
 /** What a watch finds. It takes the words as they are, but the search takes "vis" for "visa" too, so the row says it. */

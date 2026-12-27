@@ -12,6 +12,7 @@ import { agentName, ago, clockTime, dueChip, number, suggests } from "./say";
 import type { IconName } from "./icons";
 import { face, firm, sender } from "./mail";
 import type { ChipLook, FaceLook } from "./parts/types";
+import type { Suspects } from "./suspect.svelte.ts";
 
 /** The answers of the engine (read.ts). A source that did not answer yet, or that failed, is not there. */
 export type Sources = {
@@ -27,8 +28,8 @@ export type Sources = {
   idle?: Idle[];
   changes?: Change[];
   matters?: MatterList;
-  /** The mails that an open page found dangerous since these answers came (suspect.svelte.ts). */
-  suspects?: ReadonlyMap<string, boolean>;
+  /** The mails that an open page found dangerous since the watches and the notices came (suspect.svelte.ts). */
+  suspects?: { watches: Suspects; notices: Suspects };
 };
 /** A request to change the mailbox, with the drafts of its mails. */
 export type Change = Changeset & Aside & { drafts?: DraftView[] };
@@ -289,7 +290,7 @@ function jobRows(s: Sources, now: Date): { jobs: { thing: Thing; at: number }[];
 }
 
 /** The line, the face and the chip of the row of a mail. The name in a dangerous mail proves nothing, so there it is only the address, as on its page. */
-export function came(m: Summary, now: Date, suspects?: Sources["suspects"]): Pick<Thing, "sub" | "face" | "chip"> {
+export function came(m: Summary, now: Date, suspects?: Suspects): Pick<Thing, "sub" | "face" | "chip"> {
   const bad = !!suspects?.has(m.id);
   const who = bad ? sender(m.from, false, true, firm(m)) : { name: party(from(m.from)), face: face(from(m.from), firm(m)) };
   // The day of the mail. The day when Iris made the row can be a later one, so with no day from the provider there is none.
@@ -351,14 +352,14 @@ export function groups(sources: Sources, now = new Date()): Group[] {
   for (const w of s.watches ?? []) {
     if (w.state !== "arrived") continue;
     const m = w.message;
-    arrive(w.id, m, w.arrived, () => (m ? { id: w.id, title: m.subject || "(no subject)", ...came(m, now, s.suspects) } : { id: w.id, title: `A mail with “${w.text}” came`, sub: "It is not in your mailbox any more", face: { icon: "bell", square: true } }));
+    arrive(w.id, m, w.arrived, () => (m ? { id: w.id, title: m.subject || "(no subject)", ...came(m, now, s.suspects?.watches) } : { id: w.id, title: `A mail with “${w.text}” came`, sub: "It is not in your mailbox any more", face: { icon: "bell", square: true } }));
   }
   for (const n of s.notices?.notices ?? []) {
     if (n.job) continue; // `jobRows` has it.
     const m = n.message;
     // A mail that is gone does not say who sent it.
     const gone = from({ name: n.title });
-    arrive(n.id, m, n.created, () => ({ id: n.id, title: (n.checked === false ? n.title : n.text) || "(no subject)", ...(m ? came(m, now, s.suspects) : { sub: parts(party(gone), ago(n.created, now)), face: face(gone, true) }), of: "notices" }));
+    arrive(n.id, m, n.created, () => ({ id: n.id, title: (n.checked === false ? n.title : n.text) || "(no subject)", ...(m ? came(m, now, s.suspects?.notices) : { sub: parts(party(gone), ago(n.created, now)), face: face(gone, true) }), of: "notices" }));
   }
 
   // A code or an alert that is over is not there, also when the engine did not say it yet.
@@ -393,9 +394,11 @@ export function groups(sources: Sources, now = new Date()): Group[] {
     notices: over(s.notices?.count ?? 0, s.notices?.notices ?? []),
   };
   // Two of the others can be about one mail thread, or about one that has a row here. The engine knows how many rows all of
-  // them make (`waits`), so the others are never more than that.
+  // them make (`waits`), so the others are never more than that. The notices of jobs are not in this number. Each of them has its
+  // row from the questions. When these did not load, each notice that did not come can be about a job, and none is hidden.
   const mine = owed.length + people.length + talks.length + alone;
-  let twice = brief.waits === undefined ? 0 : Object.values(left).reduce((a, n) => a + n) - Math.max(0, brief.waits - mine);
+  const known = brief.waits !== undefined && (s.questions || !left.notices);
+  let twice = known ? Object.values(left).reduce((a, n) => a + n) - Math.max(0, brief.waits! - mine) : 0;
   for (const of of ["notices", "conversations", "senders", "todo"] as const) {
     const cut = Math.max(0, Math.min(left[of], twice));
     left[of] -= cut;

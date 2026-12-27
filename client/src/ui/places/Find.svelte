@@ -52,7 +52,7 @@
     void visit;
     kept = placed(kept, watches.data ?? []);
     return kept.map((w): Thing => {
-      const row = watchRow(w, time.now, suspects);
+      const row = watchRow(w, time.now, suspects(watches));
       return waiting.includes(w) ? row : { ...row, sub: ending(w.id), calm: true };
     });
   });
@@ -120,7 +120,7 @@
     {#if !seek.question && !seek.trouble}
       <Group title="From now on">
         {#if same}
-          <Row id="watch" title="Iris watches for these words" sub={watchRow(same, time.now, suspects).sub} face={{ icon: "bell", square: true }} on={nav.page === same.id} act={() => pick(same.id)} />
+          <Row id="watch" title="Iris watches for these words" sub={watchRow(same, time.now, suspects(watches)).sub} face={{ icon: "bell", square: true }} on={nav.page === same.id} act={() => pick(same.id)} />
         {:else if undoes}
           <Row id="watch" title="Undo: watch for these words" sub="You stopped this watch" face={{ icon: "bell", square: true }} act={() => void start(watches, seek.text)} />
         {:else}

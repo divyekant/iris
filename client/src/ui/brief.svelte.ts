@@ -42,7 +42,7 @@ export function briefNow() {
     const { policy, gate, watches, notices, questions, idle, changes, matters } = rest;
     return groups({
       brief: brief.data ?? NOTHING, status: status.data, policy: policy.data, gate: gate.data, watches: watches.data, notices: notices.data,
-      questions: questions.data, idle: idle.data, changes: changes.data, matters: matters.data, suspects,
+      questions: questions.data, idle: idle.data, changes: changes.data, matters: matters.data, suspects: { watches: suspects(watches), notices: suspects(notices) },
     }, now);
   });
   let board: Board | undefined;

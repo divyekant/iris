@@ -658,11 +658,15 @@ test("the number is exact when a source has more than it gave: one row for each 
     const { count, items } = part(news);
     const people = part(senders);
     const brief = { ...empty, you_owe: part(owe), conversations: part(talks), gate: { count: people.count, senders: people.items, next: null }, waits };
-    const list = groups({ brief, notices: { count, notices: items }, watches }, NOW);
+    const list = groups({ brief, notices: { count, notices: items }, watches, questions: [] }, NOW);
     assert.equal(list.reduce((sum, g) => sum + g.count, 0), waits, `run ${run}`);
     if (groups({ brief: { ...brief, waits: undefined }, notices: { count, notices: items }, watches }, NOW).reduce((sum, g) => sum + g.count, 0) > waits) cut++;
   }
   assert.ok(cut > 100, `Only ${cut} runs had a thread two times.`);
+  // `waits` has no job. The notices of jobs have their rows from the questions, and nothing hides them when these do not load.
+  const jobs = { count: 3, notices: [1, 2].map((n) => ({ id: `n-${n}`, job: `j-${n}`, title: "Iris", text: "x", created: "2026-11-16T08:00:00Z", message: null, asks: job(n, { question: "A?" }) })) };
+  const counted = (questions) => groups({ brief: { ...empty, waits: 0 }, notices: jobs, questions }, NOW).reduce((sum, g) => sum + g.count, 0);
+  assert.deepEqual([counted([1, 2, 3].map((n) => job(n, { question: "A?" }))), counted(undefined)], [3, 3]);
 });
 
 test("a row has the day of its mail or no day, and only the address of a mail that is dangerous now", () => {
@@ -675,7 +679,7 @@ test("a row has the day of its mail or no day, and only the address of a mail th
   for (const [bad, chip] of [[true, { text: "Dangerous", tone: "bad" }], [false, undefined]]) {
     const words = ["desk@clinic.example", { text: "C", square: true }, chip];
     const suspects = new Map([["m-1", bad]]);
-    assert.deepEqual([one({ watches, suspects }), one({ notices, suspects })], [["w-1", ...words], ["n-1", ...words]]);
+    assert.deepEqual([one({ watches, suspects: { watches: suspects, notices: new Map() } }), one({ notices, suspects: { watches: new Map(), notices: suspects } })], [["w-1", ...words], ["n-1", ...words]]);
   }
   // A mail that is gone has only the day of its notice.
   assert.equal(row("n-1", { notices: { count: 1, notices: [{ ...notices.notices[0], message: null }] } }).sub, "Harbor Clinic, 8:13 AM");
