@@ -32,15 +32,21 @@
   const way = $derived(WAYS.find((w) => w.value === value) as Way);
 
   let input = $state<HTMLInputElement>();
+  let choice = 0;
   async function chosen() {
     const [f] = input?.files ?? [];
     // The same file again is a new choice.
     if (input) input.value = "";
     if (!f) return;
     file = f.name;
+    const mine = ++choice;
+    google.drop();
     // The file of Google is smaller than 1 KB. The engine reads what is in it, and says what is wrong.
-    if (f.size > 32_768) return (google.drop(), void (google.problem = "This is not the file from Google."));
-    await google.start({ provider: "gmail", client: await f.text() });
+    if (f.size > 32_768) return void (google.problem = "This is not the file from Google.");
+    // The engine says what is wrong with a file that the browser cannot read.
+    const client = await f.text().catch(() => "");
+    // A slow read of an older choice does not replace the newer one.
+    if (mine === choice) await google.start({ provider: "gmail", client });
   }
 
   // The sign-in starts when the ID is complete, so that the button has its address before the press.

@@ -33,8 +33,8 @@ export class Door {
 
   /** Start a sign-in. The one before it ends, because nobody can open it any more. */
   async start(body: Ask | { again: string }): Promise<void> {
-    const turn = ++this.#turn;
     this.drop();
+    const turn = this.#turn;
     this.busy = true;
     try {
       const at = await post<{ id: string; url: string }>("sign-ins", body);
@@ -55,8 +55,10 @@ export class Door {
     return this.at ? this.start({ again: this.at.id }) : Promise.resolve();
   }
 
-  /** Forget the sign-in of now. */
+  /** Forget the sign-in of now, and one whose start is on its way. */
   drop(): void {
+    this.#turn++;
+    this.busy = false;
     const { at, view } = this;
     if (at && (!view || view.state === "waits")) end(at.id);
     [this.at, this.view, this.problem, this.wrong] = [undefined, undefined, "", ""];

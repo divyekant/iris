@@ -278,6 +278,43 @@ test("an Outlook account starts when the ID is complete, and one directory has i
   await page.close();
 });
 
+test("only the last choice gets a sign-in, also when an older one is slow", async () => {
+  const { engine, api } = doors({ status: status(mine) });
+  const page = await start(DESKTOP, "#/settings/account/new", api);
+  const input = page.locator("input[type=file]");
+  await pane(page, "Choose the file").waitFor();
+  // The browser reads the first file until `slow` ends.
+  await page.evaluate(() => {
+    const text = File.prototype.text;
+    const wait = new Promise((done) => (window.slow = done));
+    File.prototype.text = async function () {
+      if (this.name === "old.json") await wait;
+      return text.call(this);
+    };
+  });
+  await input.setInputFiles({ ...FILE, name: "old.json", buffer: Buffer.from("old") });
+  await page.getByText("old.json").waitFor();
+  await input.setInputFiles({ ...FILE, name: "new.json", buffer: Buffer.from("new") });
+  await link(page, "Sign in at Google").waitFor();
+  await page.evaluate(() => new Promise((done) => (window.slow(), setTimeout(done))));
+  await page.still();
+  assert.deepEqual(page.sent, [["sign-ins", { provider: "gmail", client: "new" }]]);
+  // The ID goes away while its sign-in starts: that sign-in ends, and it has no button.
+  let give;
+  const first = held(new Promise((done) => (give = () => done({ id: `s${++engine.n}`, url: "https://provider.example/old", ends: "2026-11-16T10:05:00Z" }))));
+  api["POST sign-ins"] = () => first;
+  await page.getByText("Outlook", { exact: true }).click();
+  await page.getByLabel("The ID from Microsoft").fill("11111111-2222-3333-4444-555555555555");
+  while (page.sent.length < 2) await page.evaluate(() => new Promise(requestAnimationFrame));
+  await page.getByLabel("The ID from Microsoft").fill("1");
+  await page.getByText("The button comes when the ID is complete.").waitFor();
+  give();
+  await page.still();
+  assert.deepEqual(page.sent.at(-1), ["sign-ins/s2/cancel", {}]);
+  assert.equal(await link(page, "Sign in at Microsoft").count(), 0);
+  await page.close();
+});
+
 test("an IMAP account says what is missing, and forgets the password after it", async () => {
   const full = { address: "a@b.example", server: "imap.b.example", port: "", password: "x" };
   assert.equal(words.lacks(full), undefined);
