@@ -1,7 +1,7 @@
 // The search of Find. The list follows each letter: one request at a time, and always the words of
 // now. The words stay when the person opens another place, and a page load forgets them.
 import { get, own, type Matter } from "../api";
-import { beside, FIRST, isQuestion, kept, MOST, topics, wanted, type Hits } from "./find";
+import { beside, FIRST, isQuestion, joined, kept, MOST, steady, topics, wanted, type Hits } from "./find";
 import type { Thing } from "./brief";
 import { change } from "./motion";
 import { nav, pick } from "./nav.svelte.ts";
@@ -50,7 +50,7 @@ class Seek {
   shown = $derived(any(this.#last) || this.done ? this.#last : this.#full);
   hits = $derived(this.shown.messages.slice(0, this.rows));
   /** What stands beside the mails: the topics, then the jobs and the things. */
-  others = (hits: Hits, now?: Date): Thing[] => [...this.topics, ...kept(hits, now)];
+  others = (hits: Hits, now?: Date): Thing[] => steady([...this.topics, ...kept(hits, now)], this.stood);
   /** There are more topics, jobs or things than the list shows. */
   #over = $derived(!!this.shown.things?.next || !!this.shown.jobs?.next || this.others(this.shown).length > beside(this.rows));
   /** There are more mails, topics, jobs or things than the list shows, and "Show more" brings them. */
@@ -103,6 +103,8 @@ class Seek {
         } catch (e) {
           next = { ...next, error: own(e), status: (e as { status?: number }).status ?? 0 };
         }
+        // After "Show more", what the person sees stays, also when the request fails.
+        if (this.stood.length && this.#last.q === q) next = { ...next, ...joined(next, this.#last, this.stood, limit) };
       }
       // An answer for older words shows too: the list follows the hand of the person.
       if (this.text.trim()) change(() => ((this.#last = next), any(next) && (this.#full = next)));
