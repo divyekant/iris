@@ -119,6 +119,18 @@ export function ended(stopped: EndedMail[] = [], sent: EndedMail[] = [], now = n
   const rows = (mails: EndedMail[], say: (m: EndedMail) => string) => mails.map((m) => ((row) => ({ ...row, sub: `${say(m)}, ${ago(m.at, now)}. ${row.sub}` }))(mail(m)));
   return [{ name: STOPPED, things: rows(stopped, how), over: true }, { name: SENT, things: rows(sent, () => "Sent"), over: true }];
 }
+/**
+ * The groups of the Outbox with each mail in one group. The three answers come one after the other, so one of them can be old. A mail
+ * that left stays gone. A mail that stopped can wait again, so the answer with the mails that wait has the word before the one with
+ * the mails that stopped.
+ */
+export function once(waits: Group[], over: Group[]): Group[] {
+  const of = (groups: Group[]) => new Set(groups.flatMap((g) => g.things.map((t) => t.id)));
+  const sent = of(over.filter((g) => g.name === SENT));
+  const left = (g: Group, ...before: Set<string>[]) => ({ ...g, things: g.things.filter((t) => !before.some((ids) => ids.has(t.id))) });
+  const still = waits.map((g) => left(g, sent)).filter((g) => g.things.length);
+  return [...still, ...over.map((g) => (g.name === SENT ? g : left(g, sent, of(still))))];
+}
 /** The same mails in one list. */
 export const leaving = (box: Outbox, now = new Date(), halt = ""): Row[] => outbox(box, now, halt).flatMap((g) => g.things);
 /** The one reason of all mails that are still in this list, or "". It stands one time, above them. */
