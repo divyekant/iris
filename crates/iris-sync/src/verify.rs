@@ -451,12 +451,14 @@ fn repair(
 /// The mirror does not have the bytes of this message: it is "known, not
 /// fetched" again, as in step 6 of the resync. So the status counts it as
 /// missing, and the sync tries it again. The hash stays: the content did not
-/// change, so the clean text and what the person released stay too.
+/// change, so the clean text and what the person released stay too. Messages
+/// of all accounts can share one content file, so each of them forgets it.
 fn forget_content(store: &Store, account: i64, id: &str) -> Result<()> {
     store.write(|tx| {
         tx.execute(
             "UPDATE message SET fetched_at = NULL
-             WHERE account_id = ?1 AND provider_id = ?2 AND gone_at IS NULL",
+             WHERE gone_at IS NULL AND content_sha256 =
+               (SELECT content_sha256 FROM message WHERE account_id = ?1 AND provider_id = ?2)",
             params![account, id],
         )?;
         Ok(())

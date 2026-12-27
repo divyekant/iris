@@ -1072,45 +1072,57 @@ fn per_message(e: &iris_provider::Error) -> bool {
 
 fn record_failure(store: &Store, account: i64, id: &str, e: &Error) -> Result<()> {
     let now = now_ms();
-    log(store, account, "fetch", now, &format!("failed {id}: {e}"))
+    log(store, account, "fetch", now, &failure(id, e))
+}
+
+fn failure(id: &str, e: &Error) -> String {
+    format!("failed {id}: {e}")
 }
 
 /// The one place for a message whose fetch failed: it keeps the time of the
-/// try ([`fetch_missing`]), and the log gets the first failure only. The
-/// message has a row.
+/// try ([`fetch_missing`]), and the log gets the first failure only. The two
+/// are one write, so a stop between them loses no failure. The message has a
+/// row.
 fn fetch_failed(store: &Store, account: i64, id: &str, e: &Error) -> Result<()> {
-    let row: (i64, bool) = store.read(|c| {
-        Ok(c.query_row(
-            "SELECT id, EXISTS (SELECT 1 FROM missing_try t WHERE t.message_id = message.id)
+    let now = now_ms();
+    store.write(|tx| {
+        let (row, first): (i64, bool) = tx.query_row(
+            "SELECT id, NOT EXISTS (SELECT 1 FROM missing_try t WHERE t.message_id = message.id)
              FROM message WHERE account_id = ?1 AND provider_id = ?2",
             params![account, id],
             |r| Ok((r.get(0)?, r.get(1)?)),
-        )?)
-    })?;
-    store.write(|tx| {
+        )?;
         tx.execute(
             "INSERT INTO missing_try(message_id, tried_at) VALUES (?1, ?2)
              ON CONFLICT(message_id) DO UPDATE SET tried_at = excluded.tried_at",
-            params![row.0, now_ms()],
+            params![row, now],
         )?;
+        if first {
+            log_row(tx, account, "fetch", now, &failure(id, e))?;
+        }
         Ok(())
     })?;
-    match row.1 {
-        true => Ok(()),
-        false => record_failure(store, account, id, e),
-    }
+    Ok(())
 }
 
 /// Add one row to `sync_log`.
 fn log(store: &Store, account: i64, kind: &str, started: i64, result: &str) -> Result<()> {
-    store.write(|tx| {
-        tx.execute(
-            "INSERT INTO sync_log(account_id, kind, started_at, ended_at, result)
-             VALUES (?1, ?2, ?3, ?4, ?5)",
-            params![account, kind, started, now_ms(), result],
-        )?;
-        Ok(())
-    })?;
+    Ok(store.write(|tx| Ok(log_row(tx, account, kind, started, result)?))?)
+}
+
+/// [`log`] in the write of the caller.
+fn log_row(
+    c: &rusqlite::Connection,
+    account: i64,
+    kind: &str,
+    started: i64,
+    result: &str,
+) -> rusqlite::Result<()> {
+    c.execute(
+        "INSERT INTO sync_log(account_id, kind, started_at, ended_at, result)
+         VALUES (?1, ?2, ?3, ?4, ?5)",
+        params![account, kind, started, now_ms(), result],
+    )?;
     Ok(())
 }
 

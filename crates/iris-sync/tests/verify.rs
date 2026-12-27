@@ -253,6 +253,60 @@ fn a_repair_fetch_that_fails_is_reported_as_not_repaired() {
     );
 }
 
+/// Two accounts can have the same mail, so they share its content file.
+#[test]
+fn a_damaged_file_is_missing_for_each_account_that_shares_it() {
+    let (fake, store, account) = synced("v-shared-accounts", 28, 50);
+    let id = FakeGmail::id_of(3);
+    let sha = sha_of(&store, &id).unwrap();
+    let other = store.add_account("gmail", "other@example.com").unwrap();
+    let copy = iris_store::NewMessage {
+        provider_id: "copy".into(),
+        thread_provider_id: "copy".into(),
+        content_sha256: Some(sha.clone()),
+        ..Default::default()
+    };
+    store.put_messages(other, &[copy]).unwrap();
+    assert_eq!(missing(&store), 0);
+    std::fs::write(store.content_path(&sha).unwrap(), b"bad").unwrap();
+    let at_fake = fake.clone();
+    let gmail = client(hook_proxy(fake.addr(), "format=raw", move || {
+        at_fake.fail_next(&[400])
+    }));
+    let r = verify(&store, &gmail, account, TOKEN).unwrap();
+    assert_eq!(r.differences, vec![Difference::Unrepaired(id)]);
+    assert_eq!(missing(&store), 2);
+}
+
+/// The time of the try and the first log row are one write: with no row, the
+/// next failure is the first one again.
+#[test]
+fn a_first_failure_is_never_lost_from_the_log() {
+    let (fake, store, account) = synced("v-first-failure", 28, 50);
+    let id = FakeGmail::id_of(3);
+    let path = store.content_path(&sha_of(&store, &id).unwrap()).unwrap();
+    std::fs::write(path, b"bad").unwrap();
+    let sql = |sql: &str| store.write(|tx| Ok(tx.execute_batch(sql)?)).unwrap();
+    sql(
+        "CREATE TRIGGER stop BEFORE INSERT ON sync_log WHEN NEW.kind = 'fetch'
+         BEGIN SELECT RAISE(ABORT, 'stop'); END",
+    );
+    let run = || {
+        let at_fake = fake.clone();
+        let gmail = client(hook_proxy(fake.addr(), "format=raw", move || {
+            at_fake.fail_next(&[400])
+        }));
+        verify(&store, &gmail, account, TOKEN)
+    };
+    let logged = "SELECT count(*) FROM sync_log WHERE kind = 'fetch'";
+    assert!(run().is_err());
+    assert_eq!(count(&store, "SELECT count(*) FROM missing_try"), 0);
+    sql("DROP TRIGGER stop");
+    run().unwrap();
+    assert_eq!(count(&store, "SELECT count(*) FROM missing_try"), 1);
+    assert_eq!(count(&store, logged), 1);
+}
+
 #[test]
 fn a_repair_that_stops_keeps_each_difference_and_the_resync() {
     let (fake, store, account) = synced("v-repair-stop", 29, 50);

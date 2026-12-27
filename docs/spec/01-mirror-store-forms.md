@@ -281,7 +281,8 @@ content:
 8. For each message that is not gone, read its content file and compute the
    SHA-256 hash. A missing file, or a hash that is not `content_sha256`, is a
    difference. Fetch the message again to repair the file. If that fails, the
-   message is "known, not fetched" again (section 4.7), and no reader
+   message, and each other message with this file, also of another account, is
+   "known, not fetched" again (section 4.7), and no reader
    opens the damaged file until a new fetch: the API gives no source and no
    file of the message, understanding and its checks wait, and the export has
    no file for it. A backup copies the file if it is there. If a fetch gets
