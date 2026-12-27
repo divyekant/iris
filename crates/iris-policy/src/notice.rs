@@ -5,7 +5,7 @@
 //! store adds in the transaction of the move. The engine shows each new
 //! notice in the system, and the web client shows each notice that is open.
 
-use iris_store::{Result, Store};
+use iris_store::{Kind, Result, Store};
 use rusqlite::{params, Connection, OptionalExtension};
 
 /// A mail is new for one hour after its fetch.
@@ -79,7 +79,8 @@ pub struct Notice {
 /// after its fetch, for a model `phishing` mark, while the model can read
 /// it (`iris_store::model_can_read!`). The notice of a mail whose
 /// understanding did not finish shows no words of the mail, until it
-/// finishes ([`checked_sql`], [`shown_words`]). Each guard reads the store in the
+/// finishes ([`checked_sql`], [`shown_words`]). A mail that the person is done with, because
+/// a watch had it first, gives no notice. Each guard reads the store in the
 /// transaction that writes the notice. A notice keeps the rule and the
 /// policy version of its time.
 pub fn refresh(store: &Store, now_ms: i64) -> Result<Vec<Notice>> {
@@ -106,6 +107,7 @@ pub fn refresh(store: &Store, now_ms: i64) -> Result<Vec<Notice>> {
                    AND NOT ", iris_store::may_be_hostile!(), "
                    AND NOT ", iris_store::hostile_mail!(), "
                    AND NOT EXISTS (SELECT 1 FROM notice n WHERE n.message_id = m.id)
+                   AND NOT EXISTS (SELECT 1 FROM mail_done d WHERE d.message_id = m.id)
                    AND NOT EXISTS (SELECT 1 FROM message_label ml JOIN label l ON l.id = ml.label_id
                        WHERE ml.message_id = m.id AND l.provider_id IN ('SPAM', 'TRASH'))
                    AND NOT ", iris_store::draft_or_copy!("m"), "
@@ -434,29 +436,51 @@ fn select(conn: &Connection, rest: &str, p: impl rusqlite::Params) -> Result<Vec
     Ok(rows)
 }
 
-/// Marks notice `id` done at `now_ms`. Gives true when this call did it, and
-/// false for a notice that was done already: that one stays as it is, and its
-/// "done" is not a step to take back here. `None` if no notice has the ID.
-pub fn done(store: &Store, id: i64, now_ms: i64) -> Result<Option<bool>> {
+/// Marks notice `id` done at `now_ms`. When it is about a mail, the person is done with
+/// this mail: each watch that has it ends too (`iris_store::end_mail`). Gives what this
+/// call ended. That is nothing for a notice that was done already: it stays as it is, and
+/// its "done" is not a step to take back here. `None` if no notice has the ID.
+pub fn done(store: &Store, id: i64, now_ms: i64) -> Result<Option<Vec<(Kind, i64)>>> {
     store.write(|tx| {
-        let changed = tx.execute(
-            "UPDATE notice SET done_at = ?2 WHERE id = ?1 AND done_at IS NULL",
-            params![id, now_ms],
-        )?;
-        Ok(tx
-            .query_row("SELECT 1 FROM notice WHERE id = ?1", [id], |_| Ok(()))
+        let Some((mail, open)) = tx
+            .query_row(
+                "SELECT message_id, done_at IS NULL FROM notice WHERE id = ?1",
+                [id],
+                |r| Ok((r.get::<_, Option<i64>>(0)?, r.get::<_, bool>(1)?)),
+            )
             .optional()?
-            .map(|()| changed > 0))
+        else {
+            return Ok(None);
+        };
+        Ok(Some(match mail {
+            _ if !open => Vec::new(),
+            Some(mail) => iris_store::end_mail(tx, mail, now_ms)?,
+            None => {
+                tx.execute("UPDATE notice SET done_at = ?2 WHERE id = ?1", [id, now_ms])?;
+                vec![(Kind::Notice, id)]
+            }
+        }))
     })
 }
 
-/// Takes back [`done`]: the notice `id` is open again. False if [`get`] does
-/// not show it. A notice that is open stays as it is.
+/// Takes back [`done`]: the notice `id` is open again, and so is each watch that ended with
+/// it. False if [`get`] does not show it. A notice that is open stays as it is.
 pub fn reopen(store: &Store, id: i64) -> Result<bool> {
     store.write(|tx| {
-        Ok(tx.execute(
-            &format!("UPDATE notice SET done_at = NULL WHERE id = ?1 AND {KNOWN}"),
-            [id],
-        )? > 0)
+        let Some(was) = tx
+            .query_row(
+                &format!("SELECT message_id, done_at FROM notice WHERE id = ?1 AND {KNOWN}"),
+                [id],
+                |r| Ok((r.get::<_, Option<i64>>(0)?, r.get::<_, Option<i64>>(1)?)),
+            )
+            .optional()?
+        else {
+            return Ok(false);
+        };
+        if let (Some(mail), Some(at)) = was {
+            iris_store::reopen_mail(tx, mail, at)?;
+        }
+        tx.execute("UPDATE notice SET done_at = NULL WHERE id = ?1", [id])?;
+        Ok(true)
     })
 }

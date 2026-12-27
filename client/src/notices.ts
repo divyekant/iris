@@ -24,5 +24,8 @@ export type Notice = {
 /** One page of the notices. `count` is the count of all open notices. `next` is the `after` value of the next page. */
 export type NoticePage = { count: number; notices: Notice[]; next: string | null };
 
-/** `changed`: this call did it. False: it was done already, for example in another window. */
-export const doneNotice = (id: string) => post<{ done: string; changed: boolean }>(`notices/${encodeURIComponent(id)}/done`, {});
+/**
+ * `changed`: this call did it. False: it was done already, for example in another window. `ended`: what this call ended. For the person,
+ * a mail is one notice, so each watch that has the mail ends with it, and `reopen` brings them all back.
+ */
+export const doneNotice = (id: string) => post<{ done: string; changed: boolean; ended: string[] }>(`notices/${encodeURIComponent(id)}/done`, {});

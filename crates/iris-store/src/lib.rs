@@ -195,7 +195,8 @@ pub use id::{format_id, parse_id, Kind};
 pub use search::{day_ms, Query};
 pub use tokens::{index_tokens, Token};
 pub use watch::{
-    can_restore_watch, waiting_watch, Watch, ARRIVED, SINCE_MARGIN_MS, TEXT_MAX, WAIT_MAX,
+    can_restore_watch, end_mail, reopen_mail, waiting_watch, Watch, ARRIVED, SINCE_MARGIN_MS,
+    TEXT_MAX, WAIT_MAX,
 };
 
 /// The schema migrations, in order. Item `n` makes `PRAGMA user_version` `n + 1`.
@@ -283,6 +284,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("schema_80.sql"),
     include_str!("schema_81.sql"),
     include_str!("schema_82.sql"),
+    include_str!("schema_83.sql"),
 ];
 
 /// The SQLite settings of specification 1, section 5.2, for each connection,

@@ -21,8 +21,23 @@ type Answer = {
 };
 export const answers: Record<string, Answer> = $state({});
 
-/** What brought the thing of `page` to the brief, in the answers of now. */
-export const toldNow = (page: string): string[] => find(known(), [page])?.told ?? [];
+/** The watches and the notices of now that a mail came with. */
+const came = () => {
+  const { watches = [], notices } = known();
+  return [...watches.filter((w) => w.state === "arrived"), ...(notices?.notices ?? [])];
+};
+/** The mail that a watch or a notice of now came with. */
+export const mailOf = (id: string): string | undefined => came().find((t) => t.id === id)?.message?.id;
+/** The watches and the notices of now that one mail came with. For the person, they are one notice. */
+export const toldOf = (mail: string): string[] => came().filter((t) => t.message?.id === mail).map((t) => t.id);
+/**
+ * What brought the thing of `page` to the brief, in the answers of now. The page of a watch or of a notice is about its
+ * mail, also when the brief has the mail in the row of a task.
+ */
+export function toldNow(page: string): string[] {
+  const mail = mailOf(page);
+  return mail ? toldOf(mail) : (find(known(), [page])?.told ?? []);
+}
 
 /**
  * The person answered the thing of `page`. `version`: the question or the request that the page shows, because the lists can come later. `told`: what ends with it.

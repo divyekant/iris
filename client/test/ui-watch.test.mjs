@@ -502,3 +502,114 @@ test("Done with a mail that came: its row in the brief gets quiet, and Undo brin
   assert.ok(await page.evaluate(async () => (await (await fetch("api/watches")).json()).some((w) => w.id === "w-3")));
   await page.close();
 });
+
+/** An engine with one mail that came for three watches and for the notice of a rule. `page.engine` has what is open, and `sent` each request that changed it. */
+async function oneMail() {
+  const page = await start(DESKTOP, "#/find");
+  await page.clock.install({ time: new Date("2026-11-16T12:00:00Z") });
+  const message = { id: "m-90", thread: "t-90", received: "2026-11-16T09:41:00Z", from: { name: "Consulate Visa Office", address: "visa@consulate.example" }, subject: "Your visa application: decision", labels: ["INBOX"] };
+  const came = (n, text) => ({ id: `w-${n}`, text, created: "2026-11-09T08:00:00Z", state: "arrived", arrived: "2026-11-16T09:42:00Z", message });
+  const waits = (n, text) => ({ id: `w-${n}`, text, created: "2026-11-09T08:00:00Z", state: "waits", arrived: null, message: null });
+  const notice = (n, about) => ({ id: `n-${n}`, rule: n, rule_name: "Visa", title: "Consulate Visa Office", text: about.subject, created: about.received, message: about });
+  const watches = [came(3, "visa from:consulate"), came(2, '"visa application"'), came(1, "embassy"), waits(9, "lease")];
+  const notices = [notice(70, message), notice(71, { ...message, id: "m-91", thread: "t-91", subject: "Opening hours" })];
+  const engine = (page.engine = { ended: [], sent: [], fails: false });
+  const open = (list) => list.filter((x) => !engine.ended.includes(x.id));
+  await page.route(/api\/watches$/, (route) => route.fulfill({ json: open(watches) }));
+  await page.route(/api\/notices(\?|$)/, (route) => route.fulfill({ json: { count: open(notices).length, notices: open(notices), next: null } }));
+  await page.route(/api\/(watches|notices)\/[^/]+\/(remove|done|restore|reopen)(\?|$)/, (route) => {
+    const [id, verb] = new URL(route.request().url()).pathname.split("/").slice(-2);
+    if (engine.fails) return route.fulfill({ status: 500, json: { error: "The store is busy." } });
+    engine.sent.push(`${id} ${verb}`);
+    const mail = ["w-3", "w-2", "w-1", "n-70"];
+    const ended = mail.includes(id) ? open(mail.map((m) => ({ id: m }))).map((m) => m.id) : [id];
+    engine.ended = verb === "restore" || verb === "reopen" ? [] : [...engine.ended, ...ended];
+    return route.fulfill({ json: verb === "remove" ? { removed: id, ended } : { ...notice(70, message), done: verb === "done" && id, changed: true, ended } });
+  });
+  page.rows = (name) => page.getByRole("region", { name: "Brief", exact: true }).getByRole("button", { name });
+  page.to = (hash) => page.goto(page.url().replace(/#.*/, hash));
+  return page;
+}
+const VISA = /Your visa application: decision/;
+
+test("one mail that came for some watches and a rule is one notice: one Done ends all, one Undo keeps all", async () => {
+  const page = await oneMail();
+  const { engine } = page;
+  const main = page.locator("main");
+  await page.to("#/brief");
+  await page.reload();
+  await page.rows(VISA).waitFor();
+  assert.equal(await page.rows(VISA).count(), 1);
+  await page.rows(VISA).click();
+  await main.getByText(/"visa application".*embassy/).first().waitFor();
+  const done = main.getByRole("button", { name: "Done", exact: true });
+  await done.click();
+  await main.getByRole("button", { name: "Undo" }).click();
+  await done.waitFor();
+  await page.clock.runFor(6000);
+  assert.deepEqual(engine.sent, []);
+  // Nothing ended when the engine could not do it, so nothing is lost.
+  engine.fails = true;
+  await done.click();
+  await page.clock.runFor(6000);
+  await page.getByText("Iris could not stop the watch").waitFor();
+  await done.waitFor();
+  engine.fails = false;
+  await done.click();
+  // The watches were over when the mail came, so the words can have a new watch at once. Each page of them has the Undo.
+  await page.to("#/find/w-2");
+  await main.getByRole("button", { name: "Undo" }).waitFor();
+  await field(page).fill("visa from:consulate");
+  await row(page, /Tell me when a new mail matches/).waitFor();
+  await field(page).fill("");
+  const last = page.waitForResponse(/remove\?mail=m-90$/);
+  await page.clock.runFor(6000);
+  await last;
+  assert.deepEqual(engine.sent, ["w-3 remove"]);
+  await page.to("#/brief");
+  await page.rows(/Opening hours/).waitFor();
+  assert.equal(await page.rows(VISA).count(), 0);
+  assert.deepEqual(page.errors, []);
+  await page.close();
+});
+
+test("Done ends also what this window did not read yet: a watch and a notice that came meanwhile", async () => {
+  const page = await oneMail();
+  const { engine } = page;
+  // The lists of this window are from before the two other watches and the notice had the mail.
+  let old = true;
+  await page.route(/api\/watches$/, (route) => (old ? route.fulfill({ json: [{ id: "w-3", text: "visa", created: "2026-11-09T08:00:00Z", state: "arrived", arrived: "2026-11-16T09:42:00Z", message: { id: "m-90", thread: "t-90", received: "2026-11-16T09:41:00Z", from: { name: "Consulate Visa Office", address: "visa@consulate.example" }, subject: "Your visa application: decision", labels: ["INBOX"] } }] }) : route.fallback()));
+  await page.route(/api\/notices(\?|$)/, (route) => (old ? route.fulfill({ status: 503, json: { error: "The store is busy." } }) : route.fallback()));
+  await page.to("#/find/w-3");
+  await page.reload();
+  await page.locator("main").getByRole("button", { name: "Done", exact: true }).click();
+  const last = page.waitForResponse(/remove\?mail=m-90$/);
+  await page.clock.runFor(6000);
+  await last;
+  old = false;
+  assert.deepEqual([engine.sent, engine.ended], [["w-3 remove"], ["w-3", "w-2", "w-1", "n-70"]]);
+  await page.to("#/brief");
+  await page.clock.runFor(60_000);
+  await page.rows(/Opening hours/).waitFor();
+  assert.equal(await page.rows(VISA).count(), 0);
+  await page.close();
+});
+
+test("Done on the page of the notice of a watched mail is one step too, and Undo brings back the watches", async () => {
+  const page = await oneMail();
+  const { engine } = page;
+  const main = page.locator("main");
+  await page.route(/api\/notices\/n-70$/, async (route) => route.fulfill({ json: { id: "n-70", rule: 7, rule_name: "Visa", title: "Consulate Visa Office", text: "Your visa application: decision", created: "2026-11-16T09:41:00Z", message: null, done: engine.ended.includes("n-70") } }));
+  await page.to("#/brief/n-70");
+  await page.reload();
+  await page.rows(VISA).waitFor();
+  await main.getByRole("button", { name: "Done", exact: true }).click();
+  await main.getByRole("button", { name: "Undo" }).waitFor();
+  assert.deepEqual([engine.sent, engine.ended.length], [["n-70 done"], 4]);
+  await page.clock.runFor(60_000);
+  await page.rows(VISA).waitFor({ state: "detached" });
+  await main.getByRole("button", { name: "Undo" }).click();
+  await page.rows(VISA).waitFor();
+  assert.deepEqual(engine.sent, ["n-70 done", "n-70 reopen"]);
+  await page.close();
+});

@@ -11,7 +11,7 @@ import { KEEP, moment, type Live } from "./load.svelte.ts";
 import { change } from "./motion";
 import { nav, open } from "./nav.svelte.ts";
 import { tell } from "./notice.svelte.ts";
-import { settle, toldNow, unsettle } from "./settled.svelte.ts";
+import { mailOf, settle, toldNow, unsettle } from "./settled.svelte.ts";
 import { known } from "./sources";
 
 type As = { is: string; day?: string };
@@ -84,7 +84,7 @@ export function step(page: string, doc: Doc): Pick<Step, "now" | "shows" | "wron
 }
 
 /** What the engine says about an answer. With `changed` false or no `record`, the thing had it already, for example from another window. */
-export type Made = { changed?: boolean; entry?: string; record?: number | null; changeset?: string } | null | undefined;
+export type Made = { changed?: boolean; entry?: string; record?: number | null; changeset?: string; ended?: string[] } | null | undefined;
 
 /** Why a step did not work, for the person. `read`: the page has a newer answer of the engine, so it shows what is true. */
 export function why(error: unknown, otherwise: string, read = false): string {
@@ -154,14 +154,17 @@ export function answer(page: string, said: string, doc: Doc | undefined, work: (
     return next;
   }
   if (steps.get(page)?.now) return undefined;
-  const told = all.filter((id) => id !== page);
+  // The engine ends a notice with all that its mail came with.
+  const told = page.startsWith("n-") ? [] : all.filter((id) => id !== page);
   const over = [page];
-  const ends = async (id: string) => {
-    const made = await (id.startsWith("n-") ? doneNotice(id) : removeWatch(id));
-    over.push(id);
+  const ended = async (step: Promise<unknown>) => {
+    const made = await step;
+    over.push(...((made as Made)?.ended ?? []));
     return made;
   };
-  const end = run(page, "goes", told, doc, work, ends, "Iris could not save your answer. Try again.", as);
+  const mails = new Map(told.map((id) => [id, mailOf(id)]));
+  const ends = (id: string) => ended(id.startsWith("n-") ? doneNotice(id) : removeWatch(id, mails.get(id)));
+  const end = run(page, "goes", told, doc, () => ended(work()), ends, "Iris could not save your answer. Try again.", as);
   settle(page, said, side, end.then(() => over), undefined, all);
   return end;
 }

@@ -6,7 +6,7 @@ import type { Live } from "./load.svelte";
 import { change } from "./motion";
 import { nav, pick } from "./nav.svelte.ts";
 import { tell } from "./notice.svelte.ts";
-import { settle } from "./settled.svelte.ts";
+import { settle, toldOf } from "./settled.svelte.ts";
 
 type Watches = Pick<Live<Watch[]>, "write" | "data" | "since" | "again" | "error">;
 
@@ -19,6 +19,8 @@ export const watching = $state({
   gave: {} as Record<string, string>,
   /** How many stops of each watch are over. A watch can come back, and its next stop is a new step. */
   stops: {} as Record<string, number>,
+  /** The watches that stop with this one, because one mail came for all of them. The first one is the one that the person stopped. */
+  same: {} as Record<string, string[]>,
 });
 
 /**
@@ -99,10 +101,17 @@ export async function start(all: Watches, text: string): Promise<void> {
   if (mine) keep(mine.id);
   else await begin(all, text);
 }
-/** The watch for these words that the person stopped, while the engine still has it. */
+/**
+ * The watch for these words that the person stopped, while the engine still has it. Only a watch that still waited: when its
+ * mail came, it was over before "Done". Then the row of Find offers a new watch, and the page of the old one has the Undo.
+ */
 export const stopping = (all: Watch[], text: string): Watch | undefined => watchFor(all.filter((w) => stopped(w.id, true) === "waits"), text);
 
-const key = (id: string) => `watch:${id}:${watching.stops[id] ?? 0}`;
+/** The name of the stop of a watch. Watches that stop together have one stop, so they end and come back together. */
+function key(id: string): string {
+  const first = watching.same[id]?.[0] ?? id;
+  return `watch:${first}:${watching.stops[first] ?? 0}`;
+}
 /**
  * How far the stop of a watch is, or undefined when the person did not stop it, or when it failed. `there`: the list of
  * the engine has the watch now. After the end of a stop, the list has it only when it came back.
@@ -112,25 +121,40 @@ export function stopped(id: string, there: boolean): "waits" | "runs" | "done" |
   return state === "failed" || (state === "done" && there) ? undefined : state;
 }
 
+/** The other watches that the mail of this one came for. Two searches can find one mail, and that is one notice for the person. */
+export const mates = (all: Watch[], watch: Watch): Watch[] => (watch.message ? all.filter((w) => w.id !== watch.id && w.message?.id === watch.message?.id) : []);
+
 /**
  * Stop a watch. The engine forgets the watch and the mail that came for it, so it gets the step after 5 seconds.
  * Until then, Undo keeps the same watch, and no mail falls in between. A watch that is gone already (another tab, or
  * the command) is stopped too.
+ *
+ * When a mail came, "Done" is the answer to that mail. So the engine ends each watch that has the mail and its notice in
+ * the same step, also those that this window did not read yet. Else the brief would show the mail a second time.
  */
 export function stop(all: Watches, watch: Watch): void {
-  if (stopped(watch.id, true)) return;
-  if (held(key(watch.id))?.state === "done") watching.stops[watch.id] = (watching.stops[watch.id] ?? 0) + 1;
+  const { id } = watch;
+  if (stopped(id, true)) return;
   watching.ended = watch;
+  const group = [watch, ...mates(all.data ?? [], watch).filter((w) => !stopped(w.id, true))].map((w) => w.id);
+  for (const w of group) watching.same[w] = group;
+  if (held(key(id))?.state === "done") watching.stops[id] = (watching.stops[id] ?? 0) + 1;
+  // What this window knows of it. The engine says the rest.
+  let ended = [...new Set([...group, ...(watch.message ? toldOf(watch.message.id) : [])])];
+  const told = ended;
   const work = () =>
-    send(all, async () => (await removeWatch(watch.id), (all.data ?? []).filter((w) => w.id !== watch.id)), (now) => !now.some((w) => w.id === watch.id));
-  const why = (e: unknown) => wrote(e, "stopped the watch", "Try again.");
-  const end = hold(key(watch.id), work, why).then((ok) => {
-    const now = held(key(watch.id));
+    send(all, async () => {
+      ({ ended } = await removeWatch(id, watch.message?.id));
+      return (all.data ?? []).filter((w) => !ended.includes(w.id));
+    }, (now) => !now.some((w) => w.id === id));
+  const over = hold(key(id), work, (e) => wrote(e, "stopped the watch", "Try again.")).then((ok) => {
+    const now = held(key(id));
     if (now?.state === "failed") tell({ text: "Iris could not stop the watch", about: now.why, bad: true });
     if (!ok) throw new Error("The watch stays.");
+    return ended;
   });
   // A mail that came has its row in the brief too.
-  settle(watch.id, watch.state === "arrived" ? "Done" : "You stopped this watch", "done", end);
+  settle(id, watch.state === "arrived" ? "Done" : "You stopped this watch", "done", over, undefined, told);
 }
 /** What the row of a watch says that does not go on. */
 export const ending = (id: string): string => (stopped(id, false) ? "You stopped this watch" : "This watch is over");
