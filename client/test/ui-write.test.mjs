@@ -892,6 +892,59 @@ test("a file that is on its way is a change, so the draft has no delete then", a
   await page.press("Discard");
 });
 
+test("a file on its way and half an address stay when the delete ends", async () => {
+  engine.accounts[0].state = null;
+  for (const [id, begin, kept] of [
+    ["d-102", (page) => {
+      const input = page.target.querySelector("input[type=file]");
+      Object.defineProperty(input, "files", { configurable: true, value: [new window.File(["x"], "offer.pdf")] });
+      input.dispatchEvent(new window.Event("change", { bubbles: true }));
+    }, (f) => f.files.some((x) => x.name === "offer.pdf")],
+    ["d-103", (page) => page.type("to", "dan"), (f) => f.toText === "dan"],
+  ]) {
+    engine.drafts[id] = [200, { ...DRAFT, draft: id }];
+    trash(id);
+    const [drop, page] = [engine.drop, await open(`write/${id}`)];
+    let answer, came;
+    engine.file = new Promise((r) => (came = r));
+    engine.drop = async (...a) => (a[0] === "delete" && (await new Promise((r) => (answer = r))), drop(...a));
+    await page.press("Delete draft");
+    await until(() => answer);
+    begin(page);
+    answer();
+    await until(() => notice()?.text === "The draft is in the trash of your mailbox");
+    came([200, { sha256: "cc", name: "offer.pdf", type: "application/pdf", size: 1 }]);
+    await page.says("This draft is in the trash of your mailbox.");
+    await until(() => store(id) && kept(store(id)));
+    undo();
+    await until(() => (page.flushSync(), page.field("to")));
+    await page.press("Discard");
+    page.destroy();
+  }
+});
+
+test("after a lost answer, the delete goes away while Iris cannot change the mailbox", async () => {
+  engine.accounts[0].state = null;
+  engine.drafts["d-104"] = [200, { ...DRAFT, draft: "d-104" }];
+  const { again } = await load("/src/ui/load.svelte.ts");
+  const page = await open("write/d-104");
+  trash("d-104");
+  const { drop } = engine;
+  engine.drop = (...a) => (drop(...a), Promise.reject(new TypeError("Failed to fetch")));
+  await page.press("Delete draft");
+  await page.says("Iris does not know if this page did it. To get an Undo, press “Delete draft” again.");
+  const before = engine.accounts;
+  for (const state of ["read_only", "needs_sign_in"]) {
+    engine.accounts = before.map((a) => (`a-${a.id}` === DRAFT.account ? { ...a, state } : a));
+    await again("status");
+    await until(() => (page.flushSync(), !page.button("Delete draft")));
+    assert.ok(!page.target.textContent.includes("press “Delete draft”"));
+    engine.accounts = before;
+    await again("status");
+    await until(() => (page.flushSync(), page.button("Delete draft")));
+  }
+});
+
 test("with words of yours, the draft page has only Discard, and it deletes no draft", async () => {
   engine.drafts["d-82"] = [200, { ...DRAFT, draft: "d-82" }];
   const page = await open("write/d-82");

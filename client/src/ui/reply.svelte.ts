@@ -209,7 +209,7 @@ export class Reply implements Mailed {
   /** What the person must know before the first word. `tell` of the answers. */
   readonly tell = $derived.by(() => {
     if (!this.start) return this.at?.start?.error || this.at?.status.error || "";
-    if (this.shut) return `${this.shut.why}${this.#unsure ? " Iris does not know if this page did it. To get an Undo, press “Delete draft” again." : ""}${this.#body.trim() ? " Your words here did not leave." : ""}`;
+    if (this.shut) return `${this.shut.why}${this.#unsure ? ` Iris does not know if this page did it.${this.#blocked ? "" : " To get an Undo, press “Delete draft” again."}` : ""}${this.#body.trim() ? " Your words here did not leave." : ""}`;
     if (this.#blocked) return `${this.#blocked}${this.#body.trim() ? " Your words stay." : ""}`;
     if (this.going) return "";
     return this.at?.outbox.data?.sending.on === false ? `Sending is off, so your mail waits in the Outbox. To turn it on, run ${iris("sending on")}.` : "";
@@ -739,8 +739,11 @@ export class Reply implements Mailed {
     tell({ text: "Your words are gone", about: this.opened && "The draft stays as it was", undo });
   }
   /** The person sees the draft as it is, and Iris can change its mailbox, so the page can delete it. With words of the person here, "Discard" takes only these away. */
-  readonly whole = $derived.by(() => (this.#unsure || !!this.words)
-    && !this.#busy && !this.adding && this.#asDraft && !FIELDS.some((f) => this.people[f].text));
+  readonly whole = $derived.by(() => (this.#unsure || !!this.words) && !this.#blocked && !this.#busy && this.#bare);
+  /** The form has nothing of the person: no change, no file on its way, and no address that is not whole. */
+  get #bare(): boolean {
+    return this.#asDraft && !this.adding && !FIELDS.some((f) => this.people[f].text);
+  }
   /** No answer came to a delete. The step stays, also when the draft is in the trash now: the same delete again gives the way back. */
   #unsure = $state(false);
   /**
@@ -774,7 +777,7 @@ export class Reply implements Mailed {
       await this.#renew().catch(() => {});
     }
     // The person can write while the engine works. These words stay, and the page says that the draft is away.
-    const mine = !this.#asDraft;
+    const mine = !this.#bare;
     change(() => {
       this.deleting = false;
       if (!done) this.#wrong = wrong;
