@@ -21,7 +21,9 @@ an open draft, and must attach it again.
 
 1. The engine deletes each attachment file that no live reference names
    and that is older than a keep period.
-2. A file that a live draft or a live action names is never deleted.
+2. A file that a live action names is never deleted. A file that a draft row
+   names stays while the mirror has the draft, and an apply can always make it
+   again (section 5).
 3. A file that the person uploaded and did not submit yet stays for the
    keep period.
 
@@ -32,11 +34,8 @@ an open draft, and must attach it again.
   live place (section 1), because no new action can name it and the
   account never signs in again. An open action of the account keeps its
   files through its args until it is decided.
-- A draft that the person deleted at the provider. The store does not
-  record the deletion: an apply finds it only as "the draft is gone" and
-  denies the action. So its draft row stays live, and its files stay.
-  This is a known limit (issue #1094): it costs disk, never a
-  file.
+- The files of the content before a change (`ledger.pre`) of a draft that is
+  gone. They stay (issue #1428): it costs disk, never a file.
 - A limit on the size of the folder.
 - A setting for the keep period.
 
@@ -50,7 +49,7 @@ A file is live when its SHA-256 is in one of these places:
 |---|---|
 | `changeset_action.args`, `$.attachments[*].sha256`, of a `draft` action whose state is open: `NULL` (a draft revision), `proposed`, `in_review`, `approved` or `held` | The apply reads each file. |
 | `ledger.post`, `$.content.attachments[*].sha256`, of a ledger row in the state `writing` | Recovery makes the same bytes again (send spec, section 4, step 2). |
-| `draft.content`, `$.content.attachments[*].sha256`, of a draft row with `sent_at IS NULL` and `foreign_at IS NULL`, of an account that is not `removing` or `removed` | The client can edit the draft. The edit submits a new `draft` action with the same entries, and its apply reads the files. |
+| `draft.content`, `$.content.attachments[*].sha256`, of a draft row with `sent_at IS NULL` and `foreign_at IS NULL`, of an account that is not `removing` or `removed`, while the mirror has the draft: a live message of the account, from its address, with the `Message-ID` of the row and the label `DRAFT` or `TRASH` | The client can edit the draft. The edit submits a new `draft` action with the same entries, and its apply reads the files. |
 | `ledger.pre`, `$.draft.content.attachments[*].sha256`, of a draft change entry (`ops.call` is `drafts.update`, `undo` is `inverse`, state `applied` or `failed`) of a draft row with `sent_at IS NULL` and `foreign_at IS NULL`, of an account that is not `removing` or `removed` | The undo of the change makes the old content again, and its apply reads the files (draft change spec). The view `ledger_can_undo` is not used: a held send or an open change hides the undo only for a time. So the files stay until the draft is sent, becomes foreign or goes. A later change can make an undo impossible and still keep its files: this costs disk, never a file. |
 
 The JSON of these places is input that Iris does not control: `iris
@@ -117,6 +116,15 @@ of an action that names it, the apply denies the action, and the person
 attaches the file again. This happens only for a file that the client
 held for 30 days or more.
 
+### 5. A file that the cleanup deleted too early
+
+The mirror can be wrong: a changed draft can get a new ID, and a sync can be
+late. So `iris-apply` reads a file at one place. When the folder does not have
+the file, or has other bytes, it takes the file from `draft.raw`, the message of
+a draft row that names it, and checks the SHA-256 and the size. An apply also
+writes it to the folder again, so the undo of the change has it. A read of the
+draft page writes nothing (`docs/specs/2026-12-27-delete-a-draft.md`, section 6).
+
 ## Options not chosen
 
 - A reference count column for each file: each writer of `args`,
@@ -135,7 +143,9 @@ No library applies: the change is a store query and a file delete.
 |---|---|---|
 | A file that an open `draft` action names (a revision, `approved`) | Kept, at any age | `only_old_dead_files_go` |
 | A file that a ledger row in `writing` names | Kept | `only_old_dead_files_go` |
-| A file that an unsent draft row names | Kept | `only_old_dead_files_go` |
+| A file that an unsent draft row names, while the mirror has the draft, also in the trash | Kept | `only_old_dead_files_go`, `the_files_of_a_gone_draft_go` |
+| A file that only a draft row names, and the draft is gone in the mirror | Deleted when old | `the_files_of_a_gone_draft_go` |
+| The draft is live, and its file is gone or damaged in the folder | The page offers the change, and the apply writes the file again | `a_change_finds_the_files_in_the_draft_row` |
 | A file that only a decided action, a sent draft or a foreign draft names | Deleted when old | `only_old_dead_files_go` |
 | A new file that nothing names | Kept until old | `only_old_dead_files_go` |
 | An upload of the same bytes while the cleanup runs | The file stays | `an_upload_makes_a_file_new` |

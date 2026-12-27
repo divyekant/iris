@@ -1678,10 +1678,11 @@ async fn post_notice_done(
     Path(id): Path<String>,
     _: NoBody,
 ) -> Result<Response> {
-    let Some(changed) = notice_done(&s, &id, now_ms())? else {
+    let Some(ended) = notice_done(&s, &id, now_ms())? else {
         return Ok(not_found());
     };
-    Ok(Json(serde_json::json!({ "done": id, "changed": changed })).into_response())
+    let changed = !ended.is_empty();
+    Ok(Json(serde_json::json!({ "done": id, "changed": changed, "ended": ended })).into_response())
 }
 
 async fn get_outbox(
@@ -2030,15 +2031,24 @@ async fn post_watch(
     Ok((StatusCode::CREATED, Json(new)).into_response())
 }
 
+/// `mail` is the mail of the watch that the person saw.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SeenQuery {
+    mail: Option<String>,
+}
+
 async fn post_watch_remove(
     State(s): State<Arc<Store>>,
     Path(id): Path<String>,
+    q: std::result::Result<Query<SeenQuery>, QueryRejection>,
     _: NoBody,
 ) -> Result<Response> {
-    if !remove_watch(&s, &id, Some(now_ms()))? {
+    let ended = watch::end_watch(&s, &id, Some(now_ms()), query(q)?.mail.as_deref())?;
+    if ended.is_empty() {
         return Ok(not_found());
     }
-    Ok(Json(serde_json::json!({ "removed": id })).into_response())
+    Ok(Json(serde_json::json!({ "removed": id, "ended": ended })).into_response())
 }
 
 /// Bring back a watch that the person removed (card R6-41).

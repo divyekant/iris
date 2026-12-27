@@ -379,7 +379,7 @@ test("a code in Find has its copy button, and goes away at its minute", async ()
   await page.route("**/api/items?form=conversation*", async (route) => {
     await page.waitForResponse(/items\?limit=30/);
     // The clock waits for each open request, so the test says that it holds this one.
-    await held(page.clock.runFor(20_000));
+    await held(page.clock.runFor(16_000));
     await route.fulfill({ json: { items: [], next: null } });
   });
   await page.route("**/api/items?limit=30", async (route) => {

@@ -485,7 +485,7 @@ pub(crate) fn change(
         .ok()
         .and_then(|v| serde_json::from_value::<iris_compose::Content>(v["content"].clone()).ok())
     {
-        Some(content) => iris_apply::has_files(store, &content)
+        Some(content) => iris_apply::has_files(store, c, &content)
             .map_err(|e| rusqlite::Error::ToSqlConversionFailure(e.to_string().into()))?,
         None => false,
     };

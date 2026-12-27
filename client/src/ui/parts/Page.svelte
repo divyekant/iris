@@ -284,11 +284,13 @@
       padding: 20px 20px var(--room);
     }
     .strip {
+      /* The room of the number. It grows with the text of the browser, as long as the arrow back and the dots of More fit beside it. */
+      --number: min(4.5rem, 124px);
       position: relative;
       z-index: 3;
       display: grid;
       flex: none;
-      /* The way back keeps its name as long as the number, its two arrows (152px) and More have their room. The place on the way
+      /* The way back keeps its name as long as the number, its two arrows (80px) and More have their room. The place on the way
          stands in the middle of the window, or in the middle of what is left. */
       grid-template-columns: minmax(max-content, 1fr) minmax(0, auto) minmax(0, 1fr);
       align-items: center;
@@ -300,7 +302,7 @@
       flex-wrap: wrap;
       align-content: flex-start;
       justify-self: start;
-      max-width: calc(100vw - 164px);
+      max-width: calc(100vw - 92px - var(--number));
       overflow: hidden;
     }
     .strip .back > :global(svg) {
@@ -313,8 +315,23 @@
     }
     .strip .more {
       grid-column: 3;
+      /* What the arrow back, the place on the way and the sides leave. */
+      display: flex;
+      max-width: calc(100vw - 136px - var(--number));
       margin: 0;
       justify-self: end;
+    }
+    /* With a larger text of the browser, the word can have no room. It goes under the line, and the dots say it alone. */
+    .strip .more > :global(.btn) {
+      flex-wrap: wrap;
+      align-content: flex-start;
+      justify-content: flex-end;
+      max-width: 100%;
+      height: 44px;
+      overflow: hidden;
+    }
+    .strip .more > :global(.btn > svg) {
+      height: 44px;
     }
     /* No place on a way: the name of the way back has the room. */
     .strip:not(:has(.spot)) {
@@ -322,7 +339,7 @@
     }
     .strip:has(.spot):has(.more) {
       /* 44px: the arrow alone keeps its target when the letters of More are wide, as on a computer with no Inter. */
-      grid-template-columns: minmax(44px, max-content) minmax(152px, 1fr) max-content;
+      grid-template-columns: minmax(44px, max-content) minmax(calc(80px + var(--number)), 1fr) max-content;
     }
     .strip:not(:has(.spot)) .back,
     .strip:has(.more) .back {
@@ -357,7 +374,7 @@
       align-items: center;
       justify-content: center;
       column-gap: 4px;
-      min-width: 72px;
+      min-width: var(--number);
       height: 1.25rem;
       margin: 0 -4px;
       overflow: hidden;

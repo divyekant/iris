@@ -1,9 +1,12 @@
 // The words of the band (client/src/ui/trouble.ts): one band for each state, and never a calm word too early.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { readdirSync, readFileSync } from "node:fs";
 import { load } from "./mount.mjs";
 
-const { trouble } = await load("/src/ui/trouble.ts");
+const { parts, trouble } = await load("/src/ui/trouble.ts");
+const { folder } = await load("/src/access.svelte.ts");
+const { signIn } = await load("/src/format.ts");
 const { SIGN_IN, SIGN_IN_FAILED, SIGN_IN_RETRY, UNREACHABLE } = await load("/src/api.ts");
 const NOW = new Date("2026-11-16T10:05:00Z");
 const calm = { stopped: false, since: null, live: 0, busy: false, known: true, busyAction: "" };
@@ -72,8 +75,23 @@ test("each reason of the API has a sentence and a command that exists", () => {
   for (const [problem, command] of [[UNREACHABLE, "iris service install"], [SIGN_IN, "iris open"], [SIGN_IN_FAILED, "iris open"], [SIGN_IN_RETRY, undefined]]) {
     const t = say({ problem });
     assert.notEqual(t.title, problem);
-    assert.equal(t.text.split("`")[1], command);
+    // A page can show these words with no band, so they have no command: it would not have the folder.
+    assert.doesNotMatch(problem, /\biris [a-z]/);
+    assert.equal(parts(t.text)[1], command);
   }
+  // The person can stop the work also while the engine does not answer.
+  assert.equal(parts(say({ problem: UNREACHABLE }).text)[3], "iris stop");
+  // Another data folder is in each command, also in the short words of the phone.
+  folder("--data '/srv/my mail'");
+  const commands = (t) => [t.text, t.short ?? t.text].map((words) => parts(words).filter((_, i) => i % 2));
+  for (const [state, ...want] of [[{ problem: UNREACHABLE }, "service install", "stop"], [{ problem: SIGN_IN }, "open"], [{ problem: SIGN_IN_FAILED }, "open"]])
+    assert.deepEqual(commands(say(state)), Array(2).fill(want.map((words) => `iris --data '/srv/my mail' ${words}`)));
+  for (const wanted of ["stop", "resume"]) assert.ok(parts(say({ known: false, wanted, problem: UNREACHABLE }).text).includes(`iris --data '/srv/my mail' ${wanted}`));
+  assert.equal(signIn({ provider: "imap", address: "-a@x.example" }).command, "iris --data '/srv/my mail' account add-imap -- -a@x.example");
+  // A folder can have each character.
+  folder("--data '/srv/a`b'");
+  assert.equal(parts(say({ problem: UNREACHABLE }).text)[1], "iris --data '/srv/a`b' service install");
+  folder("");
   // A new reason still shows.
   assert.equal(say({ problem: "Something new." }).title, "Something new.");
 });
@@ -90,4 +108,17 @@ test("a fault of the page itself has words for the person, and not for a program
     }
     assert.equal(own(fault), "Iris got an answer that this page cannot read.");
   }
+});
+
+// Invariant: each command that a page shows goes through `iris(...)`, so it has the folder of this engine (issue 1273).
+test("no page has a command of Iris as plain words", () => {
+  const src = new URL("../src/", import.meta.url);
+  const verbs = "account|sending|mirror|service|open|stop|resume|serve|model|job|policy|backup|undo|review|status";
+  const plain = [];
+  for (const file of readdirSync(src, { recursive: true }).filter((f) => /\.(ts|svelte)$/.test(f))) {
+    const code = readFileSync(new URL(file, src), "utf8").replace(/<!--[^]*?-->|\/\*[^]*?\*\/|^\s*\/\/.*$/gm, "");
+    // The start of a string or of a `Command`, or "run iris ..." in a sentence.
+    for (const [found] of code.matchAll(new RegExp(`(["'\`]|[Rr]un |with )iris (${verbs})\\b.{0,20}`, "g"))) plain.push(`${file}: ${found}`);
+  }
+  assert.deepEqual(plain, []);
 });
