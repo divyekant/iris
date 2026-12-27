@@ -722,6 +722,55 @@ pub fn near_copy(domain: &str, known: &str) -> bool {
     }
 }
 
+/// Local parts that many domains have, so an equal one proves nothing.
+const ROLES: [&str; 14] = [
+    "admin", "billing", "contact", "hello", "help", "hi", "hr", "info", "mail", "office", "sales",
+    "service", "support", "team",
+];
+
+/// True when the local part of `addr` names a role (`info@`), not a person.
+pub fn is_role(addr: &str) -> bool {
+    addr.split_once('@')
+        .is_some_and(|(local, _)| ROLES.contains(&local))
+}
+
+/// True when a person can take `addr` for `known`: two addresses in lower
+/// case that are not equal (issue 1261). Two rules:
+/// - The same local part (no role), and domains with the same name label
+///   (`acme.co`, `acme.com` and `mail.acme.com`), that are near copies
+///   ([`near_copy`]), or whose name labels of 4 characters or more differ by
+///   one edit.
+/// - The same domain, and local parts that differ only by a dot, a hyphen, an
+///   underscore or look-alike characters, or, at 5 characters or more, by one
+///   edit. A difference only in the digits is a series (`team1`, `team2`).
+///
+/// This rule only says more about an address that has a warning already. It
+/// is wider than [`near_copy`], which decides that mail is hostile.
+pub fn looks_like(addr: &str, known: &str) -> bool {
+    let (Some((a, da)), Some((b, db))) = (addr.rsplit_once('@'), known.rsplit_once('@')) else {
+        return false;
+    };
+    if da != db {
+        let (x, y) = (names(da), names(db));
+        let (x, y) = (x.last(), y.last());
+        return a == b
+            && !is_role(addr)
+            && (near_copy(da, db)
+                || x.zip(y).is_some_and(|(x, y)| {
+                    x == y || (x.len().min(y.len()) >= 4 && one_edit(x, y))
+                }));
+    }
+    let plain = |s: &str| s.replace(['.', '-', '_'], "");
+    let (p, q) = (plain(a), plain(b));
+    let letters = |s: &str| s.replace(|c: char| c.is_ascii_digit(), "");
+    a != b
+        && (p == q
+            || (fold(&p) == fold(&q) && letters(&p) != letters(&q))
+            || (p.chars().count().min(q.chars().count()) >= 5
+                && one_edit(&p, &q)
+                && letters(&p) != letters(&q)))
+}
+
 /// Hosting suffixes under which each name has another owner, so each one
 /// is a public suffix (as in the public suffix list).
 const HOSTED: [&str; 34] = [
@@ -926,6 +975,38 @@ mod tests {
         ];
         for (d, k) in no {
             assert!(!near_copy(d, k), "{d} {k}");
+        }
+    }
+
+    #[test]
+    fn an_address_that_a_person_takes_for_another_one_looks_like_it() {
+        for (a, b) in [
+            ("dana@acme.co", "dana@acme.com"),
+            ("dana@mail.acme.com", "dana@acme.com"),
+            ("dana@acne.com", "dana@acme.com"),
+            ("dana@acme-pay.com", "dana@acme.com"),
+            ("dana@gmial.com", "dana@gmail.com"),
+            ("dana.lee@acme.com", "danalee@acme.com"),
+            ("dana.1ee@acme.com", "dana.lee@acme.com"),
+            ("priay@acme.com", "priya@acme.com"),
+            ("jörgen@acme.com", "jorgen@acme.com"),
+        ] {
+            assert!(looks_like(a, b), "{a} {b}");
+            assert!(looks_like(b, a) || a.contains("-pay"), "{b} {a}");
+        }
+        for (a, b) in [
+            ("dana@acme.com", "dana@acme.com"),
+            ("dana@acme.com", "dana@example.org"),
+            ("info@acme.co", "info@acme.com"),
+            ("team1@acme.com", "team2@acme.com"),
+            ("dan@acme.com", "ian@acme.com"),
+            ("dana@abc.com", "dana@abd.com"),
+            ("dana@acme.com", "priya@acme.com"),
+            ("dana", "dana@acme.com"),
+            ("dana@acme.github.io", "lee@acme.github.io"),
+        ] {
+            assert!(!looks_like(a, b), "{a} {b}");
+            assert!(!looks_like(b, a), "{b} {a}");
         }
     }
 }

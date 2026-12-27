@@ -60,7 +60,9 @@
       <Input label="USD for 1 million tokens that it reads" kind="number" bind:value={() => form.price("price_in"), (v) => form.put("price_in", v)} why={why("price")} />
       <Input label="USD for 1 million tokens that it writes" kind="number" bind:value={() => form.price("price_out"), (v) => form.put("price_out", v)} />
     </div>
-    <p class="note">{form.kept ? "Iris counts with these prices. Change them only if they are wrong." : "Iris does not know the price of this model. The provider shows it on its page."}</p>
+    <p class="note">{form.known ? "Iris counts with these prices. Change them only if they are wrong." : "Iris does not know the price of this model. The provider shows it on its page."}</p>
+  {:else if form.correctable}
+    <p class="get"><Btn label="Correct the price" tiny act={() => form.correct()} /></p>
   {/if}
 {:else if form.by === "anthropic"}
   <p class="note">Iris starts with the model that costs the least to read a usual mail. You can change it after the test.</p>
