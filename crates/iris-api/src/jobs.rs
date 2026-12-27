@@ -26,6 +26,9 @@ pub struct JobPage {
     /// A working job with no session has `null`. The job document itself
     /// stays as the schema gives it.
     pub sessions: Map<String, Value>,
+    /// The day of each job that the person set aside, by job ID, also of a
+    /// job that is not on this page (`crate::later`).
+    pub away: Map<String, Value>,
 }
 
 fn job_error(e: iris_job::Error) -> Error {
@@ -118,6 +121,7 @@ fn page_and_sessions(
         jobs: jobs.iter().map(iris_job::job_json).collect(),
         next,
         sessions,
+        away: crate::later::away(c, "'j'", crate::now_ms())?,
     })
 }
 
