@@ -207,6 +207,7 @@ at most 256 KiB, at most 50 addresses).
 
 | A recipient that looks like two addresses | The first one in the conversation, newest mail first, else one that you wrote to | `a_recipient_that_stands_for_another_address_says_which_one` |
 | The person adds a second address, and the one that it looks like gets the mail too | No warning | same test |
+| A stranger with a similar address writes into the conversation, and the reply goes only to the stranger | `new_recipient`, with the other address of the conversation | `a_stranger_in_the_conversation_gets_the_hint` |
 | An address with no `@` | `looks_like` is false | `an_address_that_a_person_takes_for_another_one_looks_like_it` |
 | An address of old mail that is not valid (`dana@acme-.com`) | It is never the other address (`iris_compose::check_address`) | `an_address_that_is_not_valid_is_no_suggestion` |
 | A mailbox with many sent mails | The check reads each address that you wrote to one time, by the primary key. It reads your sent mails only when two addresses look alike | `the_check_of_the_addresses_does_not_read_each_sent_mail` |

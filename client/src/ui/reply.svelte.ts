@@ -626,7 +626,8 @@ export class Reply implements Mailed {
       const now = this.at?.start?.data ?? this.start;
       if (now) this.begin(now);
       if (!lost) this.#flags = flags;
-      this.#fresh = unique([...this.#fresh, ...(e.body?.new_recipients ?? [])]);
+      // The newest answer decides: an address can be known since the one before.
+      if (flags.length) this.#fresh = e.body?.new_recipients ?? [];
       if (flags.length) this.#alike = Object.fromEntries((e.body?.alike ?? []).map((a) => [a.address.toLowerCase(), a.like]));
       // With no answer, the engine can have the mail. The same words have the same key.
       if (lost) this.#wrong = "Iris does not know if it took the mail. Press Send again with the same words: Iris sends it only once.";

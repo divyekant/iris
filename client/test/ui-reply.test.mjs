@@ -198,6 +198,16 @@ test("a warning says which address the person can have meant, for a new address 
   page.words("Hi you two");
   await page.press("Send");
   for (const pair of ["lena@acme.example is not in this conversation, but lena@ortiz.example is.", "dana@acme.exampel is not in this conversation, but dana@acme.example is."]) await page.says(pair);
+  // Each answer decides again who is new: Dana was new before, and the sync found your mail to Dana.
+  answer({ flags: ["new_recipient"], new_recipients: ["lena@acme.example", "dana@acme.exampel"], alike: [] });
+  page.words("Hi all");
+  await page.press("Send");
+  await page.says("You never wrote to ");
+  answer({ flags: ["new_recipient", "outside_thread"], new_recipients: ["lena@acme.example"], alike: [{ address: "dana@acme.exampel", like: "dana@acme.example" }] });
+  page.words("Hi everyone");
+  await page.press("Send");
+  await page.says("You never wrote to lena@acme.example.");
+  await page.says("dana@acme.exampel is not in this conversation, but dana@acme.example is.");
   page.destroy();
 });
 

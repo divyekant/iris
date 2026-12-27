@@ -80,8 +80,9 @@ const KNOWN: &str = "WITH RECURSIVE known(a) AS (
 /// Each recipient of `content` that looks like another address that gets no
 /// copy of the mail:
 /// - You never wrote to it, and it looks like an address that you wrote to,
-///   or, for a recipient that is not in the conversation, like an address of
-///   the conversation ([`looks_like`]).
+///   or like an address of the conversation ([`looks_like`]), also when it is
+///   in the conversation itself: a stranger with a similar address can write
+///   into it.
 /// - You wrote to it before, it is not in the conversation of `action`, and
 ///   an address of the conversation looks like it, has the same local part (no
 ///   role), or has a name with the same first word.
@@ -146,7 +147,7 @@ pub fn alikes(c: &Connection, action: i64, account: &str, content: &Content) -> 
         }
     }
     drop(rows);
-    for o in open.values_mut().filter(|o| o.in_thread) {
+    for o in open.values_mut().filter(|o| o.in_thread && !o.new) {
         o.like = None;
     }
     // Only an address that you never wrote to reads the people that you wrote

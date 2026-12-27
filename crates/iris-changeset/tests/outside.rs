@@ -914,6 +914,41 @@ fn sent_mail(s: &Store, to: &str) {
     .unwrap();
 }
 
+/// A stranger with a similar address writes into the conversation. A reply to
+/// the stranger names the address that it looks like. A person that you wrote
+/// to and that is in the conversation gets no hint.
+#[test]
+fn a_stranger_in_the_conversation_gets_the_hint() {
+    let dir = TempDir::new("alike-stranger");
+    let s = store(&dir);
+    s.put_messages(
+        1,
+        &[NewMessage {
+            provider_id: "g8".into(),
+            thread_provider_id: "gt1".into(),
+            internal_date: Some(8),
+            header: Header {
+                from_addr: Some("priya@examp1e.com".into()),
+                to_addrs: Some(OWNER.into()),
+                message_id_hdr: Some("<g8@x.org>".into()),
+                ..Default::default()
+            },
+            ..Default::default()
+        }],
+    )
+    .unwrap();
+    let stranger = "priya@examp1e.com";
+    let known = "priya@example.com";
+    assert_eq!(
+        alike(&s, "t-1", &[stranger], &[]),
+        [(stranger.to_string(), known.to_string(), true)]
+    );
+    // Both get the mail: nobody is left out.
+    assert_eq!(alike(&s, "t-1", &[stranger, known], &[]), []);
+    sent_mail(&s, stranger);
+    assert_eq!(alike(&s, "t-1", &[stranger], &[]), []);
+}
+
 /// An address of old mail that no mail can go to is never the one that you
 /// meant: not one that you wrote to, and not one of the conversation.
 #[test]
