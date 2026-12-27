@@ -887,7 +887,8 @@ export class Reply implements Mailed {
     const shut = this.opened || this.#target() === id ? shutBy(draft) : undefined;
     if (shut?.why !== this.#shut?.why) change(() => (this.#shut = shut));
     this.#watch();
-    if (draft && this.#draft?.draft === id) this.#draft = { ...this.#draft, version: draft.version };
+    // The form of an opened draft always names that draft, also when it could not change before (it was in the trash). Else, Send makes a second one.
+    if (draft && (this.opened || this.#draft?.draft === id)) this.#draft = { draft: id, account: draft.account, version: draft.version };
     // A draft that cannot leave any more takes the newer words too, if the person can delete it and wrote nothing here.
     if (!draft || (!draft.change && !(shut?.idle && this.#bare))) return;
     const next = formOf(draft);

@@ -900,6 +900,27 @@ test("the reason of a delete that the engine refuses stands on the page, also wh
   }
 });
 
+test("in a new window, kept words change the draft that came back, and make no second one", async () => {
+  engine.accounts[0].state = null;
+  // The draft was in the trash, or it could not change for another reason, when this window opened it.
+  for (const [id, before] of [["d-303", { change: null, trashed: true }], ["d-304", { change: null }]]) {
+    engine.drafts[id] = [200, { ...DRAFT, draft: id, ...before }];
+    store(id, { account: DRAFT.account, to: DRAFT.to, cc: [], bcc: [], files: [], subject: DRAFT.subject, body: "My own words", key: "k", sig: "", flags: [] });
+    const page = await open(`write/${id}`);
+    await until(() => (page.flushSync(), page.button("Discard")));
+    assert.ok(!page.button("Send"));
+    engine.drafts[id] = [200, { ...DRAFT, draft: id }];
+    // The page of a draft in the trash looks again by itself.
+    if (!before.trashed) (await open(`write/${id}`)).destroy();
+    await until(() => (page.flushSync(), page.field("body")?.value === "My own words"));
+    sent = [];
+    await page.press("Send");
+    const { path, body } = await until(() => sent[0]);
+    assert.deepEqual([path, body.draft, body.version, body.body], ["write", id, version(DRAFT), "My own words"]);
+    page.destroy();
+  }
+});
+
 test("no draft page offers a delete before Iris knows the state of the account", async () => {
   const before = engine.accounts;
   for (const [id, more] of [["d-106", {}], ["d-107", { change: null, newer_mail: true }]]) {
