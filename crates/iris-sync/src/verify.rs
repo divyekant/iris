@@ -349,14 +349,19 @@ fn compare(
     // Step 8: the bytes of each message that is not gone, page by page. A
     // message that changed during verify is left out: Gmail can have
     // deleted it. After an error that stops each fetch (network, sign-in),
-    // no more fetches start, and each bad file stays a difference.
+    // no more fetches start, and each bad file stays a difference. The hash
+    // is empty for a message that is not fetched, also if its file is there.
     let mut stop: Option<Error> = None;
     each_page(
         store,
-        "SELECT m.provider_id, coalesce(m.content_sha256, ''), t.provider_id
-         FROM message m JOIN thread t ON t.id = m.thread_id
-         WHERE m.account_id = ?1 AND m.provider_id > ?2 AND m.gone_at IS NULL
-         ORDER BY m.provider_id LIMIT ?3",
+        concat!(
+            "SELECT m.provider_id, coalesce(",
+            iris_store::content_sha!("m"),
+            ", ''), t.provider_id
+             FROM message m JOIN thread t ON t.id = m.thread_id
+             WHERE m.account_id = ?1 AND m.provider_id > ?2 AND m.gone_at IS NULL
+             ORDER BY m.provider_id LIMIT ?3"
+        ),
         account,
         |id, sha, thread| {
             if content_ok(store, &sha) {
@@ -383,9 +388,10 @@ fn compare(
                     stop = Some(e);
                 }
             }
-            let fixed =
-                !sha.is_empty() && content_ok(store, &sha) || fetched_now(store, account, &id)?;
-            report.push(if fixed {
+            if content_ok(store, &sha) {
+                file_is_back(store, account, &id, &sha)?;
+            }
+            report.push(if fetched_now(store, account, &id)? {
                 Difference::Content(id)
             } else {
                 Difference::Unrepaired(id)
@@ -473,6 +479,21 @@ fn forget_content(store: &Store, sha: &str) -> Result<()> {
     Ok(())
 }
 
+/// A fetch of another message repaired the file `sha` of this message, which
+/// was fetched when verify came to it. So Iris has its bytes again, also if its
+/// own fetch failed.
+fn file_is_back(store: &Store, account: i64, id: &str, sha: &str) -> Result<()> {
+    store.write(|tx| {
+        tx.execute(
+            "UPDATE message SET fetched_at = ?4 WHERE account_id = ?1 AND provider_id = ?2
+             AND content_sha256 = ?3 AND fetched_at IS NULL",
+            params![account, id, sha, now_ms()],
+        )?;
+        Ok(())
+    })?;
+    Ok(())
+}
+
 /// Up to 8 other messages (not gone) with the content file `sha`.
 fn sharing(store: &Store, account: i64, sha: &str, id: &str) -> Result<Vec<(String, String)>> {
     Ok(store.read(|c| {
@@ -486,11 +507,15 @@ fn sharing(store: &Store, account: i64, sha: &str, id: &str) -> Result<Vec<(Stri
     })?)
 }
 
-/// True if the message now has a content file with its hash.
+/// True if the message is fetched and its content file has its hash.
 fn fetched_now(store: &Store, account: i64, id: &str) -> Result<bool> {
     let sha: Option<String> = store.read(|c| {
         Ok(c.query_row(
-            "SELECT content_sha256 FROM message WHERE account_id = ?1 AND provider_id = ?2",
+            concat!(
+                "SELECT ",
+                iris_store::content_sha!("m"),
+                " FROM message m WHERE m.account_id = ?1 AND m.provider_id = ?2"
+            ),
             params![account, id],
             |r| r.get(0),
         )?)

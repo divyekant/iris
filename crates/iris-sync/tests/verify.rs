@@ -278,18 +278,26 @@ fn a_damaged_file_is_missing_for_each_account_that_shares_it() {
         })
         .unwrap();
     assert_eq!(missing(&store), 0);
-    std::fs::remove_file(store.content_path(&sha).unwrap()).unwrap();
+    let path = store.content_path(&sha).unwrap();
+    let raw = std::fs::read(&path).unwrap();
+    std::fs::remove_file(&path).unwrap();
     let at_fake = fake.clone();
     let gmail = client(hook_proxy(fake.addr(), "format=raw", move || {
         at_fake.fail_next(&[400])
     }));
     let r = verify(&store, &gmail, account, TOKEN).unwrap();
-    assert_eq!(r.differences, vec![Difference::Unrepaired(id)]);
+    assert_eq!(r.differences, vec![Difference::Unrepaired(id.clone())]);
     assert_eq!(missing(&store), 2);
     // So the backup knows that the file is not there, also for the mail that
     // is gone.
     let dest = data_dir("v-shared-accounts-copy");
     assert_eq!(store.backup(&dest).unwrap().files, 49);
+    // The other account gets the file again. The mail of the first account is
+    // still missing, and the next verify gets it.
+    assert_eq!(store.put_content(&raw).unwrap(), sha);
+    let r = verify(&store, &client(fake.base_url()), account, TOKEN).unwrap();
+    assert_eq!(r.differences, vec![Difference::Content(id)]);
+    assert_eq!(missing(&store), 1);
 }
 
 /// A provider can give other bytes for the same mail (Graph writes the MIME
@@ -556,6 +564,8 @@ fn a_shared_content_file_is_repaired_by_the_other_message() {
     let r = verify(&store, &gmail, account, TOKEN).unwrap();
     assert_eq!(r.differences, vec![Difference::Content(first)]);
     assert_eq!(std::fs::read(&path).unwrap(), raw);
+    // Both messages have their bytes, so none is missing.
+    assert_eq!(missing(&store), 0);
 }
 
 #[test]
