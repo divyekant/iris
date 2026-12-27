@@ -1283,6 +1283,17 @@ fn the_brief_counts_one_row_for_each_thread() {
     };
     // The task, the new sender and the conversation. The watch found the mail of the task.
     assert_eq!(waits(), 3);
+    // A mail of the conversation changed the task and the item of the new sender. Their
+    // threads are the ones that made them, so the conversation keeps its row.
+    for made_by in [2, 3] {
+        l.exec(&format!(
+            "UPDATE item SET doc = json_insert(doc, '$.sources[#]',
+                 json('{{\"message\":\"m-1\",\"thread\":\"t-1\",\"role\":\"update\",\"quote\":\"q\"}}'))
+              WHERE form = 'commitment' AND id IN
+                (SELECT item_id FROM item_source WHERE message_id = {made_by} AND role = 'origin')"
+        ));
+        assert_eq!(waits(), 3, "the item of mail {made_by} changed");
+    }
     for (message, row) in [(1, "conversation"), (2, "new sender"), (3, "task")] {
         notice(message);
         assert_eq!(waits(), 3, "a notice of the mail of the {row}");

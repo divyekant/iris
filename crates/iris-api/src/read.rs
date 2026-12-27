@@ -1599,9 +1599,10 @@ pub fn brief(store: &Store, now: i64) -> Result<Brief> {
 /// each item of `you_owe`, each sender at the gate, and each conversation, notice
 /// and arrived watch whose mail thread has no row yet. A client reads at most 200
 /// of each, so it cannot count the others itself: two of them can be about one
-/// thread. A thread has a row when it is the origin of an item of `you_owe`,
-/// when one of the [`crate::gate::GATE_ITEMS`] items that the gate gives for a
-/// sender names it, or when it has a conversation. After that, two notices or
+/// thread. A thread has a row when it is the origin of an item of `you_owe` or of
+/// one of the [`crate::gate::GATE_ITEMS`] items that the gate gives for a sender,
+/// or when it has a conversation. A mail of another thread can change an item, and
+/// that thread keeps its own row. After that, two notices or
 /// watches of one mail are one row. Of a mail that is gone, each one is a row: the
 /// lists give no mail for them, so a client cannot know that two had the same one.
 /// `promised` and `senders` are the counts of the first two, `owe` and `talks`
@@ -1625,11 +1626,9 @@ fn waits(
             "WITH {gate},
              taken(thread) AS MATERIALIZED (
                SELECT json_extract(s.value, '$.thread')
-                 FROM (SELECT doc FROM item WHERE {owe}) i, json_each(i.doc, '$.sources') s
-                WHERE json_extract(s.value, '$.role') = 'origin'
-               UNION
-               SELECT json_extract(s.value, '$.thread')
-                 FROM given i, json_each(i.doc, '$.sources') s),
+                 FROM (SELECT doc FROM item WHERE {owe} UNION ALL SELECT doc FROM given) i,
+                      json_each(i.doc, '$.sources') s
+                WHERE json_extract(s.value, '$.role') = 'origin'),
              talk(thread) AS MATERIALIZED (
                SELECT DISTINCT coalesce(json_extract(doc, '$.thread'), 'v-' || id)
                  FROM item WHERE {talks}),
