@@ -2437,11 +2437,13 @@ fn account_add_outlook(
 /// The mail address in `text`, for the command and for the page. The space
 /// around it does not count: a copied address can have some. An address is one
 /// name, one `@` and one domain, with no character that has a meaning in an
-/// address header. The domain can be one word (`me@mailhost`) and each part can
-/// have letters that are not ASCII: a private server can have both.
+/// address header. The domain can be one word (`me@mailhost`), for a private
+/// server. An address has only ASCII, as in the mail that Iris writes
+/// (`iris_compose::check_address`): a domain with other letters has a form in
+/// ASCII (`xn--`), and with one form there is one account.
 fn mail_address(text: &str) -> Result<&str, String> {
     let address = text.trim();
-    let ok = |c: char| !c.is_whitespace() && !c.is_control() && !"<>()[],;:\"\\@".contains(c);
+    let ok = |c: char| c.is_ascii_graphic() && !"<>()[],;:\"\\@".contains(c);
     let part = |p: &str| p.split('.').all(|w| !w.is_empty() && w.chars().all(ok));
     match address.split_once('@') {
         Some((name, domain)) if part(name) && part(domain) => Ok(address),
@@ -2768,6 +2770,11 @@ mod tests {
             ("me@", None),
             ("a@@b", None),
             ("me@mailhost", Some("me@mailhost")),
+            (
+                "me@xn--mnchen-3ya.example",
+                Some("me@xn--mnchen-3ya.example"),
+            ),
+            ("me@m\u{fc}nchen.example", None),
         ] {
             assert_eq!(mail_address(text).ok(), address, "{text:?}");
         }
@@ -2790,7 +2797,7 @@ mod tests {
             for p in parts {
                 assert!(!p.is_empty() && !p.contains(".."), "{text:?}");
                 assert!(!p.starts_with('.') && !p.ends_with('.'), "{text:?}");
-                assert!(p.chars().all(|c| "aé.".contains(c)), "{text:?}");
+                assert!(p.chars().all(|c| "a.".contains(c)), "{text:?}");
             }
         }
         let read = |host, port, user| {

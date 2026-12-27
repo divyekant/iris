@@ -222,6 +222,8 @@ impl Program {
             .arg(dir)
             .env("IRIS_TEST_GMAIL_URL", gmail)
             .env("IRIS_TEST_TOKEN_URI", tokens)
+            // The fake IMAP server has no TLS.
+            .env("IRIS_TEST_IMAP_PLAIN", "1")
             .stderr(Stdio::piped())
             .spawn()
             .unwrap();
@@ -337,4 +339,36 @@ fn the_program_syncs_at_once_after_a_sign_in() {
     for secret in [common::REFRESH, common::CLIENT_SECRET] {
         assert!(!log.contains(secret), "{log}");
     }
+}
+
+/// A new password never meets the connection of the old one: the engine opens
+/// a new connection at once, and not when the server closes the old one.
+#[test]
+fn a_new_password_starts_a_new_connection() {
+    let fake = FakeImap::start(Caps::ALL);
+    let dir = common::data_dir("page-password");
+    let p = Program::start(&dir, "http://127.0.0.1:1", "http://127.0.0.1:1");
+    let logins = || {
+        let all = fake.commands();
+        all.iter()
+            .filter(|c| c.contains("AUTHENTICATE") || c.contains("LOGIN"))
+            .count()
+    };
+    let body = json!({
+        "address": "me@example.org", "host": "127.0.0.1", "port": fake.addr().port(),
+        "user": USER, "password": PASSWORD,
+    });
+    let (status, v) = p.page.call("POST /api/accounts/imap", body);
+    assert_eq!(status, 200, "{v}");
+    // One connection of the check, and one of the sync.
+    until("the first sync", || logins() == 2);
+    std::thread::sleep(Duration::from_secs(3));
+    assert_eq!(logins(), 2, "{:?}", fake.commands());
+    let line = format!("POST /api/accounts/{}/password", v["account"]);
+    let (status, v) = p.page.call(&line, json!({ "password": PASSWORD }));
+    assert_eq!(status, 200, "{v}");
+    until("a new connection", || logins() == 4);
+    std::thread::sleep(Duration::from_secs(3));
+    assert_eq!(logins(), 4, "{:?}", fake.commands());
+    assert!(!p.end().contains(PASSWORD));
 }

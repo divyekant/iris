@@ -404,17 +404,21 @@ fn replace_token(store: &Store, account: i64, sealed: &[u8], next: &[u8]) -> Res
     })?)
 }
 
-/// Read the sealed sign-in of `account`: the client, the refresh token, and
-/// the sealed value itself.
-fn load_grant(store: &Store, account: i64) -> Result<(Client, Secret, Vec<u8>, bool)> {
-    let sealed: Option<Vec<u8>> = store.read(|c| {
+/// The sealed sign-in of `account`, if it has one.
+fn stored_sign_in(store: &Store, account: i64) -> Result<Option<Vec<u8>>> {
+    Ok(store.read(|c| {
         Ok(
             c.query_row("SELECT token FROM account WHERE id = ?1", [account], |r| {
                 r.get(0)
             })?,
         )
-    })?;
-    let sealed = sealed.ok_or(Error::NeedsSignIn)?;
+    })?)
+}
+
+/// Read the sealed sign-in of `account`: the client, the refresh token, and
+/// the sealed value itself.
+fn load_grant(store: &Store, account: i64) -> Result<(Client, Secret, Vec<u8>, bool)> {
+    let sealed = stored_sign_in(store, account)?.ok_or(Error::NeedsSignIn)?;
     let grant: Grant = serde_json::from_slice(&store.unseal(&sealed)?)
         .map_err(|_| iris_store::Error::Key("the stored sign-in is not valid"))?;
     let client = Client::from_json(grant.client.get().as_bytes())?;
@@ -515,9 +519,12 @@ pub struct Worker {
     got: Instant,
     /// The sealed sign-in that gave `token`.
     sealed: Vec<u8>,
-    /// The sealed sign-in that the last sync used, also after this worker
-    /// put the next refresh token in it.
-    synced: Vec<u8>,
+    /// The sealed sign-in of the person that this worker is for, also after
+    /// the worker put the next refresh token in it. `None` for a caller that
+    /// does not use [`Worker::run`]. [`Worker::run`] ends when the store has
+    /// another one, and the engine starts a new worker: so a new password or a
+    /// new server never meets a connection of the old sign-in.
+    signed_in: Option<Vec<u8>>,
 }
 
 impl Worker {
@@ -547,7 +554,7 @@ impl Worker {
             token: None,
             got: Instant::now(),
             sealed: Vec::new(),
-            synced: Vec::new(),
+            signed_in: None,
         }
     }
 
@@ -608,7 +615,7 @@ impl Worker {
             &mut self.token,
             &mut self.got,
             &mut self.sealed,
-            &mut self.synced,
+            &mut self.signed_in,
         )
     }
 
@@ -629,7 +636,7 @@ impl Worker {
         let first = self.access()?;
         let (store, account, uri) = (&self.store, self.account, self.test_token_uri.as_deref());
         let (token, got, sealed) = (&mut self.token, &mut self.got, &mut self.sealed);
-        let synced = &mut self.synced;
+        let signed_in = &mut self.signed_in;
         // The error of the last renewal. A refusal by Google marks the
         // account in `access`; any other error keeps the account.
         let mut renew_error: Option<Error> = None;
@@ -638,7 +645,7 @@ impl Worker {
             // memory goes, and the stored sign-in gives a new one.
             let mut renew = || {
                 *token = None;
-                match access(store, account, uri, token, got, sealed, synced) {
+                match access(store, account, uri, token, got, sealed, signed_in) {
                     Ok(t) => {
                         renew_error = None;
                         Some(t.expose().to_string())
@@ -688,22 +695,20 @@ impl Worker {
     }
 
     /// Sync and run the apply step each [`SYNC_EVERY`], or at the end of
-    /// the next hold if it comes first, or at once after a new sign-in,
-    /// until the account leaves the list of [`sync_accounts`]. Each error
-    /// goes to standard error.
+    /// the next hold if it comes first, until the account leaves the list of
+    /// [`sync_accounts`] or the person signs in again. Each error goes to
+    /// standard error.
     pub fn run(mut self) {
         // False after an early wake for a written mail: the turn runs only
         // the apply step, and the sync keeps its time.
         let mut sync = true;
         let mut until = Instant::now();
-        let mut tried = None;
         loop {
             if sync {
-                // Read before the sync, so a sign-in during it wakes the
-                // next one.
-                tried = self.stored_sign_in();
                 self.sync_turn();
-                self.synced = self.sealed.clone();
+                if self.signed_in_again() {
+                    return;
+                }
             }
             // Read before the step, so a mark that commits during the step wakes the next one.
             // With no read, no early wake: the turn keeps its normal time.
@@ -715,25 +720,25 @@ impl Worker {
             }
             let end = Instant::now() + wait(next, now_ms());
             until = if sync { end } else { until.min(end) };
-            sync = self.pause(until, seen, &tried);
+            sync = self.pause(until, seen);
+            if self.signed_in_again() {
+                return;
+            }
         }
     }
 
     /// Sleep until `until`, and look each [`WAKE_EVERY`] for a send mark of
     /// the write view newer than `seen` (docs/specs/2026-11-17-write.md,
-    /// section 7, and for a new sign-in of the person. Gives true if the
-    /// next turn syncs: false only if a new mark woke the thread early.
-    fn pause(&self, until: Instant, seen: i64, tried: &Option<Vec<u8>>) -> bool {
+    /// section 7), and for a new sign-in of the person. Gives false if the
+    /// next turn does not sync: a new mark woke the thread early.
+    fn pause(&self, until: Instant, seen: i64) -> bool {
         loop {
             let left = until.saturating_duration_since(Instant::now());
             if left.is_zero() {
                 return true;
             }
             std::thread::sleep(left.min(WAKE_EVERY));
-            // The last sync did not use this sign-in. If it tried and could
-            // not, the next try waits for the normal time.
-            let now = self.stored_sign_in();
-            if now.is_some() && now != *tried && now.as_ref() != Some(&self.synced) {
+            if self.signed_in_again() {
                 return true;
             }
             if matches!(iris_changeset::written_since(&self.store, seen), Ok(true)) {
@@ -742,19 +747,12 @@ impl Worker {
         }
     }
 
-    /// The sealed sign-in of the account in the store. `None` also if the
-    /// read failed.
-    fn stored_sign_in(&self) -> Option<Vec<u8>> {
-        self.store
-            .read(|c| {
-                Ok(c.query_row(
-                    "SELECT token FROM account WHERE id = ?1",
-                    [self.account],
-                    |r| r.get(0),
-                )?)
-            })
-            .ok()
-            .flatten()
+    /// True if the store has a newer sign-in of the person than the one that
+    /// this worker is for. False if the read fails: the next look decides.
+    fn signed_in_again(&self) -> bool {
+        self.signed_in.is_some()
+            && stored_sign_in(&self.store, self.account)
+                .is_ok_and(|now| now.is_some() && now != self.signed_in)
     }
 
     fn sync_turn(&mut self) {
@@ -822,7 +820,7 @@ fn access(
     token: &mut Option<AccessToken>,
     got: &mut Instant,
     sealed_now: &mut Vec<u8>,
-    synced: &mut Vec<u8>,
+    signed_in: &mut Option<Vec<u8>>,
 ) -> Result<Secret> {
     // An IMAP account: the token of each call is the sealed password. It
     // has no refresh, so a refusal is a refusal (`Worker::call`).
@@ -882,8 +880,8 @@ fn access(
                         return Ok(r.access.token);
                     }
                     // The same sign-in with its next token.
-                    if *synced == kept {
-                        *synced = next.clone();
+                    if signed_in.as_ref() == Some(&kept) {
+                        *signed_in = Some(next.clone());
                     }
                     kept = next;
                 }
@@ -1121,6 +1119,9 @@ impl Engine {
             if self.workers.contains_key(&account) {
                 continue;
             }
+            // Read before the server and the user: with a sign-in between the
+            // two reads, the worker ends at its first look.
+            let signed_in = stored_sign_in(&self.store, account)?;
             let mail = match provider_for(&self.store, account, &self.gmail) {
                 Ok(m) => m,
                 Err(e) => {
@@ -1128,12 +1129,13 @@ impl Engine {
                     continue;
                 }
             };
-            let worker = Worker::boxed(
+            let mut worker = Worker::boxed(
                 self.store.clone(),
                 mail,
                 account,
                 self.test_token_uri.clone(),
             );
+            worker.signed_in = signed_in;
             let handle = std::thread::Builder::new()
                 .name(format!("sync-{account}"))
                 .spawn(move || worker.run())
@@ -1208,6 +1210,21 @@ impl Engine {
         Ok(started)
     }
 
+    /// True if a worker ended and its account is in `accounts`, the list of
+    /// [`sync_accounts`]: the person signed in again. The order of the end and
+    /// the sign-in does not count, because each worker that ended is seen here
+    /// one time. A worker that panicked waits for the next normal tick.
+    fn worker_ended(&mut self, accounts: &[i64]) -> bool {
+        let ended = self.workers.iter().filter(|(_, w)| w.is_finished());
+        let ended: Vec<i64> = ended.map(|(account, _)| *account).collect();
+        let mut again = false;
+        for account in ended {
+            let ok = self.workers.remove(&account).map(JoinHandle::join);
+            again |= matches!(ok, Some(Ok(()))) && accounts.contains(&account);
+        }
+        again
+    }
+
     /// Run [`Engine::tick`] each [`SYNC_EVERY`] until the process ends, and
     /// at once when the person signs in to an account: the first copy starts
     /// while the person looks at the page.
@@ -1225,7 +1242,8 @@ impl Engine {
                 let Ok(now) = sync_accounts(&self.store) else {
                     continue;
                 };
-                if seen.is_some_and(|s| now.iter().any(|a| !s.contains(a))) {
+                let ended = self.worker_ended(&now);
+                if ended || seen.is_some_and(|s| now.iter().any(|a| !s.contains(a))) {
                     break;
                 }
                 // An account that left the list is new when it comes back.
@@ -1261,6 +1279,45 @@ fn ran_out(got: Instant, expires_at: Instant, now: Instant) -> bool {
 #[cfg(test)]
 mod token_tests {
     use super::*;
+
+    /// A sign-in that comes while the worker of the account ends starts a new
+    /// worker at the next look, in each order of the two.
+    #[test]
+    fn a_worker_that_ends_starts_again_if_its_account_is_in_the_list() {
+        let dir = std::env::temp_dir().join(format!("iris-worker-ended-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let store = Arc::new(Store::open(&dir).unwrap());
+        let mut engine = Engine::new(store, iris_gmail::Config::default(), None);
+        let start = |engine: &mut Engine| {
+            let (end, wait) = std::sync::mpsc::channel::<bool>();
+            let work = std::thread::spawn(move || assert!(wait.recv().unwrap(), "a panic"));
+            engine.workers.insert(7, work);
+            end
+        };
+        let ended = |engine: &Engine| {
+            while !engine.workers[&7].is_finished() {
+                std::thread::yield_now();
+            }
+        };
+        // The person signs in while the old worker still runs.
+        let end = start(&mut engine);
+        assert!(!engine.worker_ended(&[7]));
+        end.send(true).unwrap();
+        ended(&engine);
+        assert!(engine.worker_ended(&[7]));
+        assert!(!engine.worker_ended(&[7]), "one time");
+        // The worker ends first. Then the account is new in the list.
+        let end = start(&mut engine);
+        end.send(true).unwrap();
+        ended(&engine);
+        assert!(!engine.worker_ended(&[]));
+        assert!(!engine.workers.contains_key(&7));
+        // A panic does not start the worker again each second.
+        let end = start(&mut engine);
+        end.send(false).unwrap();
+        ended(&engine);
+        assert!(!engine.worker_ended(&[7]));
+    }
 
     #[test]
     fn only_a_usable_token_at_its_end_ran_out() {

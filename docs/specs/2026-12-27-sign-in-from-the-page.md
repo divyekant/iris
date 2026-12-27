@@ -187,6 +187,10 @@ time to check it, and then saves the account. Only one IMAP check runs at a time
 second one gets 409. The checks of the address, the server and the port are those of
 the command, and the connection has TLS always.
 
+A new sign-in of an account (each provider) ends the sync thread of the account, and
+the engine starts a new one with the new sign-in and a new connection. So the first
+sync does not wait for the server to close the old connection.
+
 ### 7. The page
 
 The steps of "Add an account" stay. The last step changes from a command to this:
