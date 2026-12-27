@@ -88,7 +88,7 @@ export const WAYS: Way[] = [
     ],
     end: "Microsoft can say that it did not check the publisher. That is normal, because the app is yours.",
     last: `Run this command, and sign in to Microsoft. For an app of only one directory, add --tenant with the ID of the directory. ${AWAY}`,
-    command: ({ id }) => iris(`account add-outlook ${part(id, "client ID")}`),
+    command: ({ id, tenant = "" }) => iris(`account add-outlook ${tenant.trim() ? `--tenant=${shellArg(tenant.trim())} ` : ""}${part(id, "client ID")}`),
   },
   {
     value: "imap",

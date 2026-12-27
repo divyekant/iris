@@ -46,6 +46,8 @@ test("the command that connects a mailbox is safe for a shell", () => {
   assert.equal(typed("outlook"), "iris account add-outlook <client ID>");
   assert.equal(typed("imap"), "iris account add-imap --host <server> <address>");
   assert.equal(typed("outlook", { id: " 12-ab " }), "iris account add-outlook 12-ab");
+  assert.equal(typed("outlook", { id: "12-ab", tenant: " 34-cd " }), "iris account add-outlook --tenant=34-cd 12-ab");
+  assert.equal(typed("outlook", { id: "12-ab", tenant: "-a;b" }), "iris account add-outlook --tenant='-a;b' 12-ab");
   assert.equal(typed("imap", { address: "me@post.example", server: "imap.post.example" }), "iris account add-imap --host imap.post.example me@post.example");
   assert.equal(typed("imap", { address: "-me@post.example", server: "a b" }), "iris account add-imap --host 'a b' -- -me@post.example");
   const at = { address: "me@post.example", server: "imap.post.example" };
@@ -327,6 +329,10 @@ test("an Outlook account starts when the ID is complete, and one directory has i
     ["sign-ins", { provider: "outlook", client_id: app, tenant: directory }],
   ];
   assert.deepEqual(page.sent, all);
+  // The command has all that you typed.
+  await pane(page, "Use a command instead").click();
+  await page.getByText(`iris account add-outlook --tenant=${directory} ${app}`).waitFor();
+  await pane(page, "Do it in this page instead").click();
   // A look at another page starts nothing again.
   await row(page, /^Time zone/).click();
   await row(page, /^Add an account/).click();
