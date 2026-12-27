@@ -1,4 +1,4 @@
-//! The part of migration 82 that needs more than SQL (issue 1251).
+//! The part of migration 83 that needs more than SQL (issue 1251).
 
 use rusqlite::Connection;
 

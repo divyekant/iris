@@ -3276,7 +3276,7 @@ fn a_second_step_with_nothing_to_change_counts_the_mail_as_back() {
     }
 }
 
-/// Migration 82 on a store of version 81: an undo that made its entry `undone`
+/// Migration 83 on a store of version 82: an undo that made its entry `undone`
 /// with a skipped message in the inbox, or with a message in the trash, is
 /// undoable again. An entry stays `undone` if the message is in place, if the
 /// person moved it to the inbox later, or if the undo was taken back. The rules
@@ -3321,7 +3321,7 @@ fn an_old_undo_that_ended_too_early_can_go_on() {
             applied(b.apply(b.approved("inbox", &ms, PERSON)));
         }
 
-        // The state that version 81 left.
+        // The state that version 82 left.
         let first = b.entry(steps[0]);
         let triggers = |c: &rusqlite::Connection| -> iris_store::Result<Vec<String>> {
             let mut st =
@@ -3337,14 +3337,14 @@ fn an_old_undo_that_ended_too_early_can_go_on() {
                      WHERE id = ?1 AND state = 'applied'",
                     [entry, first],
                 )?;
-                tx.execute_batch("DROP TABLE ledger_undo_in_place; PRAGMA user_version = 81;")?;
+                tx.execute_batch("DROP TABLE ledger_undo_in_place; PRAGMA user_version = 82;")?;
                 Ok(())
             })
             .unwrap();
         if case == "taken back" {
             b.store
                 .write(|tx| {
-                    tx.execute_batch(include_str!("../../iris-store/src/schema_82.sql"))?;
+                    tx.execute_batch(include_str!("../../iris-store/src/schema_83.sql"))?;
                     Ok(())
                 })
                 .unwrap();
@@ -3381,7 +3381,7 @@ fn an_old_undo_that_ended_too_early_can_go_on() {
     }
 }
 
-/// Migration 82: an old step 2 with no saved read counts as back only if the
+/// Migration 83: an old step 2 with no saved read counts as back only if the
 /// mirror has the message in place.
 #[test]
 fn an_old_second_step_keeps_its_message_back() {
@@ -3412,7 +3412,7 @@ fn an_old_second_step_keeps_its_message_back() {
         b.store
             .write(|tx| {
                 tx.execute_batch("DROP TABLE ledger_undo_in_place;")?;
-                tx.execute_batch(include_str!("../../iris-store/src/schema_82.sql"))?;
+                tx.execute_batch(include_str!("../../iris-store/src/schema_83.sql"))?;
                 Ok(())
             })
             .unwrap();

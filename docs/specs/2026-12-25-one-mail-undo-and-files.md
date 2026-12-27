@@ -68,14 +68,14 @@ archive the second mail (an unknown result), the next undo finds no `INBOX` and 
 `TRASH` on it,
 its step 2 saves that read, and the mail is back.
 
-Migration 82 writes the rows for each older step 2 that is `applied`, and for each
+Migration 83 writes the rows for each older step 2 that is `applied`, and for each
 mail that a recovery listed as `skipped`. The old state alone is not evidence,
 because the old step 2 also ended `applied` for a mail that it skipped or that it
 read in the trash. So the migration writes a row only if the mirror has the mail
 with no `INBOX` and no `TRASH`: these labels are the last read at the provider.
 
 An older whole undo could make its entry `undone` with a mail that is not back.
-Migration 82 gives such an entry its state before the undo again, so the person can
+Migration 83 gives such an entry its state before the undo again, so the person can
 undo it. It does this only if the undo was not taken back, and the mirror has such a
 mail in the trash, or in the inbox after a skip that the ledger shows. A mail in the
 inbox with no skip is there because the person moved it later: that move stays. This is the only step back of a
@@ -258,7 +258,7 @@ For all other input, the safe result is a 4xx answer with no write, or a list wi
 | The undo of a part undo (the mail is archived again) | The mail is not back, and the person can take it back again | `the_undo_of_a_part_makes_the_mail_undoable` |
 | Step 2 of a part undo of a `trash` fails after some of its mails | A mail with `done` in step 2 is back. Each other mail is not back, and a new part undo archives it | `a_failed_second_step_keeps_the_mail_undoable` |
 | A different action changes the mail between the two steps of the undo of a `trash` | The mail is back only if step 2 read it out of the inbox and out of the trash. Else the entry keeps its undo | `a_skipped_second_step_does_not_count_the_mail_as_back` |
-| An older undo made its entry `undone` with a skipped mail in the inbox, or with a mail in the trash | Migration 82 makes the entry undoable again | `an_old_undo_that_ended_too_early_can_go_on` |
+| An older undo made its entry `undone` with a skipped mail in the inbox, or with a mail in the trash | Migration 83 makes the entry undoable again | `an_old_undo_that_ended_too_early_can_go_on` |
 | The engine stops in step 2 of the undo of a `trash`, and the mail goes to the trash again | The recovery does not count the mail as back, and the entry keeps its undo | `a_recovered_second_step_does_not_count_a_mail_in_the_trash_as_back` |
 | The undo of the last part undo of an `undone` entry | The entry stays `undone`. The new entry has the undo | `an_undone_entry_stays_undone` |
 | Any order of part undos, whole undos and undos of undos | `back`, `returned` and the state of the entry agree with a model of the mailbox | A property test |
