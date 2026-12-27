@@ -264,6 +264,127 @@ fn a_removed_rule_leaves_the_file_and_its_id_is_never_used_again() {
     assert!(matches!(file_state(&s).unwrap(), FileState::Invalid(_)));
 }
 
+fn body(name: &str, effect: Effect, verbs: &[Verb], when: When) -> RuleBody {
+    RuleBody {
+        name: name.into(),
+        effect,
+        verbs: verbs.to_vec(),
+        when,
+    }
+}
+
+fn from(sender: &str) -> When {
+    When {
+        sender: Some(sender.into()),
+        ..When::default()
+    }
+}
+
+fn seen(s: &Store) -> Option<i64> {
+    state(s).unwrap().0.version
+}
+
+fn done(e: Edited) -> (i64, Vec<Rule>) {
+    match e {
+        Edited::Done { version, policy } => (version, rules(&policy)),
+        e => panic!("not done: {e:?}"),
+    }
+}
+
+/// `docs/specs/2026-12-27-write-a-rule-in-the-page.md`, sections 2, 3 and 5.
+#[test]
+fn a_person_adds_and_edits_a_rule() {
+    let (_d, s) = store("write");
+    let day = 1_764_000_000;
+    let add = |b: &RuleBody, v| change(&s, v, Change::Add(b.clone()), day).unwrap();
+    let edit = |id, b: &RuleBody, v| change(&s, v, Change::Edit(id, b.clone()), day * 2).unwrap();
+    let hide = body("Hide Acme", Effect::Hide, &[], from("@acme.example"));
+    let (version, all) = done(add(&hide, None));
+    let first = all[0].clone();
+    assert_eq!((first.id, first.by, &first.job), (1, By::Person, &None));
+    assert_eq!(first.added, propose::date(day));
+    // The same rule again, also with another name, is refused with its ID.
+    let mut away = hide.clone();
+    away.name = "Acme away".into();
+    assert_eq!(add(&away, Some(version)), Edited::Same(1));
+    assert_eq!(add(&away, None), Edited::Stale);
+
+    // The person writes a comment, then edits the rule in the page.
+    let text = disk(&s).replace("effect = ", "# mine\neffect = ");
+    std::fs::write(s.dir().join(FILE), &text).unwrap();
+    assert_eq!(edit(1, &away, Some(version)), Edited::FileChanged);
+    confirm(&s, &sha256_hex(&text), 1).unwrap();
+    let (version, all) = done(edit(1, &away, seen(&s)));
+    assert_eq!(all[0].name, "Acme away");
+    assert_eq!(all[0].added, first.added);
+    assert_eq!(disk(&s), text.replace("Hide Acme", "Acme away"));
+    // An edit with no difference writes nothing.
+    assert_eq!(done(edit(1, &away, Some(version))).0, version);
+    assert_eq!(seen(&s), Some(version));
+    assert_eq!(edit(7, &away, Some(version)), Edited::NoRule);
+
+    // An edit cannot make a second rule that does the same.
+    let deny = body("Keep it", Effect::Deny, &[Verb::Trash], from("a@b.example"));
+    let (version, _) = done(add(&deny, Some(version)));
+    assert_eq!(edit(2, &hide, Some(version)), Edited::Same(1));
+}
+
+/// A rule of a suggestion belongs to the person after a change of what it
+/// does, and not after a new name. A rule of a job keeps its job.
+#[test]
+fn an_edit_keeps_the_id_the_date_and_the_job() {
+    let (_d, s) = store("keep");
+    let suggested = rule(3).replace("\"person\"", "\"proposal\"");
+    let text = format!("version = 1\nmode = \"apply\"\n{suggested}")
+        + "[[rule]]\nid = 5\nname = \"g\"\neffect = \"allow\"\nverbs = [\"read\", \"archive\"]\n"
+        + "when = { author = \"agent\" }\nby = \"person\"\nadded = 2026-11-10\njob = \"j-4\"\n";
+    std::fs::write(s.dir().join(FILE), &text).unwrap();
+    confirm(&s, &sha256_hex(&text), 1).unwrap();
+    let edit = |id, b| change(&s, seen(&s), Change::Edit(id, b), 9).unwrap();
+    let feed = When {
+        form: Some(Form::Feed),
+        ..When::default()
+    };
+    let (_, all) = done(edit(3, body("news", Effect::Hide, &[], feed.clone())));
+    assert_eq!((all[0].by, all[0].id), (By::Proposal, 3));
+    let (_, all) = done(edit(3, body("news", Effect::Bundle, &[], feed.clone())));
+    assert_eq!((all[0].by, all[0].id), (By::Person, 3));
+    assert_eq!(all[0].added, "2026-11-10");
+
+    let agent = When {
+        author: Some(Author::Agent),
+        ..When::default()
+    };
+    // The order of the verbs does not count, and a new one goes to the end.
+    let verbs = [Verb::Archive, Verb::Unread, Verb::Read];
+    let (_, all) = done(edit(5, body("g", Effect::Allow, &verbs, agent)));
+    assert_eq!(all[1].job.as_deref(), Some("j-4"));
+    assert_eq!(all[1].verbs, [Verb::Read, Verb::Archive, Verb::Unread]);
+    let before = disk(&s);
+    let refused = edit(5, body("g", Effect::Hide, &[], feed));
+    assert!(matches!(&refused, Edited::Refused(why) if why.contains("job")));
+    assert_eq!(disk(&s), before);
+}
+
+/// The limits of the file hold for a rule of the page.
+#[test]
+fn an_add_over_the_limit_of_the_file_writes_nothing() {
+    let (_d, s) = store("limit");
+    let mut text = "version = 1\nmode = \"apply\"\n".to_string();
+    for id in 1..=1000 {
+        text += &rule(id).replace("feed\"", &format!("feed\", older_than_days = {id}"));
+    }
+    std::fs::write(s.dir().join(FILE), &text).unwrap();
+    confirm(&s, &sha256_hex(&text), 1).unwrap();
+    let was = seen(&s);
+    let b = body("one more", Effect::Hide, &[], from("@acme.example"));
+    let Edited::Invalid(e) = change(&s, was, Change::Add(b), 9).unwrap() else {
+        panic!("1,001 rules")
+    };
+    assert!(e.message.contains("1000 rules"), "{e}");
+    assert_eq!((disk(&s), seen(&s)), (text, was));
+}
+
 #[test]
 fn a_change_needs_the_active_version_that_the_person_saw() {
     let (_d, s) = store("stale");

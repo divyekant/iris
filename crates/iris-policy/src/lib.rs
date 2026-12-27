@@ -75,7 +75,7 @@ names!(
 );
 
 impl Effect {
-    fn is_action(self) -> bool {
+    pub(crate) fn is_action(self) -> bool {
         matches!(self, Effect::Allow | Effect::Review | Effect::Deny)
     }
 }
@@ -225,6 +225,55 @@ impl Rule {
     }
 }
 
+/// The part of a rule that a person writes in the web client. It passed the
+/// checks of the file ([`parse`]). The engine sets the rest: the ID, `by`,
+/// the date and the job.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(try_from = "RawBody")]
+pub struct RuleBody {
+    pub name: String,
+    pub effect: Effect,
+    pub verbs: Vec<Verb>,
+    pub when: When,
+}
+
+impl RuleBody {
+    /// The rule with this text. The error is that of the file check.
+    pub fn rule(
+        self,
+        id: u32,
+        by: By,
+        added: String,
+        job: Option<String>,
+        line: usize,
+    ) -> Result<Rule, String> {
+        let RuleBody {
+            name,
+            effect,
+            verbs,
+            when,
+        } = self;
+        if !effect.is_action() && (when.author.is_some() || job.is_some()) {
+            // An item has no author and no job. Such a rule could never match.
+            return Err(format!(
+                "a {} rule cannot have author or job",
+                effect.name()
+            ));
+        }
+        Ok(Rule {
+            id,
+            name,
+            effect,
+            verbs,
+            when,
+            by,
+            added,
+            job,
+            line,
+        })
+    }
+}
+
 /// A policy that passed each check. Only this type can be evaluated.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Policy {
@@ -357,6 +406,16 @@ struct RawRule {
     job: Option<String>,
 }
 
+/// The fields of a rule that a person writes in the web client.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawBody {
+    name: String,
+    effect: String,
+    verbs: Option<Vec<String>>,
+    when: RawWhen,
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RawWhen {
@@ -427,56 +486,12 @@ fn check_rule(raw: RawRule, line: usize) -> Result<Rule, String> {
         .ok()
         .filter(|&id| id > 0)
         .ok_or_else(|| format!("the id {} is not a positive integer", raw.id))?;
-    // Check the text as written, before the trim can remove a line break.
-    if raw.name.chars().any(char::is_control) {
-        return Err("the name must be one line of text".into());
-    }
-    let name = raw.name.trim().to_string();
-    if name.is_empty() {
-        return Err("the name is empty".into());
-    }
-    let effect = match raw.effect.as_str() {
-        "allow" => Effect::Allow,
-        "review" => Effect::Review,
-        "deny" => Effect::Deny,
-        "hide" => Effect::Hide,
-        "bundle" => Effect::Bundle,
-        "notify" => Effect::Notify,
-        e => {
-            return Err(format!(
-                "the effect \"{e}\" is not known; use allow, review, deny, hide, bundle or notify"
-            ))
-        }
-    };
-    let verbs = match (effect.is_action(), raw.verbs) {
-        (true, None) => return Err(format!("an {} rule needs verbs", raw.effect)),
-        (true, Some(v)) if v.is_empty() => return Err("verbs is empty".into()),
-        (true, Some(v)) => v
-            .iter()
-            .map(|s| match Verb::from_name(s) {
-                Some(v) => Ok(v),
-                // Decision D2: a send has no undo, so a person approves each one.
-                None if s == "send" => {
-                    Err("no rule can have the verb send: a person approves each send".to_string())
-                }
-                None => Err(format!("the verb \"{s}\" is not known")),
-            })
-            .collect::<Result<Vec<_>, _>>()?,
-        (false, None) => Vec::new(),
-        (false, Some(_)) => return Err(format!("a {} rule has no verbs", raw.effect)),
-    };
-    let when = check_when(raw.when)?;
-    if !effect.is_action() && (when.author.is_some() || raw.job.is_some()) {
-        // An item has no author and no job. Such a rule could never match.
-        return Err(format!("a {} rule cannot have author or job", raw.effect));
-    }
-    if when.recipients.is_some() && !effect.is_action() {
-        return Err(format!("a {} rule cannot have recipients", raw.effect));
-    }
-    if when.recipients.is_some() && verbs.iter().any(|v| *v != Verb::Draft) {
-        // Only a draft has recipients. Such a rule could never match another verb.
-        return Err("a rule with recipients can have only the verb draft".into());
-    }
+    let body = RuleBody::try_from(RawBody {
+        name: raw.name,
+        effect: raw.effect,
+        verbs: raw.verbs,
+        when: raw.when,
+    })?;
     let by = match raw.by.as_str() {
         "person" => By::Person,
         "proposal" => By::Proposal,
@@ -490,17 +505,68 @@ fn check_rule(raw: RawRule, line: usize) -> Result<Rule, String> {
         Some(j) if j.trim().is_empty() => return Err("job is empty".into()),
         j => j,
     };
-    Ok(Rule {
-        id,
-        name,
-        effect,
-        verbs,
-        when,
-        by,
-        added,
-        job,
-        line,
-    })
+    body.rule(id, by, added, job, line)
+}
+
+/// The checks of the fields that a person writes, for the file and for the
+/// web client.
+impl TryFrom<RawBody> for RuleBody {
+    type Error = String;
+
+    fn try_from(raw: RawBody) -> Result<RuleBody, String> {
+        // Check the text as written, before the trim can remove a line break.
+        if raw.name.chars().any(char::is_control) {
+            return Err("the name must be one line of text".into());
+        }
+        let name = raw.name.trim().to_string();
+        if name.is_empty() {
+            return Err("the name is empty".into());
+        }
+        let effect = match raw.effect.as_str() {
+            "allow" => Effect::Allow,
+            "review" => Effect::Review,
+            "deny" => Effect::Deny,
+            "hide" => Effect::Hide,
+            "bundle" => Effect::Bundle,
+            "notify" => Effect::Notify,
+            e => {
+                return Err(format!(
+                "the effect \"{e}\" is not known; use allow, review, deny, hide, bundle or notify"
+            ))
+            }
+        };
+        let verbs = match (effect.is_action(), raw.verbs) {
+            (true, None) => return Err(format!("an {} rule needs verbs", raw.effect)),
+            (true, Some(v)) if v.is_empty() => return Err("verbs is empty".into()),
+            (true, Some(v)) => v
+                .iter()
+                .map(|s| match Verb::from_name(s) {
+                    Some(v) => Ok(v),
+                    // Decision D2: a send has no undo, so a person approves each one.
+                    None if s == "send" => Err(
+                        "no rule can have the verb send: a person approves each send".to_string(),
+                    ),
+                    None => Err(format!("the verb \"{s}\" is not known")),
+                })
+                .collect::<Result<Vec<_>, _>>()?,
+            (false, None) => Vec::new(),
+            (false, Some(_)) => return Err(format!("a {} rule has no verbs", raw.effect)),
+        };
+        let when = check_when(raw.when)?;
+        if when.recipients.is_some() && !effect.is_action() {
+            return Err(format!("a {} rule cannot have recipients", raw.effect));
+        }
+        if when.recipients.is_some() && verbs.iter().any(|v| *v != Verb::Draft) {
+            // Only a draft has recipients. Such a rule could never match another verb.
+            return Err("a rule with recipients can have only the verb draft".into());
+        }
+        Ok(RuleBody {
+            name,
+            effect,
+            verbs,
+            when,
+        })
+    }
 }
 
 fn check_when(raw: RawWhen) -> Result<When, String> {
