@@ -68,6 +68,8 @@ test("the steps say what a fresh start and another machine need", () => {
   assert.doesNotMatch(say("imap"), /--paste/);
   // A personal account at Microsoft has no directory, and an app needs one (docs/decisions/2026-11-microsoft-sign-in.md).
   assert.match(say("outlook"), /A personal account has none: make a free Azure account.*Register an app/);
+  // Microsoft compares the path of the address, and not the port. The path is `CALLBACK` of `crates/iris-auth`.
+  assert.match(say("outlook"), /"the address","http:\/\/localhost\/oauth\/callback"/);
   const how = (provider, state) => words.todo({ ...mine, provider, state }).how;
   for (const text of [how("gmail", "needs_sign_in"), how("gmail", "read_only"), how("outlook", "needs_sign_in")]) assert.match(text, /--paste/);
   for (const state of ["needs_sign_in", "read_only"]) assert.match(how("gmail", state), /another name than client\.json/);

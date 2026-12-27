@@ -76,7 +76,7 @@ export const WAYS: Way[] = [
         title: "Register an app",
         how: "Write any name, and select accounts in any directory and personal accounts. For the redirect, select “Public client/native” and paste this address. Then press Register.",
         to: "https://entra.microsoft.com/#view/Microsoft_AAD_RegisteredApps/ApplicationsListBlade",
-        copy: [["the address", "http://localhost"]],
+        copy: [["the address", "http://localhost/oauth/callback"]],
       },
       { title: "Allow Iris to use your mail", how: "Open API permissions, Microsoft Graph, Delegated. Add Mail.ReadWrite, Mail.Send, MailboxSettings.Read, User.Read and offline_access." },
       { title: "Paste the ID", how: "The Overview page shows it as “Application (client) ID”.", ask: [{ key: "id", label: "The ID from Microsoft", hint: "" }] },

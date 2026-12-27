@@ -24,7 +24,9 @@ Each user makes an own app registration, as for Google:
 
 1. The registration is a public client (no client secret) of the type
    "Mobile and desktop applications", with the redirect URI
-   `http://localhost` [1][2].
+   `http://localhost/oauth/callback` [1][2]. Microsoft ignores the port, but
+   it compares the path. An earlier version of this record gave the address
+   with no path, which does not match.
 2. The account type is "Accounts in any organizational directory and
    personal Microsoft accounts". With it, Iris uses the tenant `common`,
    for an Outlook.com account and for a work or school account [3].
@@ -90,7 +92,7 @@ account has no tenant.
    Microsoft Entra ID tenant - Multitenant) and personal Microsoft accounts
    (e.g. Skype, Xbox)".
 5. Redirect URI: select the platform "Public client/native (mobile &
-   desktop)" and type `http://localhost`.
+   desktop)" and type `http://localhost/oauth/callback`.
 6. Click Register.
 7. On the Overview page, copy the "Application (client) ID".
 
