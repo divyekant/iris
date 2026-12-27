@@ -2435,13 +2435,18 @@ fn account_add_outlook(
 }
 
 /// The mail address in `text`, for the command and for the page. The space
-/// around it does not count: a copied address can have some.
+/// around it does not count: a copied address can have some. An address is one
+/// name, one `@` and one domain, with no character that has a meaning in an
+/// address header. The domain can be one word (`me@mailhost`) and each part can
+/// have letters that are not ASCII: a private server can have both.
 fn mail_address(text: &str) -> Result<&str, String> {
     let address = text.trim();
-    if !address.contains('@') || address.contains(char::is_whitespace) {
-        return Err(format!("{address:?} is not a mail address"));
+    let ok = |c: char| !c.is_whitespace() && !c.is_control() && !"<>()[],;:\"\\@".contains(c);
+    let part = |p: &str| p.split('.').all(|w| !w.is_empty() && w.chars().all(ok));
+    match address.split_once('@') {
+        Some((name, domain)) if part(name) && part(domain) => Ok(address),
+        _ => Err(format!("{address:?} is not a mail address")),
     }
-    Ok(address)
 }
 
 /// The IMAP server of the account `address`, for the command and for the
@@ -2759,8 +2764,34 @@ mod tests {
             ("me@example.org you@example.org", None),
             ("example.org", None),
             (" ", None),
+            ("@example.org", None),
+            ("me@", None),
+            ("a@@b", None),
+            ("me@mailhost", Some("me@mailhost")),
         ] {
             assert_eq!(mail_address(text).ok(), address, "{text:?}");
+        }
+        // Each text of up to six of these pieces: an address is one name, one
+        // `@` and one domain, and no other text.
+        let pieces = ["a", "é", ".", "@", " ", "<", ",", "\n", "\0"];
+        for n in 0..pieces.len().pow(6) {
+            let mut left = n;
+            let mut text = String::new();
+            while left > 0 {
+                text += pieces[left % pieces.len()];
+                left /= pieces.len();
+            }
+            let Ok(address) = mail_address(&text) else {
+                continue;
+            };
+            assert_eq!(address, text.trim());
+            let parts: Vec<&str> = address.split('@').collect();
+            assert_eq!(parts.len(), 2, "{text:?}");
+            for p in parts {
+                assert!(!p.is_empty() && !p.contains(".."), "{text:?}");
+                assert!(!p.starts_with('.') && !p.ends_with('.'), "{text:?}");
+                assert!(p.chars().all(|c| "aé.".contains(c)), "{text:?}");
+            }
         }
         let read = |host, port, user| {
             imap_server("me@example.org", host, port, user)
