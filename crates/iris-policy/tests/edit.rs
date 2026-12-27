@@ -366,6 +366,31 @@ fn an_edit_keeps_the_id_the_date_and_the_job() {
     assert_eq!(disk(&s), before);
 }
 
+/// A file can have the same rule two times. A new name for one of them is no
+/// new twin. An edit that makes a twin is refused.
+#[test]
+fn an_edit_makes_no_twin_and_a_twin_of_the_file_can_get_a_name() {
+    let (_d, s) = store("twins");
+    let other = rule(3).replace("form = \"feed\"", "form = \"record\"");
+    assert_ne!(other, rule(3));
+    let text = format!(
+        "version = 1\nmode = \"apply\"\n{}{}{other}",
+        rule(1),
+        rule(2)
+    );
+    std::fs::write(s.dir().join(FILE), &text).unwrap();
+    confirm(&s, &sha256_hex(&text), 1).unwrap();
+    let old = s.read(active).unwrap().policy.rules;
+    assert!(old[0].does_the_same(&old[1]));
+    let edit = |id, name: &str, of: &Rule| {
+        let b = body(name, of.effect, &of.verbs, of.when.clone());
+        change(&s, seen(&s), Change::Edit(id, b), 9).unwrap()
+    };
+    let (_, all) = done(edit(2, "A new name", &old[1]));
+    assert_eq!(all[1].name, "A new name");
+    assert_eq!(edit(3, "x", &old[0]), Edited::Same(1));
+}
+
 /// The limits of the file hold for a rule of the page.
 #[test]
 fn an_add_over_the_limit_of_the_file_writes_nothing() {

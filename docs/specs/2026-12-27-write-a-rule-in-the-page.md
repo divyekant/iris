@@ -108,6 +108,10 @@ If another rule does the same (`Rule::does_the_same`), the engine refuses, and t
 answer has the ID of that rule. The page says "You have this rule already", with a way
 to it.
 
+A file of the person can have the same rule two times already. An edit that changes only
+the name of such a rule makes no new twin, so the engine takes it. To refuse it would
+stop a harmless edit, and it would not remove the twin.
+
 ### 6. The page
 
 "Your rules" has the button "Add a rule" in its bar. The page of a rule has "Edit this

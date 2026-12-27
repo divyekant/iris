@@ -682,3 +682,129 @@ async fn the_view_and_its_file_state_read_one_active_policy() {
     assert_eq!(v["mode"], json!("apply"), "{v}");
     assert_eq!(v["rules"].as_array().map(Vec::len), Some(2), "{v}");
 }
+
+/// The property of the body of a rule, for each mix of its fields: the engine
+/// takes a body only if each field is known and has a value of its kind, and
+/// then the rule says what the body says and no more. A refused body changes
+/// nothing.
+#[tokio::test]
+async fn a_rule_of_the_page_says_what_its_body_says() {
+    let d = open("rule-property");
+    d.write("version = 1\nmode = \"observe\"\n");
+    let sha = d.get().await["file"]["sha256"].clone();
+    d.post("confirm", json!({ "sha256": sha })).await;
+    // A fixed row of numbers (splitmix64), so that a failure comes again.
+    let mut seed = 7u64;
+    let mut next = move |n: usize| {
+        seed = seed.wrapping_add(0x9e37_79b9_7f4a_7c15);
+        let z = (seed ^ (seed >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        ((z ^ (z >> 27)) >> 7) as usize % n
+    };
+    let fields: [(&str, &[Value]); 9] = [
+        ("form", &[json!("feed"), json!("record")]),
+        (
+            "sender",
+            &[json!("@acme.example"), json!("dana@acme.example")],
+        ),
+        ("sender_kind", &[json!("service"), json!("stranger")]),
+        ("label", &[json!("News"), json!("a \"quoted\" \\ label")]),
+        ("record_type", &[json!("receipt")]),
+        ("commitment_kind", &[json!("reply")]),
+        ("author", &[json!("agent"), json!("triage")]),
+        ("older_than_days", &[json!(0), json!(30)]),
+        ("recipients", &[json!("thread")]),
+    ];
+    // Never a value of a condition.
+    let wrong = [
+        json!(null),
+        json!(""),
+        json!("?"),
+        json!([]),
+        json!({}),
+        json!(true),
+        json!(-1),
+        json!(1.5),
+    ];
+    let (mut taken, mut refused) = (0, 0);
+    for n in 0..400 {
+        let mut fine = true;
+        let mut when = serde_json::Map::new();
+        for (name, values) in &fields {
+            match next(40) {
+                0 => {
+                    when.insert(name.to_string(), wrong[next(wrong.len())].clone());
+                    fine = false;
+                }
+                1..=8 => {
+                    when.insert(name.to_string(), values[next(values.len())].clone());
+                }
+                _ => {}
+            }
+        }
+        fine &= !when.is_empty();
+        let effect = ["allow", "review", "deny", "hide", "bundle", "notify"][next(6)];
+        let mut rule = json!({ "name": format!("Rule {n}"), "effect": effect, "when": when });
+        let action = next(3) > 0;
+        if action {
+            rule["verbs"] = [
+                json!(["archive"]),
+                json!(["label", "read"]),
+                json!(["draft"]),
+            ][next(3)]
+            .clone();
+        }
+        // Only a rule about an action has verbs.
+        fine &= action == ["allow", "review", "deny"].contains(&effect);
+        match next(40) {
+            0 => rule["verbs"] = json!(null),
+            1 => rule["verbs"] = json!(["send"]),
+            2 => rule["when"] = json!(null),
+            3 => rule["name"] = json!(null),
+            4 => rule["effect"] = json!(null),
+            5 => rule["when"]["sendr"] = json!("@acme.example"),
+            6 => rule["job"] = json!("j-1"),
+            7 => rule["by"] = json!("proposal"),
+            _ => {}
+        }
+        let odd = rule["verbs"] == json!(["send"])
+            || ["verbs", "when", "name", "effect"]
+                .iter()
+                .any(|k| rule.get(k) == Some(&Value::Null))
+            || rule["when"].get("sendr").is_some()
+            || rule.get("job").or(rule.get("by")).is_some();
+        let before = d.get().await;
+        let body = json!({ "version": before["version"], "rule": rule });
+        let (code, v) = d.post("add", body).await;
+        let after = d.get().await;
+        if code != StatusCode::OK {
+            // 409: a rule that does the same is there.
+            assert!(
+                code == StatusCode::BAD_REQUEST || (code == StatusCode::CONFLICT && fine && !odd),
+                "{rule}: {code} {v}"
+            );
+            assert_eq!(after, before, "{rule}");
+            refused += 1;
+            continue;
+        }
+        assert!(fine && !odd, "{rule}: {v}");
+        let rules = after["rules"].as_array().unwrap();
+        assert_eq!(rules.len(), before["rules"].as_array().unwrap().len() + 1);
+        let made = rules.last().unwrap();
+        for k in ["name", "effect", "when"] {
+            assert_eq!(made[k], rule[k], "{rule}");
+        }
+        assert_eq!(
+            made["verbs"],
+            rule.get("verbs").cloned().unwrap_or(json!([]))
+        );
+        assert_eq!(
+            (&made["by"], &made["job"]),
+            (&json!("person"), &json!(null))
+        );
+        taken += 1;
+    }
+    assert!(
+        taken > 50 && refused > 50,
+        "{taken} taken, {refused} refused"
+    );
+}
