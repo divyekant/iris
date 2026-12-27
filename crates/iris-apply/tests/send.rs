@@ -1852,6 +1852,7 @@ fn an_unknown_send_with_a_bcc_needs_a_copy_with_the_bcc() {
     ] {
         let b = setup(&format!("copy-bcc-{dropped}-{other}"));
         iris_apply::bcc_test(&b.store, "gmail", "x@example.org", "y@example.org").unwrap();
+        assert!(iris_apply::bcc_open(&b.store, "gmail").unwrap());
         if dropped {
             b.fake.drop_sent_bcc();
         }
