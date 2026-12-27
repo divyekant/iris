@@ -170,7 +170,11 @@ pub fn restore_draft(
             if state.as_deref() == Some("approved") {
                 iris_changeset::withdraw_in(c, changeset, None)?;
             }
-            return Ok(Some(Restored::Done));
+            // The person can move the draft to the trash before Iris does.
+            return Ok(Some(match now {
+                Some(n) if n.trashed => Restored::Elsewhere,
+                _ => Restored::Done,
+            }));
         };
         if entry.as_deref() == Some("writing") {
             return Ok(Some(Restored::Writing));

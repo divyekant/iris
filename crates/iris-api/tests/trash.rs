@@ -458,6 +458,31 @@ async fn a_draft_in_the_trash_of_the_provider_never_leaves() {
     }
 }
 
+/// The person deletes the draft in Iris, and then in the mail program before
+/// Iris applies the delete. The Undo stops the delete of Iris, and says that the
+/// draft is still in the trash.
+#[tokio::test]
+async fn an_undo_does_not_hide_a_delete_in_the_mail_program() {
+    for b in both("theirs-first") {
+        let id = b.draft();
+        b.sync();
+        let writes = b.writes();
+        let (_, v) = b.delete().await;
+        b.move_there(&id, true);
+        b.sync();
+        for _ in 0..2 {
+            let (code, no) = b.restore(&v["changeset"]).await;
+            assert_eq!(code, StatusCode::CONFLICT, "{no}");
+            assert!(no["error"].as_str().unwrap().contains("mail program"));
+        }
+        assert!(b
+            .ids("SELECT id FROM changeset_action WHERE state = 'approved'")
+            .is_empty());
+        b.step();
+        assert_eq!((b.writes(), b.trashed(&id)), (writes, true));
+    }
+}
+
 /// The person deletes the draft while the release reads it at the provider.
 /// The claim checks again, so no send goes out.
 #[test]

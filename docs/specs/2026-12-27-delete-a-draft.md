@@ -133,7 +133,8 @@ the answer is 409, and nothing changes: an old Undo never touches a newer delete
 Else:
 
 1. An action that is still `approved` with no ledger entry: the engine
-   withdraws the changeset. Nothing went out.
+   withdraws the changeset. Nothing went out. If the mirror has the draft in
+   the trash, the person moved it there: the answer is the 409 of step 5.
 2. An entry in `writing`: 409, "Iris deletes the draft now. Try again in a
    minute."
 3. An applied entry: the undo of the entry (`iris_apply::undo`), as
@@ -244,6 +245,7 @@ No library applies.
 | Restore while the apply writes | 409, and a later try works | API test |
 | Undo after the person emptied the trash | 409 with the reason, no action | API test |
 | Undo of a changeset that also has other mail | 404, and the other delete stays | API test |
+| The person moves the draft to the trash in the mail program between the press and the apply, then presses Undo | The changeset is withdrawn, and 409: "Take the draft out of the trash in your mail program." | API test |
 | A delete between the two steps of an undo | 409, and no new changeset | API test |
 | Undo of the delete of another mail with the same `Message-ID`, and that mail is gone | 404, and the other delete stays | API test |
 | An old Undo after a second delete | 409, and the second delete stays | API test |
