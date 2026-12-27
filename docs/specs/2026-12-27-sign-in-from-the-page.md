@@ -192,7 +192,8 @@ the engine starts a new one with the new sign-in and a new connection. So a thre
 waits for its next turn never uses the old connection again. A sync that runs at that
 moment ends first, on its old connection. The first copy of a mailbox can take hours,
 and it is the same mailbox, so a stop would only cost time. A server that does not
-answer ends the sync at the time-out of the connection (60 seconds).
+answer ends the sync at the time-out of the connection (60 seconds for IMAP, 5 minutes
+for Google and Microsoft).
 
 ### 7. The page
 

@@ -2435,19 +2435,19 @@ fn account_add_outlook(
 }
 
 /// The mail address in `text`, for the command and for the page. The space
-/// around it does not count: a copied address can have some. An address is one
-/// name, one `@` and one domain, with no character that has a meaning in an
-/// address header. The domain can be one word (`me@mailhost`), for a private
-/// server. An address has only ASCII, as in the mail that Iris writes
-/// (`iris_compose::check_address`): a domain with other letters has a form in
-/// ASCII (`xn--`), and with one form there is one account.
+/// around it does not count: a copied address can have some. The rule is that of
+/// the mail that Iris writes. Here the domain can also be one word
+/// (`me@mailhost`), for a private server. A domain with letters that are not
+/// ASCII has a form in ASCII (`xn--`): with one form there is one account.
 fn mail_address(text: &str) -> Result<&str, String> {
     let address = text.trim();
-    let ok = |c: char| c.is_ascii_graphic() && !"<>()[],;:\"\\@".contains(c);
-    let part = |p: &str| p.split('.').all(|w| !w.is_empty() && w.chars().all(ok));
-    match address.split_once('@') {
-        Some((name, domain)) if part(name) && part(domain) => Ok(address),
-        _ => Err(format!("{address:?} is not a mail address")),
+    let one_word = address
+        .split_once('@')
+        .is_some_and(|(_, d)| !d.contains('.'));
+    let full = format!("{address}{}", if one_word { ".example" } else { "" });
+    match iris_compose::check_address(&full) {
+        Ok(()) => Ok(address),
+        Err(_) => Err(format!("{address:?} is not a mail address")),
     }
 }
 
@@ -2770,6 +2770,9 @@ mod tests {
             ("me@", None),
             ("a@@b", None),
             ("me@mailhost", Some("me@mailhost")),
+            ("me@example.org!", None),
+            ("me@mailhost!", None),
+            ("me@-example.org", None),
             (
                 "me@xn--mnchen-3ya.example",
                 Some("me@xn--mnchen-3ya.example"),
@@ -2780,7 +2783,7 @@ mod tests {
         }
         // Each text of up to six of these pieces: an address is one name, one
         // `@` and one domain, and no other text.
-        let pieces = ["a", "é", ".", "@", " ", "<", ",", "\n", "\0"];
+        let pieces = ["a", "é", ".", "@", " ", "<", "!", "\n", "\0"];
         for n in 0..pieces.len().pow(6) {
             let mut left = n;
             let mut text = String::new();
@@ -2794,10 +2797,10 @@ mod tests {
             assert_eq!(address, text.trim());
             let parts: Vec<&str> = address.split('@').collect();
             assert_eq!(parts.len(), 2, "{text:?}");
-            for p in parts {
+            for (p, other) in parts.into_iter().zip(["a.!", "a."]) {
                 assert!(!p.is_empty() && !p.contains(".."), "{text:?}");
                 assert!(!p.starts_with('.') && !p.ends_with('.'), "{text:?}");
-                assert!(p.chars().all(|c| "a.".contains(c)), "{text:?}");
+                assert!(p.chars().all(|c| other.contains(c)), "{text:?}");
             }
         }
         let read = |host, port, user| {

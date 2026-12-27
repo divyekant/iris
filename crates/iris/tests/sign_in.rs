@@ -110,6 +110,13 @@ fn an_imap_account_needs_only_the_calls_of_the_page() {
     };
     for (address, port, password, status, text) in [
         ("no address", port, PASSWORD, 400, "is not a mail address"),
+        (
+            "me@example.org!",
+            port,
+            PASSWORD,
+            400,
+            "is not a mail address",
+        ),
         ("me@example.org", port, "", 400, "give the password"),
         (
             "me@example.org",
