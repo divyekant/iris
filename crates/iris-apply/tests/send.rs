@@ -1996,8 +1996,81 @@ fn a_reply_change_after_a_new_mail_is_denied() {
     assert_eq!(b.puts(), 0);
 }
 
-/// An attachment file of the stored draft is gone: no call, because the
-/// undo could not compose the old draft again.
+/// The attachment cleanup can delete the file of a live draft, when the mirror
+/// does not have the draft. The change takes the file from the message in the
+/// draft row, and writes it to the folder again, so the undo has it too.
+#[test]
+fn a_change_finds_the_files_in_the_draft_row() {
+    let b = setup("change-file-in-raw");
+    let files: Vec<Vec<u8>> = vec![
+        (0..=255u8).cycle().take(200_000).collect(),
+        "A line with ä and =\n".repeat(50).into_bytes(),
+        b"a".to_vec(),
+    ];
+    let shas: Vec<String> = files
+        .iter()
+        .map(|f| b.store.put_attachment(f).unwrap())
+        .collect();
+    let list: Vec<Value> = (files.iter().zip(&shas).enumerate())
+        .map(|(i, (f, sha))| {
+            let mime = ["application/pdf", "text/plain", "text/plain"][i];
+            json!({"name": format!("{i}.bin"), "type": mime, "sha256": sha, "size": f.len()})
+        })
+        .collect();
+    let mut m = mail();
+    m["attachments"] = list.clone().into();
+    let mut keeps = new_text();
+    keeps["attachments"] = vec![list[0].clone()].into();
+    let (change, _, provider) = b.changed_from(m, keeps);
+    let content = |s: &Store| -> iris_compose::Content {
+        let text: String = s
+            .read(|c| Ok(c.query_row("SELECT content FROM draft", [], |r| r.get(0))?))
+            .unwrap();
+        serde_json::from_value(serde_json::from_str::<Value>(&text).unwrap()["content"].clone())
+            .unwrap()
+    };
+    let old = content(&b.store);
+    let has = || {
+        let mut has = false;
+        b.store
+            .read(|c| {
+                has = iris_apply::has_files(&b.store, c, &old).unwrap();
+                Ok(())
+            })
+            .unwrap();
+        has
+    };
+    // One file is gone, and one is damaged.
+    let path = |i: usize| b.store.attachment_path(&shas[i]).unwrap();
+    std::fs::remove_file(path(0)).unwrap();
+    std::fs::write(path(1), b"other").unwrap();
+    std::fs::remove_file(path(2)).unwrap();
+    assert!(has(), "the page offers the change");
+    assert!(!path(0).exists(), "a read writes nothing");
+    assert!(matches!(b.apply(change), Ok(Outcome::Applied(_))));
+    for (i, f) in files.iter().enumerate() {
+        assert_eq!(&std::fs::read(path(i)).unwrap(), f, "file {i}");
+    }
+    let at_gmail = || {
+        let raw = b.gmail.draft_raw(TOKEN, &provider).unwrap().raw.unwrap();
+        iris_compose::read(&raw, OWNER).unwrap().files
+    };
+    assert_eq!(at_gmail(), files[..1]);
+    // The row now has the new message. The undo needs the other files too.
+    let undo = b.undo(change).unwrap();
+    assert!(matches!(b.apply(undo), Ok(Outcome::Applied(_))));
+    assert_eq!(at_gmail(), files);
+    // No folder and no row has the file: no change.
+    std::fs::remove_file(path(0)).unwrap();
+    b.store
+        .write(|tx| Ok(tx.execute("UPDATE draft SET raw = x'00'", [])?))
+        .unwrap();
+    assert!(!has());
+}
+
+/// An attachment file of the stored draft is gone, and the message in the
+/// draft row does not have it: no call, because the undo could not compose the
+/// old draft again.
 #[test]
 fn a_change_needs_the_files_of_the_old_draft() {
     let b = setup("change-old-file");
@@ -2008,6 +2081,9 @@ fn a_change_needs_the_files_of_the_old_draft() {
         json!([{"name": "a.txt", "type": "text/plain", "sha256": sha, "size": file.len()}]);
     let (change, _, _) = b.changed_from(m, new_text());
     std::fs::remove_file(b.store.attachment_path(&sha).unwrap()).unwrap();
+    b.store
+        .write(|tx| Ok(tx.execute("UPDATE draft SET raw = x'00'", [])?))
+        .unwrap();
     match b.apply(change) {
         Ok(Outcome::Denied(why)) => assert_eq!(why, iris_apply::CHANGE_OLD_FILE),
         other => panic!("{other:?}"),
