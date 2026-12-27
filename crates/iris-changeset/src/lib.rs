@@ -2218,6 +2218,101 @@ pub fn approve_in(c: &Connection, action: ActionId, hash: &str, now_ms: i64) -> 
     set_state(c, action, State::Approved, By::Person, None, now_ms)
 }
 
+/// The reason of an action that is in review again after a "no" of the
+/// person.
+pub const REOPENED: &str = "You took back your no.";
+
+/// Why the person cannot take back the "no" of the time `at` to `changeset`
+/// now, or `None` when it can go back
+/// (docs/specs/2026-12-27-ways-back.md). The list of the decisions and
+/// [`reopen`] use this one check.
+pub fn reopen_denied(
+    c: &Connection,
+    changeset: i64,
+    at: i64,
+    now_ms: i64,
+) -> Result<Option<String>> {
+    // An open triage changeset of the same account proposes for the same
+    // mail, and triage keeps one open changeset for each account.
+    let (newer, other): (bool, bool) = c
+        .query_row(
+            "SELECT c.state = 'withdrawn' OR c.submitted_at IS NULL
+                    OR EXISTS (SELECT 1 FROM changeset_action a WHERE a.changeset_id = c.id
+                               AND a.decided_at = ?2 AND a.state = 'denied'
+                               AND a.decided_by = 'person' AND a.revision <> c.revision),
+                    c.author_kind = 'triage' AND EXISTS (
+                      SELECT 1 FROM changeset o WHERE o.id <> c.id AND o.author_kind = 'triage'
+                        AND o.author_session IS c.author_session AND o.state = 'open')
+             FROM changeset c WHERE c.id = ?1",
+            [changeset, at],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?
+        .ok_or(Error::NotFound)?;
+    if newer {
+        return Ok(Some(
+            "the author replaced or withdrew this change since then".into(),
+        ));
+    }
+    if other {
+        return Ok(Some("a newer change of triage waits for you".into()));
+    }
+    let actions: Vec<(i64, String, String, i64)> = c
+        .prepare_cached(
+            "SELECT id, verb, args, submitted_at FROM changeset_action
+             WHERE changeset_id = ?1 AND decided_at = ?2 AND state = 'denied'
+               AND decided_by = 'person' ORDER BY id",
+        )?
+        .query_map([changeset, at], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
+        })?
+        .collect::<rusqlite::Result<_>>()?;
+    if actions.is_empty() {
+        return Ok(Some("this is not a decision that stands now".into()));
+    }
+    for (id, verb, args, submitted) in actions {
+        let verb = Verb::parse(&verb).expect("the CHECK of the table");
+        if verb == Verb::Send {
+            return Ok(Some("send the mail again from its draft".into()));
+        }
+        if now_ms >= submitted + EXPIRY_MS {
+            return Ok(Some("the action expired 14 days after its submit".into()));
+        }
+        // The checks of the submit that can change with time.
+        let why = match grant_denial(c, id)? {
+            Some(why) => Some(why),
+            None if verb == Verb::Correct => check_correct(c, id, &args, now_ms)?,
+            None if WRITE_VERBS.contains(&verb.as_str()) => {
+                check_write(c, id, verb, &args, now_ms)?
+            }
+            None => None,
+        };
+        if why.is_some() {
+            return Ok(why);
+        }
+    }
+    Ok(None)
+}
+
+/// The person takes back the "no" of the time `at` to `changeset`: each
+/// action of that decision waits for the person again (`in_review`). No rule
+/// approves it. All of them go back, or none.
+pub fn reopen(store: &Store, changeset: i64, at: i64, now_ms: i64) -> Result<()> {
+    write(store, |c| {
+        if let Some(why) = reopen_denied(c, changeset, at, now_ms)? {
+            return Err(refused(why));
+        }
+        c.execute(
+            "UPDATE changeset_action SET state = 'in_review', decided_by = 'engine', rule = NULL,
+               policy = NULL, reason = ?3, decided_at = ?4
+             WHERE changeset_id = ?1 AND decided_at = ?2 AND state = 'denied'
+               AND decided_by = 'person'",
+            params![changeset, at, REOPENED, now_ms],
+        )?;
+        Ok(())
+    })
+}
+
 /// Write a changeset as JSON (section 5.1). The message IDs stream from the
 /// store, so the document is never in memory. Each action names its
 /// revision, because an old revision can keep decided and open actions.

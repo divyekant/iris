@@ -228,20 +228,40 @@ pub(crate) fn accepted(tx: &Connection, policy: &Policy, now: i64) -> Result<()>
 }
 
 /// Dismisses the open proposal `id`. Iris does not propose the same rule
-/// again. Gives `false` when there is no open proposal `id`.
+/// again. Gives `false` when there is no open proposal `id`. The time of the
+/// dismiss is later than each earlier change of the row, so it names this
+/// dismiss for [`reopen`].
 pub fn dismiss(store: &Store, id: i64, now: i64) -> Result<bool> {
     store.write(|tx| {
         Ok(tx.execute(
-            "UPDATE rule_proposal SET state = 'dismissed', updated_at = ?2
+            "UPDATE rule_proposal SET state = 'dismissed', updated_at = max(?2, updated_at + 1)
              WHERE id = ?1 AND state = 'open'",
             params![id, now],
         )? == 1)
     })
 }
 
+/// The person takes back the dismiss of the time `at` (`updated_at` of the
+/// row). Iris can propose the rule again: the proposal is open while the
+/// decisions of now still give it, else its row goes, as in [`refresh`].
+/// Gives `false` when that dismiss does not stand.
+pub fn reopen(store: &Store, id: i64, at: i64, now: i64) -> Result<bool> {
+    store.write(|tx| {
+        let changed = tx.execute(
+            "UPDATE rule_proposal SET state = 'open', updated_at = max(?3, updated_at + 1)
+             WHERE id = ?1 AND state = 'dismissed' AND updated_at = ?2",
+            params![id, at, now],
+        )?;
+        if changed == 1 {
+            reconcile(tx, now)?;
+        }
+        Ok(changed == 1)
+    })
+}
+
 /// What a pass read last. A pass runs again only when it changes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Mark([i64; 8]);
+pub struct Mark([i64; 9]);
 
 /// Writes the open proposals again from the decided actions, if the
 /// decisions, the active policy or the hour changed since `last`. Gives the
@@ -354,11 +374,12 @@ fn mark(tx: &Connection, now: i64) -> Result<Mark> {
     // A new open of a source mail (decision D12). A row never goes.
     let opens: i64 = tx.query_row("SELECT count(*) FROM use_open", [], |r| r.get(0))?;
     // A dismiss: a dismissed proposal is never proposed again, and a
-    // dismissed domain gives its address proposals back.
-    let closed: i64 = tx.query_row(
-        "SELECT count(*) FROM rule_proposal WHERE state <> 'open'",
+    // dismissed domain gives its address proposals back. The time finds a
+    // dismiss after a `reopen`, which leaves the count as it was.
+    let (closed, closed_at): (i64, i64) = tx.query_row(
+        "SELECT count(*), coalesce(max(updated_at), 0) FROM rule_proposal WHERE state <> 'open'",
         [],
-        |r| r.get(0),
+        |r| Ok((r.get(0)?, r.get(1)?)),
     )?;
     // Each hour too, for a change of a fact that a rule reads (a sender kind).
     Ok(Mark([
@@ -369,6 +390,7 @@ fn mark(tx: &Connection, now: i64) -> Result<Mark> {
         version,
         opens,
         closed,
+        closed_at,
         now.div_euclid(3600),
     ]))
 }

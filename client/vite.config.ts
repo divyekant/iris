@@ -4,6 +4,7 @@ import { act, answer, answerJob, answerSender, jobPost, laterGet, laterPost, lat
 import { skipBundle, unskipBundle } from "./dev/fixtures.ts";
 import { areMails, bodyOf, isTakes } from "./dev/later.ts";
 import { releasePost } from "./dev/mails.ts";
+import { reopenChange } from "./dev/fixtures.ts";
 import { topicPost } from "./dev/topics.ts";
 import { engineProxy } from "./dev/proxy.ts";
 
@@ -106,14 +107,14 @@ export default defineConfig(({ mode }) => {
             });
             return;
           }
-          const decision = url.match(/^\/changesets\/([^/?]+)\/(decide|withdraw)$/);
+          const decision = url.match(/^\/changesets\/([^/?]+)\/(decide|withdraw|reopen)$/);
           if (decision && req.method === "POST") {
             let text = "";
             req.on("data", (part: Buffer) => (text += part));
             req.on("end", () => {
               const id = decodeURIComponent(decision[1]);
               const gone = decision[2] === "withdraw" ? withdraw(id) : undefined;
-              const done = decision[2] === "decide" ? decide(id, JSON.parse(text)) : [gone ? 200 : 404, gone ?? { error: "Not found." }] as const;
+              const done = decision[2] === "decide" ? decide(id, JSON.parse(text)) : decision[2] === "reopen" ? reopenChange(id, JSON.parse(text)) : [gone ? 200 : 404, gone ?? { error: "Not found." }] as const;
               res.statusCode = done[0];
               res.setHeader("content-type", "application/json");
               res.end(JSON.stringify(done[1]));
@@ -238,7 +239,7 @@ export default defineConfig(({ mode }) => {
             });
             return;
           }
-          if (/^\/policy\/(grant|remove|mode|confirm|discard|accept|dismiss)$/.test(url) && req.method === "POST") {
+          if (/^\/policy\/(grant|remove|mode|confirm|discard|accept|dismiss|reopen)$/.test(url) && req.method === "POST") {
             let text = "";
             req.on("data", (part: Buffer) => (text += part));
             req.on("end", () => {

@@ -200,6 +200,13 @@ pub fn withdraw(store: &Store, changeset: i64) -> Result<()> {
         .map_err(|e| conflict(e, "the changeset is not in the store"))
 }
 
+/// The person takes back the "no" of the time `at` to one changeset
+/// ([`iris_changeset::reopen`]).
+pub fn reopen(store: &Store, changeset: i64, at: i64, now_ms: i64) -> Result<()> {
+    iris_changeset::reopen(store, changeset, at, now_ms)
+        .map_err(|e| conflict(e, "the changeset is not in the store"))
+}
+
 /// The review shows only an open changeset (the OPEN condition of the list
 /// and the counts). While a new revision is a draft, or after a withdraw or
 /// the last decision, no decision of the person applies.

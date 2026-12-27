@@ -31,6 +31,7 @@ in different places, or have no record.
   signal, and "Iris is stopped" is no thing with an ID, so neither can go away.
 - A way back from a "no" to a change or to a suggestion, and from an accepted topic. The
   store holds these decisions as final (migrations 7, 16, 30 and 46). `undo` is `null`.
+  Changed by [the ways back](2026-12-27-ways-back.md), which also adds the withdraw.
 - A verb of `iris`, of a session or of a rule. Only the local API sets a thing aside.
 
 ## Design
