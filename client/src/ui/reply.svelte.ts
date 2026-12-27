@@ -748,7 +748,7 @@ export class Reply implements Mailed {
   #unsure = $state(false);
   /**
    * Move the draft to the trash of the mailbox (docs/specs/2026-12-27-delete-a-draft.md). `later`: Iris makes no change now.
-   * It ends with true when the page has nothing more to show. A second press after a lost answer is the same delete.
+   * It ends with true when the page has nothing more to show. A new press names the draft that the page shows then.
    */
   async delete(later = false): Promise<boolean> {
     const { opened } = this;

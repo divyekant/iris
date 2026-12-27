@@ -233,12 +233,20 @@ After Undo, the notice says "The draft is back" for `"back": true`. Else it says
 "The draft comes back", because the engine must still take the draft out of the
 trash of the mailbox.
 
-If the answer of the delete is lost, or does not come in 20 seconds, the page asks for the same delete again,
-with the version of the first press, and the first answer comes back (section 2). If that answer is lost too, the
-page says that Iris does not know if the draft is in the trash, and "Delete
-draft" stays. If the draft is in the trash now, the page says that too, and that
-"Delete draft" gives the Undo. So the way back is not lost. A file that is on its way to Iris is a change of the person, so the page
-then has no "Delete draft".
+If the answer of the delete is lost, or does not come in 20 seconds, the page
+asks again by itself, one time, with the version of the press. The first answer
+comes back (section 2). If that answer is lost too, the page reads the draft
+again, says that Iris does not know if the draft is in the trash, and "Delete
+draft" stays.
+
+A new press is a new decision of the person about the draft that the page shows
+at that time. So it names the version of that draft, not the version of the
+press before it. If the draft is in the trash now, the version does not count
+(section 2): the page says that the draft is in the trash, and that "Delete
+draft" gives the Undo. So the way back is not lost.
+
+A file that is on its way to Iris is a change of the person, so the page then
+has no "Delete draft".
 
 A page that says "It is in the trash of your mailbox" reads the draft again
 while a person looks at it. It shows the draft when it is out of the trash.
