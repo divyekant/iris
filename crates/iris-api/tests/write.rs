@@ -863,7 +863,8 @@ async fn a_reply_shows_a_mail_that_came_late() {
     assert_eq!(back(&gone), ids);
     read_all(&s);
     // Another program moved an old mail in an IMAP mailbox: a new row with the same `Message-ID`.
-    let moved = add(1500, None, 200);
+    // `copy[28]` has the date 62,000.
+    let moved = add(62_000, None, 200);
     sql(&format!(
         "UPDATE header SET message_id_hdr = '<x@example.com>' WHERE message_id IN ({moved}, {});
          UPDATE message SET gone_at = 250 WHERE id = {}",
@@ -871,10 +872,27 @@ async fn a_reply_shows_a_mail_that_came_late() {
     ));
     read_all(&s);
     assert_eq!(read(None).await.1, [old]);
+    // The sender chooses the `Message-ID`. With another date, or while the first mail is still
+    // here, these are two mails.
+    sql(&format!(
+        "UPDATE message SET gone_at = NULL WHERE id = {}",
+        copy[28]
+    ));
+    assert_eq!(read(None).await.1, [old, moved]);
+    sql(&format!(
+        "UPDATE message SET gone_at = 250 WHERE id = {};
+         UPDATE message SET internal_date = 61500 WHERE id = {moved}",
+        copy[28]
+    ));
+    assert_eq!(read(None).await.1, [old, moved]);
+    sql(&format!(
+        "UPDATE message SET internal_date = 62000 WHERE id = {moved}"
+    ));
+    assert_eq!(read(None).await.1, [old]);
     sql(&format!(
         "UPDATE header SET message_id_hdr = '<y@example.com>' WHERE message_id = {moved}"
     ));
-    assert_eq!(read(None).await.1, [moved, old]);
+    assert_eq!(read(None).await.1, [old, moved]);
     sql(&format!(
         "UPDATE message SET gone_at = NULL WHERE id = {};
          UPDATE message SET gone_at = 260 WHERE id = {moved}",

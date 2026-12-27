@@ -677,7 +677,7 @@ pub(crate) fn unseen_mail(
         [item],
         |r| r.get(0),
     )?;
-    let waits = format!("m.understood_at IS NULL AND m.tries < 3 AND NOT {BINNED}");
+    let waits = "m.understood_at IS NULL AND m.tries < 3";
     let text = "EXISTS (SELECT 1 FROM body b WHERE b.message_id = m.id)";
     // One of them has its text: the person can look at it now.
     let there: Option<bool> = c.query_row(
@@ -687,7 +687,7 @@ pub(crate) fn unseen_mail(
                AND NOT EXISTS (SELECT 1 FROM message_label ml JOIN label l ON l.id = ml.label_id
                                 WHERE ml.message_id = m.id AND l.provider_id = 'SENT')
                AND NOT {}
-               AND (({waits})
+               AND (({waits} AND NOT {BINNED})
                  OR EXISTS (SELECT 1 FROM item_source s
                              WHERE s.item_id = ?2 AND s.message_id = m.id))",
             iris_store::hostile_mail!()
@@ -740,8 +740,9 @@ const SENT: &str = "EXISTS (SELECT 1 FROM message_label ml JOIN label l ON l.id 
 /// which the mails came the first time. So a mail that Iris loads again, or that was gone and
 /// comes back, is not late. And a late mail stays late when the newer one that came before it
 /// goes away, also after the cleanup deleted its row (`message_past`). A mail that another program
-/// moved in an IMAP mailbox gets a new row, so a mail with the `Message-ID` of an earlier row is
-/// not late.
+/// moved in an IMAP mailbox gets a new row. It is not late: an earlier row has its `Message-ID` and
+/// its date, and is gone. When that row is still in the mailbox, these are two mails: each sender
+/// chooses the `Message-ID`, so it alone does not hide a mail.
 fn conversation(c: &Connection, thread: i64, since: i64) -> rusqlite::Result<(Vec<Value>, i64)> {
     let answerable = answerable();
     let total: i64 = c.query_row(&format!("SELECT count(*) {answerable}"), [thread], |r| {
@@ -752,17 +753,19 @@ fn conversation(c: &Connection, thread: i64, since: i64) -> rusqlite::Result<(Ve
            -- A mail that came back has no date before its fetch: its old date counts.
            SELECT m.id, coalesce(m.internal_date,
                     (SELECT p.internal_date FROM message_past p WHERE p.id = m.id)) AS at,
+                  m.gone_at IS NOT NULL AS gone,
                   (SELECT h.message_id_hdr FROM header h WHERE h.message_id = m.id) AS name
              FROM message m WHERE m.thread_id = ?1 AND NOT {}
-           UNION ALL SELECT p.id, p.internal_date, NULL FROM message_past p
+           UNION ALL SELECT p.id, p.internal_date, 1, NULL FROM message_past p
             WHERE p.thread_id = ?1 AND NOT EXISTS (SELECT 1 FROM message o WHERE o.id = p.id)),
-         -- One pass over the thread: the newest date before each mail, and the copies of a mail.
+         -- One pass over the thread: the newest date before each mail, and the mails that moved.
          came_late AS MATERIALIZED (
            SELECT id FROM (
-             SELECT id, at, name, row_number() OVER (PARTITION BY name ORDER BY id) AS copy,
+             SELECT id, at, name, max(gone) OVER (PARTITION BY name, at ORDER BY id
+                      ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING) AS moved,
                     max(at) OVER (ORDER BY id ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING)
                       AS newest FROM came)
-            WHERE newest > at AND (name IS NULL OR copy = 1)),
+            WHERE newest > at AND (name IS NULL OR moved IS NOT 1)),
          mail AS MATERIALIZED (
            SELECT m.id, m.internal_date AS at, {SENT} AS sent,
                   m.id > ?3 AND NOT {SENT}

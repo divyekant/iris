@@ -859,6 +859,19 @@ fn done_and_later_wait_for_the_text_of_each_mail() {
     let e = why(done(&l, V, &["m-1"]).unwrap_err());
     assert!(e.contains("did not see"), "{e}");
     assert_eq!(done(&l, V, all).unwrap(), Some(true));
+    // A source of the conversation counts in the bin too, because its words are in the brief.
+    let b = Later::new("done-no-text-bin");
+    b.mail(1, "dee@contoso.example");
+    b.exec("UPDATE message SET understood_at = NULL, tries = 0 WHERE id = 4");
+    b.exec("INSERT INTO label(id, account_id, provider_id, name, kind) VALUES (98, 1, 'TRASH', 'TRASH', 'system')");
+    b.exec("INSERT INTO message_label(message_id, label_id) VALUES (4, 98)");
+    b.exec("INSERT INTO item_source(item_id, message_id, role) VALUES (1, 4, 'update')");
+    let seen: Vec<String> = all.iter().map(|m| m.to_string()).collect();
+    let later = || set_later_if(&b.store, V, TOMORROW, Some(&seen), NOW).map(|_| ());
+    assert!(why(done(&b, V, all).unwrap_err()).starts_with("Iris does not have the text"));
+    assert!(why(later().unwrap_err()).starts_with("Iris does not have the text"));
+    b.exec("UPDATE message SET tries = 3 WHERE id = 4");
+    later().unwrap();
     // Dangerous mail stops nothing, with no text too.
     let h = Later::new("done-no-text-hostile");
     h.mail(1, "dee@contoso.example");
@@ -910,6 +923,7 @@ fn done_needs_no_look_at_what_the_conversation_does_not_show() {
     assert_eq!(done(&b, V, &["m-1"]).unwrap(), Some(true));
     b.exec("DELETE FROM later");
     b.exec(source);
+    b.exec("INSERT INTO body(message_id, subject, sender, text) VALUES (4, '', '', 'Hello.')");
     assert_eq!(done(&b, V, &["m-1", "m-4"]).unwrap(), Some(true));
     // The person knows their own mail.
     let o = Later::new("done-own");
