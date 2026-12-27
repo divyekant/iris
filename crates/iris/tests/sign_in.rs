@@ -641,6 +641,21 @@ fn a_sign_in_again_keeps_the_client_the_access_and_the_mailbox() {
         (after.len(), after[0].0, after[0].2.as_str()),
         (1, id, "ok")
     );
+    // The older sign-in ends now. It has read access only, so it changes nothing.
+    i.back(&read.good("read", "a@example.com"));
+    let v = i.state(&read.id);
+    assert_eq!((&v["state"], &v["account"]), (&json!("failed"), &json!(id)));
+    assert!(v["why"].as_str().unwrap().contains("that sign-in stays"));
+    assert_eq!(i.accounts(), after);
+    // The other order: the sign-in with write access ends last, and counts.
+    let other = i.add("read", "o@example.com");
+    let read = i.start(json!({ "account": other }));
+    let write = i.start(json!({ "account": other, "write": true }));
+    for (s, access, state) in [(&read, "read", "read_only"), (&write, "write", "ok")] {
+        i.back(&s.good(access, "o@example.com"));
+        assert_eq!(i.state(&s.id)["state"], "done");
+        assert_eq!(i.accounts()[1].2, state);
+    }
     // From now on, a sign-in again asks for write access with no word.
     let next = i.start(json!({ "account": id }));
     assert_eq!(next.scope, iris_auth::WRITE_SCOPE);

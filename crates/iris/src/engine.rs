@@ -224,6 +224,12 @@ pub(crate) fn own_sign_in(store: &Store, id: i64) -> Result<Option<OwnSignIn>> {
     }))
 }
 
+/// True if `sealed` is a sign-in of Gmail that lets Iris change mail.
+pub(crate) fn gmail_writes(store: &Store, sealed: &[u8]) -> bool {
+    let grant = store.unseal(sealed).ok();
+    grant.is_some_and(|g| serde_json::from_slice::<Grant>(&g).is_ok_and(|g| g.write))
+}
+
 /// The server and the user name of an IMAP account.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ImapServer {
