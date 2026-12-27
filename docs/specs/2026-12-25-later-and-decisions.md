@@ -76,8 +76,8 @@ no new event came. So a trigger of the store ends the row in the write of the de
 | `p-` | `kind` or `declined_at` of the sender changes (accept, decline, trust, reopen) |
 | `cs-` | an action starts or stops to wait for the person: a decision on one action, or an approval of a rule that goes back to review (specification 2, section 5.4) |
 | `w-` | the person removes the watch |
-| `g-` | the status of the topic changes: an answer, or its way back (migration 86) |
-| `rp-` | the state of the proposal changes: an answer, or its way back (migration 86) |
+| `g-` | the status of the topic changes: an answer, or its way back (migration 87) |
+| `rp-` | the state of the proposal changes: an answer, or its way back (migration 87) |
 
 **A thing that came back stays back.** "Newest" can fall: Iris deletes a mail or its
 header, or a sync moves a mail to another thread. So the engine has one step, each minute,

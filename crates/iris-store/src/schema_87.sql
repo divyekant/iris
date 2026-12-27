@@ -1,4 +1,4 @@
--- Migration 86: the ways back of three answers of the person, and the time
+-- Migration 87: the ways back of three answers of the person, and the time
 -- of a withdraw (issues 1298 and 1299,
 -- docs/specs/2026-12-27-ways-back.md).
 
@@ -18,7 +18,7 @@ WHEN coalesce(old.state, '') || '>' || coalesce(new.state, '') NOT IN (
     -- The held outbox (docs/specs/2026-11-17-held-outbox.md, section 1).
     'approved>held', 'held>applied', 'held>failed', 'held>denied', 'held>expired',
     'held>cancelled',
-    -- The person takes back a "no" (migration 86).
+    -- The person takes back a "no" (migration 87).
     'denied>in_review')
   -- Only a "no" of the person comes back, and it waits for the person
   -- again: the engine sets the review, so no rule approves it. The cancel

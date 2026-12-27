@@ -479,7 +479,7 @@ R6-41): `{"decisions", "next"}`. `limit` is 1 to 200, default 50. A decision is 
   list. So does a "no" to a change, an answer to a topic and a dismissed rule.
 - `count` is the count of the items of a verb, or of the denied or cancelled actions: 0 for
   a withdraw that cancelled none. 1 for the others.
-- A withdraw from before migration 86 is in the list only if it cancelled an action: that
+- A withdraw from before migration 87 is in the list only if it cancelled an action: that
   action has its time.
 - `POST /api/changesets/{id}/reopen` and `POST /api/matters/{id}/reopen` take
   `{"decision"}`, and `POST /api/policy/reopen` takes `{"id", "decision"}`. `decision` is the

@@ -94,7 +94,7 @@ fn an_old_store_keeps_each_proposal_and_no_id_comes_again() {
     }
     let s = Store::open(&dir.0).unwrap();
     s.write(|tx| {
-        assert_eq!(iris_store::schema_version(tx)?, 86);
+        assert_eq!(iris_store::schema_version(tx)?, 87);
         let rows: Vec<(i64, String, String)> = tx
             .prepare("SELECT id, state, form FROM rule_proposal ORDER BY id")?
             .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
@@ -117,7 +117,7 @@ fn an_old_store_keeps_each_proposal_and_no_id_comes_again() {
         assert!(row(tx, "hide", "m@x.example", Some("commitment")).is_err());
         assert!(row(tx, "archive", "m@x.example", Some("feed")).is_err());
         // The triggers of migration 15 came back. A dismissed proposal can open
-        // again (migration 86), and an accepted one cannot.
+        // again (migration 87), and an accepted one cannot.
         let set = |state: &str| {
             let sql = "UPDATE rule_proposal SET state = ?1,
                          rule = CASE ?1 WHEN 'accepted' THEN 1 END WHERE id = 2";

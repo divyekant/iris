@@ -247,7 +247,7 @@ async fn two_answers_in_one_millisecond_are_two_decisions() {
 
 /// The way back of an answer gives each member of the proposal, or it is not
 /// there. An understanding pass can delete a member that the person left out.
-/// An answer from before migration 86 has no record of its members.
+/// An answer from before migration 87 has no record of its members.
 #[tokio::test]
 async fn a_topic_with_a_lost_member_does_not_go_back() {
     for (name, lose) in [

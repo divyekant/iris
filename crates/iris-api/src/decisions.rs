@@ -99,7 +99,7 @@ fn sources() -> [(&'static str, String); 8] {
             // A row with an entry is a part of the answer in `item`.
             "SELECT since AS at, id AS row FROM later WHERE entry IS NULL".to_string(),
         ),
-        // A withdraw of the person. An old one can have no time (migration 86).
+        // A withdraw of the person. An old one can have no time (migration 87).
         (
             "withdraw",
             "SELECT w.at AS at, c.id AS row FROM changeset_withdrawal w
