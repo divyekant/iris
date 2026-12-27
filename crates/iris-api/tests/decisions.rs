@@ -243,20 +243,43 @@ async fn two_answers_in_one_millisecond_are_two_decisions() {
     let decision = l.one::<i64>("SELECT max(id) FROM matter_decision");
     assert!(iris_matters::reopen(&l.store, 1, decision, NOW).is_err());
     assert_eq!(l.one::<String>("SELECT status FROM matter"), "confirmed");
+}
 
-    // Before migration 85, an edit in that millisecond left the two times
-    // equal. The members say that the person removed one.
-    let l = Later::new("dec-one-ms-old");
-    iris_matters::confirm(&l.store, 1, "Lease", &[1, 2], NOW).unwrap();
-    let decision = l.one::<i64>("SELECT max(id) FROM matter_decision");
-    l.exec("UPDATE matter_item SET kept = 0 WHERE item_id = 2");
-    assert_eq!(
-        l.one::<i64>("SELECT updated_at = decided_at FROM matter"),
-        1
-    );
-    assert_eq!(list(&l)[0].undo, None);
-    assert!(iris_matters::reopen(&l.store, 1, decision, NOW).is_err());
-    assert_eq!(l.one::<i64>("SELECT sum(kept) FROM matter_item"), 1);
+/// The way back of an answer gives each member of the proposal, or it is not
+/// there. An understanding pass can delete a member that the person left out.
+/// An answer from before migration 85 has no record of its members.
+#[tokio::test]
+async fn a_topic_with_a_lost_member_does_not_go_back() {
+    for (name, lose) in [
+        (
+            "member",
+            "DELETE FROM item WHERE id = (SELECT max(id) FROM item)",
+        ),
+        ("record", "DELETE FROM matter_answer"),
+    ] {
+        for accept in [true, false] {
+            let l = Later::new(&format!("dec-lost-{name}-{accept}"));
+            l.exec(
+                "INSERT INTO item(form, account_id, status, doc, created_at, updated_at)
+                 SELECT form, account_id, status, doc, 0, 0 FROM item WHERE id = 1",
+            );
+            l.exec("DROP TRIGGER matter_item_insert");
+            l.exec(
+                "INSERT INTO matter_item(matter_id, item_id, kept) SELECT 1, max(id), 1 FROM item",
+            );
+            if accept {
+                iris_matters::confirm(&l.store, 1, "Lease", &[1, 2], NOW).unwrap();
+            } else {
+                iris_matters::decline(&l.store, 1, NOW).unwrap();
+            }
+            let decision = l.one::<i64>("SELECT max(id) FROM matter_decision");
+            assert!(list(&l)[0].undo.is_some(), "{name} {accept}");
+            l.exec(lose);
+            assert_eq!(list(&l)[0].undo, None, "{name} {accept}");
+            assert!(iris_matters::reopen(&l.store, 1, decision, NOW).is_err());
+            assert_eq!(l.one::<i64>("SELECT count(*) FROM matter_decision"), 1);
+        }
+    }
 }
 
 /// The withdraw of the person has its time. The withdraw of the author, and

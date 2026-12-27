@@ -146,26 +146,39 @@ DROP VIEW matter_live;
 CREATE VIEW matter_live AS
   SELECT matter_id, item_id, form, thread_id FROM matter_member WHERE kept = 1;
 
+-- The members of the proposal at each answer, by its `matter_decision` row. The
+-- way back needs each of them: a member that the person left out is not pinned,
+-- so a rebuild of its mail can delete it. An answer from before this migration
+-- has no row, because the store cannot say which members it had.
+CREATE TABLE IF NOT EXISTS matter_answer (
+  decision INTEGER PRIMARY KEY REFERENCES matter_decision(id) ON DELETE CASCADE,
+  -- A JSON array of item row IDs. No foreign key: a member can go.
+  members TEXT NOT NULL CHECK (json_valid(members))
+);
+
+DROP TRIGGER IF EXISTS matter_answer_add;
+CREATE TRIGGER matter_answer_add AFTER INSERT ON matter_decision
+BEGIN
+  INSERT INTO matter_answer(decision, members)
+  SELECT new.id, json_group_array(item_id) FROM matter_item WHERE matter_id = new.matter_id;
+END;
+
 -- The answers that can go back now, with their `matter_decision` row: an
--- accept while the topic did not change since then, or a decline. `keep` holds
--- the members of the confirm: before this migration, an edit in the millisecond
--- of the confirm left the two times equal, and the way back must not bring back a
--- member that this edit removed. A
--- confirmed topic that the person deleted has the decision `accept`, so it
--- is not here. The proposal must be free and valid again: no member is in
--- another open topic, and 2 or more live members are from 2 or more
--- threads.
+-- accept while the topic did not change since then, or a decline, while each
+-- member of the proposal is there. A confirmed topic that the person deleted
+-- has the decision `accept`, so it is not here. The proposal must be free and
+-- valid again: no member is in another open topic, and 2 or more live members
+-- are from 2 or more threads.
 DROP VIEW IF EXISTS matter_can_reopen;
 CREATE VIEW matter_can_reopen AS
   SELECT m.id AS matter_id, d.id AS decision
   FROM matter m JOIN matter_decision d ON d.matter_id = m.id
+    JOIN matter_answer w ON w.decision = d.id
   WHERE m.author IS NOT 'person'
-    AND ((m.status = 'confirmed' AND d.decision = 'accept' AND m.updated_at = m.decided_at
-          AND NOT EXISTS (SELECT 1 FROM matter_item mi WHERE mi.matter_id = m.id
-                          AND mi.kept = 0
-                          AND mi.item_id IN (SELECT value FROM json_each(m.keep))))
-      OR (m.status = 'declined' AND d.decision = 'decline'
-          AND NOT EXISTS (SELECT 1 FROM matter_item mi WHERE mi.matter_id = m.id AND mi.kept = 0)))
+    AND ((m.status = 'confirmed' AND d.decision = 'accept' AND m.updated_at = m.decided_at)
+      OR (m.status = 'declined' AND d.decision = 'decline'))
+    AND NOT EXISTS (SELECT 1 FROM json_each(w.members)
+                    WHERE value NOT IN (SELECT item_id FROM matter_item WHERE matter_id = m.id))
     AND NOT EXISTS (SELECT 1 FROM matter_item mi
                     JOIN matter_item o ON o.item_id = mi.item_id AND o.matter_id <> m.id AND o.kept = 1
                     JOIN matter om ON om.id = o.matter_id AND om.status IN ('proposed', 'confirmed')
