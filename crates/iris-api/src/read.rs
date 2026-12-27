@@ -1,9 +1,10 @@
 //! The read functions of the local API. The HTTP handlers and the read verbs
 //! of the `iris` program call the same functions, so both give the same data.
 
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::{collections::BTreeMap, path::PathBuf};
 
-use iris_store::{format_id, parse_id, Kind, Store};
+use iris_store::{format_id, parse_id, Kind, Query, Store};
 use rusqlite::{params, types::Value as SqlValue, Connection, OptionalExtension};
 use serde::Serialize;
 use serde_json::Value;
@@ -596,39 +597,81 @@ pub struct Found {
     /// The watch that waits for the same search. An add of a watch for this
     /// text gives this one.
     pub watch: Option<String>,
+    /// For each mail whose text has the words, by its ID: the sentence with
+    /// them ([`iris_store::Query::sentence`]). A mail with the words only in its
+    /// subject or its sender has none. A hostile mail never has one. It is mail
+    /// text: show it as text.
+    pub said: BTreeMap<String, String>,
+    /// The things of the person that have the words (issue 1293): the title or
+    /// a name of a commitment, a record or an alert that is not over, the newest
+    /// first. No thing of a hostile mail. Empty for a text with a filter.
+    pub things: Page,
+    /// The jobs whose goal has the words, the newest first.
+    pub jobs: crate::JobPage,
 }
 
-/// [`search`] for the screen, with the hits that are hostile mail and the
-/// watch for this search. With `open`, the person still types: the last word
-/// can be the start of a word. A watch takes the full words.
-pub fn find(store: &Store, text: &str, open: bool, limit: u32) -> Result<Found> {
+/// [`search`] for the screen, with the hits that are hostile mail, the
+/// sentence of each hit, the watch for this search, and at most `things` things
+/// and `things` jobs. With `open`, the person still types: the last word can be
+/// the start of a word. A watch takes the full words.
+pub fn find(
+    store: &Store,
+    text: &str,
+    open: bool,
+    limit: u32,
+    things: u32,
+    now: i64,
+) -> Result<Found> {
     check_limit(limit)?;
-    let ids = match open {
-        true => store.search_open(text, limit)?,
-        false => store.search(text, limit)?,
+    if things != 0 {
+        check_limit(things)?;
+    }
+    let query = match open {
+        true => Query::parse_open(text)?,
+        false => Query::parse(text)?,
     };
-    // One snapshot: a hit and its danger are of the same moment.
-    Ok(store.read_snapshot(|c| {
+    let words = query.words().filter(|_| things != 0);
+    // One snapshot: a hit, its danger and its sentence are of the same moment.
+    store.read_snapshot(|c| {
+        let ids = query.run(c, limit)?;
         let mut st = c.prepare_cached(concat!(
             "SELECT EXISTS (SELECT 1 FROM message m
                WHERE m.id = ?1 AND m.gone_at IS NULL AND ",
             iris_store::hostile_mail!(),
-            ")"
+            "), (SELECT text FROM body WHERE message_id = ?1)"
         ))?;
         let mut hostile = Vec::new();
+        let mut said = BTreeMap::new();
         for id in &ids {
-            if st.query_row([id], |r| r.get(0))? {
-                hostile.push(format!("m-{id}"));
+            let (bad, body): (bool, Option<String>) =
+                st.query_row([id], |r| Ok((r.get(0)?, r.get(1)?)))?;
+            let mail = format_id(Kind::Message, *id);
+            if bad {
+                hostile.push(mail);
+            } else if let Some(sentence) =
+                body.map(|b| query.sentence(c, &b)).transpose()?.flatten()
+            {
+                said.insert(mail, sentence);
             }
         }
         let messages = summaries(c, &ids)?;
         let watch = iris_store::waiting_watch(c, text)?.map(|id| format!("w-{id}"));
-        Ok(Found {
+        let (things, jobs) = match &words {
+            Some(w) => (
+                items_in(c, &Filter::default(), None, things, Some((w, now)))?,
+                crate::jobs::matching(c, w, things),
+            ),
+            None => (Page::default(), Ok(crate::JobPage::default())),
+        };
+        Ok(jobs.map(|jobs| Found {
             messages,
             hostile,
             watch,
-        })
-    })?)
+            said,
+            things,
+            jobs,
+        }))
+    })?
 }
 
 /// One page of [`held`].
@@ -884,6 +927,21 @@ pub fn items(store: &Store, filter: &Filter, limit: u32) -> Result<Page> {
         },
         None => None,
     };
+    Ok(store.read_snapshot(|c| items_in(c, filter, before, limit, None))?)
+}
+
+/// The page of [`items`] in the transaction `c`, for a filter that is valid.
+/// `before` is the row of its cursor. With `words` (an FTS5 query of
+/// [`iris_store::Query::words`], and the time of now), only the things that have them, and no
+/// alert or code that is over: its mail is a result of the search too. An alert can still be
+/// `active` some time after its end.
+fn items_in(
+    c: &Connection,
+    filter: &Filter,
+    before: Option<i64>,
+    limit: u32,
+    words: Option<(&str, i64)>,
+) -> iris_store::Result<Page> {
     // Newest by the date of the origin message: the first sync fetches newest
     // first, so the row order is not the mail order.
     let date = |t: &str| {
@@ -894,26 +952,40 @@ pub fn items(store: &Store, filter: &Filter, limit: u32) -> Result<Page> {
         }
     };
     let (outer, inner) = (date("item"), date("i"));
-    let page = store.read_snapshot(|c| {
-        let ids: Vec<i64> = c
-            .prepare(&format!(
-                "SELECT id FROM item
-             WHERE (?1 IS NULL OR form = ?1)
+    let found = match words {
+        Some((_, now)) => format!(
+            "id IN (SELECT rowid FROM thing_fts WHERE thing_fts MATCH ?6)
+             AND (form != 'signal' OR status = 'active'
+                  AND (json_extract(doc, '$.expires') IS NULL
+                       OR unixepoch(json_extract(doc, '$.expires'), 'subsec') * 1000 > {now}))"
+        ),
+        None => "?6 IS NULL".into(),
+    };
+    let ids: Vec<i64> = c
+        .prepare(&format!(
+            "SELECT id FROM item
+             WHERE {found}
+               AND (?1 IS NULL OR form = ?1)
                AND (status = ?2 OR (?2 IS NULL AND status != 'gone'))
                AND (?3 IS NULL OR json_extract(doc, '$.type') = ?3)
                AND NOT {FROM_HOSTILE}
                AND (?4 IS NULL OR ({outer}, id) <
                     (SELECT {inner}, i.id FROM item i WHERE i.id = ?4))
              ORDER BY {outer} DESC, id DESC LIMIT ?5"
-            ))?
-            .query_map(
-                params![filter.form, filter.status, filter.kind, before, limit + 1],
-                |r| r.get(0),
-            )?
-            .collect::<rusqlite::Result<_>>()?;
-        page_of(c, &ids, limit)
-    })?;
-    Ok(page)
+        ))?
+        .query_map(
+            params![
+                filter.form,
+                filter.status,
+                filter.kind,
+                before,
+                limit + 1,
+                words.map(|(w, _)| w)
+            ],
+            |r| r.get(0),
+        )?
+        .collect::<rusqlite::Result<_>>()?;
+    page_of(c, &ids, limit)
 }
 
 /// The page of the items `ids`, in this order, in the transaction `c`. `ids` has
@@ -1690,6 +1762,29 @@ pub(crate) fn each_bundle(
         })?;
     }
     Ok(())
+}
+
+/// A text that changes when something goes into a bundle of `rules`, leaves it or goes to
+/// another one. `count` and [`takes`] do not show it when a letter after the first
+/// [`BUNDLE_DONE`] goes away and a different one comes. The text is a hash, so the memory for it does not
+/// grow with the bundles. It has a letter also when only the shelf `new` of
+/// [`crate::lists`] leaves it out.
+pub(crate) fn grouped(c: &Connection, now: i64, rules: &[u32]) -> iris_store::Result<String> {
+    let rules = rules.iter().map(u32::to_string).collect::<Vec<_>>();
+    let mut st = c.prepare(&format!(
+        "SELECT id, json_extract(doc, '$.attention.rule') FROM item
+         WHERE ({} OR form = 'feed' AND status = 'new') AND NOT {FROM_HOSTILE}
+           AND json_extract(doc, '$.attention.state') = 'bundled'
+           AND json_extract(doc, '$.attention.rule') IN ({}) ORDER BY id",
+        heads(now),
+        rules.join(", ")
+    ))?;
+    let mut rows = st.query([])?;
+    let mut hash = DefaultHasher::new();
+    while let Some(r) = rows.next()? {
+        (r.get::<_, i64>(0)?, r.get::<_, i64>(1)?).hash(&mut hash);
+    }
+    Ok(format!("{:016x}", hash.finish()))
 }
 
 /// The section `sql` of the conversations with no conversation that the

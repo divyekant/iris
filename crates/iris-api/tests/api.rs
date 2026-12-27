@@ -905,6 +905,58 @@ async fn a_full_list_has_each_thing_on_one_shelf_in_its_order() {
     assert_eq!(body.get("bundles"), None);
 }
 
+/// `count` and `takes` of a bundle do not name a letter after the first 1,000 (issue 1462).
+#[tokio::test]
+async fn a_full_list_says_that_a_letter_of_a_large_bundle_changed() {
+    let dir = temp("lists-grouped");
+    let (store, _) = filled(&dir);
+    exec(
+        &store,
+        "WITH RECURSIVE n(n) AS (VALUES (1) UNION ALL SELECT n + 1 FROM n WHERE n < 1100)
+         INSERT INTO item(id, form, account_id, status, doc, created_at, updated_at)
+         SELECT n, 'feed', 1, 'new', json_object('form', 'feed', 'title', 'A letter',
+           'attention', iif(n > 1, json_object('state', 'bundled', 'rule', 3), null)), n, n FROM n",
+        [],
+    );
+    let read = || async { get(&store, "/api/lists/reading?rows=9,9").await.1 };
+    let change = |sql: &str| exec(&store, sql, []);
+    let first = read().await;
+    let bundle = |v: &Value| {
+        (
+            v["bundles"][0]["count"].clone(),
+            v["bundles"][0]["takes"].clone(),
+        )
+    };
+    assert_eq!(first["bundles"][0]["count"], 1099);
+    change("UPDATE item SET doc = json_set(doc, '$.title', 'Another title') WHERE id = 7");
+    assert_eq!(read().await["grouped"], first["grouped"]);
+    // The rule takes the letter 1 for the letter 2: the two oldest ones.
+    let to = |id: i64, to: &str| {
+        change(&format!(
+            "UPDATE item SET doc = json_set(doc, '$.attention', json({to})) WHERE id = {id}"
+        ))
+    };
+    to(1, r#"'{"state": "bundled", "rule": 3}'"#);
+    to(2, r#"'{"state": "brief"}'"#);
+    let swap = read().await;
+    assert_eq!(bundle(&swap), bundle(&first));
+    assert_ne!(swap["grouped"], first["grouped"]);
+    // A letter goes away when its mail turns out to be dangerous.
+    exec(
+        &store,
+        "INSERT INTO item_source(item_id, message_id, role) VALUES (9, 3, 'origin')",
+        [],
+    );
+    let before = read().await;
+    change("UPDATE message SET hostile = '[\"spam\"]' WHERE id = 3");
+    let swap = read().await;
+    assert_eq!(swap["bundles"][0]["count"], 1098);
+    assert_ne!(swap["grouped"], before["grouped"]);
+    // The same letters in the bundle of another rule are another group too.
+    change(r#"UPDATE item SET doc = json_set(doc, '$.attention.rule', 4) WHERE id <> 2"#);
+    assert_ne!(read().await["grouped"], swap["grouped"]);
+}
+
 /// The oldest thing can be the first of its shelf, in a mailbox of many years (issue #1377).
 #[tokio::test]
 async fn a_full_list_has_no_most_things() {
@@ -1235,6 +1287,7 @@ async fn items_by_id_and_by_page() {
         "/api/items?form=record&before=c-2",
         "/api/items?limit=201",
         "/api/search?q=a&limit=0",
+        "/api/search?q=a&things=201",
         // The query string does not parse: still the JSON error.
         "/api/search",
         "/api/people",
@@ -1247,6 +1300,181 @@ async fn items_by_id_and_by_page() {
     assert_eq!(
         get(&store, "/api/items?status=open").await.0,
         StatusCode::OK
+    );
+}
+
+/// The search finds a record by each name in its fields, and by the new name after a correction.
+#[tokio::test]
+async fn search_finds_a_record_by_each_name_in_its_fields() {
+    let dir = temp("search-fields");
+    let (store, _) = filled(&dir);
+    let fields = [
+        json!({"vendor": "Quillon Books", "items": [{"name": "Atlas"}]}),
+        json!({"issuer_name": "Quillon Bank", "period_start": "2026-10-01"}),
+        json!({"kind": "hotel", "reference": "X1", "location": "Quillon Street"}),
+        json!({"event": "Quillon Live", "venue": "Hall"}),
+        json!({"event": "Concert", "venue": "Quillon Hall"}),
+        json!({"name": "Lease", "parties": [{"kind": "self"}, {"kind": "sender", "sender": "p-1", "name": "Quillon Homes"}]}),
+        json!({"name": "Quillon Day"}),
+        json!({"vendor": "Shop", "items": [{"name": "Lamp"}, {"name": "Quillon lamp"}]}),
+    ];
+    let count = |q: &'static str| {
+        let store = store.clone();
+        async move {
+            let (_, v) = get(&store, &format!("/api/search?q={q}&things=20")).await;
+            v["things"]["items"].as_array().unwrap().len()
+        }
+    };
+    for (n, fields) in fields.iter().enumerate() {
+        let doc = json!({"title": "A record", "issuer": {"kind": "unknown"}, "fields": fields});
+        let id = add_item(&store, "record", "kept", 2, 1, doc);
+        assert_eq!(count("quillon").await, n + 1, "{fields}");
+        let new = fields.to_string().replace("Quillon", "Marrow");
+        let set = "UPDATE item SET doc = json_set(doc, '$.fields', json(?2)) WHERE id = ?1";
+        store.write(|tx| Ok(tx.execute(set, (id, &new))?)).unwrap();
+        assert_eq!(
+            (count("quillon").await, count("marrow").await),
+            (n, 1),
+            "{new}"
+        );
+        store
+            .write(|tx| Ok(tx.execute(set, (id, fields.to_string()))?))
+            .unwrap();
+    }
+    // The names of the keys and the kinds are no words of the record.
+    for q in ["parties", "sender", "hotel"] {
+        assert_eq!(count(q).await, 0, "{q}");
+    }
+}
+
+/// Find looks in the things and the jobs of the person too, and says which
+/// sentence of a mail has the words (issue 1293).
+#[tokio::test]
+async fn search_gives_the_things_the_jobs_and_a_sentence() {
+    let dir = temp("search-things");
+    let (store, _) = filled(&dir);
+    let named = |name: &str| json!({"kind": "sender", "sender": "p-1", "name": name});
+    let add = |form: &str, status: &str, source: i64, doc: Value| {
+        add_item(&store, form, status, source, 1, doc)
+    };
+    let mine = add(
+        "commitment",
+        "open",
+        2,
+        json!({"title": "Renew the Zürich lease", "counterparty": named("Ana")}),
+    );
+    let owed = add(
+        "commitment",
+        "done",
+        3,
+        json!({"title": "Send the plan", "owner": named("Zurich Office")}),
+    );
+    let shop = add(
+        "record",
+        "kept",
+        4,
+        json!({"title": "Receipt: 24.50 EUR", "type": "receipt", "issuer": party("p-1"), "fields": {"vendor": "Zürich Books"}}),
+    );
+    let alert = add(
+        "signal",
+        "active",
+        5,
+        json!({"title": "Zurich login", "issuer": party("p-1")}),
+    );
+    // A code that is over, a thing that is gone, a letter and a conversation
+    // are not there: their mail is a result.
+    add("signal", "used", 5, json!({"title": "Zurich code"}));
+    // Its time is over, and the engine did not change its status yet. It takes the place of no other thing.
+    add(
+        "signal",
+        "active",
+        5,
+        json!({"title": "Zurich pass", "expires": "2020-01-01T00:00:00Z"}),
+    );
+    add("commitment", "gone", 5, json!({"title": "Zurich gone"}));
+    add("feed", "new", 5, json!({"title": "Zurich weekly"}));
+    add("conversation", "active", 5, json!({"title": "Zurich trip"}));
+    let bad = add("commitment", "open", 6, json!({"title": "Zurich trap"}));
+    exec(
+        &store,
+        "UPDATE message SET hostile = '[\"spam\"]' WHERE id = 6",
+        [],
+    );
+    let job = iris_job::create(&store, "Find a flat in Zurich.", None, 1).unwrap();
+    iris_job::create(&store, "Book the dentist.", None, 1).unwrap();
+
+    let ids = |v: &Value| -> Vec<String> {
+        let list = v.as_array().unwrap().iter();
+        list.map(|x| x["id"].as_str().unwrap().to_string())
+            .collect()
+    };
+    let (_, v) = get(&store, "/api/search?q=zur&open=true&things=20").await;
+    // The newest mail first: the synthetic mail is in the order of its dates.
+    let all =
+        [("s", alert), ("r", shop), ("c", owed), ("c", mine)].map(|(k, id)| format!("{k}-{id}"));
+    assert_eq!(ids(&v["things"]["items"]), all);
+    assert_eq!(v["things"]["next"], Value::Null);
+    assert_eq!(v["things"]["mailed"].as_object().unwrap().len(), 4);
+    assert_eq!(ids(&v["jobs"]["jobs"]), [format!("j-{job}")]);
+    assert_eq!(v["jobs"]["sessions"], json!({ format!("j-{job}"): null }));
+
+    // A limit says that there is more. The full word, two words of two fields,
+    // and a word that changed.
+    let (_, v) = get(&store, "/api/search?q=zurich&things=2").await;
+    assert_eq!(ids(&v["things"]["items"]), all[..2]);
+    assert!(v["things"]["next"].is_string());
+    let (_, v) = get(&store, "/api/search?q=plan%20zurich&things=9").await;
+    assert_eq!(ids(&v["things"]["items"]), all[2..3]);
+    exec(
+        &store,
+        "UPDATE item SET doc = json_set(doc, '$.title', 'Send the bike') WHERE id = ?1",
+        [owed],
+    );
+    exec(&store, "DELETE FROM item_source WHERE item_id = ?1", [bad]);
+    exec(&store, "DELETE FROM item WHERE id = ?1", [bad]);
+    for (q, want) in [("plan", 0), ("bike", 1), ("trap", 0)] {
+        let (_, v) = get(&store, &format!("/api/search?q={q}&things=9")).await;
+        assert_eq!(v["things"]["items"].as_array().unwrap().len(), want, "{q}");
+    }
+    // The start of a word, no `things`, a filter, and no words: mail only.
+    for q in [
+        "q=zur&things=9",
+        "q=zurich",
+        "q=zurich%20from:ana&things=9",
+        "q=&things=9",
+    ] {
+        let (code, v) = get(&store, &format!("/api/search?{q}")).await;
+        assert_eq!(code, StatusCode::OK, "{q}");
+        assert_eq!(
+            (&v["things"]["items"], &v["jobs"]["jobs"]),
+            (&json!([]), &json!([])),
+            "{q}"
+        );
+    }
+
+    // The sentence of a mail. Not when only the subject has the words, and
+    // never of a hostile mail.
+    for (id, subject, text) in [
+        (
+            1,
+            "Heating",
+            "Hello. The **boiler** is broken, see [the photo](https://x.example/boiler).",
+        ),
+        (2, "Your boiler", "It works again."),
+        (6, "Prize", "Your boiler won."),
+    ] {
+        exec(
+            &store,
+            "UPDATE body SET subject = ?2, text = ?3 WHERE message_id = ?1",
+            rusqlite::params![id, subject, text],
+        );
+    }
+    let (_, v) = get(&store, "/api/search?q=boil&open=true").await;
+    assert_eq!(ids(&v["messages"]).len(), 3);
+    assert_eq!(v["hostile"], json!(["m-6"]));
+    assert_eq!(
+        v["said"],
+        json!({"m-1": "The boiler is broken, see the photo."})
     );
 }
 
