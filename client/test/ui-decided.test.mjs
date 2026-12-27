@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { load } from "./render.mjs";
 
-const { about, before, decided, nameOf, names, pageOf, refusal, said, stand, told, wayOf } = await load("/src/ui/decided.ts");
+const { about, before, decided, nameOf, names, outcome, pageOf, refusal, said, stand, told, wayOf } = await load("/src/ui/decided.ts");
 const { PAGES } = await load("/src/ui/places.ts");
 const { parse } = await load("/src/ui/route.ts");
 const { access } = await load("/src/access.svelte.ts");
@@ -89,6 +89,9 @@ test("a row has its button exactly while the engine has a way back that it did n
   assert.deepEqual(see(row, press("lost", "No answer.")), ["can", "No answer.", false]);
   // The engine gives another call now, so the refusal is old.
   assert.deepEqual(see(row, press("no", "It changed.", "old")), ["can", words, false]);
+  // The engine refused it, and its list agrees now. The row still says why.
+  assert.deepEqual(stand(tell({ ...row.d, undo: null }), press("no", "It changed.")).note, "It changed.");
+  assert.deepEqual(see(row, press("gone")), ["", "This changed since then, 9:30 AM", true]);
   // Somebody else took it back, or the thing is gone. Nobody knows which.
   assert.deepEqual(see(row, undefined, true), ["", "This changed since then, 9:30 AM", true]);
   assert.deepEqual(see(row, press("no", "It changed."), true), ["", "It changed.", true]);
@@ -134,4 +137,19 @@ test("a name belongs to one decision, also when more decisions about one thing h
   const known = new Map();
   const [name] = names([old], known);
   assert.deepEqual(names([now, { ...old, undo: null }], known), [nameOf(now), name]);
+});
+
+test("after a press with no sure answer, only an undone decision counts as taken back", () => {
+  const d = one("change", "deny", { id: "cs-1", undo: post("changesets/cs-1/reopen", { decision: 1 }) });
+  const other = { ...d, undo: post("changesets/cs-1/reopen", { decision: 2 }) };
+  const [shut, undone] = [{ ...d, undo: null }, { ...d, undo: null, undone: true }];
+  assert.equal(outcome(d, [d]), "can");
+  assert.equal(outcome(d, [other, d]), "can");
+  // The author made a new revision: the no stands, and it has no way back.
+  assert.equal(outcome(d, [shut]), "no");
+  assert.equal(outcome(d, [undone]), "done");
+  assert.equal(outcome(d, []), "gone");
+  assert.equal(outcome(d, [other]), "gone");
+  // Two with the same words: nobody knows which one is `d`.
+  assert.equal(outcome(d, [undone, shut]), "no");
 });

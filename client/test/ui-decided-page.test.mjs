@@ -107,15 +107,67 @@ test("a way back that the engine refuses: the row says why and loses its button"
 });
 
 test("with no sure answer, only the list of the engine says how it ended", async () => {
-  let took = false;
-  const page = await at(DESKTOP, { decisions: () => ({ decisions: took ? [] : [one(1)], next: null }), "POST matters/g-1/reopen": 500 }, LIST);
-  await back(page, "Topic 1").click();
-  await row(page, "Topic 1").getByText("did not take this back. Try again.").waitFor();
-  // The second time, the engine did it, and its answer got lost.
-  page.meanwhile = () => (took = true);
-  await back(page, "Topic 1").click();
-  await row(page, "Topic 1").getByText("Taken back").waitFor();
-  assert.equal(page.sent.length, 2);
+  // What the list says after the press, and what the row says then. "Taken back" needs the word of the engine.
+  const ENDS = [
+    [(d) => [d], "did not take this back. Try again.", 1],
+    [(d) => [{ ...d, undo: null, undone: true }], "Taken back", 0],
+    [(d) => [{ ...d, undo: null }], "this has no way back now", 0],
+    [() => [], "This changed since then", 0],
+  ];
+  for (const [then, words, buttons] of ENDS) {
+    let now = [one(1)];
+    const page = await at(DESKTOP, { decisions: () => ({ decisions: now, next: null }), "POST matters/g-1/reopen": 500 }, LIST);
+    page.meanwhile = () => (now = then(one(1)));
+    await back(page, "Topic 1").click();
+    await row(page, "Topic 1").getByText(words).waitFor();
+    // Also after the next read of the list.
+    await page.clock.runFor(11_000);
+    await row(page, "Topic 1").getByText(words).waitFor();
+    assert.equal(await back(page, "Topic 1").count(), buttons, words);
+    assert.equal(page.sent.length, 1);
+    await end(page);
+  }
+});
+
+test("a lost answer about a change of a thing: the engine has the undo, so the row waits for it", async () => {
+  const d = one(1, { kind: "item", decision: "close", id: "c-1", title: "Pay the rent", undo: { path: "/api/ledger/l-9/undo", body: null } });
+  let now = [d];
+  let entry = { id: "l-9", state: "applied", undo_open: true };
+  const page = await at(DESKTOP, { decisions: () => ({ decisions: now, next: null }) }, LIST);
+  await page.route("**/api/ledger/l-9**", (route) => (route.request().method() === "POST" ? ((now = [{ ...d, undo: null }]), route.fulfill({ status: 500, json: {} })) : route.fulfill({ json: entry })));
+  await back(page, "Pay the rent").click();
+  await row(page, "Pay the rent").getByText("Iris takes this back now").waitFor();
+  [now, entry] = [[{ ...d, undo: null, undone: true }], { id: "l-9", state: "undone", undo_open: false }];
+  await page.clock.runFor(2500);
+  await row(page, "Pay the rent").getByText("Taken back").waitFor();
+  await end(page);
+});
+
+test("a part that ends between decisions of one time: the list reads on, so a row that left says so", async () => {
+  // 48 with their own time, then 60 of one second, then 20 older ones. The first part of 50 ends in the second group.
+  const time = (n) => one(n).at;
+  let all = Array.from({ length: 128 }, (_, n) => one(n + 1, n >= 48 && n < 108 ? { at: time(49) } : {}));
+  const page = await at(DESKTOP, { decisions: (_, q) => {
+    const from = q.get("after") ? all.findIndex((d) => d.id === q.get("after")) + 1 : 0;
+    const part = all.slice(from, from + Number(q.get("limit")));
+    return { decisions: part, next: from + part.length < all.length ? part.at(-1).id : null };
+  } }, LIST);
+  const count = () => page.locator(".list .slide", { hasText: "Topic" }).count();
+  assert.equal(await count(), 50);
+  // Another window takes one back. The list of now ends at the same time or later, and does not have it.
+  all = all.filter((d) => d.id !== "g-50");
+  await page.clock.runFor(11_000);
+  await row(page, "Topic 50").getByText("This changed since then").waitFor();
+  assert.equal(await back(page, "Topic 50").count(), 0);
+  // All of the second group are here already. Only the ones after it need the engine.
+  await button(page, "Show more").click();
+  await row(page, "Topic 100").waitFor();
+  await button(page, "Show more").click();
+  await row(page, "Topic 108").waitFor();
+  assert.equal(await count(), 108);
+  await button(page, "Show older").click();
+  await row(page, "Topic 128").waitFor();
+  assert.equal(await button(page, "Show older").count(), 0);
   await end(page);
 });
 
@@ -131,7 +183,7 @@ test("an answer that starts and never ends has a limit, and then the list of the
       return Promise.resolve(new Response(body));
     };
   });
-  for (const [done, words] of [[false, "did not take this back. Try again."], [true, "Taken back"]]) {
+  for (const [done, words] of [[false, "did not take this back. Try again."], [true, "This changed since then"]]) {
     took = done;
     await back(page, "Topic 1").click();
     await row(page, "Topic 1").getByText("One moment").waitFor();

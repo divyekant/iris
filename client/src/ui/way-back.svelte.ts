@@ -2,7 +2,7 @@
 // The engine says for each decision if there is a way back, and gives the call. So nothing here guesses.
 import { untrack } from "svelte";
 import { barred, get, own, quick, silence, type Decided, type DecisionPage, type LedgerEntry } from "../api";
-import { before, entryOf, nameOf, pageOf, refusal, wayOf, type Press } from "./decided";
+import { before, entryOf, nameOf, outcome, pageOf, refusal, wayOf, words, type Press } from "./decided";
 import { forgo } from "./hold.svelte.ts";
 import { BACK, live, moment, wake } from "./load.svelte.ts";
 import { change } from "./motion";
@@ -37,6 +37,15 @@ async function applied(d: Decided): Promise<boolean> {
   return false;
 }
 
+/** What the engine has of `d` after a press with no sure answer. For a change of a thing, `runs` says that the engine has the undo. */
+async function found(d: Decided): Promise<"runs" | ReturnType<typeof outcome>> {
+  if (d.kind === "item") {
+    const { state, undo_open } = await get<LedgerEntry>(`ledger/${entryOf(d)}`);
+    if (state === "undone" || undo_open) return "runs";
+  }
+  return outcome(d, await decisions((x) => words(x) === words(d), d.at));
+}
+
 /** Send the call, and say how it ended. A failure throws the error of the engine, for the row of the brief. */
 async function send(d: Decided, press: Press): Promise<void> {
   const ends = (state: Press["state"], why = "") => change(() => void Object.assign(press, { state, why, since: moment() }));
@@ -48,11 +57,12 @@ async function send(d: Decided, press: Press): Promise<void> {
       ends("no", refusal(own(e)));
       throw e;
     }
-    // The engine can have it. Only its list says that.
-    const now = await decisions((x) => !!x.undo && nameOf(x) === nameOf(d), d.at).catch(() => undefined);
-    if (!now || now.length) {
+    const now = await found(d).catch(() => undefined);
+    if (now === "gone" || now === "done") return ends(now);
+    if (now !== "runs") {
+      if (now === "no") ends("no", "Iris got no answer from its engine, and this has no way back now.");
       // The frame says that Iris does not answer.
-      ends("lost", now ? "Iris got no answer from its engine, and did not take this back. Try again." : silence(e) || status >= 500 ? "Iris does not know if it took this back. Try again." : "");
+      else ends("lost", now ? "Iris got no answer from its engine, and did not take this back. Try again." : silence(e) || status >= 500 ? "Iris does not know if it took this back. Try again." : "");
       throw e;
     }
   }
@@ -64,7 +74,7 @@ async function send(d: Decided, press: Press): Promise<void> {
 }
 
 /**
- * Take back the decision `d`. Gives true when the engine has it. It never throws: `presses` says why it failed.
+ * Take back the decision `d`. Gives true when the decision does not stand any more. It never throws: `presses` says why it failed.
  * The thing is at its place in the brief again, and each step of this window that ended with the decision can run again.
  */
 export async function takeBack(d: Decided): Promise<boolean> {
@@ -97,7 +107,7 @@ export function wayBack(id: string, fits: (d: Decided) => boolean, since: () => 
     was = now;
   });
   const all = $derived(since() ? (list.data ?? []).filter((d) => !before(d, since())) : []);
-  const can = $derived(all.filter((d) => d.undo && !(["no", "done", "runs"].includes(presses[nameOf(d)]?.state) && presses[nameOf(d)].way === wayOf(d))));
+  const can = $derived(all.filter((d) => d.undo && !(["no", "done", "runs", "gone"].includes(presses[nameOf(d)]?.state) && presses[nameOf(d)].way === wayOf(d))));
   const busy = $derived(all.some((d) => presses[nameOf(d)]?.state === "goes"));
   // The last decision that this page took back. The list of now can be without it, or without its way back.
   let last = $state("");

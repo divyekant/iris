@@ -11,7 +11,7 @@ function numberOf(d: Decided): string {
   return entryOf(d) || /\?decision=(\d+)$/.exec(d.undo?.path ?? "")?.[1] || `${decision ?? record ?? ""}`;
 }
 /** What the list says of a decision for good. The time has only seconds, so two decisions about one thing can have the same words. */
-const words = (d: Decided): string => [d.kind, d.decision, d.id ?? "", d.at].join(" ");
+export const words = (d: Decided): string => [d.kind, d.decision, d.id ?? "", d.at].join(" ");
 /** The name of one decision that has a way back. No other decision has it, so a press always takes back the decision that you saw. */
 export const nameOf = (d: Decided): string => `${words(d)} ${numberOf(d)}`.trim();
 /**
@@ -34,15 +34,28 @@ export function names(list: Decided[], known: Map<string, string[]>): string[] {
   }
   return out;
 }
+/**
+ * What the engine has of the decision `d` after a press with no sure answer. `list`: the decisions of now with the words of `d`.
+ * `can`: it stands, and it can go back. `done`: the engine says that it is undone. `gone`: it is not there, and that can have more than one
+ * reason. `no`: one with these words stands, and it cannot go back now.
+ */
+export function outcome(d: Decided, list: Decided[]): "can" | "done" | "gone" | "no" {
+  if (list.some((x) => x.undo && nameOf(x) === nameOf(d))) return "can";
+  // One with another number is another decision. One with no way back can be `d`.
+  const rest = list.filter((x) => !numberOf(x));
+  if (!rest.length) return "gone";
+  return rest.every((x) => x.undone) ? "done" : "no";
+}
 /** The call that takes it back, as one text. Another call is about another state of the thing. */
 export const wayOf = (d: Decided): string => (d.undo ? JSON.stringify(d.undo) : "");
 
 /**
  * The last press on "Take it back". `goes`: the engine gets it now. `runs`: the engine has it, and does it at its next step.
  * `no`: the engine refused the call `way`, and `why` says the reason. `lost`: Iris got no answer, so a second press can work.
+ * `gone`: Iris got no answer, and the engine does not have the decision any more. Nobody knows if this press did that.
  * `since`: the `moment` when the answer came.
  */
-export type Press = { state: "goes" | "runs" | "done" | "no" | "lost"; way: string; why: string; since: number };
+export type Press = { state: "goes" | "runs" | "done" | "no" | "lost" | "gone"; way: string; why: string; since: number };
 
 /** The step of Iris that made the change of a thing, such as `l-12`, while you can take it back. */
 export const entryOf = (d: Decided): string => /^\/api\/ledger\/(l-\d+)\/undo$/.exec(d.undo?.path ?? "")?.[1] ?? "";
@@ -130,8 +143,8 @@ export function stand(row: Told, press?: Press, gone = false): Stand {
   const page = pageOf(d);
   if (press?.state === "goes") return { ...row, page, back: "busy" };
   if (press?.state === "runs") return { ...row, page, back: "", sub: "Iris takes this back now" };
-  if (gone) return { ...row, page: "", back: "", calm: true, sub: `This changed since then, ${clockTime(d.at)}`, note: press?.state === "no" ? press.why : undefined };
-  const refused = press?.state === "no" && press.way === wayOf(d);
+  if (gone || press?.state === "gone") return { ...row, page: "", back: "", calm: true, sub: `This changed since then, ${clockTime(d.at)}`, note: press?.state === "no" ? press.why : undefined };
+  const refused = press?.state === "no" && (!d.undo || press.way === wayOf(d));
   return { ...row, page, back: d.undo && !refused ? "can" : "", note: refused || press?.state === "lost" ? press?.why : undefined };
 }
 

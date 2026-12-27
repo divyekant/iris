@@ -28,8 +28,8 @@
   const works: boolean = $derived(now.some((g) => g.things.some((t) => presses[t.id]?.state === "runs" && !t.d.undone)));
   const board = new Steady([list], time, () => now, () => true);
   const here = $derived(new Set(now.flatMap((g) => g.things.map((t) => t.id))));
-  /** The list comes in parts, so an older decision can be below the last one that is here. */
-  const below = (t: Told) => !!list.data?.next && Date.parse(t.d.at) <= Date.parse(list.data.decisions.at(-1)?.at ?? "");
+  /** The list comes in parts, so an older decision can be below the last one that is here. The list has each one from the time of that one. */
+  const below = (t: Told) => !!list.data?.next && Date.parse(t.d.at) < Date.parse(list.data.decisions.at(-1)?.at ?? "");
 
   function see(t: Told): Stand {
     const last = presses[t.id];
