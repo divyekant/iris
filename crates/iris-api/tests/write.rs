@@ -833,6 +833,10 @@ async fn a_reply_shows_a_mail_that_came_late() {
     };
     assert_eq!(clean().tombstones, gone.len() as u64);
     assert_eq!(read(None).await.1, [old]);
+    // They are in the list of the provider again, but their fetch failed, so they have no date.
+    sql("INSERT INTO message(id, account_id, thread_id, provider_id)
+           SELECT id, account_id, thread_id, provider_id FROM message_past WHERE thread_id = 1");
+    assert_eq!(read(None).await.1, [old]);
     // They come back from the provider, each one at its old place, so none of them is late.
     let back = |mails: &[(i64, String, i64)]| {
         let mails: Vec<_> = mails

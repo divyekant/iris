@@ -734,7 +734,9 @@ fn conversation(c: &Connection, thread: i64, since: i64) -> rusqlite::Result<(Ve
     })?;
     let mut st = c.prepare(&format!(
         "WITH came AS (
-           SELECT m.id, m.internal_date AS at,
+           -- A mail that came back has no date before its fetch: its old date counts.
+           SELECT m.id, coalesce(m.internal_date,
+                    (SELECT p.internal_date FROM message_past p WHERE p.id = m.id)) AS at,
                   (SELECT h.message_id_hdr FROM header h WHERE h.message_id = m.id) AS name
              FROM message m WHERE m.thread_id = ?1 AND NOT {}
            UNION ALL SELECT p.id, p.internal_date, NULL FROM message_past p
