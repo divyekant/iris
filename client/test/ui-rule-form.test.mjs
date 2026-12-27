@@ -35,7 +35,10 @@ test("what the person changes goes, and nothing beside it", () => {
   const news = rule({ when: { sender_kind: "service", form: "record", record_type: "receipt", label: "Bills", author: "triage", older_than_days: 3, size: 5 } });
   const { form: _f, record_type: _r, ...rest } = news.when;
   assert.deepEqual(when({ what: "feed", type: "" }, news), { ...rest, form: "feed" });
-  assert.deepEqual(when({ type: "ticket" }, news), { ...rest, record_type: "ticket" });
+  // The line `form` of the file is still true, so it stays (issue 1471).
+  assert.deepEqual(when({ type: "ticket" }, news), { ...rest, form: "record", record_type: "ticket" });
+  assert.deepEqual(when({ type: "ticket" }, rule({ when: { record_type: "receipt" } })), { record_type: "ticket" });
+  assert.deepEqual(when({ what: "commitment", type: "task" }, news), { ...rest, commitment_kind: "task" });
   assert.deepEqual(when({ who: "one", sender: " Shop.Example " }, news), { sender: "@shop.example", form: "record", record_type: "receipt", label: "Bills", author: "triage", older_than_days: 3, size: 5 });
   assert.deepEqual(when({ who: "", label: " ", author: "", days: "" }, news), { form: "record", record_type: "receipt", size: 5 });
   // The engine refuses an author at a rule about the brief.
