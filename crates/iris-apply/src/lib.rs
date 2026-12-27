@@ -1034,12 +1034,21 @@ impl<'a, 'b> Run<'a, 'b> {
                     |r| r.get::<_, i64>(0),
                 )?)
             })?;
+            // A move changes the address of a mail. So the old one goes before the call, in one
+            // transaction with its number: whatever stops Iris later, no old address stays.
+            let moves = self.mail.moves_folders() && (change.moves() || change.single());
+            let mut links: Vec<(i64, Option<String>)> = Vec::new();
             let outside = self.store.write(|tx| {
                 if iris_store::stopped(tx)?.is_some() {
                     return Ok(Some(STOPPED_CALL.to_string()));
                 }
                 if let Some(why) = outside_grant(tx, action)? {
                     return Ok(Some(why));
+                }
+                for (id, _) in live.iter().filter(|_| moves) {
+                    let sql = "SELECT web_link FROM message WHERE id = ?1";
+                    links.push((*id, tx.query_row(sql, [id], |r| r.get(0))?));
+                    set_link(tx, *id, None)?;
                 }
                 tx.execute(
                     "UPDATE ledger SET call = ?2 WHERE id = ?1",
@@ -1105,14 +1114,7 @@ impl<'a, 'b> Run<'a, 'b> {
             };
             match result {
                 Ok(seen) => {
-                    // The reads after the move give the new addresses, and a read can fail.
-                    let moved = change.moves() && self.mail.moves_folders();
                     self.store.write(|tx| {
-                        if moved {
-                            for (id, _) in &live {
-                                set_link(tx, *id, None)?;
-                            }
-                        }
                         Ok(tx.execute(
                             "UPDATE ledger_message SET done = 1
                              WHERE ledger_id = ?1 AND call = ?2 AND listed IS NULL",
@@ -1122,7 +1124,7 @@ impl<'a, 'b> Run<'a, 'b> {
                     if change.single() {
                         mirror(self.store, self.account, &seen);
                     } else {
-                        if moved {
+                        if moves {
                             self.mirror_read(&live);
                         } else {
                             let ids: Vec<i64> = live.iter().map(|(id, _)| *id).collect();
@@ -1132,8 +1134,17 @@ impl<'a, 'b> Run<'a, 'b> {
                 }
                 // Gmail can have applied the call: read, never call again.
                 Err(e) if e.write_result_unknown() => return self.recover(ledger),
-                // A clear refusal, or a second 401: no later call.
-                Err(e) => return self.end(ledger, Some(e.to_string())),
+                // A clear refusal, or a second 401: no later call. Nothing moved, so each
+                // address is right.
+                Err(e) => {
+                    self.store.write(|tx| {
+                        for (id, link) in &links {
+                            set_link(tx, *id, link.as_deref())?;
+                        }
+                        Ok(())
+                    })?;
+                    return self.end(ledger, Some(e.to_string()));
+                }
             }
         }
         self.end(ledger, None)

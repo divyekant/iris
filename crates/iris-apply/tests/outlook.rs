@@ -283,6 +283,59 @@ fn a_move_leaves_no_old_link() {
     assert_eq!(link(), None);
 }
 
+/// Iris can stop at each point of a move. So the old address goes in the transaction that starts
+/// the call, and the answer of Outlook brings the new one. A refusal moves nothing.
+#[test]
+fn no_old_address_stays_while_a_move_runs() {
+    let b = setup("link-stop");
+    let m = b.in_folder("F-inbox", 1)[0];
+    let seen = || -> Vec<Option<String>> {
+        b.store
+            .write(|tx| {
+                let all = tx
+                    .prepare("SELECT link FROM spy")?
+                    .query_map([], |r| r.get(0))?
+                    .collect::<rusqlite::Result<_>>()?;
+                tx.execute("DELETE FROM spy", [])?;
+                Ok(all)
+            })
+            .unwrap()
+    };
+    // What the store has when the call starts, and when the entry says that it is done.
+    b.store
+        .write(|tx| {
+            Ok(tx.execute_batch(&format!(
+                "CREATE TABLE spy(link TEXT);
+                 CREATE TRIGGER spy_call AFTER UPDATE OF call ON ledger
+                   BEGIN INSERT INTO spy SELECT web_link FROM message WHERE id = {m}; END;
+                 CREATE TRIGGER spy_done AFTER UPDATE OF done ON ledger_message
+                   BEGIN INSERT INTO spy SELECT web_link FROM message WHERE id = {m}; END;"
+            ))?)
+        })
+        .unwrap();
+    for verb in ["archive", "trash"] {
+        let a = b.approved(verb, "{}", &[m]);
+        assert_eq!(changed(b.apply(a)), 1);
+        assert_eq!(seen(), [None, None], "{verb}");
+        b.undo(a);
+        let undo = seen();
+        assert!(
+            undo.len() >= 2 && undo.iter().all(Option::is_none),
+            "{undo:?}"
+        );
+        assert_eq!(b.link(m), b.outlook_link(m), "undo of {verb}");
+        // The profile, the read of step 2 and the read of the plan pass; Outlook refuses the move.
+        let before = b.link(m);
+        assert!(before.is_some());
+        let a = b.approved(verb, "{}", &[m]);
+        b.fake
+            .fail_next(&[(0, None), (0, None), (0, None), (400, None)]);
+        failed(b.apply(a));
+        assert_eq!(seen(), [None], "{verb}, refused");
+        assert_eq!((b.link(m), b.outlook_link(m)), (before.clone(), before));
+    }
+}
+
 /// Each verb changes Outlook, the undo returns it, and the mirror has the
 /// labels of Outlook after each write, before and after a sync.
 #[test]
