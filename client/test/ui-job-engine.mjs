@@ -31,7 +31,7 @@ export function job(state = "needs_you", { goal = GOAL, due = time(Date.now() + 
   if (state === "done") events.push({ at: time(now - 2 * HOUR), state, by: ender, end, why });
   return {
     job: { id: "j-150", goal, due, created: events[0].at, updated: events.at(-1).at, state, ...now_, events },
-    changesets: [{ id: "cs-88", revision: 1, state: "closed", at: time(now - 25.5 * HOUR), why: "Ask Dana for the terms of 2027.", actions: { applied: 1 } }],
+    changesets: [{ id: "cs-88", revision: 1, agent: "claude-code", state: "closed", at: time(now - 25.5 * HOUR), why: "Ask Dana for the terms of 2027.", actions: { applied: 1 } }],
     threads: { "t-3000": { id: "m-3000", subject: "Renewal for 2027", from: { name: "Dana Acme", address: "dana@acme.example" }, received: time(now - 3 * HOUR) } },
     scope: [{ id: "t-3000", kind: "thread", label: "Renewal for 2027", messages: 6, newest: "m-3000" }],
     session: session(state === "working" ? { state: "running", end: null, ended: null } : {}),

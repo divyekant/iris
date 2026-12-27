@@ -130,10 +130,11 @@ fn the_same(id: u32) -> String {
 /// accept adds. `rule.id` and `rule.added` are the values of now: the
 /// accept gives the next free ID and the date of the accept.
 fn proposals(store: &Store) -> Result<Vec<Value>> {
-    let (open, next) = store.read(|c| {
+    let (open, next, away) = store.read(|c| {
         Ok((
             iris_policy::propose::open(c)?,
             iris_policy::next_rule_id(c)?,
+            crate::later::away(c, "'rp'", crate::now_ms())?,
         ))
     })?;
     let today = iris_policy::propose::date(crate::now_s());
@@ -146,6 +147,8 @@ fn proposals(store: &Store) -> Result<Vec<Value>> {
                 "kind": if p.verb.is_some() { "approvals" } else { "choices" },
                 "approvals": p.approvals,
                 "created_at": p.created_at,
+                // The day until which the person set it aside, or null.
+                "away": away.get(&format!("rp-{}", p.id)),
                 "rule": rule(&p.rule(next, &today)),
             })
         })

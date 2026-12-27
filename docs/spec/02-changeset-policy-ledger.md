@@ -430,6 +430,7 @@ section 5.1) keep other users out.
 | A changeset state that does not agree with its actions | A reader sees a closed changeset with an open action | The triggers write the state from the actions, and refuse any other value. Only a withdraw writes `withdrawn`. |
 | The submit of a new revision while older actions are `proposed` or `in_review` | An action that the author revised gets an approval | The trigger `changeset_submit` replaces them in the same write. Only that submit replaces an action, with no check of the clock (the marker `changeset.replacing` is set once for each revision, in its submit): an older action that comes back to review after the submit stays for the person. |
 | A new revision with a new reason | The reason that the person saw for an older revision is lost | The table `changeset_revision` keeps the reason and the submit time of each submitted revision. Its rows do not change. |
+| A new revision by another agent than the author of the changeset (a later session of the same job) | A page names the wrong agent | The table `changeset_revision_agent` (migration 82) keeps the agent that submitted each revision. Its rows do not change. A revision with no row has no name in the job, if more than one agent worked on the job. |
 | A withdraw that does not name who withdrew, a `withdrawn_by` on a changeset that is not withdrawn (also at insert), or a later change of `withdrawn_by` | The document names the wrong actor | The CHECK of the column and the triggers `changeset_withdraw_by` and `changeset_withdrawn_by` (migration 51) refuse the write. |
 | A withdraw while an action is open | A withdrawn changeset applies an action | The trigger `changeset_withdraw` cancels each open action and each draft action in the same write. A withdrawn changeset stays withdrawn. |
 | A withdraw while the ledger has a row in `writing` for an action (section 5.5) | The provider changed the messages, and recovery cannot record the result | The trigger `changeset_withdraw` (migration 11) keeps such an action `approved`. The trigger `action_state` then allows only `applied` or `failed`, as the row ends. Migration 11 replaces the mark `applying` of migration 9 with the row. |
@@ -1061,7 +1062,9 @@ applies it.
    state, and the person can undo it again: the next undo skips each
    message that is back, and its action 2 archives each message that an
    earlier `untrash` changed. The result of the undo counts the skipped
-   messages as unchanged. The same rule applies to `restore`: a `restore`
+   messages as unchanged. If step 2 of the undo of a `trash` left a message
+   in the inbox, because a later change stands on it, the first entry also
+   keeps its state. The same rule applies to `restore`: a `restore`
    that changed no item keeps the state entry open.
 
 6. The person can undo some messages of an entry
@@ -1071,7 +1074,9 @@ applies it.
    with these differences:
    - A message is *back* when the newest confirmed change of it in the chain
      of undos of the entry is an undo of the entry (the view
-     `ledger_message_back`). No undo of the entry, also not a whole undo,
+     `ledger_message_back`). If the trash took the message from outside the
+     inbox, step 2 must also confirm or read that the message is out of the
+     inbox and out of the trash (`ledger_undo_in_place`). No undo of the entry, also not a whole undo,
      changes a message that is back.
    - Two part undos of one entry can be open at the same time, if they have
      no message in common. An undo of the entry while part undos are open is

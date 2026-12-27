@@ -856,8 +856,8 @@ export const jobDetails: Record<string, JobDetail> = {
       ],
     },
     changesets: [
-      { id: "cs-31", at: at(16, 9, 18), state: "closed", why: "File the old drafts of the contract, so only the newest stays in the inbox.", actions: { applied: 3 } },
-      { id: "cs-34", at: at(16, 18, 38), state: "open", why: "Reply to Dana: accept clause 7 and ask for the signature.", actions: { in_review: 1 } },
+      { id: "cs-31", at: at(16, 9, 18), agent: "claude-code", state: "closed", why: "File the old drafts of the contract, so only the newest stays in the inbox.", actions: { applied: 3 } },
+      { id: "cs-34", at: at(16, 18, 38), agent: "claude-code", state: "open", why: "Reply to Dana: accept clause 7 and ask for the signature.", actions: { in_review: 1 } },
     ],
     threads: { "t-8841": { id: "m-90211", thread: "t-8841", received: at(16, 16, 2), from: dana, subject: "Re: Northwind contract, final version", labels: ["INBOX"], gone: false } },
     scope: [{ id: "t-8841", kind: "thread", label: "Northwind contract, final version", messages: 4, newest: "m-90211" }],
@@ -888,7 +888,7 @@ export const jobDetails: Record<string, JobDetail> = {
 const jobPage = (state: string | null) => {
   const list = Object.values(jobs)
     .filter((j) => (state && state !== "open" ? j.state === state : j.state !== "done"))
-    .sort((a, b) => Number(b.id.slice(2)) - Number(a.id.slice(2)));
+    .sort((a, b) => (state === "done" ? Date.parse(b.updated) - Date.parse(a.updated) : 0) || Number(b.id.slice(2)) - Number(a.id.slice(2)));
   // The newest session of each working job (issue 791), as the API gives it.
   const sessions = Object.fromEntries(list.filter((j) => j.state === "working").map((j) => [j.id, jobDetails[j.id]?.session ?? null]));
   return { jobs: list, next: null, sessions };
