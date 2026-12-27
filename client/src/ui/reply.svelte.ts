@@ -743,7 +743,9 @@ export class Reply implements Mailed {
     tell({ text: "Your words are gone", about: this.opened && "The draft stays as it was", undo });
   }
   /** The person sees the draft as it is, and Iris can change its mailbox, so the page can delete it. With words of the person here, "Discard" takes only these away. */
-  readonly whole = $derived.by(() => (this.#unsure || !!this.words || (!!this.start && !!this.shut?.idle)) && !this.#blocked && !this.#busy && this.#bare);
+  readonly whole = $derived.by(() => (this.#unsure || !!this.words || (!!this.start && !!this.shut?.idle)) && this.#reach && !this.#busy && this.#bare);
+  /** Iris said that it can change the mailbox of this mail. Before the first answer about the accounts, nobody knows. */
+  readonly #reach = $derived(!this.#blocked && this.accounts.some((a) => `a-${a.id}` === this.from));
   /** The form has nothing of the person: no change, no file on its way, and no address that is not whole. */
   get #bare(): boolean {
     return this.#asDraft && !this.adding && !FIELDS.some((f) => this.people[f].text);

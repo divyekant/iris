@@ -840,6 +840,32 @@ test("another account is a change, also while the draft goes to the trash and af
   await page.press("Discard");
 });
 
+test("no draft page offers a delete before Iris knows the state of the account", async () => {
+  const before = engine.accounts;
+  for (const [id, more] of [["d-106", {}], ["d-107", { change: null, newer_mail: true }]]) {
+    engine.drafts[id] = [200, { ...DRAFT, account: "a-1", thread: "t-1", to: [dana.address], cc: [], subject: "Re: Contract", attachments: [], draft: id, ...more }];
+    engine.accounts = before.map((a) => (a.id === 1 ? { ...a, state: "read_only" } : a));
+    forget();
+    let status;
+    engine.late = (path) => (path === "status" ? new Promise((r) => (status = r)) : undefined);
+    const page = await open(`write/${id}`);
+    await page.says("Can you sign?");
+    await until(() => status);
+    assert.ok(!page.button("Delete draft"), id);
+    engine.late = undefined;
+    status();
+    await new Promise((r) => setTimeout(r, 30));
+    page.flushSync();
+    assert.ok(!page.button("Delete draft"), id);
+    // Now Iris can write there.
+    engine.accounts = before.map((a) => (a.id === 1 ? { ...a, state: null } : a));
+    await again("status");
+    await until(() => (page.flushSync(), page.button("Delete draft")));
+    page.destroy();
+  }
+  engine.accounts = before;
+});
+
 test("each try of a delete names the version of the press, also when a newer draft came in the meantime", async () => {
   engine.accounts[0].state = null;
   const draft = { ...DRAFT, draft: "d-99" };
