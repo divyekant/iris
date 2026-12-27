@@ -16,7 +16,7 @@ Nothing tells the attachment cleanup that the draft is gone (issue #1094).
 ## Goal
 
 1. The person deletes a draft of Iris from its page, and can take it back.
-2. The attachment cleanup deletes the files of a draft that is gone.
+2. The attachment cleanup deletes the files in a draft that is gone.
 
 ## Not in scope
 
@@ -26,6 +26,9 @@ Nothing tells the attachment cleanup that the draft is gone (issue #1094).
 - A draft that Iris did not make. Iris shows it as a mail. It has no `d-N`.
 - A delete by an agent or by a rule. An agent already has the verb `trash` for
   a mail (`m-N`), with its rules. This spec adds no verb and no target.
+- A file that a change removed from a draft, when that draft is gone. The undo of
+  the change needs it, and nothing proves that the draft is gone. Issue #1428
+  records this limit. It costs disk, never a file.
 - IMAP. Iris makes no draft there (`docs/specs/2026-11-17-imap-provider.md`), so
   there is no `d-N`.
 
@@ -151,30 +154,22 @@ has nothing to do.
 ### 6. The files of a gone draft
 
 The attachment cleanup (`docs/specs/2026-11-25-attachment-cleanup.md`) keeps
-each file of a draft row that is not sent and not foreign, and each file of the
-content before a change of the draft (`ledger.pre`). New rule: a draft that is
-**gone** keeps no file. A draft is gone when both are true:
+each file of a draft row that is not sent and not foreign. New rule: the content
+of the draft row keeps no file when the draft is **gone** in the mirror: no live
+message of the account has its `Message-ID` and the label `DRAFT` or `TRASH`.
+Two matches are not "no message". A file is deleted only when it is 30 days old,
+as today.
 
-- The mirror has no live message of the account with its `Message-ID` and the
-  label `DRAFT` or `TRASH`. Two matches are not "no message".
-- The mirror has a message of the account that is newer (`internal_date`) than
-  the last change of the draft row. So a sync ran after that change, and the
-  mirror is not behind the draft.
+The mirror is no proof that the provider has no draft: a changed draft can get a
+new ID (issue #1001), and a mirror can be behind. So a wrong answer must cost
+nothing. The row `draft` has the exact bytes of the message in `raw`, with each
+file. When the apply of a change does not find a file in the folder, it takes the
+file from `raw`, checks its SHA-256 and writes it to the folder again
+(`put_attachment`). Only then it denies with "an attachment file is missing or
+changed", as today.
 
-A file is deleted only when it is 30 days old, as today.
-
-This is no proof that the provider has no draft: a changed draft can get a new
-ID (issue #1001). So a wrong answer must cost nothing:
-
-- A change of the draft. The row `draft` has the exact bytes of the message in
-  `raw`, with each file. When the apply does not find a file in the folder, it
-  takes the file from `raw`, checks its SHA-256 and writes it to the folder
-  again (`put_attachment`). Only then it denies with "an attachment file is
-  missing or changed", as today.
-- The undo of a change, for a file that only `ledger.pre` has. A draft with
-  another `Message-ID` was saved by another mail program after the change of
-  Iris. The undo would write the old words of Iris over the draft of that
-  program. So the undo is denied, and the draft stays as the person left it.
+The files of the content before a change (`ledger.pre`) stay as today, because
+`raw` does not have a file that the change removed. See "Not in scope".
 
 ### 7. Screen
 
@@ -221,8 +216,8 @@ No library applies.
 | A newer message in the trash with the `Message-ID` of a live draft | The message with `DRAFT` is the message of the draft | changeset test |
 | Two messages with `DRAFT`, or two with `TRASH`, and this `Message-ID` | No answer: the delete is refused, and the files stay | changeset and store test |
 | A message of another sender with the same `Message-ID` | It is not from the address of the account, so it does not match | changeset test |
-| The mirror is behind: no mail is newer than the draft | The files stay | store test |
-| A cleanup while another mail program gave a live draft a new ID | The next change takes the files from `raw` | store and apply test |
+| A cleanup while another mail program gave a live draft a new ID, or while the mirror is behind | The next change takes the files from `raw` | store and apply test |
+| The undo of a change that removed a file, after such a cleanup | The file is still in the folder, and the undo works | store and apply test |
 | `raw` does not parse, or a file has another SHA-256 | Denied, "an attachment file is missing or changed" | apply test |
 
 ## Impact
