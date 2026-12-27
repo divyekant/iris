@@ -314,7 +314,9 @@ engine computes them from the store. Nothing leaves the machine.
   actions of an agent or of triage. The state verbs of the person are not in
   the count.
 - `undo`: `{"applied", "undone"}`. `applied` counts the applied actions, and
-  not an undo. `undone` counts the actions of them that an undo reversed.
+  not an undo. `undone` counts the actions of them that an undo reversed, also
+  when it brought back only some of the mails. A failed action is in both counts
+  after a mail of it went back.
 - `sends`: `{"sent", "unreviewed_after_hostile"}` (issue 472). `sent` counts
   the applied sends with a hostile record. `unreviewed_after_hostile` counts the applied sends
   that no person decided and whose draft thread had hostile evidence at the
@@ -464,7 +466,7 @@ R6-41): `{"decisions", "next"}`. `limit` is 1 to 200, default 50. A decision is 
 | `kind` | `decision` | `undo` |
 |---|---|---|
 | `item` | The state verb: `close`, `decline`, `defer`, `correct`, `skip`, `mute` or `dismiss` | The undo of the ledger entry, while it can start |
-| `sender` | `accept`, `decline`, `trust` or `reopen` | The reopen, for the newest answer to the sender |
+| `sender` | `accept`, `decline`, `trust` or `reopen` | The reopen with the number of this decision, for the newest answer to the sender |
 | `change` | `deny` | `null` |
 | `topic` | `accept` or `decline`: the answer to a matter that Iris or an agent proposed. `undone` when the person deleted the accepted one | `null` |
 | `rule` | `accept` or `dismiss`: the answer to a rule that Iris proposed | The remove of the rule, while the active policy has it and `policy.toml` is the active policy |
@@ -513,12 +515,15 @@ the same list. Another `after` is a 400.
 | `POST /api/senders/{id}/reopen` | Removes the accept or the decline. The engine decides the kind again from the mail of now. |
 
 There is no body. The answer is the sender row: `{"id", "address", "name",
-"kind", "decided_by", "declined", "changed"}`. `changed` is false when the
+"kind", "decided_by", "declined", "decision", "changed"}`. `changed` is false when the
 sender had this answer already, for example from another window. The query
 `?was=` is optional: the `answer` that the person saw (`waiting`, `accepted`,
 `declined` or `trusted`). If the sender has another answer now, the answer is
 a 409 and nothing is written, but not if the sender has the wanted answer
-already. Accept and decline apply only to a
+already. `decision` is the number of the newest answer to the sender, a `reopen`
+too, or null. The query `?decision=` is optional: the number that the person saw.
+It works as `was`, and it also refuses when another window took the answer back and
+gave the same one again. Accept and decline apply only to a
 sender whose kind is `stranger` (or no kind yet) and whose mail of now gives
 `stranger` too. For another sender, the answer is a 409 and nothing is
 written. A `p-` ID that no sender has, or another answer, is a 404.
@@ -534,7 +539,7 @@ address of a known person with the same name, or null. `count` and `first`
 are the count and the first date of the mail that came from the address and
 is in the mailbox. `mails` has the IDs of its newest 5 mails, oldest first. `newest` is the mail that came last (`m-12`),
 also one that Iris did not read yet: `seen` of `POST /api/later` names it. Each sender
-of `/api/gate` has it too. It is null when no mail came from the address.
+of `/api/gate` has `newest` and `decision` too. `newest` is null when no mail came from the address.
 `items` has the newest 3 items that this mail made, that no rule hides or
 bundles and that are not from hostile mail. `letters` has the same for its
 newest 4 items to read (`feed`), also those that a rule bundles. A `p-` ID that no sender has is a 404.

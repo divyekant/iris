@@ -122,7 +122,7 @@ export default defineConfig(({ mode }) => {
           }
           const gate = url.match(/^\/senders\/([^/?]+)\/([a-z]+)(?:\?(.*))?$/);
           if (gate && req.method === "POST") {
-            const [code, done] = answerSender(decodeURIComponent(gate[1]), gate[2], new URLSearchParams(gate[3]).get("was")) ?? [404, { error: "Not found." }];
+            const [code, done] = answerSender(decodeURIComponent(gate[1]), gate[2], ...(["was", "decision"].map((key) => new URLSearchParams(gate[3]).get(key)) as [string | null, string | null])) ?? [404, { error: "Not found." }];
             res.statusCode = code;
             res.setHeader("content-type", "application/json");
             res.end(JSON.stringify(done));
