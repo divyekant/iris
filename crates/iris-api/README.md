@@ -592,6 +592,21 @@ so a server of another OS user on another loopback port could get it. Storage
 belongs to one origin, with its port. A download of `/raw` or of a file needs the header
 too: fetch it, then save the blob. For a new code, run `iris open`.
 
+## Sign in to a mailbox
+
+These calls add an account, or give it a new password
+(`docs/specs/2026-12-27-sign-in-from-the-page.md`). The engine answers them
+(`crates/iris/src/sign_in.rs`), and they need the token as each other call. No
+answer holds a password.
+
+| Endpoint | Does |
+|---|---|
+| `POST /api/accounts/imap` | Body `{"address", "host", "port", "user", "password"}`. `port` (993) and `user` (the address) can be absent. Signs in one time, then saves the account. Gives `{"account", "address"}`. |
+| `POST /api/accounts/{id}/password` | Body `{"password"}`: a new password for an IMAP account. The answer is that of the call above. |
+
+A refusal of these calls is `{"error", "account"}`. `account` is the account that
+has the address already, or null.
+
 ## Bound address only
 
 The API refuses each request whose `Host` is not the bound address (for

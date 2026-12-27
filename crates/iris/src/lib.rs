@@ -16,6 +16,7 @@ pub mod nudge;
 pub mod reply;
 pub mod session_socket;
 pub mod sessions;
+mod sign_in;
 pub mod socket;
 pub mod summary;
 pub mod verbs;
@@ -2435,6 +2436,14 @@ fn account_add_outlook(
     Ok(())
 }
 
+/// Refuses a text that is not a mail address.
+fn check_mail_address(address: &str) -> Result<(), String> {
+    if !address.contains('@') || address.contains(char::is_whitespace) {
+        return Err(format!("{address:?} is not a mail address"));
+    }
+    Ok(())
+}
+
 /// `iris account add-imap`: read the password, sign in once to check it,
 /// then save the account with the password sealed. The password is never
 /// in a log or an error.
@@ -2443,9 +2452,7 @@ fn account_add_imap(
     address: &str,
     server: &engine::ImapServer,
 ) -> Result<(), String> {
-    if !address.contains('@') || address.trim() != address {
-        return Err(format!("{address:?} is not a mail address"));
-    }
+    check_mail_address(address)?;
     let password = read_password(&format!("iris: the password of {}: ", server.user))?;
     let mail = engine::imap_provider(address, server).map_err(|e| e.to_string())?;
     match mail.profile(password.expose()) {
@@ -2616,7 +2623,8 @@ pub fn app(store: Arc<Store>, auth: Arc<iris_api::Auth>) -> axum::Router {
             .ok_or("the sessions of the engine did not start")?
             .run_api(job, limit, unstarted)
     });
-    iris_api::router_with_engine(store, auth, connect, run).merge(iris_web::router())
+    let calls = sign_in::imap::calls(store.clone());
+    iris_api::router_with_engine(store, auth, connect, run, calls).merge(iris_web::router())
 }
 
 /// The API has no TLS, so only this machine may connect (specification 2,
