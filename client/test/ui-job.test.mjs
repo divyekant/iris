@@ -128,6 +128,10 @@ test("what it costs, and who can start it", () => {
   const model = (m) => ({ model: m, jobs: { model: "a", limit_usd: "0.5" } });
   assert.equal(j.able(model({ provider: "anthropic", has_key: true })), true);
   for (const m of [null, { provider: "anthropic", has_key: false }, { provider: "local", has_key: true }]) assert.equal(j.able(model(m)), false);
+  assert.equal(j.lacks(model({ provider: "anthropic", has_key: true })), "");
+  for (const m of [null, { provider: "anthropic", has_key: false }]) assert.equal(j.lacks(model(m)), "Iris needs an API key of Anthropic to do a job.");
+  assert.match(j.lacks(model({ provider: "local", has_key: true })), /^A local AI cannot do a job yet\. Iris needs an API key of Anthropic/);
+  assert.equal(j.lacks(undefined), "Iris could not read its settings, so it cannot do a job now.");
   assert.equal(j.command(job(), "codex"), "iris job run --agent codex j-150");
   // The last program goes on. The choice of the person counts before the first start.
   assert.deepEqual(j.programs(job(), "codex"), ["claude-code"]);
