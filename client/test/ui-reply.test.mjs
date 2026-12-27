@@ -674,3 +674,16 @@ test("the days of a text: weeks, the 20th, and the names of other languages (iss
     }
   }
 });
+
+test("the days of a text: the Hungarian today, and one date in two scripts (issues 1430, 1431)", () => {
+  const is = (text, days, mails = []) => assert.deepEqual(newDays(text, mails), days, text);
+  is("Ma találkozunk.", ["Ma"]);
+  is("Kedves Anna, ma küldöm el.", ["ma"]);
+  is("Ma küldöm el, köszönöm.", [], ["Kérem, még ma."]);
+  // Another language, and a name.
+  for (const other of ["Ma non posso.", "Voici ma réponse.", "Anna ma czas.", "Thank Ma for me.", "Ask Jack Ma."]) is(other, []);
+  const same = ["2026-11-20", "2026年11月20日", "2026년 11월 20일", "20 November 2026"];
+  for (const one of same) for (const two of same) is(`(${one})`, [], [`(${two})`]);
+  is("2026-11-20", ["2026-11-20"], ["2025年11月20日, 2026-11-21"]);
+  is("11月20日", [], ["2026-11-20"]);
+});
