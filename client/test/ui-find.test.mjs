@@ -687,9 +687,10 @@ test("a search with more things than the list can show says so at its end", asyn
   const page = await start(DESKTOP, "#/find");
   // The engine has 85 things. The list shows 84 of them beside 200 mails.
   const things = Array.from({ length: 85 }, (_, i) => ({ id: `r-${i + 1}`, form: "record", type: "receipt", title: `Receipt ${i + 1}`, status: "active", sources: [] }));
+  let mails = [];
   await hold(page, (route, q) => {
     const n = Number(q.get("things"));
-    return route.fulfill({ json: { messages: [], hostile: [], things: { items: things.slice(0, n), next: things.length > n ? `r-${n}` : null }, jobs: { jobs: [], next: null } } });
+    return route.fulfill({ json: { messages: mails.slice(0, Number(q.get("limit"))), hostile: [], things: { items: things.slice(0, n), next: things.length > n ? `r-${n}` : null }, jobs: { jobs: [], next: null } } });
   });
   await field(page).fill("receipt");
   const end = list(page).getByText("There are more. Add a word to find them.");
@@ -707,6 +708,15 @@ test("a search with more things than the list can show says so at its end", asyn
   for (let n = 0; n < 3; n++) await list(page).getByRole("button", { name: "Show more" }).click();
   await row(page, /Receipt 84\b/).waitFor();
   assert.equal(await end.count(), 0);
+  // With too many mails too, it says both.
+  things.push({ ...things[0], id: "r-85" });
+  mails = Array.from({ length: 200 }, (_, i) => ({ id: `m-${i + 1}`, thread: `t-${i}`, date: "2026-11-16T08:12:00Z", from: { name: "Dana", address: "dana@northwind.example" }, subject: `Letter ${i + 1}`, labels: [] }));
+  await field(page).fill("receipt or");
+  for (const last of [12, 48, 192]) {
+    await row(page, `Letter ${last}`).waitFor();
+    await list(page).getByRole("button", { name: "Show more" }).click();
+  }
+  await list(page).getByText("These are the newest 200 mails, and there are more topics, jobs or things. Add a word to find them.").waitFor();
   await page.close();
 });
 
