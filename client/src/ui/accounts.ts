@@ -3,7 +3,7 @@
 import { iris } from "../access.svelte.ts";
 import type { Account } from "../api";
 import { shellArg, signIn } from "../format";
-import { copies } from "./settings";
+import { copies, some } from "./settings";
 
 const HOSTS: Record<string, string> = { gmail: "Gmail", outlook: "Outlook" };
 /** Where the mailbox is: "Gmail", or the domain of another provider. */
@@ -21,7 +21,7 @@ export function lead(a: Account): string {
   if (copies(a) === "failed") return `${a.mirror_ready_at ? "The last copy" : "The first copy"} failed. Iris tries again each minute.`;
   if (copies(a) === "first") return "Iris copies this mailbox now. Your brief has the mail that it copied so far.";
   if (copies(a) === "again") return "Iris copies this mailbox again now, to find each change.";
-  if (copies(a) === "part") return "Iris could not get each mail the last time. It looks for the others when it checks its copy.";
+  if (copies(a) === "part") return a.messages?.missing ? `Iris could not get ${some(a.messages.missing, "mail")} of this mailbox. It tries again each hour.` : "Iris could not get each mail the last time.";
   return "Up to date. Iris looks for new mail each minute.";
 }
 
@@ -76,7 +76,7 @@ export const WAYS: Way[] = [
         title: "Register an app",
         how: "Write any name, and select accounts in any directory and personal accounts. For the redirect, select “Public client/native” and paste this address. Then press Register.",
         to: "https://entra.microsoft.com/#view/Microsoft_AAD_RegisteredApps/ApplicationsListBlade",
-        copy: [["the address", "http://localhost"]],
+        copy: [["the address", "http://localhost/oauth/callback"]],
       },
       { title: "Allow Iris to use your mail", how: "Open API permissions, Microsoft Graph, Delegated. Add Mail.ReadWrite, Mail.Send, MailboxSettings.Read, User.Read and offline_access." },
       { title: "Paste the ID", how: "The Overview page shows it as “Application (client) ID”.", ask: [{ key: "id", label: "The ID from Microsoft", hint: "" }] },

@@ -494,3 +494,106 @@ fn a_second_sync_with_no_change_changes_nothing() {
     assert_eq!((s.fetched, s.gone, s.failed, s.resync), (0, 0, 0, false));
     assert_eq!(mirror_state(&store), before);
 }
+
+/// Issue #1350: the cursor after a full list holds the delta links, so a
+/// sync with no change names no missing message. Only the try of each hour
+/// asks for it.
+#[test]
+fn a_missing_message_is_asked_for_at_most_one_time_in_an_hour() {
+    let (fake, store, account) = synced("o-missing", 35, 30);
+    let id = one_in(&fake, "F-inbox", 0);
+    let now = std::time::UNIX_EPOCH.elapsed().unwrap().as_millis() as i64;
+    let tried = |ago: i64| {
+        store
+            .write(|tx| {
+                tx.execute(
+                    "UPDATE message SET fetched_at = NULL WHERE provider_id = ?1",
+                    [&id],
+                )?;
+                tx.execute(
+                    "INSERT INTO missing_try(message_id, tried_at)
+                     SELECT id, ?2 FROM message WHERE provider_id = ?1
+                     ON CONFLICT DO UPDATE SET tried_at = excluded.tried_at",
+                    (&id, now - ago),
+                )?;
+                Ok(())
+            })
+            .unwrap()
+    };
+    let asked = || {
+        let before = fake.requests().len();
+        sync(&store, &outlook(&fake), account, TOKEN).unwrap();
+        let all = fake.requests();
+        all[before..].iter().filter(|r| r.contains(&id)).count()
+    };
+    tried(0);
+    assert_eq!((asked(), asked()), (0, 0), "within the hour");
+    tried(3_600_001);
+    assert!(asked() > 0, "after the hour");
+}
+
+/// HTTP 410 for the first read of the message `id` by its ID in the next sync of
+/// `fake`, which is `synced(_, 35, 30)` after `change`. A twin mailbox says which
+/// request this is.
+fn refuse_the_read_of(fake: &FakeGraph, id: &str, twin: &str, change: impl Fn(&FakeGraph)) {
+    let (twin, store, account) = synced(twin, 35, 30);
+    change(&twin);
+    let before = twin.requests().len();
+    sync(&store, &outlook(&twin), account, TOKEN).unwrap();
+    let requests = twin.requests().split_off(before);
+    let read = format!("/me/messages/{id}?");
+    let nth = requests.iter().position(|r| r.contains(&read)).unwrap();
+    fake.fail_next(&[vec![(0, None); nth], vec![(410, None)]].concat());
+}
+
+/// The sync reads a message that left a folder by its ID. A refusal of this
+/// read (HTTP 410) stops no sync: the message is missing, and in its hour no
+/// sync asks for it, also when it moves again. Its next try gives its folder.
+#[test]
+fn a_moved_message_that_the_provider_refuses_stops_no_sync() {
+    let (fake, store, account) = synced("o-left-refused", 35, 30);
+    let missing = "SELECT count(*) FROM message WHERE fetched_at IS NULL AND gone_at IS NULL";
+    let id = one_in(&fake, "F-inbox", 0);
+    let moved = |fake: &FakeGraph| assert!(fake.move_message(&id, "F-old"));
+    moved(&fake);
+    refuse_the_read_of(&fake, &id, "o-left-refused-twin", moved);
+    let s = sync(&store, &outlook(&fake), account, TOKEN).unwrap();
+    assert_eq!((s.failed, count(&store, missing)), (1, 1));
+
+    let new = fake.add_message(b"Subject: later\r\n\r\nx\r\n", "F-inbox");
+    assert!(fake.move_message(&id, "F-archive"));
+    let before = fake.requests().len();
+    let s = sync(&store, &outlook(&fake), account, TOKEN).unwrap();
+    assert_eq!((s.failed, count(&store, missing)), (0, 1));
+    assert!(row(&store, &new).1.is_none(), "the later mail is here");
+    assert!(!fake.requests()[before..].iter().any(|r| r.contains(&id)));
+
+    store
+        .write(|tx| {
+            tx.execute("UPDATE missing_try SET tried_at = tried_at - 3600001", [])?;
+            Ok(())
+        })
+        .unwrap();
+    sync(&store, &outlook(&fake), account, TOKEN).unwrap();
+    assert_eq!(count(&store, missing), 0);
+    assert_same(&fake, &store, account);
+}
+
+/// The same for a message that the mirror does not have. It is in no folder, so
+/// it is not missing.
+#[test]
+fn a_refused_message_that_the_mirror_does_not_have_stops_no_sync() {
+    let (fake, store, account) = synced("o-left-unknown", 35, 30);
+    let id = one_in(&fake, "F-inbox", 0);
+    store
+        .write(|tx| Ok(tx.execute("DELETE FROM message WHERE provider_id = ?1", [&id])?))
+        .unwrap();
+    let deleted = |fake: &FakeGraph| assert!(fake.delete_message(&id));
+    deleted(&fake);
+    refuse_the_read_of(&fake, &id, "o-left-unknown-twin", deleted);
+    let before = fake.requests().len();
+    let s = sync(&store, &outlook(&fake), account, TOKEN).unwrap();
+    assert_eq!(s.failed, 1);
+    assert!(fake.requests()[before..].iter().any(|r| r.contains(&id)));
+    assert_same(&fake, &store, account);
+}

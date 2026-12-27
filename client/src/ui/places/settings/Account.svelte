@@ -49,10 +49,11 @@
   // a second removal goes on where the first one is.
   const unsure = $derived(blind || !!doubt?.lost);
   const needs = $derived(!phase && now ? todo(now) : undefined);
-  // The engine counts the mails of all accounts together.
-  const mails = $derived(accounts.length === 1 && status.data && !phase ? status.data.messages : undefined);
+  // An older engine counts only the mails of all accounts together.
+  const mails = $derived(phase ? undefined : (now?.messages ?? (accounts.length === 1 ? status.data?.messages : undefined)));
+  const n = (count: number) => count.toLocaleString("en-US");
   const facts = $derived<Fact[]>([
-    ...(mails ? [{ name: "Mails that Iris copied", value: mails.fetched.toLocaleString("en-US") }] : []),
+    ...(mails ? [{ name: "Mails that Iris copied", value: now && copies(now) === "first" && mails.total ? `${n(mails.fetched)} of ${n(mails.total)}` : n(mails.fetched) }] : []),
     ...(!phase && now?.last_sync?.ended && copies(now) !== "first" ? [{ name: copies(now) === "failed" ? "Last try" : "Last copy", value: agoAt(now.last_sync.ended) }] : []),
   ]);
 
@@ -121,7 +122,7 @@
         <div class="box look"><b>{signIn(account).who} stopped the sign-in</b><span>Iris copies no new mail from this account until you sign in again.</span></div>
       {:else}
         <p class="lead">{lead(account)}</p>
-        {#if mails && copies(account) === "first"}<Track part={mails.fetched / mails.total} label="How much of the mailbox Iris copied" />{/if}
+        {#if mails?.total && copies(account) === "first"}<Track part={mails.fetched / mails.total} label="How much of the mailbox Iris copied" />{/if}
         {#if account.state === "read_only"}<p>Iris can only read this mailbox. The changes that you approve wait.</p>{/if}
       {/if}
       {#if needs}

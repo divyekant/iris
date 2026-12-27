@@ -1478,6 +1478,8 @@ fn a_change_during_the_model_call_saves_nothing() {
         "UPDATE message SET gone_at = 1 WHERE id = ?1",
         "INSERT INTO message_label(message_id, label_id)
          SELECT ?1, id FROM label WHERE provider_id = 'SPAM'",
+        // Verify found the file of the message damaged (spec 1 section 4.8).
+        "UPDATE message SET fetched_at = NULL WHERE id = ?1",
         // A second run failed its try while this run waited for the model.
         "UPDATE message SET tries = tries + 1, retry_at = 5 WHERE id = ?1",
         // Another message made the display name of the sender a known

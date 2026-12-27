@@ -305,7 +305,7 @@ impl Store {
                     "DELETE FROM use_open WHERE message_id = ?1",
                     "DELETE FROM notice WHERE message_id = ?1",
                     // The cascades delete attention_due, fixed_due, link_check, link_recheck,
-                    // mail_done, model_declined, sender_evidence and reply_draft.
+                    // mail_done, missing_try, model_declined, sender_evidence and reply_draft.
                     "DELETE FROM message WHERE id = ?1",
                 ] {
                     tx.execute(sql, [id])?;

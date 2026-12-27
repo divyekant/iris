@@ -283,6 +283,8 @@ test("a tap with a finger that slips a little is still a tap", async () => {
 test("a notice goes by itself, but not while you are at it, and the keyboard goes back to where it was", async () => {
   const page = await start("#/brief", { ...DESKTOP, isMobile: false });
   await page.clock.install();
+  // Only `runFor` moves the clock. With the time of the machine too, a slow step ends the notice.
+  await page.clock.pauseAt(Date.now() + 60_000);
   const tell = (undo) => page.evaluate(async (undo) => (await import("/src/ui/notice.svelte.ts")).tell({ text: "Back tomorrow", undo: undo ? () => {} : undefined }), undo);
   await row(page, "c-2").locator(".row").focus();
   await tell(false);

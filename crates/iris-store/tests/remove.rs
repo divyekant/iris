@@ -149,6 +149,10 @@ fn the_delete_removes_the_mail_of_one_account_and_keeps_the_other() {
                 "INSERT INTO mail_done(message_id, at) SELECT id, 1 FROM message",
                 [],
             )?;
+            tx.execute(
+                "INSERT INTO missing_try(message_id, tried_at) SELECT id, 1 FROM message",
+                [],
+            )?;
             Ok(tx.execute(
                 "INSERT INTO sender(address, kind, basis, decided_by, decided_at)
                  VALUES ('kiwi@example.com', 'stranger', 'test', 'engine', 0)",
@@ -195,12 +199,15 @@ fn the_delete_removes_the_mail_of_one_account_and_keeps_the_other() {
     );
     assert_eq!(state(&store, a).as_deref(), Some(STATE_REMOVED));
     assert_eq!(rows(&store, a), 0);
-    let done_with = "SELECT count(*) = (SELECT count(*) FROM message) FROM mail_done WHERE ?1";
-    assert_eq!(
-        n(&store, done_with, 1),
-        1,
-        "mail_done keeps only the mail that stays"
-    );
+    for table in ["mail_done", "missing_try"] {
+        let kept =
+            format!("SELECT count(*) = (SELECT count(*) FROM message) FROM {table} WHERE ?1");
+        assert_eq!(
+            n(&store, &kept, 1),
+            1,
+            "{table} keeps only the mail that stays"
+        );
+    }
     for table in ["first_copy", "message_past"] {
         let left = format!("SELECT count(*) FROM {table} WHERE account_id = ?1");
         assert_eq!(n(&store, &left, a), 0, "{table}");
@@ -825,6 +832,7 @@ fn each_table_with_mail_of_an_account_is_in_the_delete_or_the_record() {
         "message",
         "message_label",
         "message_past",
+        "missing_try",
         "notice",
         "nudge_try",
         "reply_draft",

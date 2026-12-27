@@ -359,6 +359,58 @@ async fn status_with_no_account_and_with_a_sync() {
     assert_eq!(v["accounts"][0]["last_sync"]["kind"], "first");
 }
 
+/// Issues #1350 and #1381: each account has its own counts, and a mail that
+/// Iris could not get stays in view, whatever the last sync says.
+#[tokio::test]
+async fn status_counts_the_messages_of_each_account() {
+    let dir = temp("status-counts");
+    let store = Arc::new(Store::open(&dir.0).unwrap());
+    let one = store.add_account("gmail", "one@example.com").unwrap();
+    let two = store.add_account("gmail", "two@example.com").unwrap();
+    let empty = store.add_account("gmail", "empty@example.com").unwrap();
+    for (id, account) in [(1, one), (2, two)] {
+        exec(
+            &store,
+            "INSERT INTO thread(id, account_id, provider_id) VALUES (?1, ?2, 't')",
+            [id, account],
+        );
+    }
+    // (account, fetched, understood, gone)
+    for (i, (account, fetched, understood, gone)) in [
+        (one, Some(1), Some(2), None),
+        (one, Some(1), None, None),
+        (one, None, None, None),
+        (one, None, None, Some(3)),
+        (two, Some(1), None, Some(3)),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        exec(
+            &store,
+            "INSERT INTO message(account_id, thread_id, provider_id, fetched_at, understood_at, gone_at)
+             VALUES (?1, (SELECT id FROM thread WHERE account_id = ?1), ?2, ?3, ?4, ?5)",
+            rusqlite::params![account, format!("p{i}"), fetched, understood, gone],
+        );
+    }
+    exec(
+        &store,
+        "INSERT INTO sync_log(account_id, kind, started_at, ended_at, result)
+         VALUES (?1, 'incremental', 5, 6, 'ok: history 9, fetched 0, gone 0, failed 0')",
+        [one],
+    );
+    let (_, v) = get(&store, "/api/status").await;
+    let counts = |t: i64, f: i64, u: i64, g: i64, m: i64| json!({"total": t, "fetched": f, "understood": u, "gone": g, "missing": m});
+    let of = |id: i64| {
+        let all = v["accounts"].as_array().unwrap();
+        all.iter().find(|a| a["id"] == id).unwrap()["messages"].clone()
+    };
+    assert_eq!(of(one), counts(4, 2, 1, 1, 1));
+    assert_eq!(of(two), counts(1, 1, 0, 1, 0));
+    assert_eq!(of(empty), counts(0, 0, 0, 0, 0));
+    assert_eq!(v["messages"], counts(5, 3, 1, 2, 1));
+}
+
 #[tokio::test]
 async fn search_message_and_raw_source() {
     let dir = temp("search");

@@ -93,8 +93,8 @@ impl Store {
 
     /// Copy the data folder to `dest` while the engine runs (section 5.1).
     /// `dest` must not exist, or must be an empty folder. Gives the number
-    /// of content files in the copy. A content file that the database refers to and that is not
-    /// there is an error: the copy is not complete.
+    /// of content files in the copy. A content file of a fetched message that
+    /// is not there is an error: the copy is not complete.
     pub fn backup(&self, dest: &Path) -> Result<Backup> {
         let _lock = self.backup_lock()?;
         // The copy holds the key and the mail.
@@ -125,12 +125,13 @@ impl Store {
         copy.execute_batch("PRAGMA cache_size = -2048; PRAGMA temp_store = FILE;")?;
         let src_content = self.dir.join("content");
         let mut st = copy.prepare(
-            "SELECT DISTINCT content_sha256 FROM message WHERE content_sha256 IS NOT NULL",
+            "SELECT content_sha256, max(fetched_at IS NOT NULL) FROM message
+             WHERE content_sha256 IS NOT NULL GROUP BY content_sha256",
         )?;
         let mut rows = st.query([])?;
         let mut files = 0;
         while let Some(r) = rows.next()? {
-            let sha: String = r.get(0)?;
+            let (sha, fetched): (String, bool) = (r.get(0)?, r.get(1)?);
             let (Some(from), Some(to)) = (
                 content::path(&src_content, &sha),
                 content::path(&dest_content, &sha),
@@ -141,7 +142,12 @@ impl Store {
             };
             let dir = to.parent().expect("the path has a folder");
             make_private_dir(dir)?;
-            fs::copy(&from, &to)?;
+            match fs::copy(&from, &to) {
+                // Iris does not have this mail (section 4.8): the copy says so
+                // too, and a sync of the copy gets the mail.
+                Err(e) if e.kind() == io::ErrorKind::NotFound && !fetched => continue,
+                r => r?,
+            };
             sync_file(&to)?;
             sync_dir(dir)?;
             files += 1;

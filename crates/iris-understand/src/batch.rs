@@ -63,7 +63,7 @@ macro_rules! declined {
 /// that can call the model: not the mail of a declined stranger.
 const BASE: &str = concat!(
     "m.gone_at IS NULL AND m.understood_at IS NULL
-  AND m.content_sha256 IS NOT NULL
+  AND m.content_sha256 IS NOT NULL AND m.fetched_at IS NOT NULL
   AND NOT ",
     iris_store::removed_account!("m"),
     "
@@ -693,6 +693,7 @@ fn threads_after(
                   CASE WHEN max(m.internal_date) >= :recent THEN 0 ELSE 1 END AS grp
            FROM message m WHERE m.gone_at IS NULL GROUP BY m.thread_id
            HAVING max(m.understood_at IS NULL AND m.content_sha256 IS NOT NULL
+                      AND m.fetched_at IS NOT NULL
                       AND (m.waits_model = 0 OR ",
         declined!(),
         ")) = 1)
@@ -997,13 +998,14 @@ mod tests {
         c.execute_batch(
             "CREATE TABLE message(id INTEGER PRIMARY KEY, thread_id INTEGER,
                internal_date INTEGER, gone_at INTEGER, understood_at INTEGER,
-               content_sha256 BLOB, waits_model INTEGER NOT NULL DEFAULT 0);
+               content_sha256 BLOB, waits_model INTEGER NOT NULL DEFAULT 0,
+               fetched_at INTEGER);
              CREATE TABLE header(message_id INTEGER, from_addr TEXT);
              CREATE TABLE sender(address TEXT, kind TEXT, declined_at INTEGER);
-             INSERT INTO message VALUES (1, 10, 5, NULL, NULL, x'00', 1);
-             INSERT INTO message VALUES (2, 10, 6, NULL, 7, x'00', 0);
-             INSERT INTO message VALUES (3, 20, 5, NULL, NULL, x'00', 1);
-             INSERT INTO message VALUES (4, 20, 6, NULL, NULL, x'00', 0);",
+             INSERT INTO message VALUES (1, 10, 5, NULL, NULL, x'00', 1, 1);
+             INSERT INTO message VALUES (2, 10, 6, NULL, 7, x'00', 0, 1);
+             INSERT INTO message VALUES (3, 20, 5, NULL, NULL, x'00', 1, 1);
+             INSERT INTO message VALUES (4, 20, 6, NULL, NULL, x'00', 0, 1);",
         )
         .unwrap();
         let start = (-1, 0, 0);
