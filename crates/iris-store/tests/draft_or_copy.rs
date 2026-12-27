@@ -78,7 +78,7 @@ const ALLOWED: [(&str, usize, &str); 18] = [
         "the message of a draft of Iris: Iris writes drafts to Gmail and Outlook only, and both give DRAFT",
     ),
     ("iris-voice/src/tests.rs", 10, "test data"),
-    ("iris-fakegmail/src/lib.rs", 5, "the fake Gmail server"),
+    ("iris-fakegmail/src/lib.rs", 4, "the fake Gmail server"),
     ("iris-fakeimap/src/lib.rs", 1, "the fake IMAP server: SEARCH DRAFT"),
     ("iris-gmail/src/raw.rs", 1, "a test of the Gmail client"),
     ("iris-imap/src/lib.rs", 1, "the IMAP client: SEARCH DRAFT"),
