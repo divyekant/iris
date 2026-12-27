@@ -1624,18 +1624,24 @@ async fn draft(s: &Arc<Store>, id: &str) -> Value {
 fn made_again(s: &Store, n: i64) {
     s.write(|tx| {
         tx.execute(
-            "UPDATE changeset_action SET state = 'applied'
-             WHERE id = (SELECT max(action_id) FROM write_send)",
-            [],
-        )?;
-        Ok(tx.execute(
             "INSERT INTO draft(account_id, thread_id, provider_id, message_id_hdr, content, hash,
                                raw, action_id, created_at, updated_at)
              SELECT account_id, thread_id, 'r' || ?1, 'iris.' || ?1 || '@example.com', content,
                     hash, raw, (SELECT max(action_id) FROM write_send), 0, 0
              FROM draft WHERE id = 1",
             [n],
-        )?)
+        )?;
+        // The end of the ledger entry ends the action.
+        let action = "(SELECT max(action_id) FROM write_send)";
+        tx.execute_batch(&format!(
+            "INSERT INTO ledger(action_id, account_id, ops, state, undo, at)
+             SELECT {action}, 1, json_object('call', 'drafts.create', 'message_id',
+                    'iris.{n}@example.com', 'date', 1, 'hash', hash, 'thread', NULL),
+                    'writing', 'none', 0 FROM draft WHERE id = 1;
+             UPDATE ledger SET call = 1 WHERE action_id = {action};
+             UPDATE ledger SET state = 'applied' WHERE action_id = {action};"
+        ))?;
+        Ok(())
     })
     .unwrap();
 }
@@ -1719,7 +1725,7 @@ async fn a_draft_names_the_one_that_took_its_place() {
     assert_eq!(call(&s, "POST", path, None).await.0, StatusCode::OK);
     let d2 = draft(&s, "d-2").await;
     assert_eq!((&d2["change"], &d2["next"]), (&json!("new"), &Value::Null));
-    let press = press_of(&d2, "0123456789abcdef-1", "Last.\n");
+    let press = press_of(&d2, "0123456789abcdef-last", "Last.\n");
     let (code, v) = call(&s, "POST", "/api/write", Some(press)).await;
     assert_eq!(code, StatusCode::CREATED, "{v}");
     made_again(&s, 3);
@@ -1754,14 +1760,6 @@ async fn a_mail_that_waits_names_the_state_of_its_account() {
     let (_, v) = call(&s, "POST", "/api/write", Some(mail)).await;
     let path = format!("/api/write/{}", v["write"].as_str().unwrap());
     made(&s);
-    s.write(|tx| {
-        tx.execute(
-            "UPDATE changeset_action SET state = 'applied' WHERE verb = 'draft'",
-            [],
-        )?;
-        Ok(())
-    })
-    .unwrap();
     assert_eq!(iris_changeset::send_written(&s, 1, &now).unwrap(), 1);
     for (set, want) in [
         ("NULL", Value::Null),
