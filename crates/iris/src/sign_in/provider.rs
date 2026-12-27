@@ -357,11 +357,23 @@ fn save(store: &Store, ask: &Ask, pending: &Pending, reply: Reply) -> Result<Ste
     let _lock = engine::wait_for_apply(store, tokens.write)
         .map_err(|_| "Iris makes a change in a mailbox now. Try again in a minute.")?;
     let account = match own {
-        Some(&(id, _)) => match store.renew_account_secret(id, &sealed, state) {
+        Some(&(id, _)) => {
+            // An older sign-in with read access only can end after a newer one
+            // that lets Iris change mail. It never takes that access away.
+            let mut newer = false;
+            let may = |now: &[u8]| {
+                newer = !tokens.write && engine::gmail_writes(store, now);
+                !newer
+            };
+            match store.renew_account_secret_if(id, &sealed, state, may) {
             Ok(true) => id,
+            Ok(false) if newer => return Err(
+                "You signed in again in the meantime, and that sign-in stays: it lets Iris change mail. This one does not.".into(),
+            ),
             Ok(false) => return Err(gone().into()),
             Err(e) => return Err(not_saved(e.into()).1),
-        },
+        }
+        }
         None => new_account(
             store.add_account_secret(provider(&ask.client), &address, None, &sealed, state),
             &address,
