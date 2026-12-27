@@ -64,6 +64,8 @@ test("the steps say what a fresh start and another machine need", () => {
   // Google does not publish an app without the domain of its pages.
   assert.match(say("gmail"), /Authorized domains.*"the domain","divyekant\.github\.io"/);
   assert.match(say("gmail"), /Give the file the name client\.json/);
+  // Microsoft compares the path of the address, and Iris asks for this one (docs/decisions/2026-11-microsoft-sign-in.md).
+  assert.match(say("outlook"), /"the address","http:\/\/localhost\/oauth\/callback"/);
   for (const value of ["gmail", "outlook"]) assert.match(say(value), /another machine\? Then add --paste/);
   assert.doesNotMatch(say("imap"), /--paste/);
   // A personal account at Microsoft has no directory, and an app needs one (docs/decisions/2026-11-microsoft-sign-in.md).
@@ -74,22 +76,207 @@ test("the steps say what a fresh start and another machine need", () => {
   assert.doesNotMatch(how("imap", "needs_sign_in"), /--paste|client\.json/);
 });
 
-test("a stopped sign-in shows the command, and the page goes on by itself", async () => {
+const VIEW = { state: "waits", provider: "gmail", account: null, address: null, testing: false, why: null };
+/** An engine with sign-ins: `s1`, `s2` and so on. `engine.now` is how the last one goes. */
+function doors(more = {}) {
+  const engine = { now: VIEW, n: 0 };
+  const api = { ...more, "POST sign-ins": () => ({ id: `s${++engine.n}`, url: `https://provider.example/${engine.n}`, ends: "2026-11-16T10:05:00Z" }) };
+  for (let i = 1; i < 6; i++) Object.assign(api, { [`sign-ins/s${i}`]: () => engine.now, [`POST sign-ins/s${i}/cancel`]: {} });
+  return { engine, api };
+}
+const link = (page, name) => page.locator(".pane").getByRole("link", { name, exact: true });
+const FILE = { name: "client_secret_1.json", mimeType: "application/json", buffer: Buffer.from('{"installed":{}}') };
+const TICK = 2_100;
+
+test("a stopped sign-in starts again in the page, and the page goes on by itself", async () => {
   let now = status({ ...mine, state: "needs_sign_in" }, work);
-  const page = await start({ ...DESKTOP, clock: true }, "#/settings/account/1", { status: () => now });
+  const { engine, api } = doors({ status: () => now });
+  const page = await start({ ...DESKTOP, clock: true }, "#/settings/account/1", api);
   await page.getByText("Google stopped the sign-in").waitFor();
-  assert.equal(await page.locator(".pane code").textContent(), "iris account add client.json");
+  // The link has its address before the press: a browser blocks a page that opens later.
+  await link(page, "Sign in at Google").waitFor();
+  assert.deepEqual(page.sent, [["sign-ins", { account: 1 }]]);
+  assert.equal(await link(page, "Sign in at Google").getAttribute("href"), "https://provider.example/1");
   await row(page, /^you@example\.com No new mail until you sign in Needs you$/).waitFor();
+  engine.now = { ...VIEW, account: 1, state: "failed", why: "Google says that you did not agree. Nothing changed." };
+  await page.clock.fastForward(TICK);
+  await page.getByText("Google says that you did not agree.").waitFor();
+  engine.now = { ...VIEW, account: 1 };
+  await pane(page, "Try again").click();
+  await link(page, "Sign in at Google").waitFor();
+  assert.deepEqual(page.sent[1], ["sign-ins", { again: "s1" }]);
+  // Google gives 7 days to an app that is not published. The account is connected, and the page says it.
+  engine.now = { ...VIEW, account: 1, address: "you@example.com", state: "done", testing: true };
   now = status(mine, work);
-  await page.clock.fastForward(10_000);
+  await page.clock.fastForward(TICK);
   await page.getByText("Up to date. Iris looks for new mail each minute.").waitFor();
   assert.equal(await page.getByText("Google stopped the sign-in").count(), 0);
-  now = status({ ...mine, state: "read_only" }, work);
-  await page.clock.fastForward(10_000);
-  await page.getByText("iris account add client.json --write").waitFor();
-  // It can be your choice, so it is not yellow.
-  assert.equal(await page.locator(".pane .box.look").count(), 0);
+  await page.getByText("Google signs you out after 7 days").waitFor();
   assert.deepEqual(page.errors, []);
+  await page.close();
+});
+
+test("a sign-in that the engine forgot starts again, and the command is one press away", async () => {
+  const { engine, api } = doors({ status: status({ ...mine, state: "needs_sign_in" }, work) });
+  const page = await start({ ...DESKTOP, clock: true }, "#/settings/account/1", api);
+  await link(page, "Sign in at Google").waitFor();
+  engine.now = [404, { error: "this sign-in ended" }];
+  await page.clock.fastForward(TICK);
+  await page.getByText("This sign-in ended. Start it again.").waitFor();
+  engine.now = VIEW;
+  await pane(page, "Try again").click();
+  await link(page, "Sign in at Google").waitFor();
+  assert.deepEqual(page.sent, [["sign-ins", { account: 1 }], ["sign-ins", { account: 1 }]]);
+  await pane(page, "Use a command instead").click();
+  assert.equal(await page.locator(".pane code").textContent(), "iris account add client.json");
+  await pane(page, "Do it in this page instead").click();
+  await link(page, "Sign in at Google").waitFor();
+  await page.close();
+});
+
+test("an account that Iris can only read asks for more only after a press", async () => {
+  const { api } = doors({ status: status({ ...mine, state: "read_only" }, work) });
+  const page = await start(DESKTOP, "#/settings/account/1", api);
+  await page.getByRole("heading", { name: "Let Iris change it" }).waitFor();
+  // It can be your choice, so it is not yellow, and nothing starts.
+  assert.equal(await page.locator(".pane .box.look").count(), 0);
+  assert.deepEqual(page.sent, []);
+  await pane(page, "Let Iris change it").click();
+  await link(page, "Sign in at Google").waitFor();
+  assert.deepEqual(page.sent, [["sign-ins", { account: 1, write: true }]]);
+  await page.getByText("select gmail.modify").waitFor();
+  assert.deepEqual(page.errors, []);
+  await page.close();
+});
+
+test("a new password of an IMAP account goes only to its call", async () => {
+  let now = status(mine, { ...work, provider: "imap", state: "needs_sign_in" });
+  let answer = [400, { error: "The server refused the password.", account: null }];
+  const page = await start(DESKTOP, "#/settings/account/2", { status: () => now, "POST accounts/2/password": () => answer });
+  const field = page.getByLabel("The password of you@northwind.example");
+  await pane(page, "Sign in").click();
+  await page.getByText("Type the password.").waitFor();
+  assert.deepEqual(page.sent, []);
+  assert.equal(await field.getAttribute("type"), "password");
+  await field.fill("app-1");
+  await pane(page, "Sign in").click();
+  await page.getByText("The server refused the password.").waitFor();
+  assert.equal(await field.inputValue(), "app-1", "You can correct what you typed.");
+  now = status(mine, { ...work, provider: "imap" });
+  answer = { account: 2, address: work.address };
+  await pane(page, "Sign in").click();
+  await page.getByText("Up to date. Iris looks").waitFor();
+  assert.deepEqual(page.sent, Array(2).fill(["accounts/2/password", { password: "app-1" }]));
+  await page.close();
+});
+
+test("a new Gmail account needs only the file, and a mailbox that is there says so", async () => {
+  let now = status(mine);
+  const { engine, api } = doors({ status: () => now });
+  const page = await start({ ...DESKTOP, clock: true }, "#/settings/account/new", api);
+  const input = page.locator("input[type=file]");
+  await pane(page, "Choose the file").waitFor();
+  assert.equal(await link(page, "Sign in at Google").count(), 0);
+  await input.setInputFiles({ ...FILE, buffer: Buffer.alloc(40_000) });
+  await page.getByText("This is not the file from Google.").waitFor();
+  assert.deepEqual(page.sent, []);
+  await input.setInputFiles(FILE);
+  await link(page, "Sign in at Google").waitFor();
+  assert.deepEqual(page.sent, [["sign-ins", { provider: "gmail", client: '{"installed":{}}' }]]);
+  await page.getByText("client_secret_1.json").waitFor();
+  // Another file: nobody can open the first sign-in any more, so it ends.
+  await input.setInputFiles({ ...FILE, name: "other.json" });
+  await page.getByText("other.json").waitFor();
+  await page.still();
+  assert.deepEqual(page.sent.map(([path]) => path).sort(), ["sign-ins", "sign-ins", "sign-ins/s1/cancel"]);
+  engine.now = { ...VIEW, state: "failed", account: 1, why: "Iris has the account you@example.com already." };
+  await page.clock.fastForward(TICK);
+  await page.getByText("Iris has the account you@example.com already.").waitFor();
+  assert.equal(await pane(page, "Look at the account").count(), 1);
+  engine.now = VIEW;
+  await pane(page, "Try again").click();
+  await link(page, "Sign in at Google").waitFor();
+  engine.now = { ...VIEW, state: "done", account: 3, address: "new@example.com" };
+  now = status(mine, { ...work, id: 3, address: "new@example.com", mirror_ready_at: null });
+  await page.clock.fastForward(TICK);
+  await page.getByText("new@example.com is connected").waitFor();
+  const kept = await page.evaluate(() => [...Object.values(localStorage), ...Object.values(sessionStorage)].filter((v) => v.includes("installed")));
+  assert.deepEqual(kept, []);
+  assert.deepEqual(page.errors, []);
+  await page.close();
+});
+
+test("the address of a browser on another machine ends the sign-in too", async () => {
+  let answer = [400, { error: "This address is not the answer of this sign-in.", account: null }];
+  const { api } = doors({ status: status({ ...mine, state: "needs_sign_in" }), "POST sign-ins/s1/answer": () => answer });
+  const page = await start(PHONE, "#/settings/account/1", api);
+  await pane(page, "The last page does not open?").click();
+  await page.getByLabel("The address of that page").fill(" http://127.0.0.1:4800/oauth/callback?code=1 ");
+  await pane(page, "Go on").click();
+  await page.getByText("This address is not the answer of this sign-in.").waitFor();
+  assert.deepEqual(await misfits(page), []);
+  answer = { ...VIEW, account: 1, address: "you@example.com", state: "done" };
+  await pane(page, "Go on").click();
+  await page.getByText("You are signed in").waitFor();
+  assert.deepEqual(page.sent.at(-1), ["sign-ins/s1/answer", { address: "http://127.0.0.1:4800/oauth/callback?code=1" }]);
+  await page.close();
+});
+
+test("an Outlook account starts when the ID is complete, and one directory has its own ID", async () => {
+  const { api } = doors({ status: status(mine) });
+  const page = await start(DESKTOP, "#/settings/account/new", api);
+  await page.getByText("Outlook", { exact: true }).click();
+  const [app, directory] = ["11111111-2222-3333-4444-555555555555", "99999999-2222-3333-4444-555555555555"];
+  await page.getByLabel("The ID from Microsoft").fill(app.slice(0, -1));
+  await page.getByText("The button comes when the ID is complete.").waitFor();
+  assert.deepEqual(page.sent, []);
+  await page.getByLabel("The ID from Microsoft").fill(` ${app}`);
+  await link(page, "Sign in at Microsoft").waitFor();
+  await pane(page, "Your app is for one directory only?").click();
+  await page.getByLabel("The ID of the directory").fill("9");
+  await page.getByText("The button comes when the ID is complete.").waitFor();
+  await page.getByLabel("The ID of the directory").fill(directory);
+  await link(page, "Sign in at Microsoft").waitFor();
+  const all = [
+    ["sign-ins", { provider: "outlook", client_id: app }],
+    ["sign-ins/s1/cancel", {}],
+    ["sign-ins", { provider: "outlook", client_id: app, tenant: directory }],
+  ];
+  assert.deepEqual(page.sent, all);
+  // A look at another page starts nothing again.
+  await row(page, /^Time zone/).click();
+  await row(page, /^Add an account/).click();
+  await link(page, "Sign in at Microsoft").waitFor();
+  assert.deepEqual(page.sent, all);
+  await page.close();
+});
+
+test("an IMAP account says what is missing, and forgets the password after it", async () => {
+  const full = { address: "a@b.example", server: "imap.b.example", port: "", password: "x" };
+  assert.equal(words.lacks(full), undefined);
+  for (const [key, bad] of [["address", ""], ["address", "me"], ["server", ""], ["server", "https://b.example"], ["port", "0"], ["port", "99999"], ["port", "x"], ["password", ""]]) assert.equal(words.lacks({ ...full, [key]: bad })?.[0], key, `${key} ${bad}`);
+  let now = status(mine);
+  let answer = [409, { error: "Iris has the account me@post.example already.", account: 1 }];
+  const page = await start(DESKTOP, "#/settings/account/new", { status: () => now, "POST accounts/imap": () => answer });
+  await page.getByText("Other", { exact: true }).click();
+  await pane(page, "Connect").click();
+  await page.getByText("Write the address of the mailbox").waitFor();
+  await page.getByLabel("Mail address").fill("me@post.example ");
+  await page.getByLabel("IMAP server").fill("imap.post.example");
+  await page.getByLabel("Port").fill("1993");
+  await page.getByLabel("Password").fill("app-1");
+  await pane(page, "Connect").click();
+  await page.getByText("Iris has the account me@post.example already.").waitFor();
+  assert.equal(await pane(page, "Look at the account").count(), 1);
+  answer = "lost";
+  await pane(page, "Connect").click();
+  await page.getByText("Iris does not know if it connected this mailbox.").waitFor();
+  now = status(mine, { ...work, id: 3, address: "me@post.example", provider: "imap", mirror_ready_at: null });
+  answer = { account: 3, address: "me@post.example" };
+  await pane(page, "Connect").click();
+  await page.getByText("me@post.example is connected").waitFor();
+  assert.equal(await page.getByLabel("Password").inputValue(), "");
+  assert.deepEqual(page.sent, Array(3).fill(["accounts/imap", { address: "me@post.example", host: "imap.post.example", port: 1993, password: "app-1" }]));
   await page.close();
 });
 
@@ -246,6 +433,7 @@ test("the page to add an account fills the command, and says when the account is
   assert.equal(new Set(links.map(([name]) => name)).size, 6);
   assert.ok(links.every(([, target]) => target === "_blank"));
   await page.getByText("Other", { exact: true }).click();
+  await pane(page, "Use a command instead").click();
   // A command with an open part does not run, so nobody can copy it.
   assert.equal(await page.locator(".pane .command").getByRole("button").count(), 0);
   await page.getByLabel("Mail address").fill("me@post.example");
