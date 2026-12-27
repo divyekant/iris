@@ -334,6 +334,37 @@ fn a_stalled_account_does_not_stop_another_account() {
     assert!(e.tick().unwrap().is_empty());
 }
 
+/// The first sync of an account waits for no other work of the engine: here a
+/// long write holds the housekeeping.
+#[test]
+fn a_new_account_starts_while_the_housekeeping_waits() {
+    let s = setup("engine-held", 3);
+    let mut e = Engine::new(
+        s.store.clone(),
+        config(s.fake.base_url()),
+        Some(s.tokens.uri.clone()),
+    );
+    let (writes, held) = std::sync::mpsc::channel();
+    let (release, wait) = std::sync::mpsc::channel::<()>();
+    let store = s.store.clone();
+    let writer = std::thread::spawn(move || {
+        store
+            .write(|_| {
+                writes.send(()).unwrap();
+                let _ = wait.recv();
+                Ok(())
+            })
+            .unwrap();
+    });
+    held.recv().unwrap();
+    let (tx, started) = std::sync::mpsc::channel();
+    std::thread::spawn(move || tx.send(e.tick().unwrap()));
+    let started = started.recv_timeout(Duration::from_secs(20));
+    release.send(()).unwrap();
+    writer.join().unwrap();
+    assert_eq!(started, Ok(vec![s.account]));
+}
+
 #[test]
 fn an_account_added_while_the_engine_runs_starts_to_sync() {
     let fake = FakeGmail::start(Mailbox::new(7, 3)).unwrap();
@@ -481,7 +512,6 @@ fn backup_copies_the_data_folder_with_the_sign_in() {
 #[test]
 fn a_tick_opens_a_deferred_commitment_and_expires_a_signal() {
     let store = Arc::new(Store::open(&data_dir("deferred")).unwrap());
-    // No token: the tick starts no sync worker.
     let account = store.add_account("gmail", "owner@example.com").unwrap();
     store
         .write(|tx| {
@@ -501,8 +531,7 @@ fn a_tick_opens_a_deferred_commitment_and_expires_a_signal() {
             Ok(())
         })
         .unwrap();
-    let mut e = Engine::new(store.clone(), config("http://127.0.0.1:9".into()), None);
-    assert!(e.tick().unwrap().is_empty());
+    engine::housekeeping_turn(&store, &mut None);
     let status = |form: &str| -> (String, String) {
         store
             .read(|c| {
@@ -518,10 +547,10 @@ fn a_tick_opens_a_deferred_commitment_and_expires_a_signal() {
     assert_eq!(status("signal"), ("expired".into(), "expired".into()));
 }
 
-/// Issue #853: the first tick runs the attachment cleanup. An old file that
+/// Issue #853: the first housekeeping turn runs the attachment cleanup. An old file that
 /// nothing names goes; a new file stays.
 #[test]
-fn a_tick_deletes_an_old_attachment_that_nothing_names() {
+fn the_housekeeping_deletes_an_old_attachment_that_nothing_names() {
     let store = Arc::new(Store::open(&data_dir("attachments")).unwrap());
     let old = store.put_attachment(b"old upload").unwrap();
     let new = store.put_attachment(b"new upload").unwrap();
@@ -531,8 +560,7 @@ fn a_tick_deletes_an_old_attachment_that_nothing_names() {
         .unwrap()
         .set_modified(std::time::UNIX_EPOCH + Duration::from_secs(86_400))
         .unwrap();
-    let mut e = Engine::new(store.clone(), config("http://127.0.0.1:9".into()), None);
-    assert!(e.tick().unwrap().is_empty());
+    engine::housekeeping_turn(&store, &mut None);
     assert!(!store.attachment_path(&old).unwrap().exists());
     assert!(store.attachment_path(&new).unwrap().exists());
 }
@@ -667,8 +695,8 @@ fn mail_that_waits_for_a_model_is_read_again_only_after_a_change() {
     );
 }
 
-/// Each tick stores the triage proposal of each account (R2-05), and a
-/// second tick with no change adds no revision.
+/// Each turn stores the triage proposal of each account (R2-05), and a
+/// second turn with no change adds no revision.
 #[test]
 fn the_engine_stores_the_triage_proposal() {
     let s = setup("engine-triage", 5);
@@ -693,24 +721,18 @@ fn the_engine_stores_the_triage_proposal() {
             Ok(())
         })
         .unwrap();
-    let mut e = Engine::new(
-        s.store.clone(),
-        config(s.fake.base_url()),
-        Some(s.tokens.uri.clone()),
-    );
-    e.tick().unwrap();
+    engine::housekeeping_turn(&s.store, &mut None);
     let triage = "SELECT count(*) FROM changeset_action a JOIN changeset c ON c.id = a.changeset_id
                   WHERE c.author_kind = 'triage' AND a.state = 'proposed'";
     assert_eq!(count(&s.store, triage), 1);
-    e.tick().unwrap();
+    engine::housekeeping_turn(&s.store, &mut None);
     assert_eq!(count(&s.store, triage), 1);
 }
 
-/// The tick applies a state action that the person approved (R2-10).
+/// The housekeeping applies a state action that the person approved (R2-10).
 #[test]
-fn a_tick_applies_an_approved_close() {
+fn the_housekeeping_applies_an_approved_close() {
     let store = Arc::new(Store::open(&data_dir("close")).unwrap());
-    // No token: the tick starts no sync worker.
     let account = store.add_account("gmail", "owner@example.com").unwrap();
     store
         .write(|tx| {
@@ -755,8 +777,7 @@ fn a_tick_applies_an_approved_close() {
         n: 1,
     };
     iris_changeset::approve(&store, action, &hash, t).unwrap();
-    let mut e = Engine::new(store.clone(), config("http://127.0.0.1:9".into()), None);
-    assert!(e.tick().unwrap().is_empty());
+    engine::housekeeping_turn(&store, &mut None);
     let status: String = store
         .read(|c| Ok(c.query_row("SELECT status FROM item", [], |r| r.get(0))?))
         .unwrap();
@@ -764,9 +785,8 @@ fn a_tick_applies_an_approved_close() {
 }
 
 #[test]
-fn a_tick_finds_the_mail_of_a_watch() {
+fn the_housekeeping_finds_the_mail_of_a_watch() {
     let store = Arc::new(Store::open(&data_dir("watch")).unwrap());
-    // No token: the tick starts no sync worker.
     let account = store.add_account("gmail", "owner@example.com").unwrap();
     let w = store.add_watch("visa", iris::engine::now_ms()).unwrap();
     let m = store
@@ -785,8 +805,7 @@ fn a_tick_finds_the_mail_of_a_watch() {
             }],
         )
         .unwrap()[0];
-    let mut e = Engine::new(store.clone(), config("http://127.0.0.1:9".into()), None);
-    e.tick().unwrap();
+    engine::housekeeping_turn(&store, &mut None);
     assert_eq!(store.watch(w).unwrap().unwrap().message, Some(m));
 }
 
@@ -1431,9 +1450,7 @@ fn a_tick_removes_the_grants_of_a_done_job() {
     }
     let (by, end) = (iris_job::By::Person, iris_job::End::Complete);
     iris_job::finish(&store, done, by, end, None, 0).unwrap();
-    // No token: the tick starts no sync worker.
-    let mut e = Engine::new(store.clone(), config("http://127.0.0.1:9".into()), None);
-    assert!(e.tick().unwrap().is_empty());
+    engine::housekeeping_turn(&store, &mut None);
     let jobs: Vec<_> = store
         .read(active)
         .unwrap()
