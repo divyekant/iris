@@ -48,7 +48,10 @@ export type Form = {
   goal: string;
   /** A day as `YYYY-MM-DD`. Undefined: the person did not choose. */
   due?: string;
+  /** Undefined: Iris, as usual. "": the person must say it. */
   who?: string;
+  /** The person chose `who`. */
+  picked?: boolean;
   /** USD, as the person wrote it. */
   limit?: string;
   /** The engine starts one job for this, also when the person sends it twice. */
@@ -89,9 +92,12 @@ const maybe = (v: unknown): v is string | undefined => v === undefined || text(v
 const isProgram = (v: unknown): v is string => v === "claude-code" || v === "codex";
 /** The form of `page` from before a reload. Somebody can change what the browser keeps, so each part has its check. */
 export function formOf(page: string): Form | undefined {
-  const { goal, due, who, limit, request, asked, made, until, shown, sent } = parsed(() => sessionStorage, FORM(page)) ?? {};
-  if (!text(goal) || !request || !text(request) || !maybe(due) || (who !== undefined && who !== "iris" && !isProgram(who)) || !maybe(limit) || !maybe(shown) || !maybe(sent)) return undefined;
-  return { goal, due, who, limit, request, shown, sent, asked: Array.isArray(asked) && asked.every(text) ? asked : undefined, made: text(made) && /^j-\d+$/.test(made) ? made : undefined, until: until === null || text(until) ? until : undefined };
+  const { goal, due, who: kept, picked, limit, request, asked, made, until, shown, sent } = parsed(() => sessionStorage, FORM(page)) ?? {};
+  if (!text(goal) || !request || !text(request) || !maybe(due) || (kept !== undefined && kept !== "" && kept !== "iris" && !isProgram(kept)) || !maybe(limit) || !maybe(shown) || !maybe(sent)) return undefined;
+  // An older Iris kept Claude Code here by itself when it had no key, so nobody knows if the person chose it. They say it
+  // again. A form that went out keeps who it went out for.
+  const who = kept === "claude-code" && picked !== true && sent === undefined ? "" : kept;
+  return { goal, due, who, picked: picked === true || undefined, limit, request, shown, sent, asked: Array.isArray(asked) && asked.every(text) ? asked : undefined, made: text(made) && /^j-\d+$/.test(made) ? made : undefined, until: until === null || text(until) ? until : undefined };
 }
 export const keepForm = (page: string, form?: Form): void => put(() => sessionStorage, FORM(page), form);
 

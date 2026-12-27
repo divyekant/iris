@@ -947,6 +947,23 @@ fn a_job_answer_of_the_engine_is_a_result() {
     job_command(&d, &["stop", "j-1"]).unwrap();
 }
 
+/// With no `--agent`, the command names the agent `iris`, never a program.
+#[test]
+fn a_run_with_no_agent_is_a_run_of_iris() {
+    use clap::Parser;
+    let agent = |args: &[&str]| {
+        let all = ["iris", "job", "run", "j-1"].iter().chain(args);
+        match iris::Cli::parse_from(all).command {
+            iris::Command::Job {
+                command: iris::JobCommand::Run { agent, .. },
+            } => agent,
+            _ => panic!("not a run"),
+        }
+    };
+    assert_eq!(agent(&[]), "iris");
+    assert_eq!(agent(&["--agent", "claude-code"]), "claude-code");
+}
+
 #[test]
 fn a_stop_that_waits_too_long_gives_the_reason() {
     let d = one_answer(

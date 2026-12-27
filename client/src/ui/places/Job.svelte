@@ -22,7 +22,7 @@
   import { stopState } from "../../stop.svelte.ts";
   import { clock } from "../activity.svelte.ts";
   import { jobVersion } from "../brief";
-  import { able, asker, chip, command, doer, dollars, heading, limit, line, named, passed, phase, programs, question, reply, resumes, says, waits } from "../job";
+  import { able, asker, chip, command, doer, dollars, heading, lacks, limit, line, named, passed, phase, programs, question, reply, resumes, says, waits } from "../job";
   import { programOf } from "../job-start";
   import { live } from "../load.svelte.ts";
   import { change } from "../motion";
@@ -222,8 +222,9 @@
     {#if !card && at === "waits" && reply(d)}<p class="on"><Way label="Read the mail" act={() => open(reply(d))} /></p>{/if}
     {#if !card && open1}<p class="on"><Way label="Answer its request" act={() => open(open1.id)} /></p>{/if}
     {#if shows}
-      <h2 class="voice">Start it by command</h2>
       {@const all = programs(d, program)}
+      {#if model.ready && !can && !program}<div class="box look"><b>Iris cannot do it now</b><span>{lacks(model.data)} <Way label="Add a key in Settings" act={() => open("model", { place: "settings", list: "" })} /></span></div>{/if}
+      <h2 class="voice">Start it by command</h2>
       {#each all as p (p)}
         <Command text={command(d, p)} what="the command for {named(p)}" />
       {/each}
