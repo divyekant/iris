@@ -30,8 +30,6 @@ pub const HOLD_MS: i64 = 60_000;
 /// `failed`. Its `ledger_send` row stays: only a definite rejection proves
 /// that Gmail did not run the request (section 6, step 2).
 const UNKNOWN_MS: i64 = 24 * 60 * 60 * 1000;
-/// The clock of this computer can be this far ahead of the server.
-const CLOCK_MS: i64 = 5 * 60 * 1000;
 
 /// The error of a send whose sent copy does not have the approved content.
 /// A ledger row with it stops each later release (section 6).
@@ -665,37 +663,45 @@ fn sent_by_content(
     }
     let bcc = approved_bcc(run.store, draft)?;
     let account = run.account;
-    let mut hits = Vec::new();
-    // ponytail: one page (500 sent messages, newest first), read again at
-    // each recovery until the row ends. Search with a time if that is slow.
-    let page = run
-        .call(|g, t| g.messages(t, Some("SENT"), None))
-        .map_err(Error::Provider)?;
-    for m in page.messages {
-        let read = run.call(|g, t| {
-            let mut raw = Vec::new();
-            g.raw(t, &m.id, &mut raw).map(|r| (r.internal_date, raw))
-        });
-        let raw = match read {
-            Ok((date, _)) if date < at - CLOCK_MS => break,
-            Ok((_, raw)) => raw,
-            Err(GmailError::NotFound) => continue,
-            Err(e) => return Err(Error::Provider(e)),
-        };
-        let same = iris_compose::read_sent(&raw, &run.address, &bcc)
-            .is_some_and(|r| iris_compose::hash(&r.content, r.reply.as_ref()) == hash);
-        if !same {
-            continue;
+    let (mut hits, mut token) = (Vec::new(), None::<String>);
+    // Newest first: each page until a message older than the claim. Gmail
+    // gives the time in whole seconds.
+    // ponytail: reads the sent mail since the claim again at each recovery
+    // until the row ends. Keep the read IDs if that is slow.
+    'pages: loop {
+        let page = run
+            .call(|g, t| g.messages(t, Some("SENT"), token.as_deref()))
+            .map_err(Error::Provider)?;
+        for m in page.messages {
+            let read = run.call(|g, t| {
+                let mut raw = Vec::new();
+                g.raw(t, &m.id, &mut raw).map(|r| (r.internal_date, raw))
+            });
+            let raw = match read {
+                Ok((date, _)) if date < at - at % 1000 => break 'pages,
+                Ok((_, raw)) => raw,
+                Err(GmailError::NotFound) => continue,
+                Err(e) => return Err(Error::Provider(e)),
+            };
+            let same = iris_compose::read_sent(&raw, &run.address, &bcc)
+                .is_some_and(|r| iris_compose::hash(&r.content, r.reply.as_ref()) == hash);
+            if !same {
+                continue;
+            }
+            let taken: bool = run.store.read(|c| {
+                Ok(c.query_row(
+                    "SELECT EXISTS (SELECT 1 FROM draft WHERE account_id = ?1 AND sent_message = ?2)",
+                    params![account, m.id],
+                    |r| r.get(0),
+                )?)
+            })?;
+            if !taken {
+                hits.push(m.id);
+            }
         }
-        let taken: bool = run.store.read(|c| {
-            Ok(c.query_row(
-                "SELECT EXISTS (SELECT 1 FROM draft WHERE account_id = ?1 AND sent_message = ?2)",
-                params![account, m.id],
-                |r| r.get(0),
-            )?)
-        })?;
-        if !taken {
-            hits.push(m.id);
+        token = page.next_page_token.filter(|t| !t.is_empty());
+        if token.is_none() {
+            break;
         }
     }
     Ok(match hits.len() {

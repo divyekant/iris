@@ -224,6 +224,16 @@ impl Box {
         let (d, provider) = self.draft(a);
         (self.approved(Verb::Send, &d, json!({}), age), provider)
     }
+
+    /// The person sends the content of [`mail`] in Gmail, not with Iris.
+    fn send_by_hand(&self) {
+        let raw: Vec<u8> = self
+            .store
+            .read(|c| Ok(c.query_row("SELECT raw FROM draft LIMIT 1", [], |r| r.get(0))?))
+            .unwrap();
+        let d = self.gmail.create_draft(TOKEN, &raw, None).unwrap();
+        self.gmail.send_draft(TOKEN, &d.id, &raw, None).unwrap();
+    }
 }
 
 fn mail() -> Value {
@@ -474,19 +484,52 @@ fn a_copy_that_can_be_of_another_send_proves_nothing() {
         ledger(&b.store, s).0
     };
     // The person sends the same content two times in Gmail.
-    let raw: Vec<u8> = b
-        .store
-        .read(|c| Ok(c.query_row("SELECT raw FROM draft LIMIT 1", [], |r| r.get(0))?))
-        .unwrap();
-    let by_hand = || {
-        let d = b.gmail.create_draft(TOKEN, &raw, None).unwrap();
-        b.gmail.send_draft(TOKEN, &d.id, &raw, None).unwrap();
-    };
-    by_hand();
+    b.send_by_hand();
     assert_eq!(recovered(), "writing", "the draft is still at Gmail");
-    by_hand();
+    b.send_by_hand();
     assert!(b.fake.delete_draft(&provider));
     assert_eq!(recovered(), "writing", "two copies fit");
+}
+
+/// A copy from before the claim is not the copy of this send, also when the
+/// draft is gone and no other copy fits.
+#[test]
+fn a_copy_from_before_the_send_proves_nothing() {
+    let b = setup("copy-before");
+    let (s, provider) = b.new_mail(AGED);
+    b.send_by_hand();
+    // Gmail gives the time in whole seconds.
+    std::thread::sleep(Duration::from_millis(1_100));
+    b.fake.fail_next_write(&[503], false);
+    assert_eq!(b.release(s).unwrap(), Outcome::Pending);
+    assert!(b.fake.delete_draft(&provider));
+    iris_apply::recover(&b.store, &b.gmail, &mut tok(), b.account).unwrap();
+    assert_eq!(ledger(&b.store, s).0, "writing");
+}
+
+/// The recovery reads each page of the sent mail since the claim: it finds
+/// a copy on a later page, and it sees two copies on two pages.
+#[test]
+fn the_recovery_reads_each_page_of_the_sent_mail() {
+    for copies in [1, 2] {
+        let b = setup(&format!("copy-pages-{copies}"));
+        let (s, provider) = b.new_mail(AGED);
+        b.fake.fail_next_write(&[503], false);
+        assert_eq!(b.release(s).unwrap(), Outcome::Pending);
+        for _ in 0..copies {
+            b.send_by_hand();
+        }
+        // Newer sent mail with other content is on the first page.
+        let other =
+            b"From: <owner@example.com>\r\nTo: <a@example.org>\r\nSubject: Other\r\n\r\nOther.\r\n";
+        let d = b.gmail.create_draft(TOKEN, other, None).unwrap();
+        b.gmail.send_draft(TOKEN, &d.id, other, None).unwrap();
+        assert!(b.fake.delete_draft(&provider));
+        b.fake.set_page_limit(1);
+        iris_apply::recover(&b.store, &b.gmail, &mut tok(), b.account).unwrap();
+        let want = if copies == 1 { "applied" } else { "writing" };
+        assert_eq!(ledger(&b.store, s).0, want, "{copies}");
+    }
 }
 
 /// The copy of another draft of Iris with the same content does not count,
