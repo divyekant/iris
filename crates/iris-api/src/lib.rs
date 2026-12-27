@@ -243,6 +243,8 @@ fn routes(
         .route("/api/policy/confirm", post(post_confirm))
         .route("/api/policy/discard", post(post_discard))
         .route("/api/policy/mode", post(post_mode))
+        .route("/api/policy/add", post(post_add))
+        .route("/api/policy/edit", post(post_edit))
         .route("/api/policy/remove", post(post_remove))
         .route("/api/policy/grant", post(post_grant))
         .route("/api/jobs", get(get_jobs).post(post_job))
@@ -1290,6 +1292,54 @@ async fn post_zone(
         e => e.into(),
     })?;
     Ok(Json(read::zone(&s)?).into_response())
+}
+
+/// A rule that the person wrote in the page
+/// (`docs/specs/2026-12-27-write-a-rule-in-the-page.md`). The checks of the
+/// policy file read it, so a rule that the file refuses is a 400.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AddRuleBody {
+    #[serde(deserialize_with = "present")]
+    version: Option<i64>,
+    rule: iris_policy::RuleBody,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct EditRuleBody {
+    #[serde(deserialize_with = "present")]
+    version: Option<i64>,
+    id: u32,
+    rule: iris_policy::RuleBody,
+}
+
+async fn post_add(
+    State(s): State<Arc<Store>>,
+    b: std::result::Result<Json<AddRuleBody>, JsonRejection>,
+) -> Result<Response> {
+    let b = body(b)?;
+    write_rule(s, b.version, iris_policy::Change::Add(b.rule)).await
+}
+
+async fn post_edit(
+    State(s): State<Arc<Store>>,
+    b: std::result::Result<Json<EditRuleBody>, JsonRejection>,
+) -> Result<Response> {
+    let b = body(b)?;
+    write_rule(s, b.version, iris_policy::Change::Edit(b.id, b.rule)).await
+}
+
+async fn write_rule(
+    s: Arc<Store>,
+    version: Option<i64>,
+    change: iris_policy::Change,
+) -> Result<Response> {
+    let v = blocking(move || policy::write(&s, version, change, now_s())).await?;
+    Ok(match v {
+        Ok(v) => Json(v).into_response(),
+        Err(v) => (StatusCode::CONFLICT, Json(v)).into_response(),
+    })
 }
 
 #[derive(Deserialize)]
