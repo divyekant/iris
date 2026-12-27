@@ -37,7 +37,9 @@ export class Door {
     const turn = this.#turn;
     this.busy = true;
     try {
-      const at = await post<{ id: string; url: string }>("sign-ins", body);
+      const at = await post<{ id: string; url: string } | null>("sign-ins", body);
+      // The engine can start it, and its answer comes with a part missing. Without the address nobody can open it.
+      if (!at?.id || !at.url) throw new TypeError();
       if (turn === this.#turn) change(() => (this.at = at));
       else end(at.id);
     } catch (e) {

@@ -227,12 +227,22 @@ test("the address of a browser on another machine ends the sign-in too", async (
 test("an Outlook sign-in that did not start, or that the engine forgot, starts again with the same ID", async () => {
   const { engine, api } = doors({ status: status(mine) });
   const works = api["POST sign-ins"];
-  let down = true;
-  const page = await start({ ...DESKTOP, clock: true }, "#/settings/account/new", { ...api, "POST sign-ins": () => (down ? [502, { error: "No connection to Microsoft." }] : works()) });
+  let down = [502, { error: "No connection to Microsoft." }];
+  const page = await start({ ...DESKTOP, clock: true }, "#/settings/account/new", { ...api, "POST sign-ins": () => down ?? works() });
   await page.getByText("Outlook", { exact: true }).click();
   await page.getByLabel("The ID from Microsoft").fill("11111111-2222-3333-4444-555555555555");
   await page.getByText("No connection to Microsoft.").waitFor();
-  down = false;
+  // An answer with a part missing is no sign-in. The page says so, and the person can try again.
+  for (const cut of [null, { id: "s9" }]) {
+    down = [200, cut];
+    await pane(page, "Try again").click();
+    await page.getByText("Iris got an answer that this page cannot read.").waitFor();
+    assert.equal(await link(page, "Sign in at Microsoft").count(), 0);
+    down = [502, { error: "No connection to Microsoft." }];
+    await pane(page, "Try again").click();
+    await page.getByText("No connection to Microsoft.").waitFor();
+  }
+  down = undefined;
   await pane(page, "Try again").click();
   await link(page, "Sign in at Microsoft").waitFor();
   engine.now = [404, { error: "this sign-in ended" }];
