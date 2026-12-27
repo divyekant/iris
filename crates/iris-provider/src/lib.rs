@@ -460,6 +460,20 @@ pub trait Provider: Send + Sync {
         }
         Ok(None)
     }
+    /// The messages that the owner sent to `to` (a field and an address:
+    /// `to:a@b.c`) after `after_s`, in seconds since 1970, trash included.
+    /// More than `max`: any `max + 1` or more of them. The send recovery
+    /// uses it at a server that sets a new `Message-ID` at the send
+    /// ([`Provider::sets_draft_message_id`]). The default finds nothing.
+    fn sent_to(
+        &self,
+        _token: &str,
+        _to: &str,
+        _after_s: i64,
+        _max: usize,
+    ) -> Result<Vec<MessageRef>> {
+        Ok(Vec::new())
+    }
     /// Sends the draft `id` with the bytes `raw`.
     fn send_draft(&self, token: &str, id: &str, raw: &[u8], thread: Option<&str>) -> Result<Sent>;
 }

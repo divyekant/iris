@@ -644,6 +644,10 @@ pub(crate) fn recover(run: &mut Run<'_, '_>, ledger: i64) -> Result<Outcome> {
     }
 }
 
+/// The most messages that [`sent_by_content`] reads in one turn. With more
+/// mail to the same person since the claim, the result stays unknown.
+const MAX_COPIES: usize = 10;
+
 /// The sent copy of a draft at a server that gives it a new `Message-ID` at
 /// the send (Gmail, spec, assumption 3). It needs both: the draft is gone,
 /// and exactly one sent message since the claim (`at`) has the approved
@@ -661,47 +665,58 @@ fn sent_by_content(
         Ok(_) => return Ok(None),
         Err(e) => return Err(Error::Provider(e)),
     }
-    let bcc = approved_bcc(run.store, draft)?;
+    let Some(content) = approved_content(run.store, draft)? else {
+        return Ok(None);
+    };
+    let fields = [
+        ("to", &content.to),
+        ("cc", &content.cc),
+        ("bcc", &content.bcc),
+    ];
+    let Some(to) = fields
+        .iter()
+        .find_map(|(f, a)| a.first().map(|a| format!("{f}:{a}")))
+    else {
+        return Ok(None);
+    };
+    // Gmail gives the time in whole seconds, and `after` leaves out its own
+    // second. The recovery runs in each turn, so it reads few messages.
+    let since = at - at % 1000;
+    let sent = run
+        .call(|g, t| g.sent_to(t, &to, since / 1000 - 1, MAX_COPIES))
+        .map_err(Error::Provider)?;
+    if sent.len() > MAX_COPIES {
+        return Ok(None);
+    }
     let account = run.account;
-    let (mut hits, mut token) = (Vec::new(), None::<String>);
-    // Newest first: each page until a message older than the claim. Gmail
-    // gives the time in whole seconds.
-    // ponytail: reads the sent mail since the claim again at each recovery
-    // until the row ends. Keep the read IDs if that is slow.
-    'pages: loop {
-        let page = run
-            .call(|g, t| g.messages(t, Some("SENT"), token.as_deref()))
-            .map_err(Error::Provider)?;
-        for m in page.messages {
-            let read = run.call(|g, t| {
-                let mut raw = Vec::new();
-                g.raw(t, &m.id, &mut raw).map(|r| (r.internal_date, raw))
-            });
-            let raw = match read {
-                Ok((date, _)) if date < at - at % 1000 => break 'pages,
-                Ok((_, raw)) => raw,
-                Err(GmailError::NotFound) => continue,
-                Err(e) => return Err(Error::Provider(e)),
-            };
-            let same = iris_compose::read_sent(&raw, &run.address, &bcc)
-                .is_some_and(|r| iris_compose::hash(&r.content, r.reply.as_ref()) == hash);
-            if !same {
-                continue;
-            }
-            let taken: bool = run.store.read(|c| {
-                Ok(c.query_row(
-                    "SELECT EXISTS (SELECT 1 FROM draft WHERE account_id = ?1 AND sent_message = ?2)",
-                    params![account, m.id],
-                    |r| r.get(0),
-                )?)
-            })?;
-            if !taken {
-                hits.push(m.id);
-            }
+    let mut hits = Vec::new();
+    for m in sent {
+        let read = run.call(|g, t| {
+            let mut raw = Vec::new();
+            g.raw(t, &m.id, &mut raw).map(|r| (r, raw))
+        });
+        let (message, raw) = match read {
+            Ok(r) => r,
+            Err(GmailError::NotFound) => continue,
+            Err(e) => return Err(Error::Provider(e)),
+        };
+        if message.internal_date < since || !message.label_ids.iter().any(|l| l == "SENT") {
+            continue;
         }
-        token = page.next_page_token.filter(|t| !t.is_empty());
-        if token.is_none() {
-            break;
+        let same = iris_compose::read_sent(&raw, &run.address, &content.bcc)
+            .is_some_and(|r| iris_compose::hash(&r.content, r.reply.as_ref()) == hash);
+        if !same {
+            continue;
+        }
+        let taken: bool = run.store.read(|c| {
+            Ok(c.query_row(
+                "SELECT EXISTS (SELECT 1 FROM draft WHERE account_id = ?1 AND sent_message = ?2)",
+                params![account, m.id],
+                |r| r.get(0),
+            )?)
+        })?;
+        if !taken {
+            hits.push(m.id);
         }
     }
     Ok(match hits.len() {
@@ -710,16 +725,16 @@ fn sent_by_content(
     })
 }
 
-/// The `bcc` of the content of the `draft` row.
-fn approved_bcc(store: &Store, draft: i64) -> Result<Vec<String>> {
+/// The content of the `draft` row, if this version can read it.
+fn approved_content(store: &Store, draft: i64) -> Result<Option<Content>> {
     Ok(store.read(|c| {
         let content: String =
             c.query_row("SELECT content FROM draft WHERE id = ?1", [draft], |r| {
                 r.get(0)
             })?;
         Ok(serde_json::from_str::<Stored>(&content)
-            .map(|s| s.content.bcc)
-            .unwrap_or_default())
+            .map(|s| s.content)
+            .ok())
     })?)
 }
 
@@ -745,7 +760,7 @@ fn complete(
     };
     // The approved `bcc`: a sent copy with no `Bcc` header takes it (send
     // content spec, section 4), and the ledger entry gets a note.
-    let approved_bcc = approved_bcc(run.store, draft)?;
+    let approved_bcc = approved_content(run.store, draft)?.map_or(Vec::new(), |c| c.bcc);
     let read = iris_compose::read_sent(&raw, &run.address, &approved_bcc);
     let no_bcc = read
         .as_ref()

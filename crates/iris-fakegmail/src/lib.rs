@@ -6,7 +6,8 @@
 //!
 //! Supported: `users.getProfile`, `users.labels.list`, `users.labels.get`,
 //! `users.messages.list` (paging, `labelIds`, `includeSpamTrash`, and `q`
-//! only as `rfc822msgid:<id>`), `users.messages.get` (`raw`, `metadata`,
+//! only as `rfc822msgid:<id>` or as `from:me to:<address> after:<seconds>`,
+//! with `cc:` or `bcc:` for `to:`), `users.messages.get` (`raw`, `metadata`,
 //! `minimal`), `users.messages.send`, `users.drafts.create`,
 //! `.get` (`raw`), `.list` (`q` as above), `.update` and `.send`,
 //! `users.messages.batchModify`, `users.messages.trash`,
@@ -765,6 +766,18 @@ struct Params {
     metadata_headers: Vec<String>,
     /// The `Message-ID` of `q=rfc822msgid:<id>`.
     rfc822msgid: Option<String>,
+    /// The field, the address and the seconds of
+    /// `q=from:me to:<address> after:<seconds>`.
+    sent_to: Option<(String, String, i64)>,
+}
+
+/// The parts of the search `from:me to:<address> after:<seconds>`.
+fn sent_to(q: &str) -> Option<(String, String, i64)> {
+    let mut w = q.strip_prefix("from:me ")?.split(' ');
+    let (field, address) = w.next()?.split_once(':')?;
+    let after = w.next()?.strip_prefix("after:")?.parse().ok()?;
+    let ok = matches!(field, "to" | "cc" | "bcc") && !address.is_empty() && w.next().is_none();
+    ok.then(|| (field.to_string(), address.to_string(), after))
 }
 
 impl Params {
@@ -795,12 +808,15 @@ impl Params {
                     Some(id) if !id.trim().is_empty() && !id.contains(char::is_whitespace) => {
                         p.rfc822msgid = Some(id.to_string())
                     }
-                    _ => {
-                        return Err(error(
-                            StatusCode::BAD_REQUEST,
-                            "The fake supports only q=rfc822msgid:<id>.",
-                        ))
-                    }
+                    _ => match sent_to(&value) {
+                        Some(q) => p.sent_to = Some(q),
+                        None => {
+                            return Err(error(
+                                StatusCode::BAD_REQUEST,
+                                "The fake does not support this search.",
+                            ))
+                        }
+                    },
                 },
                 _ => {}
             }
@@ -955,6 +971,16 @@ async fn list(
                 && p.rfc822msgid
                     .as_ref()
                     .is_none_or(|q| s.has_message_id(i, q))
+                && p.sent_to.as_ref().is_none_or(|(field, address, after)| {
+                    let has = |name: &str, want: &str| {
+                        headers_of(&s.raw(i)).iter().any(|(n, v)| {
+                            n.eq_ignore_ascii_case(name)
+                                && v.to_ascii_lowercase().contains(&want.to_ascii_lowercase())
+                        })
+                    };
+                    // `after` leaves out its own second, as at Gmail.
+                    m.date_ms / 1000 > *after && has("from", &s.address) && has(field, address)
+                })
         })
         .collect();
     let items = matches

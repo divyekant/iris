@@ -521,7 +521,7 @@ fn the_recovery_reads_each_page_of_the_sent_mail() {
         }
         // Newer sent mail with other content is on the first page.
         let other =
-            b"From: <owner@example.com>\r\nTo: <a@example.org>\r\nSubject: Other\r\n\r\nOther.\r\n";
+            b"From: <owner@example.com>\r\nTo: <priya@example.com>\r\nSubject: Other\r\n\r\nOther.\r\n";
         let d = b.gmail.create_draft(TOKEN, other, None).unwrap();
         b.gmail.send_draft(TOKEN, &d.id, other, None).unwrap();
         assert!(b.fake.delete_draft(&provider));
@@ -529,6 +529,34 @@ fn the_recovery_reads_each_page_of_the_sent_mail() {
         iris_apply::recover(&b.store, &b.gmail, &mut tok(), b.account).unwrap();
         let want = if copies == 1 { "applied" } else { "writing" };
         assert_eq!(ledger(&b.store, s).0, want, "{copies}");
+    }
+}
+
+/// The recovery runs in each turn, so it reads only the mail to the same
+/// person since the claim, and at most 10 of them: with more, the result
+/// stays unknown.
+#[test]
+fn the_recovery_reads_few_messages() {
+    for (to, want) in [
+        ("other@example.org", "applied"),
+        ("priya@example.com", "writing"),
+    ] {
+        let b = setup(&format!("copy-few-{want}"));
+        let (s, provider) = b.new_mail(AGED);
+        b.fake.fail_next_write(&[503], false);
+        assert_eq!(b.release(s).unwrap(), Outcome::Pending);
+        b.send_by_hand();
+        assert!(b.fake.delete_draft(&provider));
+        for i in 0..10 {
+            let raw =
+                format!("From: <{OWNER}>\r\nTo: <{to}>\r\nSubject: Other {i}\r\n\r\nOther.\r\n");
+            let d = b.gmail.create_draft(TOKEN, raw.as_bytes(), None).unwrap();
+            b.gmail
+                .send_draft(TOKEN, &d.id, raw.as_bytes(), None)
+                .unwrap();
+        }
+        iris_apply::recover(&b.store, &b.gmail, &mut tok(), b.account).unwrap();
+        assert_eq!(ledger(&b.store, s).0, want, "{to}");
     }
 }
 
@@ -543,7 +571,7 @@ fn an_unknown_send_with_other_content_fails_and_is_never_sent_again() {
     assert_eq!(b.release(s).unwrap(), Outcome::Pending);
     assert!(b.fake.delete_draft(&provider));
     let other =
-        b"From: <owner@example.com>\r\nTo: <a@example.org>\r\nSubject: Other\r\n\r\nOther.\r\n";
+        b"From: <owner@example.com>\r\nTo: <priya@example.com>\r\nSubject: Other\r\n\r\nOther.\r\n";
     let d = b.gmail.create_draft(TOKEN, other, None).unwrap();
     b.gmail.send_draft(TOKEN, &d.id, other, None).unwrap();
     let sends = b.sends();

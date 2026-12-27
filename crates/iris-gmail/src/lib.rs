@@ -873,6 +873,21 @@ fn parse_history(cursor: &str) -> Result<u64> {
         .ok_or_else(|| Error::Decode(format!("not a Gmail history ID: {cursor:?}")))
 }
 
+/// The messages of the Gmail search `q`, page by page, until there are more
+/// than `max`.
+fn find(gmail: &Gmail, token: &str, q: &str, max: usize) -> Result<Vec<MessageRef>> {
+    let mut all = Vec::new();
+    let mut next: Option<String> = None;
+    loop {
+        let page = gmail.search(token, q, next.as_deref())?;
+        all.extend(page.messages);
+        match page.next_page_token {
+            Some(t) if !t.is_empty() && all.len() <= max => next = Some(t),
+            _ => return Ok(all),
+        }
+    }
+}
+
 impl Provider for Gmail {
     fn name(&self) -> &'static str {
         "Gmail"
@@ -904,17 +919,15 @@ impl Provider for Gmail {
         Gmail::raw(self, token, id, &mut { sink })
     }
     fn messages_with_id(&self, token: &str, message_id: &str) -> Result<Vec<MessageRef>> {
-        let q = format!("rfc822msgid:{message_id}");
-        let mut all = Vec::new();
-        let mut next: Option<String> = None;
-        loop {
-            let page = Gmail::search(self, token, &q, next.as_deref())?;
-            all.extend(page.messages);
-            match page.next_page_token {
-                Some(t) if !t.is_empty() => next = Some(t),
-                _ => return Ok(all),
-            }
-        }
+        find(
+            self,
+            token,
+            &format!("rfc822msgid:{message_id}"),
+            usize::MAX,
+        )
+    }
+    fn sent_to(&self, token: &str, to: &str, after_s: i64, max: usize) -> Result<Vec<MessageRef>> {
+        find(self, token, &format!("from:me {to} after:{after_s}"), max)
     }
     fn modify(&self, token: &str, ids: &[&str], add: &[&str], remove: &[&str]) -> Result<()> {
         Gmail::batch_modify(self, token, ids, add, remove)
