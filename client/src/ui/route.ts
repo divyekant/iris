@@ -19,12 +19,13 @@ export const NAMES: Record<string, string> = {
   jobs: "Jobs",
   outbox: "Outbox",
   history: "What happened",
+  decided: "What you decided",
 };
 
 const LISTS: Record<Place, readonly string[]> = {
   brief: [],
   find: ["topics", "todo", "conversations", "records", "reading", "alerts"],
-  activity: ["jobs", "outbox", "history"],
+  activity: ["jobs", "outbox", "decided", "history"],
   settings: [],
 };
 

@@ -51,6 +51,10 @@
   const start = () => open("job/new");
 </script>
 
+<!-- Only the way to the list: many of its rows are in "What happened" too, and a thing stands one time here. -->
+{#snippet answers()}
+  <Group title={NAMES.decided} way={() => show("decided")}><p class="why fine muted">Your answers, and the way back while there is one.</p></Group>
+{/snippet}
 {#snippet group(name: string, title: string, list: string)}
   {@const rows = name === "outbox" ? below(board.of(name), why) : board.of(name)}
   <ActivityRows rows={rows.slice(0, ROWS)} none={name === "jobs" && board.current ? "No job runs now." : ""} more={rows.length > ROWS ? () => show(list) : undefined} label="Show all in {title}" />
@@ -62,6 +66,7 @@
 </ActivityTop>
 {#if board.empty}
   <p class="start"><Btn label="New job" tone="go" act={start} /></p>
+  {@render answers()}
 {:else}
   {#if board.of("asks").length}<Group title="Waits for you">{@render group("asks", "Jobs", "jobs")}</Group>{/if}
   {#if board.of("outbox").length}<Group title="Outbox" way={() => show("outbox")}>
@@ -75,6 +80,7 @@
       {#if work.data}{@render group("jobs", "Jobs", "jobs")}{/if}
     </Group>
   {/if}
+  {@render answers()}
   <!-- The row of what the rules hide comes from another read, and so do the jobs that ended. They show also when the steps do not. -->
   {#if steps.data || (steps.ready && (kept.data?.count || ended.data?.jobs.length))}
     {#each days.groups as { name, things }, n (name)}
