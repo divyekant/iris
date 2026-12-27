@@ -12,8 +12,8 @@ const turn = (page, state) => page.evaluate((state) => {
 }, state);
 const title = (page) => page.locator(".list h1").innerText().then((t) => t.replace(/\s+/g, " "));
 const rows = (page) => page.locator(".list .slide").evaluateAll((all) => all.map((e) => e.dataset.k.slice(2)));
-const calm = { you_owe: { count: 0, items: [] }, owed_to_you: { count: 0, items: [] }, conversations: { count: 0, items: [] }, records: {}, feed: { count: 0, items: [] }, signals: { count: 0, items: [] }, strangers: { count: 0, items: [] }, hostile: 0, not_understood: 0 };
-const none = { brief: calm, gate: { count: 0, senders: [], next: null }, watches: [], notices: { count: 0, notices: [], next: null }, jobs: { jobs: [], next: null }, changesets: { changesets: [] }, matters: { proposed: [], confirmed: [] }, items: { items: [], next: null }, policy: (p) => ({ ...p, proposals: [], file: { state: "same" } }) };
+const calm = { you_owe: { count: 0, items: [] }, owed_to_you: { count: 0, items: [] }, conversations: { count: 0, items: [] }, records: {}, feed: { count: 0, items: [] }, signals: { count: 0, items: [] }, strangers: { count: 0, items: [] }, gate: { count: 0, senders: [], next: null }, hostile: 0, not_understood: 0 };
+const none = { brief: calm, gate: calm.gate, watches: [], notices: { count: 0, notices: [], next: null }, jobs: { jobs: [], next: null }, changesets: { changesets: [] }, matters: { proposed: [], confirmed: [] }, items: { items: [], next: null }, policy: (p) => ({ ...p, proposals: [], file: { state: "same" } }) };
 const todo = (n) => ({ id: `c-${n}`, form: "commitment", status: "open", title: `Task ${n}`, direction: "you_owe", sources: [{ message: `m-${n}`, thread: `t-${n}`, role: "origin" }], created: NOW });
 const owe = (...n) => ({ ...none, brief: { ...calm, you_owe: { count: n.length, items: n.map(todo) } } });
 /** The same answers, with what the person set aside: [n, day] of each. */
@@ -335,7 +335,8 @@ test("a brief that waits, a brief that fails, and a brief with nothing", async (
   await page.clock.runFor(MINUTE);
   await page.getByRole("button", { name: "1 new thing came in. Show it" }).waitFor();
   assert.deepEqual([await rows(page), await misfits(page)], [["p-1"], []]);
-  page.answers = { ...owe(1, 2), gate: people(1, 2) };
+  // The brief has the new senders itself.
+  page.answers = { ...none, brief: { ...owe(1, 2).brief, gate: people(1, 2) } };
   await page.getByRole("button", { name: "Try again" }).click();
   await page.getByText("Four things wait for you.").waitFor();
   assert.deepEqual(await rows(page), ["c-1", "c-2", "p-1", "p-2"]);
@@ -407,7 +408,7 @@ test("when the brief itself is slow, the other sources show, and the brief does 
     await page.clock.runFor(6000);
     if (gate === people) await page.locator("[data-k='r:p-1']").waitFor();
     assert.deepEqual([await rows(page), await title(page), await misfits(page)], [gate.senders.map((s) => s.id), "Your brief comes now.", []]);
-    come(owe(1).brief);
+    come({ ...owe(1).brief, gate });
     if (gate === people) await page.getByRole("button", { name: "1 new thing came in. Show it" }).click();
     await page.locator("[data-k='r:c-1']").waitFor();
     assert.equal(await title(page), gate === people ? "Two things wait for you." : "One thing waits for you.");

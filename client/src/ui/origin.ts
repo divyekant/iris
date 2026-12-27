@@ -8,6 +8,7 @@ import { blocks, firm, type Part } from "./mail";
 import { tell } from "./notice.svelte.ts";
 import type { ThreadMail } from "./parts/Thread.svelte";
 import { patient } from "./sources";
+import { learn } from "./suspect.svelte.ts";
 
 /** `lost`: the engine does not have the mail (`gone`), or it did not answer (`fails`). */
 export type Origin = { mail?: Message; lost?: "gone" | "fails" };
@@ -30,6 +31,16 @@ export function opened(doc: Pick<Live<unknown>, "since" | "failed">): () => bool
  * engine said about it a moment ago: so a danger that Iris knows stays on the page, and the face says who the sender is now.
  */
 export function reader(): (id: string | undefined) => Promise<Origin> {
+  const read = look();
+  return async (id) => {
+    const from = await read(id);
+    // Its row in the list says the same from this moment on.
+    if (from.mail) learn(from.mail);
+    return from;
+  };
+}
+
+function look(): (id: string | undefined) => Promise<Origin> {
   const mails = new Map<string, { mail: Message; is: "gone" | boolean; at: number }>();
   return async (id) => {
     if (!id) return { lost: "gone" };

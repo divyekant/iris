@@ -19,6 +19,7 @@
   import { screen } from "../screen.svelte.ts";
   import { askIris, MOST, seek } from "../seek.svelte.ts";
   import { source } from "../sources";
+  import { suspects } from "../suspect.svelte.ts";
   import type { Watch } from "../../watches";
   import type { Thing } from "../brief";
   import { onward, walks } from "../walk.svelte.ts";
@@ -51,7 +52,7 @@
     void visit;
     kept = placed(kept, watches.data ?? []);
     return kept.map((w): Thing => {
-      const row = watchRow(w, time.now);
+      const row = watchRow(w, time.now, suspects);
       return waiting.includes(w) ? row : { ...row, sub: ending(w.id), calm: true };
     });
   });
@@ -119,7 +120,7 @@
     {#if !seek.question && !seek.trouble}
       <Group title="From now on">
         {#if same}
-          <Row id="watch" title="Iris watches for these words" sub={watchRow(same, time.now).sub} face={{ icon: "bell", square: true }} on={nav.page === same.id} act={() => pick(same.id)} />
+          <Row id="watch" title="Iris watches for these words" sub={watchRow(same, time.now, suspects).sub} face={{ icon: "bell", square: true }} on={nav.page === same.id} act={() => pick(same.id)} />
         {:else if undoes}
           <Row id="watch" title="Undo: watch for these words" sub="You stopped this watch" face={{ icon: "bell", square: true }} act={() => void start(watches, seek.text)} />
         {:else}

@@ -1,16 +1,16 @@
 // What stands in the brief, and in which group (docs/specs/2026-12-25-new-look.md, "The groups of the
 // brief"). Pure functions: from the answers of the engine to the rows of the list. A thing is in one
 // group only. A source that has more things than it gave says how many.
-import type { Action, Brief, Bundle, Changeset, DraftView, GatePage, Item, Job, LaterThing, MatterList, Party, Policy, Section, Status } from "../api";
+import type { Action, Brief, Bundle, Changeset, DraftView, GatePage, Item, Job, LaterThing, MatterList, Party, Policy, Section, Status, Summary } from "../api";
 import { capital, daysFrom, due, liveCode, money, other, party, PROVIDER, unexpired } from "../format";
-import type { Idle } from "../jobs";
+import type { Aside, Idle } from "../jobs";
 import type { NoticePage } from "../notices";
 import { mail, verb, waits } from "../review";
 import { list } from "../rules";
 import type { Watch } from "../watches";
 import { agentName, ago, clockTime, dueChip, number, suggests } from "./say";
 import type { IconName } from "./icons";
-import { face, firm } from "./mail";
+import { face, firm, sender } from "./mail";
 import type { ChipLook, FaceLook } from "./parts/types";
 
 /** The answers of the engine (read.ts). A source that did not answer yet, or that failed, is not there. */
@@ -19,16 +19,19 @@ export type Sources = {
   brief: Brief;
   status?: Status;
   policy?: Policy;
+  /** Only while there is no brief. The brief has the new senders itself, in one answer with their count and with what is away. */
   gate?: GatePage;
   watches?: Watch[];
   notices?: Pick<NoticePage, "count" | "notices">;
-  questions?: Job[];
+  questions?: (Job & Aside)[];
   idle?: Idle[];
   changes?: Change[];
   matters?: MatterList;
+  /** The mails that an open page found dangerous since these answers came (suspect.svelte.ts). */
+  suspects?: ReadonlyMap<string, boolean>;
 };
 /** A request to change the mailbox, with the drafts of its mails. */
-export type Change = Changeset & { drafts?: DraftView[] };
+export type Change = Changeset & Aside & { drafts?: DraftView[] };
 
 /** One row of the brief. */
 export type Thing = {
@@ -238,22 +241,59 @@ function aside({ id, title, until, direction }: LaterThing, now: Date): Thing {
   return { id: kind === "rp" ? `suggested/${n}` : id, title: title || sub, sub: title ? sub : "", face: { icon, square: true }, chip: back(until, now), of: "later" };
 }
 
-/** The sources without what the person set aside. The engine leaves it out of the brief. The other lists still give it, or their answer is older than the brief. */
+/**
+ * The sources without what the person set aside. The engine leaves it out of the brief, and the other lists still give it.
+ * The brief says what is away, so a thing is in Later or in its group and never in both. Before the first brief, each
+ * list says it itself.
+ */
 function without(s: Sources): Sources {
-  const away = s.brief.later?.away ?? {};
-  const here = (id: string) => !Object.hasOwn(away, id);
-  const gate = s.gate ?? s.brief.gate;
-  const senders = gate?.senders.filter((p) => here(p.id)) ?? [];
+  const away = s.brief.later?.away;
+  const here = (id: string, day?: string | null) => (away ? !Object.hasOwn(away, id) : !day);
+  const notices = s.notices?.notices.filter((n) => !n.job || here(n.job, n.away)) ?? [];
   return {
     ...s,
-    gate: gate && { ...gate, senders, count: gate.count - (gate.senders.length - senders.length) },
-    changes: s.changes?.filter((c) => here(c.id)),
-    questions: s.questions?.filter((j) => here(j.id)),
-    idle: s.idle?.filter((i) => here(i.job.id)),
-    watches: s.watches?.filter((w) => here(w.id)),
-    matters: s.matters && { ...s.matters, proposed: s.matters.proposed.filter((m) => here(m.id)) },
-    policy: s.policy && { ...s.policy, proposals: s.policy.proposals?.filter((p) => here(`rp-${p.id}`)) },
+    changes: s.changes?.filter((c) => here(c.id, c.away)),
+    questions: s.questions?.filter((j) => here(j.id, j.away)),
+    idle: s.idle?.filter((i) => here(i.job.id, i.job.away)),
+    watches: s.watches?.filter((w) => here(w.id, w.away)),
+    notices: s.notices && { notices, count: s.notices.count - (s.notices.notices.length - notices.length) },
+    matters: s.matters && { ...s.matters, proposed: s.matters.proposed.filter((m) => here(m.id, s.matters?.away?.[m.id])) },
+    policy: s.policy && { ...s.policy, proposals: s.policy.proposals?.filter((p) => here(`rp-${p.id}`, p.away)) },
   };
+}
+
+/** The row of each job that waits for the person. */
+function jobRows(s: Sources, now: Date): { jobs: { thing: Thing; at: number }[]; idle: { thing: Thing; at: number; soon: boolean }[] } {
+  // The engine answers for the questions, the notices and the jobs with no agent at different moments. So one job can be in
+  // each of them, with another state. The newest state is the row, and with the same age, the question is.
+  const newest = new Map<string, { job: Job; idle?: Idle; of?: Rest["of"] }>();
+  const take = (job: Job, more: { idle?: Idle; of?: Rest["of"] } = {}) => {
+    const old = newest.get(job.id);
+    if (!old || time(job.updated) > time(old.job.updated)) newest.set(job.id, { job, ...more });
+  };
+  s.questions?.forEach((job) => take(job));
+  s.notices?.notices.forEach((n) => n.asks && take(n.asks, { of: "notices" }));
+  s.idle?.forEach((idle) => take(idle.job, { idle }));
+  const jobs: { thing: Thing; at: number }[] = [];
+  const stand: { thing: Thing; at: number; soon: boolean }[] = [];
+  for (const { job, idle, of } of newest.values()) {
+    if (idle) stand.push({ thing: stalled(idle, now), at: dueTime(job), soon: !!job.due && daysFrom(job.due, now) <= 2 });
+    else jobs.push({ thing: { ...question(job, now), ...(of && !s.questions?.some((q) => q.id === job.id) && { of }) }, at: dueTime(job) });
+  }
+  // The notice of an older engine has no question.
+  for (const n of s.notices?.notices ?? []) {
+    if (!n.job || newest.has(n.job)) continue;
+    jobs.push({ thing: { id: n.job, title: n.text, sub: "This job needs your answer", face: { icon: "agent", square: true }, of: "notices" }, at: Infinity });
+  }
+  return { jobs, idle: stand };
+}
+
+/** The line, the face and the chip of the row of a mail. The name in a dangerous mail proves nothing, so there it is only the address, as on its page. */
+export function came(m: Summary, now: Date, suspects?: Sources["suspects"]): Pick<Thing, "sub" | "face" | "chip"> {
+  const bad = !!suspects?.has(m.id);
+  const who = bad ? sender(m.from, false, true, firm(m)) : { name: party(from(m.from)), face: face(from(m.from), firm(m)) };
+  // The day of the mail. The day when Iris made the row can be a later one, so with no day from the provider there is none.
+  return { sub: parts(who.name, ago(m.received, now)), face: who.face, ...(suspects?.get(m.id) && { chip: { text: "Dangerous", tone: "bad" as const } }) };
 }
 
 /** Everything of the brief, group by group. An empty group is not there. */
@@ -263,25 +303,19 @@ export function groups(sources: Sources, now = new Date()): Group[] {
   const all = Object.fromEntries(NAMES.map((name) => [name, []])) as unknown as Record<GroupName, Thing[]>;
   all["Iris needs you"] = troubles(s);
   const rest: Rest[] = [];
-  const more = (name: GroupName, of: Rest["of"], count: number, given: unknown[]) => void (count > given.length && rest.push({ name, of, n: count - given.length }));
+  const over = (count: number, given: unknown[]) => Math.max(0, count - given.length);
+  const more = (name: GroupName, of: Rest["of"], n: number) => void (n && rest.push({ name, of, n }));
 
   // What is due, and what the person or an agent waits for. `at` sorts a group: the first date comes first.
   const owed = brief.you_owe.items.map((item) => ({ item, thing: commitment(item, now), at: dueTime(item), soon: !!due(item, now)?.tone }));
-  const jobs = (s.questions ?? []).map((job) => ({ thing: question(job, now), at: dueTime(job) }));
-  const idle = (s.idle ?? []).map((i) => ({ thing: stalled(i, now), at: dueTime(i.job), soon: !!i.job.due && daysFrom(i.job.due, now) <= 2 }));
-  // The notice of a job is open as long as its question, and the question has the better words. But the engine answers for
-  // the two at different moments, so a notice can come first. Then the notice is the row.
-  for (const n of s.notices?.notices ?? []) {
-    if (!n.job || Object.hasOwn(brief.later?.away ?? {}, n.job) || [...jobs, ...idle].some((j) => j.thing.id === n.job)) continue;
-    jobs.push({ thing: { id: n.job, title: n.text, sub: "This job needs your answer", face: { icon: "agent", square: true }, of: "notices" }, at: Infinity });
-  }
+  const { jobs, idle } = jobRows(s, now);
 
   // One conversation can bring a task, a new sender, a notice and a watched mail. They are one row: `byThread` finds it.
   // What others owe the person is not in it: that group is quiet, and a new mail must not go in there.
   const byThread = new Map<string, { thing: Thing; at: number }>();
   const own = (threads: (string | undefined)[], row: { thing: Thing; at: number }) => threads.forEach((t) => t && !byThread.has(t) && byThread.set(t, row));
   for (const row of owed) own([root(row.item)], row);
-  const { gate } = s;
+  const gate = brief.gate ?? s.gate;
   const people = (gate?.senders ?? []).map((g) => {
     const p = from(g);
     const first = g.items[0];
@@ -290,7 +324,7 @@ export function groups(sources: Sources, now = new Date()): Group[] {
     const asksFor = first ? `New sender. ${first.title}` : "New sender";
     const soonest = g.items.reduce((a, i) => (dueTime(i) < dueTime(a) ? i : a), first);
     const row = { thing: { id: g.id, title: party(p), holds: g.newest ? [g.newest] : [], sub: g.known_as ? parts("A new address", ago(last, now)) : asksFor, face: { ...face(p), tone: "new" as const }, chip: calm(dueChip(soonest?.due, now)), of: "senders" as const }, at, last: time(last) };
-    own(g.items.flatMap((i) => i.sources.map((x) => x.thread)), row);
+    own(g.items.map(root), row);
     return row;
   });
   const talks: { thing: Thing; at: number }[] = [];
@@ -306,8 +340,9 @@ export function groups(sources: Sources, now = new Date()): Group[] {
   // Without such a thing, each mail has its own row: two mails of one conversation can say different things.
   const fresh = new Map<Thing, number>();
   const byMail = new Map<string, Thing>();
+  let alone = 0;
   const arrive = (told: string, message: { id: string; thread: string; received: string | null } | null, at: string | null, make: () => Thing) => {
-    const thing = (message && (byThread.get(message.thread)?.thing ?? byMail.get(message.id))) || make();
+    const thing = (message && (byThread.get(message.thread)?.thing ?? byMail.get(message.id))) || (alone++, make());
     thing.told = [...(thing.told ?? []), told];
     thing.holds = [...(thing.holds ?? []), told];
     fresh.set(thing, Math.max(fresh.get(thing) ?? 0, time(message?.received ?? at)));
@@ -316,15 +351,14 @@ export function groups(sources: Sources, now = new Date()): Group[] {
   for (const w of s.watches ?? []) {
     if (w.state !== "arrived") continue;
     const m = w.message;
-    arrive(w.id, m, w.arrived, () => (m ? { id: w.id, title: m.subject || "(no subject)", sub: parts(party(from(m.from)), ago(m.received ?? w.arrived, now)), face: face(from(m.from), firm(m)) } : { id: w.id, title: `A mail with “${w.text}” came`, sub: "It is not in your mailbox any more", face: { icon: "bell", square: true } }));
+    arrive(w.id, m, w.arrived, () => (m ? { id: w.id, title: m.subject || "(no subject)", ...came(m, now, s.suspects) } : { id: w.id, title: `A mail with “${w.text}” came`, sub: "It is not in your mailbox any more", face: { icon: "bell", square: true } }));
   }
   for (const n of s.notices?.notices ?? []) {
-    if (n.job) continue; // See above.
+    if (n.job) continue; // `jobRows` has it.
     const m = n.message;
-    const sender = m ? from(m.from) : from({ name: n.title });
     // A mail that is gone does not say who sent it.
-    const square = !m || firm(m);
-    arrive(n.id, m, n.created, () => ({ id: n.id, title: (n.checked === false ? n.title : n.text) || "(no subject)", sub: parts(party(sender), ago(m?.received ?? n.created, now)), face: face(sender, square), of: "notices" }));
+    const gone = from({ name: n.title });
+    arrive(n.id, m, n.created, () => ({ id: n.id, title: (n.checked === false ? n.title : n.text) || "(no subject)", ...(m ? came(m, now, s.suspects) : { sub: parts(party(gone), ago(n.created, now)), face: face(gone, true) }), of: "notices" }));
   }
 
   // A code or an alert that is over is not there, also when the engine did not say it yet.
@@ -352,13 +386,28 @@ export function groups(sources: Sources, now = new Date()): Group[] {
   const changes = (s.changes ?? []).map(change).filter((t) => t !== null);
   all["Can wait"] = byDate([...owed.filter((r) => !r.soon), ...talks, ...people, ...changes.map((thing) => ({ thing, at: Infinity })), ...idle.filter((r) => !r.soon)]).map((r) => r.thing).filter((thing) => !fresh.has(thing));
   // The brief has each commitment that is late or due soon. So the others can wait.
-  more("Can wait", "todo", brief.you_owe.count, owed);
-  more("Can wait", "conversations", brief.conversations.count, brief.conversations.items);
-  more("Can wait", "senders", gate?.count ?? 0, people);
-  more("Just in", "notices", s.notices?.count ?? 0, s.notices?.notices ?? []);
+  const left = {
+    todo: over(brief.you_owe.count, owed),
+    senders: over(gate?.count ?? 0, people),
+    conversations: over(brief.conversations.count, brief.conversations.items),
+    notices: over(s.notices?.count ?? 0, s.notices?.notices ?? []),
+  };
+  // Two of the others can be about one mail thread, or about one that has a row here. The engine knows how many rows all of
+  // them make (`waits`), so the others are never more than that.
+  const mine = owed.length + people.length + talks.length + alone;
+  let twice = brief.waits === undefined ? 0 : Object.values(left).reduce((a, n) => a + n) - Math.max(0, brief.waits - mine);
+  for (const of of ["notices", "conversations", "senders", "todo"] as const) {
+    const cut = Math.max(0, Math.min(left[of], twice));
+    left[of] -= cut;
+    twice -= cut;
+  }
+  more("Can wait", "todo", left.todo);
+  more("Can wait", "conversations", left.conversations);
+  more("Can wait", "senders", left.senders);
+  more("Just in", "notices", left.notices);
 
   all["You wait for"] = byDate(brief.owed_to_you.items.map((item) => ({ thing: commitment(item, now), at: dueTime(item) }))).map((r) => r.thing);
-  more("You wait for", "promised", brief.owed_to_you.count, brief.owed_to_you.items);
+  more("You wait for", "promised", over(brief.owed_to_you.count, brief.owed_to_you.items));
 
   all["Iris suggests"] = [
     ...(s.matters?.proposed ?? []).map((m): Thing => ({ id: m.id, title: suggests(m), sub: `These ${m.items.length} seem to belong together`, face: { icon: "topic", square: true } })),
@@ -373,10 +422,10 @@ export function groups(sources: Sources, now = new Date()): Group[] {
     ...bundles,
     ...letters.map((i) => letter(i, now)),
   ];
-  more("To read", "reading", brief.feed.count, brief.feed.items);
+  more("To read", "reading", over(brief.feed.count, brief.feed.items));
 
   all.Later = (brief.later?.things ?? []).map((t) => aside(t, now));
-  more("Later", "later", brief.later?.count ?? 0, brief.later?.things ?? []);
+  more("Later", "later", over(brief.later?.count ?? 0, brief.later?.things ?? []));
 
   // The engine answers for each source at another moment, so two sources can have one thing: a job that asks and that
   // no agent works on. The first group has it.

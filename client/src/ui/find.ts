@@ -6,8 +6,8 @@ import { get, type AskSource, type Item, type Matter, type Page, type Summary } 
 import { unexpired } from "../format";
 import { parts, type Turn } from "../ask.svelte.ts";
 import type { Watch } from "../watches";
-import { from, row, type Thing } from "./brief";
-import { face, firm, sender } from "./mail";
+import { came, row, type Sources, type Thing } from "./brief";
+import { firm, sender } from "./mail";
 import { byMail, dated, type Mailed } from "./mailed";
 import { ago, suggests } from "./say";
 import { items as count } from "./topic";
@@ -116,12 +116,11 @@ export function dayWord(value: string | null, now = new Date()): string {
 }
 
 /** The row of a watch: what Iris watches for, and since when, or when the mail came. Then the row has the face of the sender, as its page and the row in the brief. */
-export const watchRow = (watch: Watch, now = new Date()): Thing => ({
-  id: watch.id,
-  title: watch.text,
-  sub: watch.state === "arrived" ? `The mail came ${dayWord(watch.arrived, now)}`.trim() : `Since ${dayWord(watch.created, now)}`,
-  face: watch.message ? face(from(watch.message.from), firm(watch.message)) : { icon: "bell", square: true },
-});
+export function watchRow({ id, text: title, state, message, arrived, created }: Watch, now = new Date(), suspects?: Sources["suspects"]): Thing {
+  // The day of the mail, and the day when Iris found it only for a mail that is gone.
+  const sub = state === "arrived" ? `The mail came ${dayWord(message ? message.received : arrived, now)}`.trim() : `Since ${dayWord(created, now)}`;
+  return { id, title, ...(message ? came(message, now, suspects) : { face: { icon: "bell", square: true } }), sub };
+}
 
 /** What a watch finds. It takes the words as they are, but the search takes "vis" for "visa" too, so the row says it. */
 export function watchHint(text: string): string {

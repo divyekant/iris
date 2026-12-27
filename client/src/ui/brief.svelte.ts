@@ -8,6 +8,7 @@ import { nav, pick } from "./nav.svelte.ts";
 import { screen } from "./screen.svelte.ts";
 import { answers } from "./settled.svelte.ts";
 import { patient, source } from "./sources";
+import { suspects } from "./suspect.svelte.ts";
 import { walks } from "./walk.svelte.ts";
 import { zoned } from "./zoned.svelte.ts";
 
@@ -26,7 +27,7 @@ export function briefNow() {
   const brief = source("brief", pace);
   const status = source("status", pace);
   const rest = {
-    policy: source("policy"), gate: source("gate"), watches: source("watches"), notices: source("notices"),
+    policy: source("policy"), gate: source("gate", () => (brief.data ? undefined : 60_000)), watches: source("watches"), notices: source("notices"),
     questions: source("questions"), idle: source("idle"), changes: source("changes"), matters: source("matters"),
   };
   const all = [brief, status, ...Object.values(rest)];
@@ -41,7 +42,7 @@ export function briefNow() {
     const { policy, gate, watches, notices, questions, idle, changes, matters } = rest;
     return groups({
       brief: brief.data ?? NOTHING, status: status.data, policy: policy.data, gate: gate.data, watches: watches.data, notices: notices.data,
-      questions: questions.data, idle: idle.data, changes: changes.data, matters: matters.data,
+      questions: questions.data, idle: idle.data, changes: changes.data, matters: matters.data, suspects,
     }, now);
   });
   let board: Board | undefined;
@@ -138,7 +139,7 @@ export function briefNow() {
     get news() { return shown.news; },
     /** How many things need the person. */
     get count() { return count; },
-    /** A part of the brief did not load. */
-    get part() { return !!brief.data && (!!brief.data.later?.next || all.some((thing) => thing.error)); },
+    /** A part of the brief did not load. With a brief, the list of the new senders is not a part of it. */
+    get part() { return !!brief.data && (!!brief.data.later?.next || all.some((thing) => thing.error && thing !== rest.gate)); },
   };
 }

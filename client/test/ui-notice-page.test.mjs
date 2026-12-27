@@ -326,14 +326,19 @@ test("Iris finds a danger in the mail while its page is open: its links go away,
   await page.clock.runFor(61_000);
   await page.clock.runFor(61_000);
   assert.equal(reads, 1);
-  // New content waits for its link check first.
+  assert.match(await row(page, "n-4").innerText(), /Harbor Clinic/);
+  // New content waits for its link check first. The row says the same as the page at once: only the address.
   is = "check";
   await page.clock.runFor(61_000);
   await page.getByText("Iris checks this mail").waitFor();
+  await row(page, "n-4").getByText("results@clinic.example").waitFor();
+  assert.doesNotMatch(await row(page, "n-4").innerText(), /Harbor Clinic|Dangerous/);
   assert.equal(await page.locator(".mail a[href]").count(), 0);
   is = "link";
   await page.clock.runFor(61_000);
   await page.getByText("Do not trust this mail").waitFor();
+  await row(page, "n-4").getByText("Dangerous").waitFor();
+  assert.doesNotMatch(await row(page, "n-4").innerText(), /Harbor Clinic/);
   assert.equal(await button(page, "Open the page").count(), 0);
   assert.equal(await page.locator(".mail a[href]").count(), 0);
   // While the check waits, each read of the page can ask again. Then the mail is read no more.
