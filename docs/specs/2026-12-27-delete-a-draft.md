@@ -209,9 +209,13 @@ The page of a draft (`write/d-N`) has the small action "Delete draft" while the
 person changed nothing. After a change, the action is "Discard", and it drops
 only the new words, as today. So one press never does both.
 
-A reply that Iris cannot send any more, because a new mail came into its
-conversation, has "Delete draft" too. The page shows the conversation, the words
-of the draft and "Make a new reply", which takes these words.
+A draft that cannot change now, but that nothing sends, has "Delete draft" too.
+Examples: a new mail came into its conversation, or the mail that it answers is
+in the trash. The page shows the words of the draft and "Make a new reply" or
+"Make a new mail", which takes these words. The page does not guess if the engine
+takes the delete: a refusal shows its reason there, and nothing changes. A draft
+that is sent, that waits to send or that a newer draft replaced has no "Delete
+draft".
 
 While Iris has only read access to the account, or needs a new sign-in there,
 the page has no "Delete draft". It says why, and what to do. Iris cannot move a

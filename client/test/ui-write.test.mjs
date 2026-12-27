@@ -862,10 +862,11 @@ test("with the answer of the delete, words of yours cannot leave as that draft, 
 
 test("the page takes away only what is there: the draft, the words of the person, or nothing", async () => {
   const was = engine.accounts;
-  const late = { change: null, newer_mail: true };
+  const late = [{ change: null }, { change: null, newer_mail: true }];
+  const away = [{ change: null, trashed: true }, { change: null, next: "d-1" }, ...[{ state: "sent" }, { state: "stopped", left: "maybe" }, { state: "waiting" }, { state: "saving" }, { state: "review" }].map((send) => ({ change: null, send: { draft: "d-1", ...send } }))];
   let n = 110;
   // For a new mail and a reply: the state of the account, what the engine says about the draft, and new words of the person.
-  for (const reply of [false, true]) for (const state of [null, "read_only", "needs_sign_in"]) for (const more of [{}, ...(reply ? [late] : [])]) for (const mine of [false, true]) {
+  for (const reply of [false, true]) for (const state of [null, "read_only", "needs_sign_in"]) for (const more of [{}, ...late, ...away]) for (const mine of [false, true]) {
     const id = `d-${n++}`;
     const form = reply ? { ...DRAFT, thread: "t-1", account: "a-1", to: [dana.address], cc: [], subject: "Re: Contract", attachments: [] } : DRAFT;
     const draft = { ...form, draft: id, ...more };
@@ -874,16 +875,29 @@ test("the page takes away only what is there: the draft, the words of the person
     if (mine) store(id, { account: draft.account, to: draft.to, cc: draft.cc, bcc: [], files: draft.attachments, subject: draft.subject, body: "My own words", key: "k", sig: "", flags: [] });
     forget();
     const page = await open(`write/${id}`);
-    await until(() => (page.flushSync(), state || page.button("Delete draft") || page.button("Discard")));
+    await until(() => (page.flushSync(), state || (away.includes(more) && !mine) || page.button("Delete draft") || page.button("Discard")));
     await new Promise((r) => setTimeout(r, 20));
     page.flushSync();
-    const shut = !!more.newer_mail;
-    const want = mine ? (shut || !state ? "Discard" : "") : state ? "" : "Delete draft";
+    const shut = more.change === null;
+    const want = mine ? (shut || !state ? "Discard" : "") : state || away.includes(more) ? "" : "Delete draft";
     assert.equal(["Delete draft", "Discard"].filter(page.button).join(), want, JSON.stringify({ reply, state, more, mine }));
     page.destroy();
     store(id, null);
   }
   engine.accounts = was;
+});
+
+test("the reason of a delete that the engine refuses stands on the page, also when the draft cannot change", async () => {
+  engine.accounts[0].state = null;
+  for (const [id, change] of [["d-301", "update"], ["d-302", null]]) {
+    engine.drafts[id] = [200, { ...DRAFT, draft: id, change }];
+    const page = await open(`write/${id}`);
+    engine.drop = () => [409, { error: "Another change of this draft waits." }];
+    await page.press("Delete draft");
+    await page.says("Another change of this draft waits.");
+    assert.ok(page.button("Delete draft") && page.target.textContent.includes(change ? "" : "Hi Sam"));
+    page.destroy();
+  }
 });
 
 test("no draft page offers a delete before Iris knows the state of the account", async () => {
@@ -1326,8 +1340,8 @@ test("a mail of a draft that cannot change shows its end, and no field", async (
 test("a draft that cannot change says so and shows no field", async () => {
   engine.drafts = { "d-8": [200, { ...DRAFT, draft: "d-8", change: null }], "d-9": [200, { ...DRAFT, draft: "d-9", thread: "t-1", change: null, newer_mail: true }] };
   let page = await open("write/d-8");
-  await page.says("This draft cannot change now.");
-  assert.ok(page.button("Write a new mail"));
+  await page.says("Iris cannot change this draft now.");
+  assert.ok(page.button("Make a new mail") && page.target.textContent.includes("Hi Sam"));
   assert.equal(page.target.querySelector("textarea"), null);
   page.destroy();
   page = await open("write/d-9");

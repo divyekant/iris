@@ -485,7 +485,8 @@ export const NO_ANSWER = "Iris began to send it and got no answer. Look for it i
 /**
  * Why no press can change this draft now, or undefined while one can. No argument: the engine does not have the draft
  * (404). `see`: its mail is on its way or can have left, so no new mail starts from its words. `next`: the draft that took
- * its place. `soon`: this can end by itself, so a page looks again. `idle`: nothing sends this draft, so the person can delete it.
+ * its place. `soon`: this can end by itself, so a page looks again. `idle`: nothing sends this draft, so the page
+ * offers to delete it, and the engine decides.
  */
 export function shutBy(draft?: Pick<DraftContent, "change" | "send" | "newer_mail" | "next" | "trashed">): { why: string; see: "" | WriteState["state"]; next?: string; soon?: boolean; idle?: boolean } | undefined {
   if (!draft) return { why: "Iris does not have this draft any more. It changed in your mail program, or its account is not in Iris any more.", see: "" };
@@ -501,7 +502,7 @@ export function shutBy(draft?: Pick<DraftContent, "change" | "send" | "newer_mai
   if (send?.state === "saving") return { why: "Iris saves this draft now, from another place. In a moment it waits in the Outbox.", see: "saving", soon: true };
   if (send?.state === "review") return { why: "This draft waits for your yes.", see: "review" };
   if (send?.state === "waiting") return { why: "This draft is on its way, from another place.", see: "waiting" };
-  return { why: "Iris cannot change this draft now.", see: "" };
+  return { why: "Iris cannot change this draft now.", see: "", idle: true };
 }
 
 /** The session storage place of a form of the write view: a draft link (`d-N`), a reply (`t-N`) or `new`. */

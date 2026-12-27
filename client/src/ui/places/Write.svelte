@@ -40,7 +40,7 @@
     }, every);
     return () => clearInterval(timer);
   });
-  // With words of the person in this window, the page shows them and says why they cannot leave. So does a reply that is only late: the person can delete it.
+  // With words of the person in this window, the page shows them and says why they cannot leave. So does a draft that nothing sends: the person can delete it.
   const closed = $derived(draft && !draft.change && !shutBy(draft)?.idle && !takenOf(thing) && !keptOf(thing));
 </script>
 
