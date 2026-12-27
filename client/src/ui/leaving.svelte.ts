@@ -12,8 +12,11 @@ import { source } from "./sources";
 const MINUTE = 60_000;
 /** The words for a mail that leaves by itself, where no time shows. */
 export const SOON = "Leaves soon";
-/** The words of the time that is left, how much of it is left (1 to 0, so the line gets shorter), and the command that lets the mail go. */
-export type Left = { note: string; part?: number; command?: string };
+/**
+ * The words of the time that is left, how much of it is left (1 to 0, so the line gets shorter), and the command that lets the mail go.
+ * `also`: what this mail waits for too, when Iris is stopped or only looks. It still waits for this when Iris goes on (issue 1464).
+ */
+export type Left = { note: string; part?: number; command?: string; also?: Left };
 
 /** Why Iris makes no change at all, also no send: you stopped it, or it only looks. */
 const why = (): "" | "stopped" | "looks" => (stopState.stopped ? "stopped" : access.looks ? "looks" : "");
@@ -61,7 +64,10 @@ export const noSend = ({ address, state }: { address?: string; state?: string | 
   : state === "needs_sign_in" ? `Iris cannot send from ${address} until you sign in again. Settings shows how.` : "";
 /** The same for one mail. Each page that shows a mail that leaves has these words. */
 export function wait(send: { sending: boolean; account?: MailAccount | null; bcc_check?: string | null; leaves: string | null }, now: number, halt = ""): Left {
-  if (HELD[halt]) return { note: HELD[halt] };
+  if (HELD[halt]) {
+    const own = wait(send, now, "again");
+    return { note: HELD[halt], ...(own.note !== SOON && { also: own }) };
+  }
   // Sending can be off too. To turn it on does not help this mail, so its account comes first.
   if (send.account?.state) return { note: FROM[send.account.state] };
   if (!send.sending) return { note: "Waits, because sending is off", command: iris("sending on") };
@@ -73,6 +79,9 @@ export function wait(send: { sending: boolean; account?: MailAccount | null; bcc
   const sec = Math.min(Math.ceil(ms / 1000), 60);
   return { note: `Leaves in ${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, "0")}`, part: Math.min(1, ms / MINUTE) };
 }
+
+/** "It also waits, because sending is off.", or "". */
+export const also = (left?: Left): string => (left?.also ? `It also ${left.also.note.replace("W", "w")}.` : "");
 
 /** The Outbox with all its pages, for each page that shows a mail that leaves. */
 export const outbox = () => live<Outbox>("outbox/all", 5000, loadOutbox);
