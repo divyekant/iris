@@ -502,12 +502,19 @@ fn a_second_sync_with_no_change_changes_nothing() {
 fn a_missing_message_is_asked_for_at_most_one_time_in_an_hour() {
     let (fake, store, account) = synced("o-missing", 35, 30);
     let id = one_in(&fake, "F-inbox", 0);
-    let miss = || {
+    let now = std::time::UNIX_EPOCH.elapsed().unwrap().as_millis() as i64;
+    let tried = |ago: i64| {
         store
             .write(|tx| {
                 tx.execute(
                     "UPDATE message SET fetched_at = NULL WHERE provider_id = ?1",
                     [&id],
+                )?;
+                tx.execute(
+                    "INSERT INTO missing_try(message_id, tried_at)
+                     SELECT id, ?2 FROM message WHERE provider_id = ?1
+                     ON CONFLICT DO UPDATE SET tried_at = excluded.tried_at",
+                    (&id, now - ago),
                 )?;
                 Ok(())
             })
@@ -519,8 +526,8 @@ fn a_missing_message_is_asked_for_at_most_one_time_in_an_hour() {
         let all = fake.requests();
         all[before..].iter().filter(|r| r.contains(&id)).count()
     };
-    miss();
-    assert!(asked() > 0, "the first try");
-    miss();
+    tried(0);
     assert_eq!((asked(), asked()), (0, 0), "within the hour");
+    tried(3_600_001);
+    assert!(asked() > 0, "after the hour");
 }

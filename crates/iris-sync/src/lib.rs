@@ -123,9 +123,9 @@ pub struct Done {
     /// The messages that gave an error that is not retried, in this call.
     /// The first failure of each one is in `sync_log` with the kind `fetch`.
     pub failed: u64,
-    /// True for a new try ([`fetch_missing`]): then a failure adds no row to
-    /// the log, which has the first failure already.
-    again: bool,
+    /// The time of a new try ([`fetch_missing`]): then a failure adds no row
+    /// to the log, which has the first failure already.
+    again: Option<i64>,
 }
 
 impl Done {
@@ -133,8 +133,8 @@ impl Done {
     fn failure(&mut self, store: &Store, account: i64, id: &str, e: &Error) -> Result<()> {
         self.failed += 1;
         match self.again {
-            true => Ok(()),
-            false => record_failure(store, account, id, e),
+            Some(_) => Ok(()),
+            None => record_failure(store, account, id, e),
         }
     }
 }
@@ -1310,14 +1310,21 @@ enum Fetched {
     Failed(String, Error),
 }
 
-/// The time between two tries of [`fetch_missing`].
+/// The time between two tries of [`fetch_missing`] for one message.
 const MISSING_EVERY_MS: i64 = 60 * 60 * 1000;
 
-/// Try the messages that are "known, not fetched" again (section 4.7), at
-/// most one time in an hour, after the incremental sync saved its history
-/// ID. So a message that failed once does not stay missing until a person
-/// runs verify, and an error here never keeps new mail away. The log has the
-/// first failure of each message already.
+/// True for a message `m` that [`fetch_missing`] did not try in the hour
+/// before `?1` (`?2` is [`MISSING_EVERY_MS`]). A time after now (the clock
+/// went back) does not stop a try.
+const NOT_TRIED: &str = "NOT EXISTS (SELECT 1 FROM missing_try t
+     WHERE t.message_id = m.id AND t.tried_at BETWEEN ?1 - ?2 AND ?1)";
+
+/// Try the messages that are "known, not fetched" again (section 4.7), each
+/// one at most one time in an hour, after the incremental sync saved its
+/// history ID. So a message that failed once does not stay missing until a
+/// person runs verify, and an error here never keeps new mail away. After an
+/// error that stops the sync, the next sync tries the messages that this one
+/// did not reach. The log has the first failure of each message already.
 fn fetch_missing(
     store: &Store,
     mail: &dyn Provider,
@@ -1326,34 +1333,41 @@ fn fetch_missing(
     now: i64,
     done: &mut Done,
 ) -> Result<()> {
+    // The index of the missing messages answers this at once.
     let due: bool = store.read(|c| {
         Ok(c.query_row(
-            "SELECT EXISTS (SELECT 1 FROM message
-                WHERE account_id = ?1 AND fetched_at IS NULL AND gone_at IS NULL)
-               -- A time after now (the clock went back) does not stop the tries.
-               AND NOT EXISTS (SELECT 1 FROM missing_try
-                WHERE account_id = ?1 AND tried_at BETWEEN ?2 - ?3 AND ?2)",
-            params![account, now, MISSING_EVERY_MS],
+            &format!(
+                "SELECT EXISTS (SELECT 1 FROM message m WHERE m.account_id = ?3
+                   AND m.fetched_at IS NULL AND m.gone_at IS NULL AND {NOT_TRIED})"
+            ),
+            params![now, MISSING_EVERY_MS, account],
             |r| r.get(0),
         )?)
     })?;
     if !due {
         return Ok(());
     }
-    // Before the fetch: a message that stops each fetch gives one failed
-    // sync in an hour, not one in each minute.
+    done.again = Some(now);
+    let result = fetch(store, mail, account, token, done);
+    done.again = None;
+    result
+}
+
+/// Keep the time of the new try of each message of `tried`. So a message
+/// that stops each fetch gives one failed sync in an hour, not one in each
+/// minute.
+fn mark_tried(store: &Store, now: i64, tried: &[i64]) -> Result<()> {
     store.write(|tx| {
-        tx.execute(
-            "INSERT INTO missing_try(account_id, tried_at) VALUES (?1, ?2)
-             ON CONFLICT(account_id) DO UPDATE SET tried_at = excluded.tried_at",
-            params![account, now],
+        let mut st = tx.prepare_cached(
+            "INSERT INTO missing_try(message_id, tried_at) VALUES (?1, ?2)
+             ON CONFLICT(message_id) DO UPDATE SET tried_at = excluded.tried_at",
         )?;
+        for id in tried {
+            st.execute(params![id, now])?;
+        }
         Ok(())
     })?;
-    done.again = true;
-    let result = fetch(store, mail, account, token, done);
-    done.again = false;
-    result
+    Ok(())
 }
 
 /// Step 4: fetch by thread, newest thread first. The thread row IDs keep
@@ -1369,24 +1383,34 @@ fn fetch(
     let mut after = (0i64, 0i64);
     loop {
         let ids: Vec<(i64, i64, String, String)> = store.read(|c| {
-            let mut st = c.prepare_cached(
-                "SELECT m.thread_id, m.id, m.provider_id, t.provider_id
-                 FROM message m JOIN thread t ON t.id = m.thread_id
-                 WHERE m.account_id = ?1 AND m.fetched_at IS NULL AND m.gone_at IS NULL
-                   AND (m.thread_id, m.id) > (?3, ?4)
-                 ORDER BY m.thread_id, m.id LIMIT ?2",
+            // With no time of a new try, no row is in the hour before it.
+            let mut st = c.prepare_cached(&format!(
+                "SELECT m.thread_id, m.id, m.provider_id, p.provider_id
+                 FROM message m JOIN thread p ON p.id = m.thread_id
+                 WHERE m.account_id = ?3 AND m.fetched_at IS NULL AND m.gone_at IS NULL
+                   AND (m.thread_id, m.id) > (?5, ?6) AND {NOT_TRIED}
+                 ORDER BY m.thread_id, m.id LIMIT ?4",
+            ))?;
+            let rows = st.query_map(
+                params![
+                    done.again,
+                    MISSING_EVERY_MS,
+                    account,
+                    CHUNK as i64,
+                    after.0,
+                    after.1
+                ],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
             )?;
-            let rows = st.query_map(params![account, CHUNK as i64, after.0, after.1], |r| {
-                Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
-            })?;
             Ok(rows.collect::<rusqlite::Result<_>>()?)
         })?;
         let Some(last) = ids.last() else {
             return Ok(());
         };
         after = (last.0, last.1);
+        let rows: Vec<i64> = ids.iter().map(|(_, id, ..)| *id).collect();
         let ids: Vec<(String, String)> = ids.into_iter().map(|(_, _, m, t)| (m, t)).collect();
-        let (results, error) = fetch_chunk(store, mail, token, &ids);
+        let (results, tried, error) = fetch_chunk(store, mail, token, &ids);
         // Save the fetches of the chunk also when one of them failed.
         let mut messages = Vec::new();
         let mut gone = Vec::new();
@@ -1397,6 +1421,21 @@ fn fetch(
                 Fetched::Gone(id) => gone.push(id),
                 Fetched::Failed(id, e) => failed.push((id, e)),
             }
+        }
+        if let Some(now) = done.again {
+            // A refused token says nothing about the message that got it.
+            let refused = matches!(
+                error,
+                Some(Error::Provider(iris_provider::Error::Unauthorized))
+            );
+            let missing: Vec<i64> = std::iter::zip(&rows[..tried], &ids)
+                .filter(|(_, (id, _))| match refused {
+                    true => failed.iter().any(|(f, _)| f == id),
+                    false => !gone.contains(id) && !messages.iter().any(|m| m.provider_id == *id),
+                })
+                .map(|(row, _)| *row)
+                .collect();
+            mark_tried(store, now, &missing)?;
         }
         save(store, mail, token, account, messages, done)?;
         done.gone += mark_gone(store, account, &gone)?;
@@ -1411,13 +1450,14 @@ fn fetch(
 
 /// Fetch the messages of one chunk, with at most [`MAX_GETS`] fetches at
 /// the same time. After the first error that stops the sync, no new fetch
-/// starts. Gives the fetches that ended, and the first such error.
+/// starts. Gives the fetches that ended, how many of `ids` it tried (from the
+/// first one on), and the first such error.
 fn fetch_chunk(
     store: &Store,
     mail: &dyn Provider,
     token: &str,
     ids: &[(String, String)],
-) -> (Vec<Fetched>, Option<Error>) {
+) -> (Vec<Fetched>, usize, Option<Error>) {
     let next = AtomicUsize::new(0);
     let stop = std::sync::atomic::AtomicBool::new(false);
     let results = Mutex::new(Vec::with_capacity(ids.len()));
@@ -1446,6 +1486,7 @@ fn fetch_chunk(
     });
     (
         results.into_inner().unwrap_or_else(|e| e.into_inner()),
+        next.into_inner().min(ids.len()),
         error.into_inner().unwrap_or_else(|e| e.into_inner()),
     )
 }
@@ -1555,7 +1596,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         let store = Store::open(&dir).unwrap();
         let account = store.add_account("gmail", iris_synth::OWNER).unwrap();
-        for (again, rows) in [(true, 0), (false, 1)] {
+        for (again, rows) in [(Some(1), 0), (None, 1)] {
             let lost = NewMessage {
                 provider_id: FakeGmail::id_of(0),
                 thread_provider_id: "t".into(),
