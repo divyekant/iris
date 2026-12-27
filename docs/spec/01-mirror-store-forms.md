@@ -239,14 +239,15 @@ gets its saved status again.
   keeps the state: the next sync tries again. A refusal changes the state only
   while the stored sign-in is the one that failed, so a new sign-in in the
   meantime keeps its state.
-- A refusal of one message does not stop the sync, whichever call reads it (its
-  bytes, or its labels by ID). A failed read is of the message when a new try does not fix it (a bad answer, or HTTP 400), and also
-  when the provider refuses it (another HTTP 4xx, for example 410) and still
-  answers another call. The engine records the message in the sync log with the
-  kind `fetch`, keeps it as "known, not fetched" (also if it had older content),
-  and continues. An error of the provider (HTTP 401 or 403, a rate limit, HTTP
-  5xx), of the network or of the local disk stops the sync. The failure list below
-  says where the next sync starts.
+- A refusal of one message does not stop the sync, whichever call reads it
+  (its bytes, or its labels by ID). A failed read is of the message when a new
+  try does not fix it (a bad answer, or HTTP 400), and also when the provider
+  refuses it (another HTTP 4xx, for example 410) and still answers another
+  call. The engine records the message in the sync log with the kind `fetch`,
+  keeps it as "known, not fetched" (also if it had older content), and
+  continues. An error of the provider (HTTP 401 or 403, a rate limit, HTTP
+  5xx), of the network or of the local disk stops the sync. The failure list
+  below says where the next sync starts.
 - A later sync tries each such message again, after its incremental part, at
   most one time in an hour, also after a change of its labels (table
   `missing_try`). An error that stops the sync does not count as a try. The hour
