@@ -579,7 +579,8 @@ enum Answer {
 }
 
 impl Reply {
-    /// Reads the query of a redirect: a `state`, and a `code` or an `error`.
+    /// Reads the query of a redirect: a `state`, and one `code` or one
+    /// `error` with a value. Both of them, or none, is no answer.
     /// A name that comes two times is no answer of a provider (RFC 6749,
     /// section 3.1).
     pub fn from_query(query: &str) -> Result<Reply> {
@@ -596,9 +597,9 @@ impl Reply {
             }
         }
         let answer = match (code, error) {
-            (_, Some(e)) => Answer::Denied(error_code(&e)),
-            (Some(c), None) => Answer::Code(c),
-            (None, None) => return Err(Error::BadAddress),
+            (None, Some(e)) if !e.is_empty() => Answer::Denied(error_code(&e)),
+            (Some(c), None) if !c.is_empty() => Answer::Code(c),
+            _ => return Err(Error::BadAddress),
         };
         // An answer with no `state` is for no sign-in.
         let state = state.ok_or(Error::State)?;

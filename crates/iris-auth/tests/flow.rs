@@ -850,6 +850,12 @@ fn a_token_endpoint_redirect_is_not_followed() {
 #[test]
 fn an_answer_with_a_name_two_times_is_no_answer() {
     for query in [
+        "state=a",
+        "state=a&code=",
+        "state=a&error=",
+        "state=a&code=b&error=c",
+        "state=a&code=b&error=",
+        "state=a&code=&error=c",
         "state=a&code=b&code=c",
         "state=a&state=b&code=c",
         "state=a&error=b&error=b",
