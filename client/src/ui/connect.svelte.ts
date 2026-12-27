@@ -1,7 +1,7 @@
 // A sign-in at Google or Microsoft that started in this window (docs/specs/2026-12-27-sign-in-from-the-page.md).
 // The provider comes back to the engine, and this page asks the engine how it went. The page never has a token, and it
 // forgets the client file after the engine took it.
-import { FAR, get, own, post, quick, type Account, type Status } from "../api";
+import { FAR, get, own, post, quick, type Status } from "../api";
 import { last, moment, type Live } from "./load.svelte.ts";
 import { change } from "./motion";
 
@@ -33,8 +33,8 @@ export class Door {
   /** The `moment` when it ended well. A status that is older does not know it. */
   ended = $state(0);
   #turn = 0;
-  /** What it is for, and the accounts of before. */
-  #about?: { ask: Ask; had?: number[] };
+  /** What it is for: an account that is there, or a new one next to the accounts of before. Never the client: it has a secret. */
+  #about: { account?: number; write?: boolean; provider?: string; had?: number[] } = {};
 
   /**
    * Start a sign-in. The one before it ends, because nobody can open it any more. `ask` can come later (a file that the
@@ -49,7 +49,8 @@ export class Door {
       const body = await ask;
       if (turn !== this.#turn) return;
       again = "again" in body;
-      if (!("again" in body)) this.#about = { ask: body, had: (last("status") as Status | undefined)?.accounts.map((a) => a.id) };
+      if ("account" in body) this.#about = { account: body.account, write: body.write };
+      else if ("provider" in body) this.#about = { provider: body.provider, had: (last("status") as Status | undefined)?.accounts.map((a) => a.id) };
       const at = await quick<{ id: string; url: string } | null>("sign-ins", body, FAR);
       // The engine can start it, and its answer comes with a part missing. Without the address nobody can open it.
       if (!at?.id || !at.url) throw new TypeError();
@@ -90,10 +91,13 @@ export class Door {
       // The engine forgets a sign-in after its end, and when it starts again. What it saved is in the status.
       await status.again();
       if (this.at?.id !== at.id || over(this.view) || status.failed) return;
-      const saved = this.#saved(status.data?.accounts ?? []);
-      if (saved) return this.#took(at.id, { state: "done", provider: saved.provider as SignIn["provider"], account: saved.id, address: saved.address, testing: false, why: null });
+      const { account, write, provider, had } = this.#about;
+      const accounts = status.data?.accounts ?? [];
+      const fine = accounts.find((a) => a.id === account && a.state !== "needs_sign_in" && !(write && a.state === "read_only"));
+      if (fine) return this.#took(at.id, { state: "done", provider: fine.provider as SignIn["provider"], account: fine.id, address: fine.address, testing: false, why: null });
       this.at = undefined;
-      this.problem = ENDED;
+      // A new account can be from this sign-in, or from a command. Nothing says which.
+      this.problem = had && accounts.some((a) => a.provider === provider && !had.includes(a.id)) ? UNSURE : ENDED;
     }
   }
 
@@ -114,14 +118,6 @@ export class Door {
     }
   }
 
-  /** The account that this sign-in made or changed, if it did. */
-  #saved(accounts: Account[]): Account | undefined {
-    const { ask, had } = this.#about ?? {};
-    if (!ask) return;
-    if ("account" in ask) return accounts.find((a) => a.id === ask.account && a.state !== "needs_sign_in" && !(ask.write && a.state === "read_only"));
-    return had && accounts.find((a) => a.provider === ask.provider && !had.includes(a.id));
-  }
-
   #took(id: string, view: SignIn): void {
     // An answer that nobody can read is null. The next look can read it.
     if (!view || this.at?.id !== id) return;
@@ -135,6 +131,7 @@ export class Door {
 const STEPS = { waits: 0, checks: 1, done: 2, failed: 2 };
 const over = (view?: SignIn): boolean => !!view && STEPS[view.state] === 2;
 const ENDED = "This sign-in ended. Start it again.";
+const UNSURE = "Iris has a new account now, and does not know if it is from this sign-in. Start again only for another account.";
 /** Nobody waits for this answer: a sign-in that nobody opens ends by itself after an hour. */
 const end = (id: string): void => void post(`sign-ins/${id}/cancel`, {}).catch(() => {});
 

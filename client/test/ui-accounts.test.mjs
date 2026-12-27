@@ -223,7 +223,8 @@ test("a new Gmail account needs only the file, and a mailbox that is there says 
 
 test("the address of a browser on another machine ends the sign-in too", async () => {
   let answer = [400, { error: "This address is not the answer of this sign-in.", account: null }];
-  const { api } = doors({ status: status({ ...mine, state: "needs_sign_in" }), "POST sign-ins/s1/answer": () => answer });
+  let now = status({ ...mine, state: "needs_sign_in" });
+  const { api } = doors({ status: () => now, "POST sign-ins/s1/answer": () => answer });
   const page = await start(PHONE, "#/settings/account/1", api);
   await pane(page, "The last page does not open?").click();
   await page.getByLabel("The address of that page").fill(" http://127.0.0.1:4800/oauth/callback?code=1 ");
@@ -231,8 +232,9 @@ test("the address of a browser on another machine ends the sign-in too", async (
   await page.getByText("This address is not the answer of this sign-in.").waitFor();
   assert.deepEqual(await misfits(page), []);
   answer = { ...VIEW, account: 1, address: "you@example.com", state: "done" };
+  now = status(mine);
   await pane(page, "Go on").click();
-  await page.getByText("You are signed in").waitFor();
+  await page.getByText("Up to date. Iris looks").waitFor();
   assert.deepEqual(page.sent.at(-1), ["sign-ins/s1/answer", { address: "http://127.0.0.1:4800/oauth/callback?code=1" }]);
   await page.close();
 });
@@ -273,7 +275,7 @@ test("a late answer changes no sign-in that ended, and no newer one", async () =
   await page.close();
 });
 
-test("a sign-in that Iris forgot after it saved the account says that the account is connected", async () => {
+test("a sign-in that Iris forgot after it saved the account never says that it failed", async () => {
   let now = status(mine);
   const { engine, api } = doors({ status: () => now });
   const forgot = [404, { error: "this sign-in ended" }];
@@ -290,7 +292,9 @@ test("a sign-in that Iris forgot after it saved the account says that the accoun
   now = status(mine, { ...work, id: 3, provider: "gmail", address: "new@example.com", mirror_ready_at: null });
   await page.clock.fastForward(TICK);
   await page.getByText("new@example.com is connected").waitFor();
-  await page.getByText("Iris reads new@example.com now.").waitFor();
+  // The account can also be from a command, so the page does not say that this sign-in made it.
+  await page.getByText("does not know if it is from this sign-in").waitFor();
+  assert.equal(await page.getByText("You are signed in").count(), 0);
   assert.equal(await page.getByText("This sign-in ended.").count(), 0);
   await page.close();
   // An account that is there.
