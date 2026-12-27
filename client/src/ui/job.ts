@@ -172,7 +172,8 @@ function fate(c: JobChangeset): string {
 
 type Dated = Passed & { from: number };
 function change(d: JobDetail, c: JobChangeset, open: (page: string) => void, now: Date): Dated {
-  const who = named(c.agent ?? d.session?.agent);
+  // The engine names the agent of this version. When it does not know, this is "The agent", and not the one that works now.
+  const who = named(c.agent ?? undefined);
   const { replaced: _, ...actions } = c.actions;
   const n = Object.values(actions).reduce((a, b) => a + b, 0);
   // The newest version of a draft is not a request yet, so it has no number.

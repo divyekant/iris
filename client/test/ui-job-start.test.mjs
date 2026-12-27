@@ -67,6 +67,56 @@ test("another limit goes to the job before Iris starts, and a start that fails s
   await end(page);
 });
 
+test("the engine refuses the start: the form keeps each choice, and the next try starts the same job", async () => {
+  let bad = true;
+  const { page, at, paths } = await start(DESKTOP, { fail: ({ path }) => (bad && path.endsWith("/run") ? 409 : 0) });
+  await goal(page).fill("Book a dentist on Friday.");
+  await button(page, "Due on Friday, November 20").click();
+  await button(page, /^Edit/).click();
+  await page.getByLabel("The AI costs you at most").fill("2");
+  await button(page, "Start the job").click();
+  await page.getByText("What you chose is still in the form.").waitFor();
+  await page.evaluate(() => (location.hash = "#/brief/job/new"));
+  await works(page, "New job");
+  const kept = async () => {
+    assert.equal(await goal(page).inputValue(), "Book a dentist on Friday.");
+    assert.equal(await page.getByLabel("Due").inputValue(), "2026-11-20");
+    await says(page, "The AI costs you at most 2.00 USD.");
+  };
+  await kept();
+  await page.reload();
+  await works(page, "New job");
+  await kept();
+  bad = false;
+  await button(page, "Start the job").click();
+  await works(page, "Book a dentist on Friday.");
+  await says(page, "Iris works on it now.");
+  assert.deepEqual(paths(), ["jobs", "limit", "run"]);
+  assert.equal(at.calls.at(-1)[1].limit_usd, "2");
+  await page.evaluate(() => (location.hash = "#/brief/job/new"));
+  await works(page, "New job");
+  assert.equal(await goal(page).inputValue(), "");
+  await end(page);
+});
+
+test("the person starts the job from its own page after a refused start: the form does not have it any more", async () => {
+  const { session } = await import("./ui-job-engine.mjs");
+  for (const [limit, left] of [["0.5", ""], ["3", "Book a dentist."]]) {
+    const { page, at } = await start(DESKTOP, { fail: ({ path }) => (path.endsWith("/run") ? 409 : 0) });
+    await goal(page).fill("Book a dentist.");
+    await button(page, "Start the job").click();
+    await page.getByText("What you chose is still in the form.").waitFor();
+    at.doc = { ...at.doc, session: session({ agent: "iris", state: "running", end: null, ended: null }), cost: { ...at.doc.cost, limit_usd: limit } };
+    // The form looks at its job when it opens again.
+    const read = page.waitForResponse("**/api/jobs/j-150");
+    await page.evaluate(() => (location.hash = "#/brief/job/new"));
+    await works(page, "New job");
+    await (await read).finished();
+    await page.waitForFunction((text) => document.querySelector("textarea").value === text, left);
+    await end(page);
+  }
+});
+
 test("a program of the person: the next page has its command, and nothing starts", async () => {
   const { page, paths } = await start(DESKTOP, { model: null });
   await says(page, "You start Claude Code yourself, with a command.");
@@ -233,7 +283,6 @@ test("a lost answer, also with a reload: the same job gets its start with the li
   await goal(page).fill("Send my comments.");
   await button(page, /^Edit/).click();
   await page.getByLabel(/costs you at most/).fill("2");
-  await button(page, "Close").click();
   // The words that made the job find it again.
   await button(page, "Start the job").click();
   await works(page, "Send my comments.");
@@ -340,7 +389,7 @@ test("another page changes the words of the job after a lost answer: the same fo
     await works(page, "New job");
     assert.equal(await goal(page).inputValue(), "Book a dentist.");
     // A notice can cover the button.
-    await (i === 1 ? page.reload() : button(page, "Close").click());
+    if (i === 1) await page.reload();
   }
   await goal(page).fill("Book a hotel.");
   await button(page, "Start the job").click();
@@ -418,6 +467,38 @@ test("from a thing, a new mail comes after a lost answer: Iris never starts a jo
       assert.deepEqual(paths(), ["jobs", "run"]);
       assert.ok(at.calls[0][1].messages.includes("m-99999"));
     }
+    await end(page);
+  }
+});
+
+test("from a thing, the person starts the job from its own page after a refused start: the form stays only with a new mail", async () => {
+  const { session } = await import("./ui-job-engine.mjs");
+  for (const [fresh, again] of [[false, false], [true, false], [true, true]]) {
+    const { page, at } = await start(DESKTOP, { fail: ({ path }) => (path.endsWith("/run") ? 409 : 0) }, "give/c-311");
+    const form = async () => {
+      await page.evaluate(() => (location.hash = "#/brief/give/c-311"));
+      await works(page, "New job");
+      await page.still();
+    };
+    await goal(page).fill("Send my comments.");
+    await button(page, "Start the job").click();
+    await page.getByText("What you chose is still in the form.").waitFor();
+    if (fresh)
+      await page.route("**/api/items/c-311/job", async (route) => {
+        const answer = await route.fetch();
+        const json = await answer.json();
+        await route.fulfill({ json: { ...json, messages: [...json.messages, { ...json.messages[0], id: "m-99999", subject: "One more point" }] } });
+      });
+    if (again) {
+      await form();
+      await button(page, "Start the job").click();
+      await page.getByText("It does not read the same mails.").waitFor();
+    }
+    at.doc = { ...at.doc, session: session({ agent: "iris", state: "running", end: null, ended: null }) };
+    await form();
+    await page.waitForFunction((text) => document.querySelector("textarea").value === text, fresh ? "Send my comments." : "");
+    await page.clock.runFor(1000);
+    assert.equal(await goal(page).inputValue(), fresh ? "Send my comments." : "");
     await end(page);
   }
 });
@@ -505,7 +586,6 @@ test("a job that has only a part of the form: nothing that the person chose gets
     await works(other.page, "Book a dentist.");
     await other.page.getByText("What you chose is still in the form").waitFor();
   }
-  await button(other.page, "Close").click();
   await goal(other.page).fill("Book a hotel.");
   other.at.taken = undefined;
   await button(other.page, "Start the job").click();
@@ -753,7 +833,6 @@ test("another agent has the job when the start fails: the page does not say that
     await works(page, "New job");
     assert.equal(await goal(page).inputValue(), "Book a dentist.");
     await says(page, "The AI costs you at most 2.00 USD.");
-    await button(page, "Close").click();
     // The same form is the same job, also when the start of that job failed.
     await button(page, "Start the job").click();
     await works(page, "Book a dentist.");
