@@ -175,7 +175,7 @@ fn stopped_sql(now_ms: i64) -> String {
     )
 }
 
-/// `id`, `at` and `content` of each draft that left.
+/// `id`, `at` and `content` of each draft that left, also with a newer draft.
 fn sent_sql() -> String {
     format!(
         "SELECT d.id, d.content, d.sent_at AS at FROM draft d

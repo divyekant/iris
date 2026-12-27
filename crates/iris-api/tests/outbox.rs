@@ -472,6 +472,26 @@ async fn the_outbox_lists_the_mails_that_stopped_and_left() {
         .unwrap();
     assert_eq!(ids(&ended(&s, "stopped", 9).await), ["d-3"]);
     assert_eq!(ids(&ended(&s, "sent", 9).await), ["d-6", "d-5"]);
+    // d-8 took the words of a stopped draft, so that one is not in the list any
+    // more. A mail that left stays in it, also when a newer draft has its words.
+    s.write(|tx| {
+        tx.execute_batch(
+            "DROP TRIGGER write_send_insert;
+             DROP TRIGGER action_state;
+             UPDATE changeset_action SET state = 'applied', decided_by = 'person', decided_at = 0
+               WHERE id = (SELECT action_id FROM draft WHERE id = 8);
+             INSERT INTO write_send(action_id, request_key, request_hash, flags, created_at)
+               SELECT action_id, '0123456789abcdef', printf('%064d', 1), '[]', 0
+               FROM draft WHERE id = 8;
+             INSERT INTO write_from SELECT action_id, 3 FROM draft WHERE id = 8;",
+        )?;
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(ids(&ended(&s, "stopped", 9).await), ["d-8"]);
+    s.write(|tx| Ok(tx.execute("UPDATE write_from SET draft_id = 6", [])?))
+        .unwrap();
+    assert_eq!(ids(&ended(&s, "sent", 9).await), ["d-6", "d-5"]);
     s.write(|tx| Ok(tx.execute("UPDATE account SET state = 'removing'", [])?))
         .unwrap();
     for state in ["stopped", "sent"] {
