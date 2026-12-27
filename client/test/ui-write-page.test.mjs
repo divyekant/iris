@@ -51,7 +51,7 @@ for (const [name, options] of [["desktop", DESKTOP], ["phone", PHONE], ["small p
     assert.equal(mails.length, 0);
     await button(page, "Remove dana@").click();
     await button(page, "Send").click();
-    const check = page.getByText("You never wrote to sam@new.example and a-very-long-name-of-a-person.and-more@a-long-name.of-a-company.example. If this is right, press Send again.");
+    const check = page.getByText("You never wrote to sam@new.example and a-very-long-name-of-a-person.and-more@a-long-name.of-a-company.example. sam@new.example looks like sam@northwind.example. If this is right, press Send again.");
     await check.waitFor();
     const bar = async () => (await page.locator(small ? ".dock" : ".answers").boundingBox()).y;
     const { y, height } = await check.boundingBox();

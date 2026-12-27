@@ -196,6 +196,7 @@ async fn a_press_writes_the_mail_after_its_warnings() {
     assert_eq!(v["flags"], json!(["new_recipient"]));
     assert_eq!(v["error"], "Look at the warnings, then press Send again.");
     assert_eq!(v["new_recipients"], new_mail(KEY, json!([]))["to"]);
+    assert_eq!(v["alike"], json!([]));
     assert_eq!(count(&s, "SELECT count(*) FROM changeset"), 0);
     let (code, v) = call(
         &s,
@@ -249,6 +250,24 @@ async fn a_press_writes_the_mail_after_its_warnings() {
         st,
         json!({"state": "stopped", "reason": "Cancelled in the outbox.", "draft": "d-1",
                "change": "update"})
+    );
+}
+
+/// A press on a reply to an address that looks like the one of the
+/// conversation: the 409 names both (issue 1261).
+#[tokio::test]
+async fn a_press_names_the_address_that_a_new_one_looks_like() {
+    let dir = temp("alike");
+    let s = store(&dir);
+    read_all(&s);
+    let reply = json!({"thread": "t-1", "parent": "m-2", "to": ["pryia@example.com"], "cc": [],
+                       "body": "Hi.\n", "key": KEY, "flags": []});
+    let (code, v) = call(&s, "POST", "/api/write", Some(reply)).await;
+    assert_eq!(code, StatusCode::CONFLICT, "{v}");
+    assert_eq!(v["flags"], json!(["new_recipient"]));
+    assert_eq!(
+        v["alike"],
+        json!([{"address": "pryia@example.com", "like": "priya@example.com"}])
     );
 }
 

@@ -27,12 +27,14 @@ use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
 use unicase::UniCase;
 
+mod alike;
 mod comment;
 mod flags;
 mod outbox;
 mod trash;
 mod written;
 
+pub use alike::{alikes, Alike};
 pub use comment::{
     check_comment, comment_in, comment_pending_in, commented_jobs_in, comments_in, Comment,
 };
@@ -742,7 +744,12 @@ pub fn submit_in(
         if WRITE_VERBS.contains(&verb.as_str()) {
             if let Some((account, content)) = action_content(c, id)? {
                 flags.extend(draft_flags(c, &account, &content)?);
-                if marked_in(c, changeset)? && !outside_marks(c, id, &content)?.is_empty() {
+                // For a marked author, each address that is not in the
+                // thread. For each author, a known address that can stand for
+                // one of the conversation (issue 1261).
+                if (marked_in(c, changeset)? && !outside_marks(c, id, &content)?.is_empty())
+                    || alikes(c, id, &account, &content)?.iter().any(|a| !a.new)
+                {
                     flags.push("outside_thread");
                 }
             }

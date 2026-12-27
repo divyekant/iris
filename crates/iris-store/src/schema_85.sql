@@ -10,10 +10,21 @@ CREATE TABLE IF NOT EXISTS draft_press (
   -- A row ID of `write_send`, or 0 when there was no press yet.
   action_id INTEGER NOT NULL CHECK (action_id >= 0)
 );
--- An older store has only the times of the two.
+-- An older store has the order in its actions. Only an action writes a draft
+-- row, and the actions of one draft run one after the other, so a press with a
+-- larger ID than the last writer has newer words. The writer is the action that
+-- made the draft, one that applied, or one that the engine denied because a mail
+-- program changed the draft: that one has the time of the row, because the engine
+-- writes both in one step. No time is compared for its order.
 INSERT OR IGNORE INTO draft_press(draft_id, action_id)
-  SELECT d.id, coalesce((SELECT max(w.action_id) FROM write_send w
-                         WHERE w.created_at < d.updated_at), 0)
+  SELECT d.id, coalesce((
+    SELECT max(w.action_id) FROM write_send w
+    WHERE w.action_id <= max(d.action_id, coalesce((
+      SELECT max(a.id) FROM action_draft ad JOIN changeset_action a ON a.id = ad.action_id
+      WHERE ad.draft_id = d.id
+        AND (a.state = 'applied'
+             OR (a.state = 'denied' AND a.decided_by = 'engine'
+                 AND a.decided_at = d.updated_at))), 0))), 0)
   FROM draft d;
 -- Triggers, so no writer of a draft can forget the row.
 CREATE TRIGGER IF NOT EXISTS draft_press_add AFTER INSERT ON draft

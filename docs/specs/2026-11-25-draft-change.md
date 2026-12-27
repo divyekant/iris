@@ -335,6 +335,12 @@ change of each draft row: its action ID only grows. Triggers of the store
 write it, so each change of a draft row counts. A press has the newer words
 if its action ID is larger and its action did not apply.
 
+The migration fills the table for the drafts of an older store, also with no
+clock. Only an action writes a draft row, and the actions of one draft run one
+after the other (section 1). So the newest action that wrote the row gives the
+order: the one that made the draft, one that applied, or one that the engine
+denied because a mail program changed the draft.
+
 A cancel in the Outbox makes a stopped mail too. After a cancel, the
 Outbox reads `GET /api/drafts/{d-N}`. If `change` is not `null`, the
 cancelled card shows "Change and send". The link opens the write view of
@@ -469,6 +475,7 @@ This is the same class of risk that spec 2 accepts for a label change
 | A `drafts` target on an Outlook or IMAP account | Submit denies it. `POST /api/write` makes a new draft in place of a change | Changeset test, API test |
 | A second window sends the older words of an Outlook or IMAP draft, before or after the new draft exists | 409 with `stale` or 400, nothing written | API test |
 | The clock of the computer goes back between a change of the draft and a press | The words of the press are the newest ones | API test |
+| The same, in a store from before migration 85 | The words of the press are the newest ones. If a mail program changed the draft and that stopped the press, the words of the draft are the newest ones | Store test |
 | A `draft` field of `POST /api/write` with another account, thread or parent | 400, nothing written | API test |
 | All other input | Denied at submit with a reason, no provider call | Changeset test |
 

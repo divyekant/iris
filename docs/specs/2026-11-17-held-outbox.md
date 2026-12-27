@@ -195,11 +195,14 @@ no longer wait (issue 1271), the newest end first, in pages. `next` is the
   `reason`, and `left: "maybe"` when Iris does not know if the mail left. The
   row and `GET /api/drafts/{d-N}` read the state with one function, so they
   agree. The time is the last decision or the last provider call.
-- `sent`: each draft that left, with the time that the provider confirmed.
-- A stopped draft in the trash is in no list
+  A draft that has a newer one is not in this list, because the newer one has
+  its words. A stopped draft in the trash is not in this list either
   (`docs/specs/2026-12-27-delete-a-draft.md`), and comes back with its Undo.
-- A draft that has a newer one, a draft in a form that Iris does not write, and
-  a draft of an account that the person removed are in no list. A press that
+- `sent`: each draft that left, with the time that the provider confirmed. A
+  mail that left stays in this list, also when a newer draft has its words:
+  the person must see each mail that left.
+- A draft in a form that Iris does not write, and a draft of an account that
+  the person removed are in no list. A press that
   stopped before its draft existed has no draft page, so it is in no list: the
   form that made it keeps the words.
 

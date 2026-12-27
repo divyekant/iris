@@ -11,9 +11,9 @@ use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
 
 use crate::{
-    action_content, add_action_in, approve_in, change_blocked, create_in, decide_in, hash,
-    new_recipients, submit_in, transaction, ActionId, Author, AuthorKind, By, Error, Result, State,
-    Verb,
+    action_content, add_action_in, alikes, approve_in, change_blocked, create_in, decide_in, hash,
+    new_recipients, submit_in, transaction, ActionId, Alike, Author, AuthorKind, By, Error, Result,
+    State, Verb,
 };
 
 /// The reason of each changeset of the write view.
@@ -85,10 +85,12 @@ pub enum Refusal {
     NewParent,
     /// The warnings of the mail are not the warnings that the person saw.
     /// The person looks at these, then presses again. `new` is each address
-    /// that gives the flag `new_recipient`.
+    /// that gives the flag `new_recipient`, and `alike` each address that
+    /// looks like another one ([`alikes`]).
     Flags {
         flags: Vec<String>,
         new: Vec<String>,
+        alike: Vec<Alike>,
     },
     /// An earlier press with this key was another mail.
     KeyTaken,
@@ -237,11 +239,14 @@ pub fn write_mail(
         let flags: Vec<String> = serde_json::from_str(&flags).unwrap_or_default();
         let seen: BTreeSet<&str> = press.flags.iter().map(String::as_str).collect();
         if flags.iter().map(String::as_str).collect::<BTreeSet<_>>() != seen {
-            let new = match action_content(c, id)? {
-                Some((account, content)) => new_recipients(c, &account, &content)?,
-                None => Vec::new(),
+            let (new, alike) = match action_content(c, id)? {
+                Some((account, content)) => (
+                    new_recipients(c, &account, &content)?,
+                    alikes(c, id, &account, &content)?,
+                ),
+                None => Default::default(),
             };
-            return Err(refuse(Refusal::Flags { flags, new }));
+            return Err(refuse(Refusal::Flags { flags, new, alike }));
         }
         let (_, h) = hash(c, id)?;
         approve_in(
