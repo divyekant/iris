@@ -1015,18 +1015,20 @@ fn a_proposal_with_a_member_of_the_account_goes_and_the_other_items_stay() {
 
 /// The removal and the delete write zeros over each deleted row: no page of
 /// the database file keeps the text of an item of the account (spec, step 6
-/// and "The delete"; issue #882).
+/// and "The delete"; issue #882), or a word of its title in the search index.
 #[test]
 fn no_page_of_the_database_keeps_the_text_of_a_removed_item() {
     let dir = TempDir::new("secure");
     let store = Store::open(&dir.0).unwrap();
     let (a, _) = two(&store);
     let marker = "SECRET-ITEM-TEXT-7f3a";
+    let word = "zqxsecretwordzqx";
     store
         .write(|tx| {
             Ok(tx.execute(
-                "UPDATE item SET doc = json_object('note', ?2) WHERE account_id = ?1",
-                rusqlite::params![a, marker],
+                "UPDATE item SET form = 'record', doc = json_object('note', ?2, 'title', ?3)
+                  WHERE account_id = ?1",
+                rusqlite::params![a, marker, word],
             )?)
         })
         .unwrap();
@@ -1034,20 +1036,28 @@ fn no_page_of_the_database_keeps_the_text_of_a_removed_item() {
     c.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()))
         .unwrap();
     drop(c);
-    let has = |dir: &PathBuf| {
+    // The index can keep the first letters of a word in the word before it.
+    let has = |dir: &PathBuf, text: &str| {
         ["iris.db", "iris.db-wal"].iter().any(|f| {
             fs::read(dir.join(f))
-                .map(|b| b.windows(marker.len()).any(|w| w == marker.as_bytes()))
+                .map(|b| b.windows(text.len()).any(|w| w == text.as_bytes()))
                 .unwrap_or(false)
         })
     };
-    assert!(has(&dir.0), "the marker is in the file before the removal");
+    for text in [marker, &word[3..]] {
+        assert!(
+            has(&dir.0, text),
+            "{text} is in the file before the removal"
+        );
+    }
     store.remove_account("a@example.org", NOW).unwrap();
     store
         .delete_removed(Some(a), &mut none, &mut |_| Ok(()))
         .unwrap()
         .unwrap();
-    assert!(!has(&dir.0), "a page keeps the text of a removed item");
+    for text in [marker, &word[3..]] {
+        assert!(!has(&dir.0, text), "a page keeps {text} of a removed item");
+    }
 }
 
 /// A thread that a draft refers to stays as a bare row, but its summary and

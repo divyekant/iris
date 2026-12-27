@@ -8,8 +8,8 @@ use iris_store::Store;
 use rusqlite::Connection;
 
 use crate::read::{
-    bundle_rules, each_bundle, item_id, mailed_sql, original_sql, page_of, rfc3339, tails, DUE,
-    FROM_HOSTILE,
+    bundle_rules, each_bundle, grouped, item_id, mailed_sql, original_sql, page_of, rfc3339, tails,
+    DUE, FROM_HOSTILE,
 };
 use crate::{Error, Result};
 
@@ -145,8 +145,8 @@ pub(crate) fn check(name: &str, rows: &[u32]) -> Result<bool> {
 
 /// Write the full list `name` at the time `now` (milliseconds since the Unix epoch) as JSON:
 /// `shelves` (the `name` and the `items` of each), `mailed` and `duplicates` as in
-/// [`crate::Page`], for all shelves, and only for `reading` the `bundles` of the brief. A letter
-/// of one of them is not on the shelf `new`. Gives false when there is no such list.
+/// [`crate::Page`], for all shelves, and only for `reading` the `bundles` of the brief and
+/// [`grouped`]. A letter of a bundle is not on the shelf `new`. Gives false when there is no such list.
 ///
 /// `rows` has the most things of each shelf, in the order of the shelves. It has no upper
 /// limit: a shelf has a next row as long as there is one. Only one part of the list ([`PART`])
@@ -280,7 +280,8 @@ fn write_in(
             comma(w, &mut first)?;
             json(w, &bundle)
         })?;
-        w.write_all(b"]")?;
+        w.write_all(b"],\"grouped\":")?;
+        json(w, &grouped(c, now, &rules)?)?;
     }
     Ok(w.write_all(b"}")?)
 }
