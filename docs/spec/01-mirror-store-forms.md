@@ -573,7 +573,8 @@ The engine adds indexes for the queries of the brief: `item(form, status)`,
 - For each mail whose text has the words, the answer has the sentence with the
   most of them (`Query::sentence`), so that the person sees why the mail is there.
   It is mail text, so it is data: plain text with no Markdown, no link target (a CommonMark parser reads it) and
-  no character that nobody can see. A hostile mail has none.
+  no character that nobody can see. The text beside a web address stays, without the address. A mail with the
+  words only in an address, in the title of a link or in an HTML tag has none, and a hostile mail has none.
 - The sync stores bytes only (section 4.7). The `header` and `body` rows,
   and so the words and the `from:` and `to:` filters, come from step 8 of
   understanding (section 7.1). Until understanding reads a message, only

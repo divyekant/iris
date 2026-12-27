@@ -4,6 +4,7 @@
 //! The text is the clean text of the mail. It is data: the result is plain
 //! text with no Markdown and no link target, and a screen shows it as text.
 
+use std::borrow::Cow;
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
@@ -135,13 +136,42 @@ fn plain(text: &str) -> String {
         .chars()
         .filter(|c| c.is_whitespace() || !hidden(*c))
         .collect();
+    // Only the brackets or the point around an address say nothing.
+    let words = seen
+        .split_whitespace()
+        .map(with_no_address)
+        .filter(|word| matches!(word, Cow::Borrowed(_)) || word.contains(char::is_alphanumeric));
+    let seen = words.collect::<Vec<_>>().join(" ");
     // What the parser does not take as a mark, as in `word**"visa"**`.
     let seen = unmarked(&seen);
-    let words = seen.split_whitespace().filter(|word| {
-        let mark = word.chars().all(|c| "#>|-=+".contains(c));
-        !mark && !word.contains("://")
-    });
+    let words = seen
+        .split_whitespace()
+        .filter(|word| !word.chars().all(|c| "#>|-=+".contains(c)));
     words.collect::<Vec<_>>().join(" ")
+}
+
+/// `word` with no web address. The text beside an address stays: `Visa:https://a.example` is
+/// `Visa:`. An address has a scheme, `://` and the characters of RFC 3986.
+fn with_no_address(word: &str) -> Cow<'_, str> {
+    let of_scheme = |c: char| c.is_ascii_alphanumeric() || "+-.".contains(c);
+    let of_address = |c: char| c.is_ascii_alphanumeric() || "-._~:/?#[]@!$&'()*+,;=%".contains(c);
+    let mut out = String::new();
+    let mut rest = word;
+    while let Some(at) = rest.find("://") {
+        let (before, address) = rest.split_at(at);
+        let run = &before[before.trim_end_matches(of_scheme).len()..];
+        // A word can stand directly before a usual scheme.
+        let scheme = ["https", "http", "ftp"]
+            .into_iter()
+            .find(|s| run.to_ascii_lowercase().ends_with(s))
+            .map_or(run.len(), str::len);
+        out.push_str(&before[..at - scheme]);
+        rest = address.trim_start_matches(of_address);
+    }
+    if rest.len() == word.len() {
+        return Cow::Borrowed(word);
+    }
+    Cow::Owned(out + rest)
 }
 
 /// `text` with no marks of bold, italic, code or deleted words. One `*`, `_` or `~` between two
@@ -343,6 +373,43 @@ mod tests {
             said("visa", text).as_deref(),
             Some("(See the visa), form, and go.")
         );
+    }
+
+    /// Only the address goes, and each word beside it stays.
+    #[test]
+    fn a_word_beside_an_address_stays() {
+        let addresses = [
+            "https://a.example/visb?c=(d),e.",
+            "HTTP://a.example",
+            "ftp://a.example/_b_*c*",
+            "https://a.example\u{3000}https://b.example",
+        ];
+        for address in addresses {
+            for before in [
+                "visa:", "(visa)", "visa-", "**visa**", "visa", "visa,\"", "签证", "visa=",
+            ] {
+                let text = format!("Your {before}{address} is here.");
+                let word = if before == "签证" { before } else { "visa" };
+                let got = said(word, &text).expect(&text);
+                assert!(
+                    got.contains(word) && !got.contains("example"),
+                    "{text} {got}"
+                );
+            }
+            for after in ["，visa", "\"visa", "|visa", "»visa", "…visa"] {
+                let text = format!("Your {address}{after} is here.");
+                let got = said("visa", &text).expect(&text);
+                assert!(!got.contains("example"), "{text} {got}");
+            }
+            for text in [
+                format!("Your visa ({address}) is here."),
+                format!("Your visa {address} is here."),
+            ] {
+                assert_eq!(said("visa", &text).as_deref(), Some("Your visa is here."));
+            }
+        }
+        // A word only in the address gives no sentence.
+        assert_eq!(said("visa", "See https://visa.example/visa."), None);
     }
 
     /// No part of a text has more words of the search than the sentence. The model is the part
