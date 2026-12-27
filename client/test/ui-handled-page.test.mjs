@@ -275,6 +275,10 @@ test("a mail to check opens in Outlook, and a mailbox with no web address says w
     answers["ledger/l-50/unknown"] = { messages: Array.from({ length: 12 }, (_, n) => mail(n + 1, null)), next: "m-12" };
     await page.reload();
     await page.getByText("Look if these changed. If a mail has no link here, look for it in your mail app.").waitFor();
+    // The first 12 have one, and nothing says that the last one has it too.
+    answers["ledger/l-50/unknown"] = { messages: Array.from({ length: 12 }, (_, n) => outlook(n + 1)), next: "m-12" };
+    await page.reload();
+    await page.getByText("Outlook did not answer when Iris wanted to move 13 mails to the trash. Look if these changed. If a mail has no link here, look for it in your mail app.").waitFor();
     await end(page);
   }
 });

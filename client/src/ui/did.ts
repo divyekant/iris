@@ -117,8 +117,9 @@ export function doubt(e: LedgerEntry, mails: Unsure[]): string {
   const wish = did({ ...e, state: "writing" });
   const at = mails.map(web);
   const it = n > 1 ? "these" : e.messages > 1 ? "this one" : "it";
-  // Outlook can give an address for one mail and none for another, also on the pages that are not here yet.
-  const way = at.every(Boolean) ? "" : at.length < n || at.some(Boolean) ? " If a mail has no link here, look for it in your mail app." : ` Iris has no link to ${n > 1 ? "them" : "it"}, so look in your mail app.`;
+  // Outlook can give an address for one mail and none for another. So only the full list says that all have one, or none has.
+  const all = at.length >= n;
+  const way = all && at.every(Boolean) ? "" : !all || at.some(Boolean) ? " If a mail has no link here, look for it in your mail app." : ` Iris has no link to ${n > 1 ? "them" : "it"}, so look in your mail app.`;
   return `${at.find(Boolean)?.name ?? "Your mailbox"} did not answer when Iris wanted to ${wish[0].toLowerCase()}${wish.slice(1)}. Look if ${it} changed.${way}`;
 }
 
