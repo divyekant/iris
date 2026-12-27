@@ -1,6 +1,6 @@
 <!-- A mail that you approved: when it leaves, and "Stop it" until the engine takes it. After that, what became of it. -->
 <script lang="ts">
-  import { leaving } from "../leaving.svelte";
+  import { also, leaving } from "../leaving.svelte";
   import Command from "./Command.svelte";
   import Mine from "./Mine.svelte";
   import Track from "./Track.svelte";
@@ -24,7 +24,8 @@
 <Mine {title} note={now.note} {text} step={!end && (mail.can || mail.busy) ? { label: "Stop it", busy: mail.busy ? "Stops it" : undefined, act: () => void mail.stop() } : undefined}>
   {#if now.part !== undefined}<Track part={now.part} label="The time until it leaves" />{/if}
 </Mine>
-{#if !end && now.command}<div class="under"><Command text={now.command} /></div>{/if}
+{#if !end && now.also}<p class="under note">{also(now)}</p>{/if}
+{#if !end && (now.command ?? now.also?.command)}<div class="under"><Command text={now.command ?? now.also?.command ?? ""} /></div>{/if}
 {#if !end && mail.wrong}<p class="under note" role="alert">{mail.wrong}</p>{/if}
 
 <style>

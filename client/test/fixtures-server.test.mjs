@@ -37,6 +37,28 @@ test("the Ask route refuses a question over 500 characters, as the engine", asyn
   assert.equal((await ask("😀".repeat(501))).status, 400);
 });
 
+test("the delete of a draft refuses a body that is no object, and the server goes on", async () => {
+  const send = (verb, body) => fetch(`${base}api/drafts/d-9/${verb}`, { method: "POST", headers: { "content-type": "application/json" }, body });
+  for (const verb of ["delete", "restore"]) for (const bad of ["null", "[]", "1", '"x"', "{", '{"version":']) assert.equal((await send(verb, bad)).status, 400, bad);
+  assert.equal((await send("delete", '{"version":7}')).status, 409);
+});
+
+test("an old Undo of a draft leaves a newer delete in place", async () => {
+  const { version } = await get("drafts/d-12");
+  const remove = async () => (await post("drafts/d-12/delete", { version }))[1].changeset;
+  const restore = (changeset) => post("drafts/d-12/restore", { changeset });
+  assert.equal((await restore(undefined))[0], 404);
+  const first = await remove();
+  assert.equal(await remove(), first);
+  assert.deepEqual(await restore(first), [200, { draft: "d-12", changeset: first, back: false }]);
+  const second = await remove();
+  assert.notEqual(second, first);
+  assert.equal((await restore(first))[0], 409);
+  assert.equal((await get("drafts/d-12")).trashed, true);
+  assert.equal((await restore(second))[0], 200);
+  assert.ok((await get("drafts/d-12")).change);
+});
+
 test("the undo route refuses a wrong body as the engine, and changes nothing", async () => {
   const ledger = async () => (await fetch(`${base}api/ledger`)).json();
   const before = await ledger();

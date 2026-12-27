@@ -1,7 +1,7 @@
 // The page "Write" of Iris in headless Chromium, on the phone and the desktop.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { DESKTOP, misfits, PHONE, serve } from "./ui-page.mjs";
+import { DESKTOP, held, misfits, PHONE, serve } from "./ui-page.mjs";
 
 const { start } = await serve("ui-write");
 const button = (page, name) => page.getByRole("button", { name, exact: true });
@@ -127,5 +127,47 @@ test("a mail that came late with an old date is open on the page of a reply too,
   await page.reload();
   await button(page, "Show 7 older mails").waitFor();
   assert.equal(await why.count(), 0);
+  await page.close();
+});
+
+for (const [name, options] of [["desktop", DESKTOP], ["phone", PHONE], ["small phone", SMALL]]) {
+  test(`${name}: Delete draft closes the page, and Undo brings the draft back`, async () => {
+    const page = await start(options, "#/activity/outbox", undefined, "apply");
+    const row = page.getByText("To lena@northwnd.example");
+    await row.click();
+    // The page of the mail in the Outbox is under the draft. Both close with the delete.
+    await button(page, "Edit").first().click();
+    await line(page, "body").waitFor();
+    assert.deepEqual(await misfits(page), []);
+    await button(page, "Delete draft").click();
+    await page.getByText("The draft is in the trash of your mailbox").waitFor();
+    await page.waitForFunction(() => location.hash === "#/activity/outbox");
+    await row.waitFor({ state: "detached" });
+    assert.deepEqual(await misfits(page), []);
+    await button(page, "Undo").click();
+    await page.getByText("The draft comes back").waitFor();
+    await row.waitFor();
+    assert.deepEqual(page.errors, []);
+    await page.close();
+  });
+}
+
+test("the person can write while the draft goes to the trash, and these words stay", async () => {
+  const page = await start(DESKTOP, "#/activity/outbox", undefined, "apply");
+  await page.getByText("To lena@northwnd.example").click();
+  await button(page, "Edit").first().click();
+  await line(page, "body").waitFor();
+  let answer;
+  const waits = new Promise((done) => (answer = done));
+  await page.route("**/api/drafts/*/delete", async (route) => (await held(waits), route.continue()));
+  const asked = page.waitForRequest("**/api/drafts/*/delete");
+  await button(page, "Delete draft").click();
+  await asked;
+  await line(page, "body").click();
+  await page.keyboard.type("My own words. ");
+  answer();
+  await page.getByText("This draft is in the trash of your mailbox. Your words here did not leave.").waitFor();
+  assert.equal(await page.getByText(/My own words\. /).count(), 1);
+  assert.deepEqual(page.errors, []);
   await page.close();
 });

@@ -93,9 +93,11 @@ function mail(s: Pick<OutboxSend, "draft" | "readable" | "to" | "cc" | "bcc" | "
 }
 function send(s: OutboxSend, now: Date, why: string, halt: string): Row {
   const row = mail(s);
+  // While Iris is stopped, one title says so for all mails. A mail that waits also after that says why. The words above the list say that sending is off.
+  const { also } = wait({ ...s, sending: true }, now.getTime(), halt);
   return {
     ...row,
-    sub: row.sub + warning(s.flags),
+    sub: (also ? `${also.note}. ` : "") + row.sub + warning(s.flags),
     ...(why ? { why } : halt === "again" ? { chip: { text: "Soon", tone: "soon" as const } } : s.leaves && { chip: Date.parse(s.leaves) > now.getTime() ? { text: left(s.leaves, now.getTime()), tone: "soon" as const } : { text: "Leaves now" } }),
   };
 }

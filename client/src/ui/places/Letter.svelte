@@ -3,7 +3,7 @@
   import { tick } from "svelte";
   import type { DraftContent } from "../../api";
   import { change } from "../motion";
-  import { back, open } from "../nav.svelte.ts";
+  import { back, inside, open, shut } from "../nav.svelte.ts";
   import File from "../parts/File.svelte";
   import Leaves from "../parts/Leaves.svelte";
   import Entry from "../parts/Entry.svelte";
@@ -68,15 +68,22 @@
     else if (!screen.small) focus("to");
   }
 
+  async function remove() {
+    // The page of the mail in the Outbox can be under this one. It has nothing more to show.
+    if (draft && (await reply.delete(!!halt.why))) (inside(draft.draft) ? shut : back)();
+  }
+
   const bar = $derived.by<Bar | undefined>(() => {
     if (none) return { main: { label: "Add an account", tone: "go", act: () => open("accounts", { place: "settings", list: "" }) } };
     if (out) return { main: { label: "Write another mail", act: () => (draft ? open("write") : reply.next()) } };
-    if (reply.shut) return { small: reply.touched ? [{ label: "Discard", icon: "trash", act: discard }] : undefined, main: reply.shut.step, tell: reply.tell };
+    const erase = { label: "Delete draft", icon: "trash" as const, act: remove, busy: reply.deleting ? "Deleting" : undefined };
+    const takes = { draft: [erase], words: [{ label: "Discard", icon: "trash" as const, act: discard }], none: [] }[reply.takes ?? "none"];
+    if (reply.shut) return { small: takes, main: reply.shut.step, tell: reply.tell };
     if (!words) return undefined;
     return {
       small: [
         { label: "Attach", icon: "clip", act: () => busy || input?.click(), busy: reply.adding ? "Attaching" : undefined },
-        ...(reply.touched && !busy ? [{ label: "Discard", icon: "trash" as const, act: discard }] : []),
+        ...takes,
       ],
       main: { ...words.send, tone: ready ? "go" : undefined, off: !ready },
       tell: reply.tell,

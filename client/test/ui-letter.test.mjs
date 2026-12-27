@@ -5,7 +5,7 @@ import { load } from "./render.mjs";
 
 const { checks, fromDraft, fromView, named, plain, whom, writes } = await load("/src/ui/letter.ts");
 const { answer, became, nothing, title } = await load("/src/ui/change.ts");
-const { left } = await load("/src/ui/leaving.svelte.ts");
+const { also, left } = await load("/src/ui/leaving.svelte.ts");
 (await load("/src/access.svelte.ts")).access.zone = "UTC";
 
 const NOW = new Date("2026-11-17T12:00:00Z");
@@ -97,6 +97,9 @@ test("the time that is left, and each thing that holds a mail", () => {
   assert.deepEqual([from("read_only", { bcc_check: "gmail" }), from("needs_sign_in"), from(null)], ["Waits, because Iris can only read its account", "Waits until you sign in again to its account", "Leaves in 0:42"]);
   // Stopped or observe mode holds each mail, also with sending on.
   assert.deepEqual(["stopped", "looks"].map((halt) => left(box(), "d-21", at(0), halt).note), ["Waits until you press Resume", "Waits until you choose “Follow my rules”"]);
+  // What stays when Iris goes on: the page says it below, with the command.
+  const more = (b) => left(b, "d-21", at(0), "stopped");
+  assert.deepEqual([box(), box({ bcc_check: "gmail" }), box({ leaves: null }, false)].map((b) => [also(more(b)), more(b).also?.command]), [["", undefined], ["It also waits, because Iris did not check yet that Gmail hides Bcc.", "iris sending bcc-test"], ["It also waits, because sending is off.", "iris sending on"]]);
 });
 
 test("the words of a no and of “Take it all back” fit a request with a mail, a change and a rule", () => {
