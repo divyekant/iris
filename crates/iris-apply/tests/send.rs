@@ -532,6 +532,41 @@ fn the_recovery_reads_each_page_of_the_sent_mail() {
     }
 }
 
+/// A lost answer, and Gmail sent other content: nothing ties the copy to the
+/// send (issue #1438). The result stays unknown, then `failed`. Iris never
+/// sends the mail again, and the mail does not stop a later send.
+#[test]
+fn an_unknown_send_with_other_content_fails_and_is_never_sent_again() {
+    let b = setup("copy-other-content");
+    let (s, provider) = b.new_mail(AGED);
+    b.fake.fail_next_write(&[503], false);
+    assert_eq!(b.release(s).unwrap(), Outcome::Pending);
+    assert!(b.fake.delete_draft(&provider));
+    let other =
+        b"From: <owner@example.com>\r\nTo: <a@example.org>\r\nSubject: Other\r\n\r\nOther.\r\n";
+    let d = b.gmail.create_draft(TOKEN, other, None).unwrap();
+    b.gmail.send_draft(TOKEN, &d.id, other, None).unwrap();
+    let sends = b.sends();
+    iris_apply::recover(&b.store, &b.gmail, &mut tok(), b.account).unwrap();
+    assert_eq!(ledger(&b.store, s).0, "writing");
+    // ledger_change forbids a change of `at`: drop it in this store only.
+    b.store
+        .write(|tx| {
+            tx.execute_batch("DROP TRIGGER ledger_change")?;
+            Ok(tx.execute(
+                "UPDATE ledger SET at = at - 86400000 WHERE action_id = ?1",
+                [s],
+            )?)
+        })
+        .unwrap();
+    iris_apply::recover(&b.store, &b.gmail, &mut tok(), b.account).unwrap();
+    assert_eq!(ledger(&b.store, s).0, "failed");
+    assert!(b.release(s).is_err());
+    assert_eq!(b.sends(), sends, "no second send");
+    let (later, _) = b.new_mail(AGED);
+    assert!(matches!(b.release(later), Ok(Outcome::Applied(_))));
+}
+
 /// The copy of another draft of Iris with the same content does not count,
 /// also when the draft of the unknown send is gone.
 #[test]
