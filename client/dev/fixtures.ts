@@ -1,6 +1,6 @@
 // Answers of the local API, made from the examples of docs/spec/schema/examples.
 // The dev server (`pnpm dev --mode fixtures`) and the tests use them. They are not in the build.
-import type { Address, DraftContent, Outbox, Action, AskAnswer, DraftView, Brief, GateAnswer, GatePage, GateSender, Changeset, HandledPage, Item, ItemSummary, LedgerEntry, LedgerMessage, LedgerPage, LaterThing, Decided, Job, JobDetail, Matter, MatterList, MatterView, Message, Policy, ReplyStart, Rule, Status, Summary, Target, WriteState, Mode } from "../src/api";
+import type { Address, DraftContent, EndedMail, EndedPage, Outbox, Action, AskAnswer, DraftView, Brief, GateAnswer, GatePage, GateSender, Changeset, HandledPage, Item, ItemSummary, LedgerEntry, LedgerMessage, LedgerPage, LaterThing, Decided, Job, JobDetail, Matter, MatterList, MatterView, Message, Policy, ReplyStart, Rule, Status, Summary, Target, WriteState, Mode } from "../src/api";
 import { laterOf, type Seen } from "./later.ts";
 import type { MailFiles, OneSender } from "../src/api";
 import type { Measures } from "../src/measures";
@@ -950,7 +950,7 @@ function reply(path: string): unknown {
   }
   if (name === "ledger" && url.pathname.endsWith("/messages")) return ledger.entries.some((e) => e.id === id) ? { messages: entryMails(id) ?? [], next: null } : undefined;
   if (name === "ledger") return ledger.entries.find((e) => e.id === id);
-  if (name === "outbox") return outbox();
+  if (name === "outbox") return id === "ended" ? outboxEnded(url.searchParams.get("state") ?? "") : outbox();
   if (name === "senders" && id) return oneSender(id);
   if (name === "gate") return id === "declined" ? page("declined") : gateNow();
   if (name === "brief" && id) {
@@ -1358,12 +1358,37 @@ export function outbox(): Outbox {
   return { sending: { on: true, since: soon(-3600) }, count: sends.length, next: null, sends };
 }
 
+/** GET /api/outbox/ended: the mails that stopped, and the ones that left. */
+const stoppedMails: EndedMail[] = [
+  { draft: "d-12", at: soon(-9000), reason: "Gmail refused the mail. An address does not exist.", readable: true, to: ["lena@northwnd.example"], cc: [], bcc: [], subject: "Notes from Tuesday" },
+  { draft: "d-9", at: soon(-172_800), reason: "Iris began to send it and got no answer.", left: "maybe", readable: true, to: ["sam@northwind.example"], cc: [], bcc: [], subject: "Room for the workshop" },
+];
+const sentMails: EndedMail[] = [
+  { draft: "d-13", at: soon(-3600), readable: true, to: ["dana@northwind.example"], cc: ["priya@northwind.example"], bcc: [], subject: "Re: Contract for next year" },
+  { draft: "d-11", at: soon(-90_000), readable: true, to: ["priya@northwind.example"], cc: [], bcc: [], subject: "The numbers for October" },
+];
+function outboxEnded(state: string): EndedPage {
+  const cancelled = outboxAll().filter((x) => outboxCancelled.has(x.draft)).map((x) => ({ ...x, at: new Date().toISOString(), reason: "Cancelled in the outbox." }));
+  const pressed = writes.flatMap((x, n) => {
+    const draft = `d-${FIRST_WRITE + n}`;
+    const send = writeState(`cs-${FIRST_WRITE + n}`)!;
+    return send.state === state ? [{ ...x.mail, draft, at: new Date(x.at + 61_000).toISOString(), readable: true, ...(send.state === "stopped" && { reason: send.reason }) }] : [];
+  });
+  return { mails: state === "stopped" ? [...pressed, ...cancelled, ...stoppedMails] : [...pressed, ...sentMails], next: null };
+}
+
 /** GET /api/drafts/{d-N}: the text of a mail of the outbox. It can change after a cancel. The first one is a reply. */
 function draftOf(id: string): DraftContent | undefined {
   const write = writes[Number(id.slice(2)) - FIRST_WRITE];
   if (write) {
     const { account = "a-1", thread = null, to = [], cc = [], bcc = [], subject = "", body = "", attachments = [] } = write.mail;
     return { draft: id, account, thread, to, cc, bcc, subject, body, attachments, change: write.stopped ? "update" : null, send: writeState(id.replace("d-", "cs-")), version: "1" };
+  }
+  const past = [...stoppedMails, ...sentMails].find((x) => x.draft === id);
+  if (past) {
+    const change = past.reason && !past.left ? ("update" as const) : null;
+    const send: WriteState = past.reason ? { state: "stopped", reason: past.reason, draft: id, change, ...(past.left && { left: past.left }) } : { state: "sent", draft: id };
+    return { draft: id, account: "a-1", thread: null, to: past.to ?? [], cc: past.cc ?? [], bcc: [], subject: past.subject ?? "", body: "Hi,\n\nhere it is.\n\nThanks", attachments: [], change, send, version: "1" };
   }
   const mail = outboxAll().find((x) => x.draft === id);
   const send: WriteState = outboxCancelled.has(id)

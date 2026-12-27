@@ -1,6 +1,6 @@
 // What Activity reads from the engine, and the list that stays in its place while the person looks at it (card R6-39).
 import { untrack } from "svelte";
-import { get, type Brief, type HandledAction, type HandledPage, type Item, type Job, type JobPage, type JobSession, type LedgerEntry, type LedgerMessage, type LedgerMessages, type LedgerPage, type Outbox, type OutboxSend, type Page as Items } from "../api";
+import { get, type Brief, type EndedMail, type EndedPage, type HandledAction, type HandledPage, type Item, type Job, type JobPage, type JobSession, type LedgerEntry, type LedgerMessage, type LedgerMessages, type LedgerPage, type Outbox, type OutboxSend, type Page as Items } from "../api";
 import { hold, type Group } from "./activity";
 import type { Change } from "./brief";
 import { live, type Live } from "./load.svelte.ts";
@@ -16,10 +16,10 @@ const PART = 50;
 const want: Record<string, number> = {};
 
 type Part<T> = { things: T[]; next: string | null; sessions?: Record<string, JobSession | null> };
-/** The first things of `path`: as many as the person asked for, or each one when `all` says so. */
-async function first<T>(path: string, all: () => boolean, read: (url: string) => Promise<Part<T>>): Promise<Part<T>> {
+/** The first things of `path`: as many as the person asked for, or each one when `all` says so. `size`: the things in a part. */
+async function first<T>(path: string, all: () => boolean, read: (url: string) => Promise<Part<T>>, size = PART): Promise<Part<T>> {
   let out: Part<T> = { things: [], next: "" };
-  for (let left = all() ? 200 : (want[path] ??= PART); out.next !== null && left > 0; left = all() ? 200 : want[path] - out.things.length) {
+  for (let left = all() ? 200 : (want[path] ??= size); out.next !== null && left > 0; left = all() ? 200 : want[path] - out.things.length) {
     const part = await read(`${path}limit=${Math.min(200, left)}${out.next && `&after=${encodeURIComponent(out.next)}`}`);
     out = { things: [...out.things, ...part.things], next: part.next, sessions: { ...out.sessions, ...part.sessions } };
   }
@@ -67,8 +67,8 @@ export const kept = (): Live<Items & { count: number }> =>
     return { items: things, next, duplicates, count };
   });
 /** Read one part more of a list that has more. */
-export function more(list: Live<unknown>): Promise<void> {
-  want[list.path] = (want[list.path] ?? PART) + PART;
+export function more(list: Live<unknown>, size = PART): Promise<void> {
+  want[list.path] = (want[list.path] ?? size) + size;
   return list.again();
 }
 const BOX = "outbox?";
@@ -84,6 +84,16 @@ export const box = (): Live<Outbox> =>
     want[BOX] = Math.max(want[BOX], things.length);
     return { ...page!, sends: things, next };
   });
+/** The Outbox is for what waits, so it begins with a few of the mails that stopped, and of the ones that left. */
+export const FEW = 12;
+/** The mails that stopped, or that left: the newest first. */
+export const ended = (state: "stopped" | "sent"): Live<EndedPage> => {
+  const path = `outbox/ended?state=${state}&`;
+  return live(path, 5 * SECOND, async () => {
+    const { things, next } = await first<EndedMail>(path, () => false, (url) => get<EndedPage>(url).then((p) => ({ things: p.mails, next: p.next })), FEW);
+    return { mails: things, next };
+  });
+};
 export const requests = (): Live<Change[]> => source("changes", 10 * SECOND);
 /** The brief counts the mails to check. */
 export const brief = (): Live<Brief> => source("brief");
@@ -107,7 +117,7 @@ const LATE = 5 * SECOND;
  * row keeps its place (`hold`). A press on the button, or a person who comes back after 5 minutes, brings the new things in.
  * A new day does it too, because each title of a day has other words then. Both show the list of before until each of
  * `lists` answered again, so the rows move one time.
- * `title`: as long as it gives words, they are the one title above all rows. It moves no row, so it needs no press.
+ * `title`: as long as it gives words, they are the one title above all rows that wait. It moves no row, so it needs no press.
  */
 export class Steady {
   #now: () => Group[];
@@ -168,8 +178,8 @@ export class Steady {
   get groups(): Group[] {
     const { groups } = this.#seen;
     const name = this.#title();
-    const rows = name ? groups.flatMap((g) => g.things) : [];
-    return rows.length ? [{ name, things: rows }] : groups;
+    const rows = name ? groups.filter((g) => !g.over).flatMap((g) => g.things) : [];
+    return rows.length ? [{ name, things: rows }, ...groups.filter((g) => g.over)] : groups;
   }
   /** How many new things wait for a press. */
   get news(): number {
@@ -203,8 +213,8 @@ export class Steady {
   /** Bring the new things in. */
   show = (): void => change(() => this.#take());
   /** Read one part more of a list, and show it. The rows that are there stay. */
-  more = async (list: Live<unknown>): Promise<void> => {
-    await more(list);
+  more = async (list: Live<unknown>, size = PART): Promise<void> => {
+    await more(list, size);
     this.show();
   };
 }

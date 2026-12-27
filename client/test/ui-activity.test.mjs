@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { load } from "./render.mjs";
 
-const { below, day, did, headline, history, hold, jobs, leaving, outbox, reason, step, who } = await load("/src/ui/activity.ts");
+const { below, day, did, ended, headline, history, hold, jobs, leaving, outbox, reason, step, who } = await load("/src/ui/activity.ts");
 const { HELD, left } = await load("/src/ui/leaving.svelte.ts");
 const { access } = await load("/src/access.svelte.ts");
 const fixtures = await load("/dev/fixtures.ts");
@@ -81,6 +81,25 @@ test("a mail that leaves counts down, and a mail that waits says why", () => {
   // With the switch off, no mail leaves, whatever its time says.
   assert.deepEqual(outbox(box(sends, false), NOW).map((g) => [g.name, g.things.length, g.things.some((t) => t.chip)]), [["Waits, because sending is off", 4, false]]);
   assert.deepEqual(outbox(box([]), NOW), []);
+});
+
+test("a mail whose account cannot send waits under that reason, apart from the ones that leave", () => {
+  const from = (state) => ({ account: { address: "you@example.com", state } });
+  const sends = [mail(1, from("read_only")), mail(2, from(null)), mail(3, from("needs_sign_in")), mail(4, from("read_only"))];
+  assert.deepEqual(outbox(box(sends), NOW).map((g) => [g.name, ...g.things.map((t) => t.id)]), [["Leaves soon", "d-2"], ["Waits, because Iris can only read its account", "d-1", "d-4"], ["Waits until you sign in again to its account", "d-3"]]);
+});
+
+test("a mail that stopped or left says how and when, also at its place among the mails that wait", () => {
+  const past = (n, more) => ({ draft: `d-${n}`, at: "2026-11-17T09:41:00Z", readable: true, to: ["sam@ortiz.example"], cc: ["dana@acme.example"], bcc: [], subject: `Mail ${n}`, ...more });
+  const stopped = [past(1, { reason: "Cancelled in the outbox." }), past(2, { reason: "Gmail refused the mail.", at: "2026-11-16T09:41:00Z" }), past(3, { reason: "No answer.", left: "maybe" }), past(4, { reason: "You stopped this mail.", readable: false, to: undefined, cc: undefined, subject: undefined })];
+  const groups = ended(stopped, [past(5)], NOW);
+  assert.deepEqual(groups.map((g) => [g.name, g.over, ...g.things.map(text)]), [
+    ["Stopped", true, "Mail 1 | You stopped it, 9:41 AM. To sam@ortiz.example and 1 more", "Mail 2 | It did not leave, Yesterday. To sam@ortiz.example and 1 more", "Mail 3 | Iris does not know if it left, 9:41 AM. To sam@ortiz.example and 1 more", "A mail | You stopped it, 9:41 AM. Iris cannot read this draft"],
+    ["Sent", true, "Mail 5 | Sent, 9:41 AM. To sam@ortiz.example and 1 more"],
+  ]);
+  // The row of a mail that leaves while the person looks keeps its place and says it.
+  const seen = hold([...outbox(box([mail(5)]), NOW), ...ended([], [], NOW)], [...outbox(box([]), NOW), ...groups]);
+  assert.deepEqual([seen.groups.map((g) => [g.name, ...g.things.map(text)])[0], seen.moved], [["Leaves soon", "Mail 5 | Sent, 9:41 AM. To sam@ortiz.example and 1 more"], 1]);
 });
 
 test("one reason for all mails of a list stands above them, and else each mail that waits says its own", () => {

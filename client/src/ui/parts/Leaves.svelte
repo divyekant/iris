@@ -5,7 +5,7 @@
 <script lang="ts">
   import { NO_ANSWER } from "../../api";
   import { fileLine } from "../../format";
-  import { halted, wait } from "../leaving.svelte";
+  import { halted, noSend, wait } from "../leaving.svelte";
   import { go } from "../nav.svelte.ts";
   import type { Mailed } from "../sending.svelte.ts";
   import { screen } from "../screen.svelte.ts";
@@ -65,6 +65,8 @@
     {:else if way.state === "waiting" && !way.sending}
       <p class="note" role="status">Your mail waits in the Outbox. To turn sending on, run this on the machine that runs Iris:</p>
       <Command text="iris sending on" />
+    {:else if way.state === "waiting" && way.account?.state}
+      <p class="note" role="status">Your mail waits in the Outbox. {noSend(way.account)}</p>
     {:else if way.state === "waiting" && way.bcc_check}
       <p class="note" role="status">Your mail waits in the Outbox. To check it, run this on the machine that runs Iris:</p>
       <Command text="iris sending bcc-test" />
