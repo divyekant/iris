@@ -139,13 +139,22 @@ test("the next answer keeps all that the answer before it had, whatever came or 
       assert.equal(new Set(ids(list)).size, list.length);
     }
     assert.equal(all.messages.length, Math.min(49, old + came));
-    assert.deepEqual([all.hostile.includes("m-500"), all.said["m-1"]], [true, "old"]);
-    // A dangerous mail stays dangerous while the new answer does not have it.
-    if (old && came >= 49) assert.ok(all.hostile.includes("m-0"));
+    assert.ok(all.hostile.includes("m-500"));
+    // A dangerous mail stays dangerous, and a mail keeps its sentence, while the new answer does not have it.
+    if (old && came >= 49) assert.deepEqual([all.hostile.includes("m-0"), all.said["m-1"]], [true, "old"]);
   }
   // The new data of a row wins.
   assert.equal(joined({ messages: [{ id: "m-1", subject: "new" }], hostile: [] }, { messages: [{ id: "m-1", subject: "old" }], hostile: ["m-1"] }, ["m-1"], 49).messages[0].subject, "new");
   assert.deepEqual(joined({ messages: [{ id: "m-1" }], hostile: [] }, { messages: [{ id: "m-1" }], hostile: ["m-1"] }, ["m-1"], 49).hostile, []);
+  // All of its data is new: what the new answer does not say of it any more is gone. A row that the new answer does not have keeps its data.
+  const data = (ids) => {
+    const by = (value) => Object.fromEntries(ids.map((id) => [id, value]));
+    return { messages: ids.map((id) => ({ id })), hostile: ids, said: by("old"), things: { items: ids.map((id) => ({ id })), next: null, mailed: by("old"), duplicates: { "c-9": ids } }, jobs: { jobs: ids.map((id) => ({ id })), next: null, sessions: by({ agent: "iris" }), away: by("old") } };
+  };
+  const bare = { messages: [{ id: "x-1" }], things: { items: [{ id: "x-1" }], next: null }, jobs: { jobs: [{ id: "x-1" }], next: null } };
+  const both = joined(bare, data(["x-1", "x-2"]), ["x-1", "x-2"], 49);
+  for (const by of [both.said, both.things.mailed, both.jobs.sessions, both.jobs.away]) assert.deepEqual(Object.keys(by), ["x-2"]);
+  assert.deepEqual([both.hostile, Object.values(both.things.duplicates).flat()], [["x-2"], ["x-2"]]);
   // An answer that failed has nothing, and the list keeps what it had.
   assert.deepEqual(ids(joined({ messages: [] }, { messages: some("m", 0, 13), jobs: { jobs: some("j", 0, 1), next: null } }, ["j-0", "m-1"], 49).jobs.jobs), ["j-0"]);
   // What the person did not see comes with the next answer only.
