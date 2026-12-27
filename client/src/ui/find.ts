@@ -101,30 +101,37 @@ export function laid(mails: Thing[], others: Thing[], rows: number): Thing[] {
 
 /**
  * The next answer for the same words, after "Show more". What the person sees (`stood`, from the answer `before`) comes
- * first, with its newest data, so no row goes away: new mails can push an older one behind the end of `next`. A list has
- * at most `most` mails.
+ * first, so no row goes away: new mails can push an older one behind the end of `next`. A row that `next` has takes all
+ * its data from there, and only the other rows keep their old data. A list has at most `most` mails.
  */
 export function joined(next: Hits, before: Hits, stood: string[], most: number): Hits {
-  const sees = new Set(stood);
-  const all = <T extends { id: string }>(now: T[] = [], old: T[] = []): T[] => {
-    const stay = old.filter((t) => sees.has(t.id)).map((t) => now.find((n) => n.id === t.id) ?? t);
-    return [...stay, ...now.filter((n) => !stay.some((t) => t.id === n.id))];
+  const fresh = new Set([...next.messages, ...(next.things?.items ?? []), ...(next.jobs?.jobs ?? [])].map((t) => t.id));
+  const stays = (id: string) => stood.includes(id) && !fresh.has(id);
+  const old = <T>(by: Record<string, T> = {}): Record<string, T> => Object.fromEntries(Object.entries(by).filter(([id]) => stays(id)));
+  const all = <T extends { id: string }>(now: T[] = [], was: T[] = []): T[] => {
+    const seen = was.filter((t) => stood.includes(t.id)).map((t) => now.find((n) => n.id === t.id) ?? t);
+    return [...seen, ...now.filter((n) => !seen.includes(n))];
   };
-  const fresh = new Set(next.messages.map((m) => m.id));
-  const things = next.things ?? before.things;
-  const jobs = next.jobs ?? before.jobs;
+  const [things, jobs] = [next.things ?? before.things, next.jobs ?? before.jobs];
+  // The keys of `duplicates` are other things. A row reads only the values.
+  const again = Object.values(before.things?.duplicates ?? {}).flat().filter(stays);
   return {
     ...next,
     messages: all(next.messages, before.messages).slice(0, most),
-    hostile: [...(next.hostile ?? []), ...(before.hostile ?? []).filter((id) => !fresh.has(id))],
-    said: { ...before.said, ...next.said },
+    hostile: [...(next.hostile ?? []), ...(before.hostile ?? []).filter(stays)],
+    said: { ...old(before.said), ...next.said },
     things: things && {
-      ...things,
+      next: things.next,
       items: all(next.things?.items, before.things?.items),
-      duplicates: { ...before.things?.duplicates, ...next.things?.duplicates },
-      mailed: { ...before.things?.mailed, ...next.things?.mailed },
+      duplicates: { ...next.things?.duplicates, "": again },
+      mailed: { ...old(before.things?.mailed), ...next.things?.mailed },
     },
-    jobs: jobs && { ...jobs, jobs: all(next.jobs?.jobs, before.jobs?.jobs), sessions: { ...before.jobs?.sessions, ...next.jobs?.sessions }, away: { ...before.jobs?.away, ...next.jobs?.away } },
+    jobs: jobs && {
+      next: jobs.next,
+      jobs: all(next.jobs?.jobs, before.jobs?.jobs),
+      sessions: { ...old(before.jobs?.sessions), ...next.jobs?.sessions },
+      away: { ...old(before.jobs?.away), ...next.jobs?.away },
+    },
   };
 }
 
