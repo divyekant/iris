@@ -37,6 +37,12 @@ test("the Ask route refuses a question over 500 characters, as the engine", asyn
   assert.equal((await ask("😀".repeat(501))).status, 400);
 });
 
+test("the delete of a draft refuses a body that is no object, and the server goes on", async () => {
+  const send = (verb, body) => fetch(`${base}api/drafts/d-9/${verb}`, { method: "POST", headers: { "content-type": "application/json" }, body });
+  for (const verb of ["delete", "restore"]) for (const bad of ["null", "[]", "1", '"x"', "{", '{"version":']) assert.equal((await send(verb, bad)).status, 400, bad);
+  assert.equal((await send("delete", '{"version":7}')).status, 409);
+});
+
 test("the undo route refuses a wrong body as the engine, and changes nothing", async () => {
   const ledger = async () => (await fetch(`${base}api/ledger`)).json();
   const before = await ledger();

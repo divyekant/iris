@@ -228,7 +228,7 @@ After Undo, the notice says "The draft is back" for `"back": true`. Else it says
 "The draft comes back", because the engine must still take the draft out of the
 trash of the mailbox.
 
-If the answer of the delete is lost, the page asks for the same delete again,
+If the answer of the delete is lost, or does not come in 20 seconds, the page asks for the same delete again,
 and the first answer comes back (section 2). If that answer is lost too, the
 page says that Iris does not know if the draft is in the trash, and "Delete
 draft" stays. If the draft is in the trash now, the page says that too, and that

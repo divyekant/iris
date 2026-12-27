@@ -672,7 +672,7 @@ export const UNREACHABLE = "Iris did not answer.";
 /**
  * The most time for the sign-in and for a read of JSON. The engine reads it from its store, and no model works for it, so
  * mostly it is there in less than a second. After this time the engine does not answer (issue 1272). A write, a question to
- * a model and a download have no limit here: each of them can take longer.
+ * a model and a download have no limit here: each of them can take longer. Only a write through `quick` has this limit.
  */
 export const LIMIT = 20_000;
 /** `work` with this limit. It ends all requests that have the signal. */
@@ -836,7 +836,7 @@ async function call(path: string, accept: string, body?: unknown, signal?: Abort
         ? { headers, signal }
         : // keepalive: a POST that starts as the page closes still reaches the engine.
           // A browser refuses a keepalive body over 64 KiB, so a larger body (a long mail) goes without it.
-          { method: "POST", keepalive: keepable(json), headers: { ...headers, "content-type": "application/json" }, body: json };
+          { method: "POST", signal, keepalive: keepable(json), headers: { ...headers, "content-type": "application/json" }, body: json };
   const response = await fetch(`/api/${path}`, init).catch(() => fail(UNREACHABLE));
   if (response.status === 401) {
     // The engine does not know the token (for example after a restart of iris serve).
@@ -938,6 +938,19 @@ export async function post<T>(path: string, body: unknown): Promise<T> {
   const response = await call(path, "application/json", body);
   const answer = await response.json().catch(() => null);
   // The body goes with the error too: a 409 of a start names the open job.
+  if (!response.ok) throw Object.assign(new Error(answer?.error ?? `The engine answered ${response.status}.`), { status: response.status, body: answer });
+  return answer as T;
+}
+
+/**
+ * A change that the engine only writes to its store, with the time limit of a read. After the limit, or with a cut answer, it
+ * throws UNREACHABLE (`silence`): the engine can have the change.
+ */
+export async function quick<T>(path: string, body: unknown): Promise<T> {
+  const [response, answer] = await within(async (signal) => {
+    const response = await call(path, "application/json", body, signal);
+    return [response, await whole(response)];
+  });
   if (!response.ok) throw Object.assign(new Error(answer?.error ?? `The engine answered ${response.status}.`), { status: response.status, body: answer });
   return answer as T;
 }

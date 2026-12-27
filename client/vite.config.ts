@@ -213,7 +213,8 @@ export default defineConfig(({ mode }) => {
             let text = "";
             req.on("data", (part: Buffer) => (text += part));
             req.on("end", () => {
-              const [code, out] = draftPost(url, JSON.parse(text || "{}")) ?? [404, { error: "Not found." }];
+              const body = bodyOf(text || "{}");
+              const [code, out] = body ? (draftPost(url, body) ?? [404, { error: "Not found." }]) : [400, { error: "The body is not a JSON object." }];
               res.statusCode = code;
               res.setHeader("content-type", "application/json");
               res.end(JSON.stringify(out));
