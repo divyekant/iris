@@ -551,7 +551,8 @@ not a label, and Iris moves messages only with `archive`, `inbox` and
 (with no `Categories/` prefix).
 
 Archive in Iris is a move to the well-known `archive` folder. Inbox is a
-move to `inbox`. Trash is a move to `deleteditems`.
+move to `inbox`. Trash is a move to `deleteditems`. The undo of the trash of a
+draft is a move to `drafts` (section 5.1).
 
 The system labels keep their fixed provider IDs (`INBOX`, `DRAFT`,
 `TRASH`, `SPAM`), so each caller that reads `provider_id = 'INBOX'` or
