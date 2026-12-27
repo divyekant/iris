@@ -199,10 +199,11 @@ gets its saved status again.
 ### 4.6 When to sync
 
 - The engine runs an incremental sync each 60 seconds, and at once when a
-  person opens the brief. A new account and an account that is signed in
-  again get their first sync a second or two after the sign-in. A sync that runs
-  at that moment ends first: a copy of the mail that works goes on, and a server
-  that does not answer ends it at the time-out of the connection.
+  person opens the brief. An account with no sync at that moment (a new account, or
+  one that waits for its next sync) gets a sync a second or two after a sign-in. If a
+  sync runs at that moment, it ends first, and the sync with the new sign-in starts a
+  second or two after its end. A first copy can take hours. A server that does not
+  answer ends a sync at the time-out of the connection.
 - Each account has its own sync thread and its own quota count, so a long
   first sync of one account does not delay the syncs of another account.
 - Gmail push notifications need Google Cloud Pub/Sub and a public endpoint.

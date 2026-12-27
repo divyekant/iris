@@ -193,7 +193,7 @@ waits for its next turn never uses the old connection again. A sync that runs at
 moment ends first, on its old connection. The first copy of a mailbox can take hours,
 and it is the same mailbox, so a stop would only cost time. A server that does not
 answer ends the sync at the time-out of the connection (60 seconds for IMAP, 5 minutes
-for Google and Microsoft).
+for Google and Microsoft). The new sync starts a second or two after that end.
 
 ### 7. The page
 
