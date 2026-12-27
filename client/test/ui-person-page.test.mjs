@@ -192,6 +192,45 @@ test("another window answered first: this page never takes that answer back, and
   await page.close();
 });
 
+test("another window gives the same answer again: Undo never takes that one back (issue 1388)", async () => {
+  const other = (page, path) => page.request.post(new URL(`/api/senders/${path}`, page.url()).href, { data: {} });
+  const answerOf = async (page, id) => (await (await page.request.get(new URL(`/api/senders/${id}`, page.url()).href)).json()).answer;
+  const refused = "This sender has another answer now. Look at it again.";
+
+  const page = await at(DESKTOP, {}, MARIA);
+  await button(page, "Accept").click();
+  await button(page, "Undo").waitFor();
+  await other(page, "p-71/reopen");
+  await other(page, "p-71/accept");
+  await button(page, "Undo").click();
+  await page.getByRole("alert").getByText(refused).waitFor();
+  assert.equal(await answerOf(page, "p-71"), "accepted");
+  // The next read shows the answer of now, and that one the person can take back.
+  await page.reload();
+  await button(page, "Undo").click();
+  await button(page, "Accept").waitFor();
+  assert.equal(await answerOf(page, "p-71"), "waiting");
+  assert.deepEqual(page.errors, []);
+  await page.close();
+
+  const list = await at(PHONE, {}, "#/brief/ignored");
+  const line = list.locator("article.page li");
+  await line.getByRole("button", { name: /^Ask again/ }).waitFor();
+  await other(list, "p-74/reopen");
+  await other(list, "p-74/decline");
+  await line.getByRole("button", { name: /^Ask again/ }).click();
+  await line.getByRole("alert").getByText(refused).waitFor();
+  assert.equal(await answerOf(list, "p-74"), "declined");
+  // The page asked for the answer of now, so the next press works.
+  await line.getByRole("button", { name: /^Ask again/ }).click();
+  await line.getByText("This sender waits for your answer in your brief.").waitFor();
+  await line.getByRole("button", { name: /^Undo/ }).click();
+  await line.getByRole("button", { name: /^Accept/ }).waitFor();
+  assert.equal(await answerOf(list, "p-74"), "declined");
+  assert.deepEqual(list.errors, []);
+  await list.close();
+});
+
 test("a mail came after the page: Later does not hide it, and the page says why", async () => {
   // The engine has a newer mail than the answer that the page has.
   let came = false;

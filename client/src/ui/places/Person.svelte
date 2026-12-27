@@ -52,10 +52,12 @@
   }
   /** The decision that set the sender aside, as the page shows it: another window can have set another day since then. */
   const record = $derived(did.made ? did.made.record : it?.away?.record);
+  /** The number of the answer that the page shows: another window can have given the same one again since then. */
+  const decision = $derived(did.made ? did.made.decision : it?.decision);
   function undo() {
     // What the page shows changes with the press, so take both now.
-    const [is, mark] = [said, record];
-    takeBack(id, doc, () => (is === "accepted" || is === "declined" || is === "trusted" ? answerSender(id, "reopen", is) : bring(id, mark ?? undefined)));
+    const [is, mark, number] = [said, record, decision];
+    takeBack(id, doc, () => (is === "accepted" || is === "declined" || is === "trusted" ? answerSender(id, "reopen", is, number) : bring(id, mark ?? undefined)));
   }
 
   // The address of a person that you know, with another name behind it, is not that person yet.

@@ -105,7 +105,8 @@
   const keepOut = () => run("release", release("unrelease"), "keeps the mail out again", "Iris could not keep the mail out. Try again.");
   const trust = () => {
     const row = mail?.near_copy?.sender;
-    if (row) void run("trust", async () => void (await answerSender(row, "trust")), "saved your answer", "Iris could not save your answer. Try again.", () => void distrust(row));
+    let number: number | null | undefined;
+    if (row) void run("trust", async () => void (number = (await answerSender(row, "trust")).decision), "saved your answer", "Iris could not save your answer. Try again.", () => void distrust(row, number));
   };
   /** Iris works on the mail now, so the page can be old. */
   async function look() {
@@ -124,7 +125,8 @@
     const text = did.step === "trust" ? "Iris reads each mail from this address again." : alarm?.held ? "" : "Iris reads it again soon. What it finds comes to your brief.";
     return { title, text: did.refused ?? [text, alarm?.held && "Iris still keeps this mail out for its other reasons."].filter(Boolean).join(" ") };
   });
-  const distrust = (row: string) => run("trust", async () => void (await answerSender(row, "reopen", "trusted")), "saved your answer", "Iris could not save your answer. Try again.");
+  /** `number`: the trust that this page gave. Without it, the person ends the trust, whoever gave it. */
+  const distrust = (row: string, number?: number | null) => run("trust", async () => void (await answerSender(row, "reopen", "trusted", number)), "saved your answer", "Iris could not save your answer. Try again.");
 
   const original = () => download(id).catch((e: unknown) => tell({ text: own(e) || "Iris could not download the mail.", about: mail?.subject ?? undefined, bad: true }));
   /** The card on the page has the way back of this step, so More does not have it too. */

@@ -5,7 +5,7 @@ import { laterOf, type Seen } from "./later.ts";
 import type { MailFiles, OneSender } from "../src/api";
 import type { Measures } from "../src/measures";
 import { counts, kept, records } from "./records.ts";
-import { held, SPECIAL, type Sent, trust } from "./mails.ts";
+import { held, lookalike, SPECIAL, type Sent, trust } from "./mails.ts";
 import type { ModelSetting } from "../src/ui/settings";
 import youOwe from "../../docs/spec/schema/examples/commitment-you-owe.json" with { type: "json" };
 import owedToYou from "../../docs/spec/schema/examples/commitment-owed-to-you.json" with { type: "json" };
@@ -1082,7 +1082,7 @@ const page = (want: string): GatePage => {
   const list = senders
     .filter((s) => state.get(s.id) === want)
     .map((s) => ({ ...s, items: s.items.filter((i) => !isGone(i.id)) }))
-    .map((s) => ({ ...s, count: s.items.length, newest: newestOf(s) }))
+    .map((s) => ({ ...s, count: s.items.length, newest: newestOf(s), decision: numberOf(s.id) }))
     .filter((s) => s.count);
   return { count: list.length, senders: list, next: null };
 };
@@ -1106,13 +1106,15 @@ function reopen(i: Item): boolean {
 }
 const waitsForReview = (c: Changeset) => c.state === "open" ? c.actions.filter((a) => ["proposed", "in_review"].includes(a.decision?.state ?? "")) : [];
 
+/** The number of a mail grows with each mail that comes, and its date does not. So this is the mark of Later, as in the engine. */
+const mailNumber = (id: string | null) => Number(id?.slice(2) ?? 0);
 /** A thing of Later as it is now (`waits`, `title` and `newest` of the engine). */
 function look(id: string): Seen | undefined {
   const seen = (title: string | null | undefined, waits: boolean, mark: string | number = ""): Seen => ({ title: title ?? null, waits, mark });
   const kind = id.split("-")[0];
   if (kind === "p") {
     const s = senders.find((x) => x.id === id);
-    return s && { ...seen(s.name ?? s.address, page("waiting").senders.some((x) => x.id === id), s.latest ?? ""), mails: s.items.length ? [newestOf(s)!] : [] };
+    return s && { ...seen(s.name ?? s.address, page("waiting").senders.some((x) => x.id === id), mailNumber(newestOf(s))), mails: s.items.length ? [newestOf(s)!] : [] };
   }
   if (kind === "cs") {
     const c = changesets.find((x) => x.id === id);
@@ -1135,7 +1137,7 @@ function look(id: string): Seen | undefined {
     return w && seen(w.text, w.state === "arrived", w.message?.id);
   }
   const v = everyItem().find((x) => x.id === id && x.form === "conversation");
-  return v && { ...seen(v.title, conversations().some((x) => x.id === id), (v as { latest?: { at?: string } }).latest?.at), mails: v.sources.map((x) => x.message) };
+  return v && { ...seen(v.title, conversations().some((x) => x.id === id), Math.max(0, ...v.sources.map((x) => mailNumber(x.message)))), mails: v.sources.map((x) => x.message) };
 }
 
 const commitment = (id: string) => everyItem().find((x) => x.id === id && x.form === "commitment");
@@ -1214,44 +1216,66 @@ function gateNow(): GatePage {
   return { count: open.length, senders: open, next: null };
 }
 
-/** The words of `was`. */
-const states = ["waiting", "accepted", "declined", "trusted"];
-/** The answers to each sender, oldest first. */
-const answers = new Map<string, string[]>();
+/** The words of `was`, and the answer that gives each one. */
+const ANSWERS = { accept: "accepted", decline: "declined", trust: "trusted", reopen: "waiting" } as const;
+type SenderVerb = keyof typeof ANSWERS;
+/** The answers to each sender, oldest first, with the number of each one (`sender_decision`). */
+const answers = new Map<string, { verb: SenderVerb; n: number }[]>(ignored.senders.map((s, i) => [s.id, [{ verb: "decline", n: i + 1 }]]));
+let lastAnswer = ignored.count;
+const numberOf = (id: string) => answers.get(id)?.at(-1)?.n ?? null;
+
+/** The answer that a sender has now. Null: Iris asks nothing. Undefined: there is no such sender. */
+function answerOf(id: string): OneSender["answer"] | undefined {
+  const held = lookalike(id);
+  return held ? (held.trusted_sender ? "trusted" : null) : state.get(id);
+}
+/** The row of a sender, as the engine gives it after an answer. */
+function senderRow(id: string): GateAnswer {
+  const [s, held, now] = [senders.find((x) => x.id === id), lookalike(id), answerOf(id)];
+  const yes = now === "accepted" || now === "trusted";
+  return { id, address: s?.address ?? held?.from.address ?? "", name: s ? s.name : (held?.from.name ?? null), kind: yes ? "person" : held ? "hostile" : "stranger", decided_by: yes ? "person" : "engine", declined: now === "declined", decision: numberOf(id) };
+}
 
 /** GET /api/senders/{id} (R6-26): one sender for its page. */
 function oneSender(id: string): OneSender | undefined {
+  const answer = answerOf(id);
+  if (answer === undefined) return undefined;
   const s = senders.find((x) => x.id === id);
-  if (!s) return undefined;
-  const now = state.get(id) as string;
-  const mails = [...new Set(s.items.flatMap((i) => i.sources.map((x) => x.message)))];
-  return {
-    id, address: s.address, name: s.name, kind: now === "accepted" ? "person" : "stranger", decided_by: now === "accepted" ? "person" : "engine", declined: now === "declined",
-    answer: now as OneSender["answer"], away: later.awayOf(id), known_as: s.known_as ?? null, count: mails.length, first: s.latest ?? null, mails, newest: newestOf(s), items: s.items, letters: s.items.filter((i) => i.form === "feed"),
-  };
+  const held = lookalike(id);
+  const items = s?.items ?? [];
+  const mails = held ? [held.id] : [...new Set(items.flatMap((i) => i.sources.map((x) => x.message)))];
+  return { ...senderRow(id), answer, away: later.awayOf(id), known_as: s?.known_as ?? null, count: mails.length, first: s?.latest ?? held?.received ?? null, mails, newest: s ? newestOf(s) : mails[0], items, letters: items.filter((i) => i.form === "feed") };
 }
 
-/** Accept, decline or reopen a sender of the gate, as the engine does. `was`: the answer that the person saw. */
-export function answerSender(id: string, answer: string, was: string | null = null): [number, GateAnswer | { error: string }] | undefined {
-  if (["p-9102", "p-9110"].includes(id) && ["trust", "reopen"].includes(answer)) return [200, trust(id, answer)];
-  const sender = senders.find((s) => s.id === id);
-  if (!sender || !["accept", "decline", "reopen"].includes(answer)) return undefined;
-  const next = answer === "accept" ? "accepted" : answer === "decline" ? "declined" : "waiting";
-  const accepted = answer === "accept";
-  const changed = state.get(id) !== next;
-  if (was !== null && !states.includes(was)) return [400, { error: "`was` is not an answer to a sender" }];
-  if (was !== null && changed && state.get(id) !== was) return [409, { error: "This sender has another answer now. Look at it again." }];
+/** Accept, decline, trust or reopen a sender, as the engine does. `was` and `decision`: the answer that the person saw, and its number. */
+export function answerSender(id: string, answer: string, was: string | null = null, decision: string | null = null): [number, GateAnswer | { error: string }] | undefined {
+  const now = answerOf(id);
+  if (now === undefined || !Object.hasOwn(ANSWERS, answer)) return undefined;
+  const verb = answer as SenderVerb;
+  const held = lookalike(id);
+  // An accept of a sender that you trust changes nothing.
+  const next = held && verb === "reopen" ? null : held && verb === "accept" && now === "trusted" ? now : ANSWERS[verb];
+  if (was !== null && !(Object.values(ANSWERS) as string[]).includes(was)) return [400, { error: "`was` is not an answer to a sender" }];
+  if (decision !== null && !/^\d{1,15}$/.test(decision)) return [400, { error: "`decision` is not a number" }];
+  const changed = now !== next;
+  if (changed && ((was !== null && now !== was) || (decision !== null && Number(decision) !== numberOf(id)))) return [409, { error: "This sender has another answer now. Look at it again." }];
+  if (changed && verb === "trust" && !held) return [409, { error: "Iris does not hold this sender as a near copy now. Look at the mail again." }];
+  if (changed && held && now === null && verb !== "trust") return [409, { error: "Iris marks this sender as hostile. Its mail stays in quarantine." }];
+  if (changed && held && now === "trusted" && verb !== "reopen") return [409, { error: "This sender is not at the gate now. Look at the brief again." }];
   if (changed) {
-    state.set(id, next);
+    if (held) trust(id, verb === "trust");
+    else state.set(id, next as "waiting" | "accepted" | "declined");
     later.end(id);
     const said = answers.get(id) ?? [];
     answers.set(id, said);
-    const n = said.push(answer);
+    const n = ++lastAnswer;
+    const place = said.push({ verb, n });
     // The answer after this one: a reopen takes this one back.
-    const then = () => said[n];
-    later.record(() => ({ kind: "sender", decision: answer, id, title: sender.name ?? sender.address, count: 1, until: null, undone: answer !== "reopen" && then() === "reopen", undo: answer !== "reopen" && !then() ? { path: `/api/senders/${id}/reopen`, body: null } : null }));
+    const then = () => said[place]?.verb;
+    const { name, address } = senderRow(id);
+    later.record(() => ({ kind: "sender", decision: verb, id, title: name ?? address, count: 1, until: null, undone: verb !== "reopen" && then() === "reopen", undo: verb !== "reopen" && !then() ? { path: `/api/senders/${id}/reopen?decision=${n}`, body: null } : null }));
   }
-  return [200, { id, address: sender.address, name: sender.name, kind: accepted ? "person" : "stranger", decided_by: accepted ? "person" : "engine", declined: answer === "decline", changed }];
+  return [200, { ...senderRow(id), changed }];
 }
 
 // "Handle this" (card R4-10): the mail that a start grants. Message m-55212 is not readable yet.

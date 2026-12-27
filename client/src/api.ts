@@ -144,13 +144,13 @@ export type LaterPage = { count: number; things: LaterThing[]; next: string | nu
 export type Bundle = Section & { rule: number; name: string; takes: string };
 
 /** One sender at the stranger gate (spec 1 section 6.7): its count of items, and the newest 3. */
-/** A sender at the gate. `known_as`: the address of a person you know with the same name (issue #370). `latest`: the date of its newest mail (R6-41). `newest`: the mail that came last, for `seen` of Later. */
-export type GateSender = { id: string; address: string; name: string | null; known_as?: string | null; count: number; latest?: string | null; newest?: string | null; items: Item[] };
+/** A sender at the gate. `known_as`: the address of a person you know with the same name (issue #370). `latest`: the date of its newest mail (R6-41). `newest`: the mail that came last, for `seen` of Later. `decision`: the number of your newest answer. */
+export type GateSender = { id: string; address: string; name: string | null; known_as?: string | null; count: number; latest?: string | null; newest?: string | null; decision?: number | null; items: Item[] };
 export type GatePage = { count: number; senders: GateSender[]; next: string | null };
 /** GET /api/brief/bundle-{rule}: a part of a bundle. `takes`: as in `Bundle`, also for the letters after this part. `undo`: the changeset of its last Done, while the engine can take it back. */
 export type BundlePage = Page & { count: number; bundle: { name: string; takes: string; undo: string | null } };
-/** The sender row after an answer at the gate. `changed` is false when the sender had this answer already, for example from another window. */
-export type GateAnswer = { id: string; address: string; name: string | null; kind: string; decided_by: string | null; declined: boolean; changed?: boolean };
+/** The sender row after an answer at the gate. `decision`: the number of the newest answer, for `answerSender`. `changed` is false when the sender had this answer already, for example from another window. */
+export type GateAnswer = { id: string; address: string; name: string | null; kind: string; decided_by: string | null; declined: boolean; decision?: number | null; changed?: boolean };
 
 /** GET /api/senders/{id}: one sender for its page (R6-26). `answer` is null when the person has nothing to answer. `away`: it waits until this day. `mails`: the newest 5, oldest first. `newest`: the one that came last. `items`: the newest 3 of all forms. `letters`: the newest 4 things to read, also from a bundle. */
 export type OneSender = GateAnswer & { answer: "waiting" | "accepted" | "declined" | "trusted" | null; away?: { until: string | null; record: number } | null; known_as: string | null; count: number; first: string | null; mails: string[]; newest: string | null; items: Item[]; letters: Item[] };
@@ -970,7 +970,8 @@ export function releaseMessage(id: string, verb: "release" | "unrelease"): Promi
   return post<Message>(`messages/${encodeURIComponent(id)}/${verb}`, {});
 }
 
-/** `was`: the answer that the person saw. The engine refuses this one when the sender has another answer since then, for example from another window. */
-export function answerSender(id: string, answer: "accept" | "decline" | "reopen" | "trust", was?: "waiting" | "accepted" | "declined" | "trusted"): Promise<GateAnswer> {
-  return post<GateAnswer>(`senders/${encodeURIComponent(id)}/${answer}${was ? `?was=${was}` : ""}`, {});
+/** `was`: the answer that the person saw. The engine refuses this one when the sender has another answer since then, for example from another window. `decision`: the number of the answer that the person takes back, so that Undo never takes back the same answer of another window. */
+export function answerSender(id: string, answer: "accept" | "decline" | "reopen" | "trust", was?: "waiting" | "accepted" | "declined" | "trusted", decision?: number | null): Promise<GateAnswer> {
+  const saw = [was && `was=${was}`, decision && `decision=${decision}`].filter(Boolean).join("&");
+  return post<GateAnswer>(`senders/${encodeURIComponent(id)}/${answer}${saw && `?${saw}`}`, {});
 }

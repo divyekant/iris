@@ -927,22 +927,25 @@ async fn get_sender(State(s): State<Arc<Store>>, Path(id): Path<String>) -> Resu
 
 /// The answer of the person at the stranger gate: `accept`, `decline` or
 /// `reopen` (specification 1, section 6.7). The answer is the sender row.
-/// `was`: the answer that the person saw ([`gate::answer_if`]).
+/// `was` and `decision`: the answer that the person saw ([`gate::answer_if`]).
 async fn post_answer(
     State(s): State<Arc<Store>>,
     Path((id, answer)): Path<(String, String)>,
     q: std::result::Result<Query<AnswerQuery>, QueryRejection>,
     _: NoBody,
 ) -> Result<Response> {
-    let was = query(q)?.was;
-    Ok(gate::answer_if(&s, &id, &answer, was.as_deref(), now_ms())?
-        .map_or_else(not_found, |d| Json(d).into_response()))
+    let q = query(q)?;
+    Ok(
+        gate::answer_if(&s, &id, &answer, q.was.as_deref(), q.decision, now_ms())?
+            .map_or_else(not_found, |d| Json(d).into_response()),
+    )
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct AnswerQuery {
     was: Option<String>,
+    decision: Option<i64>,
 }
 
 async fn post_release(
