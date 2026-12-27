@@ -322,10 +322,17 @@ test("an answer that stops in the middle is no answer, and a sign-in keeps its c
     await assert.rejects(stalled, { message: UNREACHABLE });
     assert.deepEqual([access.problem, memory.get("iris.code")], [UNREACHABLE, "c-13"]);
     // The connection breaks in the middle.
-    globalThis.fetch = async () => new Response(new ReadableStream({ start: (body) => body.error(new TypeError("network error")) }));
+    const broken = (init) => async () => new Response(new ReadableStream({ start: (body) => body.error(new TypeError("network error")) }), init);
+    globalThis.fetch = broken();
     await assert.rejects(again(), { message: UNREACHABLE });
     assert.equal(memory.get("iris.code"), "c-13");
     await assert.rejects(get("brief"), { message: UNREACHABLE });
+    // An error that stops in the middle is no answer too. With all of its text, its status counts, also when that is no JSON.
+    globalThis.fetch = broken({ status: 500 });
+    await assert.rejects(get("brief"), { message: UNREACHABLE });
+    assert.equal(access.problem, UNREACHABLE);
+    globalThis.fetch = async () => new Response("no JSON", { status: 500 });
+    await assert.rejects(get("brief"), { status: 500, message: "The engine answered 500." });
     // The text ends too early, with no error of the connection.
     for (const part of ["", '{"token":', '{"token": "t']) {
       globalThis.fetch = async () => new Response(part);

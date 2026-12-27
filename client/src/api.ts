@@ -671,9 +671,9 @@ async function within<T>(work: (signal: AbortSignal) => Promise<T>): Promise<T> 
 
 /**
  * The JSON of an answer. The first part of an answer can come, and the rest never: the time is over, the connection
- * breaks, or the text ends too early. For a good status, that is no answer. A refusal needs no text, so it gives null.
+ * breaks, or the text ends too early. That is no answer. An error whose text came, but is no JSON, gives null: its status says enough.
  */
-const whole = (response: Response): Promise<any> => response.json().catch(() => (response.ok ? fail(UNREACHABLE) : null));
+const whole = (response: Response): Promise<any> => response.json().catch((e) => (response.ok || !(e instanceof SyntaxError) ? fail(UNREACHABLE) : null));
 
 /** The text that a view shows for an error: "" when App.svelte shows it already as the access state. */
 export function own(error: unknown): string {

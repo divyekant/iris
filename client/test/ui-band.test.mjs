@@ -123,7 +123,9 @@ test("a Resume with no answer: the band says neither that Iris is stopped, nor t
   Object.assign(page.at, { away: false, fails: {}, slow: null });
   await press(page, "Resume again");
   await page.getByText("Iris runs again").waitFor();
-  assert.equal(await band(page).count(), 0);
+  // A list that got no answer while the engine was away asks again after 5 seconds. Until then the band says it.
+  await page.clock.runFor(5000);
+  await band(page).waitFor({ state: "detached" });
   await end(page);
 });
 
