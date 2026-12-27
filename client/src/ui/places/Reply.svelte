@@ -5,7 +5,7 @@
   import { dock } from "../dock.svelte.ts";
   import { face, firm } from "../mail";
   import { halted } from "../leaving.svelte";
-  import { back, open } from "../nav.svelte.ts";
+  import { back, inside, open, shut } from "../nav.svelte.ts";
   import Leaves from "../parts/Leaves.svelte";
   import Mine from "../parts/Mine.svelte";
   import Page from "../parts/Page.svelte";
@@ -27,7 +27,8 @@
     if (draft) back();
   }
   async function remove() {
-    if (await reply.delete(!!halt.why)) back();
+    // The page of the mail in the Outbox can be under this one. It has nothing more to show.
+    if (draft && (await reply.delete(!!halt.why))) (inside(draft.draft) ? shut : back)();
   }
   const bar = $derived<Bar>({
     words: reply.words, tell: reply.tell,

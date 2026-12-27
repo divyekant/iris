@@ -205,7 +205,13 @@ A draft that the person moved to the trash in the mail program (`changeset` is
 `null`): the page closes, and the notice says "The draft is in the trash
 already", with no Undo.
 
-After "Delete draft" the page closes, and the notice says "The draft is in the
+After "Delete draft" the page closes, and with it the page of the mail in the
+Outbox (`d-N`) if the draft opened from there. Words that the person writes
+before the answer comes stay, and the page then says that the draft is in the
+trash. If the draft changed in another place, the page shows its new words
+first, and deletes nothing.
+
+After the page closed, the notice says "The draft is in the
 trash of your mailbox", with Undo. While Iris only looks or is stopped, the
 notice says "The draft goes to the trash when Iris works again". A refusal stays
 on the page as a line, with the reason of the engine.

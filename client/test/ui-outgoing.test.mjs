@@ -332,6 +332,14 @@ test("a draft whose words went into a newer mail leads to that one, and sends no
   await page.says("A newer mail has these words", "Open the newer mail");
 });
 
+test("a draft in the trash of the mailbox says so, and nothing sends or changes it", async () => {
+  engine.id = "d-79";
+  [engine.send, engine.change, engine.draft] = [stopped(), null, { ...DRAFT, trashed: true }];
+  await open();
+  await page.says("This draft is in the trash of your mailbox", "This one does not leave.", "Write a new mail");
+  assert.ok(!page.button("Send") && !page.button("Edit"));
+});
+
 test("a closed reply with no newer mail leads to a new mail, not to a reply that cannot open", async () => {
   engine.id = "d-78";
   engine.draft = { ...DRAFT, thread: "t-1" };

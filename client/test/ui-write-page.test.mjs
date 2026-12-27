@@ -111,18 +111,20 @@ for (const [name, options] of [["desktop", DESKTOP], ["phone", PHONE]]) {
 for (const [name, options] of [["desktop", DESKTOP], ["phone", PHONE], ["small phone", SMALL]]) {
   test(`${name}: Delete draft closes the page, and Undo brings the draft back`, async () => {
     const page = await start(options, "#/activity/outbox", undefined, "apply");
-    const gone = page.getByText("Photos of the office");
-    await gone.first().click();
-    await button(page, "Delete draft").waitFor();
+    const row = page.getByText("To lena@northwnd.example");
+    await row.click();
+    // The page of the mail in the Outbox is under the draft. Both close with the delete.
+    await button(page, "Edit").first().click();
+    await line(page, "body").waitFor();
     assert.deepEqual(await misfits(page), []);
-    await line(page, "body").first().waitFor();
     await button(page, "Delete draft").click();
     await page.getByText("The draft is in the trash of your mailbox").waitFor();
-    assert.ok(!page.url().includes("write/"));
+    await page.waitForFunction(() => location.hash === "#/activity/outbox");
+    await row.waitFor({ state: "detached" });
     assert.deepEqual(await misfits(page), []);
     await button(page, "Undo").click();
     await page.getByText("The draft comes back").waitFor();
-    await gone.first().waitFor();
+    await row.waitFor();
     assert.deepEqual(page.errors, []);
     await page.close();
   });

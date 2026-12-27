@@ -3,7 +3,7 @@
   import { tick } from "svelte";
   import type { DraftContent } from "../../api";
   import { change } from "../motion";
-  import { back, open } from "../nav.svelte.ts";
+  import { back, inside, open, shut } from "../nav.svelte.ts";
   import File from "../parts/File.svelte";
   import Leaves from "../parts/Leaves.svelte";
   import Entry from "../parts/Entry.svelte";
@@ -69,7 +69,8 @@
   }
 
   async function remove() {
-    if (await reply.delete(!!halt.why)) back();
+    // The page of the mail in the Outbox can be under this one. It has nothing more to show.
+    if (draft && (await reply.delete(!!halt.why))) (inside(draft.draft) ? shut : back)();
   }
 
   const bar = $derived.by<Bar | undefined>(() => {
