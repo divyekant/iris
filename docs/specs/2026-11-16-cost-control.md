@@ -565,9 +565,11 @@ CREATE TABLE understand_estimate (
   output (issue #1205). The factor belongs to the model, so it also counts for
   a price that the person gave. The estimate, the reservation and the settle
   use one function (`iris_model::cost`), for one request at a time. The
-  reservation uses the byte count of the request as its prompt tokens, so it
-  is never too low. A price that is too low lets the provider charge more. The commands
-  say this. The run row keeps the tokens, so the person can check them
+  reservation uses the byte count of the request as its prompt tokens. It
+  covers the cost if the provider bills at most one token for each byte. If
+  the provider bills more tokens, the settle counts the actual cost, also with
+  the factor of 5, and the runs stop until a new approval (goal 4). A price
+  that is too low lets the provider charge more. The commands say this. The run row keeps the tokens, so the person can check them
   against the bill of the provider.
 
 ### Estimate
