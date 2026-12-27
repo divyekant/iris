@@ -1,6 +1,5 @@
 // Fixtures: the changes of a topic (POST /api/matters…), as the engine answers.
 import { items, lease, matters, matterViews, members } from "./fixtures.ts";
-import { later, takeBack } from "./fixtures.ts";
 import { kept } from "./records.ts";
 import type { Item, Matter, MatterView } from "../src/api";
 
@@ -18,25 +17,7 @@ const had: Record<string, Set<string>> = Object.fromEntries(Object.values(matter
 let made = 900;
 const no = (code: number, error: string): [number, unknown] => [code, { error }];
 
-/** Each answer to a suggested topic: the topic before it, and after it. An edit makes a new one. */
-type Answer = { n: number; id: string; before: MatterView; after: MatterView; back: boolean };
-const answers: Answer[] = [];
-const free = ({ id, before }: Answer) => ![...matters.proposed, ...matters.confirmed].some((m) => m.id !== id && m.items.some((item) => before.matter.items.includes(item)));
-const canReopen = (a: Answer) => !a.back && matterViews[a.id] === a.after && free(a);
-function answered(before: MatterView, after: MatterView): MatterView {
-  const { id } = before.matter;
-  const a: Answer = { n: answers.length + 1, id, before, after, back: false };
-  answers.push(a);
-  later.end(id);
-  const decision = after.matter.status === "confirmed" ? "accept" : "decline";
-  later.record(() => {
-    const now = matterViews[id]?.matter;
-    return a.back ? null : { kind: "topic", decision, id: now ? id : null, title: now?.title ?? null, count: 1, until: null, undone: decision === "accept" && now?.status !== "confirmed", undo: canReopen(a) ? takeBack(`/api/matters/${id}/reopen`, a.n) : null };
-  });
-  return after;
-}
-
-type Body = { title?: string; items?: string[]; add?: string[]; remove?: string[]; decision?: number };
+type Body = { title?: string; items?: string[]; add?: string[]; remove?: string[] };
 /** The body of a request, or undefined when it has another shape. */
 function read(text: string): Body | undefined {
   try {
@@ -47,7 +28,7 @@ function read(text: string): Body | undefined {
   } catch {}
 }
 
-/** `/matters`, `/matters/{id}/confirm`, `/decline`, `/edit` and `/delete`, `/reopen` too, with the checks of `crates/iris-matters`. */
+/** `/matters`, `/matters/{id}/confirm`, `/decline`, `/edit` and `/delete`, with the checks of `crates/iris-matters`. */
 export function topicPost(url: string, text: string): [number, unknown] {
   const body = read(text);
   if (!body) return no(400, "The body is not valid.");
@@ -80,15 +61,9 @@ export function topicPost(url: string, text: string): [number, unknown] {
   const list = inside(view);
   if (verb === "decline" || verb === "confirm") {
     if (matter.status !== "proposed") return no(409, "You decided about this topic already.");
-    if (verb === "decline") return [200, answered(view, store({ ...view, matter: { ...matter, status: "declined", decided: now } }))];
+    if (verb === "decline") return [200, store({ ...view, matter: { ...matter, status: "declined", decided: now } })];
     if (!keep.every((item) => matter.items.includes(item))) return no(400, "An item to keep is not in this topic.");
-    return [200, answered(view, store(members({ ...matter, title, status: "confirmed", decided: now }, list.filter((i) => keep.includes(i.id)))))];
-  }
-  if (verb === "reopen") {
-    const a = answers.find((x) => x.id === id && x.n === body.decision);
-    if (!a || !canReopen(a)) return no(409, "the topic, or one of its items, changed since your answer");
-    a.back = true;
-    return [200, store(members({ ...a.before.matter, title: matter.title, updated: now }, inside(a.before)))];
+    return [200, store(members({ ...matter, title, status: "confirmed", decided: now }, list.filter((i) => keep.includes(i.id))))];
   }
   if (verb !== "edit" && verb !== "delete") return no(404, "Not found.");
   if (matter.status !== "confirmed") return no(409, "This is not one of your topics.");

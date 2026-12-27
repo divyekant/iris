@@ -61,7 +61,6 @@ pub use ledger::{
 };
 pub use matters::{
     confirm_matter, create_matter, decline_matter, delete_matter, edit_matter, matter, matters,
-    reopen_matter,
 };
 pub use notice::*;
 pub use outbox::{cancel_send, outbox, Cancelled, MAX_SENDS};
@@ -221,7 +220,6 @@ fn routes(
         .route("/api/changesets/{id}/would", get(get_would))
         .route("/api/changesets/{id}/decide", post(post_decide))
         .route("/api/changesets/{id}/withdraw", post(post_withdraw))
-        .route("/api/changesets/{id}/reopen", post(post_change_reopen))
         .route("/api/changesets/{id}/unskip", post(post_unskip))
         .route(
             "/api/changesets/{id}/comments",
@@ -253,7 +251,6 @@ fn routes(
         .route("/api/jobs/{id}/scope/{thread}", get(get_scope_preview))
         .route("/api/policy/accept", post(post_accept))
         .route("/api/policy/dismiss", post(post_dismiss))
-        .route("/api/policy/reopen", post(post_rule_reopen))
         .route("/api/notices", get(get_notices))
         .route("/api/notices/{id}", get(get_notice))
         .route("/api/notices/{id}/done", post(post_notice_done))
@@ -287,7 +284,6 @@ fn routes(
         .route("/api/matters/{id}", get(get_matter))
         .route("/api/matters/{id}/confirm", post(post_matter_confirm))
         .route("/api/matters/{id}/decline", post(post_matter_decline))
-        .route("/api/matters/{id}/reopen", post(post_matter_reopen))
         .route("/api/matters/{id}/edit", post(post_matter_edit))
         .route("/api/matters/{id}/delete", post(post_matter_delete))
         // No fallback: `iris_web::router()` has the fallback of the server.
@@ -569,34 +565,6 @@ async fn post_decide(
     };
     let b = body(b)?;
     decide(&s, row, &b.actions, now_ms())?;
-    Ok(
-        stream(move |w| {
-            iris_changeset::write_document(&s, row, w).map_err(review::changeset_error)
-        })
-        .await,
-    )
-}
-
-/// The number of the decision that a way back takes back, from `undo` of
-/// `GET /api/decisions`.
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct TakeBack {
-    decision: i64,
-}
-
-/// The person takes back a "no" to a change. The answer is the changeset
-/// after it.
-async fn post_change_reopen(
-    State(s): State<Arc<Store>>,
-    Path(id): Path<String>,
-    b: std::result::Result<Json<TakeBack>, JsonRejection>,
-) -> Result<Response> {
-    let b = body(b)?;
-    let Some(row) = changeset_row(&s, &id)? else {
-        return Ok(not_found());
-    };
-    review::reopen(&s, row, b.decision, now_ms())?;
     Ok(
         stream(move |w| {
             iris_changeset::write_document(&s, row, w).map_err(review::changeset_error)
@@ -1599,23 +1567,6 @@ async fn post_dismiss(
     Ok(Json(blocking(move || policy::dismiss(&s, b.id, now_s())).await?).into_response())
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct RuleReopen {
-    id: i64,
-    decision: i64,
-}
-
-/// The person takes back the dismiss of a rule proposal.
-async fn post_rule_reopen(
-    State(s): State<Arc<Store>>,
-    b: std::result::Result<Json<RuleReopen>, JsonRejection>,
-) -> Result<Response> {
-    let b = body(b)?;
-    let done = blocking(move || policy::reopen(&s, b.id, b.decision, now_s())).await?;
-    Ok(Json(done).into_response())
-}
-
 /// What the person decided (card R6-41).
 async fn get_decisions(
     State(s): State<Arc<Store>>,
@@ -2130,17 +2081,6 @@ async fn post_matter_decline(
     _: NoBody,
 ) -> Result<Response> {
     Ok(decline_matter(&s, &id, now_ms())?.map_or_else(not_found, |d| Json(d).into_response()))
-}
-
-/// The person takes back the answer to a proposal.
-async fn post_matter_reopen(
-    State(s): State<Arc<Store>>,
-    Path(id): Path<String>,
-    b: std::result::Result<Json<TakeBack>, JsonRejection>,
-) -> Result<Response> {
-    let b = body(b)?;
-    Ok(reopen_matter(&s, &id, b.decision, now_ms())?
-        .map_or_else(not_found, |d| Json(d).into_response()))
 }
 
 /// The person makes a matter by hand.

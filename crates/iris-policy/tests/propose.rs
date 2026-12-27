@@ -248,45 +248,6 @@ fn a_dismissed_proposal_does_not_come_back() {
     assert!(find(&refresh(&store), "ann@friends.example").is_none());
 }
 
-/// The way back of a dismiss (issue 1298): the proposal is open again with
-/// the count of now. An old way back never takes back a newer dismiss, and a
-/// pattern that a refusal ended does not come back.
-#[test]
-fn a_dismiss_that_is_taken_back_opens_the_proposal() {
-    let (_dir, store) = store("reopen");
-    let from = "ann@friends.example";
-    for _ in 0..MIN_APPROVALS {
-        decided(&store, "read", &[message(&store, from, false)], "approved");
-    }
-    let id = find(&refresh(&store), from).unwrap().id;
-    let at = || {
-        let sql = "SELECT updated_at FROM rule_proposal WHERE id = ?1";
-        let read = |c: &rusqlite::Connection| Ok(c.query_row(sql, [id], |r| r.get::<_, i64>(0))?);
-        store.read(read).unwrap()
-    };
-    assert!(propose::dismiss(&store, id, NOW).unwrap());
-    let first = at();
-    assert!(!propose::reopen(&store, id, first + 1, NOW).unwrap());
-    assert!(propose::reopen(&store, id, first, NOW).unwrap());
-    let open = store.read(propose::open).unwrap();
-    assert_eq!(find(&open, from).unwrap().id, id);
-    assert_eq!(find(&refresh(&store), from).unwrap().id, id);
-    // The same second: the second dismiss has a number of its own.
-    assert!(propose::dismiss(&store, id, NOW).unwrap());
-    assert!(!propose::reopen(&store, id, first, NOW).unwrap());
-    // Also when the count of the approvals changed while it was dismissed.
-    let second = at();
-    decided(&store, "read", &[message(&store, from, false)], "approved");
-    assert!(propose::reopen(&store, id, second, NOW).unwrap());
-    assert!(propose::dismiss(&store, id, NOW).unwrap());
-    for old in [first, second] {
-        assert!(!propose::reopen(&store, id, old, NOW).unwrap());
-    }
-    decided(&store, "read", &[message(&store, from, false)], "denied");
-    assert!(propose::reopen(&store, id, at(), NOW).unwrap());
-    assert!(find(&store.read(propose::open).unwrap(), from).is_none());
-}
-
 #[test]
 fn hostile_mail_and_mixed_senders_give_no_proposal() {
     let (_dir, store) = store("hostile");

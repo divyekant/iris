@@ -1562,36 +1562,6 @@ fn correct_takes_items_of_two_forms() {
     assert!(why.contains("r-2") && !why.contains("target"), "{why}");
 }
 
-/// A denied action does not pin its item, so the item can go. Then the "no"
-/// stays, for a correction and for each other verb.
-#[test]
-fn a_no_to_a_change_of_a_gone_item_stays() {
-    let correct = json!({"field": "due.date", "value": "2026-12-01"});
-    for (verb, a) in [
-        (Verb::Correct, correct),
-        (Verb::Close, json!({"reason": "Done."})),
-    ] {
-        let dir = TempDir::new(&format!("gone-{}", verb.as_str()));
-        let s = store(&dir);
-        let cs = create(&s, &agent(), NOW).unwrap();
-        add_action(&s, cs, &agent(), verb, &["c-1"], &args(a), None).unwrap();
-        submit(&s, cs, &agent(), "Fix it.", NOW).unwrap();
-        let id = at(cs, 1, 1);
-        decide(&s, id, State::InReview, By::Policy, None, NOW).unwrap();
-        decide(&s, id, State::Denied, By::Person, Some("No."), NOW).unwrap();
-        let why =
-            |s: &Store| s.read(|c| Ok(iris_changeset::reopen_denied(c, cs, NOW, NOW).unwrap()));
-        assert_eq!(why(&s).unwrap(), None);
-        s.write(|tx| {
-            tx.execute("DELETE FROM item_source WHERE item_id = 1", [])?;
-            Ok(tx.execute("DELETE FROM item WHERE id = 1", [])?)
-        })
-        .unwrap();
-        assert!(why(&s).unwrap().is_some());
-        refused(iris_changeset::reopen(&s, cs, NOW, NOW));
-    }
-}
-
 /// An item that an open action names is pinned (specification 1, section
 /// 7.5): understanding does not delete it. A decided action does not pin.
 #[test]

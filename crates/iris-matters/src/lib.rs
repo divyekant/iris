@@ -337,36 +337,3 @@ pub fn decline(store: &Store, matter: i64, now: i64) -> Result<()> {
         Ok(())
     })
 }
-
-/// The person takes back the answer `decision` (a `matter_decision` row) to
-/// the proposal `matter`: the matter is a proposal again, with each member
-/// that Iris or the agent proposed (docs/specs/2026-12-27-ways-back.md). It
-/// keeps the title of the confirm. The view `matter_can_reopen` says when
-/// this is possible; else the call gets `Conflict` and changes nothing.
-pub fn reopen(store: &Store, matter: i64, decision: i64, now: i64) -> Result<()> {
-    write(store, |tx| {
-        iris_store::expire_signals(tx, now)?;
-        status(tx, matter)?;
-        let can: bool = tx.query_row(
-            "SELECT EXISTS (SELECT 1 FROM matter_can_reopen WHERE matter_id = ?1 AND decision = ?2)",
-            [matter, decision],
-            |r| r.get(0),
-        )?;
-        if !can {
-            return Err(Error::Conflict(
-                "the topic, or one of its items, changed since your answer",
-            ));
-        }
-        // While the matter is confirmed: a member row changes only there.
-        tx.execute(
-            "UPDATE matter_item SET kept = 1 WHERE matter_id = ?1 AND kept = 0",
-            [matter],
-        )?;
-        tx.execute(
-            "UPDATE matter SET status = 'proposed', keep = NULL, decided_at = NULL, updated_at = ?2
-             WHERE id = ?1",
-            params![matter, now],
-        )?;
-        Ok(())
-    })
-}

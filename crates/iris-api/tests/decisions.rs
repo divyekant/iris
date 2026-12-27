@@ -137,205 +137,23 @@ async fn hostile_mail_shows_no_title() {
     assert_eq!(after, [("item", false), ("later", false)]);
 }
 
-/// Denies each action of `cs-1` as the review does. Gives their count.
-async fn deny(l: &Later) -> i64 {
+/// A "no" to more actions of a change is one decision.
+#[tokio::test]
+async fn a_no_to_a_change() {
+    let l = Later::new("dec-change");
     let (_, doc) = call(&l.store, "GET", "/api/changesets/cs-1", "").await;
     let actions: Vec<Value> = doc["actions"].as_array().unwrap().iter()
-        .filter(|a| a["revision"] == doc["revision"])
         .map(|a| json!({"revision": doc["revision"], "n": a["n"], "hash": a["hash"], "approve": false}))
         .collect();
     let body = json!({ "actions": actions }).to_string();
     let (code, doc) = call(&l.store, "POST", "/api/changesets/cs-1/decide", &body).await;
     assert_eq!(code, 200, "{doc}");
-    actions.len() as i64
-}
-
-const REOPEN: &str = "/api/changesets/cs-1/reopen";
-
-/// A "no" to the actions of a change is one decision, and it goes back to the
-/// review: nothing is approved, and the measure forgets it.
-#[tokio::test]
-async fn a_no_to_a_change_goes_back_to_the_review() {
-    let l = Later::new("dec-change");
-    let count = deny(&l).await;
     let d = list(&l).remove(0);
-    assert_eq!(short(&d), row("change", "deny", CS, false, REOPEN));
-    assert_eq!((d.title.as_deref(), d.count), (Some("Old news."), count));
-    let first = d.undo.unwrap().body.unwrap().to_string();
-    let states = "SELECT group_concat(state || ' ' || decided_by) FROM changeset_action";
-    undo(&l).await;
-    assert_eq!(l.one::<String>(states), "in_review engine");
-    assert_eq!(l.one::<String>("SELECT state FROM changeset"), "open");
-    assert_eq!(l.one::<i64>("SELECT count(*) FROM person_decision"), 0);
-    assert!(list(&l).iter().all(|d| d.kind != "change"));
-    // The same press again, and a press for the old "no" after a new one.
-    let (code, _) = call(&l.store, "POST", REOPEN, &first).await;
-    assert_eq!(code, 409);
-    l.exec("UPDATE changeset_action SET state = 'denied', decided_by = 'person', decided_at = 7");
-    let (code, _) = call(&l.store, "POST", REOPEN, &first).await;
-    assert_eq!(code, 409);
-    assert_eq!(l.one::<String>(states), "denied person");
-}
-
-/// `undo` is `null`, and the call is a 409, when the change cannot go back.
-#[tokio::test]
-async fn a_no_that_cannot_go_back() {
-    let cases = [
-        (
-            "draft",
-            "UPDATE changeset SET revision = 2, submitted_at = NULL",
-        ),
-        (
-            "withdrawn",
-            "UPDATE changeset SET state = 'withdrawn', withdrawn_by = 'author'",
-        ),
-        ("expired", "UPDATE sender SET kind = kind"),
-    ];
-    for (name, sql) in cases {
-        let l = Later::new(&format!("dec-no-{name}"));
-        deny(&l).await;
-        let body = list(&l)[0].undo.as_ref().unwrap().body.clone().unwrap();
-        let now = if name == "expired" {
-            NOW + 14 * DAY
-        } else {
-            NOW
-        };
-        l.exec(sql);
-        let d = decisions(&l.store, now, 200, None).unwrap().decisions;
-        let d = d.iter().find(|d| d.decision == "deny").unwrap();
-        assert_eq!(d.undo, None, "{name}");
-        if name != "expired" {
-            let (code, doc) = call(&l.store, "POST", REOPEN, &body.to_string()).await;
-            assert_eq!(code, 409, "{name} {doc}");
-        }
-        assert_eq!(
-            l.one::<String>("SELECT state FROM changeset_action"),
-            "denied"
-        );
-    }
-}
-
-/// All of this comes in one millisecond. The way back of an older answer
-/// still never takes back a newer answer or an edit.
-#[tokio::test]
-async fn two_answers_in_one_millisecond_are_two_decisions() {
-    let l = Later::new("dec-one-ms");
-    let no = [iris_api::Decision {
-        revision: 1,
-        n: 1,
-        approve: false,
-        hash: None,
-    }];
-    let at = |l: &Later| l.one::<i64>("SELECT decided_at FROM changeset_action");
-    iris_api::decide(&l.store, 1, &no, NOW).unwrap();
-    let first = at(&l);
-    iris_api::reopen(&l.store, 1, first, NOW).unwrap();
-    iris_api::decide(&l.store, 1, &no, NOW).unwrap();
-    assert!(iris_api::reopen(&l.store, 1, first, NOW).is_err());
-    iris_api::reopen(&l.store, 1, at(&l), NOW).unwrap();
-
-    iris_matters::confirm(&l.store, 1, "Lease", &[1, 2], NOW).unwrap();
-    let e = iris_matters::Edit {
-        title: Some("My lease".into()),
-        ..Default::default()
-    };
-    iris_matters::edit(&l.store, 1, &e, NOW).unwrap();
-    let decision = l.one::<i64>("SELECT max(id) FROM matter_decision");
-    assert!(iris_matters::reopen(&l.store, 1, decision, NOW).is_err());
-    assert_eq!(l.one::<String>("SELECT status FROM matter"), "confirmed");
-}
-
-/// The way back of an answer gives each member of the proposal, or it is not
-/// there. An understanding pass can delete a member that the person left out.
-/// An answer from before migration 85 has no record of its members.
-#[tokio::test]
-async fn a_topic_with_a_lost_member_does_not_go_back() {
-    for (name, lose) in [
-        (
-            "member",
-            "DELETE FROM item WHERE id = (SELECT max(id) FROM item)",
-        ),
-        ("record", "DELETE FROM matter_answer"),
-    ] {
-        for accept in [true, false] {
-            let l = Later::new(&format!("dec-lost-{name}-{accept}"));
-            l.exec(
-                "INSERT INTO item(form, account_id, status, doc, created_at, updated_at)
-                 SELECT form, account_id, status, doc, 0, 0 FROM item WHERE id = 1",
-            );
-            l.exec("DROP TRIGGER matter_item_insert");
-            l.exec(
-                "INSERT INTO matter_item(matter_id, item_id, kept) SELECT 1, max(id), 1 FROM item",
-            );
-            if accept {
-                iris_matters::confirm(&l.store, 1, "Lease", &[1, 2], NOW).unwrap();
-            } else {
-                iris_matters::decline(&l.store, 1, NOW).unwrap();
-            }
-            let decision = l.one::<i64>("SELECT max(id) FROM matter_decision");
-            assert!(list(&l)[0].undo.is_some(), "{name} {accept}");
-            l.exec(lose);
-            assert_eq!(list(&l)[0].undo, None, "{name} {accept}");
-            assert!(iris_matters::reopen(&l.store, 1, decision, NOW).is_err());
-            assert_eq!(l.one::<i64>("SELECT count(*) FROM matter_decision"), 1);
-        }
-    }
-}
-
-/// The withdraw of the person has its time. The withdraw of the author, and
-/// one with no time, are not in the list.
-#[tokio::test]
-async fn a_withdraw_is_a_decision_with_its_time() {
-    let l = Later::new("dec-withdraw");
-    let (code, doc) = call(&l.store, "POST", "/api/changesets/cs-1/withdraw", "").await;
-    assert_eq!(code, 200, "{doc}");
-    let d = list(&l).remove(0);
-    assert_eq!(short(&d), row("change", "withdraw", CS, false, ""));
-    assert_eq!((d.title.as_deref(), d.count), (Some("Old news."), 1));
-    let at: i64 = l.one("SELECT at FROM changeset_withdrawal");
-    assert_eq!(at, l.one::<i64>("SELECT decided_at FROM changeset_action"));
-    // A withdraw after the "no" cancels nothing, and it is a decision too.
-    let l = Later::new("dec-withdraw-closed");
-    deny(&l).await;
-    let (code, doc) = call(&l.store, "POST", "/api/changesets/cs-1/withdraw", "").await;
-    assert_eq!(code, 200, "{doc}");
-    let all = list(&l);
-    let d = all.iter().find(|d| d.decision == "withdraw").unwrap();
-    assert_eq!(d.count, 0);
-    let l = Later::new("dec-withdraw-author");
-    iris_changeset::withdraw(&l.store, 1, Some(&agent())).unwrap();
-    assert!(list(&l).is_empty());
-}
-
-/// An answer to a topic goes back to the proposal, with each member.
-#[tokio::test]
-async fn an_answer_to_a_topic_goes_back_to_the_proposal() {
-    let l = Later::new("dec-topic-back");
-    let path = "/api/matters/g-1/reopen";
-    let kept = "SELECT group_concat(item_id || ':' || kept) FROM matter_item";
-    let confirm = json!({ "title": "My lease", "items": ["v-1"] }).to_string();
-    for (verb, body, decision) in [("decline", "", "decline"), ("confirm", &*confirm, "accept")] {
-        let url = format!("/api/matters/g-1/{verb}");
-        let (code, doc) = call(&l.store, "POST", &url, body).await;
-        assert_eq!(code, 200, "{doc}");
-        assert_eq!(newest(&l), row("topic", decision, G, false, path));
-        let old = list(&l)[0].undo.as_ref().unwrap().body.clone().unwrap();
-        undo(&l).await;
-        assert_eq!(l.one::<String>("SELECT status FROM matter"), "proposed");
-        assert_eq!(l.one::<String>(kept), "1:1,2:1");
-        assert!(list(&l).is_empty());
-        // The way back of an answer never takes back the next one.
-        call(&l.store, "POST", &url, body).await;
-        let (code, _) = call(&l.store, "POST", path, &old.to_string()).await;
-        assert_eq!(code, 409);
-        undo(&l).await;
-    }
-    // A member is in another topic now: the proposal cannot come back.
-    call(&l.store, "POST", "/api/matters/g-1/decline", "").await;
-    let body = json!({ "title": "Other", "items": ["v-1"] }).to_string();
-    let (code, doc) = call(&l.store, "POST", "/api/matters", &body).await;
-    assert_eq!(code, 201, "{doc}");
-    assert_eq!(newest(&l), row("topic", "decline", G, false, ""));
+    assert_eq!(short(&d), row("change", "deny", CS, false, ""));
+    assert_eq!(
+        (d.title.as_deref(), d.count),
+        (Some("Old news."), actions.len() as i64)
+    );
 }
 
 #[tokio::test]
@@ -343,8 +161,7 @@ async fn the_answers_to_a_topic_and_a_rule() {
     let l = Later::new("dec-topic");
     let (code, doc) = call(&l.store, "POST", "/api/matters/g-1/decline", "").await;
     assert_eq!(code, 200, "{doc}");
-    let back = "/api/matters/g-1/reopen";
-    assert_eq!(newest(&l), row("topic", "decline", G, false, back));
+    assert_eq!(newest(&l), row("topic", "decline", G, false, ""));
     assert_eq!(list(&l)[0].title.as_deref(), Some("Lease"));
 
     // The person confirms a file with the rule: the same record as an accept.
@@ -401,12 +218,8 @@ async fn an_accepted_topic_stays_in_the_list_after_its_delete() {
         let confirm = json!({ "title": "Lease", "items": keep });
         post("/api/matters/g-1/confirm", confirm).await;
         let first = list(&l).remove(0);
-        let back = "/api/matters/g-1/reopen";
-        assert_eq!(short(&first), row("topic", "accept", G, false, back));
-        std::thread::sleep(std::time::Duration::from_millis(2));
+        assert_eq!(short(&first), row("topic", "accept", G, false, ""));
         post("/api/matters/g-1/edit", json!({ "title": "My lease" })).await;
-        // The person worked on the topic, so it does not go back.
-        assert_eq!(newest(&l), row("topic", "accept", G, false, ""));
         if keep.as_array().unwrap().len() == 1 {
             l.exec("DELETE FROM item WHERE id = 2");
         }
@@ -423,22 +236,14 @@ async fn an_accepted_topic_stays_in_the_list_after_its_delete() {
     }
 }
 
-/// The pattern of the test row is not in the decisions of the store, so the
-/// row goes, as after a refresh. `iris-policy` tests a pattern that stands.
 #[tokio::test]
-async fn a_dismissed_rule_can_be_proposed_again() {
+async fn a_dismissed_rule_has_no_way_back() {
     let l = Later::new("dec-dismiss");
     let (code, doc) = call(&l.store, "POST", "/api/policy/dismiss", r#"{"id": 1}"#).await;
     assert_eq!(code, 200, "{doc}");
-    let path = "/api/policy/reopen";
-    assert_eq!(newest(&l), row("rule", "dismiss", RP, false, path));
+    assert_eq!(newest(&l), row("rule", "dismiss", RP, false, ""));
     // The time is in milliseconds, as for the others.
     assert!(list(&l)[0].at.starts_with("20"), "{}", list(&l)[0].at);
-    let body = json!({ "id": 1, "decision": 3 }).to_string();
-    let (code, _) = call(&l.store, "POST", path, &body).await;
-    assert_eq!(code, 409);
-    undo(&l).await;
-    assert!(list(&l).is_empty());
 }
 
 /// A watch that the person closed comes back with its text and its mail.

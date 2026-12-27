@@ -517,10 +517,8 @@ fn the_triggers_hold_the_rules_of_migration_46() {
     .unwrap();
     for text in [
         format!("UPDATE matter SET author = 'person' WHERE id = {m}"),
-        // The way back of an answer (migration 85) changes nothing else.
         format!(
-            "UPDATE matter SET status = 'proposed', decided_at = NULL, keep = NULL, title = 'x'
-             WHERE id = {m}"
+            "UPDATE matter SET status = 'proposed', decided_at = NULL, keep = NULL WHERE id = {m}"
         ),
         format!("UPDATE matter SET keep = '[1]' WHERE id = {m}"),
         format!("UPDATE matter SET status = 'declined', keep = '[1,2]' WHERE id = {m}"),

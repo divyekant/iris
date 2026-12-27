@@ -614,30 +614,8 @@ export function decide(id: string, body: { actions: { revision: number; n: numbe
   for (const d of named) d.action!.decision = d.approve ? { state: "approved", by: "person" } : { state: "denied", by: "person", reason: "The person denied it in the review." };
   later.end(id);
   // One "no" to more actions is one decision.
-  const denied = named.flatMap((d) => (d.approve ? [] : [d.action!]));
-  if (denied.length) {
-    const no = { id, n: ++lastNo, actions: denied, back: false };
-    noes.push(no);
-    later.record(() => (no.back ? null : { kind: "change", decision: "deny", id, title: c.why ?? null, count: denied.length, until: null, undone: false, undo: canReopen(c, no) ? takeBack(`/api/changesets/${id}/reopen`, no.n) : null }));
-  }
-  return [200, c];
-}
-
-/** The way back of the decision with this number (docs/specs/2026-12-27-ways-back.md). */
-export const takeBack = (path: string, decision: number) => ({ path, body: { decision } });
-/** Each "no" of the person to a change. The number of the engine is its time. */
-const noes: { id: string; n: number; actions: Changeset["actions"]; back: boolean }[] = [];
-let lastNo = 0;
-const canReopen = (c: Changeset, no: (typeof noes)[number]) =>
-  !no.back && c.state !== "withdrawn" && no.actions.every((a) => a.revision === c.revision && a.verb !== "send" && a.decision?.state === "denied");
-/** POST /api/changesets/{id}/reopen: the actions of one "no" wait for the person again. */
-export function reopenChange(id: string, body: { decision?: number }): [number, unknown] {
-  const c = changesets.find((x) => x.id === id);
-  if (!c) return [404, { error: "Not found." }];
-  const no = noes.find((x) => x.id === id && x.n === body.decision);
-  if (!no || !canReopen(c, no)) return [409, { error: "this is not a decision that stands now" }];
-  no.back = true;
-  for (const a of no.actions) a.decision = { state: "in_review", by: "engine", reason: "You took back your no." };
+  const denied = named.filter((d) => !d.approve).length;
+  if (denied) later.record(() => ({ kind: "change", decision: "deny", id, title: c.why ?? null, count: denied, until: null, undone: false, undo: null }));
   return [200, c];
 }
 
@@ -646,8 +624,6 @@ export function withdraw(id: string): Changeset | undefined {
   const c = changesets.find((x) => x.id === id);
   if (!c) return undefined;
   later.end(id);
-  const count = c.actions.filter((a) => a.decision && ["proposed", "in_review", "approved"].includes(a.decision.state)).length;
-  if (c.state !== "withdrawn") later.record(() => ({ kind: "change", decision: "withdraw", id, title: c.why ?? null, count, until: null, undone: false, undo: null }));
   c.state = "withdrawn";
   c.withdrawn_by = "person";
   for (const a of c.actions) {
@@ -1168,7 +1144,7 @@ function look(id: string): Seen | undefined {
 const commitment = (id: string) => everyItem().find((x) => x.id === id && x.form === "commitment");
 /** Today for the owner. A test with a fixed clock in its page gives its day in `IRIS_DEV_TODAY`. */
 const today = () => process.env.IRIS_DEV_TODAY ?? new Intl.DateTimeFormat("en-CA", { timeZone: status.time_zone ?? "UTC" }).format(new Date());
-export const later = laterOf(
+const later = laterOf(
   {
     today,
     look,
@@ -1358,10 +1334,8 @@ export function jobPost(path: string, body: { goal?: string; due?: string | null
 export function startJob(): [number, unknown] {
   return [201, jobs["j-12"]];
 }
-/** The proposals that the person dismissed, with the number of each dismiss (its time in the engine). */
-const dismissed: { n: number; proposal: NonNullable<Policy["proposals"]>[number]; back: boolean }[] = [];
 /** POST /api/policy/grant, /api/policy/remove and /api/policy/mode on the fixture policy. */
-export function policyPost(path: string, body: { job?: string; verbs?: string[]; id?: number; mode?: Mode; sha256?: string; seen?: string; decision?: number }): [number, unknown] {
+export function policyPost(path: string, body: { job?: string; verbs?: string[]; id?: number; mode?: Mode; sha256?: string; seen?: string }): [number, unknown] {
   const { file } = policy;
   const suggested = policy.proposals?.find((p) => p.id === body.id);
   let saved: string | null = null;
@@ -1383,24 +1357,8 @@ export function policyPost(path: string, body: { job?: string; verbs?: string[];
     policy.file = { state: "same" };
   } else if ((path === "/policy/accept" || path === "/policy/dismiss") && suggested) {
     policy.proposals = policy.proposals?.filter((p) => p !== suggested);
-    const [id, title] = [`rp-${suggested.id}`, suggested.rule.name];
-    later.end(id);
-    if (path === "/policy/dismiss") {
-      const no = { n: dismissed.length + 1, proposal: suggested, back: false };
-      dismissed.push(no);
-      later.record(() => (no.back ? null : { kind: "rule", decision: "dismiss", id, title, count: 1, until: null, undone: false, undo: { path: "/api/policy/reopen", body: { id: suggested.id, decision: no.n } } }));
-      return [200, policy];
-    }
-    const made = { ...suggested.rule, id: policy.next_id++ };
-    policy.rules = [...policy.rules, made];
-    const there = () => policy.rules.some((r) => r.id === made.id);
-    later.record(() => ({ kind: "rule", decision: "accept", id, title, count: 1, until: null, undone: !there(), undo: there() && policy.file.state === "same" ? { path: "/api/policy/remove", body: { version: policy.version, id: made.id } } : null }));
-  } else if (path === "/policy/reopen") {
-    const no = dismissed.find((x) => x.proposal.id === body.id && x.n === body.decision && !x.back);
-    if (!no) return [409, { error: "You decided about this rule again since then." }];
-    no.back = true;
-    policy.proposals = [...(policy.proposals ?? []), no.proposal];
-    return [200, policy];
+    if (path === "/policy/dismiss") return [200, policy];
+    policy.rules = [...policy.rules, { ...suggested.rule, id: policy.next_id++ }];
   } else return [404, { error: "Not found." }];
   policy.version = (policy.version ?? 0) + 1;
   return [200, path === "/policy/discard" ? { ...policy, saved } : policy];

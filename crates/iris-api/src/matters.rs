@@ -197,17 +197,6 @@ pub fn decline_matter(store: &Store, id: &str, now_ms: i64) -> Result<Option<Val
     decided(store, row, iris_matters::decline(store, row, now_ms))
 }
 
-/// The person takes back the answer `decision` to a proposal. `None` for no
-/// such matter.
-pub fn reopen_matter(store: &Store, id: &str, decision: i64, now_ms: i64) -> Result<Option<Value>> {
-    let row = row_of(id, Kind::Matter)?;
-    decided(
-        store,
-        row,
-        iris_matters::reopen(store, row, decision, now_ms),
-    )
-}
-
 fn decided(
     store: &Store,
     row: i64,
