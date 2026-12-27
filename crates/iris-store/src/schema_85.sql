@@ -1,4 +1,4 @@
--- Migration 84: the order of the words of a draft (issue 1343), and the draft
+-- Migration 85: the order of the words of a draft (issue 1343), and the draft
 -- whose words a new mail took (issue 1342). `docs/specs/2026-11-25-draft-change.md`,
 -- sections 5 and 6.
 
