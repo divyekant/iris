@@ -96,6 +96,18 @@ BEGIN
   SELECT RAISE(ABORT, 'iris: this state change of an action is not allowed');
 END;
 
+-- SQLite runs the newest trigger first. The limit of migration 25 for a flagged
+-- draft or send stays before `action_state`, so its reason is the one that shows.
+DROP TRIGGER action_flagged_write;
+CREATE TRIGGER action_flagged_write BEFORE UPDATE OF state, flags ON changeset_action
+WHEN new.state = 'approved' AND new.verb IN ('draft', 'send')
+  AND new.decided_by IS NOT 'person'
+  AND EXISTS (SELECT 1 FROM json_each(new.flags)
+              WHERE value IN ('new_recipient', 'outside_thread', 'money', 'date'))
+BEGIN
+  SELECT RAISE(ABORT, 'iris: only a person approves a draft or a send with a warning flag');
+END;
+
 -- The measure "proposed actions that you approve without an edit" does not
 -- count a decision that the person took back.
 DROP TRIGGER IF EXISTS person_decision_back;

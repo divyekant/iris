@@ -1335,7 +1335,7 @@ fn mail_understood_before_the_link_mark_gets_the_link_check_once() {
                  DROP TRIGGER ledger_undo_action; DROP TRIGGER ledger_undone_by;
                  DROP TABLE ledger_undo; DROP TABLE reply_draft; ALTER TABLE header DROP COLUMN reply_to; ALTER TABLE header DROP COLUMN content_sha256;
                  DROP TRIGGER measure_connect; DROP TRIGGER measure_time_update;
-                 DROP TRIGGER person_decision; DROP TABLE person_decision;
+                 DROP TRIGGER IF EXISTS person_decision_back; DROP TRIGGER person_decision; DROP TABLE person_decision;
                  DROP TABLE use_open; DROP TABLE use_day; DROP TABLE measure_time;
                  DROP TABLE write_send; DROP TABLE comment_delivery;
                  DROP TABLE changeset_comment; DROP TABLE nudge_try;
