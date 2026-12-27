@@ -2068,6 +2068,60 @@ fn a_change_finds_the_files_in_the_draft_row() {
     assert!(!has());
 }
 
+/// The person adds a file to the draft in Gmail. After the row has the new
+/// content, a change can keep the file, and the undo of a change that drops it
+/// brings it back. Iris never had the file in its folder.
+#[test]
+fn a_change_keeps_a_file_that_the_person_added_in_gmail() {
+    let b = setup("change-gmail-file");
+    let (change, d, provider) = b.changed(new_text());
+    let at_gmail = || {
+        let raw = b.gmail.draft_raw(TOKEN, &provider).unwrap().raw.unwrap();
+        iris_compose::read(&raw, OWNER).unwrap()
+    };
+    let file: Vec<u8> = (0..=255u8).cycle().take(5000).collect();
+    let sha = b.store.put_attachment(&file).unwrap();
+    let path = b.store.attachment_path(&sha).unwrap();
+    std::fs::remove_file(&path).unwrap();
+    let entry =
+        json!({"name": "q4.pdf", "type": "application/pdf", "sha256": sha, "size": file.len()});
+    let mut content = at_gmail().content;
+    content.attachments = vec![serde_json::from_value(entry.clone()).unwrap()];
+    let id: String = b
+        .store
+        .read(|c| Ok(c.query_row("SELECT message_id_hdr FROM draft", [], |r| r.get(0))?))
+        .unwrap();
+    let date = now() / 1000;
+    let edited = iris_compose::compose_with(OWNER, None, &id, &content, None, date, &[&file[..]]);
+    assert!(b.fake.edit_draft(&provider, &edited));
+    // Iris learns of the file: this change is denied, and the row refreshes.
+    match b.apply(change) {
+        Ok(Outcome::Denied(why)) => assert_eq!(why, iris_apply::CHANGE_CHANGED),
+        other => panic!("{other:?}"),
+    }
+    assert!(b.row().1.contains(&sha), "{}", b.row().1);
+    assert!(!path.exists());
+
+    let mut keeps = new_text();
+    keeps["attachments"] = json!([entry]);
+    let keep = b.approved(Verb::Draft, &d, keeps, 0);
+    let o = b.apply(keep);
+    assert!(matches!(o, Ok(Outcome::Applied(_))), "{o:?}");
+    let got = at_gmail();
+    assert_eq!(
+        (got.content.body.as_str(), got.files),
+        ("New text.\n", vec![file.clone()])
+    );
+
+    std::fs::remove_file(&path).unwrap();
+    let drops = b.approved(Verb::Draft, &d, new_text(), 0);
+    assert!(matches!(b.apply(drops), Ok(Outcome::Applied(_))));
+    assert!(at_gmail().files.is_empty());
+    let undo = b.undo(drops).unwrap();
+    assert!(matches!(b.apply(undo), Ok(Outcome::Applied(_))));
+    assert_eq!(at_gmail().files, vec![file]);
+}
+
 /// An attachment file of the stored draft is gone, and the message in the
 /// draft row does not have it: no call, because the undo could not compose the
 /// old draft again.
