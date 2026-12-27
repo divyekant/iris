@@ -163,10 +163,15 @@ as today.
 The mirror is no proof that the provider has no draft: a changed draft can get a
 new ID (issue #1001), and a mirror can be behind. So a wrong answer must cost
 nothing. The row `draft` has the exact bytes of the message in `raw`, with each
-file. When the apply of a change does not find a file in the folder, it takes the
-file from `raw`, checks its SHA-256 and writes it to the folder again
-(`put_attachment`). Only then it denies with "an attachment file is missing or
-changed", as today.
+file, so the folder is only a copy of these files. One function in `iris-apply`
+gives the file of an entry, and it is the only caller of `attachment_path`. When
+the folder does not have the file, it takes the file from the `raw` of a draft
+row whose content names the SHA-256, checks the SHA-256 and the size, and writes
+the file to the folder again (`put_attachment`). Two parts read files today, and
+both call it: `has_files`, with which the API decides if it offers a change, and
+`files`, with which each apply builds a mail. So the page, the press and the
+apply always agree. With no valid copy, the page offers no change and the apply
+denies the action, as today.
 
 The files of the content before a change (`ledger.pre`) stay as today, because
 `raw` does not have a file that the change removed. See "Not in scope".
@@ -216,9 +221,9 @@ No library applies.
 | A newer message in the trash with the `Message-ID` of a live draft | The message with `DRAFT` is the message of the draft | changeset test |
 | Two messages with `DRAFT`, or two with `TRASH`, and this `Message-ID` | No answer: the delete is refused, and the files stay | changeset and store test |
 | A message of another sender with the same `Message-ID` | It is not from the address of the account, so it does not match | changeset test |
-| A cleanup while another mail program gave a live draft a new ID, or while the mirror is behind | The next change takes the files from `raw` | store and apply test |
+| A cleanup while another mail program gave a live draft a new ID, or while the mirror is behind | `GET /api/drafts/{d-N}` still offers a change, and the change has the files | API and apply test |
 | The undo of a change that removed a file, after such a cleanup | The file is still in the folder, and the undo works | store and apply test |
-| `raw` does not parse, or a file has another SHA-256 | Denied, "an attachment file is missing or changed" | apply test |
+| `raw` does not parse, or a file has another SHA-256 | No change is offered, and an apply is denied | API and apply test |
 
 ## Impact
 
@@ -229,7 +234,7 @@ No library applies.
 - `crates/iris-provider`, `crates/iris-gmail`, `crates/iris-graph`: the field
   `trashed` of `DraftRaw`. `crates/iris-graph`: `trash` and `untrash` of a draft.
 - `crates/iris-store`: the query of the live files. No migration.
-- `crates/iris-apply`: the check of `trashed`, and the files from `raw`.
+- `crates/iris-apply`: the check of `trashed`, and the one function for a file.
 - `client`: the page of a draft.
 - Changes of other specs, in the PR that builds each part: specification 2,
   section 4 (the row `draft`: "Iris never deletes a draft for good"), the send
@@ -269,8 +274,8 @@ None.
 3. The cleanup deletes an old file of a draft whose message is gone, and keeps
    it while the message is in the mirror, also in the trash. Red if one of the
    two is wrong.
-4. A change of a live draft whose files the cleanup deleted keeps its files. Red
-   if the mail at the provider has no file.
+4. After a cleanup deleted the files of a live draft, its page offers the
+   change, and the mail at the provider has them. Red if one of the two fails.
 
 ## Verify
 
