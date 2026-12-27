@@ -3142,6 +3142,113 @@ fn an_undone_entry_stays_undone() {
     assert!(matches!(b.undo_part(entry, &ms), Err(Error::Undo(_))));
 }
 
+/// A different action changes the message between the two steps of the undo
+/// of a `trash` (issue 1251). Invariant: a message counts as back only when
+/// Iris knows that it is out of the trash and out of the inbox, and the entry
+/// keeps its undo until then.
+#[test]
+fn a_skipped_second_step_does_not_count_the_mail_as_back() {
+    for (i, (part, between)) in [
+        (false, "read"),
+        (true, "read"),
+        (false, "archive"),
+        (true, "archive"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let case = format!("part: {part}, between: {between}");
+        let b = setup(&format!("step2-skip-{i}"), 60, Some(APPLY_POLICY));
+        let ms = b.messages(IN_INBOX, 2);
+        let m = ms[0];
+        b.fake
+            .modify_labels(&b.provider_id(m), &["UNREAD"], &["INBOX"]);
+        let a = b.approved("trash", &ms, PERSON);
+        applied(b.apply(a));
+        let entry = b.entry(a);
+        let undo = |ms: &[i64]| match part {
+            true => b.undo_part(entry, ms).unwrap(),
+            false => iris_apply::undo(&b.store, entry, now()).unwrap(),
+        };
+        let steps = undo(&ms);
+        applied(b.apply(steps[0]));
+        let other = b.approved(between, &[m], PERSON);
+        applied(b.apply(other));
+        let c = applied(b.apply(steps[1]));
+        assert_eq!((c.changed, c.unchanged), (0, 1), "{case}");
+
+        if between == "archive" {
+            // The other action moved the message to where the undo wants it.
+            assert!(!b.has(m, "INBOX"), "{case}");
+            assert_eq!(b.back(entry), [(m, true), (ms[1], true)], "{case}");
+            assert_eq!(b.entry_state(entry).0, "undone", "{case}");
+            continue;
+        }
+        assert!(b.has(m, "INBOX"), "{case}");
+        assert_eq!(b.back(entry), [(m, false), (ms[1], true)], "{case}");
+        assert_eq!(b.entry_state(entry), ("applied".into(), None), "{case}");
+
+        // The person takes back the other action, then the trash again.
+        b.undo(other);
+        for step in undo(&[m]) {
+            applied(b.apply(step));
+        }
+        assert!(!b.has(m, "INBOX") && !b.has(m, "TRASH"), "{case}");
+        assert_eq!(b.back(entry), [(m, true), (ms[1], true)], "{case}");
+        assert_eq!(b.entry_state(entry).0, "undone", "{case}");
+    }
+}
+
+/// The person moved the message out of the inbox in Gmail between the steps:
+/// step 2 reads it, has nothing to change, and the message is back.
+#[test]
+fn a_second_step_with_nothing_to_change_counts_the_mail_as_back() {
+    let b = setup("step2-in-place", 60, Some(APPLY_POLICY));
+    let ms = b.messages(IN_INBOX, 1);
+    b.fake.modify_labels(&b.provider_id(ms[0]), &[], &["INBOX"]);
+    let a = b.approved("trash", &ms, PERSON);
+    applied(b.apply(a));
+    let entry = b.entry(a);
+    let steps = iris_apply::undo(&b.store, entry, now()).unwrap();
+    applied(b.apply(steps[0]));
+    b.fake.modify_labels(&b.provider_id(ms[0]), &[], &["INBOX"]);
+    let c = applied(b.apply(steps[1]));
+    assert_eq!((c.changed, c.unchanged), (0, 1));
+    assert_eq!(b.back(entry), [(ms[0], true)]);
+    assert_eq!(b.entry_state(entry).0, "undone");
+}
+
+/// Migration 82: an old step 2 with no saved read counts as back, except if a
+/// different entry changed the message between the trash and step 2.
+#[test]
+fn an_old_second_step_keeps_its_message_back() {
+    for between in [false, true] {
+        let b = setup(&format!("step2-old-{between}"), 60, Some(APPLY_POLICY));
+        let ms = b.messages(IN_INBOX, 1);
+        b.fake
+            .modify_labels(&b.provider_id(ms[0]), &["UNREAD"], &["INBOX"]);
+        let a = b.approved("trash", &ms, PERSON);
+        applied(b.apply(a));
+        let entry = b.entry(a);
+        let steps = iris_apply::undo(&b.store, entry, now()).unwrap();
+        applied(b.apply(steps[0]));
+        if between {
+            applied(b.apply(b.approved("read", &ms, PERSON)));
+        } else {
+            b.fake.modify_labels(&b.provider_id(ms[0]), &[], &["INBOX"]);
+        }
+        applied(b.apply(steps[1]));
+        b.store
+            .write(|tx| {
+                tx.execute_batch("DROP TABLE ledger_undo_in_place;")?;
+                tx.execute_batch(include_str!("../../iris-store/src/schema_82.sql"))?;
+                Ok(())
+            })
+            .unwrap();
+        assert_eq!(b.back(entry), [(ms[0], !between)], "between: {between}");
+    }
+}
+
 /// Step 2 of a part undo of a `trash` fails for the message: it is not
 /// back, and a new part undo archives it.
 #[test]

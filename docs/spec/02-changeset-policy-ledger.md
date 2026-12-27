@@ -1057,7 +1057,9 @@ applies it.
    state, and the person can undo it again: the next undo skips each
    message that is back, and its action 2 archives each message that an
    earlier `untrash` changed. The result of the undo counts the skipped
-   messages as unchanged. The same rule applies to `restore`: a `restore`
+   messages as unchanged. If step 2 of the undo of a `trash` left a message
+   in the inbox, because a later change stands on it, the first entry also
+   keeps its state. The same rule applies to `restore`: a `restore`
    that changed no item keeps the state entry open.
 
 6. The person can undo some messages of an entry
@@ -1067,7 +1069,9 @@ applies it.
    with these differences:
    - A message is *back* when the newest confirmed change of it in the chain
      of undos of the entry is an undo of the entry (the view
-     `ledger_message_back`). No undo of the entry, also not a whole undo,
+     `ledger_message_back`). If the trash took the message from outside the
+     inbox, step 2 must also confirm or read that the message is out of the
+     inbox (`ledger_undo_in_place`). No undo of the entry, also not a whole undo,
      changes a message that is back.
    - Two part undos of one entry can be open at the same time, if they have
      no message in common. An undo of the entry while part undos are open is

@@ -607,7 +607,9 @@ pub fn apply(
         tx.execute_batch(
             "CREATE TEMP TABLE IF NOT EXISTS apply_todo(
                message_id INTEGER PRIMARY KEY, pre TEXT NOT NULL);
-             DELETE FROM temp.apply_todo;",
+             DELETE FROM temp.apply_todo;
+             CREATE TEMP TABLE IF NOT EXISTS apply_in_place(message_id INTEGER PRIMARY KEY);
+             DELETE FROM temp.apply_in_place;",
         )?;
         Ok(())
     })?;
@@ -619,10 +621,12 @@ pub fn apply(
         // (`ledger_message_back`), and no later change of the message
         // stands ([`later_change_stands`]). Step 2 of the undo of a `trash`
         // changes only a message that an `untrash` of an undo of `o`
-        // changed (section 7.4).
-        let page: Vec<(i64, Option<String>, bool)> = store.read(|c| {
+        // changed (section 7.4). Step 2 also reads a message on which a later
+        // change stands, and does not change it: the read shows if the
+        // message is out of the inbox (issue 1251).
+        let page: Vec<(i64, Option<String>, Eligible)> = store.read(|c| {
             let mut st = c.prepare_cached(
-                "SELECT am.message_id, m.provider_id, u.ledger_id,
+                "SELECT am.message_id, m.provider_id, u.ledger_id, coalesce(u.step = 2, 0),
                    u.ledger_id IS NULL
                    OR (EXISTS (SELECT 1 FROM ledger_message_back lm
                                WHERE lm.ledger_id = u.ledger_id
@@ -645,16 +649,21 @@ pub fn apply(
                     r.get::<_, Option<String>>(1)?,
                     r.get::<_, Option<i64>>(2)?,
                     r.get::<_, bool>(3)?,
+                    r.get::<_, bool>(4)?,
                 ))
             })?;
             let rows: Vec<_> = rows.collect::<rusqlite::Result<_>>()?;
             let mut page = Vec::with_capacity(rows.len());
-            for (id, provider_id, undo_of, eligible) in rows {
-                let eligible = eligible
-                    && match undo_of {
-                        Some(o) => !later_change_stands(c, o, id)?,
-                        None => true,
-                    };
+            for (id, provider_id, undo_of, step_2, eligible) in rows {
+                let eligible = match undo_of {
+                    _ if !eligible => Eligible::No,
+                    Some(o) if later_change_stands(c, o, id)? => match step_2 {
+                        true => Eligible::ReadOnly,
+                        false => Eligible::No,
+                    },
+                    _ if step_2 => Eligible::Step2,
+                    _ => Eligible::Yes,
+                };
                 page.push((id, provider_id, eligible));
             }
             Ok(page)
@@ -663,13 +672,16 @@ pub fn apply(
             break;
         };
         after = last;
+        let step_2 = page.iter().any(|(.., e)| *e == Eligible::Step2);
         let mut seen: Vec<(i64, Vec<String>)> = Vec::new();
         let mut todo: Vec<(i64, String)> = Vec::new();
         // A move with location IDs: the messages for `move_plan`, with
         // their `pre` labels.
         let mut plan: Vec<(i64, String, String)> = Vec::new();
+        // The messages that step 2 of an undo read out of the inbox.
+        let mut in_place: Vec<i64> = Vec::new();
         for (id, provider_id, eligible) in page {
-            if !eligible {
+            if eligible == Eligible::No {
                 run.counts.unchanged += 1;
                 continue;
             }
@@ -679,12 +691,20 @@ pub fn apply(
             };
             match run.call(|g, t| g.minimal(t, &provider_id)) {
                 Ok(m) => {
-                    if mv.is_some() {
+                    if eligible == Eligible::ReadOnly {
+                        run.counts.unchanged += 1;
+                        if !change.needed(&m.label_ids) {
+                            in_place.push(id);
+                        }
+                    } else if mv.is_some() {
                         plan.push((id, provider_id, change.pre(&m.label_ids)));
                     } else if change.needed(&m.label_ids) {
                         todo.push((id, change.pre(&m.label_ids)));
                     } else {
                         run.counts.unchanged += 1;
+                        if eligible == Eligible::Step2 {
+                            in_place.push(id);
+                        }
                     }
                     seen.push((id, m.label_ids));
                 }
@@ -706,6 +726,9 @@ pub fn apply(
                             todo.push((id, pre));
                         } else {
                             run.counts.unchanged += 1;
+                            if step_2 {
+                                in_place.push(id);
+                            }
                         }
                     }
                 }
@@ -729,6 +752,11 @@ pub fn apply(
                 tx.prepare_cached("INSERT INTO temp.apply_todo(message_id, pre) VALUES (?1, ?2)")?;
             for (id, pre) in &todo {
                 add.execute(params![id, pre])?;
+            }
+            let mut add =
+                tx.prepare_cached("INSERT INTO temp.apply_in_place(message_id) VALUES (?1)")?;
+            for id in &in_place {
+                add.execute([id])?;
             }
             Ok(())
         })?;
@@ -781,6 +809,21 @@ fn sync_lock(store: &Store, account: i64) -> Result<iris_sync::SyncLock> {
         // The lock gives only a store error or OtherSync.
         Err(_) => Err(Error::Busy),
     }
+}
+
+/// What step 2 of the apply does with a message.
+#[derive(Clone, Copy, PartialEq)]
+enum Eligible {
+    /// Change it, if the change is necessary.
+    Yes,
+    /// The same, for step 2 of the undo of a `trash`: also save that the
+    /// message needs no change (`ledger_undo_in_place`).
+    Step2,
+    /// Step 2 of the undo of a `trash`, and a later change stands on the
+    /// message: only save that the message needs no change.
+    ReadOnly,
+    /// Do not read it.
+    No,
 }
 
 /// One apply in progress.
@@ -920,6 +963,12 @@ impl<'a, 'b> Run<'a, 'b> {
                 params![ledger, single, BATCH_LIMIT as i64, labels_json(&change.add)],
             )?;
             tx.execute("DELETE FROM temp.apply_todo", [])?;
+            tx.execute(
+                "INSERT INTO ledger_undo_in_place(action_id, message_id)
+                 SELECT ?1, message_id FROM temp.apply_in_place",
+                [action],
+            )?;
+            tx.execute("DELETE FROM temp.apply_in_place", [])?;
             Ok(Ok(Some(ledger)))
         })?;
         match claimed {
@@ -1152,6 +1201,17 @@ impl<'a, 'b> Run<'a, 'b> {
                          JOIN ledger lx ON lx.action_id = x.id
                          JOIN ledger_message lm ON lm.ledger_id = lx.id AND lm.done = 1
                          WHERE n.id = ?1)
+                         -- A message out of the trash that step 2 left in
+                         -- the inbox keeps the undo (issue 1251).
+                         AND NOT EXISTS (
+                           SELECT 1 FROM ledger_undo u2
+                           JOIN ledger_undo u1 ON u1.ledger_id = u2.ledger_id AND u1.step = 1
+                           JOIN ledger l1 ON l1.action_id = u1.action_id
+                           JOIN ledger_message x ON x.ledger_id = l1.id AND x.done = 1
+                           JOIN message m ON m.id = x.message_id AND m.gone_at IS NULL
+                           JOIN ledger_message_back b ON b.ledger_id = u2.ledger_id
+                             AND b.message_id = x.message_id AND b.back = 0
+                           WHERE u2.ledger_id = ledger.id AND u2.step = 2)
                        -- An entry that had a part undo: a message is back,
                        -- each other one that it changed is back or gone, and
                        -- no undo is open. So a message that an undo skips

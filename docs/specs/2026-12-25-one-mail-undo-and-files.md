@@ -48,11 +48,22 @@ inbox. Each step of the chain reverses the step before it, and a row with `done`
 is a change that the provider confirmed. So the newest row with `done` decides:
 an odd number of steps from the entry is back. If the trash had taken the mail
 from outside the inbox, the mail needs a later step 2 too. Step 2 counts for the
-mail in two cases: the step 2 entry has the mail with `done`, or the step 2 entry
-is `applied` and has the mail. So a step 2 that fails after it archived one of two
+mail only with evidence that the mail is out of the inbox (issue 1251): the step 2
+entry has the mail with `done`, or step 2 read the mail at the provider with no
+`INBOX`. The table `ledger_undo_in_place(action_id, message_id)` holds each such
+read, and the claim of step 2 writes it. The recovery marks such a mail as
+`skipped` in the step 2 entry, which counts too. If a later change of a different
+action stands on the mail, step 2 does not change the mail, but it reads it. So a
+mail that the other action marked as read is still in the inbox and is not back,
+and a mail that the other action archived is back. So a step 2 that fails after it archived one of two
 mails gives back the first mail, and the second mail stays undoable. If Gmail did
 archive the second mail (an unknown result), the next undo finds no `INBOX` on it,
-its step 2 is `applied`, and the mail is back.
+its step 2 saves that read, and the mail is back.
+
+Migration 82 writes the rows for each older step 2 that is `applied`. It leaves out
+a mail that a different entry changed between the entry and step 2, because step 2
+did not read that mail. Such a mail of an entry that is not `undone` gets its undo
+again.
 
 One view, `ledger_message_back`, holds this rule. Each reader uses the view: the
 apply, `ledger_can_undo`, the end of an undo, and the API.
@@ -64,7 +75,7 @@ apply, `ledger_can_undo`, the end of an undo, and the API.
 | An undo never changes a mail that is back. The apply counts it as unchanged. | The page query of `iris_apply::apply` |
 | Two open undos of one entry have no mail in common. An undo of the entry while part undos are open is a part undo of the rest: each mail that is not back and that no open undo has. A whole undo has each mail, so it is alone. | `iris_apply::undo` and the trigger `ledger_undo_insert` |
 | A part names only mails that the entry changed (`done`), and only for an entry of a mailbox verb. Its rows exist before the link, and do not change after it. | The triggers `ledger_undo_insert` and `ledger_undo_part_*` |
-| An entry that never had a part undo becomes `undone` after a whole undo as today. An entry that had a part undo becomes `undone` after a part undo or a whole undo only when each mail that it changed, and that is not gone, is back, and no other undo of it is open. So a mail that the whole undo skipped keeps its undo. `undone_by` is then the entry of step 1 of the last undo. | The end of an undo in `iris-apply` |
+| An entry that never had a part undo becomes `undone` after a whole undo as today, except if a mail came out of the trash and step 2 left it in the inbox: then the entry keeps its undo. An entry that had a part undo becomes `undone` after a part undo or a whole undo only when each mail that it changed, and that is not gone, is back, and no other undo of it is open. So a mail that the whole undo skipped keeps its undo. `undone_by` is then the entry of step 1 of the last undo. | The end of an undo in `iris-apply` |
 | For an entry of a mailbox verb, `can_undo` is true only if one or more mails are not back and are in no open undo. So `can_undo` and `undo_open` can both be true. The rules of a state entry and of a draft change do not change: they have no mail in the ledger. | The view `ledger_can_undo` |
 
 An `undone` entry stays `undone`, as today. If the person undoes the last part undo,
@@ -226,6 +237,7 @@ For all other input, the safe result is a 4xx answer with no write, or a list wi
 | A part undo gives back A. A later action changes B. A whole undo gives back C and skips B. Then the person undoes the later action | The entry stays `applied`, and B can come back | `a_whole_undo_after_a_part_keeps_a_skipped_mail_undoable` |
 | The undo of a part undo (the mail is archived again) | The mail is not back, and the person can take it back again | `the_undo_of_a_part_makes_the_mail_undoable` |
 | Step 2 of a part undo of a `trash` fails after some of its mails | A mail with `done` in step 2 is back. Each other mail is not back, and a new part undo archives it | `a_failed_second_step_keeps_the_mail_undoable` |
+| A different action changes the mail between the two steps of the undo of a `trash` | The mail is back only if step 2 read it out of the inbox. Else the entry keeps its undo | `a_skipped_second_step_does_not_count_the_mail_as_back` |
 | The undo of the last part undo of an `undone` entry | The entry stays `undone`. The new entry has the undo | `an_undone_entry_stays_undone` |
 | Any order of part undos, whole undos and undos of undos | `back`, `returned` and the state of the entry agree with a model of the mailbox | A property test |
 | Broken MIME: no end boundary, wrong base64, cut bytes, deep nesting | A list with `cut` or a shorter file. No panic, and the size in the list is the number of bytes of the download | A property test on changed messages |
