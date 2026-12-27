@@ -200,6 +200,29 @@ pub fn saved_imap(store: &Store, address: &str) -> Result<Option<ImapServer>> {
     })?)
 }
 
+/// The address and the server of the IMAP account `id`. `None` if there is no
+/// such account, or if the person removed it.
+pub(crate) fn imap_of(store: &Store, id: i64) -> Result<Option<(String, ImapServer)>> {
+    use rusqlite::OptionalExtension;
+    Ok(store.read(|c| {
+        Ok(c.query_row(
+            "SELECT address, imap_host, imap_port, imap_user FROM account
+             WHERE id = ?1 AND provider = 'imap' AND imap_host IS NOT NULL
+               AND (state IS NULL OR state NOT IN (?2, ?3))",
+            (id, iris_store::STATE_REMOVING, iris_store::STATE_REMOVED),
+            |r| {
+                let server = ImapServer {
+                    host: r.get(1)?,
+                    port: r.get(2)?,
+                    user: r.get(3)?,
+                };
+                Ok((r.get(0)?, server))
+            },
+        )
+        .optional()?)
+    })?)
+}
+
 /// The sealed sign-in of an Outlook account: the app registration of the
 /// user and the newest refresh token (Outlook spec section 7).
 #[derive(Serialize, Deserialize)]
@@ -492,6 +515,9 @@ pub struct Worker {
     got: Instant,
     /// The sealed sign-in that gave `token`.
     sealed: Vec<u8>,
+    /// The sealed sign-in that the last sync used, also after this worker
+    /// put the next refresh token in it.
+    synced: Vec<u8>,
 }
 
 impl Worker {
@@ -521,6 +547,7 @@ impl Worker {
             token: None,
             got: Instant::now(),
             sealed: Vec::new(),
+            synced: Vec::new(),
         }
     }
 
@@ -581,6 +608,7 @@ impl Worker {
             &mut self.token,
             &mut self.got,
             &mut self.sealed,
+            &mut self.synced,
         )
     }
 
@@ -601,6 +629,7 @@ impl Worker {
         let first = self.access()?;
         let (store, account, uri) = (&self.store, self.account, self.test_token_uri.as_deref());
         let (token, got, sealed) = (&mut self.token, &mut self.got, &mut self.sealed);
+        let synced = &mut self.synced;
         // The error of the last renewal. A refusal by Google marks the
         // account in `access`; any other error keeps the account.
         let mut renew_error: Option<Error> = None;
@@ -609,7 +638,7 @@ impl Worker {
             // memory goes, and the stored sign-in gives a new one.
             let mut renew = || {
                 *token = None;
-                match access(store, account, uri, token, got, sealed) {
+                match access(store, account, uri, token, got, sealed, synced) {
                     Ok(t) => {
                         renew_error = None;
                         Some(t.expose().to_string())
@@ -659,16 +688,22 @@ impl Worker {
     }
 
     /// Sync and run the apply step each [`SYNC_EVERY`], or at the end of
-    /// the next hold if it comes first, until the account leaves the list
-    /// of [`sync_accounts`]. Each error goes to standard error.
+    /// the next hold if it comes first, or at once after a new sign-in,
+    /// until the account leaves the list of [`sync_accounts`]. Each error
+    /// goes to standard error.
     pub fn run(mut self) {
         // False after an early wake for a written mail: the turn runs only
         // the apply step, and the sync keeps its time.
         let mut sync = true;
         let mut until = Instant::now();
+        let mut tried = None;
         loop {
             if sync {
+                // Read before the sync, so a sign-in during it wakes the
+                // next one.
+                tried = self.stored_sign_in();
                 self.sync_turn();
+                self.synced = self.sealed.clone();
             }
             // Read before the step, so a mark that commits during the step wakes the next one.
             // With no read, no early wake: the turn keeps its normal time.
@@ -680,24 +715,46 @@ impl Worker {
             }
             let end = Instant::now() + wait(next, now_ms());
             until = if sync { end } else { until.min(end) };
-            sync = !self.pause(until, seen);
+            sync = self.pause(until, seen, &tried);
         }
     }
 
     /// Sleep until `until`, and look each [`WAKE_EVERY`] for a send mark of
     /// the write view newer than `seen` (docs/specs/2026-11-17-write.md,
-    /// section 7). Gives true if a new mark woke the thread early.
-    fn pause(&self, until: Instant, seen: i64) -> bool {
+    /// section 7, and for a new sign-in of the person. Gives true if the
+    /// next turn syncs: false only if a new mark woke the thread early.
+    fn pause(&self, until: Instant, seen: i64, tried: &Option<Vec<u8>>) -> bool {
         loop {
             let left = until.saturating_duration_since(Instant::now());
             if left.is_zero() {
-                return false;
-            }
-            std::thread::sleep(left.min(WAKE_EVERY));
-            if matches!(iris_changeset::written_since(&self.store, seen), Ok(true)) {
                 return true;
             }
+            std::thread::sleep(left.min(WAKE_EVERY));
+            // The last sync did not use this sign-in. If it tried and could
+            // not, the next try waits for the normal time.
+            let now = self.stored_sign_in();
+            if now.is_some() && now != *tried && now.as_ref() != Some(&self.synced) {
+                return true;
+            }
+            if matches!(iris_changeset::written_since(&self.store, seen), Ok(true)) {
+                return false;
+            }
         }
+    }
+
+    /// The sealed sign-in of the account in the store. `None` also if the
+    /// read failed.
+    fn stored_sign_in(&self) -> Option<Vec<u8>> {
+        self.store
+            .read(|c| {
+                Ok(c.query_row(
+                    "SELECT token FROM account WHERE id = ?1",
+                    [self.account],
+                    |r| r.get(0),
+                )?)
+            })
+            .ok()
+            .flatten()
     }
 
     fn sync_turn(&mut self) {
@@ -765,6 +822,7 @@ fn access(
     token: &mut Option<AccessToken>,
     got: &mut Instant,
     sealed_now: &mut Vec<u8>,
+    synced: &mut Vec<u8>,
 ) -> Result<Secret> {
     // An IMAP account: the token of each call is the sealed password. It
     // has no refresh, so a refusal is a refusal (`Worker::call`).
@@ -822,6 +880,10 @@ fn access(
                         *token = None;
                         *sealed_now = kept;
                         return Ok(r.access.token);
+                    }
+                    // The same sign-in with its next token.
+                    if *synced == kept {
+                        *synced = next.clone();
                     }
                     kept = next;
                 }
@@ -1146,13 +1208,29 @@ impl Engine {
         Ok(started)
     }
 
-    /// Run [`Engine::tick`] each [`SYNC_EVERY`] until the process ends.
+    /// Run [`Engine::tick`] each [`SYNC_EVERY`] until the process ends, and
+    /// at once when the person signs in to an account: the first copy starts
+    /// while the person looks at the page.
     pub fn run(mut self) {
         loop {
+            // Read before the tick, so an account that comes during the tick
+            // starts the next one. With no read, no early tick.
+            let mut seen = sync_accounts(&self.store).ok();
             if let Err(e) = self.tick() {
                 say!("iris: schedule: {e}");
             }
-            std::thread::sleep(SYNC_EVERY);
+            let until = Instant::now() + SYNC_EVERY;
+            while Instant::now() < until {
+                std::thread::sleep(WAKE_EVERY);
+                let Ok(now) = sync_accounts(&self.store) else {
+                    continue;
+                };
+                if seen.is_some_and(|s| now.iter().any(|a| !s.contains(a))) {
+                    break;
+                }
+                // An account that left the list is new when it comes back.
+                seen = Some(now);
+            }
         }
     }
 }
