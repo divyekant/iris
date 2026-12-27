@@ -1,4 +1,4 @@
-import { access } from "./access.svelte.ts";
+import { access, folder } from "./access.svelte.ts";
 import { accountNames, addPage } from "./format";
 import { active, localDay } from "./measures";
 // The client reads the local API of the engine (crates/iris-api/README.md).
@@ -118,7 +118,7 @@ export type Brief = {
   declined?: number;
   /** What you set aside until a day (R6-41): the first 20 things, and the day of each change, job, new person, topic proposal, rule proposal and watch that is away, by ID. */
   later?: LaterPage & { away: Record<string, string> };
-  /** How many rows `you_owe`, `gate`, `conversations`, the notices of mails and the watches make together, with one row for each mail thread (issue 1257). An older engine leaves it out. */
+  /** How many rows `you_owe`, `gate`, `conversations`, the notices of mails and the watches make together. No thing about the thread of another row counts again (issue 1257). An older engine leaves it out. */
   waits?: number;
 };
 
@@ -183,6 +183,8 @@ export type Status = {
   model_retry_at?: string;
   /** True from a failed call of the model until a call works, or until a new key or a new model, also after the wait. */
   model_fails?: boolean;
+  /** The part of a command that names the data folder of this engine: `--data /srv/iris`. Null for the usual folder. */
+  data?: string | null;
 };
 
 /** A rule of policy.toml (spec 2 section 6.2). `when` holds only the conditions that the rule sets. */
@@ -303,8 +305,11 @@ export type Action = {
 
 /** A part of a draft text, with the draft flags that its words gave (card R4-07). `source` is the mail of copied text. */
 export type Part = { text: string; flags?: string[]; source?: string };
-/** A recipient of a draft, with the flag `new_recipient` if the owner never wrote to the address. */
-export type Recipient = { address: string; flags?: string[] };
+/**
+ * A recipient of a draft, with the flag `new_recipient` if the owner never wrote to the address. `like`: the address that it can stand
+ * for by mistake, next to a flag only.
+ */
+export type Recipient = { address: string; flags?: string[]; like?: string };
 /** A file of a draft, as the review and the outbox show it. */
 export type FileView = { name: string; type: string; size: number };
 /** A file in the attachment folder of the engine (POST /api/attachments), with its name and type for a draft. */
@@ -642,11 +647,36 @@ export type JobDetail = {
 /** What reads the mail (GET /api/model), and what the jobs of Iris use. */
 export type ModelSetting = { model: { provider: "anthropic" | "local"; has_key: boolean } | null; jobs: { model: string; limit_usd: string } };
 
-export const SIGN_IN = "Sign in: run iris open in Terminal.";
-export const SIGN_IN_FAILED = "This sign-in address was used, ended or is not valid. Run iris open in Terminal for a new address.";
+// Why Iris cannot answer. The band has the command for each of them (`ui/trouble.ts`). A page can show these words after another
+// read worked, so no command is in them: it would not have the folder of this engine.
+export const SIGN_IN = "This browser is not signed in to Iris.";
+export const SIGN_IN_FAILED = "This sign-in address was used, ended or is not valid.";
 export const NOT_COPIED = "Iris has not copied the original of this mail yet. Try again after the copy of the mailbox.";
 export const SIGN_IN_RETRY = "The engine of Iris could not sign you in. Load this page again to try again.";
-export const UNREACHABLE = "Iris cannot reach its engine. Start it with iris service install, then run iris open.";
+export const UNREACHABLE = "Iris did not answer.";
+
+/**
+ * The most time for the sign-in and for a read of JSON. The engine reads it from its store, and no model works for it, so
+ * mostly it is there in less than a second. After this time the engine does not answer (issue 1272). A write, a question to
+ * a model and a download have no limit here: each of them can take longer.
+ */
+export const LIMIT = 20_000;
+/** `work` with this limit. It ends all requests that have the signal. */
+async function within<T>(work: (signal: AbortSignal) => Promise<T>): Promise<T> {
+  const stop = new AbortController();
+  const timer = setTimeout(() => stop.abort(), LIMIT);
+  try {
+    return await work(stop.signal);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * The JSON of an answer. The first part of an answer can come, and the rest never: the time is over, the connection
+ * breaks, or the text ends too early. That is no answer. An error whose text came, but is no JSON, gives null: its status says enough.
+ */
+const whole = (response: Response): Promise<any> => response.json().catch((e) => (response.ok || !(e instanceof SyntaxError) ? fail(UNREACHABLE) : null));
 
 /** The text that a view shows for an error: "" when App.svelte shows it already as the access state. */
 export function own(error: unknown): string {
@@ -727,23 +757,25 @@ export function signIn(
   const code = fromAddress ?? quiet(() => store?.getItem(CODE));
   if (!loc || !code) return Promise.resolve();
   if (fromAddress) quiet(() => store?.setItem(CODE, fromAddress));
-  ready = (async () => {
+  ready = within(async (signal) => {
     // No answer keeps the code for the next try (a reload).
     const response = await fetch("/api/session", {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ code }),
+      signal,
     }).catch(() => fail(UNREACHABLE));
     // The engine answered: it used the code or refused it. After a server error, keep it for a reload.
     if (response.status >= 500) fail(SIGN_IN_RETRY);
+    // An answer that stops before its end keeps the code too: only the next try can say if the engine used it.
+    const body = response.ok ? await whole(response) : null;
     quiet(() => store?.removeItem(CODE));
-    const body = await response.json().catch(() => null);
-    if (!response.ok || typeof body?.token !== "string") fail(SIGN_IN_FAILED);
+    if (typeof body?.token !== "string") fail(SIGN_IN_FAILED);
     token = body.token;
     access.problem = "";
     // With no storage, the token works until the page closes.
     quiet(() => store?.setItem(KEY, body.token));
-  })();
+  });
   return ready;
 }
 /**
@@ -771,7 +803,7 @@ const KEEPALIVE_MAX = 60 * 1024;
 const keepable = (json: string) => new TextEncoder().encode(json).length <= KEEPALIVE_MAX;
 
 // Each request of each view goes through here, so the access state covers every path.
-async function call(path: string, accept: string, body?: unknown): Promise<Response> {
+async function call(path: string, accept: string, body?: unknown, signal?: AbortSignal): Promise<Response> {
   // A failed sign-in does not stop a token that this page has from an earlier sign-in.
   const signInError = await ready.then(() => null, (e: Error) => e);
   const headers: Record<string, string> = { accept };
@@ -787,7 +819,7 @@ async function call(path: string, accept: string, body?: unknown): Promise<Respo
     file
       ? { method: "POST", headers: { ...headers, "content-type": "application/octet-stream" }, body: file }
       : json === undefined
-        ? { headers }
+        ? { headers, signal }
         : // keepalive: a POST that starts as the page closes still reaches the engine.
           // A browser refuses a keepalive body over 64 KiB, so a larger body (a long mail) goes without it.
           { method: "POST", keepalive: keepable(json), headers: { ...headers, "content-type": "application/json" }, body: json };
@@ -799,7 +831,7 @@ async function call(path: string, accept: string, body?: unknown): Promise<Respo
       token = null;
       quiet(() => session()?.removeItem(KEY));
     }
-    if (token) return call(path, accept, body);
+    if (token) return call(path, accept, body, signal);
     fail(signInError?.message ?? SIGN_IN, 401);
   }
   access.problem = "";
@@ -813,8 +845,10 @@ export async function get<T>(path: string): Promise<T> {
 }
 
 async function getJson<T>(path: string): Promise<T> {
-  const response = await call(path, "application/json");
-  const body = await response.json().catch(() => null);
+  const [response, body] = await within(async (signal) => {
+    const response = await call(path, "application/json", undefined, signal);
+    return [response, await whole(response)];
+  });
   // The status goes with the error, so that a caller can tell a 404 from other failures.
   if (!response.ok) throw Object.assign(new Error(body?.error ?? `The engine answered ${response.status}.`), { status: response.status });
   return body as T;
@@ -837,6 +871,7 @@ function takeStatus(n: number, s: Status): boolean {
   access.accounts = accountNames(accounts);
   access.zone = s.time_zone ?? null;
   access.looks = s.mode === "observe";
+  folder(s.data ?? "");
   return true;
 }
 

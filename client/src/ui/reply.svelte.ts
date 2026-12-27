@@ -6,6 +6,7 @@
 // form as the old look. One key belongs to one mail: a press after a lost answer sends the same key,
 // so the engine makes the mail only once.
 import { untrack } from "svelte";
+import { iris } from "../access.svelte.ts";
 import { get, own, post, shutBy, upload, writePlace, type Attachment, type DraftContent, type Known, type Outbox, type ReplyStart, type Status, type ThreadDraft, type WriteState } from "../api";
 import { chips, named, unique } from "../chips";
 import { FLAGS } from "../review";
@@ -38,14 +39,14 @@ type Form = {
   /** What the person told Iris to say, in the old look. */
   intent?: string;
   // The old look does not know the next ones. `part`: this mail can have had more people and files.
-  from?: From; wrote?: Wrote; tried?: Tried; part?: boolean; fresh?: string[]; names?: Record<string, string>; base?: string; note?: string;
+  from?: From; wrote?: Wrote; tried?: Tried; part?: boolean; fresh?: string[]; alike?: Record<string, string>; names?: Record<string, string>; base?: string; note?: string;
   /** A new mail with the words of the draft that the person opened: Send does not change that draft. */
   free?: boolean;
 };
 /** The mail that the engine took. The old look writes it with no `form` and no `thread`. */
 export type Taken = { write: string; to: string[]; subject: string; body: string; thread?: string; form?: Form };
 
-type Failed = { status?: number; body?: { flags?: string[]; new_recipients?: string[]; stale?: boolean } };
+type Failed = { status?: number; body?: { flags?: string[]; new_recipients?: string[]; alike?: { address: string; like: string }[]; stale?: boolean } };
 
 const ADDRESS = /^[^\s@,<>]+@[^\s@,<>]+\.[^\s@,<>]+$/;
 /** The largest file that the engine takes. */
@@ -166,6 +167,8 @@ export class Reply implements Mailed {
   #flags = $state.raw<string[]>([]);
   /** The addresses that the person never wrote to: the engine said it. It is a fact about an address, so it stays when the mail changes. */
   #fresh = $state.raw<string[]>([]);
+  /** The address that a recipient can stand for by mistake, as the engine says it. */
+  #alike = $state.raw<Record<string, string>>({});
   /** The names of the people that the person chose from the list, by address. */
   #names = $state.raw<Record<string, string>>({});
   /** Why the last step failed, and what happened to the words. */
@@ -213,7 +216,7 @@ export class Reply implements Mailed {
   readonly #blocked = $derived.by(() => {
     const { state, address } = this.accounts.find((a) => `a-${a.id}` === this.from) ?? {};
     if (this.thread && this.from && this.at?.status.data && !address) return "The account of this conversation is not in Iris any more, so Iris cannot send a reply.";
-    if (state === "read_only") return `Iris can read ${address}, but it cannot send from it. To let it send, run iris account add client.json --write on the machine that runs Iris, and sign in again.`;
+    if (state === "read_only") return `Iris can read ${address}, but it cannot send from it. To let it send, run ${iris("account add client.json --write")} on the machine that runs Iris, and sign in again.`;
     return state === "needs_sign_in" ? `Iris cannot send from ${address} until you sign in again. Settings shows how.` : "";
   });
   /** What the person must know before the first word. `tell` of the answers. */
@@ -222,7 +225,7 @@ export class Reply implements Mailed {
     if (this.shut) return `${this.shut.why}${this.#body.trim() ? " Your words here did not leave." : ""}`;
     if (this.#blocked) return `${this.#blocked}${this.#body.trim() ? " Your words stay." : ""}`;
     if (this.going) return "";
-    return this.at?.outbox.data?.sending.on === false ? "Sending is off, so your mail waits in the Outbox. To turn it on, run iris sending on." : "";
+    return this.at?.outbox.data?.sending.on === false ? `Sending is off, so your mail waits in the Outbox. To turn it on, run ${iris("sending on")}.` : "";
   });
   readonly live = $derived(this.out?.live);
   readonly state = $derived<WriteState>(this.live?.data ?? { state: "saving" });
@@ -280,7 +283,10 @@ export class Reply implements Mailed {
     return !rest.length ? (first ?? "") : rest.length === 1 ? `${first} and ${rest[0]}` : `${first} and ${rest.length} others`;
   }
   /** The engine warns about this address. */
-  strange = (address: string): boolean => this.#flags.includes("new_recipient") && this.#fresh.some((a) => a.toLowerCase() === address.toLowerCase());
+  strange = (address: string): boolean => this.#new(address) || this.#other(address);
+  #new = (address: string): boolean => this.#flags.includes("new_recipient") && this.#fresh.some((a) => a.toLowerCase() === address.toLowerCase());
+  /** You know this address, but another one is in the conversation. */
+  #other = (address: string): boolean => this.#flags.includes("outside_thread") && !!this.#alike[address.toLowerCase()] && !this.#new(address);
   /** The first address of a line that is not complete. */
   bad = (field: Field): string | undefined => this.people[field].list.find((a) => !valid(a));
 
@@ -306,9 +312,15 @@ export class Reply implements Mailed {
   readonly byIris = $derived(!!this.#wrote?.text && this.#body === this.#wrote.text);
 
   #warning(): string {
-    const [first, ...rest] = unique(FIELDS.flatMap((f) => this.people[f].list)).filter(this.strange);
+    const list = unique(FIELDS.flatMap((f) => this.people[f].list));
+    // Each address that can stand for another one is here with that one. The person sees all of them before the next press.
+    const like = (a: string) => this.#alike[a.toLowerCase()];
+    const fresh = list.filter(this.#new).sort((a, b) => Number(!!like(b)) - Number(!!like(a)));
+    const [first, ...rest] = fresh;
+    const others = list.filter(this.#other).map((a) => `${a} is not in this conversation, but ${like(a)} is.`);
     const say: Record<string, string> = {
-      new_recipient: `You never wrote to ${first ?? "one of these addresses"}${rest.length ? ` and ${rest.length === 1 ? rest[0] : `${rest.length} others`}` : ""}.`,
+      new_recipient: `You never wrote to ${first ?? "one of these addresses"}${rest.length ? ` and ${rest.length === 1 ? rest[0] : `${rest.length} others`}` : ""}.${fresh.filter(like).map((a) => ` ${rest.length ? a : "It"} looks like ${like(a)}.`).join("")}`,
+      outside_thread: others.join(" ") || "This mail goes to an address that is not in this conversation.",
       money: "Your mail names an amount of money.",
       date: "Your mail names a date.",
       attachment: "Your mail speaks of a file, but it has none.",
@@ -360,14 +372,14 @@ export class Reply implements Mailed {
     const { to, cc, bcc } = this.people;
     return {
       account: this.from, to: [...to.list], cc: [...cc.list], bcc: [...bcc.list], files: this.files, subject: this.subject, body: this.#body,
-      key: this.#key, sig: this.#sig, flags: this.#flags, toText: to.text, ccText: cc.text, bccText: bcc.text, draft: this.#draft, intent: this.#intent, from: this.#from, wrote: this.#wrote, tried: this.#tried, part: this.#part, fresh: this.#fresh, names: this.#names, base: this.#base, free: this.#free || undefined,
+      key: this.#key, sig: this.#sig, flags: this.#flags, toText: to.text, ccText: cc.text, bccText: bcc.text, draft: this.#draft, intent: this.#intent, from: this.#from, wrote: this.#wrote, tried: this.#tried, part: this.#part, fresh: this.#fresh, alike: this.#alike, names: this.#names, base: this.#base, free: this.#free || undefined,
     };
   }
   #apply(form: Form): void {
     this.people = { to: { list: unique(form.to), text: form.toText ?? "" }, cc: { list: unique(form.cc ?? []), text: form.ccText ?? "" }, bcc: { list: unique(form.bcc ?? []), text: form.bccText ?? "" } };
     [this.files, this.#body, this.#key, this.#sig, this.#flags] = [form.files ?? [], form.body ?? "", form.key ?? "", form.sig ?? "", form.flags ?? []];
     [this.#draft, this.#from, this.#wrote, this.#intent] = [form.draft ?? null, form.from ?? { parent: parentOf(this.#sig) }, form.wrote, form.intent ?? ""];
-    [this.#names, this.#tried, this.#part, this.#fresh, this.#account, this.subject] = [form.names ?? {}, form.tried, !!form.part, form.fresh ?? [], form.account, this.thread ? "" : (form.subject ?? "")];
+    [this.#names, this.#tried, this.#part, this.#fresh, this.#alike, this.#account, this.subject] = [form.names ?? {}, form.tried, !!form.part, form.fresh ?? [], form.alike ?? {}, form.account, this.thread ? "" : (form.subject ?? "")];
     [this.#note, this.#base, this.#theirs, this.#free] = [form.note ?? "", form.base, "", !!form.free];
     // The old look has a field for what Iris must say. Here, Iris writes from the words of the person.
     if (!this.#body.trim()) [this.#body, this.#intent] = [this.#intent, ""];
@@ -615,7 +627,9 @@ export class Reply implements Mailed {
       const now = this.at?.start?.data ?? this.start;
       if (now) this.begin(now);
       if (!lost) this.#flags = flags;
-      this.#fresh = unique([...this.#fresh, ...(e.body?.new_recipients ?? [])]);
+      // The newest answer decides: an address can be known since the one before.
+      if (flags.length) this.#fresh = e.body?.new_recipients ?? [];
+      if (flags.length) this.#alike = Object.fromEntries((e.body?.alike ?? []).map((a) => [a.address.toLowerCase(), a.like]));
       // With no answer, the engine can have the mail. The same words have the same key.
       if (lost) this.#wrong = "Iris does not know if it took the mail. Press Send again with the same words: Iris sends it only once.";
       else if (!flags.length && !this.#newer) this.#wrong = own(e);

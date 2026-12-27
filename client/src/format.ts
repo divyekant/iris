@@ -1,4 +1,4 @@
-import { access } from "./access.svelte.ts";
+import { access, iris } from "./access.svelte.ts";
 import { startOfNextDay, today } from "./act";
 import type { Account, Item, Money, Party, Status } from "./api";
 
@@ -185,12 +185,12 @@ export function shellArg(s: string): string {
  * again on the machine that runs Iris. The command differs for each provider.
  */
 export function signIn(a: Pick<Account, "address" | "provider">): { who: string; command: string; detail: string } {
-  if (a.provider === "gmail") return { who: "Google", command: "iris account add client.json", detail: "with the client file of this account" };
+  if (a.provider === "gmail") return { who: "Google", command: iris("account add client.json"), detail: "with the client file of this account" };
   // With no --host, the engine uses the saved server, port and user of the account.
   // `--` ends the options, so an address that starts with a dash stays an address (issue 694).
-  if (a.provider === "imap") return { who: "The mail server", command: `iris account add-imap ${a.address.startsWith("-") ? "-- " : ""}${shellArg(a.address)}`, detail: "and give the new password" };
-  if (a.provider === "outlook") return { who: "Microsoft", command: "iris account add-outlook <client ID>", detail: "with the application (client) ID of your app registration. For a single-tenant registration, also add --tenant with its directory (tenant) ID" };
-  return { who: "The provider", command: "iris account --help", detail: "to see the sign-in command of this provider" };
+  if (a.provider === "imap") return { who: "The mail server", command: iris(`account add-imap ${a.address.startsWith("-") ? "-- " : ""}${shellArg(a.address)}`), detail: "and give the new password" };
+  if (a.provider === "outlook") return { who: "Microsoft", command: iris("account add-outlook <client ID>"), detail: "with the application (client) ID of your app registration. For a single-tenant registration, also add --tenant with its directory (tenant) ID" };
+  return { who: "The provider", command: iris("account --help"), detail: "to see the sign-in command of this provider" };
 }
 
 /**

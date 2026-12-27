@@ -92,6 +92,96 @@ fn exists(s: &Store, sha: &str) -> bool {
 
 const OLD: i64 = GONE_KEEP_MS + 1;
 
+/// The message of the draft `draft` in the mirror, with these labels.
+fn mirror(c: &Connection, draft: i64, from: &str, labels: &[&str]) -> rusqlite::Result<i64> {
+    c.execute(
+        "INSERT INTO thread(account_id, provider_id)
+         SELECT account_id, 't' || random() FROM draft WHERE id = ?1",
+        [draft],
+    )?;
+    c.execute(
+        "INSERT INTO message(account_id, provider_id, thread_id, internal_date)
+         SELECT account_id, 'm' || random(), last_insert_rowid(), 0 FROM draft WHERE id = ?1",
+        [draft],
+    )?;
+    let id = c.last_insert_rowid();
+    c.execute(
+        "INSERT INTO header(message_id, from_addr, message_id_hdr)
+         SELECT ?1, ?2, '<' || message_id_hdr || '>' FROM draft WHERE id = ?3",
+        params![id, from, draft],
+    )?;
+    for l in labels {
+        c.execute(
+            "INSERT OR IGNORE INTO label(account_id, provider_id, name, kind)
+             SELECT account_id, ?2, ?2, 'system' FROM draft WHERE id = ?1",
+            params![draft, l],
+        )?;
+        c.execute(
+            "INSERT INTO message_label(message_id, label_id)
+             SELECT ?1, l.id FROM label l JOIN draft d ON d.account_id = l.account_id
+             WHERE d.id = ?2 AND l.provider_id = ?3",
+            params![id, draft, l],
+        )?;
+    }
+    Ok(id)
+}
+
+/// A draft row keeps its files while the mirror has its message, also in the
+/// trash. When the message is gone, the old files go (issue #1094).
+#[test]
+fn the_files_of_a_gone_draft_go() {
+    let dir = TempDir::new("gone-draft");
+    let s = Store::open(&dir.0).unwrap();
+    let account = s.add_account("gmail", "Owner@example.com").unwrap();
+    s.add_account("gmail", "second@example.com").unwrap();
+    let me = "owner@example.com";
+    // (name, From, labels, gone, the file stays)
+    let cases: [(&str, &str, &[&str], bool, bool); 8] = [
+        ("draft", me, &["DRAFT"], false, true),
+        ("draft in the trash", me, &["DRAFT", "TRASH"], false, true),
+        ("trash", me, &["TRASH"], false, true),
+        ("gone", me, &["DRAFT"], true, false),
+        ("sent", me, &["SENT"], false, false),
+        ("no label", me, &[], false, false),
+        ("a stranger", "x@example.net", &["DRAFT"], false, false),
+        ("none", "", &[], false, false),
+    ];
+    let shas: Vec<String> = cases
+        .iter()
+        .map(|c| file(&s, c.0.as_bytes(), OLD))
+        .collect();
+    s.write(|tx| {
+        for (n, case) in cases.iter().enumerate() {
+            let a = action(tx, "{}", Some("denied"))?;
+            tx.execute(
+                "INSERT INTO draft(account_id, provider_id, message_id_hdr, content, hash, raw,
+                                   action_id, created_at, updated_at)
+                 VALUES (?1, ?2, ?3, ?4, 'h', x'00', ?5, 0, 0)",
+                params![
+                    account,
+                    format!("r{n}"),
+                    format!("iris.{n}@example.com"),
+                    format!("{{\"content\":{}}}", content(&shas[n])),
+                    a
+                ],
+            )?;
+            let draft = tx.last_insert_rowid();
+            if !case.1.is_empty() {
+                let m = mirror(tx, draft, case.1, case.2)?;
+                if case.3 {
+                    tx.execute("UPDATE message SET gone_at = 1 WHERE id = ?1", [m])?;
+                }
+            }
+        }
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(s.clean_attachments(NOW).unwrap(), Some(5));
+    for (case, sha) in cases.iter().zip(&shas) {
+        assert_eq!(exists(&s, sha), case.4, "{}", case.0);
+    }
+}
+
 /// Each live place keeps its file at any age. An old file that only a
 /// decided action, a sent draft or a foreign draft names goes, as does an
 /// old file that nothing names. A new file and each other name stay.
@@ -145,6 +235,7 @@ fn only_old_dead_files_go() {
                     foreign_at
                 ],
             )?;
+            mirror(tx, tx.last_insert_rowid(), "owner@example.com", &["DRAFT"])?;
         }
         Ok(())
     })
@@ -271,6 +362,7 @@ fn a_draft_change_keeps_the_file_of_its_undo() {
                 params![account, format!("{{\"content\":{}}}", content(&after)), a],
             )?;
             let draft = tx.last_insert_rowid();
+            mirror(tx, draft, "owner@example.com", &["DRAFT"])?;
             let pre = format!(
                 "{{\"draft\":{{\"content\":{}}},\"date\":null}}",
                 content(&before)
@@ -446,6 +538,8 @@ fn a_removed_account_keeps_no_draft_file() {
                     a
                 ],
             )?;
+            let me = format!("owner{n}@example.com");
+            mirror(tx, tx.last_insert_rowid(), &me, &["DRAFT"])?;
             tx.execute(
                 "UPDATE account SET state = ?2 WHERE id = ?1",
                 params![account, state],

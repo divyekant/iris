@@ -4,6 +4,7 @@
 // x-iris-day, in api.ts): the engine counts a day of use, and a mail view as an open. A poll
 // of a tab that nobody uses sends no day, so it is not a day of use. The engine counts on the
 // day of the owner, and gives that day as `today`. The date of the browser can be another one.
+import { iris } from "./access.svelte.ts";
 
 /** The time after the last input of the person in which a request counts as use. */
 export const ACTIVE_MS = 5 * 60_000;
@@ -129,7 +130,7 @@ export function rows(m: Measures, day = shortDay): Row[] {
         ? { name: "Time to the first brief", value: "Not known", detail: "Your Iris data is older than this measure. Target: 10 minutes or less.", tone: "none" }
         : { name: "Time to the first brief", value: "Not yet", detail: "Iris measures it at the first brief. Target: 10 minutes or less.", tone: "none" },
     checks.length === 0
-      ? { name: "Differences from Gmail", value: "Not yet", detail: "Run iris mirror verify to compare the mirror with Gmail. Target: zero.", tone: "none" }
+      ? { name: "Differences from Gmail", value: "Not yet", detail: `Run ${iris("mirror verify")} to compare the mirror with Gmail. Target: zero.`, tone: "none" }
       : {
           name: "Differences from Gmail",
           value: num(differences),

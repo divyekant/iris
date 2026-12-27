@@ -10,6 +10,8 @@ export const PHONE = { viewport: { width: 390, height: 844 }, isMobile: true, ha
 /** The time of `at`, in the world of the fixtures. */
 export const NOW = "2026-11-16T09:05:00Z";
 export const NEVER = "no answer comes";
+// The longest run of the page clock with no wait for the open requests.
+const PART = 10_000;
 const LATE = Number(process.env.IRIS_LATE ?? 0);
 const wait = (ms) => new Promise((done) => setTimeout(done, ms));
 
@@ -107,10 +109,15 @@ async function follow(page) {
     const move = page.clock[name].bind(page.clock);
     page.clock[name] = async (time) => {
       await ended();
-      await move(time);
-      // The page sends its requests now.
-      await wait(20);
-      await ended();
+      // A long run goes in short parts. The page ends a read with no answer after 20 seconds (`LIMIT` in api.ts), and its clock
+      // must not run past that time while an answer is on its way.
+      const parts = name === "runFor" && time > PART ? [...Array(Math.ceil(time / PART)).keys()].map((n) => Math.min(PART, time - n * PART)) : [time];
+      for (const part of parts) {
+        await move(part);
+        // The page sends its requests now.
+        await wait(20);
+        await ended();
+      }
     };
   }
   // `page.route` makes the answer of each handler late. This one is for a request that no other handler takes.

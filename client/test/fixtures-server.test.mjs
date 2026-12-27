@@ -454,7 +454,7 @@ test("the route of a file answers as the engine, and a request of any shape gets
 });
 
 test("Done on a notice again changes nothing, as in the engine", async () => {
-  for (const changed of [true, false]) assert.deepEqual(await post("notices/n-1/done", {}), [200, { done: "n-1", changed }]);
+  for (const changed of [true, false]) assert.deepEqual(await post("notices/n-1/done", {}), [200, { done: "n-1", changed, ended: changed ? ["n-1"] : [] }]);
   assert.equal((await post("notices/n-1/reopen", {}))[0], 200);
   assert.equal((await post("notices/n-999/done", {}))[0], 404);
 });

@@ -681,6 +681,21 @@ test("a row has the day of its mail or no day, and only the address of a mail th
     const suspects = new Map([["m-1", bad]]);
     assert.deepEqual([one({ watches, suspects: { watches: suspects, notices: new Map() } }), one({ notices, suspects: { watches: new Map(), notices: suspects } })], [["w-1", ...words], ["n-1", ...words]]);
   }
+  // A task, a new sender or a conversation that has the row of the notice and of the watch says it too.
+  const danger = { text: "Dangerous", tone: "bad" };
+  const found = { watches: new Map(), notices: new Map([["m-1", true]]) };
+  const shared = { task: { you_owe: section(todo(1)) }, talk: { conversations: section(talk(1)) }, sender: { gate: gate(person(1, [talk(1)], { latest: null })) } };
+  for (const [name, brief] of Object.entries(shared)) {
+    const sources = { brief: { ...empty, ...brief }, notices };
+    const [before] = all(sources);
+    for (const suspects of [found, { watches: found.notices, notices: new Map() }]) {
+      const [now, ...more] = all({ ...sources, watches, suspects });
+      assert.deepEqual([more, now.id, now.chip], [[], before.id, danger], name);
+      assert.ok(JSON.stringify(before).includes("Dana") || name === "sender", name);
+      assert.ok([now.title, now.sub].includes("desk@clinic.example"), name);
+      assert.doesNotMatch(`${now.title} ${now.sub}`, /Dana|Person/, name);
+    }
+  }
   // The engine says that no mail of a new sender has a day. Then the time of a conversation is not one.
   assert.equal(row("p-1", { brief: { ...empty, gate: gate(person(1, [talk(1)], { known_as: "dana@x.example", latest: null })) } }).sub, "A new address");
   // A mail that is gone has only the day of its notice.
@@ -705,6 +720,11 @@ test("the newest read of a mail says if it is dangerous, and not the answer that
   assert.deepEqual(said(), []);
   learn(mail("check"), moment());
   assert.deepEqual(said(), [["m-1", false]]);
+  // A page and the list read at the same time: nobody knows which answer is newer, so the danger counts.
+  const page = moment();
+  list.since = moment();
+  learn({ ...mail("spam"), id: "m-2" }, page);
+  assert.deepEqual(said(), [["m-2", true]]);
   // The next read of the list knows better.
   assert.deepEqual([...suspects({ since: moment() })], []);
 });
