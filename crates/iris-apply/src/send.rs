@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use super::{
     check, decide, gate, lock, now, sync_lock, writing_rows, Error, Outcome, Result, Run, Token,
 };
-use iris_provider::Provider;
+use iris_provider::{Capped, Provider};
 use iris_store::Store;
 
 mod change;
@@ -648,6 +648,11 @@ pub(crate) fn recover(run: &mut Run<'_, '_>, ledger: i64) -> Result<Outcome> {
 /// mail to the same person since the claim, the result stays unknown.
 const MAX_COPIES: usize = 10;
 
+/// The largest message that can be a copy of a draft of Iris: the largest
+/// draft, and room for the headers that the server adds. [`sent_by_content`]
+/// keeps no more in memory.
+const MAX_COPY: usize = iris_compose::MAX_MESSAGE as usize + 64 * 1024;
+
 /// The sent copy of a draft at a server that gives it a new `Message-ID` at
 /// the send (Gmail, spec, assumption 3). It needs both: the draft is gone,
 /// and exactly one sent message since the claim (`at`) has the approved
@@ -692,7 +697,7 @@ fn sent_by_content(
     let mut hits = Vec::new();
     for m in sent {
         let read = run.call(|g, t| {
-            let mut raw = Vec::new();
+            let mut raw = Capped::new(MAX_COPY);
             g.raw(t, &m.id, &mut raw).map(|r| (r, raw))
         });
         let (message, raw) = match read {
@@ -700,10 +705,13 @@ fn sent_by_content(
             Err(GmailError::NotFound) => continue,
             Err(e) => return Err(Error::Provider(e)),
         };
-        if message.internal_date < since || !message.label_ids.iter().any(|l| l == "SENT") {
+        if raw.over
+            || message.internal_date < since
+            || !message.label_ids.iter().any(|l| l == "SENT")
+        {
             continue;
         }
-        let same = iris_compose::read_sent(&raw, &run.address, &content.bcc)
+        let same = iris_compose::read_sent(&raw.bytes, &run.address, &content.bcc)
             .is_some_and(|r| iris_compose::hash(&r.content, r.reply.as_ref()) == hash);
         if !same {
             continue;

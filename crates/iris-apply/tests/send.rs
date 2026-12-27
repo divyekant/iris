@@ -560,6 +560,26 @@ fn the_recovery_reads_few_messages() {
     }
 }
 
+/// A large mail to the same person is not the copy, and it does not hide the
+/// copy. The recovery keeps no more of it than the largest draft of Iris
+/// (`Capped`).
+#[test]
+fn a_large_mail_to_the_same_person_does_not_hide_the_copy() {
+    let b = setup("copy-large");
+    let (s, provider) = b.new_mail(AGED);
+    b.fake.fail_next_write(&[503], false);
+    assert_eq!(b.release(s).unwrap(), Outcome::Pending);
+    b.send_by_hand();
+    assert!(b.fake.delete_draft(&provider));
+    let mut large = format!("From: <{OWNER}>\r\nTo: <priya@example.com>\r\nSubject: Large\r\n\r\n")
+        .into_bytes();
+    large.resize(6 * 1024 * 1024, b'x');
+    let d = b.gmail.create_draft(TOKEN, &large, None).unwrap();
+    b.gmail.send_draft(TOKEN, &d.id, &large, None).unwrap();
+    iris_apply::recover(&b.store, &b.gmail, &mut tok(), b.account).unwrap();
+    assert_eq!(ledger(&b.store, s).0, "applied");
+}
+
 /// A lost answer, and Gmail sent other content: nothing ties the copy to the
 /// send (issue #1438). The result stays unknown, then `failed`. Iris never
 /// sends the mail again, and the mail does not stop a later send.

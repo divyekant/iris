@@ -648,6 +648,8 @@ fn router(store: Shared) -> Router {
             get(get_draft).put(update_draft),
         )
         .layer(middleware::from_fn_with_state(store.clone(), log_and_fail))
+        // The default of axum is 2 MB. Gmail takes a larger message.
+        .layer(axum::extract::DefaultBodyLimit::max(64 * 1024 * 1024))
         .with_state(store)
 }
 

@@ -208,28 +208,6 @@ struct DraftPage {
     next_page_token: Option<String>,
 }
 
-/// A sink that keeps at most [`DRAFT_LIMIT`] bytes, and then only counts.
-#[derive(Default)]
-struct Capped {
-    bytes: Vec<u8>,
-    over: bool,
-}
-
-impl Write for Capped {
-    fn write(&mut self, data: &[u8]) -> std::io::Result<usize> {
-        if !self.over && self.bytes.len() + data.len() <= DRAFT_LIMIT {
-            self.bytes.extend_from_slice(data);
-        } else if !self.over {
-            self.over = true;
-            self.bytes = Vec::new();
-        }
-        Ok(data.len())
-    }
-    fn flush(&mut self) -> std::io::Result<()> {
-        Ok(())
-    }
-}
-
 /// A token bucket of quota units, filled at the limit for each minute.
 struct Quota {
     units: f64,
@@ -406,7 +384,7 @@ impl Gmail {
             &[("format", "raw".into())],
             cost::DRAFTS_GET,
         )?;
-        let mut sink = Capped::default();
+        let mut sink = iris_provider::Capped::new(DRAFT_LIMIT);
         let (rest, _) = raw::split_draft(response.into_body().into_reader(), &mut sink).map_err(
             |e| match e {
                 raw::SplitError::Read(e) => Error::Transport(e.to_string()),
