@@ -99,6 +99,9 @@ fn answer(store: &Store, edited: Edited) -> Result<Value> {
         Edited::NoRule => Err(conflict(
             "The policy has no such rule, or the proposal is not open any more.",
         )),
+        Edited::Ended => Err(conflict(
+            "This rule was for one job, and the job ended. Iris removes the rule.",
+        )),
         Edited::Invalid(e) => Err(conflict(&e.to_string())),
         Edited::Refused(why) => Err(Error::Query(why)),
         Edited::Same(id) => Err(conflict(&the_same(id))),

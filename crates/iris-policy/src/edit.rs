@@ -9,6 +9,7 @@ use crate::{
     RuleBody, Verb, When,
 };
 use iris_store::{BackupLock, PolicyExpect, Result, Store};
+use rusqlite::Connection;
 use std::path::PathBuf;
 use toml_edit::{Array, DocumentMut, Item, TableLike, Value};
 
@@ -95,6 +96,8 @@ pub enum Edited {
     /// The active policy has no rule with this ID, or there is no open
     /// proposal with this ID.
     NoRule,
+    /// The rule to edit was for one job, and the job ended.
+    Ended,
     /// The active text is not valid any more, so it cannot be the start of
     /// a change. The person corrects the file and confirms it. Also: the new
     /// text would not be valid, or not be the policy of the change.
@@ -142,15 +145,10 @@ pub fn end_grants(store: &Store, now: i64) -> Result<usize> {
     };
     let (version, ended) = store.read(|c| {
         let active = active(c)?;
-        let mut done = c.prepare("SELECT 1 FROM job WHERE id = ?1 AND state = 'done'")?;
         let mut ended = Vec::new();
         for rule in &active.policy.rules {
-            // Only the form of a job ID ("j-12", not "j-012" or "j-+12")
-            // names a job: the session matches the same text.
-            if let Some(id) = rule.job.as_deref().and_then(iris_job::parse_job_id) {
-                if done.exists([id])? {
-                    ended.push(rule.id);
-                }
+            if job_ended(c, rule)? {
+                ended.push(rule.id);
             }
         }
         Ok((active.version, ended))
@@ -166,6 +164,19 @@ pub fn end_grants(store: &Store, now: i64) -> Result<usize> {
             Edited::Done { .. } => n,
             _ => 0,
         },
+    )
+}
+
+/// The job of `rule` ended, so the rule matches nothing any more. Only the
+/// form of a job ID ("j-12", not "j-012" or "j-+12") names a job: the
+/// session matches the same text.
+fn job_ended(c: &Connection, rule: &Rule) -> Result<bool> {
+    let Some(id) = rule.job.as_deref().and_then(iris_job::parse_job_id) else {
+        return Ok(false);
+    };
+    Ok(
+        c.prepare_cached("SELECT 1 FROM job WHERE id = ?1 AND state = 'done'")?
+            .exists([id])?,
     )
 }
 
@@ -210,6 +221,10 @@ fn change_locked(
                 let Some(old) = active.policy.rules.iter().find(|r| r.id == *id) else {
                     return Ok(Edited::NoRule);
                 };
+                // The rule goes at the next pass of `end_grants`.
+                if job_ended(tx, old)? {
+                    return Ok(Edited::Ended);
+                }
                 Some((Some(old), edited_rule(old, body.clone())))
             }
             _ => None,

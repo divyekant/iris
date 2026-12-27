@@ -58,7 +58,7 @@ can go another way.
 |---|---|
 | 200 | The new policy. It is active, and the file has it. |
 | 400 | The rule is not valid. The text is the one of the file check. |
-| 409 | The policy changed since `version`, the file on disk is not the active policy, the ID names no rule, another rule does the same, or the file would be too large. |
+| 409 | The policy changed since `version`, the file on disk is not the active policy, the ID names no rule, the rule is for a job that ended, another rule does the same, or the file would be too large. |
 
 ### 2. Add
 
