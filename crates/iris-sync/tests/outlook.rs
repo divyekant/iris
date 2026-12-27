@@ -620,6 +620,7 @@ fn a_moved_message_that_the_provider_refuses_stops_no_sync() {
     fake.fail_next(&[vec![(0, None); nth], vec![(410, None)]].concat());
     let s = sync(&store, &outlook(&fake), account, TOKEN).unwrap();
     assert_eq!((s.failed, count(&store, missing)), (1, 1));
+    assert_eq!(web_links(&store)[&id], None, "the old address is wrong");
 
     let new = fake.add_message(b"Subject: later\r\n\r\nx\r\n", "F-inbox");
     assert!(fake.move_message(&id, "F-archive"));
@@ -637,5 +638,6 @@ fn a_moved_message_that_the_provider_refuses_stops_no_sync() {
         .unwrap();
     sync(&store, &outlook(&fake), account, TOKEN).unwrap();
     assert_eq!(count(&store, missing), 0);
+    assert_eq!(web_links(&store), addresses(&fake));
     assert_same(&fake, &store, account);
 }

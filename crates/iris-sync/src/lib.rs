@@ -1123,7 +1123,11 @@ fn fetch_failed(store: &Store, account: i64, id: &str, e: &Error) -> Result<()> 
              ON CONFLICT(message_id) DO UPDATE SET tried_at = excluded.tried_at",
             params![row, now],
         )?;
-        tx.execute("UPDATE message SET fetched_at = NULL WHERE id = ?1", [row])?;
+        // The address of the message can be an old one: it can have moved.
+        tx.execute(
+            "UPDATE message SET fetched_at = NULL, web_link = NULL WHERE id = ?1",
+            [row],
+        )?;
         if first {
             log_row(tx, account, "fetch", now, &failure(id, e))?;
         }
