@@ -69,7 +69,8 @@ export function pageOf(d: Decided, back = d.undone): string {
     case "rule": {
       if (d.decision === "dismiss") return back ? `suggested/${number}` : "";
       const rule = (d.undo?.body as { id?: number } | null | undefined)?.id;
-      return rule && !back ? `rule/${rule}` : "";
+      // With no way back, the engine does not say which rule it is. Your rules has it, and says there what is wrong with the file.
+      return back ? "" : rule ? `rule/${rule}` : "rules";
     }
     // A watch that you stopped has no page.
     case "watch": return back ? id : "";

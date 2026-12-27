@@ -31,6 +31,8 @@ const ALL = [
   [one("topic", "accept", { id: "g-3" }), "You made this topic", "g-3", "g-3"],
   [one("topic", "decline", { id: "g-3" }), "You said no to this topic", "g-3", "g-3"],
   [one("rule", "accept", { id: "rp-3", undo: post("policy/remove", { version: 4, id: 9 }) }), "You made this rule", "rule/9", ""],
+  // The rules file differs, so the rule stands and the engine does not say which one it is.
+  [one("rule", "accept", { id: "rp-3" }), "You made this rule", "rules", ""],
   [one("rule", "dismiss", { id: "rp-3" }), "You said no to this rule", "", "suggested/3"],
   [one("watch", "close", { id: "w-3" }), "You stopped this watch", "", "w-3"],
   [one("later", "later", { id: "p-3", until: "2026-11-20" }), "Moved to Later, until Fri, Nov 20", "p-3", "p-3"],
@@ -46,6 +48,7 @@ test("each decision of the engine has its words, and opens a page that Iris has"
       assert.equal(parse(`#/activity/decided/${id}`).page, id);
     }
   }
+  assert.equal(pageOf(one("rule", "accept", { id: "rp-3", undone: true })), "", "The rule is gone.");
   // The engine writes these words. A new one needs words here too.
   const engine = await readFile(new URL("../../crates/iris-api/src/decisions.rs", import.meta.url), "utf8");
   const kinds = [...engine.match(/fn sources[\s\S]*?\n}/)[0].matchAll(/^ +"([a-z]+)",$/gm)].map((m) => m[1]);

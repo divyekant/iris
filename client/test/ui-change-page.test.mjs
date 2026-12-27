@@ -122,6 +122,16 @@ test("a part with a no: Take it back brings only what you refused", async () => 
   await comes(page, /Iris made the change at/);
   await comes(page, "Take it back");
   assert.deepEqual(await misfits(page), []);
+  // The way back stands with the part that you refused: beside its title, below the change that Iris made.
+  const place = await page.evaluate(() => {
+    const press = [...document.querySelectorAll("button")].find((b) => b.innerText.startsWith("Take it back"));
+    const title = [...document.querySelectorAll("h2")].find((h) => h.innerText === "You said no to this");
+    const top = (e) => e.getBoundingClientRect();
+    const part = title.parentElement.nextElementSibling;
+    return { beside: title.parentElement.contains(press) && top(press).left >= top(title).right, below: top(document.querySelector(".steps")).bottom <= top(title).top, part: part.innerText, parts: part.children.length };
+  });
+  assert.deepEqual([place.beside, place.below, place.parts], [true, true, 1]);
+  assert.match(place.part, /label/i);
   await page.getByRole("button", { name: /^Take it back/ }).click();
   await button(page, "Approve").waitFor();
   assert.equal(sent("/reopen").length, 1);
