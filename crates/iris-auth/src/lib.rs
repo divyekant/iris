@@ -377,21 +377,40 @@ impl Client {
             Kind::Microsoft => "localhost",
         };
         Ok(SignIn {
-            client: self.clone(),
+            pending: self.pending(format!("http://{host}:{port}{CALLBACK}"), None)?,
             listener,
-            redirect_uri: format!("http://{host}:{port}{CALLBACK}"),
+        })
+    }
+
+    /// Starts a sign-in with no listener: a new `state` value and a new PKCE
+    /// verifier for `redirect_uri`. The caller gets the redirect. `hint` is
+    /// the address of the mailbox, which the provider then shows first.
+    pub fn pending(&self, redirect_uri: String, hint: Option<&str>) -> Result<Pending> {
+        Ok(Pending {
+            client: self.clone(),
+            redirect_uri,
+            hint: hint.map(str::to_string),
             state: random_text()?,
             verifier: Secret(random_text()?),
         })
     }
 
-    /// Starts a sign-in that asks for [`WRITE_SCOPE`] only (Google). The
-    /// answer must grant it, else [`Error::WriteScopeMissing`]. A Microsoft
-    /// client asks for its usual scopes, which already allow writes.
+    /// This client, for a sign-in that asks for [`WRITE_SCOPE`] only (Google).
+    /// The answer must grant it, else [`Error::WriteScopeMissing`]. A
+    /// Microsoft client asks for its usual scopes, which already allow writes.
+    pub fn with_write(mut self) -> Client {
+        self.write = true;
+        self
+    }
+
+    /// True for a Microsoft client.
+    pub fn is_microsoft(&self) -> bool {
+        matches!(self.kind, Kind::Microsoft)
+    }
+
+    /// [`Client::sign_in`] of [`Client::with_write`].
     pub fn sign_in_write(&self) -> Result<SignIn> {
-        let mut client = self.clone();
-        client.write = true;
-        client.sign_in()
+        self.clone().with_write().sign_in()
     }
 
     /// Gets a new access token with the refresh token (Google). A Microsoft
@@ -515,7 +534,7 @@ fn is_guid(v: &str) -> bool {
 }
 
 /// 32 random bytes in base64url: 43 characters, valid as a PKCE verifier.
-fn random_text() -> Result<String> {
+pub fn random_text() -> Result<String> {
     let mut bytes = [0u8; 32];
     getrandom::fill(&mut bytes).map_err(|_| Error::Random)?;
     Ok(URL_SAFE_NO_PAD.encode(bytes))
@@ -539,13 +558,19 @@ fn read_some(stream: &mut TcpStream, buf: &mut Vec<u8>) -> bool {
     }
 }
 
-/// One sign-in that waits for the redirect from Google.
-pub struct SignIn {
+/// One sign-in that waits for its answer, with no listener.
+pub struct Pending {
     client: Client,
-    listener: TcpListener,
     redirect_uri: String,
+    hint: Option<String>,
     state: String,
     verifier: Secret,
+}
+
+/// The answer of a provider: the query of the redirect.
+pub struct Reply {
+    state: String,
+    answer: Answer,
 }
 
 enum Answer {
@@ -553,7 +578,54 @@ enum Answer {
     Denied(String),
 }
 
-impl SignIn {
+impl Reply {
+    /// Reads the query of a redirect: a `state`, and a `code` or an `error`.
+    /// A name that comes two times is no answer of a provider (RFC 6749,
+    /// section 3.1).
+    pub fn from_query(query: &str) -> Result<Reply> {
+        let (mut state, mut code, mut error) = (None, None, None);
+        for (k, v) in form_urlencoded::parse(query.as_bytes()) {
+            let field = match &*k {
+                "state" => &mut state,
+                "code" => &mut code,
+                "error" => &mut error,
+                _ => continue,
+            };
+            if field.replace(v.into_owned()).is_some() {
+                return Err(Error::BadAddress);
+            }
+        }
+        let answer = match (code, error) {
+            (_, Some(e)) => Answer::Denied(error_code(&e)),
+            (Some(c), None) => Answer::Code(c),
+            (None, None) => return Err(Error::BadAddress),
+        };
+        // An answer with no `state` is for no sign-in.
+        let state = state.ok_or(Error::State)?;
+        Ok(Reply { state, answer })
+    }
+
+    /// Reads the answer in an address that the person copied from the browser.
+    pub fn from_address(address: &str) -> Result<Reply> {
+        let query = address.split_once('?').ok_or(Error::BadAddress)?.1;
+        Reply::from_query(query.split('#').next().unwrap_or_default())
+    }
+
+    /// True if this is the answer of the sign-in with `state`. The time does
+    /// not depend on the first difference.
+    pub fn is_for(&self, state: &str) -> bool {
+        let (a, b) = (self.state.as_bytes(), state.as_bytes());
+        a.len() == b.len() && a.iter().zip(b).fold(0, |d, (x, y)| d | (x ^ y)) == 0
+    }
+}
+
+/// One sign-in that waits for the redirect on a listener of its own.
+pub struct SignIn {
+    pending: Pending,
+    listener: TcpListener,
+}
+
+impl Pending {
     /// The address to open in the browser.
     pub fn url(&self) -> String {
         let challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(self.verifier.expose()));
@@ -566,6 +638,9 @@ impl SignIn {
             .append_pair("state", &self.state)
             .append_pair("code_challenge", &challenge)
             .append_pair("code_challenge_method", "S256");
+        if let Some(hint) = &self.hint {
+            query.append_pair("login_hint", hint);
+        }
         match self.client.kind {
             // A refresh token comes only with offline access and a new consent.
             Kind::Google(_) => query
@@ -578,9 +653,58 @@ impl SignIn {
         format!("{}?{query}", self.client.auth_uri)
     }
 
-    /// The redirect address that Google sends the browser to.
+    /// The `state` value, which the answer must have.
+    pub fn state(&self) -> &str {
+        &self.state
+    }
+
+    /// Exchanges the code of the answer. A code works one time, so call this
+    /// one time for each sign-in, also after an error.
+    pub fn complete(&self, reply: Reply) -> Result<Tokens> {
+        if !reply.is_for(&self.state) {
+            return Err(Error::State);
+        }
+        let code = match reply.answer {
+            Answer::Code(c) => c,
+            Answer::Denied(e) => return Err(Error::Denied(e)),
+        };
+        let c = &self.client;
+        let mut form = vec![
+            ("grant_type", "authorization_code"),
+            ("code", code.as_str()),
+            ("redirect_uri", self.redirect_uri.as_str()),
+            ("code_verifier", self.verifier.expose()),
+        ];
+        form.extend(c.identity());
+        let answer = c.token_call(false, &form)?;
+        c.check_scope(&answer, false)?;
+        Ok(Tokens {
+            access: answer.access()?,
+            refresh: answer
+                .refresh_token
+                .clone()
+                .filter(|r| !r.expose().is_empty())
+                .ok_or(Error::NoRefreshToken)?,
+            refresh_expires_in: answer.refresh_token_expires_in,
+            // A plain sign-in is read only in Iris, also when Google gives
+            // an earlier gmail.modify grant: the person asked for read only.
+            write: match c.kind {
+                Kind::Google(_) => c.write && answer.scope.as_deref().is_some_and(has_write),
+                Kind::Microsoft => true,
+            },
+        })
+    }
+}
+
+impl SignIn {
+    /// The address to open in the browser.
+    pub fn url(&self) -> String {
+        self.pending.url()
+    }
+
+    /// The redirect address that the provider sends the browser to.
     pub fn redirect_uri(&self) -> &str {
-        &self.redirect_uri
+        &self.pending.redirect_uri
     }
 
     /// Waits for the redirect on the loopback listener, then exchanges the code.
@@ -620,8 +744,8 @@ impl SignIn {
                 let (stream, buf, end) = &mut open[i];
                 if read_some(stream, buf) || now >= *end {
                     let (stream, buf, _) = open.swap_remove(i);
-                    if let Some(answer) = self.serve(stream, &buf) {
-                        return self.complete(answer);
+                    if let Some(reply) = self.serve(stream, &buf) {
+                        return self.pending.complete(reply);
                     }
                 } else {
                     i += 1;
@@ -635,18 +759,12 @@ impl SignIn {
     /// Completes the sign-in with the address that the user copied from the
     /// browser. Use it when the engine runs on another machine than the browser.
     pub fn finish(&self, address: &str) -> Result<Tokens> {
-        let query = address.split_once('?').ok_or(Error::BadAddress)?.1;
-        let query = query.split('#').next().unwrap_or_default();
-        match self.read_query(query) {
-            Ok(Some(answer)) => self.complete(answer),
-            Ok(None) => Err(Error::BadAddress),
-            Err(e) => Err(e),
-        }
+        self.pending.complete(Reply::from_address(address)?)
     }
 
     /// Answers one browser request. Gives an answer only for the callback with
     /// the right `state`. Other requests get an error page, and the wait goes on.
-    fn serve(&self, mut stream: TcpStream, buf: &[u8]) -> Option<Answer> {
+    fn serve(&self, mut stream: TcpStream, buf: &[u8]) -> Option<Reply> {
         let line = String::from_utf8_lossy(buf);
         let target = line
             .lines()
@@ -658,13 +776,13 @@ impl SignIn {
         let (status, page, answer) = if path != CALLBACK {
             ("404 Not Found", "Not found.", None)
         } else {
-            match self.read_query(query) {
-                Ok(Some(answer)) => {
-                    let page = match answer {
+            match Reply::from_query(query) {
+                Ok(reply) if reply.is_for(&self.pending.state) => {
+                    let page = match reply.answer {
                         Answer::Code(_) => "Iris got the sign-in answer. Go back to Iris.",
                         Answer::Denied(_) => "The sign-in was refused. Go back to Iris.",
                     };
-                    ("200 OK", page, Some(answer))
+                    ("200 OK", page, Some(reply))
                 }
                 _ => (
                     "400 Bad Request",
@@ -681,62 +799,6 @@ impl SignIn {
             page.len()
         );
         answer
-    }
-
-    /// `Ok(None)` when the query has neither a code nor an error.
-    fn read_query(&self, query: &str) -> Result<Option<Answer>> {
-        let (mut state, mut code, mut error) = (None, None, None);
-        for (k, v) in form_urlencoded::parse(query.as_bytes()) {
-            match &*k {
-                "state" => state = Some(v.into_owned()),
-                "code" => code = Some(v.into_owned()),
-                "error" => error = Some(v.into_owned()),
-                _ => {}
-            }
-        }
-        if code.is_none() && error.is_none() {
-            return Ok(None);
-        }
-        if state.as_deref() != Some(self.state.as_str()) {
-            return Err(Error::State);
-        }
-        Ok(Some(match (code, error) {
-            (_, Some(e)) => Answer::Denied(error_code(&e)),
-            (Some(c), None) => Answer::Code(c),
-            (None, None) => unreachable!(),
-        }))
-    }
-
-    fn complete(&self, answer: Answer) -> Result<Tokens> {
-        let code = match answer {
-            Answer::Code(c) => c,
-            Answer::Denied(e) => return Err(Error::Denied(e)),
-        };
-        let c = &self.client;
-        let mut form = vec![
-            ("grant_type", "authorization_code"),
-            ("code", code.as_str()),
-            ("redirect_uri", self.redirect_uri.as_str()),
-            ("code_verifier", self.verifier.expose()),
-        ];
-        form.extend(c.identity());
-        let answer = c.token_call(false, &form)?;
-        c.check_scope(&answer, false)?;
-        Ok(Tokens {
-            access: answer.access()?,
-            refresh: answer
-                .refresh_token
-                .clone()
-                .filter(|r| !r.expose().is_empty())
-                .ok_or(Error::NoRefreshToken)?,
-            refresh_expires_in: answer.refresh_token_expires_in,
-            // A plain sign-in is read only in Iris, also when Google gives
-            // an earlier gmail.modify grant: the person asked for read only.
-            write: match c.kind {
-                Kind::Google(_) => c.write && answer.scope.as_deref().is_some_and(has_write),
-                Kind::Microsoft => true,
-            },
-        })
     }
 }
 
