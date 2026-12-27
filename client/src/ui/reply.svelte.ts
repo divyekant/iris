@@ -6,6 +6,7 @@
 // form as the old look. One key belongs to one mail: a press after a lost answer sends the same key,
 // so the engine makes the mail only once.
 import { untrack } from "svelte";
+import { iris } from "../access.svelte.ts";
 import { get, own, post, shutBy, upload, writePlace, type Attachment, type DraftContent, type Known, type Outbox, type ReplyStart, type Status, type ThreadDraft, type WriteState } from "../api";
 import { chips, named, unique } from "../chips";
 import { FLAGS } from "../review";
@@ -213,7 +214,7 @@ export class Reply implements Mailed {
   readonly #blocked = $derived.by(() => {
     const { state, address } = this.accounts.find((a) => `a-${a.id}` === this.from) ?? {};
     if (this.thread && this.from && this.at?.status.data && !address) return "The account of this conversation is not in Iris any more, so Iris cannot send a reply.";
-    if (state === "read_only") return `Iris can read ${address}, but it cannot send from it. To let it send, run iris account add client.json --write on the machine that runs Iris, and sign in again.`;
+    if (state === "read_only") return `Iris can read ${address}, but it cannot send from it. To let it send, run ${iris("account add client.json --write")} on the machine that runs Iris, and sign in again.`;
     return state === "needs_sign_in" ? `Iris cannot send from ${address} until you sign in again. Settings shows how.` : "";
   });
   /** What the person must know before the first word. `tell` of the answers. */
