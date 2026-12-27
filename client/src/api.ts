@@ -550,6 +550,8 @@ export type ReplyStart = {
     hostile: boolean;
     /** It came after newer mails, and since the last Done or Later of this conversation (issue 1367). It can be older than the newest 20. */
     late?: true;
+    /** Iris does not have its text yet, and gets it later. */
+    reading?: true;
     text: string | null;
     cut: boolean;
   }[];
