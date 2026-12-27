@@ -164,6 +164,7 @@ test("choose the mail: the job gets exactly the mails that the person saw", asyn
   await page.getByLabel("Search your mail").fill("quote");
   await page.getByRole("checkbox", { name: /Quote for the new site/ }).click();
   // A mail came in after the person looked: the engine refuses, and the page shows the conversation again.
+  await page.still();
   at.mail.push({ ...at.mail[2], id: "m-52", date: "2026-10-14T10:00:00Z" });
   await button(page, "Add 2").click();
   await says(page, "This conversation changed. Look at it again.");

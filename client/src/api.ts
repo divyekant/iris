@@ -554,11 +554,17 @@ export type ReplyStart = {
     to: string | null;
     you: boolean;
     hostile: boolean;
+    /** It came after newer mails, and since the last Done or Later of this conversation (issue 1367). It can be older than the newest 20. */
+    late?: true;
+    /** Iris does not have its text yet, and gets it later. */
+    reading?: true;
     text: string | null;
     cut: boolean;
   }[];
-  /** The count of the older mails that `conversation` leaves out. */
+  /** The count of the mails that `conversation` leaves out. */
   earlier: number;
+  /** The last mail before the ones that can be `late`. The page gives it back when it reads again. */
+  since?: string;
 };
 
 /** GET /api/write/{cs}: the state of one press of Send (write spec, section 4). */

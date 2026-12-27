@@ -163,9 +163,15 @@ fn the_delete_removes_the_mail_of_one_account_and_keeps_the_other() {
 
     store
         .write(|tx| {
+            tx.execute(
+                "INSERT INTO message_past(id, account_id, thread_id, provider_id, internal_date)
+                 VALUES (9000, ?1, 1, 'deleted before', 5)",
+                [a],
+            )?;
             Ok(tx.execute(
                 "UPDATE account SET imap_host = 'imap.example.org', imap_port = 993,
-                   imap_user = 'a-user', categories_off_at = 1, history_id = 'h', token = x'00'
+                   imap_user = 'a-user', categories_off_at = 1, history_id = 'h', token = x'00',
+                   mirror_ready_at = 1
                  WHERE id = ?1",
                 [a],
             )?)
@@ -201,6 +207,10 @@ fn the_delete_removes_the_mail_of_one_account_and_keeps_the_other() {
             1,
             "{table} keeps only the mail that stays"
         );
+    }
+    for table in ["first_copy", "message_past"] {
+        let left = format!("SELECT count(*) FROM {table} WHERE account_id = ?1");
+        assert_eq!(n(&store, &left, a), 0, "{table}");
     }
     // The tombstone keeps only its ID, provider, address and state.
     let kept: Vec<String> = store
@@ -812,6 +822,7 @@ fn each_table_with_mail_of_an_account_is_in_the_delete_or_the_record() {
         "item_source",
         "label",
         "link_check",
+        "first_copy",
         "link_recheck",
         "mail_done",
         "model_declined",
@@ -820,6 +831,7 @@ fn each_table_with_mail_of_an_account_is_in_the_delete_or_the_record() {
         "matter_item",
         "message",
         "message_label",
+        "message_past",
         "missing_try",
         "notice",
         "nudge_try",

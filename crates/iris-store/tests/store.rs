@@ -82,7 +82,7 @@ fn open_makes_the_data_folder() {
     }
     store
         .read(|c| {
-            assert_eq!(iris_store::schema_version(c)?, 88);
+            assert_eq!(iris_store::schema_version(c)?, 89);
             let journal: String = c.query_row("PRAGMA journal_mode", [], |r| r.get(0))?;
             assert_eq!(journal, "wal");
             let cache: i64 = c.query_row("PRAGMA cache_size", [], |r| r.get(0))?;
@@ -739,6 +739,59 @@ fn open_makes_an_existing_data_folder_private() {
     Store::open(&dir.0).unwrap();
     assert_eq!(mode(&dir.0), 0o700);
     assert_eq!(mode(&dir.0.join("content")), 0o700);
+}
+
+/// Migration 88: the end of the first copy stays, whatever happens to its mails later. A
+/// mailbox from before the migration gets it from all mails that are here, also from one whose
+/// content did not come yet.
+#[test]
+fn the_end_of_the_first_copy_does_not_move() {
+    let dir = TempDir::new("first-copy");
+    let (store, acc) = setup(&dir);
+    let put = |store: &Store, id: &str, at: i64| {
+        let mut m = msg(id, "t1", 1, &[], "s", "text");
+        m.fetched_at = Some(at);
+        store.put_messages(acc, &[m]).unwrap()[0]
+    };
+    let end = |store: &Store| {
+        store
+            .read(|c| {
+                Ok(c.query_row(
+                    "SELECT (SELECT last_row FROM first_copy WHERE account_id = ?1)",
+                    [acc],
+                    |r| r.get::<_, Option<i64>>(0),
+                )?)
+            })
+            .unwrap()
+    };
+    let sql = |store: &Store, sql: &str| store.write(|tx| Ok(tx.execute_batch(sql)?)).unwrap();
+    put(&store, "a", 10);
+    let last = put(&store, "b", 20);
+    assert_eq!(end(&store), None);
+    sql(&store, "UPDATE account SET mirror_ready_at = 25");
+    assert_eq!(end(&store), Some(last));
+    put(&store, "c", 30);
+    put(&store, "b", 40);
+    sql(
+        &store,
+        "UPDATE account SET mirror_ready_at = coalesce(mirror_ready_at, 50)",
+    );
+    assert_eq!(end(&store), Some(last));
+
+    // A mailbox from before the migration.
+    let failed = put(&store, "d", 60);
+    sql(
+        &store,
+        "UPDATE message SET fetched_at = NULL WHERE provider_id = 'd';
+         DROP TRIGGER first_copy_end; DROP TABLE first_copy;
+         DROP TRIGGER message_past_add; DROP TABLE message_past; PRAGMA user_version = 87",
+    );
+    drop(store);
+    let store = Store::open(&dir.0).unwrap();
+    assert_eq!(end(&store), Some(failed));
+    put(&store, "d", 70);
+    put(&store, "e", 80);
+    assert_eq!(end(&store), Some(failed));
 }
 
 #[test]
@@ -1574,6 +1627,42 @@ fn the_mail_under_one_name_uses_an_index() {
         );
     }
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A place in `message_past` never stops an insert or a delete, also when a move gave the
+/// message a new provider ID and the provider uses the old one again.
+#[test]
+fn the_place_of_a_deleted_mail_stops_no_other_mail() {
+    let dir = TempDir::new("past");
+    let (store, acc) = setup(&dir);
+    let put = |id: &str| {
+        store
+            .put_messages(acc, &[msg(id, "t1", 1, &[], "s", "text")])
+            .unwrap()[0]
+    };
+    let clean = |row: i64| {
+        store
+            .write(|tx| Ok(tx.execute("UPDATE message SET gone_at = 1 WHERE id = ?1", [row])?))
+            .unwrap();
+        let cleaned = store.clean_gone(2 + iris_store::GONE_KEEP_MS).unwrap();
+        assert_eq!(cleaned.unwrap().tombstones, 1);
+    };
+    let first = put("1:1:INBOX");
+    clean(first);
+    assert_eq!(put("1:1:INBOX"), first);
+    store
+        .write(|tx| iris_store::rebind(tx, first, "2:1:Archive"))
+        .unwrap();
+    // The old provider ID names another mail now. The two rows go in both orders.
+    let other = put("1:1:INBOX");
+    assert_ne!(other, first);
+    clean(other);
+    clean(first);
+    assert_eq!(put("2:1:Archive"), first);
+    assert_eq!(put("1:1:INBOX"), other);
+    clean(first);
+    clean(other);
+    assert_eq!((put("1:1:INBOX"), put("2:1:Archive")), (other, first));
 }
 
 /// The rebind of a move (IMAP moves spec, section 3): the row keeps its ID,
