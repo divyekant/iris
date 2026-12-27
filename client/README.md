@@ -19,7 +19,7 @@ serves a fallback page that tells you to build the client.
 
 ## Work on the client
 
-1. Install the packages: `pnpm install --frozen-lockfile`. Then install the browser of the phone tests (`test/phone.test.mjs`): `npx playwright-core install --only-shell chromium`. It downloads the headless Chromium shell (about 270 MB on disk) one time, and does nothing if the shell is there. Local CI runs this step in its private HOME (`.local-ci/home`), where it cannot see a browser of the host, so it downloads the shell one time for each checkout, also in a cloud session. On Linux, Chromium also needs system libraries. Install them one time with `npx playwright-core install-deps chromium` (it uses `sudo` to run the package manager). If they are missing, the phone tests stop with a message that gives this command. A cloud session has them.
+1. Install the packages: `pnpm install --frozen-lockfile`. Then install the browser of the page tests (`test/ui-page.mjs`): `npx playwright-core install --only-shell chromium`. It downloads the headless Chromium shell (about 270 MB on disk) one time, and does nothing if the shell is there. Local CI runs this step in its private HOME (`.local-ci/home`), where it cannot see a browser of the host, so it downloads the shell one time for each checkout, also in a cloud session. On Linux, Chromium also needs system libraries. Install them one time with `npx playwright-core install-deps chromium` (it uses `sudo` to run the package manager). If they are missing, the browser does not start, and its message names the command. A cloud session has them.
 2. Start the dev server: `pnpm dev`. It sends `/api` to the engine on
    `127.0.0.1:4800` (`iris serve`). With no engine, use
    `pnpm dev --mode fixtures`: the answers come from `dev/fixtures.ts`, which
@@ -32,32 +32,38 @@ serves a fallback page that tells you to build the client.
    sends the token in the `Authorization` header. The dev proxy sends the
    `Host` of the engine, and the `Origin` of the engine for the dev page only.
 3. Before a commit, run `npm run lint` (type check) and `npm test` (a test build in `.test-build` and the tests).
+   To find a browser test that reads the page too early, run its file with late answers:
+   `IRIS_LATE=400 node --test test/ui-brief-page.test.mjs`. Each answer then comes up to 400 ms late.
+   A page test waits until each request has its answer. If a handler of a test waits for a promise that the test ends,
+   put the promise in `held` (`test/ui-page.mjs`). Else the test stops with "No answer in 30 seconds".
 
 ## Design tokens
 
-`src/tokens.css` holds the design tokens from `.kalos.yaml`: the dark and light
-palettes, the type scale (1.2 from 16px), the 4px spacing, the radii and the
-transitions. The dark palette is the default. The light palette applies when
-the system asks for light.
+`src/ui/tokens.css` holds the tokens from `.kalos.yaml`: the palettes `dark` and
+`light`, the type scale (1.2 from 16px), the 4px spacing, the radii and the
+transitions. The palette follows the system.
 
-If you change a color in `.kalos.yaml`, change the same value in
-`src/tokens.css`. `test/tokens.test.mjs` fails if the two files do not agree,
-or if a text color has a contrast below 4.5 (WCAG AA) on a background color.
+If you change a color in `.kalos.yaml`, change the same value in `src/ui/tokens.css`.
+`test/ui-tokens.test.mjs` fails if the two files do not agree, or if a text color has a
+contrast below 4.5 (WCAG AA) on its background. `docs/DESIGN.md` has the rules of each part.
 
-## Views
+## Places and pages
 
-The release 1 views read the local API of the engine (`crates/iris-api`).
-Routes are in the hash, for example `#/brief` and `#/mail/m-55210`.
+The client is in `src/ui/`. It reads the local API of the engine (`crates/iris-api`).
+The address is `#/<place>[/<list>][/<page>]`, and `src/ui/route.ts` reads and writes it.
+`src/ui/places.ts` says which component draws each list and each page.
 
-| Route | View | Card |
-|---|---|---|
-| `#/` | Setup flow until the mirror is ready, then the brief | R1-18, R1-19 |
-| `#/brief/<section>` | All items of one section of the brief, 50 for each page | R1-19 |
-| `#/commitments`, `#/conversations`, `#/feed`, `#/signals` | The list of one form | R1-20, R1-21 |
-| `#/records`, `#/records/<type>` | One table for each record type | R1-21 |
-| `#/item/<id>` | One item with its sources | R1-20 |
-| `#/mail/<id>` | One source mail as clean text | R1-22 |
-| `#/measures` | The open count of source mail | R1-22 |
+| Address | What it shows |
+|---|---|
+| `#/brief` | Each thing that needs you, in groups |
+| `#/find`, `#/find/topics`, `#/find/todo`, `#/find/conversations`, `#/find/records`, `#/find/reading`, `#/find/alerts` | Search and questions, and the full lists |
+| `#/activity`, `#/activity/jobs`, `#/activity/outbox`, `#/activity/history` | What Iris does now and did before |
+| `#/settings/<page>` | `mode`, `rules`, `accounts`, `zone`, `model`, `measures` |
+| `#/<place>/<id>` | One thing beside its list, for example `#/brief/c-311` or `#/find/m-55210` |
+| `#/<place>/write`, `#/<place>/write/<id>` | A new mail, a reply (`t-42`) or a draft (`d-7`) |
+
+An address of the old client, for example `#/mail/m-55210`, opens the page of the same thing.
+The Mac app and older bookmarks use these addresses.
 
 Mail text is data. The client shows it as text and never renders the HTML of a
-mail. The open count stays in the storage of the browser.
+mail.

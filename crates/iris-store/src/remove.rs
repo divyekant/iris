@@ -90,7 +90,7 @@ impl Store {
     }
 
     fn removal(conn: &mut Connection, address: &str, only: Option<i64>, now: i64) -> Result<i64> {
-        let tx = conn.transaction()?;
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let id = (|| -> Result<i64> {
             let tx = &tx;
             let row: Option<(i64, Option<String>)> = tx

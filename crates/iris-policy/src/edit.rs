@@ -246,10 +246,18 @@ fn change_locked(
 /// on disk that the person did not confirm goes away. The file on disk stays
 /// as a copy (`policy.toml.saved-<seconds>`), so that no edit is lost. At the
 /// first start there is no active text, so no file stays.
-pub fn discard(store: &Store) -> Result<Discarded> {
+///
+/// `seen` is the [`crate::file_mark`] of the file that the person saw.
+/// Another file stays, and gives [`Discarded::FileChanged`].
+pub fn discard(store: &Store, seen: &str) -> Result<Discarded> {
     let lock = store.backup_lock()?;
     // The write transaction keeps a confirmation or a change out.
     store.write(|tx| {
+        // First, so that no answer says that a file went away that the person
+        // did not see.
+        if crate::file_mark(store.dir()).as_deref() != Some(seen) {
+            return Ok(Discarded::FileChanged);
+        }
         let active = active(tx)?;
         match check(tx, store.dir())? {
             Checked::Ok(l) if Some(&l.sha256) == active.sha256.as_ref() => {
@@ -262,7 +270,13 @@ pub fn discard(store: &Store) -> Result<Discarded> {
             Some(v) => crate::version_text(tx, v)?,
             None => None,
         };
-        let w = store.write_policy(&lock, PolicyExpect::Any, text.as_deref().map(str::as_bytes))?;
+        // The write compares the file one more time, after it moved it aside.
+        // So a file that comes after this read stays too.
+        let expect = match seen {
+            "missing" => PolicyExpect::Missing,
+            sha => PolicyExpect::Sha256(sha),
+        };
+        let w = store.write_policy(&lock, expect, text.as_deref().map(str::as_bytes))?;
         Ok(if w.done {
             Discarded::Done { saved: w.saved }
         } else {

@@ -27,12 +27,15 @@
 //! time is linear in the size of the message. The largest use is a PDF of
 //! 10 MiB with one decompressed stream of at most 4 MiB.
 
+mod files;
 mod glyphs;
 mod html;
 mod mime;
 mod pdf;
 mod quote;
 mod url;
+
+pub use files::{file_name, files, FileBytes, FilePart, Files, FILE_NAME_LIMIT, OUTLINE_LIMIT};
 
 use std::borrow::Cow;
 
@@ -680,6 +683,57 @@ struct Walker<'a> {
     links_only: bool,
 }
 
+/// What the MIME fields of one part say.
+struct Head {
+    /// In lower case. `text/plain` with no type.
+    mime_type: String,
+    /// The disposition is `attachment`.
+    attachment: bool,
+    name: Option<String>,
+    charset: Option<String>,
+    enc: Encoding,
+}
+
+/// Read the MIME fields of a part. The clean text and the list of the files
+/// both use it, so they agree on each part.
+fn head(part: MessagePart<'_>) -> Head {
+    let ct_field = field(part, HeaderName::ContentType).map(|v| HeaderForm::ContentType.parse(v));
+    let ct = ct_field.as_ref().and_then(|f| f.value().as_content_type());
+    let disp_field =
+        field(part, HeaderName::ContentDisposition).map(|v| HeaderForm::ContentType.parse(v));
+    let disp = disp_field
+        .as_ref()
+        .and_then(|f| f.value().as_content_type());
+    let mime_type = match ct.as_ref().and_then(|c| Some((c.ctype(), c.subtype()?))) {
+        Some((t, s)) => format!("{t}/{s}").to_ascii_lowercase(),
+        None => "text/plain".to_string(),
+    };
+    let attachment = disp.as_ref().is_some_and(|d| d.is_attachment());
+    let name = disp
+        .as_ref()
+        .and_then(|d| d.attribute("filename"))
+        .or_else(|| ct.as_ref()?.attribute("name"))
+        .map(str::to_string);
+    let charset = ct
+        .as_ref()
+        .and_then(|c| c.attribute("charset"))
+        .map(str::to_string);
+    let cte = field(part, HeaderName::ContentTransferEncoding)
+        .map(|v| String::from_utf8_lossy(v).trim().to_ascii_lowercase());
+    let enc = match cte.as_deref() {
+        Some("base64") => Encoding::Base64,
+        Some("quoted-printable") => Encoding::QuotedPrintable,
+        _ => Encoding::None,
+    };
+    Head {
+        mime_type,
+        attachment,
+        name,
+        charset,
+        enc,
+    }
+}
+
 impl<'a> Walker<'a> {
     fn entity(&mut self, part: MessagePart<'a>, depth: usize) {
         self.parts += 1;
@@ -693,35 +747,13 @@ impl<'a> Walker<'a> {
             self.cut = true;
             self.links.cut = true;
         }
-        let ct_field =
-            field(part, HeaderName::ContentType).map(|v| HeaderForm::ContentType.parse(v));
-        let ct = ct_field.as_ref().and_then(|f| f.value().as_content_type());
-        let disp_field =
-            field(part, HeaderName::ContentDisposition).map(|v| HeaderForm::ContentType.parse(v));
-        let disp = disp_field
-            .as_ref()
-            .and_then(|f| f.value().as_content_type());
-        let mime_type = match ct.as_ref().and_then(|c| Some((c.ctype(), c.subtype()?))) {
-            Some((t, s)) => format!("{t}/{s}").to_ascii_lowercase(),
-            None => "text/plain".to_string(),
-        };
-        let attachment = disp.as_ref().is_some_and(|d| d.is_attachment());
-        let name = disp
-            .as_ref()
-            .and_then(|d| d.attribute("filename"))
-            .or_else(|| ct.as_ref()?.attribute("name"))
-            .map(str::to_string);
-        let charset = ct
-            .as_ref()
-            .and_then(|c| c.attribute("charset"))
-            .map(str::to_string);
-        let cte = field(part, HeaderName::ContentTransferEncoding)
-            .map(|v| String::from_utf8_lossy(v).trim().to_ascii_lowercase());
-        let enc = match cte.as_deref() {
-            Some("base64") => Encoding::Base64,
-            Some("quoted-printable") => Encoding::QuotedPrintable,
-            _ => Encoding::None,
-        };
+        let Head {
+            mime_type,
+            attachment,
+            name,
+            charset,
+            enc,
+        } = head(part);
         if let Some(sub) = mime_type
             .strip_prefix("multipart/")
             // A named multipart (for example a saved web page) is a file.
@@ -1125,15 +1157,17 @@ fn qp_chunk_end(body: &[u8], start: usize) -> usize {
     safe.unwrap_or(limit)
 }
 
+/// The base64 characters of one chunk, a multiple of 4.
+const B64_CHUNK: usize = 64 * 1024;
+
 /// Decode base64 and give the bytes to `f`, in parts. The `mail-parser`
 /// decoder allocates 3/4 of its input, white space too. So it gets only the
 /// alphabet and the padding, in chunks of 64 KiB (a multiple of 4).
 fn base64_chunks(input: &[u8], mut f: impl FnMut(&[u8])) {
-    const CHUNK: usize = 64 * 1024;
-    let mut chunk = Vec::with_capacity(input.len().min(CHUNK));
+    let mut chunk = Vec::with_capacity(input.len().min(B64_CHUNK));
     for &b in input.iter().filter(|&&b| mime::is_b64(b) || b == b'=') {
         chunk.push(b);
-        if chunk.len() == CHUNK {
+        if chunk.len() == B64_CHUNK {
             f(&Encoding::Base64.decode(&chunk));
             chunk.clear();
         }

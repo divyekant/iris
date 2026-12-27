@@ -133,6 +133,11 @@ pub enum Command {
     Ask {
         /// The question, at most 2000 characters.
         question: String,
+        /// A short answer that the person can press, at most 24 characters.
+        /// Give it one or two times. The person can always write another
+        /// answer.
+        #[arg(long = "option", value_name = "ANSWER")]
+        options: Vec<String>,
     },
     /// In a job workspace: the job is complete. The session ends, and Iris
     /// removes the mail files of the workspace. A verb of a session only.
@@ -828,6 +833,7 @@ pub fn run(cli: Cli) -> Result<(), socket::Failure> {
             status: status.as_deref(),
             kind: kind.as_deref(),
             before: before.as_deref(),
+            latest: false,
         };
         print!(
             "{}",
@@ -1008,10 +1014,13 @@ fn session_run(path: &std::path::Path, c: &Command) -> Result<(), socket::Failur
         );
         return Ok(());
     }
-    if let Command::Ask { question } = c {
+    if let Command::Ask { question, options } = c {
         // The ask ends this session: after a lost answer, `iris status` in
         // a new session, or the job page, shows the state of the job.
-        let args = serde_json::json!({ "question": question });
+        let mut args = serde_json::json!({ "question": question });
+        if !options.is_empty() {
+            args["options"] = options.clone().into();
+        }
         let r = socket::request_at(path, "ask", args, socket::ANSWER_WAIT, "iris status")
             .map_err(unreachable)?;
         println!(
@@ -1454,6 +1463,7 @@ fn mcp(dir: PathBuf) -> Result<(), String> {
                     status: status.as_deref(),
                     kind: kind.as_deref(),
                     before: before.as_deref(),
+                    latest: false,
                 };
                 match open() {
                     Err(e) => Outcome::fail(socket::code::ERROR, e),
@@ -2600,11 +2610,11 @@ pub fn app(store: Arc<Store>, auth: Arc<iris_api::Auth>) -> axum::Router {
     let model_store = store.clone();
     let connect: iris_api::Connect = Arc::new(move |row| cost::connect(&model_store, row));
     // The API routes come before the fallback of the web client.
-    let run: iris_api::RunJob = Arc::new(|job| {
+    let run: iris_api::RunJob = Arc::new(|job, limit, unstarted| {
         sessions::SESSIONS
             .get()
             .ok_or("the sessions of the engine did not start")?
-            .run(job, iris_agent::AGENT)
+            .run_api(job, limit, unstarted)
     });
     iris_api::router_with_engine(store, auth, connect, run).merge(iris_web::router())
 }

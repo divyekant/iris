@@ -74,7 +74,7 @@ pub fn jobs(store: &Store, model: Option<&str>, limit: Option<&str>) -> Result<S
 
 /// `iris job limit`.
 pub fn set_job_limit(store: &Store, job: i64, limit: &str) -> Result<String, String> {
-    iris_setting::jobs::set_limit(store, job, limit)?;
+    iris_setting::jobs::set_limit(store, job, limit, false)?;
     let c = iris_job::cost::job_cost(store, job).map_err(|e| e.to_string())?;
     Ok(format!(
         "{}: the limit is {} USD. {} USD is left.",

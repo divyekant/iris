@@ -1325,6 +1325,7 @@ fn a_press_of_send_wakes_the_waiting_thread() {
             key: "key-wake-000000000001",
             flags: &flags,
             draft: None,
+            version: None,
         };
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -1332,7 +1333,7 @@ fn a_press_of_send_wakes_the_waiting_thread() {
             .as_millis() as i64;
         match iris_changeset::write_mail(&s.store, &press, now).unwrap() {
             Ok(_) => break,
-            Err(iris_changeset::Refusal::Flags(f)) => flags = f,
+            Err(iris_changeset::Refusal::Flags { flags: f, .. }) => flags = f,
             Err(other) => panic!("{other:?}"),
         }
     }

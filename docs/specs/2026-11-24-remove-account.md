@@ -348,7 +348,9 @@ engine tick ends the delete.
   not list `removed` accounts.
 - The Accounts page gets a "Remove" control for each account, with a confirm
   step that names the address and says what goes and what stays. The layout
-  is the owner's pick (before/after page).
+  is the owner's pick (before/after page). In the new look
+  (`docs/specs/2026-12-25-new-look.md`), a row opens the page of the account,
+  and "Remove this account" is in "More" there, with the same confirm step.
 
 ## Options not chosen
 

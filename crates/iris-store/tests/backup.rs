@@ -6,7 +6,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use iris_store::{Body, Cleaned, Error, NewMessage, PolicyExpect, Store, GONE_KEEP_MS};
+use iris_store::{
+    file_sha256, Body, Cleaned, Error, NewMessage, PolicyExpect, Store, GONE_KEEP_MS,
+};
 use rusqlite::Connection;
 
 const NOW: i64 = 1_800_000_000_000;
@@ -314,7 +316,7 @@ fn a_backup_restores_to_a_new_folder_with_secrets_and_policy() {
     store
         .write_policy(
             &lock,
-            PolicyExpect::Any,
+            PolicyExpect::Missing,
             Some(b"[rules]\nsend = \"hold\"\n"),
         )
         .unwrap();
@@ -370,7 +372,7 @@ fn the_policy_write_waits_for_a_backup() {
     let s = Arc::clone(&store);
     let writer = std::thread::spawn(move || {
         let lock = s.backup_lock().unwrap();
-        s.write_policy(&lock, PolicyExpect::Any, Some(b"v2"))
+        s.write_policy(&lock, PolicyExpect::Missing, Some(b"v2"))
             .unwrap()
     });
     std::thread::sleep(Duration::from_millis(200));
@@ -479,9 +481,13 @@ fn a_policy_write_never_loses_a_file_text() {
 
     // Each discard keeps its own copy.
     fs::write(&path, b"edit a").unwrap();
-    let a = write(PolicyExpect::Any, Some(b"v2"));
+    let sha = file_sha256(&path).unwrap();
+    let a = write(PolicyExpect::Sha256(&sha), Some(b"v2"));
     fs::write(&path, b"edit b").unwrap();
-    let b = write(PolicyExpect::Any, None);
+    assert!(!write(PolicyExpect::Sha256(&sha), None).done);
+    assert_eq!(fs::read(&path).unwrap(), b"edit b");
+    let sha = file_sha256(&path).unwrap();
+    let b = write(PolicyExpect::Sha256(&sha), None);
     assert!(a.done && b.done);
     assert_ne!(a.saved, b.saved);
     assert_eq!(fs::read(a.saved.unwrap()).unwrap(), b"edit a");
@@ -496,12 +502,15 @@ fn a_save_through_an_open_file_is_never_lost() {
     // at policy.toml. An editor can hold that file open and save into it
     // after the check, so its content must stay reachable by a name.
     use std::io::{Seek, Write};
-    let cases: [(PolicyExpect, Option<&[u8]>); 6] = [
+    // The hash of "old".
+    let old = "cba06b5736faf67e54b07b561eae94395e774c517a7d910a54369e1263ccfbd4";
+    let cases: [(PolicyExpect, Option<&[u8]>); 7] = [
         (PolicyExpect::Text(b"old"), Some(b"new")),
         (PolicyExpect::Text(b"other"), Some(b"new")),
         (PolicyExpect::Missing, Some(b"new")),
-        (PolicyExpect::Any, Some(b"new")),
-        (PolicyExpect::Any, None),
+        (PolicyExpect::Sha256(old), Some(b"new")),
+        (PolicyExpect::Sha256(old), None),
+        (PolicyExpect::Sha256("0"), Some(b"new")),
         (PolicyExpect::Text(b"old"), None),
     ];
     for (i, (expect, text)) in cases.into_iter().enumerate() {
@@ -536,9 +545,10 @@ fn a_write_after_a_crash_never_truncates_the_policy_file() {
     fs::write(&path, b"v1").unwrap();
     fs::hard_link(&path, dir.0.join("policy.toml.tmp")).unwrap();
     fs::write(&path, b"edit").unwrap();
+    let sha = file_sha256(&path).unwrap();
     for (expect, text) in [
         (PolicyExpect::Text(b"v1"), Some(&b"v2"[..])),
-        (PolicyExpect::Any, Some(&b"v2"[..])),
+        (PolicyExpect::Sha256(&sha), Some(&b"v2"[..])),
     ] {
         store.write_policy(&lock, expect, text).unwrap();
         let files = policy_files(&dir.0);

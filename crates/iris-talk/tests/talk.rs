@@ -280,7 +280,7 @@ fn a_thread_with_replies_is_one_talk_without_quoted_text() {
     assert_eq!(doc["title"], "Dinner on Thursday?");
     assert_eq!(doc["role"], "direct");
     assert_eq!(doc["your_turn"], true);
-    assert_eq!(doc["new"], 3, "never viewed");
+    assert_eq!(doc["new"], 1, "the mail after your reply");
     assert_eq!(doc["status"], "active");
     assert_eq!(doc["derived"]["rule"], "thread");
     assert_eq!(doc["participants"].as_array().unwrap().len(), 2);
@@ -479,6 +479,46 @@ fn services_hostile_mail_and_drafts_do_not_make_a_talk() {
         ..M::default()
     });
     check(&v, &b.talk("x", NOW).unwrap());
+}
+
+/// Your own mail says that you saw what came before it: `new` counts only the
+/// mails after it, also when Iris never showed the thread.
+#[test]
+fn your_reply_leaves_nothing_new() {
+    let b = Box_::new("answered");
+    let v = validator();
+    let mut at = NOW - 9 * DAY;
+    let mut put = |id: &'static str, mine: bool| {
+        at += DAY;
+        let from = if mine {
+            ("Me", OWNER)
+        } else {
+            M::default().from
+        };
+        let labels: &[&str] = if mine { &["SENT"] } else { &["INBOX"] };
+        b.put(M {
+            id,
+            at,
+            from,
+            labels,
+            ..M::default()
+        });
+        let doc = b.talk("t1", NOW).unwrap();
+        check(&v, &doc);
+        doc["new"].as_i64().unwrap()
+    };
+    let new: Vec<i64> = [
+        ("a", false),
+        ("b", false),
+        ("c", true),
+        ("d", false),
+        ("e", true),
+        ("f", true),
+    ]
+    .into_iter()
+    .map(|(id, mine)| put(id, mine))
+    .collect();
+    assert_eq!(new, [1, 2, 0, 1, 0, 0]);
 }
 
 #[test]

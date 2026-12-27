@@ -122,7 +122,16 @@ pub fn definitions() -> Value {
     all.push(tool(
         "ask",
         "End this session with one question to the person. Iris starts a new session with the answer.",
-        json!({ "question": text("The question, at most 2000 characters.") }),
+        json!({
+            "question": text("The question, at most 2000 characters."),
+            "options": {
+                "type": "array",
+                "items": { "type": "string", "minLength": 1, "maxLength": 24 },
+                "minItems": 1,
+                "maxItems": 2,
+                "description": "One or two short answers that the person can press, for example \"Ask Brightline\". Each says what you do then. The person can always write another answer.",
+            },
+        }),
         &["question"],
     ));
     all.push(tool(
@@ -606,15 +615,31 @@ mod tests {
                 "show" => Some(&["id!"]),
                 "list" => Some(&["form"]),
                 "wait" => Some(&["until!", "reply", "why"]),
-                "ask" => Some(&["question!"]),
+                "ask" => Some(&["question!", "options*"]),
                 "done" => Some(&["why"]),
                 _ => None,
             };
             let may = fields.map(|fields| {
-                let known = |k: &String| fields.iter().any(|f| f.trim_end_matches(['!', '#']) == k);
+                let known = |k: &String| {
+                    fields
+                        .iter()
+                        .any(|f| f.trim_end_matches(['!', '#', '*']) == k)
+                };
                 input.keys().all(known)
                     && fields.iter().all(|f| {
-                        let v = input.get(f.trim_end_matches(['!', '#']));
+                        let v = input.get(f.trim_end_matches(['!', '#', '*']));
+                        if f.ends_with('*') {
+                            return v.is_none_or(|v| {
+                                v.as_array().is_some_and(|a| {
+                                    (1..=2).contains(&a.len())
+                                        && a.iter().all(|o| {
+                                            o.as_str().is_some_and(|o| {
+                                                (1..=24).contains(&o.chars().count())
+                                            })
+                                        })
+                                })
+                            });
+                        }
                         match (v, f.ends_with('#')) {
                             (None, _) => !f.ends_with('!'),
                             (Some(v), false) => v.is_string(),

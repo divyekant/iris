@@ -6,8 +6,8 @@ use iris_store::Store;
 
 use crate::{check_access, hosted_row, input, no_key, parse_usd, stored_key, Error, Field, Result};
 
-/// A limit from its text in USD, 0.01 to 100.
-fn limit(text: &str) -> Result<i64> {
+/// A limit from its text in USD, 0.01 to 100, in millionths of a USD.
+pub fn limit(text: &str) -> Result<i64> {
     let micro =
         parse_usd(text, LIMIT_MAX as u64 / 1_000_000).or_else(|e| input(Field::Limit, e))? as i64;
     match micro >= LIMIT_MIN {
@@ -43,9 +43,14 @@ pub fn change(store: &Store, model: Option<&str>, usd: Option<&str>) -> Result<O
     Ok(unchecked)
 }
 
-/// Sets the limit of one job.
-pub fn set_limit(store: &Store, job: i64, usd: &str) -> Result<()> {
-    cost::set_limit(store, job, limit(usd)?).map_err(job_error)
+/// Sets the limit of one job. `unstarted`: only if no agent had the job yet.
+pub fn set_limit(store: &Store, job: i64, usd: &str, unstarted: bool) -> Result<()> {
+    let set = if unstarted {
+        cost::set_first_limit
+    } else {
+        cost::set_limit
+    };
+    set(store, job, limit(usd)?).map_err(job_error)
 }
 
 fn job_error(e: iris_job::Error) -> Error {

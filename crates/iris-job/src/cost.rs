@@ -122,23 +122,53 @@ pub fn job_cost_in(c: &Connection, job: i64) -> Result<JobCost> {
 /// Set the limit of one job. It can be below the cost so far: then no call
 /// starts.
 pub fn set_limit(store: &Store, job: i64, limit: i64) -> Result<()> {
+    transaction(store, |c| set_limit_in(c, job, limit))
+}
+
+/// [`set_limit`] for a job that no agent had yet ([`crate::unstarted_in`]).
+pub fn set_first_limit(store: &Store, job: i64, limit: i64) -> Result<()> {
     transaction(store, |c| {
-        get_in(c, job)?;
-        c.execute(
-            "INSERT INTO job_limit (job_id, limit_micro_usd) VALUES (?1, ?2)
-             ON CONFLICT (job_id) DO UPDATE SET limit_micro_usd = excluded.limit_micro_usd",
-            params![job, limit],
-        )?;
-        Ok(())
+        crate::unstarted_in(c, job)?;
+        set_limit_in(c, job, limit)
     })
+}
+
+fn set_limit_in(c: &Connection, job: i64, limit: i64) -> Result<()> {
+    get_in(c, job)?;
+    c.execute(
+        "INSERT INTO job_limit (job_id, limit_micro_usd) VALUES (?1, ?2)
+         ON CONFLICT (job_id) DO UPDATE SET limit_micro_usd = excluded.limit_micro_usd",
+        params![job, limit],
+    )?;
+    Ok(())
 }
 
 /// Register an API session of `agent` on `job` with the model of the setting
 /// ([`crate::register`]). The job keeps the default limit of now, if it has no
 /// limit. Gives the session and its model.
 pub fn register_api(store: &Store, job: i64, agent: &str, now_ms: i64) -> Result<(i64, String)> {
+    register_api_limit(store, job, agent, None, false, now_ms)
+}
+
+/// [`register_api`] with the limit that the person saw at the start. If the
+/// session cannot start, the limit of the job stays as it was. `unstarted`:
+/// only if no agent had the job yet ([`crate::unstarted_in`]).
+pub fn register_api_limit(
+    store: &Store,
+    job: i64,
+    agent: &str,
+    limit: Option<i64>,
+    unstarted: bool,
+    now_ms: i64,
+) -> Result<(i64, String)> {
     transaction(store, |c| {
+        if unstarted {
+            crate::unstarted_in(c, job)?;
+        }
         let session = register_in(c, job, agent, now_ms)?;
+        if let Some(limit) = limit {
+            set_limit_in(c, job, limit)?;
+        }
         let set = setting_in(c)?;
         c.execute(
             "INSERT OR IGNORE INTO job_limit (job_id, limit_micro_usd) VALUES (?1, ?2)",

@@ -89,6 +89,15 @@ impl Fields {
         }
     }
 
+    /// True or false. False when the body does not have it.
+    fn flag(&mut self, name: &str) -> Result<bool, Refusal> {
+        match self.0.remove(name) {
+            None => Ok(false),
+            Some(Value::Bool(b)) => Ok(b),
+            Some(_) => Err(refuse(name, "is not true or false")),
+        }
+    }
+
     fn need(&mut self, name: &str) -> Result<String, Refusal> {
         self.text(name)?.ok_or_else(|| refuse(name, "is missing"))
     }
@@ -258,11 +267,12 @@ pub(crate) async fn job_limit(
     Path(id): Path<String>,
     b: Input,
 ) -> Answer {
-    let limit = Fields::read(b, &["limit_usd"])?.need("limit_usd")?;
+    let mut b = Fields::read(b, &["limit_usd", "unstarted"])?;
+    let (limit, unstarted) = (b.need("limit_usd")?, b.flag("unstarted")?);
     let Some(row) = crate::job_row(&s, &id)? else {
         return Ok(crate::not_found());
     };
-    setting::jobs::set_limit(&s, row, &limit)?;
+    setting::jobs::set_limit(&s, row, &limit, unstarted)?;
     Ok(crate::get_job(State(s), Path(id)).await?)
 }
 

@@ -1434,6 +1434,42 @@ impl Box {
             .unwrap()
     }
 
+    /// Each changed message of a ledger row, and if it is back.
+    fn back(&self, ledger: i64) -> Vec<(i64, bool)> {
+        self.store
+            .read(|c| {
+                let mut st = c.prepare(
+                    "SELECT message_id, back FROM ledger_message_back
+                     WHERE ledger_id = ?1 AND done = 1 ORDER BY message_id",
+                )?;
+                let rows = st.query_map([ledger], |r| Ok((r.get(0)?, r.get(1)?)))?;
+                Ok(rows.collect::<Result<_, _>>()?)
+            })
+            .unwrap()
+    }
+
+    fn undo_part(&self, ledger: i64, ms: &[i64]) -> iris_apply::Result<Vec<i64>> {
+        iris_apply::undo_messages(&self.store, ledger, ms, now())
+    }
+
+    fn gone(&self, m: i64) {
+        self.store
+            .write(|tx| Ok(tx.execute("UPDATE message SET gone_at = 1 WHERE id = ?1", [m])?))
+            .unwrap();
+    }
+
+    fn changesets(&self) -> i64 {
+        self.store
+            .read(|c| Ok(c.query_row("SELECT count(*) FROM changeset", [], |r| r.get(0))?))
+            .unwrap()
+    }
+
+    fn has(&self, m: i64, label: &str) -> bool {
+        let at_gmail = self.gmail_labels(m);
+        assert_eq!(self.mirror_labels(m), at_gmail);
+        at_gmail.contains(&label.to_string())
+    }
+
     /// Make the undo of the entry of `action`, and apply each of its
     /// actions. Gives the outcomes.
     fn undo(&self, action: i64) -> Vec<Outcome> {
@@ -2349,8 +2385,10 @@ fn a_later_entry_blocks_the_older_undo_after_a_failed_undo() {
 /// stands if no undo of it that changed the message back stands, so an
 /// undo of an undo makes a change stand again. The test keeps its own model
 /// of each entry, undoes entries and undo entries in random order, and
-/// compares Gmail with the model. No `trash`: the 100-action test covers
-/// its undo.
+/// compares Gmail with the model. One half of the undos take back a part of
+/// the entry (card R6-42): a message is back when an undo of its entry that
+/// changed it stands, and no undo changes a message that is back. No
+/// `trash`: the 100-action test covers its undo.
 #[test]
 fn an_undo_in_any_order_changes_only_a_free_message() {
     let b = setup("undo-any-order", 30, Some(APPLY_POLICY));
@@ -2385,6 +2423,8 @@ fn an_undo_in_any_order_changes_only_a_free_message() {
         /// The index of the entry that this entry undoes.
         target: Option<usize>,
         undone: bool,
+        /// The entry had a part undo.
+        parted: bool,
     }
     fn stands(e: usize, m: i64, entries: &[Entry]) -> bool {
         entries[e].changed.contains(&m)
@@ -2401,12 +2441,37 @@ fn an_undo_in_any_order_changes_only_a_free_message() {
         false
     }
     let mut entries: Vec<Entry> = Vec::new();
-    let (mut undos, mut nested) = (0, 0);
-    for step in 0..160 {
+    // An undo of the entry changed the message, and stands.
+    fn back(e: usize, m: i64, entries: &[Entry]) -> bool {
+        (e + 1..entries.len()).any(|u| entries[u].target == Some(e) && stands(u, m, entries))
+    }
+    let (mut undos, mut nested, mut parts, mut noops) = (0, 0, 0, 0);
+    for step in 0..240 {
         let open: Vec<usize> = (0..entries.len()).filter(|&e| !entries[e].undone).collect();
         if !open.is_empty() && next(3) == 0 {
             let o = open[next(open.len() as u64) as usize];
             let (label, add) = change(entries[o].verb);
+            let part: Option<Vec<i64>> = (next(2) == 0).then(|| {
+                let all = &entries[o].changed;
+                let from = next(all.len() as u64) as usize;
+                let to = from + 1 + next((all.len() - from) as u64) as usize;
+                all[from..to].to_vec()
+            });
+            let entry = b.entry(entries[o].action);
+            let left = |ms: &[i64]| ms.iter().any(|&m| !back(o, m, &entries));
+            if let Some(p) = &part {
+                parts += 1;
+                if !left(p) {
+                    noops += 1;
+                    let none = iris_apply::undo_messages(&b.store, entry, p, now()).unwrap();
+                    assert_eq!(none, [0i64; 0], "step {step}: each message is back");
+                    continue;
+                }
+            } else if !left(&entries[o].changed) {
+                // An undo of an undo of a part brought the last message back.
+                assert!(iris_apply::undo(&b.store, entry, now()).is_err());
+                continue;
+            }
             let before: Vec<Vec<String>> = pool.iter().map(|&m| b.gmail_labels(m)).collect();
             let expected: Vec<Vec<String>> = pool
                 .iter()
@@ -2417,7 +2482,9 @@ fn an_undo_in_any_order_changes_only_a_free_message() {
                             && entries[l].target.is_none_or(|t| t < o)
                             && stands(l, m, &entries)
                     });
-                    let free = entries[o].changed.contains(&m) && !blocked;
+                    let free = part.as_ref().unwrap_or(&entries[o].changed).contains(&m)
+                        && !back(o, m, &entries)
+                        && !blocked;
                     let has = before[k].iter().any(|l| l == label);
                     let mut l = before[k].clone();
                     // The undo changes only a message in the post state.
@@ -2432,7 +2499,11 @@ fn an_undo_in_any_order_changes_only_a_free_message() {
                     l
                 })
                 .collect();
-            let actions = iris_apply::undo(&b.store, b.entry(entries[o].action), now()).unwrap();
+            let actions = match &part {
+                Some(p) => iris_apply::undo_messages(&b.store, entry, p, now()),
+                None => iris_apply::undo(&b.store, entry, now()),
+            }
+            .unwrap();
             assert_eq!(actions.len(), 1);
             applied(b.apply(actions[0]));
             let mut changed = Vec::new();
@@ -2449,13 +2520,7 @@ fn an_undo_in_any_order_changes_only_a_free_message() {
             }
             // An undo that changed no message keeps its entry open
             // (decision D18, issue #463).
-            let undone = !changed.is_empty();
-            assert_eq!(
-                b.state(entries[o].action).0 == "undone",
-                undone,
-                "step {step}: the state of entry {o}"
-            );
-            entries[o].undone = undone;
+            let some = !changed.is_empty();
             undos += 1;
             if entries[o].target.is_some() {
                 nested += 1;
@@ -2468,11 +2533,35 @@ fn an_undo_in_any_order_changes_only_a_free_message() {
                     changed,
                     target: Some(o),
                     undone: false,
+                    parted: false,
                 });
+            }
+            for (k, &m) in entries[o].changed.iter().enumerate() {
+                assert_eq!(
+                    b.back(entry)[k],
+                    (m, back(o, m, &entries)),
+                    "step {step}: message {m} of entry {o}"
+                );
+            }
+            // An entry that had a part undo is undone when each message is back.
+            entries[o].parted |= part.is_some();
+            let undone = some
+                && (!entries[o].parted || entries[o].changed.iter().all(|&m| back(o, m, &entries)));
+            assert_eq!(
+                b.state(entries[o].action).0 == "undone",
+                undone,
+                "step {step}: the state of entry {o}"
+            );
+            entries[o].undone = undone;
+            // The same press again: nothing to do, also for an undone entry.
+            if let Some(p) = part.filter(|p| p.iter().all(|&m| back(o, m, &entries))) {
+                noops += 1;
+                let none = iris_apply::undo_messages(&b.store, entry, &p, now()).unwrap();
+                assert_eq!(none, [0i64; 0], "step {step}: the same press again");
             }
         } else {
             let verb = ["archive", "inbox", "read", "unread"][next(4) as usize];
-            let mut ms: Vec<i64> = (0..=next(3))
+            let mut ms: Vec<i64> = (0..=next(5))
                 .map(|_| pool[next(pool.len() as u64) as usize])
                 .collect();
             ms.sort();
@@ -2494,13 +2583,14 @@ fn an_undo_in_any_order_changes_only_a_free_message() {
                     changed,
                     target: None,
                     undone: false,
+                    parted: false,
                 });
             }
         }
     }
     assert!(
-        undos >= 30 && nested >= 5,
-        "{undos} undos, {nested} of undo entries"
+        undos >= 30 && nested >= 5 && parts >= 20 && noops >= 3,
+        "{undos} undos, {nested} of undo entries, {parts} parts, {noops} with nothing to do"
     );
 }
 
@@ -2767,4 +2857,352 @@ fn stop_waits_for_the_apply_lock() {
     assert!(!s.busy);
     assert!(start.elapsed() >= std::time::Duration::from_millis(300));
     holder.join().unwrap();
+}
+
+/// Card R6-42: one message of a change comes back, the others keep their
+/// undo, and the entry is undone after the last one.
+#[test]
+fn a_part_undo_takes_back_one_message() {
+    let b = setup("part-one", 60, Some(APPLY_POLICY));
+    let ms = b.messages(IN_INBOX, 3);
+    let a = b.approved("archive", &ms, PERSON);
+    applied(b.apply(a));
+    let entry = b.entry(a);
+    for (i, &m) in ms.iter().enumerate() {
+        assert_eq!(b.entry_state(entry), ("applied".into(), None));
+        let actions = b.undo_part(entry, &[m]).unwrap();
+        let c = applied(b.apply(actions[0]));
+        assert_eq!((c.changed, c.unchanged), (1, 0));
+        b.check_document(actions[0]);
+        for (k, &other) in ms.iter().enumerate() {
+            assert_eq!(b.has(other, "INBOX"), k <= i, "message {k} after undo {i}");
+        }
+        if i == 2 {
+            let by = b.entry(actions[0]);
+            assert_eq!(b.entry_state(entry), ("undone".into(), Some(by)));
+        }
+    }
+    assert_eq!(b.state(a).0, "undone");
+}
+
+/// The same press two times, in the open undo, after it, and after the
+/// entry is undone: one undo, and nothing more is written.
+#[test]
+fn a_second_part_undo_of_a_mail_writes_nothing() {
+    let b = setup("part-again", 60, Some(APPLY_POLICY));
+    let ms = b.messages(IN_INBOX, 2);
+    let a = b.approved("archive", &ms, PERSON);
+    applied(b.apply(a));
+    let entry = b.entry(a);
+    let none = |ms: &[i64]| {
+        let n = b.changesets();
+        assert!(b.undo_part(entry, ms).unwrap().is_empty());
+        assert_eq!(b.changesets(), n);
+    };
+    let first = b.undo_part(entry, &[ms[0], ms[0]]).unwrap();
+    assert_eq!(first.len(), 1);
+    none(&ms[..1]);
+    applied(b.apply(first[0]));
+    none(&ms[..1]);
+    // The message that is back leaves the new part.
+    let rest = b.undo_part(entry, &ms).unwrap();
+    let c = applied(b.apply(rest[0]));
+    assert_eq!((c.changed, c.unchanged), (1, 0));
+    assert_eq!(b.entry_state(entry).0, "undone");
+    none(&ms);
+}
+
+/// Two part undos can be open together, for different messages. A whole
+/// undo is alone.
+#[test]
+fn open_parts_have_no_mail_in_common() {
+    let b = setup("part-open", 60, Some(APPLY_POLICY));
+    let ms = b.messages(IN_INBOX, 3);
+    let a = b.approved("archive", &ms, PERSON);
+    applied(b.apply(a));
+    let entry = b.entry(a);
+    let one = b.undo_part(entry, &ms[..1]).unwrap();
+    // The part of the second undo has only the message with no open undo.
+    let two = b.undo_part(entry, &ms[..2]).unwrap();
+    assert_eq!(applied(b.apply(two[0])).changed, 1);
+    let three = b.undo_part(entry, &ms[2..]).unwrap();
+    applied(b.apply(three[0]));
+    // The first undo is still open, so the entry is not undone.
+    assert_eq!(b.entry_state(entry).0, "applied");
+    applied(b.apply(one[0]));
+    assert_eq!(b.entry_state(entry).0, "undone");
+    assert!(ms.iter().all(|&m| b.has(m, "INBOX")));
+
+    // A whole undo while a part is open takes the rest. After it, an open
+    // undo has each message, so one more is refused.
+    let a = b.approved("archive", &ms, PERSON);
+    applied(b.apply(a));
+    let entry = b.entry(a);
+    let one = b.undo_part(entry, &ms[..1]).unwrap();
+    let rest = iris_apply::undo(&b.store, entry, now()).unwrap();
+    let refused = iris_apply::undo(&b.store, entry, now());
+    assert!(matches!(refused, Err(Error::Undo(_))));
+    assert_eq!(applied(b.apply(rest[0])).changed, 2);
+    assert_eq!(applied(b.apply(one[0])).changed, 1);
+    assert_eq!(b.entry_state(entry).0, "undone");
+
+    // While a whole undo is open, a part has nothing to do.
+    let a = b.approved("archive", &ms, PERSON);
+    applied(b.apply(a));
+    let whole = iris_apply::undo(&b.store, b.entry(a), now()).unwrap();
+    assert!(b.undo_part(b.entry(a), &ms[..1]).unwrap().is_empty());
+    applied(b.apply(whole[0]));
+
+    // The store refuses what `undo_messages` never writes: a second open
+    // undo with a message of the first, a message that the entry did not
+    // change, and a change of the part after the link.
+    let a = b.approved("archive", &ms[..2], PERSON);
+    applied(b.apply(a));
+    let entry = b.entry(a);
+    let open = b.undo_part(entry, &ms[..1]).unwrap();
+    let link = |parts: &[i64]| {
+        b.store.write(|tx| {
+            tx.execute(
+                "INSERT INTO changeset(author_kind, created_at) VALUES ('person', 0)",
+                [],
+            )?;
+            tx.execute(
+                "INSERT INTO changeset_action(changeset_id, revision, n, verb, targets, args)
+                 VALUES (?1, 1, 1, 'inbox', ?2, '{}')",
+                params![
+                    tx.last_insert_rowid(),
+                    format!("{{\"ledger\":[\"l-{entry}\"]}}")
+                ],
+            )?;
+            let action = tx.last_insert_rowid();
+            for m in parts {
+                tx.execute(
+                    "INSERT INTO ledger_undo_part(action_id, message_id) VALUES (?1, ?2)",
+                    [action, *m],
+                )?;
+            }
+            tx.execute(
+                "INSERT INTO ledger_undo(action_id, ledger_id, step) VALUES (?1, ?2, 1)",
+                [action, entry],
+            )?;
+            Ok(())
+        })
+    };
+    assert!(link(&ms[..1]).is_err(), "the message has an open undo");
+    assert!(link(&[]).is_err(), "a whole undo");
+    assert!(link(&ms[2..]).is_err(), "not a message of the entry");
+    link(&ms[1..2]).unwrap();
+    for sql in [
+        "INSERT INTO ledger_undo_part(action_id, message_id) VALUES (?1, 9)",
+        "UPDATE ledger_undo_part SET message_id = 9 WHERE action_id = ?1",
+        "DELETE FROM ledger_undo_part WHERE action_id = ?1",
+    ] {
+        assert!(b.store.write(|tx| Ok(tx.execute(sql, [open[0]])?)).is_err());
+    }
+}
+
+/// What a part undo refuses, with nothing written.
+#[test]
+fn a_part_undo_refuses_other_messages() {
+    let b = setup("part-refuse", 60, Some(APPLY_POLICY));
+    let ms = b.messages(IN_INBOX, 3);
+    let a = b.approved("archive", &ms[..2], PERSON);
+    applied(b.apply(a));
+    let entry = b.entry(a);
+    let n = b.changesets();
+    let refused = |ledger: i64, ms: &[i64]| {
+        assert!(matches!(b.undo_part(ledger, ms), Err(Error::Undo(_))));
+        assert_eq!(b.changesets(), n);
+    };
+    refused(entry, &[]);
+    refused(entry, &ms);
+    refused(entry + 999, &ms[..1]);
+    b.gone(ms[1]);
+    refused(entry, &ms[..2]);
+    // The gone message does not hold the entry open.
+    let one = b.undo_part(entry, &ms[..1]).unwrap();
+    applied(b.apply(one[0]));
+    assert_eq!(b.entry_state(entry).0, "undone");
+    // Gone comes before back: the message has no undo and no answer.
+    b.gone(ms[0]);
+    let n = b.changesets();
+    assert!(matches!(b.undo_part(entry, &ms[..1]), Err(Error::Undo(_))));
+    assert_eq!(b.changesets(), n);
+}
+
+/// The last message goes while its part undo is open: that undo changes
+/// nothing, and the entry is undone, because the other message is back. If
+/// no message came back, the entry keeps its state (decision D18).
+#[test]
+fn a_gone_message_ends_a_part_undone_entry() {
+    let b = setup("part-gone", 60, Some(APPLY_POLICY));
+    let all = b.messages(IN_INBOX, 4);
+    for (back, ms) in [(true, &all[..2]), (false, &all[2..])] {
+        let a = b.approved("archive", ms, PERSON);
+        applied(b.apply(a));
+        let entry = b.entry(a);
+        let one = b.undo_part(entry, &ms[..1]).unwrap()[0];
+        let two = b.undo_part(entry, &ms[1..]).unwrap()[0];
+        if !back {
+            b.gone(ms[0]);
+        }
+        assert_eq!(applied(b.apply(one)).changed, u64::from(back));
+        b.gone(ms[1]);
+        assert_eq!(applied(b.apply(two)).changed, 0);
+        let want = if back { "undone" } else { "applied" };
+        assert_eq!(b.entry_state(entry).0, want, "back: {back}");
+    }
+}
+
+/// The person archives a message again at Gmail after it came back. The
+/// undo of the rest leaves it.
+#[test]
+fn a_whole_undo_leaves_a_mail_that_is_back() {
+    let b = setup("part-rest", 60, Some(APPLY_POLICY));
+    let ms = b.messages(IN_INBOX, 3);
+    let a = b.approved("archive", &ms, PERSON);
+    applied(b.apply(a));
+    let one = b.undo_part(b.entry(a), &ms[..1]).unwrap();
+    applied(b.apply(one[0]));
+    b.fake.modify_labels(&b.provider_id(ms[0]), &[], &["INBOX"]);
+    match &b.undo(a)[..] {
+        [Outcome::Applied(c)] => assert_eq!((c.changed, c.unchanged), (2, 1)),
+        other => panic!("{other:?}"),
+    }
+    let at_gmail = |m: i64| b.gmail_labels(m).contains(&"INBOX".to_string());
+    assert_eq!(
+        ms.iter().map(|&m| at_gmail(m)).collect::<Vec<_>>(),
+        [false, true, true]
+    );
+    assert_eq!(b.state(a).0, "undone");
+}
+
+/// A whole undo after a part undo skips a message that a later action
+/// changed. The message keeps its undo in the entry.
+#[test]
+fn a_whole_undo_after_a_part_keeps_a_skipped_mail_undoable() {
+    let b = setup("part-skip", 60, Some(APPLY_POLICY));
+    let ms = b.messages(IN_INBOX, 3);
+    let a = b.approved("archive", &ms, PERSON);
+    applied(b.apply(a));
+    let entry = b.entry(a);
+    let one = b.undo_part(entry, &ms[..1]).unwrap();
+    applied(b.apply(one[0]));
+    let later = b.approved("inbox", &ms[1..2], PERSON);
+    applied(b.apply(later));
+    match &b.undo(a)[..] {
+        [Outcome::Applied(c)] => assert_eq!((c.changed, c.unchanged), (1, 2)),
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(b.entry_state(entry).0, "applied");
+    b.undo(later);
+    assert!(!b.has(ms[1], "INBOX"));
+    match &b.undo(a)[..] {
+        [Outcome::Applied(c)] => assert_eq!((c.changed, c.unchanged), (1, 2)),
+        other => panic!("{other:?}"),
+    }
+    assert!(ms.iter().all(|&m| b.has(m, "INBOX")));
+    assert_eq!(b.entry_state(entry).0, "undone");
+}
+
+/// The undo of a part undo: the message can come back again, from the first
+/// entry.
+#[test]
+fn the_undo_of_a_part_makes_the_mail_undoable() {
+    let b = setup("part-redo", 60, Some(APPLY_POLICY));
+    let ms = b.messages(IN_INBOX, 2);
+    let a = b.approved("archive", &ms, PERSON);
+    applied(b.apply(a));
+    let entry = b.entry(a);
+    let one = b.undo_part(entry, &ms[..1]).unwrap()[0];
+    applied(b.apply(one));
+    assert_eq!(b.back(entry), [(ms[0], true), (ms[1], false)]);
+    b.undo(one);
+    assert!(!b.has(ms[0], "INBOX"));
+    assert_eq!(b.back(entry), [(ms[0], false), (ms[1], false)]);
+    let again = b.undo_part(entry, &ms).unwrap()[0];
+    assert_eq!(applied(b.apply(again)).changed, 2);
+    assert_eq!(b.entry_state(entry).0, "undone");
+}
+
+/// After the entry is undone, an undo of its last undo leaves it undone.
+/// The newest entry has the undo.
+#[test]
+fn an_undone_entry_stays_undone() {
+    let b = setup("part-final", 60, Some(APPLY_POLICY));
+    let ms = b.messages(IN_INBOX, 2);
+    let a = b.approved("archive", &ms, PERSON);
+    applied(b.apply(a));
+    let entry = b.entry(a);
+    let again = b.undo_part(entry, &ms).unwrap()[0];
+    applied(b.apply(again));
+    let redo = b.undo(again);
+    assert!(matches!(redo[..], [Outcome::Applied(_)]));
+    assert_eq!(b.entry_state(entry).0, "undone");
+    assert!(matches!(b.undo_part(entry, &ms), Err(Error::Undo(_))));
+}
+
+/// Step 2 of a part undo of a `trash` fails for the message: it is not
+/// back, and a new part undo archives it.
+#[test]
+fn a_failed_second_step_keeps_the_mail_undoable() {
+    let b = setup("part-step2", 60, Some(APPLY_POLICY));
+    let ms = b.messages(IN_INBOX, 3);
+    for &m in &ms[..2] {
+        b.fake.modify_labels(&b.provider_id(m), &[], &["INBOX"]);
+    }
+    let a = b.approved("trash", &ms, PERSON);
+    applied(b.apply(a));
+    let entry = b.entry(a);
+    // A message that was in the inbox needs no step 2.
+    let inbox = b.undo_part(entry, &ms[2..]).unwrap();
+    assert_eq!(inbox.len(), 1);
+    applied(b.apply(inbox[0]));
+    let actions = b.undo_part(entry, &ms[..1]).unwrap();
+    assert_eq!(actions.len(), 2);
+    applied(b.apply(actions[0]));
+    b.fake.fail_next_write(&[400], false);
+    assert!(matches!(b.apply(actions[1]), Ok(Outcome::Failed { .. })));
+    assert!(b.has(ms[0], "INBOX"));
+    assert_eq!(
+        b.back(entry),
+        [(ms[0], false), (ms[1], false), (ms[2], true)]
+    );
+    for action in b.undo_part(entry, &ms[..1]).unwrap() {
+        applied(b.apply(action));
+    }
+    assert!(!b.has(ms[0], "INBOX") && !b.has(ms[0], "TRASH"));
+    assert!(b.has(ms[1], "TRASH"));
+    assert_eq!(b.entry_state(entry).0, "applied");
+
+    // Step 2 confirmed one message and then failed: that message is back.
+    let last = b.undo_part(entry, &ms[1..2]).unwrap();
+    applied(b.apply(last[0]));
+    b.store
+        .write(|tx| {
+            tx.execute(
+                "INSERT INTO ledger(action_id, account_id, ops, state, undo, at)
+                 SELECT ?1, account_id, '{}', 'writing', 'inverse', 1 FROM ledger WHERE id = ?2",
+                [last[1], entry],
+            )?;
+            let l = tx.last_insert_rowid();
+            tx.execute(
+                "INSERT INTO ledger_message(ledger_id, message_id, call, pre, post)
+                 VALUES (?1, ?2, 1, '[\"INBOX\"]', '[]')",
+                [l, ms[1]],
+            )?;
+            tx.execute("UPDATE ledger SET call = 1 WHERE id = ?1", [l])?;
+            tx.execute(
+                "UPDATE ledger_message SET done = 1 WHERE ledger_id = ?1",
+                [l],
+            )?;
+            tx.execute(
+                "UPDATE ledger SET state = 'failed', error = 'x' WHERE id = ?1",
+                [l],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+    assert!(b.back(entry)[1].1);
+    assert_eq!(b.entry_state(entry).0, "applied");
 }

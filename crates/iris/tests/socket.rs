@@ -1113,7 +1113,14 @@ fn session_mode_uses_only_the_session_socket() {
         "{out:?}"
     );
     // `ask` sends the question and prints the state (issue #586).
-    let out = iris(&["ask", "Which date works?"]);
+    let out = iris(&[
+        "ask",
+        "Which date works?",
+        "--option",
+        "Friday",
+        "--option",
+        "Next week",
+    ]);
     assert_eq!(out.status.code(), Some(0), "{out:?}");
     assert!(
         String::from_utf8_lossy(&out.stdout)
@@ -1130,7 +1137,7 @@ fn session_mode_uses_only_the_session_socket() {
             r#"show {"id":"c-1"}"#,
             r#"list {"form":"commitment"}"#,
             r#"wait {"reply":"t-5","until":"2030-01-02","why":"Dana reads it."}"#,
-            r#"ask {"question":"Which date works?"}"#,
+            r#"ask {"options":["Friday","Next week"],"question":"Which date works?"}"#,
         ]
     );
     assert!(!data.exists(), "the command made the data folder");

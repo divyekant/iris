@@ -260,6 +260,26 @@ async fn gives_the_summary_of_each_message_id_in_order() {
     assert_eq!(m[2], json!({ "id": "m-2", "gone": true }));
     assert_eq!(m[3], json!({ "id": "m-99", "gone": true }));
 
+    // `held` follows the link check and the marks. `hostile` says only the marks.
+    let marks = async || {
+        let v = get(&s, "/api/messages?ids=m-3").await.1;
+        (
+            v["messages"][0]["hostile"].clone(),
+            v["messages"][0]["held"].clone(),
+        )
+    };
+    let set = |sql: &str| {
+        s.write(|tx| tx.execute(sql, []).map_err(Into::into))
+            .unwrap()
+    };
+    set("DELETE FROM link_check");
+    assert_eq!(marks().await, (json!(false), json!(false)));
+    set("INSERT INTO link_check(message_id) VALUES (3)");
+    assert_eq!(marks().await, (json!(false), json!(true)));
+    set("DELETE FROM link_check");
+    set("UPDATE message SET hostile = '[\"link\"]' WHERE id = 3");
+    assert_eq!(marks().await, (json!(true), json!(true)));
+
     let many = (1..=201)
         .map(|i| format!("m-{i}"))
         .collect::<Vec<_>>()
@@ -511,7 +531,10 @@ async fn lists_each_action_that_a_rule_decided() {
         want.insert(0, format!("cs-{cs}"));
     }
     let (_, b) = get(&s, "/api/brief").await;
-    assert_eq!(b["handled"], json!({"count": 10, "verbs": {"archive": 10}}));
+    assert_eq!(
+        b["handled"],
+        json!({"count": 10, "verbs": {"archive": 10}, "today": 0})
+    );
     let mut got = Vec::new();
     let mut after = String::new();
     loop {
@@ -528,6 +551,8 @@ async fn lists_each_action_that_a_rule_decided() {
             assert_eq!(a["policy"], 1);
             assert_eq!(a["why"], "Old mail.");
             assert_eq!(a["reason"], "Rule 2 allows it.");
+            // No apply started, so there is no entry of the ledger.
+            assert_eq!(a["ledger"], Value::Null);
             got.push(a["changeset"].as_str().unwrap().to_string());
         }
         match p["next"].as_str() {
@@ -567,7 +592,10 @@ async fn lists_each_action_that_a_rule_decided() {
     })
     .unwrap();
     let (_, b) = get(&s, "/api/brief").await;
-    assert_eq!(b["handled"], json!({"count": 6, "verbs": {"archive": 6}}));
+    assert_eq!(
+        b["handled"],
+        json!({"count": 6, "verbs": {"archive": 6}, "today": 0})
+    );
     let (_, p) = get(&s, "/api/handled?limit=200").await;
     assert_eq!(p["count"], 3);
     let states: Vec<&str> = p["actions"]
@@ -577,9 +605,42 @@ async fn lists_each_action_that_a_rule_decided() {
         .map(|a| a["state"].as_str().unwrap())
         .collect();
     assert_eq!(states, ["undone", "failed", "approved"]);
+    // The oldest action got its decision last, so it is the first one, on each page size.
+    let list = |p: &Value| -> Vec<String> {
+        p["actions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|a| a["changeset"].as_str().unwrap().to_string())
+            .collect()
+    };
+    let mut want = list(&p);
+    let old = want.pop().unwrap();
+    s.write(|tx| {
+        tx.execute_batch("DROP TRIGGER action_decision")?;
+        Ok(tx.execute(
+            "UPDATE changeset_action SET decided_at = ?1 WHERE changeset_id = ?2 AND n = 1",
+            rusqlite::params![NOW + 86_400_000, old[3..].parse::<i64>().unwrap()],
+        )?)
+    })
+    .unwrap();
+    want.insert(0, old);
+    let (mut got, mut after) = (Vec::new(), String::new());
+    loop {
+        let (_, p) = get(&s, &format!("/api/handled?limit=1{after}")).await;
+        got.extend(list(&p));
+        match p["next"].as_str() {
+            Some(n) => after = format!("&after={n}"),
+            None => break,
+        }
+    }
+    assert_eq!(got, want);
     for bad in [
         "/api/handled?after=x",
         "/api/handled?after=01",
+        "/api/handled?after=7",
+        "/api/handled?after=7-01",
+        "/api/handled?after=-7-1",
         "/api/handled?limit=0",
     ] {
         assert_eq!(get(&s, bad).await.0, StatusCode::BAD_REQUEST, "{bad}");

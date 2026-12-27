@@ -100,7 +100,7 @@ async fn the_first_start_has_no_rules_and_no_file() {
     let v = d.get().await;
     assert_eq!(
         v,
-        json!({ "mode": "observe", "version": null, "next_id": 1, "rules": [], "proposals": [], "error": null, "file": { "state": "missing" } })
+        json!({ "mode": "observe", "version": null, "sha256": null, "next_id": 1, "rules": [], "proposals": [], "error": null, "file": { "state": "missing" } })
     );
     let (code, status) = d.call("GET", "/api/status", None, true).await;
     assert_eq!((code, &status["mode"]), (StatusCode::OK, &json!("observe")));
@@ -149,6 +149,7 @@ async fn a_changed_file_shows_its_difference_and_needs_the_hash_that_the_person_
     );
     assert_eq!(v["rules"].as_array().unwrap().len(), 2);
     assert_eq!(v["file"], json!({ "state": "same" }));
+    assert_eq!(v["sha256"], file["sha256"]);
     let (_, status) = d.call("GET", "/api/status", None, true).await;
     assert_eq!(status["mode"], "apply");
 
@@ -247,7 +248,9 @@ async fn a_file_that_is_not_valid_shows_its_line_and_can_be_discarded() {
         .await;
     assert_eq!(code, StatusCode::CONFLICT);
 
-    let (code, v) = d.post("discard", json!({})).await;
+    let (code, v) = d
+        .post("discard", json!({ "seen": v["file"]["sha256"] }))
+        .await;
     assert_eq!(
         (code, v["file"].clone()),
         (StatusCode::OK, json!({ "state": "missing" }))
@@ -258,6 +261,35 @@ async fn a_file_that_is_not_valid_shows_its_line_and_can_be_discarded() {
         std::fs::read_to_string(d.0.join(saved)).unwrap(),
         "version = 0\nmode = \"auto\"\n"
     );
+}
+
+/// A discard names the file that the person saw. Another file stays.
+#[tokio::test]
+async fn a_discard_names_the_file() {
+    let d = open("discard-seen");
+    for (text, state) in [("mode = ", "invalid"), (FILE, "changed")] {
+        d.write(text);
+        let v = d.get().await;
+        assert_eq!(v["file"]["state"], state);
+        let seen = v["file"]["sha256"].clone();
+        d.write("# newer\n");
+        for wrong in [seen.clone(), json!("missing"), json!("")] {
+            let (code, _) = d.post("discard", json!({ "seen": wrong })).await;
+            assert_eq!(code, StatusCode::CONFLICT, "{wrong}");
+        }
+        for bad in [json!({}), json!({ "seen": 1 })] {
+            let (code, _) = d.post("discard", bad.clone()).await;
+            assert_eq!(code, StatusCode::BAD_REQUEST, "{bad}");
+        }
+        let there = std::fs::read_to_string(d.0.join("policy.toml")).unwrap();
+        assert_eq!(there, "# newer\n");
+        d.write(text);
+        let (code, v) = d.post("discard", json!({ "seen": seen })).await;
+        assert_eq!(
+            (code, &v["file"]["state"]),
+            (StatusCode::OK, &json!("missing"))
+        );
+    }
 }
 
 /// Each change names the version that the person saw: `null` is the policy
@@ -435,7 +467,7 @@ async fn a_policy_writer_that_waits_for_the_lock_stops_no_other_request() {
     let job = iris_job::format_job_id(job);
     let calls: Vec<(&str, Option<Value>)> = vec![
         ("confirm", Some(json!({ "sha256": sha }))),
-        ("discard", None),
+        ("discard", Some(json!({ "seen": "missing" }))),
         ("mode", Some(json!({ "version": null, "mode": "observe" }))),
         ("remove", Some(json!({ "version": null, "id": 1 }))),
         ("accept", Some(json!({ "version": null, "id": 1 }))),

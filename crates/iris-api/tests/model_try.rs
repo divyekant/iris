@@ -47,6 +47,7 @@ async fn try_now_ends_the_wait_and_keeps_the_count() {
     let (code, v) = call(&store, true, "/api/model/try").await;
     assert_eq!(code, StatusCode::OK);
     assert_eq!(v["model_retry_at"], Value::Null);
+    assert_eq!(v["model_fails"], false);
     store
         .write(|tx| {
             tx.execute(
@@ -60,6 +61,7 @@ async fn try_now_ends_the_wait_and_keeps_the_count() {
         .unwrap();
     let (_, v) = call(&store, false, "/api/status").await;
     assert!(v["model_retry_at"].is_string(), "{v}");
+    assert_eq!(v["model_fails"], true);
 
     let (code, v) = call(&store, true, "/api/model/try").await;
     assert_eq!(code, StatusCode::OK);
@@ -83,6 +85,14 @@ async fn try_now_ends_the_wait_and_keeps_the_count() {
         .read(|c| Ok(c.query_row("SELECT retry_at FROM model_setting", [], |r| r.get(0))?))
         .unwrap();
     assert_eq!(after, at);
+    // The wait is over, and nobody called the model yet: it still fails for
+    // the client, until a call works.
+    assert_eq!(v["model_fails"], true);
+    store
+        .write(|tx| Ok(iris_understand::batch::update_wait(tx, false, true, now())?))
+        .unwrap();
+    let (_, v) = call(&store, false, "/api/status").await;
+    assert_eq!(v["model_fails"], false);
     // GET is not a try.
     let (code, _) = call(&store, false, "/api/model/try").await;
     assert_eq!(code, StatusCode::METHOD_NOT_ALLOWED);

@@ -30,8 +30,25 @@ pub enum PolicyExpect<'a> {
     Missing,
     /// This text.
     Text(&'a [u8]),
-    /// Any file, or no file.
-    Any,
+    /// The file with this [`file_sha256`].
+    Sha256(&'a str),
+}
+
+/// The SHA-256 hash of all bytes of a file, in lower-case hex. It reads the
+/// file in parts, so a large file does not come into memory.
+pub fn file_sha256(path: &std::path::Path) -> io::Result<String> {
+    use sha2::Digest as _;
+    let mut file = fs::File::open(path)?;
+    let mut hash = sha2::Sha256::new();
+    let mut part = [0; 8192];
+    loop {
+        match io::Read::read(&mut file, &mut part) {
+            Ok(0) => return Ok(content::hex(&hash.finalize())),
+            Ok(n) => hash.update(&part[..n]),
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+            Err(e) => return Err(e),
+        }
+    }
 }
 
 /// The result of [`Store::write_policy`].
@@ -193,9 +210,10 @@ impl Store {
             Err(e) => return Err(e.into()),
         };
         let matches = match expect {
-            PolicyExpect::Any => true,
             PolicyExpect::Missing => !moved,
             PolicyExpect::Text(t) => moved && fs::read(&aside)? == t,
+            // A file that nobody can read is not the expected one.
+            PolicyExpect::Sha256(s) => moved && file_sha256(&aside).is_ok_and(|a| a == s),
         };
         let mut out = PolicyWrite {
             done: false,

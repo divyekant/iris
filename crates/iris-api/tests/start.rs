@@ -359,6 +359,21 @@ async fn the_preview_shows_each_message_of_the_grant() {
     assert_eq!(v["messages"][3]["id"], json!("m-7"));
     assert_eq!(v["messages"][3]["readable"], json!(false));
 
+    // The sender chooses `date`, so each mail says when it came too.
+    let sql = "UPDATE header SET date = 4000000000000 WHERE message_id = 2";
+    d.1.write(|tx| Ok(tx.execute(sql, [])?)).unwrap();
+    let (_, v) = d.get("/api/items/c-1/job").await;
+    let two = &v["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["id"] == "m-2");
+    let two = two.unwrap();
+    assert_eq!(two["date"], json!("2096-10-02T07:06:40Z"));
+    assert_eq!(two["received"], json!("1970-01-01T00:00:02Z"));
+    let sql = "UPDATE header SET date = 2000 WHERE message_id = 2";
+    d.1.write(|tx| Ok(tx.execute(sql, [])?)).unwrap();
+
     // The order is the date that the summary shows: the header date first.
     d.1.write(|tx| {
         tx.execute_batch(
@@ -532,6 +547,47 @@ async fn an_item_that_closed_after_the_preview_starts_no_job() {
     assert_eq!(d.start("v-13").await.0, StatusCode::CREATED);
 }
 
+/// The engine says which form made the job of an item: `same` only for the
+/// request ID of that form, also after the item closed or the job ended.
+#[tokio::test]
+async fn a_start_from_an_item_knows_its_own_request() {
+    let d = open("same");
+    let messages = d.preview("c-1").await;
+    let body = |request: &str| json!({"item": "c-1", "goal": "Go.", "messages": messages, "request": request});
+    let refused = |v: &Value, same: bool| (v["job"] == "j-1") && v["same"] == json!(same);
+    // A refused start keeps no request.
+    let (code, v) = d
+        .post(
+            "/api/jobs",
+            json!({"item": "c-1", "goal": "Go.", "messages": [], "request": "r-1"}),
+        )
+        .await;
+    assert_eq!((code, v.get("job")), (StatusCode::CONFLICT, None), "{v}");
+    let (code, v) = d.post("/api/jobs", body("r-1")).await;
+    assert_eq!(code, StatusCode::CREATED, "{v}");
+    assert_eq!(d.scope("j-1").len(), 3);
+    // Another form, and a client with no request.
+    let (code, v) = d.post("/api/jobs", body("r-2")).await;
+    assert!(code == StatusCode::CONFLICT && refused(&v, false), "{v}");
+    let (code, v) = d.start("c-1").await;
+    assert!(code == StatusCode::CONFLICT && refused(&v, false), "{v}");
+    // The same form, now and after each end.
+    let ends = [
+        "SELECT 1",
+        "UPDATE item SET status = 'done' WHERE id = 1",
+        "UPDATE item SET status = 'gone' WHERE id = 1",
+    ];
+    for sql in ends {
+        d.1.write(|tx| Ok(tx.execute_batch(sql)?)).unwrap();
+        let (code, v) = d.post("/api/jobs", body("r-1")).await;
+        assert!(
+            code == StatusCode::CONFLICT && refused(&v, true),
+            "{sql}: {v}"
+        );
+    }
+    assert_eq!(d.jobs(), 1);
+}
+
 /// Decision D25: a job from a typed goal, with no mail. A retry with the
 /// same request ID makes no second job.
 #[tokio::test]
@@ -545,6 +601,7 @@ async fn a_typed_goal_starts_a_job_with_no_mail_once_for_each_request() {
     assert!(d.scope("j-1").is_empty());
     let (code, again) = d.post("/api/jobs", body).await;
     assert_eq!((code, &again["job"]), (StatusCode::CONFLICT, &json!("j-1")));
+    assert_eq!(again["same"], json!(true));
     let (code, other) = d
         .post(
             "/api/jobs",
@@ -552,17 +609,23 @@ async fn a_typed_goal_starts_a_job_with_no_mail_once_for_each_request() {
         )
         .await;
     assert_eq!((code, &other["id"]), (StatusCode::CREATED, &json!("j-2")));
-    // No request, an item with a request, messages with no item, or a bad
-    // request ID: 400.
+    // A space makes another ID.
+    let (code, other) = d
+        .post("/api/jobs", json!({"goal": "Go.", "request": " r-1"}))
+        .await;
+    assert_eq!((code, &other["id"]), (StatusCode::CREATED, &json!("j-3")));
+    // No request, messages with no item, or a bad request ID: 400.
     for bad in [
         json!({"goal": "A."}),
-        json!({"goal": "A.", "request": "r-3", "item": "c-1", "messages": []}),
+        json!({"goal": "A.", "request": null, "item": "c-1", "messages": []}),
+        json!({"goal": "A.", "request": " ", "item": "c-1", "messages": []}),
         json!({"goal": "A.", "request": "r-3", "messages": []}),
         json!({"goal": "A.", "request": "r-3", "messages": null}),
         json!({"goal": "A.", "request": "r-3", "item": null}),
         json!({"goal": "A.", "request": null}),
         json!({"goal": "A.", "request": " "}),
         json!({"goal": "A.", "request": "x".repeat(65)}),
+        json!({"goal": "A.", "request": format!("{}x", " ".repeat(64))}),
         json!({"goal": " ", "request": "r-3"}),
         json!({"goal": "A.", "due": "soon", "request": "r-3"}),
     ] {
@@ -642,6 +705,10 @@ async fn the_person_adds_a_thread_and_removes_a_ref() {
     assert_eq!(ids, ["m-3", "m-4", "m-5", "m-8"]);
     // Message 4 is hostile: the preview marks it.
     assert_eq!(preview["messages"][1]["readable"], json!(false));
+    assert_eq!(
+        preview["messages"][1]["received"],
+        json!("1970-01-01T00:00:04Z")
+    );
     // A preview that misses a message: 409, and nothing changes.
     let (code, _) = d
         .post(
@@ -661,8 +728,39 @@ async fn the_person_adds_a_thread_and_removes_a_ref() {
     assert_eq!(d.scope("j-1"), vec![Ref::Thread(3)]);
     assert_eq!(
         page["scope"],
-        json!([{"id": "t-3", "kind": "thread", "label": "News", "messages": 4}])
+        json!([{"id": "t-3", "kind": "thread", "label": "News", "messages": 1, "newest": "m-3"}])
     );
+    // Only message 3 is for the agent: 4 is hostile, Iris did not read 5, and
+    // 8 made a signal. The mail that it cannot read is no mail of the job.
+    // The newest one is the last that came, whatever date its sender wrote.
+    d.1.write(|tx| {
+        tx.execute_batch(
+            "UPDATE message SET understood_at = 1 WHERE id = 5;
+             UPDATE header SET date = 1 WHERE message_id = 5;",
+        )?;
+        Ok(())
+    })
+    .unwrap();
+    let (_, page) = d.get("/api/jobs/j-1").await;
+    let read = |page: &Value| {
+        let s = &page["scope"][0];
+        (s["messages"].clone(), s["newest"].clone())
+    };
+    assert_eq!(read(&page), (json!(2), json!("m-5")), "{page}");
+    // With none that is not gone, there is no page to open.
+    let gone = |ids: &'static str| {
+        d.1.write(|tx| {
+            let sql = format!("UPDATE message SET gone_at = 1 WHERE id IN ({ids})");
+            Ok(tx.execute(&sql, [])?)
+        })
+        .unwrap()
+    };
+    gone("5");
+    let (_, page) = d.get("/api/jobs/j-1").await;
+    assert_eq!(read(&page), (json!(1), json!("m-3")), "{page}");
+    gone("3");
+    let (_, page) = d.get("/api/jobs/j-1").await;
+    assert_eq!(read(&page), (json!(0), Value::Null), "{page}");
     // No thread, no job: 404. Not a thread ID: 400.
     let (code, _) = d.get("/api/jobs/j-1/scope/t-99").await;
     assert_eq!(code, StatusCode::NOT_FOUND);
@@ -797,10 +895,11 @@ async fn a_gone_item_ref_with_no_known_form_stays_removable() {
     assert!(!d.scope("j-1").contains(&Ref::Item(1)));
 }
 
-/// Decision D25: the label of a thread ref is the subject of the first
-/// message of the thread, also when that message has no header yet.
+/// The label of a ref never has the words of hostile mail: a thread has the
+/// subject of its first message that an agent can read, and an item has its
+/// title only as long as an agent can read its mail.
 #[tokio::test]
-async fn the_label_of_a_thread_is_the_subject_of_its_first_message() {
+async fn the_label_of_a_ref_comes_from_mail_that_an_agent_can_read() {
     let d = open("scope-label");
     d.post("/api/jobs", json!({"goal": "A.", "request": "r-1"}))
         .await;
@@ -819,18 +918,54 @@ async fn the_label_of_a_thread_is_the_subject_of_its_first_message() {
         .await;
     assert_eq!(code, StatusCode::OK, "{page}");
     assert_eq!(page["scope"][0]["label"], json!("News"));
-    // A first message of the thread with no header yet: no label.
+    // Message 60 came first and Iris did not read it. Message 61 is clean, but
+    // it came after the add, so it is not in the list of the job.
     d.1.write(|tx| {
-        tx.execute(
-            "INSERT INTO message (id, account_id, thread_id, provider_id, internal_date)
-             VALUES (60, 1, 3, 'm60', 1)",
-            [],
+        tx.execute_batch(
+            "INSERT INTO message (id, account_id, thread_id, provider_id, internal_date, understood_at)
+             VALUES (60, 1, 3, 'm60', 1, NULL), (61, 1, 3, 'm61', 2, 1);
+             INSERT INTO header (message_id, date, from_addr, subject)
+             VALUES (61, 2, 'dana@example.com', 'Not for the job');",
         )?;
         Ok(())
     })
     .unwrap();
-    let (_, page) = d.get("/api/jobs/j-1").await;
-    assert_eq!(page["scope"][0]["label"], Value::Null, "{page}");
+    let label = |n: usize| {
+        let d = &d;
+        async move { d.get("/api/jobs/j-1").await.1["scope"][n]["label"].clone() }
+    };
+    let run = |sql: &'static str| {
+        d.1.write(|tx| {
+            tx.execute_batch(sql)?;
+            Ok(())
+        })
+        .unwrap();
+    };
+    assert_eq!(label(0).await, json!("News"));
+    // Messages 4 and 8 are not for an agent, and Iris did not read message 5.
+    run("UPDATE message SET hostile = '[\"dmarc\"]' WHERE id = 3");
+    assert_eq!(label(0).await, Value::Null);
+
+    run("UPDATE item SET doc = '{\"title\": \"Sign it\"}' WHERE id = 1");
+    iris_job::add_scope(&d.1, 1, Ref::Item(1), iris_job::By::Person, 1).unwrap();
+    assert_eq!(label(1).await, json!("Sign it"));
+    run("UPDATE item SET status = 'gone' WHERE id = 1");
+    assert_eq!(label(1).await, Value::Null);
+    run("UPDATE item SET status = 'open' WHERE id = 1");
+    assert_eq!(label(1).await, json!("Sign it"));
+    // A done job shows its mail by the same rules.
+    iris_job::finish(
+        &d.1,
+        1,
+        iris_job::By::Person,
+        iris_job::End::Complete,
+        None,
+        NOW,
+    )
+    .unwrap();
+    assert_eq!(label(1).await, json!("Sign it"));
+    run("UPDATE message SET hostile = '[\"dmarc\"]' WHERE id = 1");
+    assert_eq!(label(1).await, Value::Null);
 }
 
 /// Decision D26 (issue #558): a job that starts from an item can wait for a

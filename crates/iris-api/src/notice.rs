@@ -4,7 +4,7 @@
 use iris_store::{format_id, parse_id, Kind, Store};
 use serde::Serialize;
 
-use crate::read::{rfc3339, summaries};
+use crate::read::{check_limit, rfc3339, summaries};
 use crate::{Error, MessageSummary, Result};
 
 #[derive(Debug, Serialize, PartialEq)]
@@ -21,15 +21,50 @@ pub struct Notice {
     pub title: String,
     pub text: String,
     pub created: String,
+    /// The model read the mail, or no model is set. When false, `title` and
+    /// `text` are words of Iris, and the mail can still be phishing. Always
+    /// true for a job notice.
+    pub checked: bool,
     /// The mail. `None` for a job notice, and after the sync marked it gone.
     /// For a mail that is not checked yet (issue #1045), the sender and the
     /// subject are empty: the notice shows no words of such a mail.
     pub message: Option<MessageSummary>,
 }
 
-/// The notices that are not done, newest first, at most 50.
-pub fn notices(store: &Store) -> Result<Vec<Notice>> {
-    Ok(store.read(|c| shape(c, iris_policy::notice::list(c)?))?)
+/// One page of [`notices`].
+#[derive(Debug, Serialize, PartialEq)]
+pub struct NoticeList {
+    /// The count of all notices that are open.
+    pub count: i64,
+    pub notices: Vec<Notice>,
+    /// The `after` value of the next page (an `n-` ID), or `None` on the last
+    /// page.
+    pub next: Option<String>,
+}
+
+/// The notices that are not done, newest first. `after` is the `next` value
+/// of the page before. Keyset on the row ID: a row ID never changes, so a new
+/// notice, or a notice that is done, does not repeat or skip another one.
+pub fn notices(store: &Store, limit: u32, after: Option<&str>) -> Result<NoticeList> {
+    check_limit(limit)?;
+    let before = match after.map(parse_id) {
+        None => i64::MAX,
+        Some(Some((Kind::Notice, row))) => row,
+        Some(_) => return Err(Error::Query("after is not the next value of a page".into())),
+    };
+    Ok(store.read_snapshot(|c| {
+        let mut page = iris_policy::notice::before(c, before, i64::from(limit) + 1)?;
+        let more = page.len() > limit as usize;
+        page.truncate(limit as usize);
+        let next = more
+            .then(|| page.last().map(|n| format_id(Kind::Notice, n.id)))
+            .flatten();
+        Ok(NoticeList {
+            count: iris_policy::notice::counts(c)?.0,
+            notices: shape(c, page)?,
+            next,
+        })
+    })?)
 }
 
 /// One page of [`notices_after`].
@@ -48,7 +83,7 @@ pub struct NoticePage {
 /// notices, and
 /// the largest row ID of all notices. One snapshot.
 pub fn notices_after(store: &Store, after: i64, limit: i64) -> Result<NoticePage> {
-    Ok(store.read(|c| {
+    Ok(store.read_snapshot(|c| {
         let page = iris_policy::notice::after(c, after, limit)?;
         let rows: Vec<i64> = page.iter().map(|n| n.id).collect();
         let (open, max) = iris_policy::notice::counts(c)?;
@@ -74,6 +109,7 @@ fn shape(
             title: n.title,
             text: n.text,
             created: rfc3339(n.created_at),
+            checked: n.checked,
             message: match n.message_id {
                 Some(m) => summaries(c, &[m])?.pop().map(|mut s| {
                     if !n.checked {
@@ -90,10 +126,45 @@ fn shape(
     Ok(out)
 }
 
-/// Marks a notice done by its `n-` ID. Gives false if there is no such notice.
-pub fn notice_done(store: &Store, id: &str, now_ms: i64) -> Result<bool> {
+/// One notice, with `done`.
+#[derive(Debug, Serialize, PartialEq)]
+pub struct OneNotice {
+    #[serde(flatten)]
+    pub notice: Notice,
+    /// The person marked it done.
+    pub done: bool,
+}
+
+/// One notice by its `n-` ID, also when it is done. `None` if no notice has
+/// the ID, or if Iris does not show it (`iris_policy::notice::get`).
+pub fn notice(store: &Store, id: &str) -> Result<Option<OneNotice>> {
+    let row = row(id)?;
+    Ok(store.read_snapshot(|c| {
+        let Some((n, done)) = iris_policy::notice::get(c, row)? else {
+            return Ok(None);
+        };
+        Ok(shape(c, vec![n])?
+            .pop()
+            .map(|notice| OneNotice { notice, done }))
+    })?)
+}
+
+/// Takes back [`notice_done`]. Gives the notice, or `None` as [`notice`] does.
+pub fn notice_reopen(store: &Store, id: &str) -> Result<Option<OneNotice>> {
+    if !iris_policy::notice::reopen(store, row(id)?)? {
+        return Ok(None);
+    }
+    notice(store, id)
+}
+
+fn row(id: &str) -> Result<i64> {
     match parse_id(id) {
-        Some((Kind::Notice, row)) => Ok(iris_policy::notice::done(store, row, now_ms)?),
+        Some((Kind::Notice, row)) => Ok(row),
         _ => Err(Error::Query(format!("not a notice ID: {id:?}"))),
     }
+}
+
+/// Marks a notice done by its `n-` ID. Gives false if there is no such notice.
+pub fn notice_done(store: &Store, id: &str, now_ms: i64) -> Result<Option<bool>> {
+    Ok(iris_policy::notice::done(store, row(id)?, now_ms)?)
 }

@@ -55,10 +55,25 @@ pub fn add_watch(store: &Store, text: &str, now_ms: i64) -> Result<String> {
     Ok(format_id(Kind::Watch, store.add_watch(text, now_ms)?))
 }
 
-/// Remove a watch by its `w-` ID. Gives false if there is no such watch.
-pub fn remove_watch(store: &Store, id: &str) -> Result<bool> {
+/// Remove a watch by its `w-` ID. `person_at` is the time of a removal by
+/// the person, or `None` when an agent can be the caller
+/// ([`Store::remove_watch`]). Gives false if there is no such watch.
+pub fn remove_watch(store: &Store, id: &str, person_at: Option<i64>) -> Result<bool> {
+    Ok(store.remove_watch(row_of(id)?, person_at)?)
+}
+
+/// Bring back a watch that the person removed (card R6-41). Gives false if
+/// there is no such watch. [`Error::Conflict`] when 100 watches wait already.
+pub fn restore_watch(store: &Store, id: &str) -> Result<bool> {
+    match store.restore_watch(row_of(id)?) {
+        Err(iris_store::Error::Watch(why)) => Err(Error::Conflict(why.into())),
+        done => Ok(done?),
+    }
+}
+
+fn row_of(id: &str) -> Result<i64> {
     match parse_id(id) {
-        Some((Kind::Watch, row)) => Ok(store.remove_watch(row)?),
+        Some((Kind::Watch, row)) => Ok(row),
         _ => Err(Error::Query(format!("not a watch ID: {id:?}"))),
     }
 }

@@ -16,7 +16,8 @@ pub mod notice;
 pub mod propose;
 
 pub use active::{
-    active, confirm, file_state, next_rule_id, state, version_text, Active, Confirm, FileState,
+    active, confirm, file_state, next_rule_id, rule_since, state, version_text, Active, Confirm,
+    FileState,
 };
 pub use edit::{
     change, discard, edit_text, end_grants, grant_rule, Change, Discarded, Edited, DEFAULT_TEXT,
@@ -211,6 +212,19 @@ pub struct Rule {
     pub line: usize,
 }
 
+impl Rule {
+    /// The two rules decide the same. The name, the author, the date, the
+    /// place in the file and the order of the verbs do not count.
+    pub fn does_the_same(&self, other: &Rule) -> bool {
+        let has = |a: &Rule, b: &Rule| a.verbs.iter().all(|v| b.verbs.contains(v));
+        self.effect == other.effect
+            && has(self, other)
+            && has(other, self)
+            && self.when == other.when
+            && self.job == other.job
+    }
+}
+
 /// A policy that passed each check. Only this type can be evaluated.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Policy {
@@ -283,9 +297,29 @@ pub fn load(data_dir: &Path) -> Result<Option<Loaded>, Error> {
     }))
 }
 
+/// Names what `policy.toml` holds now, so that a discard drops only the file
+/// that the person saw: `missing`, or the hash of all its bytes. For a valid
+/// file it is [`Loaded::sha256`]. `None`: Iris cannot read the file, or it is
+/// larger than [`MAX_BYTES`]. The read stops at that limit.
+pub fn file_mark(data_dir: &Path) -> Option<String> {
+    use std::io::Read;
+    let mut bytes = Vec::new();
+    let read = std::fs::File::open(data_dir.join(FILE))
+        .and_then(|f| f.take(MAX_BYTES as u64 + 1).read_to_end(&mut bytes));
+    match read {
+        Ok(n) => (n <= MAX_BYTES).then(|| hex(&bytes)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Some("missing".into()),
+        Err(_) => None,
+    }
+}
+
 /// The SHA-256 hash of a policy text, in lower-case hex.
 pub fn sha256_hex(text: &str) -> String {
-    Sha256::digest(text.as_bytes())
+    hex(text.as_bytes())
+}
+
+fn hex(bytes: &[u8]) -> String {
+    Sha256::digest(bytes)
         .iter()
         .map(|b| format!("{b:02x}"))
         .collect()

@@ -128,6 +128,21 @@ pub fn get(conn: &Connection, id: i64) -> Result<Option<Proposal>> {
     Ok(open(conn)?.into_iter().find(|p| p.id == id))
 }
 
+/// The name of the rule of the proposal `id`, also of one that the person
+/// decided. `None` for no such row, or a row that this program cannot read.
+pub fn rule_name(conn: &Connection, id: i64) -> Result<Option<String>> {
+    let key: Option<Key> = conn
+        .query_row(
+            "SELECT verb, cond, value, form FROM rule_proposal WHERE id = ?1",
+            [id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+        )
+        .optional()?;
+    Ok(key
+        .and_then(|k| parse_key(&k))
+        .map(|(verb, when)| name(verb, &when)))
+}
+
 /// The verb and the condition of a row key, or `None` if this program cannot
 /// read it.
 fn parse_key((verb, cond, value, form): &Key) -> Option<(Option<Verb>, When)> {
