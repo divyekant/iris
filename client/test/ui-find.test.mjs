@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { load } from "./render.mjs";
 import { DESKTOP, held, misfits, PHONE, serve } from "./ui-page.mjs";
 
-const { isQuestion, lately, mailRow, newest, topics, wanted } = await load("/src/ui/find.ts");
+const { hit, isQuestion, kept, laid, lately, mailRow, newest, topics, wanted } = await load("/src/ui/find.ts");
 const { access } = await load("/src/access.svelte.ts");
 access.zone = "Europe/London";
 const NOW = new Date("2026-11-17T09:41:00Z");
@@ -85,6 +85,44 @@ test("the row of a mail: the sender and the day, and the address of a dangerous 
   assert.match(mailRow({ ...mail, labels: ["SENT"] }, false, NOW).sub, /^You, /);
   // Also when the mail says that you sent it.
   assert.deepEqual(mailRow({ ...mail, subject: "", labels: ["SENT"] }, true, NOW), bad);
+});
+
+test("a mail says the sentence with the words, in quotes, and a dangerous one never does", () => {
+  const said = { "m-1": "Your visa is approved." };
+  assert.deepEqual(hit(mail, { said }, NOW), { ...mailRow(mail, false, NOW), note: "“Your visa is approved.”" });
+  for (const none of [{}, { said: {} }, { said: { "m-2": "Other" } }]) assert.deepEqual(hit(mail, none, NOW), mailRow(mail, false, NOW));
+  assert.deepEqual(hit(mail, { said, hostile: ["m-1"] }, NOW), mailRow(mail, true, NOW));
+});
+
+test("what the person has: the jobs, then the things, with their own rows, and no code that is over", () => {
+  const item = (id, more) => ({ id, form: "commitment", status: "open", direction: "you_owe", title: `Thing ${id}`, counterparty: { kind: "sender", sender: "p-9", name: "Dana" }, sources: [], created: "2026-11-16T08:00:00Z", ...more });
+  const code = item("s-1", { form: "signal", status: "active", kind: "code", code: "123456", expires: "2026-11-17T09:00:00Z" });
+  const things = { items: [item("c-1"), item("c-2", { status: "done", due: { date: "2026-11-01" } }), code, item("r-1", { form: "record", type: "receipt", issuer: { kind: "sender", sender: "p-8", name: "Shop" } })], next: null, mailed: {} };
+  const job = (id, state, more = {}) => ({ id, goal: `Goal ${id}`, state, due: null, wait: null, question: null, end: null, updated: "2026-11-16T08:00:00Z", ...more });
+  const jobs = { jobs: [job("j-2", "needs_you", { question: "Which day?" }), job("j-1", "done", { end: "complete" })], next: null, sessions: {} };
+  const rows = kept({ messages: [], things, jobs }, NOW);
+  assert.deepEqual(rows.map((t) => [t.id, t.title]), [["j-2", "Which day?"], ["j-1", "Goal j-1"], ["c-1", "Thing c-1"], ["c-2", "Thing c-2"], ["r-1", "Thing r-1"]]);
+  assert.deepEqual(rows[3].chip, { text: "Done" });
+  // An engine that does not know them yet gives none.
+  assert.deepEqual(kept({ messages: [] }, NOW), []);
+});
+
+test("the first mail, at most five topics and things, and the other mails: Show more moves no row, and each row is there one time", () => {
+  const ids = (kind, n) => Array.from({ length: n }, (_, i) => ({ id: `${kind}-${i}` }));
+  const said = (list) => list.map((t) => t.id).join(" ");
+  assert.equal(said(laid(ids("m", 3), [...ids("g", 1), ...ids("c", 2)], 12)), "m-0 g-0 c-0 c-1 m-1 m-2");
+  assert.equal(said(laid([], ids("c", 7), 12)), "c-0 c-1 c-2 c-3 c-4");
+  assert.equal(said(laid(ids("m", 2), [...ids("g", 6), ...ids("c", 2)], 12)), "m-0 g-0 g-1 g-2 g-3 g-4 m-1");
+  for (const mails of [0, 1, 11, 12, 13, 49, 200]) for (const things of [0, 2, 3, 4, 82]) {
+    let before = [];
+    for (const rows of [12, 48, 192, 200]) {
+      const now = laid(ids("m", mails), [...ids("g", 2), ...ids("c", things)], rows);
+      assert.deepEqual(now.slice(0, before.length), before, `${mails} ${things} ${rows}`);
+      assert.equal(new Set(now).size, now.length);
+      before = now;
+    }
+    assert.equal(before.length, mails + 2 + things);
+  }
 });
 
 test("a topic is there when its title has each word, and the last word can be the start of one", () => {
@@ -202,7 +240,7 @@ test("the results follow the words, and the words stay for the next visit", asyn
   const page = await start(DESKTOP, "#/find");
   await field(page).fill("vis");
   await row(page, /Your visa application: decision/).waitFor();
-  assert.deepEqual(await heads(page), ["In your mail", "Ask Iris", "From now on"]);
+  assert.deepEqual(await heads(page), ["Found", "Ask Iris", "From now on"]);
   // A word that is complete finds only that word.
   await field(page).fill("vis ");
   await list(page).getByText("No mail has these words. Iris can still try to answer.").waitFor();
@@ -229,7 +267,39 @@ test("a topic can have the words when no mail has them, and Iris says so", async
   await hold(page, (route) => route.fulfill({ json: { messages: [], hostile: [] } }));
   await field(page).fill("tokyo");
   await list(page).getByText("No mail has these words. Iris can still try to answer.").waitFor();
-  assert.deepEqual(await heads(page), ["Topics", "Ask Iris", "From now on"]);
+  assert.deepEqual(await heads(page), ["Found", "Ask Iris", "From now on"]);
+  await page.close();
+});
+
+test("a search finds a thing and a job too, says why a mail is there, and Enter opens a thing when no mail has the words", async () => {
+  const page = await start(DESKTOP, "#/find");
+  await field(page).fill("visa");
+  await row(page, /Your visa application: decision.*“Your visa is approved\.”/s).waitFor();
+  await field(page).fill("contract");
+  await row(page, /Review contract section 4/).waitFor();
+  // The engine that finds only these things.
+  const item = { id: "c-1023", form: "commitment", status: "open", direction: "you_owe", title: "Renew the lease", counterparty: { kind: "sender", sender: "p-9", name: "Dana" }, sources: [], created: "2026-11-16T08:00:00Z" };
+  const all = Array.from({ length: 9 }, (_, i) => ({ ...item, id: `c-${i + 1}`, title: `Lease ${i + 1}` }));
+  const asked = [];
+  await hold(page, (route, q) => {
+    const most = Number(q.get("things"));
+    asked.push(most);
+    return route.fulfill({ json: { messages: [], said: {}, things: { items: all.slice(0, most), next: most < 9 ? "c-5" : null, mailed: {} }, jobs: { jobs: [], next: null, sessions: {} } } });
+  });
+  await field(page).fill("lease");
+  // The topic with this word is one of the five rows.
+  await row(page, /^\S*\s*Lease 4/).waitFor();
+  const things = row(page, /^\S*\s*Lease \d/);
+  assert.equal(await things.count(), 4);
+  await list(page).getByRole("button", { name: "Show more" }).focus();
+  await page.keyboard.press("Enter");
+  await row(page, /Lease 9/).waitFor();
+  await page.waitForFunction(() => document.activeElement.innerText.includes("Lease 5"));
+  assert.deepEqual(asked, [5, 20]);
+  assert.equal(await list(page).getByRole("button", { name: "Show more" }).count(), 0);
+  await field(page).press("Enter");
+  await page.waitForFunction(() => /^#\/find\/[cg]-/.test(location.hash));
+  assert.deepEqual(page.errors, []);
   await page.close();
 });
 
@@ -527,6 +597,69 @@ test("Show more brings the next mails, and the keyboard goes to the first new on
   await page.close();
 });
 
+test("a job, a thing and a mail that come before Show more stand below the rows that the person sees", async () => {
+  const page = await start(DESKTOP, "#/find");
+  const mail = (n) => ({ id: `m-${n}`, thread: `t-${n}`, date: "2026-11-16T08:12:00Z", from: { name: "Dana", address: "dana@northwind.example" }, subject: `Lease letter ${n}`, labels: [] });
+  const job = (n) => ({ id: `j-${n}`, goal: `Lease job ${n}`, state: "working", created: "2026-11-16T08:00:00Z", updated: "2026-11-16T08:00:00Z", scope: [] });
+  const thing = (n) => ({ id: `r-${n}`, form: "record", type: "receipt", title: `Lease receipt ${n}`, status: "active", sources: [] });
+  const many = (make, count) => Array.from({ length: count }, (_, i) => make(i + 1));
+  let [mails, jobs, things] = [many(mail, 20), many(job, 2), many(thing, 2)];
+  let broken = false;
+  await hold(page, (route, q) => {
+    if (broken) return route.fulfill({ status: 500, json: { error: "the store is busy" } });
+    const [n, most] = [Number(q.get("things")), Number(q.get("limit"))];
+    return route.fulfill({ json: { messages: mails.slice(0, most), hostile: [], things: { items: things.slice(0, n), next: null }, jobs: { jobs: jobs.slice(0, n), next: null, sessions: {} } } });
+  });
+  const rows = () => list(page).locator('[data-k^="r:"]').evaluateAll((all) => all.map((r) => r.dataset.k.slice(2)).filter((id) => /-/.test(id)));
+  await field(page).fill("lease");
+  await row(page, "Lease letter 12").waitFor();
+  // The topic, the jobs and the things are five together.
+  const before = await rows();
+  assert.deepEqual(before.map((id) => (id.startsWith("g-") ? "g" : id)), ["m-1", "g", "j-1", "j-2", "r-1", "r-2", ...Array.from({ length: 11 }, (_, i) => `m-${i + 2}`)]);
+  [mails, jobs, things] = [[mail(99), ...mails], [job(98), ...jobs], [thing(97), ...things]];
+  // The rows keep their places also when the first try fails.
+  broken = true;
+  await list(page).getByRole("button", { name: "Show more" }).click();
+  await list(page).getByRole("button", { name: "Try again" }).waitFor();
+  broken = false;
+  await list(page).getByRole("button", { name: "Try again" }).click();
+  await row(page, "Lease letter 20").waitFor();
+  const after = await rows();
+  assert.deepEqual(after.slice(0, before.length), before);
+  assert.deepEqual(after.slice(before.length).sort(), ["j-98", "m-13", "m-14", "m-15", "m-16", "m-17", "m-18", "m-19", "m-20", "m-99", "r-97"]);
+  // Enter opens the first row, and not the newest mail below it.
+  await field(page).press("Enter");
+  await page.waitForFunction(() => location.hash === "#/find/m-1");
+  await page.close();
+});
+
+test("a search with more things than the list can show says so at its end", async () => {
+  const page = await start(DESKTOP, "#/find");
+  // The engine has 85 things. The list shows 84 of them beside 200 mails.
+  const things = Array.from({ length: 85 }, (_, i) => ({ id: `r-${i + 1}`, form: "record", type: "receipt", title: `Receipt ${i + 1}`, status: "active", sources: [] }));
+  await hold(page, (route, q) => {
+    const n = Number(q.get("things"));
+    return route.fulfill({ json: { messages: [], hostile: [], things: { items: things.slice(0, n), next: things.length > n ? `r-${n}` : null }, jobs: { jobs: [], next: null } } });
+  });
+  await field(page).fill("receipt");
+  const end = list(page).getByText("There are more. Add a word to find them.");
+  for (const last of [5, 20, 80]) {
+    await row(page, new RegExp(`Receipt ${last}\\b`)).waitFor();
+    assert.equal(await end.count(), 0);
+    await list(page).getByRole("button", { name: "Show more" }).click();
+  }
+  await row(page, /Receipt 84\b/).waitFor();
+  await end.waitFor();
+  assert.equal(await list(page).getByRole("button", { name: "Show more" }).count(), 0);
+  // With all of them on the list, it says nothing.
+  things.pop();
+  await field(page).fill("receipts");
+  for (let n = 0; n < 3; n++) await list(page).getByRole("button", { name: "Show more" }).click();
+  await row(page, /Receipt 84\b/).waitFor();
+  assert.equal(await end.count(), 0);
+  await page.close();
+});
+
 test("phone: the field stands on the bar, on the keyboard while it is open, and under an open page", async () => {
   for (const size of [PHONE.viewport, { width: 320, height: 568 }, { width: 320, height: 300 }]) {
     const page = await start({ ...PHONE, viewport: size }, "#/find");
@@ -566,7 +699,7 @@ test("phone: the field stands on the bar, on the keyboard while it is open, and 
   assert.equal(await page.evaluate(() => location.hash), "#/find");
   assert.notEqual(await page.evaluate(() => document.activeElement.ariaLabel), "Search or ask");
   await page.goto(page.url().replace("#/find", "#/find/m-90"));
-  await page.getByText("Your visa is approved.").waitFor();
+  await page.locator("main").getByText("Your visa is approved.").waitFor();
   const { x, y } = await page.evaluate(() => {
     const box = document.querySelector(".seek").getBoundingClientRect();
     return { x: box.x + box.width / 2, y: box.y + 4 };

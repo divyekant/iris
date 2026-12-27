@@ -2,6 +2,7 @@
 // The dev server (`pnpm dev --mode fixtures`) and the tests use them. They are not in the build.
 import type { Address, DraftContent, EndedMail, EndedPage, Outbox, Action, AskAnswer, DraftView, Brief, GateAnswer, GatePage, GateSender, Changeset, HandledPage, Item, ItemSummary, LedgerEntry, LedgerMessage, LedgerPage, LaterThing, Decided, Job, JobDetail, Matter, MatterList, MatterView, Message, Policy, ReplyStart, Rule, Status, Summary, Target, WriteState, Mode } from "../src/api";
 import { laterOf, type Seen } from "./later.ts";
+import type { Hits } from "../src/ui/find";
 import type { MailFiles, OneSender } from "../src/api";
 import type { Measures } from "../src/measures";
 import { counts, kept, records } from "./records.ts";
@@ -521,7 +522,7 @@ function fullList(name: string, rows: number[]) {
     ],
   };
   if (!Object.hasOwn(shelves, name)) return undefined;
-  return { shelves: shelves[name].map(([name, items, order = newest], n) => ({ name, items: [...items].sort(order).slice(0, rows[n]) })), mailed, ...(name === "reading" && { bundles }) };
+  return { shelves: shelves[name].map(([name, items, order = newest], n) => ({ name, items: [...items].sort(order).slice(0, rows[n]) })), mailed, ...(name === "reading" && { bundles, grouped: all.filter(grouped).map((i) => i.id + i.status).join() }) };
 }
 
 /** A summary for each fixture message ID. The triage IDs get a newsletter head. */
@@ -534,19 +535,35 @@ function summaryOf(id: string): Target {
   return { id, thread, received: date, from: { name, address }, subject, labels: ["INBOX"] };
 }
 
-/** The mails with a head, by the words of their head and text. With `open`, the last word can be the start of a word. */
-function search(text: string, open: boolean, limit: number): { messages: Summary[]; hostile: string[]; watch: string | null } | [number, unknown] {
+const fold = (words: string) => words.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+/** What a search finds: the mails with a head, by the words of their head and text, and the things and jobs by their title and their names. With `open`, the last word can be the start of a word. */
+function search(text: string, open: boolean, limit: number, things: number): Hits | [number, unknown] {
   const empty = /(^|\s)(from|to|after|before|label|form):(\s|$)/.exec(text);
   if (empty) return [400, { error: `search: the filter ${empty[2]}: has no value` }];
-  const split = (words: string) => words.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+  const split = (words: string) => fold(words).split(/[^\p{L}\p{N}]+/u).filter(Boolean);
   const words = split(text.replace(/(^|\s)(from|to|label|form):/g, " "));
+  const is = (word: string, i: number) => (h: string) => h === word || (open && i === words.length - 1 && !/\s$/.test(text) && h.startsWith(word));
+  const fits = (of: string) => words.every((word, i) => split(of).some(is(word, i)));
   const messages = Object.keys(HEADS).filter((id) => {
     const [, name, address, subject] = HEADS[id];
-    const has = split(`${name} ${address} ${subject} ${ASK_MAIL[id] ?? ""}`);
-    return words.every((word, i) => has.some((h) => h === word || (open && i === words.length - 1 && !/\s$/.test(text) && h.startsWith(word))));
-  }).map((id) => summaryOf(id)).filter((m): m is Summary => !("gone" in m)).sort((a, b) => (b.received ?? "").localeCompare(a.received ?? ""));
+    return fits(`${name} ${address} ${subject} ${ASK_MAIL[id] ?? ""}`);
+  }).map((id) => summaryOf(id)).filter((m): m is Summary => !("gone" in m)).sort((a, b) => (b.received ?? "").localeCompare(a.received ?? "")).slice(0, limit);
+  const said = messages.flatMap(({ id }) => {
+    const sentence = (ASK_MAIL[id] ?? "").replace(/\s+/g, " ").split(/(?<=[.?!]) /).find((part) => words.some((word, i) => split(part).some(is(word, i))));
+    return sentence ? [[id, sentence]] : [];
+  });
+  const plain = things > 0 && words.length > 0 && !/(^|\s)(from|to|after|before|label|form):/.test(text);
+  const items = plain ? everyItem().filter((i) => ["commitment", "record", "signal"].includes(i.form) && i.status !== "gone" && (i.form !== "signal" || i.status === "active") && fits(`${i.title} ${[i.counterparty, i.owner, i.issuer].map((p) => p?.name ?? "").join(" ")}`)) : [];
+  const own = plain ? Object.values(jobs).filter((j) => fits(j.goal)) : [];
   const same = watches.find((w) => w.state === "waits" && w.text === text.trim());
-  return { messages: messages.slice(0, limit), watch: same?.id ?? null, hostile: messages.map((m) => m.id).filter((id) => id === "m-9003") };
+  return {
+    messages,
+    watch: same?.id ?? null,
+    hostile: messages.map((m) => m.id).filter((id) => id === "m-9003"),
+    said: Object.fromEntries(said),
+    things: itemPage(items.slice(0, things), items.length > things ? "more" : null),
+    jobs: { ...jobPage(null), jobs: own.slice(0, things), next: own.length > things ? "more" : null },
+  };
 }
 
 const action = (a: Partial<Action> & Pick<Action, "n" | "verb" | "resolved">): Action => ({
@@ -1051,13 +1068,13 @@ function reply(path: string): unknown {
   if (name === "changesets" && id) return changesets.find((c) => c.id === id);
   if (name === "changesets") return { changesets };
   if (name === "people") {
-    const text = (q.get("q") ?? "").trim().toLowerCase();
-    // The rule of the engine: a word of the name or of the address starts with the text.
-    const at = (of: string) => [...of].some((_, i) => !/[\p{L}\p{N}]/u.test(of[i - 1] ?? "") && of.toLowerCase().startsWith(text, i));
+    const text = fold((q.get("q") ?? "").trim());
+    // The rule of the engine: a word of the name or of the address starts with the text, with or without its accents.
+    const at = (of: string) => [...fold(of)].some((_, i) => !/[\p{L}\p{N}]/u.test(fold(of)[i - 1] ?? "") && fold(of).startsWith(text, i));
     const without = (q.get("without") ?? "").toLowerCase().split(",");
     return { people: text ? KNOWN.filter((p) => (at(p.name) || at(p.address)) && !without.includes(p.address)).slice(0, 6) : [] };
   }
-  if (name === "search") return search(q.get("q") ?? "", q.get("open") === "true", Number(q.get("limit") ?? 50));
+  if (name === "search") return search(q.get("q") ?? "", q.get("open") === "true", Number(q.get("limit") ?? 50), Number(q.get("things") ?? 0));
   if (name === "jobs" && id && url.pathname.includes("/scope/")) return jobDetails[id] && scopePreview(decodeURIComponent(url.pathname.split("/").pop()!));
   if (name === "policy") return policy;
   if (name === "watches") return watches;
