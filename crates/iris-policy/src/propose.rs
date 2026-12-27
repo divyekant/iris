@@ -241,7 +241,7 @@ pub fn dismiss(store: &Store, id: i64, now: i64) -> Result<bool> {
 
 /// What a pass read last. A pass runs again only when it changes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Mark([i64; 8]);
+pub struct Mark([i64; 9]);
 
 /// Writes the open proposals again from the decided actions, if the
 /// decisions, the active policy or the hour changed since `last`. Gives the
@@ -350,6 +350,17 @@ fn mark(tx: &Connection, now: i64) -> Result<Mark> {
         [],
         |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
     )?;
+    // The mails that the undos changed, and those that step 2 of an undo found
+    // in place: the view `ledger_message_back` reads only these. `done` never
+    // goes back to 0, so each new `back` changes the count, also when the undo
+    // then fails.
+    let back: i64 = tx.query_row(
+        "SELECT (SELECT count(*) FROM ledger_undo u JOIN ledger l ON l.action_id = u.action_id
+                 JOIN ledger_message m ON m.ledger_id = l.id WHERE m.done = 1)
+              + (SELECT count(*) FROM ledger_undo_in_place)",
+        [],
+        |r| r.get(0),
+    )?;
     let version = crate::active(tx)?.version.unwrap_or(0);
     // A new open of a source mail (decision D12). A row never goes.
     let opens: i64 = tx.query_row("SELECT count(*) FROM use_open", [], |r| r.get(0))?;
@@ -366,6 +377,7 @@ fn mark(tx: &Connection, now: i64) -> Result<Mark> {
         at,
         undone,
         applied,
+        back,
         version,
         opens,
         closed,
