@@ -28,6 +28,8 @@ specification 2, and then confirms the file in the page (issue #1357). The page
 - A preview of the mails that a rule fits.
 - A rule for one job. The person gives it on the page of the job. The page can edit
   such a rule, and the job of it stays.
+  The form never makes a rule without a job out of a rule with a job. To give an open
+  job a permission, the person uses the page of that job.
 - A verb of the `iris` command that changes the policy. Only the person changes it.
 
 ## Design
@@ -173,7 +175,8 @@ specification 2, section 6.2 allows. All other input gets a 400, and nothing cha
 | The text edit has a defect | Section 4: nothing is written. | test with a file that the edit cannot change |
 | The policy changed in another window | 409. The page keeps the text. | API test, page test |
 | The person saves the file in an editor before or during the write | 409. The file of the person stays. | test of today, one for each new change |
-| The rule was removed, or its job ended | 409. The page offers to add it as a new rule. | API test, page test |
+| A rule for all mail was removed in the meantime | 409. The page offers to add it as a new rule. | API test, page test |
+| A rule for one job was removed, or its job ended | 409. The page says that the permission ended with the job. It makes no offer to add it: without its job, the rule would count for every job. | API test, page test |
 | The same rule is there | 409 with its ID. | API test |
 | 1,000 rules, or a file of 256 KiB | 409 with the limit. Nothing is written. | engine test |
 | The active text is not valid any more after an update of Iris | 409, as today. | test of today |
