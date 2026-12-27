@@ -3,7 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { load } from "./render.mjs";
 
-const { arrange, beyond, groups, headline, needs, sum } = await load("/src/ui/brief.ts");
+const { arrange, beyond, groups, headline, needs, NOTHING, sum } = await load("/src/ui/brief.ts");
 const { access } = await load("/src/access.svelte.ts");
 const fixtures = await load("/dev/fixtures.ts");
 access.zone = "Europe/London";
@@ -22,6 +22,7 @@ const talk = (n, more = {}) => ({ id: `v-${n}`, form: "conversation", status: "a
 const alert = (n, more = {}) => ({ id: `s-${n}`, form: "signal", status: "active", title: `Alert ${n}`, kind: "security", issuer: { kind: "sender", sender: "p-9", name: "Example Bank" }, sources: src(n), created: "2026-11-16T08:00:00Z", ...more });
 const mail = (n, more = {}) => ({ id: `m-${n}`, thread: `t-${n}`, received: "2026-11-16T08:12:00Z", from: { name: "Harbor Clinic", address: "desk@clinic.example" }, subject: `Subject ${n}`, labels: [], ...more });
 const gate = (...senders) => ({ count: senders.length, senders, next: null });
+const job = (n, more = {}) => ({ id: `j-${n}`, goal: `Goal ${n}`, created: "2026-11-16T08:00:00Z", updated: "2026-11-16T08:00:00Z", state: "needs_you", ...more });
 const person = (n, items, more = {}) => ({ id: `p-${n}`, name: `Person ${n}`, address: `p${n}@x.example`, count: items.length, items, ...more });
 
 /** The groups as text: the name, then the pages that its rows open. */
@@ -97,7 +98,7 @@ test("what others owe the person is a row of its own, and a new mail of the same
 test("a new sender of today is just in, the others can wait", () => {
   const today = talk(1, { latest: { at: "2026-11-16T07:55:00Z", from: dana, snippet: "s" } });
   const senders = [person(1, [today]), person(2, [todo(2, { due: { date: "2026-11-20", strict: false } })]), person(3, [], { name: null }), person(4, [], { latest: "2026-11-16T09:01:00Z", known_as: "sam@x.example" })];
-  const sources = { brief: { ...empty, conversations: section(today) }, gate: gate(...senders) };
+  const sources = { brief: { ...empty, conversations: section(today), gate: gate(...senders) } };
   // The conversation of a new sender is in the row of the sender.
   assert.deepEqual(seen(sources), { "Just in": "p-4 p-1", "Can wait": "p-2 p-3" });
   assert.deepEqual(["p-1", "p-2", "p-3", "p-4"].map((id) => { const { title, sub, chip, face } = row(id, sources); return [title, sub, chip?.text, face.tone]; }), [
@@ -106,7 +107,6 @@ test("a new sender of today is just in, the others can wait", () => {
 });
 
 test("a job asks now, and a job that no agent works on waits for its date", () => {
-  const job = (n, more = {}) => ({ id: `j-${n}`, goal: `Goal ${n}`, created: "2026-11-16T08:00:00Z", updated: "2026-11-16T08:00:00Z", state: "needs_you", ...more });
   const sources = {
     brief: { ...empty, you_owe: section(todo(1, { due: { date: "2026-11-10", strict: false } })) },
     questions: [job(1, { question: "The invoice says 2,400 EUR, but v2.1 of the quote said 2,150 EUR. Pay it, or ask Brightline?", due: "2026-11-30T12:00:00Z" }), job(2, { question: "Which tax year?" })],
@@ -171,8 +171,8 @@ test("trouble is first, and says what stops", () => {
 });
 
 test("no source hides a thing: the count has the others too, and a line says where they are", () => {
-  const brief = { ...empty, you_owe: { count: 25, items: [todo(1)] }, conversations: { count: 3, items: [talk(1), talk(2)] }, feed: { count: 9, items: [] } };
-  const got = groups({ brief, gate: { count: 202, senders: [person(1, [])], next: "x" }, notices: { count: 60, notices: [] } }, NOW);
+  const brief = { ...empty, you_owe: { count: 25, items: [todo(1)] }, conversations: { count: 3, items: [talk(1), talk(2)] }, feed: { count: 9, items: [] }, gate: { count: 202, senders: [person(1, [])], next: "x" } };
+  const got = groups({ brief, notices: { count: 60, notices: [] } }, NOW);
   // The conversation 1 is in the row of the task 1, so it does not count a second time.
   assert.deepEqual(got.map((g) => [g.name, g.count, g.rest.map((r) => Object.values(beyond(r)).join(" > "))]), [
     ["Just in", 60, ["60 more notices can wait. You see them when you answer these."]],
@@ -186,16 +186,15 @@ test("no source hides a thing: the count has the others too, and a line says whe
     const some = (make) => Array.from({ length: any(4) }, () => make(any(6))).filter((x, k, list) => list.findIndex((y) => y.id === x.id) === k);
     const withDue = (n) => todo(n, any(2) ? { due: { date: new Date(NOW.getTime() + (any(9) - 4) * DAY).toISOString().slice(0, 10), strict: false } } : {});
     const s = {
-      brief: { ...empty, you_owe: section(...some(withDue)), conversations: section(...some(talk)), signals: section(...some(alert)) },
-      gate: gate(...some((n) => person(n, any(2) ? [talk(n)] : []))),
+      brief: { ...empty, you_owe: section(...some(withDue)), conversations: section(...some(talk)), signals: section(...some(alert)), gate: gate(...some((n) => person(n, any(2) ? [talk(n)] : []))) },
       notices: { count: 0, notices: some((n) => ({ id: `n-${n}`, rule: 1, rule_name: "", title: "x", text: "y", created: "2026-11-16T08:00:00Z", message: any(3) ? mail(n) : null })) },
       watches: some((n) => ({ id: `w-${n}`, text: "x", created: "", state: "arrived", arrived: "2026-11-16T08:00:00Z", message: any(3) ? mail(n) : null })),
     };
     s.notices.count = s.notices.notices.length;
     const rows = all(s);
     const ids = rows.flatMap((t) => [t.id, ...(t.told ?? [])]);
-    const threads = new Set([...s.brief.you_owe.items.map((x) => x.sources[0].thread), ...s.gate.senders.flatMap((g) => g.items).flatMap((x) => x.sources.map((y) => y.thread))]);
-    for (const x of [...s.brief.you_owe.items, ...s.brief.signals.items, ...s.gate.senders, ...s.notices.notices, ...s.watches]) assert.ok(ids.includes(x.id), `${x.id} is lost`);
+    const threads = new Set([...s.brief.you_owe.items.map((x) => x.sources[0].thread), ...s.brief.gate.senders.flatMap((g) => g.items).flatMap((x) => x.sources.map((y) => y.thread))]);
+    for (const x of [...s.brief.you_owe.items, ...s.brief.signals.items, ...s.brief.gate.senders, ...s.notices.notices, ...s.watches]) assert.ok(ids.includes(x.id), `${x.id} is lost`);
     for (const x of s.brief.conversations.items) assert.equal(ids.includes(x.id), !threads.has(x.thread), x.id);
     const pages = rows.map((t) => t.id);
     assert.equal(new Set(pages).size, pages.length);
@@ -584,12 +583,130 @@ test("each kind that the person set aside has its own row, opens its own page, a
   assert.ok(row("p-9", { brief: { ...empty, later: plain } }).title);
 });
 
-test("an older answer of the gate: a new person that the person set aside stands in Later only, and counts one time", () => {
-  const sender = (n) => ({ id: `p-${n}`, name: `Person ${n}`, address: `p${n}@example.com`, count: 1, latest: "2026-11-14T09:00:00Z", items: [] });
-  const gate = { count: 30, senders: [1, 2, 3].map(sender), next: "x" };
-  const later = { ...setAside(["p-1", "2026-11-19"], ["p-2", "2026-12-24"]), away: { "p-1": "2026-11-19", "p-2": "2026-12-24" } };
-  const list = groups({ brief: { ...empty, later }, gate }, NOW);
-  assert.deepEqual(list.map((g) => [g.name, g.things.map((t) => t.id).join(" "), g.count]), [["Can wait", "p-3", 28], ["Later", "p-1 p-2", 2]]);
+test("the new senders and their count come from the brief, and from their own list only before the first brief", () => {
+  const list = { count: 260, senders: [person(1, []), person(2, [])], next: "x" };
+  const one = (sources) => groups(sources, NOW).map((g) => [g.things.map((t) => t.id).join(" "), g.count]);
+  assert.deepEqual(one({ brief: NOTHING, gate: list }), [["p-1 p-2", 260]]);
+  // The person set p-1 aside, and the list is from before that.
+  assert.deepEqual(one({ brief: { ...empty, gate: { count: 259, senders: [person(2, [])], next: "x" } }, gate: list }), [["p-2", 259]]);
+});
+
+test("before the first brief, each list says itself what the person set aside", () => {
+  const day = "2026-11-19";
+  const change = (n, more) => ({ id: `cs-${n}`, revision: 1, author: { kind: "agent", name: "Claude Code" }, why: null, created: "", submitted: "", state: "open", actions: [{ n: 1, revision: 1, verb: "archive", args: {}, targets: {}, resolved: { messages: ["m-1"] }, decision: { state: "in_review" } }], ...more });
+  const matter = (n) => ({ id: `g-${n}`, title: `Topic ${n}`, state: "proposed", items: ["c-7"], created: "" });
+  const watch = (n, more) => ({ id: `w-${n}`, text: "visa", created: "", state: "arrived", arrived: "2026-11-16T08:30:00Z", message: null, ...more });
+  const notice = (n, more) => ({ id: `n-${n}`, job: `j-${n}`, title: "Iris", text: `Goal ${n}`, created: "2026-11-16T08:00:00Z", message: null, ...more });
+  const away = { away: day };
+  const lists = {
+    questions: [job(1, { question: "A?" }), job(2, { question: "B?", ...away })], idle: [3, 4].map((n) => ({ job: job(n, { state: "working", ...(n === 4 && away) }), said: "" })),
+    changes: [change(1), change(2, away)], matters: { proposed: [matter(1), matter(2)], confirmed: [], away: { "g-2": day } }, watches: [watch(1), watch(2, away)],
+    policy: { file: { state: "same" }, proposals: [{ id: 1, approvals: 4, away: null, rule: { name: "R" } }, { id: 2, approvals: 4, away: day, rule: { name: "S" } }] },
+    notices: { count: 40, notices: [notice(5, {}), notice(6, away)] },
+  };
+  const mine = { Now: "j-1 j-5", "Just in": "w-1", "Can wait": "cs-1 j-3", "Iris suggests": "g-1 suggested/1" };
+  assert.deepEqual(seen({ brief: NOTHING, ...lists }), mine);
+  // The one that is away is not one of the others, which did not come.
+  assert.deepEqual(groups({ brief: NOTHING, notices: lists.notices }, NOW).map((g) => [g.name, g.rest.map((r) => r.n)]), [["Now", []], ["Just in", [38]]]);
+  // With a brief, only the brief decides. A list from another moment would put a thing in Later and in its group, or in none.
+  assert.equal(Object.values(seen({ brief: { ...empty, later: setAside() }, ...lists })).join(" ").split(" ").length, 14);
+});
+
+test("the newest answer about a job is its row, whichever list has it", () => {
+  const at = (minute, more) => job(1, { updated: `2026-11-16T08:0${minute}:00Z`, ...more });
+  const ask = (minute, question) => at(minute, { question });
+  const told = (asks) => ({ count: 1, notices: [{ id: "n-1", rule: null, job: "j-1", rule_name: "Job question", title: "j-1", text: "Goal 1", created: "2026-11-16T08:00:00Z", message: null, asks }] });
+  const idle = (minute) => [{ job: at(minute, { state: "working" }), said: "", session: "js-1" }];
+  const rows = (sources) => all(sources).map((t) => [t.id, t.title, t.sub, t.of]);
+  // The questions did not load again since the first answer. The notice has the second question.
+  const again = { questions: [ask(1, "Old?")], notices: told(ask(5, "New?")) };
+  assert.deepEqual(rows(again), [["j-1", "New?", "Goal 1", undefined]]);
+  assert.equal(all(again)[0].version, "2026-11-16T08:05:00Z", "The answer to the old question does not cover it.");
+  assert.deepEqual(rows({ questions: [ask(5, "New?")], notices: told(ask(1, "Old?")) }), [["j-1", "New?", "Goal 1", undefined]]);
+  assert.deepEqual(rows({ notices: told(ask(5, "New?")) }), [["j-1", "New?", "Goal 1", "notices"]]);
+  assert.deepEqual(rows({ questions: [ask(1, "Old?")], idle: idle(3) }), [["j-1", "Goal 1", "No agent works on it", undefined]]);
+  assert.deepEqual(rows({ questions: [ask(3, "Now?")], idle: idle(3) }), [["j-1", "Now?", "Goal 1", undefined]]);
+  assert.deepEqual(rows({ idle: idle(3), notices: told(ask(5, "New?")) }), [["j-1", "New?", "Goal 1", "notices"]]);
+});
+
+test("a mail of another thread changed a task and the item of a new sender: the conversation of that thread keeps its row", () => {
+  const changed = (n) => [...src(n), { ...src(9)[0], role: "update" }];
+  const brief = { ...empty, you_owe: section(todo(1, { sources: changed(1) })), gate: gate(person(2, [todo(2, { sources: changed(2) })])), conversations: section(talk(9), talk(2)), waits: 3 };
+  assert.deepEqual(all({ brief }).map((t) => t.id).sort(), ["c-1", "p-2", "v-9"]);
+});
+
+test("the number is exact when a source has more than it gave: one row for each mail thread", () => {
+  let seed = 5;
+  const any = (n) => (seed = (seed * 48271) % 2147483647) % n;
+  let cut = 0;
+  for (let run = 0; run < 400; run++) {
+    // What the engine has, with few threads, so that many things are about the same one. The client gets the first ones of each.
+    const some = (max, make) => Array.from({ length: any(max) }, (_, n) => make(n, 1 + any(12)));
+    const about = (n) => src(n);
+    const owe = some(6, (n, t) => todo(100 + n, { sources: about(t) }));
+    const talks = [...new Set(some(9, (_, t) => t))].map((t) => talk(t));
+    const senders = some(6, (n, t) => person(n, [talk(t, { id: `v-${50 + n}` })]));
+    const news = some(9, (n, t) => ({ id: `n-${n}`, rule: 1, rule_name: "", title: "x", text: "y", created: "2026-11-16T08:00:00Z", message: any(5) ? mail(t) : null }));
+    const watches = some(4, (n, t) => ({ id: `w-${n}`, text: "x", created: "", state: "arrived", arrived: "2026-11-16T08:00:00Z", message: any(5) ? mail(t) : null }));
+    // The rule of the engine (`waits` in crates/iris-api/src/read.rs).
+    const taken = new Set([...owe.map((i) => i.sources[0].thread), ...senders.flatMap((p) => p.items.map((i) => i.thread))]);
+    const free = talks.filter((v) => !taken.has(v.thread));
+    free.forEach((v) => taken.add(v.thread));
+    const came = [...news, ...watches].map((x) => x.message);
+    const waits = owe.length + senders.length + free.length + new Set(came.filter((m) => m && !taken.has(m.thread)).map((m) => m.id)).size + came.filter((m) => !m).length;
+    const part = (list) => ({ count: list.length, items: list.slice(0, any(4) ? any(4) : 9) });
+    const { count, items } = part(news);
+    const people = part(senders);
+    const brief = { ...empty, you_owe: part(owe), conversations: part(talks), gate: { count: people.count, senders: people.items, next: null }, waits };
+    const list = groups({ brief, notices: { count, notices: items }, watches, questions: [] }, NOW);
+    assert.equal(list.reduce((sum, g) => sum + g.count, 0), waits, `run ${run}`);
+    if (groups({ brief: { ...brief, waits: undefined }, notices: { count, notices: items }, watches }, NOW).reduce((sum, g) => sum + g.count, 0) > waits) cut++;
+  }
+  assert.ok(cut > 100, `Only ${cut} runs had a thread two times.`);
+  // `waits` has no job. The notices of jobs have their rows from the questions, and nothing hides them when these do not load.
+  const jobs = { count: 3, notices: [1, 2].map((n) => ({ id: `n-${n}`, job: `j-${n}`, title: "Iris", text: "x", created: "2026-11-16T08:00:00Z", message: null, asks: job(n, { question: "A?" }) })) };
+  const counted = (questions) => groups({ brief: { ...empty, waits: 0 }, notices: jobs, questions }, NOW).reduce((sum, g) => sum + g.count, 0);
+  assert.deepEqual([counted([1, 2, 3].map((n) => job(n, { question: "A?" }))), counted(undefined)], [3, 3]);
+});
+
+test("a row has the day of its mail or no day, and only the address of a mail that is dangerous now", () => {
+  const m = mail(1, { received: null, sender_kind: "service" });
+  const watches = [{ id: "w-1", text: "visa", created: "", state: "arrived", arrived: "2026-11-16T08:30:00Z", message: m }];
+  const notices = { count: 1, notices: [{ id: "n-1", rule: 1, rule_name: "", title: "Harbor Clinic", text: "Hello", created: "2026-11-16T08:13:00Z", message: m }] };
+  const one = (sources) => all(sources).map(({ id, sub, face, chip }) => [id, sub, face, chip])[0];
+  const calm = ["Harbor Clinic", { text: "HC", square: true }, undefined];
+  assert.deepEqual([one({ watches }), one({ notices })], [["w-1", ...calm], ["n-1", ...calm]]);
+  for (const [bad, chip] of [[true, { text: "Dangerous", tone: "bad" }], [false, undefined]]) {
+    const words = ["desk@clinic.example", { text: "C", square: true }, chip];
+    const suspects = new Map([["m-1", bad]]);
+    assert.deepEqual([one({ watches, suspects: { watches: suspects, notices: new Map() } }), one({ notices, suspects: { watches: new Map(), notices: suspects } })], [["w-1", ...words], ["n-1", ...words]]);
+  }
+  // The engine says that no mail of a new sender has a day. Then the time of a conversation is not one.
+  assert.equal(row("p-1", { brief: { ...empty, gate: gate(person(1, [talk(1)], { known_as: "dana@x.example", latest: null })) } }).sub, "A new address");
+  // A mail that is gone has only the day of its notice.
+  assert.equal(row("n-1", { notices: { count: 1, notices: [{ ...notices.notices[0], message: null }] } }).sub, "Harbor Clinic, 8:13 AM");
+});
+
+test("the newest read of a mail says if it is dangerous, and not the answer that comes last", async () => {
+  const { learn, suspects } = await load("/src/ui/suspect.svelte.ts");
+  const { moment } = await load("/src/ui/load.svelte.ts");
+  const mail = (...holds) => ({ id: "m-1", from: { address: "a@x.example" }, holds, released: null });
+  const list = { since: moment() };
+  const said = () => [...suspects(list)];
+  const [first, second, third] = [moment(), moment(), moment()];
+  learn(mail("spam"), second);
+  assert.deepEqual(said(), [["m-1", true]]);
+  // Another page asked before, and its answer is late.
+  learn(mail(), first);
+  assert.deepEqual(said(), [["m-1", true]]);
+  learn(mail(), third);
+  assert.deepEqual(said(), []);
+  learn(mail("spam"), second);
+  assert.deepEqual(said(), []);
+  learn(mail("check"), moment());
+  assert.deepEqual(said(), [["m-1", false]]);
+  // The next read of the list knows better.
+  assert.deepEqual([...suspects({ since: moment() })], []);
 });
 
 test("a watch that is in Later leaves the notice of a rule for the same mail, and what another person owes is no task", () => {
