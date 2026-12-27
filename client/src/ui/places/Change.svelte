@@ -34,6 +34,7 @@
   import Facts from "../parts/Facts.svelte";
   import Leaving from "../parts/Leaving.svelte";
   import Line from "../parts/Line.svelte";
+  import Btn from "../parts/Btn.svelte";
   import Lost from "../parts/Lost.svelte";
   import Page from "../parts/Page.svelte";
   import Result from "../parts/Result.svelte";
@@ -42,6 +43,7 @@
   import { agoAt } from "../say";
   import { settle } from "../settled.svelte.ts";
   import { near, walk } from "../walk.svelte.ts";
+  import { wayBack } from "../way-back.svelte.ts";
   import { words } from "../words.svelte.ts";
   import JobSide from "./JobSide.svelte";
   import Part from "./Part.svelte";
@@ -209,6 +211,15 @@
     return { label: "Undo", act: () => back(result.yes.flatMap((a) => (a.ledger && it.entries[a.ledger]?.can_undo ? a.ledger : []))) };
   });
 
+  // Your no, as the engine has it. It goes back only while the engine says so.
+  const noes = $derived(!busy && it && !asking ? (answer(it, halt)?.no ?? []) : []);
+  const no = wayBack(untrack(() => id), (d) => d.decision === "deny", () => noes.map((a) => a.decision?.at ?? "").filter(Boolean).sort()[0] ?? "", async () => {
+    await doc.again();
+    // What waits again has its tick again, as when the request came.
+    for (const a of waiting) delete off[tick(a)];
+  });
+  const refuse = $derived(lost ? undefined : no.step);
+
   // The author can take long, and the engine still takes an answer to this version.
   const more = $derived.by((): Item[] => {
     if (busy || lost || fresh || !waiting.length || c?.state !== "open") return [];
@@ -309,11 +320,12 @@
     {#if asking}
       <Result title="You asked for a change" undo={press} text="“{says}” {halt === 'stopped' ? `Iris is stopped, so ${by} writes the new version after you press Resume.` : 'The new version comes back to your brief.'}" />
     {:else if result && !(sole && result.yes.length && mails.length)}
-      <Result title={result.title} text={result.settings ? "" : result.text} undo={press}>
+      <Result title={result.title} text={result.settings ? "" : result.text} undo={press ?? (acted ? undefined : refuse)}>
         {#snippet children()}{#if result.settings}{result.text} <Way label="Open Settings" act={settings} />{/if}{/snippet}
       </Result>
     {/if}
     {#if failed}<div class="box look" role="alert"><b>That did not work</b><span>{goes?.why}</span></div>{/if}
+    {#if no.why}<p class="box look" role="alert">{no.why}</p>{/if}
     {#if fresh && !result && !asking}<div class="box" role="status"><b>There is a new version</b><span>{by} changed this request while you read it.</span></div>{/if}
     {#if lead}<p class="lead">This is the new version. You asked: “{lead}”</p>{/if}
     {#if c.why && !(acted && result && !sole)}<p class={lead ? "note" : "lead"}>{c.why}</p>{/if}
@@ -337,7 +349,7 @@
       {#if acted}
         <div class="steps">{#each others as a (key(a))}{@render step(a)}{/each}</div>
         {#if result.no.length}
-          <h2 class="voice">You said no to this</h2>
+          <div class="over"><h2 class="voice">You said no to this</h2>{#if refuse}<Btn {...refuse} more=": your no" tiny />{/if}</div>
           <ul>{#each result.no as a (key(a))}{@render part(a, { quiet: true, sign: "no" })}{/each}</ul>
         {/if}
         {#if rest.length}
@@ -382,6 +394,12 @@
   }
   .words li + li {
     border-top: 1px solid var(--tint-line);
+  }
+  .over {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
   }
   .steps:not(:empty) {
     border-top: 1px solid var(--tint-line);
