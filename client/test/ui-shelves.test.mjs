@@ -280,10 +280,10 @@ test("a letter that a rule takes while the list is open is in one group, and nev
   const letter = (n, status) => base(n, "feed", status, { publisher: { ...dana, name: "Mail Weekly" }, published: "2026-10-01T08:00:00Z" });
   const items = Array.from({ length: 60 }, (_, i) => letter(i + 11, i < 30 ? "new" : "read"));
   /** The list with the letters `at` in the group of a rule. The brief names 20 of them at most. */
-  const rule = (at, rows, all = items, title = "Shops") => {
+  const rule = (at, rows, all = items, takes = (ids) => ids.join(",")) => {
     const now = all.map((i, n) => (at.includes(n) ? { ...i, attention: { state: "bundled", rule: 3 } } : i));
     const mine = at.map((n) => now[n]);
-    return take("reading", now, rows, { bundles: at.length ? [{ rule: 3, name: title, count: at.length, takes: mine.map((i) => i.id.slice(2)).join(","), items: mine.slice(0, 20) }] : [] });
+    return take("reading", now, rows, { bundles: at.length ? [{ rule: 3, name: "Shops", count: at.length, takes: takes(mine.map((i) => i.id.slice(2))), items: mine.slice(0, 20) }] : [], grouped: mine.map((i) => i.id).join() });
   };
   const count = (answer) => Object.fromEntries(groups(answer, NOW).map((g) => [g.title, g.things.length]));
   // The rule is new, or it has a letter already. Then it takes one that the person sees, and one of the next rows.
@@ -299,6 +299,11 @@ test("a letter that a rule takes while the list is open is in one group, and nev
   const many = Array.from({ length: 24 }, (_, i) => i + 5);
   const names = groups(grown(await rule(many), await rule([...many.slice(0, 23), 0], { "Read before": 48 }), ["Read before"], NOW), NOW)[0].things.map((t) => t.id);
   assert.deepEqual([names.includes(items[0].id), names.includes(items[28].id)], [false, true]);
+  // The same in a group of more than 1,000 letters: `takes` names only the first ones (issue 1462).
+  const first = (ids) => ids.slice(0, 20).join(",");
+  const [was, is] = [await rule(many, {}, items, first), await rule([...many.slice(0, 23), 0], { "Read before": 48 }, items, first)];
+  const now = groups(grown(was, is, ["Read before"], NOW), NOW)[0].things.map((t) => t.id);
+  assert.deepEqual([now.includes(items[0].id), now.includes(items[28].id)], [false, true]);
   // Another tab read a letter that is no part of a group. No rule did that, so no row moves.
   const gone = items.map((i, n) => (n === 3 ? { ...i, status: "read" } : i));
   assert.deepEqual(groups(grown(old, await rule([25], { New: 48 }, gone), ["New"], NOW), NOW)[0].things.slice(0, 12), groups(old, NOW)[0].things);

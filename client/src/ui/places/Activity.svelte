@@ -2,7 +2,7 @@
 <script lang="ts">
   import { below, headline, history, jobs, leaving, reason } from "../activity";
   import { box, clock, hidden, jobsOf, ledger, requests, Steady } from "../activity.svelte.ts";
-  import { halted } from "../leaving.svelte";
+  import { halted, OFF } from "../leaving.svelte";
   import { open, show } from "../nav.svelte.ts";
   import Btn from "../parts/Btn.svelte";
   import Group from "../parts/Group.svelte";
@@ -35,6 +35,8 @@
   );
 
   const why = $derived(reason(board.of("outbox")));
+  // Another reason can stand above the mails. Then this one still keeps each mail that waits. A row can stay when its mail is gone.
+  const off = $derived(!!sends.data && !sends.data.sending.on && why !== OFF && board.of("outbox").some((row) => !row.calm));
   const known = $derived(!!(work.data && changes.data && sends.data));
   const title = $derived(board.empty && board.current ? "Nothing runs now." : known ? headline(board.of("asks"), board.of("outbox"), board.current) : NAMES.activity);
   // The newest steps, day by day. "What happened" is the title of today.
@@ -64,6 +66,7 @@
   {#if board.of("asks").length}<Group title="Waits for you">{@render group("asks", "Jobs", "jobs")}</Group>{/if}
   {#if board.of("outbox").length}<Group title="Outbox" way={() => show("outbox")}>
       {#if why}<p class="why fine muted">{why}</p>{/if}
+      {#if off}<p class="why fine muted">Sending is off, so no mail leaves.</p>{/if}
       {@render group("outbox", "Outbox", "outbox")}
     </Group>{/if}
   {#if work.ready}

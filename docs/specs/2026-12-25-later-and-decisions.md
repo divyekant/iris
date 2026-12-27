@@ -29,8 +29,8 @@ in different places, or have no record.
 - Later on a feed item, a bundle, a notice, a signal, or a mail that Iris suggests for a
   topic. Issues record these limits before the merge of the build. A security code is a
   signal, and "Iris is stopped" is no thing with an ID, so neither can go away.
-- A way back from a "no" to a change or to a suggestion, and from an accepted topic. The
-  store holds these decisions as final (migrations 7, 16, 30 and 46). `undo` is `null`.
+- A way back from a "no" to a change or to a suggestion, and from an accepted topic.
+  [The ways back](2026-12-27-ways-back.md) adds them, and it adds the withdraw to the list.
 - A verb of `iris`, of a session or of a rule. Only the local API sets a thing aside.
 
 ## Design
@@ -76,6 +76,8 @@ no new event came. So a trigger of the store ends the row in the write of the de
 | `p-` | `kind` or `declined_at` of the sender changes (accept, decline, trust, reopen) |
 | `cs-` | an action starts or stops to wait for the person: a decision on one action, or an approval of a rule that goes back to review (specification 2, section 5.4) |
 | `w-` | the person removes the watch |
+| `g-` | the status of the topic changes: an answer, or its way back (migration 87) |
+| `rp-` | the state of the proposal changes: an answer, or its way back (migration 87) |
 
 **A thing that came back stays back.** "Newest" can fall: Iris deletes a mail or its
 header, or a sync moves a mail to another thread. So the engine has one step, each minute,
@@ -84,8 +86,8 @@ the same "newest" as the lists, so it covers each kind and each path. The lists 
 for the step: it only makes the return final. If the mail goes in less than one minute, the
 thing goes back to Later, as before that mail.
 
-The other kinds need none: a decided topic and a decided rule proposal never wait again, and
-each move of a job adds an event.
+The other kinds need none: a topic and a rule proposal have no event, and each move of a job
+adds one.
 
 **A commitment** comes back with the step `reopen_deferred` of the engine, as each `defer`
 does now. The engine runs it at its start and one time each minute, so a commitment comes
@@ -250,9 +252,10 @@ that takes the decision back now.
 |---|---|---|---|
 | `item` | the state verb | `ledger.at` of an applied or undone entry that the person decided | `/api/ledger/{id}/undo`, while `ledger_can_undo` has the entry |
 | `sender` | `accept`, `decline`, `trust`, `reopen` | the new table `sender_decision` | `/api/senders/{id}/reopen?decision=<row>`, for the newest decision of a sender if it is not `reopen`. `<row>` is the row of `sender_decision`. If the newest decision has another row, the call changes nothing: it is a 409, or a 200 with `changed: false` when the sender waits already (a repeat of the same Undo) |
-| `change` | `deny` | `changeset_action.decided_at` of the actions in `denied` with `decided_by = 'person'`, by change and time. An action that the engine denied is not in the list and not in `count` | `null` |
-| `topic` | `accept`, `decline` | the new table `matter_decision`: the answer to a matter that Iris or an agent proposed | `null` |
-| `rule` | `accept`, `dismiss` | `rule_proposal.updated_at` | `/api/policy/remove` for an accepted rule that the active policy has, while `policy.toml` is the active policy |
+| `change` | `deny` | `changeset_action.decided_at` of the actions in `denied` with `decided_by = 'person'`, by change and time. An action that the engine denied is not in the list and not in `count` | `/api/changesets/{id}/reopen` ([the ways back](2026-12-27-ways-back.md)) |
+| `change` | `withdraw` of the person | `changeset_withdrawal.at`. `count` is the count of the cancelled actions, 0 if each one was closed before | `null` |
+| `topic` | `accept`, `decline` | the new table `matter_decision`: the answer to a matter that Iris or an agent proposed | `/api/matters/{id}/reopen` |
+| `rule` | `accept`, `dismiss` | `rule_proposal.updated_at` | `/api/policy/remove` for an accepted rule that the active policy has, while `policy.toml` is the active policy. For a dismissed proposal, the way back of [the ways back](2026-12-27-ways-back.md) |
 | `watch` | `close` | the new column `watch.removed_at` | `/api/watches/{id}/restore` |
 | `later` | `later`, or `done` for a conversation that is done until a new mail comes (`until` is `null`) | `later.since` | `/api/later/remove` with the `record` of this decision, while it hides the thing |
 
@@ -279,8 +282,8 @@ that takes the decision back now.
   nobody can restore the others. A restored watch is not a closed watch, so it leaves
   the list.
 - An item whose mail is hostile has the title `null` (issue 112), as in the ledger.
-- A decision that the person took back stays in the list with `undone: true`, except a
-  watch.
+- A decision that the person took back stays in the list with `undone: true`. A watch, a
+  "no" to a change, an answer to a topic and a dismissed rule leave the list.
 - An approval is not in the list. The ledger shows what it did.
 
 ## Options not chosen
