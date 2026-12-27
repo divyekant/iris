@@ -298,6 +298,20 @@ async fn a_changeset_names_the_agent_of_its_newest_version() {
     submit(&s, cs, &codex, "Old news.", NOW + 12).unwrap();
     assert_eq!(named().await, "codex");
 
+    // No write changes the agent of a version.
+    for sql in [
+        "UPDATE changeset_revision_agent SET agent = 'other'",
+        "UPDATE OR REPLACE changeset_revision_agent SET revision = 2",
+        "DELETE FROM changeset_revision_agent",
+        "INSERT OR REPLACE INTO changeset_revision_agent VALUES (1, 2, 'other')",
+        "INSERT INTO changeset_revision_agent VALUES (1, 2, 'other')
+         ON CONFLICT DO UPDATE SET agent = excluded.agent",
+    ] {
+        let e = s.write(|c| Ok(c.execute_batch(sql)?)).unwrap_err();
+        assert!(e.to_string().contains("does not change"), "{sql}: {e}");
+    }
+    assert_eq!(named().await, "codex");
+
     // A version from before migration 82 has no agent in the store.
     forget();
     assert_eq!(named().await, Value::Null);

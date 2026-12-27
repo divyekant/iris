@@ -12,6 +12,14 @@ CREATE TABLE IF NOT EXISTS changeset_revision_agent (
   PRIMARY KEY (changeset_id, revision),
   FOREIGN KEY (changeset_id, revision) REFERENCES changeset_revision(changeset_id, revision)
 ) WITHOUT ROWID;
+-- INSERT OR REPLACE runs no DELETE trigger, so the insert has its own check.
+CREATE TRIGGER IF NOT EXISTS changeset_revision_agent_insert
+BEFORE INSERT ON changeset_revision_agent
+WHEN EXISTS (SELECT 1 FROM changeset_revision_agent
+             WHERE changeset_id = new.changeset_id AND revision = new.revision)
+BEGIN
+  SELECT RAISE(ABORT, 'iris: a submitted revision does not change');
+END;
 CREATE TRIGGER IF NOT EXISTS changeset_revision_agent_update
 BEFORE UPDATE ON changeset_revision_agent
 BEGIN
