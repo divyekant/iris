@@ -7,11 +7,13 @@
   import Input from "../../parts/Input.svelte";
   import Result from "../../parts/Result.svelte";
 
-  let { door, who, start, done }: {
+  let { door, who, start, fresh = false, done }: {
     door: Door;
     who: string;
-    /** Start it again from nothing. Without it, only a sign-in that failed can start again. */
+    /** Start it again from nothing. Without it, the page has another way to do that beside it. */
     start?: () => void;
+    /** It is for a new account. */
+    fresh?: boolean;
     /** The account is signed in now. */
     done: () => void;
   } = $props();
@@ -61,7 +63,7 @@
     <b>{why}</b>
     <span class="two">
       <!-- A new account has an ID here only if it is not new. -->
-      {#if account && !start}<Btn label="Look at the account" tiny act={() => open(`account/${account}`)} />{/if}
+      {#if account && fresh}<Btn label="Look at the account" tiny act={() => open(`account/${account}`)} />{/if}
       <Btn label="Try again" tiny act={() => void door.again()} />
     </span>
   </div>

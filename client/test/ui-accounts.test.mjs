@@ -222,6 +222,31 @@ test("the address of a browser on another machine ends the sign-in too", async (
   await page.close();
 });
 
+test("an Outlook sign-in that did not start, or that the engine forgot, starts again with the same ID", async () => {
+  const { engine, api } = doors({ status: status(mine) });
+  const works = api["POST sign-ins"];
+  let down = true;
+  const page = await start({ ...DESKTOP, clock: true }, "#/settings/account/new", { ...api, "POST sign-ins": () => (down ? [502, { error: "No connection to Microsoft." }] : works()) });
+  await page.getByText("Outlook", { exact: true }).click();
+  await page.getByLabel("The ID from Microsoft").fill("11111111-2222-3333-4444-555555555555");
+  await page.getByText("No connection to Microsoft.").waitFor();
+  down = false;
+  await pane(page, "Try again").click();
+  await link(page, "Sign in at Microsoft").waitFor();
+  engine.now = [404, { error: "this sign-in ended" }];
+  await page.clock.fastForward(TICK);
+  await page.getByText("This sign-in ended. Start it again.").waitFor();
+  engine.now = VIEW;
+  await pane(page, "Try again").click();
+  await link(page, "Sign in at Microsoft").waitFor();
+  // A mailbox that is there already has a way to it.
+  engine.now = { ...VIEW, provider: "outlook", state: "failed", account: 1, why: "Iris has this account already." };
+  await page.clock.fastForward(TICK);
+  await pane(page, "Look at the account").waitFor();
+  assert.equal(new Set(page.sent.map((s) => JSON.stringify(s))).size, 1, "Each try is the same.");
+  await page.close();
+});
+
 test("an Outlook account starts when the ID is complete, and one directory has its own ID", async () => {
   const { api } = doors({ status: status(mine) });
   const page = await start(DESKTOP, "#/settings/account/new", api);

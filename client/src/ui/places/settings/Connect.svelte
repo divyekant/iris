@@ -116,11 +116,11 @@
           {#if file}<span class="fine muted">{file}</span>{/if}
         </p>
         <input bind:this={input} type="file" accept=".json,application/json" hidden aria-label="The file from Google" onchange={() => void chosen()} />
-        <SignIn door={google} who="Google" {done} />
+        <SignIn door={google} who="Google" fresh {done} />
       {:else if value === "outlook"}
         <strong>Sign in</strong>
         <p class="fine muted">{way.end}</p>
-        {#if ready}<SignIn door={microsoft} who="Microsoft" {done} />{:else}<p class="note">The button comes when the ID is complete.</p>{/if}
+        {#if ready}<SignIn door={microsoft} who="Microsoft" start={register} fresh {done} />{:else}<p class="note">The button comes when the ID is complete.</p>{/if}
       {:else}
         <strong>Connect it</strong>
         <p class="fine muted">{way.end}</p>
