@@ -59,8 +59,12 @@ class Seek {
       (this.shown.limit <= this.rows && this.shown.limit < MOST && this.shown.messages.length >= this.shown.limit) ||
       (this.rows < MOST && this.#over),
   );
-  /** What the list leaves out at its end: older mails, or the others. */
-  full = $derived(this.more ? "" : this.shown.messages.length >= MOST ? "mails" : this.#over ? "things" : "");
+  /** The list is at its end and leaves something out: what it says of that. It can leave out mails, the others, or both. */
+  full = $derived.by(() => {
+    if (this.more) return "";
+    if (this.shown.messages.length < MOST) return this.#over ? "There are more. Add a word to find them." : "";
+    return `These are the newest ${MOST}${this.#over ? " mails, and there are more topics, jobs or things. Add a word to find them." : ". Add a word to find an older mail."}`;
+  });
   failed = $derived(this.#last.error !== null);
   /** Why there is no answer. `half`: the words are not complete, such as "from:" with no name. */
   trouble = $derived(this.done && this.#last.error !== null ? { half: this.#last.status === 400, why: this.#last.error } : null);

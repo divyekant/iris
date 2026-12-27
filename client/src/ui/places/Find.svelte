@@ -4,7 +4,7 @@
 -->
 <script lang="ts">
   import { tick, untrack } from "svelte";
-  import { hit, laid, lately, MOST, newest, steady, watchHint, watchRow } from "../find";
+  import { hit, laid, lately, newest, steady, watchHint, watchRow } from "../find";
   import type { IconName } from "../icons";
   import { BACK, live, type Live } from "../load.svelte.ts";
   import { nav, pick, show } from "../nav.svelte.ts";
@@ -110,7 +110,7 @@
       <Group title="Found">
         <Rows things={found} />
         {#if seek.more && !seek.trouble}<p class="next"><Btn label="Show more" tiny act={more} /></p>{/if}
-        {#if seek.full && !seek.trouble}<p class="next fine muted">{seek.full === "mails" ? `These are the newest ${MOST}. Add a word to find an older mail.` : "There are more. Add a word to find them."}</p>{/if}
+        {#if seek.full && !seek.trouble}<p class="next fine muted">{seek.full}</p>{/if}
       </Group>
     {/if}
     {#if matters.error}{@render failed(matters.data ? "Iris could not read your topics again, so they can be old." : "Iris could not search your topics.", [matters])}{/if}
