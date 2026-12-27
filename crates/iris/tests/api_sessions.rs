@@ -357,10 +357,15 @@ fn a_run_needs_a_key_of_anthropic_and_writes_nothing_without_it() {
     model("claude-opus-5-6");
     set_model(&f.store, true, "http://127.0.0.1:9/v1".into());
     refused("iris model set anthropic");
+    set_model(&f.store, false, "http://127.0.0.1:9".into());
+    f.store
+        .write(|tx| Ok(tx.execute("UPDATE model_setting SET api_key = NULL", [])?))
+        .unwrap();
+    refused("a job needs an Anthropic API key: run `iris model key`");
     f.store
         .write(|tx| Ok(tx.execute("DELETE FROM model_setting", [])?))
         .unwrap();
-    refused("iris model set");
+    refused("a job needs an Anthropic API key: run `iris model set anthropic <model>`");
     // The name of the agent belongs to Iris.
     std::fs::write(
         f.store.dir().join("agents.toml"),

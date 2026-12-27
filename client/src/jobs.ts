@@ -16,20 +16,17 @@ const ENDED: Record<NonNullable<JobSession["end"]>, string> = {
 
 /**
  * The state of a working job on its page (issue 742), from its newest session.
- * `said` replaces the words of `now`. `ended` tells how the last session ended. `run` is the command that starts a
- * new session, with the agent of the last session (claude-code when the job had none). An ending session is still
- * live, and the engine refuses a new one, so it gives no `run`.
+ * `said` replaces the words of `now`. `ended` tells how the last session ended.
  * A job that does not work, or whose session starts or runs, gives null: `now` is true for it.
  */
-export function agent(d: Pick<JobDetail, "job" | "session">): { said: string; ended?: string; run?: string } | null {
+export function agent(d: Pick<JobDetail, "job" | "session">): { said: string; ended?: string } | null {
   const s = d.session;
   if (d.job.state !== "working" || s?.state === "starting" || s?.state === "running") return null;
   const said = "No agent works on it now.";
   if (s?.state === "ending") return { said, ended: `The last session (${s.id}, ${s.agent}) stops now. When it has stopped, you can start an agent again.` };
-  const run = `iris job run --agent ${s?.agent ?? "claude-code"} ${d.job.id}`;
-  if (!s || !s.end) return { said, run };
+  if (!s || !s.end) return { said };
   const code = s.end === "exit" && s.exit !== null && s.exit !== 0 ? ` with exit code ${s.exit}` : "";
-  return { said, ended: `The last session (${s.id}, ${s.agent}) ${ENDED[s.end]}${code}.`, run };
+  return { said, ended: `The last session (${s.id}, ${s.agent}) ${ENDED[s.end]}${code}.` };
 }
 
 /**
@@ -43,9 +40,14 @@ export function idle(page: Pick<JobPage, "sessions">, job: Job): { said: string;
   return a && { said: a.said, ended: a.ended };
 }
 
-/** A working job that no agent works on now, with the words of `idle`. */
-/** `session`: the last one of the job. */
-export type Idle = { job: Job; said: string; ended?: string; session?: string };
+/** A thing of a list, with the day until which the person set it aside. */
+export type Aside = { away?: string };
+/** The things of a list, each with its day of `away`. An older engine gives no `away`. */
+export const aside = <T extends { id: string }>(things: T[], away: Record<string, string> = {}): (T & Aside)[] =>
+  things.map((thing) => (Object.hasOwn(away, thing.id) ? { ...thing, away: away[thing.id] } : thing));
+
+/** A working job that no agent works on now, with the words of `idle`. `session`: the last one of the job. */
+export type Idle = { job: Job & Aside; said: string; ended?: string; session?: string };
 
 /** The working jobs that no agent works on now (issue 791), for the brief: each page of working jobs. */
 export async function loadIdle(): Promise<Idle[]> {
@@ -53,7 +55,7 @@ export async function loadIdle(): Promise<Idle[]> {
   let next: string | null = null;
   do {
     const page: JobPage = await get<JobPage>(`jobs?state=working&limit=200${next ? `&after=${encodeURIComponent(next)}` : ""}`);
-    for (const job of page.jobs) {
+    for (const job of aside(page.jobs, page.away)) {
       const i = job.state === "working" ? idle(page, job) : null;
       if (i) out.push({ job, ...i, session: page.sessions?.[job.id]?.id });
     }
@@ -113,13 +115,13 @@ export function removeRef(id: string, ref: string): Promise<JobDetail> {
 }
 
 /** The jobs whose agent asks you a question now (card R5-05), the newest question first (`updated` of the job, not its ID). */
-export async function loadQuestions(): Promise<Job[]> {
+export async function loadQuestions(): Promise<(Job & Aside)[]> {
   // The API pages by job ID, so the newest question can be on any page: read each page.
-  let jobs: Job[] = [];
+  let jobs: (Job & Aside)[] = [];
   let next: string | null = null;
   do {
     const page: JobPage = await get<JobPage>(`jobs?state=needs_you&limit=200${next ? `&after=${encodeURIComponent(next)}` : ""}`);
-    jobs = jobs.concat(page.jobs);
+    jobs = jobs.concat(aside(page.jobs, page.away));
     next = page.next;
   } while (next);
   return jobs.filter((j) => j.state === "needs_you" && j.question).sort((a, b) => Date.parse(b.updated) - Date.parse(a.updated));

@@ -16,6 +16,39 @@ pub const BATCH_LIMIT: usize = 1000;
 /// of Iris has a body of at most 256 KiB, so a larger message is not in the
 /// form that Iris writes.
 pub const DRAFT_LIMIT: usize = 4 * 1024 * 1024;
+
+/// A sink that keeps at most `limit` bytes. After that it is `over`, keeps
+/// no bytes and only counts.
+pub struct Capped {
+    pub bytes: Vec<u8>,
+    pub over: bool,
+    limit: usize,
+}
+
+impl Capped {
+    pub fn new(limit: usize) -> Capped {
+        Capped {
+            bytes: Vec::new(),
+            over: false,
+            limit,
+        }
+    }
+}
+
+impl Write for Capped {
+    fn write(&mut self, data: &[u8]) -> std::io::Result<usize> {
+        if !self.over && self.bytes.len() + data.len() <= self.limit {
+            self.bytes.extend_from_slice(data);
+        } else if !self.over {
+            self.over = true;
+            self.bytes = Vec::new();
+        }
+        Ok(data.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
 /// The most reads of messages that the sync runs at the same time.
 pub const MAX_GETS: usize = 8;
 
@@ -460,6 +493,20 @@ pub trait Provider: Send + Sync {
         }
         Ok(None)
     }
+    /// The messages that the owner sent to `to` (a field and an address:
+    /// `to:a@b.c`) after `after_s`, in seconds since 1970, trash included.
+    /// More than `max`: any `max + 1` or more of them. The send recovery
+    /// uses it at a server that sets a new `Message-ID` at the send
+    /// ([`Provider::sets_draft_message_id`]). The default finds nothing.
+    fn sent_to(
+        &self,
+        _token: &str,
+        _to: &str,
+        _after_s: i64,
+        _max: usize,
+    ) -> Result<Vec<MessageRef>> {
+        Ok(Vec::new())
+    }
     /// Sends the draft `id` with the bytes `raw`.
     fn send_draft(&self, token: &str, id: &str, raw: &[u8], thread: Option<&str>) -> Result<Sent>;
 }
@@ -467,6 +514,18 @@ pub trait Provider: Send + Sync {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_capped_sink_keeps_no_more_than_its_limit() {
+        for (writes, over) in [([3, 2], false), ([3, 3], true), ([6, 0], true)] {
+            let mut c = Capped::new(5);
+            for n in writes {
+                assert_eq!(c.write(&vec![b'x'; n]).unwrap(), n);
+                assert!(c.bytes.len() <= 5);
+            }
+            assert_eq!((c.over, c.bytes.len()), (over, if over { 0 } else { 5 }));
+        }
+    }
 
     #[test]
     fn a_scope_refusal_is_a_rejection_with_the_fix() {

@@ -20,7 +20,7 @@
   import { refresh, stopState } from "../../stop.svelte.ts";
   import { sameDue, startIris } from "../../jobs";
   import { byThread, dueDate, dueValue, keepDue, type Preview } from "../../start";
-  import { able, dollars, named } from "../job";
+  import { able, dollars, lacks, named } from "../job";
   import { amount, wrong } from "../job-edit";
   import { inOrder, mailOf, readable } from "../job-mail";
   import { dayIn, keepProgram, markOf } from "../job-start";
@@ -59,11 +59,8 @@
   const it = $derived(item?.data);
   const due = $derived(f.due ?? (it ? dueDate(it) : ""));
   const can = $derived(able(model.data));
-  const who = $derived(f.who ?? (can ? "iris" : "claude-code"));
-  // Who the page showed stays with the words of the person, also when Iris cannot do it any more, or only now can. Only the person changes it.
-  $effect(() => {
-    if (model.ready && forms[page] && !forms[page].who) set({ who });
-  });
+  // Iris, also when it has no key: the page says what it needs. Only the person gives the job to another agent.
+  const who = $derived(f.who ?? "iris");
   const off = $derived(model.ready && who === "iris" && !can);
   const usual = $derived(dollars(model.data?.jobs.limit_usd ?? "0.5"));
   const limit = $derived(f.limit ?? usual);
@@ -86,7 +83,7 @@
   const lost = $derived(!!access.problem || !!item?.error || !!mails?.error);
   // A request with no sure answer can have made the job. The same request finds that job, also after the thing closed, and when Iris cannot work now.
   const again = $derived(!!f.asked || !!f.made);
-  const ready = $derived(model.ready && (!off || again) && !!f.goal.trim() && !Object.keys(bad).length && (!thing || again || (!!it && !!mails?.data && !lost)));
+  const ready = $derived(model.ready && !!who && (!off || again) && !!f.goal.trim() && !Object.keys(bad).length && (!thing || again || (!!it && !!mails?.data && !lost)));
   const NONE = "Iris got no answer from its engine. Your words are still here.";
 
   async function start() {
@@ -237,7 +234,7 @@
     };
   });
   const WHO = $derived([
-    ...(can || off ? [{ value: "iris", title: "Iris", text: off ? "Cannot do it now" : "Starts at once" }] : []),
+    { value: "iris", title: "Iris", text: can ? "Starts at once" : "Cannot do it now" },
     { value: "claude-code", title: "Claude Code", text: "From Anthropic. You start it" },
     { value: "codex", title: "Codex", text: "From OpenAI. You start it" },
   ]);
@@ -253,7 +250,7 @@
       {#if quote}<blockquote>{quote}</blockquote>{/if}
     {/if}
     {#if !thing}<Choice label="What you start" bare slim value="job" options={[{ value: "write", title: "Write a mail" }, { value: "job", title: "Give Iris a job" }]} act={() => pick("write")} />{/if}
-    <p class="note">{named(who)} asks you before it sends a mail, and before each change that your rules do not allow.</p>
+    <p class="note">{who ? named(who) : "The one who does it"} asks you before it sends a mail, and before each change that your rules do not allow.</p>
     {#if trouble}<div class="box bad" role="alert"><b>The job did not start</b><span>{trouble}</span></div>
     {:else if thing && lost}<div class="box bad" role="alert"><b>You cannot start a job from this now</b><span>{item?.error || mails?.error || "Iris does not answer."}</span></div>{/if}
     <Input label="What should get done?" kind="area" hint="For example: Send Dana my comments on section 4." why={bad.goal} still={busy} bind:value={() => f.goal, (v) => set({ goal: v })} />
@@ -263,10 +260,13 @@
     {/if}
     {#if !model.ready}<p class="note">Iris looks at who can do it.</p>
     {:else if picks || !can || who !== "iris"}
-      <Choice label="Who does it" value={who} options={WHO} still={busy} why={off ? "Iris cannot do it now. Pick another one, or look at the AI in Settings." : ""} act={(v) => set({ who: v })} />
+      {#if off}
+        <div class="box look"><b>Iris cannot do it now</b><span>{lacks(model.data)} <Way label="Add a key in Settings" act={() => open("model", { place: "settings", list: "" })} /></span></div>
+      {/if}
+      <Choice label="Who does it" value={who} options={WHO} still={busy} why={who ? "" : "Say who does this job."} act={(v) => set({ who: v, picked: true })} />
       {#if who === "iris"}
         <Input label="The AI costs you at most, in USD" kind="number" why={bad.limit} still={busy} note="This is the cost of the work, not of what you buy. The job stops at this amount and asks you." bind:value={() => limit, (v) => set({ limit: v })} />
-      {:else}
+      {:else if who}
         <p class="note">You start {named(who)} yourself, with a command. The next page shows it.</p>
       {/if}
     {:else}

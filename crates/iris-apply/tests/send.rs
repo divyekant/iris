@@ -224,6 +224,16 @@ impl Box {
         let (d, provider) = self.draft(a);
         (self.approved(Verb::Send, &d, json!({}), age), provider)
     }
+
+    /// The person sends the content of [`mail`] in Gmail, not with Iris.
+    fn send_by_hand(&self) {
+        let raw: Vec<u8> = self
+            .store
+            .read(|c| Ok(c.query_row("SELECT raw FROM draft LIMIT 1", [], |r| r.get(0))?))
+            .unwrap();
+        let d = self.gmail.create_draft(TOKEN, &raw, None).unwrap();
+        self.gmail.send_draft(TOKEN, &d.id, &raw, None).unwrap();
+    }
 }
 
 fn mail() -> Value {
@@ -454,6 +464,170 @@ fn an_unknown_send_that_went_out_is_found_and_never_sent_again() {
         let _ = iris_apply::recover(&b.store, &b.gmail, &mut tok(), b.account);
     }
     assert_eq!((b.state(s).as_str(), b.sends()), ("applied", 1));
+}
+
+/// Gmail gives the sent copy a new Message-ID (issue #698). The recovery
+/// takes a copy by its content only with the proof that it is the copy of
+/// this send: the draft is gone, and one copy fits that no other draft has.
+#[test]
+fn a_copy_that_can_be_of_another_send_proves_nothing() {
+    let b = setup("copy-proof");
+    // The first draft has the same content and is sent.
+    let (first, _) = b.new_mail(AGED);
+    assert!(matches!(b.release(first), Ok(Outcome::Applied(_))));
+    // The send of the second draft did not go out.
+    let (s, provider) = b.new_mail(AGED);
+    b.fake.fail_next_write(&[503], false);
+    assert_eq!(b.release(s).unwrap(), Outcome::Pending);
+    let recovered = || {
+        iris_apply::recover(&b.store, &b.gmail, &mut tok(), b.account).unwrap();
+        ledger(&b.store, s).0
+    };
+    // The person sends the same content two times in Gmail.
+    b.send_by_hand();
+    assert_eq!(recovered(), "writing", "the draft is still at Gmail");
+    b.send_by_hand();
+    assert!(b.fake.delete_draft(&provider));
+    assert_eq!(recovered(), "writing", "two copies fit");
+}
+
+/// A copy from before the claim is not the copy of this send, also when the
+/// draft is gone and no other copy fits.
+#[test]
+fn a_copy_from_before_the_send_proves_nothing() {
+    let b = setup("copy-before");
+    let (s, provider) = b.new_mail(AGED);
+    b.send_by_hand();
+    // Gmail gives the time in whole seconds.
+    std::thread::sleep(Duration::from_millis(1_100));
+    b.fake.fail_next_write(&[503], false);
+    assert_eq!(b.release(s).unwrap(), Outcome::Pending);
+    assert!(b.fake.delete_draft(&provider));
+    iris_apply::recover(&b.store, &b.gmail, &mut tok(), b.account).unwrap();
+    assert_eq!(ledger(&b.store, s).0, "writing");
+}
+
+/// The recovery reads each page of the sent mail since the claim: it finds
+/// a copy on a later page, and it sees two copies on two pages.
+#[test]
+fn the_recovery_reads_each_page_of_the_sent_mail() {
+    for copies in [1, 2] {
+        let b = setup(&format!("copy-pages-{copies}"));
+        let (s, provider) = b.new_mail(AGED);
+        b.fake.fail_next_write(&[503], false);
+        assert_eq!(b.release(s).unwrap(), Outcome::Pending);
+        for _ in 0..copies {
+            b.send_by_hand();
+        }
+        // Newer sent mail with other content is on the first page.
+        let other =
+            b"From: <owner@example.com>\r\nTo: <priya@example.com>\r\nSubject: Other\r\n\r\nOther.\r\n";
+        let d = b.gmail.create_draft(TOKEN, other, None).unwrap();
+        b.gmail.send_draft(TOKEN, &d.id, other, None).unwrap();
+        assert!(b.fake.delete_draft(&provider));
+        b.fake.set_page_limit(1);
+        iris_apply::recover(&b.store, &b.gmail, &mut tok(), b.account).unwrap();
+        let want = if copies == 1 { "applied" } else { "writing" };
+        assert_eq!(ledger(&b.store, s).0, want, "{copies}");
+    }
+}
+
+/// The recovery runs in each turn, so it reads only the mail to the same
+/// person since the claim, and at most 10 of them: with more, the result
+/// stays unknown.
+#[test]
+fn the_recovery_reads_few_messages() {
+    for (to, want) in [
+        ("other@example.org", "applied"),
+        ("priya@example.com", "writing"),
+    ] {
+        let b = setup(&format!("copy-few-{want}"));
+        let (s, provider) = b.new_mail(AGED);
+        b.fake.fail_next_write(&[503], false);
+        assert_eq!(b.release(s).unwrap(), Outcome::Pending);
+        b.send_by_hand();
+        assert!(b.fake.delete_draft(&provider));
+        for i in 0..10 {
+            let raw =
+                format!("From: <{OWNER}>\r\nTo: <{to}>\r\nSubject: Other {i}\r\n\r\nOther.\r\n");
+            let d = b.gmail.create_draft(TOKEN, raw.as_bytes(), None).unwrap();
+            b.gmail
+                .send_draft(TOKEN, &d.id, raw.as_bytes(), None)
+                .unwrap();
+        }
+        iris_apply::recover(&b.store, &b.gmail, &mut tok(), b.account).unwrap();
+        assert_eq!(ledger(&b.store, s).0, want, "{to}");
+    }
+}
+
+/// A large mail to the same person is not the copy, and it does not hide the
+/// copy. The recovery keeps no more of it than the largest draft of Iris
+/// (`Capped`).
+#[test]
+fn a_large_mail_to_the_same_person_does_not_hide_the_copy() {
+    let b = setup("copy-large");
+    let (s, provider) = b.new_mail(AGED);
+    b.fake.fail_next_write(&[503], false);
+    assert_eq!(b.release(s).unwrap(), Outcome::Pending);
+    b.send_by_hand();
+    assert!(b.fake.delete_draft(&provider));
+    let mut large = format!("From: <{OWNER}>\r\nTo: <priya@example.com>\r\nSubject: Large\r\n\r\n")
+        .into_bytes();
+    large.resize(6 * 1024 * 1024, b'x');
+    let d = b.gmail.create_draft(TOKEN, &large, None).unwrap();
+    b.gmail.send_draft(TOKEN, &d.id, &large, None).unwrap();
+    iris_apply::recover(&b.store, &b.gmail, &mut tok(), b.account).unwrap();
+    assert_eq!(ledger(&b.store, s).0, "applied");
+}
+
+/// A lost answer, and Gmail sent other content: nothing ties the copy to the
+/// send (issue #1438). The result stays unknown, then `failed`. Iris never
+/// sends the mail again, and the mail does not stop a later send.
+#[test]
+fn an_unknown_send_with_other_content_fails_and_is_never_sent_again() {
+    let b = setup("copy-other-content");
+    let (s, provider) = b.new_mail(AGED);
+    b.fake.fail_next_write(&[503], false);
+    assert_eq!(b.release(s).unwrap(), Outcome::Pending);
+    assert!(b.fake.delete_draft(&provider));
+    let other =
+        b"From: <owner@example.com>\r\nTo: <priya@example.com>\r\nSubject: Other\r\n\r\nOther.\r\n";
+    let d = b.gmail.create_draft(TOKEN, other, None).unwrap();
+    b.gmail.send_draft(TOKEN, &d.id, other, None).unwrap();
+    let sends = b.sends();
+    iris_apply::recover(&b.store, &b.gmail, &mut tok(), b.account).unwrap();
+    assert_eq!(ledger(&b.store, s).0, "writing");
+    // ledger_change forbids a change of `at`: drop it in this store only.
+    b.store
+        .write(|tx| {
+            tx.execute_batch("DROP TRIGGER ledger_change")?;
+            Ok(tx.execute(
+                "UPDATE ledger SET at = at - 86400000 WHERE action_id = ?1",
+                [s],
+            )?)
+        })
+        .unwrap();
+    iris_apply::recover(&b.store, &b.gmail, &mut tok(), b.account).unwrap();
+    assert_eq!(ledger(&b.store, s).0, "failed");
+    assert!(b.release(s).is_err());
+    assert_eq!(b.sends(), sends, "no second send");
+    let (later, _) = b.new_mail(AGED);
+    assert!(matches!(b.release(later), Ok(Outcome::Applied(_))));
+}
+
+/// The copy of another draft of Iris with the same content does not count,
+/// also when the draft of the unknown send is gone.
+#[test]
+fn the_copy_of_another_draft_is_not_the_copy_of_this_send() {
+    let b = setup("copy-other");
+    let (first, _) = b.new_mail(AGED);
+    assert!(matches!(b.release(first), Ok(Outcome::Applied(_))));
+    let (s, provider) = b.new_mail(AGED);
+    b.fake.fail_next_write(&[503], false);
+    assert_eq!(b.release(s).unwrap(), Outcome::Pending);
+    assert!(b.fake.delete_draft(&provider));
+    iris_apply::recover(&b.store, &b.gmail, &mut tok(), b.account).unwrap();
+    assert_eq!(ledger(&b.store, s).0, "writing");
 }
 
 fn tok() -> Token<'static> {
@@ -724,7 +898,12 @@ fn the_send_carries_the_approved_bytes() {
             })?)
         })
         .unwrap();
-    assert_eq!(b.raw(&sent).as_bytes(), raw.as_slice());
+    // Gmail sets a new Message-ID and Date at the send (assumption 3).
+    let hash = |raw: &[u8]| {
+        let r = iris_compose::read_sent(raw, OWNER, &[]).unwrap();
+        iris_compose::hash(&r.content, r.reply.as_ref())
+    };
+    assert_eq!(hash(b.raw(&sent).as_bytes()), hash(&raw));
     assert!(!b.raw(&sent).contains("spy@example.org"));
     // The edit happened: the release read the draft before the send.
     let log = b.fake.requests();
@@ -1659,6 +1838,49 @@ fn a_sent_copy_with_no_bcc_takes_the_approved_bcc_with_a_note() {
     let (plain, _) = b.new_mail(AGED);
     assert!(matches!(b.release(plain), Ok(Outcome::Applied(_))));
     assert_eq!(b.ledger_note(plain), None);
+}
+
+/// The recovery finds a copy by its content only with the `Bcc` that it
+/// shows. A copy with no `Bcc` header can be of a mail to other people.
+#[test]
+fn an_unknown_send_with_a_bcc_needs_a_copy_with_the_bcc() {
+    for (dropped, other, want) in [
+        (false, false, "applied"),
+        (true, false, "writing"),
+        (true, true, "writing"),
+        (false, true, "writing"),
+    ] {
+        let b = setup(&format!("copy-bcc-{dropped}-{other}"));
+        iris_apply::bcc_test(&b.store, "gmail", "x@example.org", "y@example.org").unwrap();
+        assert!(iris_apply::bcc_open(&b.store, "gmail").unwrap());
+        if dropped {
+            b.fake.drop_sent_bcc();
+        }
+        let s = b.send_of(bcc_mail(&[]), AGED);
+        let (raw, provider): (Vec<u8>, String) = b
+            .store
+            .read(|c| {
+                Ok(c.query_row("SELECT raw, provider_id FROM draft", [], |r| {
+                    Ok((r.get(0)?, r.get(1)?))
+                })?)
+            })
+            .unwrap();
+        b.fake.fail_next_write(&[503], false);
+        assert_eq!(b.release(s).unwrap(), Outcome::Pending);
+        // The person sends the same text, possibly to another `Bcc`.
+        let mut text = String::from_utf8(raw).unwrap();
+        if other {
+            let line = text.lines().find(|l| l.starts_with("Bcc:")).unwrap();
+            text = text.replace(line, "Bcc: <else@example.org>");
+        }
+        let d = b.gmail.create_draft(TOKEN, text.as_bytes(), None).unwrap();
+        b.gmail
+            .send_draft(TOKEN, &d.id, text.as_bytes(), None)
+            .unwrap();
+        assert!(b.fake.delete_draft(&provider));
+        iris_apply::recover(&b.store, &b.gmail, &mut tok(), b.account).unwrap();
+        assert_eq!(ledger(&b.store, s).0, want, "{dropped} {other}");
+    }
 }
 
 impl Box {

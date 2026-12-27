@@ -30,18 +30,18 @@ struct Provider {
 fn provider(store: &Store) -> Result<Provider, String> {
     let row = iris_setting::current(store)
         .map_err(|e| e.to_string())?
-        .ok_or("the agent iris needs an API key: run `iris model set` first")?;
+        .ok_or_else(|| no_key("iris model set anthropic <model>"))?;
     if row.provider != "anthropic" {
         return Err(
             "the agent iris needs a model of Anthropic, and Iris uses a local model: \
-             run `iris model set anthropic <model>`, or use another agent, for example \
-             claude-code"
+             run `iris model set anthropic <model>`, or name another agent, for example \
+             `--agent claude-code`"
                 .into(),
         );
     }
     let key = iris_setting::stored_key(store, &row.base_url)
         .map_err(|e| e.to_string())?
-        .ok_or("the agent iris needs an API key: run `iris model key` first")?;
+        .ok_or_else(|| no_key("iris model key"))?;
     // A model of a newer or older Iris can have no price here.
     let jobs = iris_job::cost::setting(store).map_err(|e| e.to_string())?;
     price(&jobs.model)?;
@@ -49,6 +49,14 @@ fn provider(store: &Store) -> Result<Provider, String> {
         base_url: row.base_url,
         key: ApiKey::new(&key.text),
     })
+}
+
+/// Iris starts no other agent in place of `iris`. Only the person can.
+fn no_key(command: &str) -> String {
+    format!(
+        "a job needs an Anthropic API key: run `{command}`, or name another agent, \
+         for example `--agent claude-code`"
+    )
 }
 
 fn price(model: &str) -> Result<TurnPrice, String> {
