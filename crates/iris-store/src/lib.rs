@@ -517,6 +517,43 @@ fn retire(tx: &rusqlite::Transaction, id: i64, state: Option<&str>) -> Result<bo
     }
 }
 
+/// An account of an address: the ID, the state, and the provider with the host,
+/// the port and the user of an IMAP account.
+type AccountAt = (
+    i64,
+    Option<String>,
+    (String, Option<String>, Option<u16>, Option<String>),
+);
+
+/// The account that has `address`, in any case of its letters, or `None` when
+/// its address is free for a new row. Each save asks here, in its own write
+/// transaction, so one mailbox never gets two accounts. An older Iris could make
+/// two rows: the one with the same letters comes first. It changes nothing if an
+/// account is there. Else it retires each removed one.
+fn account_at(tx: &rusqlite::Transaction, address: &str) -> Result<Option<AccountAt>> {
+    let old: Vec<AccountAt> = tx
+        .prepare(
+            "SELECT id, state, provider, imap_host, imap_port, imap_user FROM account
+             WHERE address = ?1 COLLATE NOCASE ORDER BY address = ?1 DESC, id",
+        )?
+        .query_map([address], |r| {
+            Ok((
+                r.get(0)?,
+                r.get(1)?,
+                (r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?),
+            ))
+        })?
+        .collect::<rusqlite::Result<_>>()?;
+    let gone = |s: &Option<String>| matches!(s.as_deref(), Some(STATE_REMOVING | STATE_REMOVED));
+    let (gone, there): (Vec<_>, Vec<_>) = old.into_iter().partition(|(_, state, _)| gone(state));
+    if there.is_empty() {
+        for (id, state, _) in gone {
+            retire(tx, id, state.as_deref())?;
+        }
+    }
+    Ok(there.into_iter().next())
+}
+
 impl Store {
     /// Open the data folder `dir`. Make the folder (mode 0700), the key, the
     /// content folder and the database if they do not exist, and apply the
@@ -755,7 +792,8 @@ impl Store {
         })
     }
 
-    /// Save the sealed secret (`sealed`) of the account with `address`, and
+    /// Save the sealed secret (`sealed`) of the account with `address`, in any
+    /// case of its letters, and
     /// set its state to `state`, in one transaction. A new address gets a new
     /// account of `provider`. `imap` is the `(host, port, user)` of an
     /// `imap` account, and `None` for another provider. An address with an
@@ -775,19 +813,7 @@ impl Store {
             None => (None, None, None),
         };
         self.write(|tx| {
-            type Row = (i64, String, Option<String>, Option<u16>, Option<String>);
-            let old: Option<(Row, Option<String>)> = tx
-                .query_row(
-                    "SELECT id, provider, imap_host, imap_port, imap_user, state FROM account
-                     WHERE address = ?1",
-                    [address],
-                    |r| Ok(((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?), r.get(5)?)),
-                )
-                .optional()?;
-            let old = match old {
-                Some((row, state)) if !retire(tx, row.0, state.as_deref())? => Some(row),
-                _ => None,
-            };
+            let old = account_at(tx, address)?;
             let id = match old {
                 None => tx.query_row(
                     "INSERT INTO account(provider, address, imap_host, imap_port, imap_user)
@@ -795,12 +821,12 @@ impl Store {
                     params![provider, address, host, port, user],
                     |r| r.get(0),
                 )?,
-                Some((_, p, ..)) if p != provider => {
+                Some((_, _, (p, ..))) if p != provider => {
                     return Err(Error::Account(
                         "the address has an account of another provider; remove that account first",
                     ))
                 }
-                Some((_, _, h, p, u))
+                Some((_, _, (_, h, p, u)))
                     if h.as_deref() != host || p != port || u.as_deref() != user =>
                 {
                     return Err(Error::Account(
@@ -833,19 +859,9 @@ impl Store {
             None => (None, None, None),
         };
         self.write(|tx| {
-            let old: Vec<(i64, Option<String>)> = tx
-                .prepare("SELECT id, state FROM account WHERE address = ?1 COLLATE NOCASE")?
-                .query_map([address], |r| Ok((r.get(0)?, r.get(1)?)))?
-                .collect::<rusqlite::Result<_>>()?;
-            // Before the first write: `Err` in `Ok` keeps the writes.
-            let gone = |s: &Option<String>| {
-                matches!(s.as_deref(), Some(STATE_REMOVING | STATE_REMOVED))
-            };
-            if let Some((id, _)) = old.iter().find(|(_, state)| !gone(state)) {
-                return Ok(Err(*id));
-            }
-            for (id, state) in old {
-                retire(tx, id, state.as_deref())?;
+            // `Err` in `Ok` keeps the writes, and there are none before it.
+            if let Some((id, ..)) = account_at(tx, address)? {
+                return Ok(Err(id));
             }
             Ok(Ok(tx.query_row(
                 "INSERT INTO account(provider, address, imap_host, imap_port, imap_user, token, state)

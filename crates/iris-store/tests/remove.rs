@@ -734,6 +734,39 @@ fn a_new_account_and_a_sign_in_again_keep_to_their_own_row() {
     let there = before.last().unwrap().0;
     assert_eq!(add("b@example.org", b"six").unwrap(), Err(there));
     assert_eq!(rows(), before);
+
+    // The command saves over the account that is there, also in other letters.
+    let command = |address: &str, sealed: &[u8]| {
+        store.save_account_secret("gmail", address, None, sealed, "ok")
+    };
+    assert_eq!(command("b@EXAMPLE.org", b"seven").unwrap(), there);
+    assert_eq!(token(there).as_deref(), Some(&b"seven"[..]));
+    assert_eq!(rows(), before);
+    // One mailbox gets one account, for each mix of the two saves.
+    for (n, page_first) in [true, false].into_iter().enumerate() {
+        let (low, high) = (format!("c{n}@example.org"), format!("C{n}@Example.org"));
+        let first = if page_first {
+            add(&low, b"x").unwrap().unwrap()
+        } else {
+            command(&low, b"x").unwrap()
+        };
+        assert_eq!(add(&high, b"y").unwrap(), Err(first));
+        assert_eq!(command(&high, b"z").unwrap(), first);
+    }
+    // Two rows of an older Iris: the same letters win.
+    store
+        .write(|tx| {
+            tx.execute(
+                "INSERT INTO account(provider, address, state) VALUES
+                 ('gmail', 'D@example.org', 'ok'), ('gmail', 'd@example.org', 'ok')",
+                [],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+    let last = rows().last().unwrap().0;
+    assert_eq!(command("d@example.org", b"x").unwrap(), last);
+    assert_eq!(command("D@example.org", b"x").unwrap(), last - 1);
 }
 
 /// Each table with a column that names a message, a thread, an item or an

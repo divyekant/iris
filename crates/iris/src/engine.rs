@@ -522,8 +522,8 @@ pub struct Worker {
     /// The sealed sign-in of the person that this worker is for, also after
     /// the worker put the next refresh token in it. `None` for a caller that
     /// does not use [`Worker::run`]. [`Worker::run`] ends when the store has
-    /// another one, and the engine starts a new worker: so a new password or a
-    /// new server never meets a connection of the old sign-in.
+    /// another one, and the engine starts a new worker with a new connection.
+    /// A sync that runs at that moment ends first (sign-in spec, section 6).
     signed_in: Option<Vec<u8>>,
 }
 

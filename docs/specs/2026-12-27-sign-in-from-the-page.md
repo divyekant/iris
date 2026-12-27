@@ -188,8 +188,11 @@ second one gets 409. The checks of the address, the server and the port are thos
 the command, and the connection has TLS always.
 
 A new sign-in of an account (each provider) ends the sync thread of the account, and
-the engine starts a new one with the new sign-in and a new connection. So the first
-sync does not wait for the server to close the old connection.
+the engine starts a new one with the new sign-in and a new connection. So a thread that
+waits for its next turn never uses the old connection again. A sync that runs at that
+moment ends first, on its old connection. The first copy of a mailbox can take hours,
+and it is the same mailbox, so a stop would only cost time. A server that does not
+answer ends the sync at the time-out of the connection (60 seconds).
 
 ### 7. The page
 
