@@ -279,7 +279,7 @@ documents in `schema/examples/` (files `changeset*.json`).
 | `held` | A send in the held outbox (release 3). | `applied`, `failed`, `cancelled` (a withdraw), `expired`, `denied` (by `engine`: the draft changed or is gone, `docs/specs/2026-11-16-send.md`; by `person`: the cancel in the outbox, `docs/specs/2026-11-17-held-outbox.md`) |
 | `applied` | The provider accepted the change. The ledger has the entry. | `undone` |
 | `failed` | The provider refused it, or recovery could not confirm each message. The ledger lists the messages that changed. | `undone`, only when the ledger lists one or more changed messages |
-| `denied` | The policy, a hard limit or a person refused it. `reason` says why. | none |
+| `denied` | The policy, a hard limit or a person refused it. `reason` says why. | `in_review`, only when the person takes back a "no" of the person (`docs/specs/2026-12-27-ways-back.md`) |
 | `expired` | No decision or no apply in 14 days after submit (section 5.5). | none |
 | `cancelled` | The author withdrew the changeset. A person who cancels a held send denies it (`denied` by `person`). | none |
 | `replaced` | A new revision replaced the action before a decision. | none |

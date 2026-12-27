@@ -467,17 +467,24 @@ R6-41): `{"decisions", "next"}`. `limit` is 1 to 200, default 50. A decision is 
 |---|---|---|
 | `item` | The state verb: `close`, `decline`, `defer`, `correct`, `skip`, `mute` or `dismiss` | The undo of the ledger entry, while it can start |
 | `sender` | `accept`, `decline`, `trust` or `reopen` | The reopen with the number of this decision, for the newest answer to the sender |
-| `change` | `deny` | `null` |
-| `topic` | `accept` or `decline`: the answer to a matter that Iris or an agent proposed. `undone` when the person deleted the accepted one | `null` |
-| `rule` | `accept` or `dismiss`: the answer to a rule that Iris proposed | The remove of the rule, while the active policy has it and `policy.toml` is the active policy |
+| `change` | `deny`, or `withdraw` of the person | For a `deny`: the reopen, while the change is the newest revision, is not withdrawn, is not a send and did not expire. `null` for a `withdraw` |
+| `topic` | `accept` or `decline`: the answer to a matter that Iris or an agent proposed. `undone` when the person deleted the accepted one | The reopen, while the topic did not change since the answer and the proposal is still valid |
+| `rule` | `accept` or `dismiss`: the answer to a rule that Iris proposed | For a `dismiss`: the reopen. For an `accept`: the remove of the rule, while the active policy has it and `policy.toml` is the active policy |
 | `watch` | `close`: a removal in the web client. The tool `watch_remove` and `iris watch remove` leave no record | The restore, or `null` while 100 watches wait and this one would wait too |
 | `later` | `later`, or `done` for a conversation that is done until a new mail comes. Then `until` is `null` | The remove from Later, while the thing is away |
 
 - `undo` is `{"path", "body"}`: the POST that takes the decision back now. A `body` of
   `null` is a request with no body. `null` for the full field: there is no way back.
 - `undone` says that the person took the decision back. A watch that came back leaves the
-  list.
-- `count` is the count of the items of a verb, or of the denied actions. 1 for the others.
+  list. So does a "no" to a change, an answer to a topic and a dismissed rule.
+- `count` is the count of the items of a verb, or of the denied or cancelled actions: 0 for
+  a withdraw that cancelled none. 1 for the others.
+- A withdraw from before migration 85 is in the list only if it cancelled an action: that
+  action has its time.
+- `POST /api/changesets/{id}/reopen` and `POST /api/matters/{id}/reopen` take
+  `{"decision"}`, and `POST /api/policy/reopen` takes `{"id", "decision"}`. `decision` is the
+  number of the decision, from `undo`. The answer is the changeset, the matter or the
+  policy. A decision that does not stand, or that cannot go back, is a 409.
 - `until` is the day of a `later` or a `defer`.
 - `title` can be text of a mail or of an agent. It is data. It is `null` for hostile mail.
 - An approval is not in the list. The ledger shows what it did.
