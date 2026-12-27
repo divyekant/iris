@@ -18,8 +18,10 @@ use crate::read::{
 };
 use crate::{Error, Result};
 
-/// The most senders of the gate in the brief. `/api/gate` gives all.
-pub const GATE_IN_BRIEF: u32 = 20;
+/// The most senders of the gate in the brief. `/api/gate` gives all. As many
+/// as a section has: the client reads the senders and their count only from the
+/// brief, in one answer with what the person set aside (issue 1348).
+pub const GATE_IN_BRIEF: u32 = MAX_LIMIT;
 
 /// The newest items of each sender in a page of the gate.
 pub const GATE_ITEMS: usize = 3;
@@ -117,6 +119,22 @@ fn parties(now: i64, declined: bool) -> String {
 /// those that the person set aside (`crate::later`).
 pub(crate) fn waiting_sql(now: i64) -> String {
     format!("WITH {} SELECT sender FROM party", parties(now, false))
+}
+
+/// The common table expressions of the gate, with `given(doc)`: the documents of
+/// the newest [`GATE_ITEMS`] items of each sender that waits, as [`read_gate`]
+/// gives them.
+pub(crate) fn given_items_sql(c: &Connection, now: i64) -> rusqlite::Result<String> {
+    Ok(format!(
+        "{},
+         given(doc) AS (
+           SELECT doc FROM (SELECT g.doc, row_number() OVER
+                              (PARTITION BY party.sender ORDER BY g.at DESC, g.id DESC) AS k
+                              FROM party JOIN g ON g.id = party.item WHERE {})
+            WHERE k <= {GATE_ITEMS})",
+        parties(now, false),
+        shown(c, now, false)?
+    ))
 }
 
 /// The filter of the rows of `party` that a list shows: the gate leaves out

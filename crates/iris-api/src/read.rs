@@ -369,6 +369,10 @@ pub struct Brief {
     pub review: crate::review::Review,
     /// The things that the person set aside until a day (card R6-41).
     pub later: crate::later::Later,
+    /// The count of the rows that `you_owe`, `gate`, `conversations`, the open
+    /// notices and the arrived watches make together, with one row for each
+    /// mail thread ([`waits`], issue 1257).
+    pub waits: i64,
 }
 
 /// The items of one `bundle` rule: the count, and the newest
@@ -1552,15 +1556,19 @@ pub fn brief(store: &Store, now: i64) -> Result<Brief> {
             });
         }
         let by_rule = verb_counts(c, BY_RULE)?;
+        let talks = not_later(c, now, conversations)?;
+        let owe = section(&you_owe)?;
+        let gate = crate::gate::read_gate(c, now, false, crate::gate::GATE_IN_BRIEF, None)?;
         Ok(Brief {
-            you_owe: section(&you_owe)?,
+            waits: waits(c, now, (owe.count, gate.count), (&you_owe.0, &talks.0))?,
+            you_owe: owe,
             owed_to_you: section(&owed)?,
-            conversations: section(&not_later(c, now, conversations)?)?,
+            conversations: section(&talks)?,
             records,
             feed: section(&feed)?,
             signals: section(&signals)?,
             strangers: section(&strangers)?,
-            gate: crate::gate::read_gate(c, now, false, crate::gate::GATE_IN_BRIEF, None)?,
+            gate,
             declined: crate::gate::count_gate(c, now, true)?,
             hostile,
             not_understood,
@@ -1585,6 +1593,63 @@ pub fn brief(store: &Store, now: i64) -> Result<Brief> {
         })
     })?;
     Ok(brief)
+}
+
+/// How many rows the brief of a client has for the things that a mail brings:
+/// each item of `you_owe`, each sender at the gate, and each conversation, notice
+/// and arrived watch whose mail thread has no row yet. A client reads at most 200
+/// of each, so it cannot count the others itself: two of them can be about one
+/// thread. A thread has a row when it is the origin of an item of `you_owe`,
+/// when one of the [`crate::gate::GATE_ITEMS`] items that the gate gives for a
+/// sender names it, or when it has a conversation. After that, two notices or
+/// watches of one mail are one row. One of a mail that is gone has its own row.
+/// `promised` and `senders` are the counts of the first two, `owe` and `talks`
+/// the filters of the sections.
+fn waits(
+    c: &Connection,
+    now: i64,
+    (promised, senders): (i64, i64),
+    (owe, talks): (&str, &str),
+) -> iris_store::Result<i64> {
+    let today = iris_store::today(c, now)?;
+    let gate = crate::gate::given_items_sql(c, now)?;
+    let watch = format!(
+        "{} AND {}",
+        iris_store::ARRIVED,
+        crate::later::not_away("w", "watch.id", &today)
+    );
+    let notice = iris_policy::notice::OPEN;
+    let others: i64 = c.query_row(
+        &format!(
+            "WITH {gate},
+             taken(thread) AS MATERIALIZED (
+               SELECT json_extract(s.value, '$.thread')
+                 FROM (SELECT doc FROM item WHERE {owe}) i, json_each(i.doc, '$.sources') s
+                WHERE json_extract(s.value, '$.role') = 'origin'
+               UNION
+               SELECT json_extract(s.value, '$.thread')
+                 FROM given i, json_each(i.doc, '$.sources') s),
+             talk(thread) AS MATERIALIZED (
+               SELECT DISTINCT coalesce(json_extract(doc, '$.thread'), 'v-' || id)
+                 FROM item WHERE {talks}),
+             came(message) AS (
+               SELECT message_id FROM notice WHERE {notice} AND message_id IS NOT NULL
+               UNION SELECT message_id FROM watch WHERE {watch}),
+             gone(message) AS (
+               SELECT message_id FROM notice WHERE {notice} AND job_event_id IS NULL
+               UNION ALL SELECT message_id FROM watch WHERE {watch})
+             SELECT (SELECT count(*) FROM talk WHERE NOT EXISTS (SELECT 1 FROM taken t WHERE t.thread = talk.thread))
+                  + (SELECT count(*) FROM came JOIN message m ON m.id = came.message
+                      WHERE m.gone_at IS NULL
+                        AND NOT EXISTS (SELECT 1 FROM taken t WHERE t.thread = 't-' || m.thread_id)
+                        AND NOT EXISTS (SELECT 1 FROM talk t WHERE t.thread = 't-' || m.thread_id))
+                  + (SELECT count(*) FROM gone LEFT JOIN message m ON m.id = gone.message
+                      WHERE m.id IS NULL OR m.gone_at IS NOT NULL)"
+        ),
+        [],
+        |r| r.get(0),
+    )?;
+    Ok(promised + senders + others)
 }
 
 /// The section `sql` of the conversations with no conversation that the
