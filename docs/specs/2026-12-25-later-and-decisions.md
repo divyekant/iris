@@ -124,14 +124,19 @@ leave these rows out. `POST /api/later` refuses that day, so no person can set i
 that the person saw. If the conversation has a mail of another person that is not in `seen`,
 the answer is a 409 and nothing is written: a mail that the person did not see never goes
 away. The check reads no date and no order of the mails, because a mail with an old date can
-come late. A mail that Iris did not read yet counts too. After 3 tries that fail it does not
+come late. A mail that Iris did not read yet counts too. The person did not see a mail with no text:
+the page shows only who wrote it. So a page does not name it (`reading` in the answer of
+`GET /api/threads/t-N/reply`), and the engine refuses the answer until the text is here, also when `seen` names it. After 3 tries that fail it does not
 count: the brief itself says how many mails Iris could not read. Dangerous mail does not
 count, because the conversation does not show it. A retry changes nothing.
-The page of a conversation shows the newest 20 mails, and says how many are older. It names
-the older ones too, because the person knows that they are there. Each mail that comes after
+The page of a conversation shows the newest 20 mails and the late ones, and says how many
+others there are. A late mail came since the last Done or Later, and has a date before a mail
+that was here already (`2026-11-17-write.md`, section 5: at most the 100 that came last).
+The page names the others too, because the person knows that they are there. Each mail that comes after
 the page read its mails shows on the page first, or the count of the older ones goes up.
-The page takes the older ones from the sources of the conversation. A mail that Iris did not
-read yet is no source. So such an older mail stops the answer until Iris read it (#1367).
+The page takes the others from the sources of the conversation. A mail that Iris did not
+read yet is no source. So such a mail that the page does not show stops the answer until Iris
+read it.
 `POST /api/later/remove` takes it back, and `GET /api/items/{id}/undo` says how the
 conversation is away.
 

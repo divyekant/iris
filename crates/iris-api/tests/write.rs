@@ -654,6 +654,297 @@ async fn reply_all_lists_a_large_recipient_list_once() {
     assert_eq!(all[n - 1], format!("p{}@example.com", n - 1));
 }
 
+/// The work for the late mails grows with the conversation, not with its square: with 30,000
+/// mails, a search of all earlier mails for each mail takes more than 30 seconds.
+#[tokio::test]
+async fn a_reply_to_a_long_conversation_is_quick() {
+    let dir = temp("long");
+    let s = store(&dir);
+    let sha = s.put_content(b"Subject: Q4\r\n\r\nHi\r\n").unwrap();
+    s.write(|tx| {
+        tx.execute(
+            "WITH RECURSIVE n(n) AS (VALUES (1000) UNION ALL SELECT n + 1 FROM n WHERE n < 31000)
+             INSERT INTO message(id, account_id, thread_id, provider_id, internal_date, fetched_at,
+                                 content_sha256)
+               SELECT n, 1, 1, 'q' || n, 1000000000 + n, 1, ?1 FROM n",
+            [&sha],
+        )?;
+        tx.execute(
+            "INSERT INTO header(message_id, from_addr, message_id_hdr, content_sha256)
+               SELECT id, 'priya@example.com', '<' || id || '>', ?1 FROM message WHERE id >= 1000",
+            [&sha],
+        )?;
+        tx.execute_batch(
+            "UPDATE account SET mirror_ready_at = 1;
+             UPDATE first_copy SET last_row = 0;
+             UPDATE message SET internal_date = 1000000000 WHERE id = 20000",
+        )?;
+        Ok(())
+    })
+    .unwrap();
+    let start = std::time::Instant::now();
+    let (code, v) = call(&s, "GET", "/api/threads/t-1/reply", None).await;
+    assert_eq!(code, StatusCode::OK, "{v}");
+    let took = start.elapsed();
+    let mails = v["conversation"].as_array().unwrap();
+    let late: Vec<&Value> = mails.iter().filter(|m| m["late"] == true).collect();
+    assert_eq!((late.len(), mails.len()), (1, 21));
+    assert_eq!(late[0]["id"], "m-20000");
+    assert!(took.as_secs() < 15, "{took:?}");
+}
+
+/// Issue #1367: a mail that comes late has an old date, so it is not one of the newest
+/// mails of a long conversation. The answer has it, with `late`.
+#[tokio::test]
+async fn a_reply_shows_a_mail_that_came_late() {
+    let dir = temp("late");
+    let s = store(&dir);
+    let add = |date: i64, label: Option<&str>, fetched: i64| {
+        s.write(|tx| {
+            let n: i64 = tx.query_row("SELECT max(id) + 1 FROM message", [], |r| r.get(0))?;
+            tx.execute(
+                "INSERT INTO message(id, account_id, thread_id, provider_id, internal_date, fetched_at)
+                 VALUES (?1, 1, 1, 'q' || ?1, ?2, ?3)",
+                [n, date, fetched],
+            )?;
+            tx.execute(
+                "INSERT INTO header(message_id, from_addr) VALUES (?1, 'priya@example.com')",
+                [n],
+            )?;
+            if let Some(label) = label {
+                tx.execute(
+                    "INSERT INTO message_label(message_id, label_id)
+                     SELECT ?1, id FROM label WHERE provider_id = ?2",
+                    rusqlite::params![n, label],
+                )?;
+            }
+            Ok(n)
+        })
+        .unwrap()
+    };
+    let sql = |sql: &str| {
+        s.write(|tx| Ok(tx.execute_batch(sql)?)).unwrap();
+    };
+    sql("INSERT INTO label(account_id, provider_id, name, kind)
+           VALUES (1, 'SENT', 'Sent', 'system') ON CONFLICT DO NOTHING");
+    // The first copy brings the newest mail first.
+    let copy: Vec<i64> = (0..30).map(|i| add(90_000 - i * 1000, None, 50)).collect();
+    sql("UPDATE account SET mirror_ready_at = 100");
+    read_all(&s);
+    let read = |since: Option<String>| {
+        let s = s.clone();
+        async move {
+            let q = since.map_or(String::new(), |s| format!("?since={s}"));
+            let (code, v) = call(&s, "GET", &format!("/api/threads/t-1/reply{q}"), None).await;
+            assert_eq!(code, StatusCode::OK, "{v}");
+            let mails = v["conversation"].as_array().unwrap();
+            let row = |m: &Value| m["id"].as_str().unwrap()[2..].parse::<i64>().unwrap();
+            let ids: Vec<i64> = mails.iter().map(row).collect();
+            assert_eq!(v["parent"]["id"], mails.last().unwrap()["id"]);
+            // The person did not see a mail whose text is not here yet.
+            assert!(mails
+                .iter()
+                .all(|m| (m["reading"] == true) == m["text"].is_null()));
+            let late: Vec<i64> = mails
+                .iter()
+                .filter(|m| m["late"] == true)
+                .map(row)
+                .collect();
+            (
+                ids,
+                late,
+                v["earlier"].as_i64().unwrap(),
+                v["since"].as_str().unwrap().to_string(),
+            )
+        }
+    };
+    let (ids, late, earlier, since) = read(None).await;
+    let newest: Vec<i64> = copy[..20].iter().rev().copied().collect();
+    assert_eq!((ids, late, earlier), (newest.clone(), vec![], 12));
+    let first: i64 = s
+        .read(|c| {
+            Ok(
+                c.query_row("SELECT min(id) FROM message WHERE thread_id = 1", [], |r| {
+                    r.get(0)
+                })?,
+            )
+        })
+        .unwrap();
+    assert_eq!(since, format!("m-{first}"));
+    // Iris loads three old mails of the first copy again: one to repair it, one that was
+    // gone, and the last one, that was gone and has no content here. They did not come now.
+    sql(&format!(
+        "UPDATE message SET gone_at = 150 WHERE id = {};
+         UPDATE message SET fetched_at = NULL, content_sha256 = NULL WHERE id = {}",
+        copy[26], copy[29]
+    ));
+    let again = [25, 26, 29].map(|i| iris_store::NewMessage {
+        provider_id: format!("q{}", copy[i]),
+        thread_provider_id: "th1".into(),
+        internal_date: Some(90_000 - i as i64 * 1000),
+        fetched_at: Some(200),
+        header: iris_store::Header {
+            from_addr: Some("priya@example.com".into()),
+            ..Default::default()
+        },
+        ..Default::default()
+    });
+    assert_eq!(
+        s.put_messages(1, &again).unwrap(),
+        [copy[25], copy[26], copy[29]]
+    );
+    read_all(&s);
+    assert_eq!(read(None).await.1, [0; 0]);
+
+    // The page is open. A mail with an old date is late.
+    // The person knows their own mail. A mail with a new date is one of the newest.
+    let old = add(1600, None, 200);
+    // The person never answered this conversation, and sees the page for the first time.
+    read_all(&s);
+    assert_eq!(read(None).await.1, [old]);
+    add(1700, Some("SENT"), 200);
+    let new = add(95_000, None, 200);
+    read_all(&s);
+    let (ids, late, earlier, same) = read(Some(since.clone())).await;
+    let want: Vec<i64> = [old]
+        .into_iter()
+        .chain(newest[1..].iter().copied())
+        .chain([new])
+        .collect();
+    assert_eq!((&ids, &late, earlier), (&want, &vec![old], 14));
+    assert_eq!(same, since);
+
+    // It stays late when each mail that came before it goes away, and when the cleanup deletes
+    // their rows. The first visit still shows it.
+    let gone: Vec<(i64, String, i64)> = s
+        .read(|c| {
+            Ok(c.prepare(
+                "SELECT id, provider_id, internal_date FROM message WHERE thread_id = 1 AND id < ?1",
+            )?
+            .query_map([old], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+            .collect::<Result<_, _>>()?)
+        })
+        .unwrap();
+    sql(&format!(
+        "UPDATE message SET gone_at = 250 WHERE thread_id = 1 AND id < {old};
+         DELETE FROM item_source WHERE message_id < {old}"
+    ));
+    assert_eq!(read(None).await.1, [old]);
+    let clean = || {
+        s.clean_gone(400 + iris_store::GONE_KEEP_MS)
+            .unwrap()
+            .unwrap()
+    };
+    assert_eq!(clean().tombstones, gone.len() as u64);
+    assert_eq!(read(None).await.1, [old]);
+    // They are in the list of the provider again, but their fetch failed, so they have no date.
+    sql("INSERT INTO message(id, account_id, thread_id, provider_id)
+           SELECT id, account_id, thread_id, provider_id FROM message_past WHERE thread_id = 1");
+    assert_eq!(read(None).await.1, [old]);
+    // They come back from the provider, each one at its old place, so none of them is late.
+    let back = |mails: &[(i64, String, i64)]| {
+        let mails: Vec<_> = mails
+            .iter()
+            .map(|(_, id, date)| iris_store::NewMessage {
+                provider_id: id.clone(),
+                thread_provider_id: "th1".into(),
+                internal_date: Some(*date),
+                fetched_at: Some(400),
+                header: iris_store::Header {
+                    from_addr: Some("priya@example.com".into()),
+                    ..Default::default()
+                },
+                ..Default::default()
+            })
+            .collect();
+        s.put_messages(1, &mails).unwrap()
+    };
+    let ids: Vec<i64> = gone.iter().map(|m| m.0).collect();
+    assert_eq!(back(&gone), ids);
+    read_all(&s);
+    // Another program moved an old mail in an IMAP mailbox: a new row with the same `Message-ID`.
+    // `copy[28]` has the date 62,000.
+    let moved = add(62_000, None, 200);
+    sql(&format!(
+        "UPDATE header SET message_id_hdr = '<x@example.com>' WHERE message_id IN ({moved}, {});
+         UPDATE message SET gone_at = 250 WHERE id = {}",
+        copy[28], copy[28]
+    ));
+    read_all(&s);
+    assert_eq!(read(None).await.1, [old]);
+    // The sender chooses the `Message-ID`. With another date, or while the first mail is still
+    // here, these are two mails.
+    sql(&format!(
+        "UPDATE message SET gone_at = NULL WHERE id = {}",
+        copy[28]
+    ));
+    assert_eq!(read(None).await.1, [old, moved]);
+    sql(&format!(
+        "UPDATE message SET gone_at = 250 WHERE id = {};
+         UPDATE message SET internal_date = 61500 WHERE id = {moved}",
+        copy[28]
+    ));
+    assert_eq!(read(None).await.1, [old, moved]);
+    sql(&format!(
+        "UPDATE message SET internal_date = 62000 WHERE id = {moved}"
+    ));
+    assert_eq!(read(None).await.1, [old]);
+    sql(&format!(
+        "UPDATE header SET message_id_hdr = '<y@example.com>' WHERE message_id = {moved}"
+    ));
+    assert_eq!(read(None).await.1, [old, moved]);
+    sql(&format!(
+        "UPDATE message SET gone_at = NULL WHERE id = {};
+         UPDATE message SET gone_at = 260 WHERE id = {moved}",
+        copy[28]
+    ));
+    // The person can write their own mail in a program that does not show the late one.
+    assert_eq!(read(None).await.1, [old]);
+    // The person answered the conversation, then a late mail came. The next page has it, and
+    // not the one before the answer.
+    let mark = add(1800, None, 200);
+    sql(&format!(
+        "INSERT INTO item(id, form, account_id, status, doc, created_at, updated_at)
+           VALUES (900, 'conversation', 1, 'active', '{{}}', 1, 1);
+         INSERT INTO item_source(item_id, message_id, role) VALUES (900, 1, 'origin');
+         INSERT INTO later(kind, row_id, until, mark, since) VALUES ('v', 900, '9999-12-31', {mark}, 1)"
+    ));
+    assert_eq!(read(None).await.1, [0; 0]);
+    let after = add(1900, None, 200);
+    read_all(&s);
+    let (ids, late, ..) = read(None).await;
+    assert_eq!((ids[0], late), (after, vec![after]));
+    // The first page still has each one that came since it opened.
+    assert_eq!(read(Some(since)).await.1, [old, mark, after]);
+    // It stays late when each newer mail from before it goes away and 20 others come.
+    sql("UPDATE message SET gone_at = 300 WHERE internal_date > 1900");
+    for i in 0..20 {
+        add(96_000 + i, None, 300);
+    }
+    read_all(&s);
+    let (ids, late, ..) = read(None).await;
+    assert_eq!((late, ids.len()), (vec![after], 21));
+    assert!(clean().tombstones > 0);
+    let (ids, late, ..) = read(None).await;
+    assert_eq!((late, ids.len()), (vec![after], 21));
+    // A mail in the bin is not in the conversation.
+    sql(&format!(
+        "INSERT INTO label(account_id, provider_id, name, kind)
+           VALUES (1, 'TRASH', 'Bin', 'system') ON CONFLICT DO NOTHING;
+         INSERT INTO message_label(message_id, label_id) SELECT {after}, id FROM label WHERE provider_id = 'TRASH'"
+    ));
+    assert_eq!(read(None).await.1, [0; 0]);
+    // Many late mails: the last ones to come are there, and the count has the others.
+    let before = read(None).await.2;
+    let many: Vec<i64> = (0..103).map(|i| add(2100 + i, None, 200)).collect();
+    read_all(&s);
+    let (ids, late, earlier, _) = read(None).await;
+    assert_eq!((late, ids.len()), (many[3..].to_vec(), 120));
+    assert_eq!(earlier, before + 3);
+    let (code, _) = call(&s, "GET", "/api/threads/t-1/reply?since=t-1", None).await;
+    assert_eq!(code, StatusCode::BAD_REQUEST);
+}
+
 /// The start values hold the conversation above the reply form: the newest
 /// answerable mails, oldest first, with the parent last, and the count of
 /// the older ones. A draft or a mail in the trash is not part of it. The

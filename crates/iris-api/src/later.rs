@@ -490,14 +490,13 @@ pub fn set_later_if(
             )));
         }
         let news = match &seen {
-            None => false,
+            None => None,
             Some(seen) if kind == "v" => crate::write::unseen_mail(tx, row, seen)?,
-            Some(seen) => newest_mail(tx, row)? > seen.iter().max().copied(),
+            Some(seen) => (newest_mail(tx, row)? > seen.iter().max().copied())
+                .then_some("This has a mail that you did not see. Look at it first."),
         };
-        if news {
-            return Ok(Err(Error::Conflict(
-                "This has a mail that you did not see. Look at it first.".into(),
-            )));
+        if let Some(why) = news {
+            return Ok(Err(Error::Conflict(why.into())));
         }
         let same: Option<i64> = tx
             .query_row(
@@ -570,10 +569,8 @@ pub fn rest(store: &Store, id: &str, seen: &[String], now: i64) -> Result<Option
             None => {}
         }
         // A mail that the person did not see never goes away with the conversation.
-        if crate::write::unseen_mail(tx, row, &seen)? {
-            return Err(Error::Conflict(
-                "This conversation has a mail that you did not see. Look at it first.".into(),
-            ));
+        if let Some(why) = crate::write::unseen_mail(tx, row, &seen)? {
+            return Err(Error::Conflict(why.into()));
         }
         Ok(Some(Some(put(tx, "v", row, NO_DAY, None, now)?)))
     })
@@ -624,7 +621,7 @@ pub(crate) fn rest_with(
     for talk in talks {
         if waits_now(tx, "v", talk, now)?
             && away_day(tx, "v", talk, now)?.is_none()
-            && !crate::write::unseen_mail(tx, talk, seen)?
+            && crate::write::unseen_mail(tx, talk, seen)?.is_none()
         {
             put(tx, "v", talk, NO_DAY, Some(entry), now)?;
         }

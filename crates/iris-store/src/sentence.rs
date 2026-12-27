@@ -408,6 +408,14 @@ mod tests {
                 assert_eq!(said("visa", &text).as_deref(), Some("Your visa is here."));
             }
         }
+        // A mail address and the name of a site are words that the person can look for.
+        for (search, text) in [
+            ("user", "See <user@example.org>."),
+            ("visa", "See www.example.org/visa."),
+        ] {
+            let want = text.replace(['<', '>'], "");
+            assert_eq!(said(search, text), Some(want));
+        }
         // A word only in the address gives no sentence.
         assert_eq!(said("visa", "See https://visa.example/visa."), None);
     }

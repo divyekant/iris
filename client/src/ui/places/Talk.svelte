@@ -72,10 +72,12 @@
     const start = reply.at?.start;
     if (!start || (!start.data && start.status !== 409)) return;
     if (!start.data || doc.came < start.since) older = now;
-    else if (untrack(() => now.some((m) => !seen().includes(m)))) void start.again();
+    else if (untrack(() => now.some((m) => !here().includes(m)))) void start.again();
   });
-  /** The mails that the person saw. */
-  const seen = () => [...new Set([...older, ...list.map((m) => m.id), ...(it.from.mail ? [it.from.mail.id] : [])])];
+  /** The mails that this page shows or counts. */
+  const here = () => [...new Set([...older, ...list.map((m) => m.id), ...(it.from.mail ? [it.from.mail.id] : [])])];
+  /** The mails that the person saw. A mail whose text did not come yet is not one of them: its words can come after this answer. */
+  const seen = () => here().filter((id) => !list.some((m) => m.id === id && m.reading) && !(it.from.mail?.id === id && it.from.mail.reading && it.from.mail.text === null));
 
   /** Read the thing and its mails again. */
   const look = () => void Promise.all([doc.again(), reply.at?.start?.again()]);
@@ -159,7 +161,7 @@
   const mails = $derived.by((): ThreadMail[] => {
     const all = list.map((m): ThreadMail =>
       // The page has the full text of the mail that made the thing.
-      m.id === mail?.id ? { ...entry(mail, marks(m.id)), you: m.you, bad: fake } : { id: m.id, from: m.from, you: m.you, date: m.received, text: m.text ?? "", why: m.text === null && !m.hostile ? "Iris does not have the text of this mail now." : undefined, quotes: marks(m.id), square: firm(m) && !m.you, bad: m.hostile });
+      m.id === mail?.id ? { ...entry(mail, marks(m.id)), you: m.you, bad: fake, late: m.late && !fake } : { id: m.id, from: m.from, you: m.you, date: m.received, text: m.text ?? "", why: m.text === null && !m.hostile ? "Iris does not have the text of this mail now." : undefined, quotes: marks(m.id), square: firm(m) && !m.you, bad: m.hostile, late: m.late && !m.hostile });
     return apart ? [entry(mail!, marks(mail!.id)), ...all] : all;
   });
   /** The conversation has these too, for example in the bin. The count of the engine does not have a mail in the bin. */
