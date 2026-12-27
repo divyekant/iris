@@ -860,7 +860,9 @@ fn mark_page(
 
 /// Read each message of a [`Change::Left`] by ID, after the last page, and
 /// apply its state now. So a message that moved more than one time in the
-/// sync ends in its last folder.
+/// sync ends in its last folder. A message that the provider refuses is
+/// missing, and in its hour nobody asks for it: its new fetch ([`fetch_missing`])
+/// gives its labels, or says that it is gone.
 fn read_left(
     store: &Store,
     mail: &dyn Provider,
@@ -869,25 +871,38 @@ fn read_left(
     done: &mut Done,
 ) -> Result<()> {
     let mut after = LEFT_MARK.to_string();
+    let now = now_ms();
     loop {
         let ids: Vec<String> = store.read(|c| {
-            let mut st = c.prepare_cached(
-                // `;` is the character after `:`.
-                "SELECT message_id FROM sync_seen
-                 WHERE account_id = ?1 AND message_id > ?2 AND message_id < 'left;'
-                 ORDER BY message_id LIMIT ?3",
+            // `;` is the character after `:`, and the ID starts at character 6.
+            let mut st = c.prepare_cached(&format!(
+                "SELECT s.message_id FROM sync_seen s LEFT JOIN message m
+                   ON m.account_id = s.account_id AND m.provider_id = substr(s.message_id, 6)
+                 WHERE s.account_id = ?3 AND s.message_id > ?4 AND s.message_id < 'left;'
+                   AND {NOT_TRIED}
+                 ORDER BY s.message_id LIMIT ?5",
+            ))?;
+            let rows = st.query_map(
+                params![now, MISSING_EVERY_MS, account, after, CHUNK as i64],
+                |r| r.get(0),
             )?;
-            let rows = st.query_map(params![account, after, CHUNK as i64], |r| r.get(0))?;
             Ok(rows.collect::<rusqlite::Result<_>>()?)
         })?;
         let Some(last) = ids.last() else {
             return Ok(());
         };
         after = last.clone();
-        let changes = ids
-            .iter()
-            .map(|id| mail.after_left(token, &id[LEFT_MARK.len()..]))
-            .collect::<iris_provider::Result<Vec<_>>>()?;
+        let mut changes = Vec::new();
+        for id in ids.iter().map(|id| &id[LEFT_MARK.len()..]) {
+            match mail.after_left(token, id) {
+                Ok(change) => changes.push(change),
+                Err(e) if of_one_message(mail, token, &e) => {
+                    fetch_failed(store, account, id, &e.into())?;
+                    done.failed += 1;
+                }
+                Err(e) => return Err(e.into()),
+            }
+        }
         // A message can be in a folder that is newer than the last page.
         save_labels(store, mail, account, token, &labels_of(&changes), true)?;
         for change in &changes {
@@ -1088,16 +1103,21 @@ fn failure(id: &str, e: &Error) -> String {
 /// The one place for a message whose fetch failed: it is "known, not fetched",
 /// also if it had an older content, it keeps the time of the try
 /// ([`fetch_missing`]), and the log gets the first failure only. All of this is
-/// one write, so a stop loses no failure. The message has a row.
+/// one write, so a stop loses no failure. A message with no row changes nothing:
+/// it left a folder before the mirror had it, and the changes of its new folder
+/// name it.
 fn fetch_failed(store: &Store, account: i64, id: &str, e: &Error) -> Result<()> {
     let now = now_ms();
     store.write(|tx| {
-        let (row, first): (i64, bool) = tx.query_row(
+        let known = tx.query_row(
             "SELECT id, NOT EXISTS (SELECT 1 FROM missing_try t WHERE t.message_id = message.id)
              FROM message WHERE account_id = ?1 AND provider_id = ?2",
             params![account, id],
-            |r| Ok((r.get(0)?, r.get(1)?)),
-        )?;
+            |r| Ok((r.get::<_, i64>(0)?, r.get::<_, bool>(1)?)),
+        );
+        let Some((row, first)) = known.optional()? else {
+            return Ok(());
+        };
         tx.execute(
             "INSERT INTO missing_try(message_id, tried_at) VALUES (?1, ?2)
              ON CONFLICT(message_id) DO UPDATE SET tried_at = excluded.tried_at",

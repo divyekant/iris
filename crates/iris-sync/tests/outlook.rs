@@ -598,3 +598,44 @@ fn a_missing_message_is_asked_for_at_most_one_time_in_an_hour() {
     tried(3_600_001);
     assert!(asked() > 0, "after the hour");
 }
+
+/// The sync reads a message that left a folder by its ID. A refusal of this
+/// read (HTTP 410) stops no sync: the message is missing, and in its hour no
+/// sync asks for it, also when it moves again. Its next try gives its folder.
+#[test]
+fn a_moved_message_that_the_provider_refuses_stops_no_sync() {
+    let read = |r: &String, id: &str| r.contains(&format!("/me/messages/{id}?"));
+    // A second mailbox with the same mail says which request reads the message.
+    let (twin, store, account) = synced("o-left-twin", 35, 30);
+    let id = one_in(&twin, "F-inbox", 0);
+    assert!(twin.move_message(&id, "F-old"));
+    let before = twin.requests().len();
+    sync(&store, &outlook(&twin), account, TOKEN).unwrap();
+    let requests = twin.requests().split_off(before);
+    let nth = requests.iter().position(|r| read(r, &id)).unwrap();
+
+    let (fake, store, account) = synced("o-left-refused", 35, 30);
+    let missing = "SELECT count(*) FROM message WHERE fetched_at IS NULL AND gone_at IS NULL";
+    assert!(fake.move_message(&id, "F-old"));
+    fake.fail_next(&[vec![(0, None); nth], vec![(410, None)]].concat());
+    let s = sync(&store, &outlook(&fake), account, TOKEN).unwrap();
+    assert_eq!((s.failed, count(&store, missing)), (1, 1));
+
+    let new = fake.add_message(b"Subject: later\r\n\r\nx\r\n", "F-inbox");
+    assert!(fake.move_message(&id, "F-archive"));
+    let before = fake.requests().len();
+    let s = sync(&store, &outlook(&fake), account, TOKEN).unwrap();
+    assert_eq!((s.failed, count(&store, missing)), (0, 1));
+    assert!(row(&store, &new).1.is_none(), "the later mail is here");
+    assert!(!fake.requests()[before..].iter().any(|r| r.contains(&id)));
+
+    store
+        .write(|tx| {
+            tx.execute("UPDATE missing_try SET tried_at = tried_at - 3600001", [])?;
+            Ok(())
+        })
+        .unwrap();
+    sync(&store, &outlook(&fake), account, TOKEN).unwrap();
+    assert_eq!(count(&store, missing), 0);
+    assert_same(&fake, &store, account);
+}

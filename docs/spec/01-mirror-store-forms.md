@@ -239,8 +239,8 @@ gets its saved status again.
   keeps the state: the next sync tries again. A refusal changes the state only
   while the stored sign-in is the one that failed, so a new sign-in in the
   meantime keeps its state.
-- A refusal of one message does not stop the sync. A failed read is of the
-  message when a new try does not fix it (a bad answer, or HTTP 400), and also
+- A refusal of one message does not stop the sync, whichever call reads it (its
+  bytes, or its labels by ID). A failed read is of the message when a new try does not fix it (a bad answer, or HTTP 400), and also
   when the provider refuses it (another HTTP 4xx, for example 410) and still
   answers another call. The engine records the message in the sync log with the
   kind `fetch`, keeps it as "known, not fetched" (also if it had older content),

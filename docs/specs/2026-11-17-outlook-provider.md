@@ -214,7 +214,9 @@ rules:
   small. After the last page, the sync calls `after_left` for each ID, 64
   for each write: a message gives `Change::Added` with its labels now (a
   move), 404 gives `Change::Deleted`. This is the last state of the
-  message. The last page gives the new cursor. The sync stores all links
+  message. If Graph refuses the read of one message, the message is missing (spec 1
+  section 4.7), and its next try gives its state. In the hour before that try, the
+  sync does not read it here. The last page gives the new cursor. The sync stores all links
   in one transaction after these reads.
 - `messages` with no label lists all mail of all folders, newest first:
   `GET /me/messages` with `$orderby=receivedDateTime desc`, so that the
