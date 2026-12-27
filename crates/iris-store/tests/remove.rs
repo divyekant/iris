@@ -1149,3 +1149,30 @@ fn the_delete_removes_the_summary_and_the_tries_of_a_thread_that_stays() {
         );
     }
 }
+
+/// One mailbox is one account in any case of its letters, also after a removal:
+/// the row of a removed account never stands before the one that is there.
+#[test]
+fn an_address_removes_the_account_that_is_there() {
+    let dir = TempDir::new("letters");
+    let store = Store::open(&dir.0).unwrap();
+    for (added, typed) in [
+        ("me@example.org", "ME@example.org"),
+        ("ME@example.org", "me@example.org"),
+        ("me@example.org", "me@example.org"),
+    ] {
+        let id = store
+            .add_account_secret("gmail", added, None, b"x", "ok")
+            .unwrap()
+            .unwrap();
+        assert_eq!(store.account_with(typed).unwrap(), Some(id));
+        assert_eq!(store.remove_account(typed, NOW).unwrap(), id);
+        assert_eq!(state(&store, id).as_deref(), Some("removing"));
+        assert!(store.remove_account(typed, NOW).is_err());
+        let mut none = |_| Ok(());
+        store
+            .delete_removed(Some(id), &mut none, &mut |_| Ok(()))
+            .unwrap();
+        assert_eq!(state(&store, id).as_deref(), Some("removed"));
+    }
+}
