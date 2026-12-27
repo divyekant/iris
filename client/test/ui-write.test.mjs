@@ -860,6 +860,32 @@ test("with the answer of the delete, words of yours cannot leave as that draft, 
   engine.late = undefined;
 });
 
+test("the page takes away only what is there: the draft, the words of the person, or nothing", async () => {
+  const was = engine.accounts;
+  const late = { change: null, newer_mail: true };
+  let n = 110;
+  // For a new mail and a reply: the state of the account, what the engine says about the draft, and new words of the person.
+  for (const reply of [false, true]) for (const state of [null, "read_only", "needs_sign_in"]) for (const more of [{}, ...(reply ? [late] : [])]) for (const mine of [false, true]) {
+    const id = `d-${n++}`;
+    const form = reply ? { ...DRAFT, thread: "t-1", account: "a-1", to: [dana.address], cc: [], subject: "Re: Contract", attachments: [] } : DRAFT;
+    const draft = { ...form, draft: id, ...more };
+    engine.drafts[id] = [200, draft];
+    engine.accounts = was.map((a) => (`a-${a.id}` === draft.account ? { ...a, state } : { ...a, state: null }));
+    if (mine) store(id, { account: draft.account, to: draft.to, cc: draft.cc, bcc: [], files: draft.attachments, subject: draft.subject, body: "My own words", key: "k", sig: "", flags: [] });
+    forget();
+    const page = await open(`write/${id}`);
+    await until(() => (page.flushSync(), state || page.button("Delete draft") || page.button("Discard")));
+    await new Promise((r) => setTimeout(r, 20));
+    page.flushSync();
+    const shut = !!more.newer_mail;
+    const want = mine ? (shut || !state ? "Discard" : "") : state ? "" : "Delete draft";
+    assert.equal(["Delete draft", "Discard"].filter(page.button).join(), want, JSON.stringify({ reply, state, more, mine }));
+    page.destroy();
+    store(id, null);
+  }
+  engine.accounts = was;
+});
+
 test("no draft page offers a delete before Iris knows the state of the account", async () => {
   const before = engine.accounts;
   for (const [id, more] of [["d-106", {}], ["d-107", { change: null, newer_mail: true }]]) {

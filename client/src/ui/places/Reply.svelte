@@ -32,7 +32,7 @@
   }
   const bar = $derived<Bar>({
     words: reply.words, tell: reply.tell,
-    small: reply.whole ? [{ label: "Delete draft", icon: "trash", act: remove, busy: reply.deleting ? "Deleting" : undefined }] : (reply.shut || reply.words) && reply.touched && !reply.words?.send.busy ? [{ label: "Discard", icon: "trash", act: discard }] : undefined,
+    small: reply.takes === "draft" ? [{ label: "Delete draft", icon: "trash", act: remove, busy: reply.deleting ? "Deleting" : undefined }] : reply.takes ? [{ label: "Discard", icon: "trash", act: discard }] : undefined,
     main: reply.shut ? reply.shut.step : reply.over ? { label: "Write a new reply", tone: "go", act: () => open(`write/${thread}`) } : undefined,
   });
   // Who opens a draft wants to change it, so its field on the phone is open from the start.

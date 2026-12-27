@@ -744,6 +744,14 @@ export class Reply implements Mailed {
   }
   /** The person sees the draft as it is, and Iris can change its mailbox, so the page can delete it. With words of the person here, "Discard" takes only these away. */
   readonly whole = $derived.by(() => (this.#unsure || !!this.words || (!!this.start && !!this.shut?.idle)) && this.#reach && !this.#busy && this.#bare);
+  /**
+   * The one small step that takes something away, for each page: the draft, while the form has nothing of the person, or else
+   * the words of the person. Nothing while a press works, or while only the account stops the form.
+   */
+  readonly takes = $derived.by((): "draft" | "words" | undefined => {
+    if (this.whole) return "draft";
+    return this.start && (this.shut || this.words) && !this.#busy && this.touched && !this.#bare ? "words" : undefined;
+  });
   /** Iris said that it can change the mailbox of this mail. Before the first answer about the accounts, nobody knows. */
   readonly #reach = $derived(!this.#blocked && this.accounts.some((a) => `a-${a.id}` === this.from));
   /** The form has nothing of the person: no change, no file on its way, and no address that is not whole. */
