@@ -626,6 +626,25 @@ test("the price of a listed model is behind one press, and a corrected one goes 
   await page.close();
 });
 
+test("the price of a listed model can be corrected before the first save", async () => {
+  let down = true;
+  const api = engine(null);
+  const save = api["POST model"];
+  const page = await start(DESKTOP, "#/settings/model", { ...api, "POST model": (body) => (down ? [500, { error: "The disk is full." }] : save(body)) });
+  await page.getByText("Anthropic", { exact: true }).click();
+  await page.getByLabel("API key").fill(KEY);
+  await pane(page, "Test and save").click();
+  // Iris read the list with the key, and saved nothing.
+  await pane(page, "Correct the price").click();
+  await page.getByLabel("USD for 1 million tokens that it reads").fill("1.5");
+  down = false;
+  await pane(page, "Test and save").click();
+  await page.getByText("Iris may not spend anything yet").waitFor();
+  const first = fixtures.models.find((m) => m.id === "claude-haiku-5-5");
+  assert.deepEqual(sent(page, "model").at(-1), { provider: "anthropic", model: first.id, key: KEY, price_in: "1.5", price_out: first.price_out });
+  await page.close();
+});
+
 test("the price that Iris counts with is there to correct, also when Anthropic does not list the model or its list has another price", async () => {
   const listed = [{ id: "claude-old", name: "Old", price_in: "1", price_out: "5" }];
   for (const list of [[502, { error: "No connection to Anthropic." }], { models: fixtures.models, prices_from: "2026-12-22" }, { models: listed, prices_from: "2026-12-22" }]) {

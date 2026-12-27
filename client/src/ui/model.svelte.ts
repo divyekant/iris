@@ -109,9 +109,9 @@ export class Reader {
   price(field: keyof Prices): string {
     return this.#prices[this.model.trim()]?.[field] ?? (this.same?.model === this.model.trim() ? this.same[field] : null) ?? this.#listed?.[field] ?? "";
   }
-  /** A saved setting counts with the list price of this model, and that price can be old (issue 1386). */
+  /** Iris counts with the list price of this model, and that price can be old (issue 1386). */
   get correctable(): boolean {
-    return !!this.same && this.by === "anthropic" && !this.priceless && !!this.#listed?.price_in;
+    return this.by === "anthropic" && !this.priceless && !!this.#listed?.price_in;
   }
   /** Iris has a price for this model: from you, or from the list. */
   get known(): boolean {
