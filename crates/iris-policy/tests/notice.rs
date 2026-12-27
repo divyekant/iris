@@ -1358,6 +1358,41 @@ fn a_stopped_search_is_not_done_with_its_hidden_mail() {
     assert_eq!(s.end_watch(ann, Some(NOW), None).unwrap().len(), 2);
 }
 
+/// The person stops a search while its mail is hostile, and later they are done with this mail in
+/// another watch. Undo of the first step does not bring the mail back: the search waits for the next one.
+#[test]
+fn undo_of_a_stopped_search_brings_back_no_mail_that_is_done() {
+    let (_d, s) = store("elsewhere");
+    let a = s.add_watch("from:ann", NOW - 30 * MIN).unwrap();
+    let b = s.add_watch("from:friends", NOW - 30 * MIN).unwrap();
+    let mail_1 = put(&s, &mail(), 0);
+    s.check_watches(NOW).unwrap();
+    activate(&s, ANN);
+    let hostile = |mark: Option<&str>| {
+        s.write(|tx| {
+            tx.execute(
+                "UPDATE message SET hostile = ?1 WHERE id = ?2",
+                params![mark, mail_1],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+    };
+    hostile(Some("[\"phishing\"]"));
+    s.end_watch(a, Some(NOW), None).unwrap();
+    hostile(None);
+    s.end_watch(b, Some(NOW + 1), Some(mail_1)).unwrap();
+    assert!(s.restore_watch(a).unwrap());
+    assert_eq!(s.watch(a).unwrap().unwrap().message, None);
+    assert_eq!(notice::refresh(&s, NOW + 2).unwrap(), []);
+    assert_eq!(s.check_watches(NOW + 2).unwrap(), []);
+    let mail_2 = put(&s, &mail(), 1);
+    assert_eq!(s.check_watches(NOW + 3).unwrap(), [(a, mail_2)]);
+    // Undo of "Done" brings the first mail back for its own watch only.
+    assert!(s.restore_watch(b).unwrap());
+    assert_eq!(s.watch(b).unwrap().unwrap().message, Some(mail_1));
+}
+
 /// The notice of a rule can come minutes after the watch, because it waits for the model. The
 /// person who is done with the mail does not see it again. The other way round is the same.
 #[test]

@@ -156,13 +156,19 @@ fn check_room(tx: &rusqlite::Connection) -> Result<()> {
     Ok(())
 }
 
+/// The SQL condition "the person was done with the mail of the watch `watch` at another time than
+/// the end of this watch". So Undo of this end does not bring the mail back.
+const DONE_ELSEWHERE: &str = "EXISTS (SELECT 1 FROM mail_done d
+    WHERE d.message_id = watch.message_id AND d.at IS NOT watch.removed_at)";
+
 /// True if [`Store::restore_watch`] can bring the watch back now: it did not
-/// wait, or fewer than [`WAIT_MAX`] watches wait. `None` if there is no such
+/// wait and does not wait after it, or fewer than [`WAIT_MAX`] watches wait. `None` if there is no such
 /// watch.
 pub fn can_restore_watch(c: &rusqlite::Connection, id: i64) -> Result<Option<bool>> {
     Ok(c.query_row(
         &format!(
-            "SELECT removed_at IS NULL OR {} OR (SELECT count(*) FROM watch WHERE {WAITS}) < ?2
+            "SELECT removed_at IS NULL OR ({} AND NOT {DONE_ELSEWHERE})
+                 OR (SELECT count(*) FROM watch WHERE {WAITS}) < ?2
                FROM watch WHERE id = ?1",
             safe_match!()
         ),
@@ -349,7 +355,8 @@ impl Store {
 
     /// Bring back a watch that the person removed. A watch that waited waits
     /// again, and also finds the mail that came after its start. When its mail came, what
-    /// ended with it comes back too ([`reopen_mail`]). A watch that is not
+    /// ended with it comes back too ([`reopen_mail`]). When the person was done with this mail at
+    /// another time, the watch waits for the next one. A watch that is not
     /// removed stays as it is. Gives false if there is no such watch.
     pub fn restore_watch(&self, id: i64) -> Result<bool> {
         self.write(|tx| {
@@ -368,6 +375,13 @@ impl Store {
                 )
                 .optional()?;
             if let Some((mail, at)) = mail {
+                tx.execute(
+                    &format!(
+                        "UPDATE watch SET message_id = NULL, arrived_at = NULL
+                          WHERE id = ?1 AND {DONE_ELSEWHERE}"
+                    ),
+                    [id],
+                )?;
                 reopen_mail(tx, mail, at)?;
             }
             tx.execute("UPDATE watch SET removed_at = NULL WHERE id = ?1", [id])?;
