@@ -98,6 +98,8 @@ pub struct Account {
     /// The unfinished first sync or full resync, if there is one.
     pub sync: Option<SyncState>,
     pub last_sync: Option<SyncRun>,
+    /// The messages of this account.
+    pub messages: Counts,
 }
 
 #[derive(Debug, Serialize, PartialEq)]
@@ -143,12 +145,25 @@ fn newest_run(r: &rusqlite::Row) -> rusqlite::Result<(i64, SyncRun)> {
     ))
 }
 
-#[derive(Debug, Serialize, PartialEq)]
+#[derive(Debug, Default, Serialize, PartialEq)]
 pub struct Counts {
     pub total: i64,
     pub fetched: i64,
     pub understood: i64,
     pub gone: i64,
+    /// The messages that are at the provider and that Iris does not have
+    /// (specification 1, section 4.7). In a first sync, the ones to come.
+    pub missing: i64,
+}
+
+impl Counts {
+    fn add(&mut self, fetched: bool, understood: bool, gone: bool) {
+        self.total += 1;
+        self.fetched += i64::from(fetched);
+        self.understood += i64::from(understood);
+        self.gone += i64::from(gone);
+        self.missing += i64::from(!fetched && !gone);
+    }
 }
 
 #[derive(Debug, Serialize, PartialEq)]
@@ -435,6 +450,7 @@ pub fn status(store: &Store) -> Result<Status> {
                 mirror_ready_at: r.get::<_, Option<i64>>(4)?.map(rfc3339),
                 sync: kind.map(|kind| SyncState { kind, step }),
                 last_sync: None,
+                messages: Counts::default(),
             })
         })?;
         let mut accounts = rows.collect::<rusqlite::Result<Vec<_>>>()?;
@@ -444,18 +460,7 @@ pub fn status(store: &Store) -> Result<Status> {
                 .optional()?
                 .map(|(_, run)| run);
         }
-        let messages = c.query_row(
-            "SELECT count(*), count(fetched_at), count(understood_at), count(gone_at) FROM message",
-            [],
-            |r| {
-                Ok(Counts {
-                    total: r.get(0)?,
-                    fetched: r.get(1)?,
-                    understood: r.get(2)?,
-                    gone: r.get(3)?,
-                })
-            },
-        )?;
+        let messages = counts(c, &mut accounts)?;
         let model = c.query_row(
             "SELECT EXISTS (SELECT 1 FROM model_setting WHERE id = 1)",
             [],
@@ -493,6 +498,27 @@ pub fn status(store: &Store) -> Result<Status> {
     })?;
     settle_runs(store, &mut status.accounts)?;
     Ok(status)
+}
+
+/// Counts the messages of each account and of all accounts, in one pass over
+/// the table. No `GROUP BY`: it sorts each row, or reads the table in the
+/// order of an index.
+fn counts(c: &rusqlite::Connection, accounts: &mut [Account]) -> rusqlite::Result<Counts> {
+    let mut all = Counts::default();
+    let mut st = c.prepare_cached(
+        "SELECT account_id, fetched_at IS NOT NULL, understood_at IS NOT NULL, gone_at IS NOT NULL
+         FROM message",
+    )?;
+    let mut rows = st.query([])?;
+    while let Some(r) = rows.next()? {
+        let id: i64 = r.get(0)?;
+        let (fetched, understood, gone) = (r.get(1)?, r.get(2)?, r.get(3)?);
+        all.add(fetched, understood, gone);
+        if let Some(a) = accounts.iter_mut().find(|a| a.id == id) {
+            a.messages.add(fetched, understood, gone);
+        }
+    }
+    Ok(all)
 }
 
 /// Settle the last sync of each account in a status snapshot. A row with no
