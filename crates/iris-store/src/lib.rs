@@ -828,10 +828,15 @@ impl Store {
                 .prepare("SELECT id, state FROM account WHERE address = ?1 COLLATE NOCASE")?
                 .query_map([address], |r| Ok((r.get(0)?, r.get(1)?)))?
                 .collect::<rusqlite::Result<_>>()?;
+            // Before the first write: `Err` in `Ok` keeps the writes.
+            let gone = |s: &Option<String>| {
+                matches!(s.as_deref(), Some(STATE_REMOVING | STATE_REMOVED))
+            };
+            if let Some((id, _)) = old.iter().find(|(_, state)| !gone(state)) {
+                return Ok(Err(*id));
+            }
             for (id, state) in old {
-                if !retire(tx, id, state.as_deref())? {
-                    return Ok(Err(id));
-                }
+                retire(tx, id, state.as_deref())?;
             }
             Ok(Ok(tx.query_row(
                 "INSERT INTO account(provider, address, imap_host, imap_port, imap_user, token, state)

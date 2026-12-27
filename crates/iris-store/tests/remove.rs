@@ -709,6 +709,31 @@ fn a_new_account_and_a_sign_in_again_keep_to_their_own_row() {
             assert!(again.unwrap().is_ok_and(|id| id != a));
         }
     }
+    // A removed account beside one that is there, in other letters: the
+    // refused add changes neither of them.
+    store
+        .write(|tx| {
+            tx.execute(
+                "INSERT INTO account(provider, address, state) VALUES
+                 ('gmail', 'b@example.org', 'removed'), ('gmail', 'B@Example.org', 'ok')",
+                [],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+    let rows = || -> Vec<(i64, String)> {
+        store
+            .read(|c| {
+                let mut st = c.prepare("SELECT id, address FROM account ORDER BY id")?;
+                let rows = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
+                Ok(rows.collect::<Result<_, _>>()?)
+            })
+            .unwrap()
+    };
+    let before = rows();
+    let there = before.last().unwrap().0;
+    assert_eq!(add("b@example.org", b"six").unwrap(), Err(there));
+    assert_eq!(rows(), before);
 }
 
 /// Each table with a column that names a message, a thread, an item or an
