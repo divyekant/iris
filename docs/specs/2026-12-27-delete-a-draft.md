@@ -217,7 +217,9 @@ While Iris has only read access to the account, or needs a new sign-in there,
 the page has no "Delete draft". It says why, and what to do. Iris cannot move a
 draft in that mailbox now, so the action would promise too much. "Discard"
 changes only this window. The page has it, as today, where it shows new words of
-the person that cannot leave because the draft cannot change any more.
+the person that cannot leave because the draft cannot change any more. While
+only the account stops the form, the page has no action, as today: the words stay
+until Iris can write there again.
 
 A draft that the person moved to the trash in the mail program (`changeset` is
 `null`): the page closes, and the notice says "The draft is in the trash
@@ -225,8 +227,8 @@ already", with no Undo.
 
 After "Delete draft" the page closes, and with it the page of the mail in the
 Outbox (`d-N`) if the draft opened from there. Words that the person writes
-before the answer comes stay, and the page then says that the draft is in the
-trash. If the draft changed in another place, the page shows its new words
+before the answer comes stay, and with the answer the page says that the draft is
+in the trash. If the draft changed in another place, the page shows its new words
 first, and deletes nothing.
 
 After the page closed, the notice says "The draft is in the

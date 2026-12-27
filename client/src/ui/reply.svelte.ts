@@ -788,6 +788,8 @@ export class Reply implements Mailed {
       this.deleting = false;
       if (!done) this.#wrong = wrong;
       else if (!mine) this.#empty();
+      // The words of the person stay, and nothing sends them as this draft. The next read can only confirm it.
+      else this.#shut = shutBy({ change: null, trashed: true });
     });
     if (!done) return false;
     const { changeset } = done;
@@ -895,7 +897,7 @@ export class Reply implements Mailed {
   }
   /** The page has a newer answer about the draft of this form. */
   renew(draft?: DraftContent): void {
-    if (!this.#busy && !this.out && !(draft && this.#says(formOf(draft)) === this.#base)) void this.#renew().catch(() => {});
+    if (!this.#busy && !this.out && !(draft && this.#says(formOf(draft)) === this.#base)) void this.#renew().catch(() => this.#watch());
   }
   /** The person stopped it here. */
   #mine = false;

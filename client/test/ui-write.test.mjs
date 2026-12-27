@@ -840,6 +840,26 @@ test("another account is a change, also while the draft goes to the trash and af
   await page.press("Discard");
 });
 
+test("with the answer of the delete, words of yours cannot leave as that draft, also when no other answer comes", async () => {
+  engine.accounts[0].state = null;
+  engine.drafts["d-108"] = [200, { ...DRAFT, draft: "d-108" }];
+  const page = await open("write/d-108");
+  trash("d-108");
+  const { drop } = engine;
+  let answer;
+  engine.drop = async (...a) => (await new Promise((r) => (answer = r)), drop(...a));
+  await page.press("Delete draft");
+  await until(() => answer);
+  page.type("body", "My own words");
+  engine.late = (path) => (path === "drafts/d-108" ? new Promise(() => {}) : undefined);
+  answer();
+  await until(() => notice()?.text === "The draft is in the trash of your mailbox");
+  page.flushSync();
+  assert.ok(page.target.textContent.includes("This draft is in the trash of your mailbox.") && page.target.textContent.includes("My own words"));
+  assert.ok(!page.button("Send") && page.button("Discard"));
+  engine.late = undefined;
+});
+
 test("no draft page offers a delete before Iris knows the state of the account", async () => {
   const before = engine.accounts;
   for (const [id, more] of [["d-106", {}], ["d-107", { change: null, newer_mail: true }]]) {
