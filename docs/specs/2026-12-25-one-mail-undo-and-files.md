@@ -78,7 +78,8 @@ An older whole undo could make its entry `undone` with a mail that is not back.
 Migration 83 gives such an entry its state before the undo again, so the person can
 undo it. It does this only if the undo was not taken back, and the mirror has such a
 mail in the trash, or in the inbox after a skip that the ledger shows. A mail in the
-inbox with no skip is there because the person moved it later: that move stays. This is the only step back of a
+inbox with no skip is there because the person moved it later: that move stays. Each
+undo of the entry counts, not only the last one. This is the only step back of a
 ledger state. The entries of the undo stay. The migration does not doubt a step 2
 row with `done`: the ledger has no sign that tells a wrong `done` from a mail that
 the person put in the trash after the undo. A wrong one needs a stop of the engine in
@@ -95,7 +96,7 @@ apply, `ledger_can_undo`, the end of an undo, and the API.
 | An undo never changes a mail that is back. The apply counts it as unchanged. | The page query of `iris_apply::apply` |
 | Two open undos of one entry have no mail in common. An undo of the entry while part undos are open is a part undo of the rest: each mail that is not back and that no open undo has. A whole undo has each mail, so it is alone. | `iris_apply::undo` and the trigger `ledger_undo_insert` |
 | A part names only mails that the entry changed (`done`), and only for an entry of a mailbox verb. Its rows exist before the link, and do not change after it. | The triggers `ledger_undo_insert` and `ledger_undo_part_*` |
-| An entry that never had a part undo becomes `undone` after a whole undo as today, except if a mail came out of the trash and step 2 left it in the inbox: then the entry keeps its undo. An entry that had a part undo becomes `undone` after a part undo or a whole undo only when each mail that it changed, and that is not gone, is back, and no other undo of it is open. So a mail that the whole undo skipped keeps its undo. `undone_by` is then the entry of step 1 of the last undo. | The end of an undo in `iris-apply` |
+| An entry that never had a part undo becomes `undone` after a whole undo as today, except if a mail came out of the trash and step 2 left it in the inbox: then the entry keeps its undo. A later undo that finds this mail in place ends the undo, also if it changes nothing. An entry that had a part undo becomes `undone` after a part undo or a whole undo only when each mail that it changed, and that is not gone, is back, and no other undo of it is open. So a mail that the whole undo skipped keeps its undo. `undone_by` is then the entry of step 1 of the last undo. | The end of an undo in `iris-apply` |
 | For an entry of a mailbox verb, `can_undo` is true only if one or more mails are not back and are in no open undo. So `can_undo` and `undo_open` can both be true. The rules of a state entry and of a draft change do not change: they have no mail in the ledger. | The view `ledger_can_undo` |
 
 An `undone` entry stays `undone`, as today. If the person undoes the last part undo,

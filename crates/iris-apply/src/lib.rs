@@ -1207,13 +1207,19 @@ impl<'a, 'b> Run<'a, 'b> {
                               JOIN ledger_undo_part p ON p.action_id = u.action_id
                               WHERE u.ledger_id = ledger.id)
                        -- An undo that changed no message does not use up
-                       -- the undo of the entry.
-                       THEN EXISTS (
+                       -- the undo of the entry. A retry whose step 2 read a
+                       -- message in place ends the undo before it.
+                       THEN (EXISTS (
+                         SELECT 1 FROM ledger n JOIN changeset_action a ON a.id = n.action_id
+                         JOIN changeset_action x ON x.changeset_id = a.changeset_id
+                         JOIN ledger_undo_in_place p ON p.action_id = x.id
+                         WHERE n.id = ?1)
+                         OR EXISTS (
                          SELECT 1 FROM ledger n JOIN changeset_action a ON a.id = n.action_id
                          JOIN changeset_action x ON x.changeset_id = a.changeset_id
                          JOIN ledger lx ON lx.action_id = x.id
                          JOIN ledger_message lm ON lm.ledger_id = lx.id AND lm.done = 1
-                         WHERE n.id = ?1)
+                         WHERE n.id = ?1))
                          -- A message out of the trash that step 2 left in
                          -- the inbox keeps the undo (issue 1251).
                          AND NOT EXISTS (

@@ -20,7 +20,10 @@ use crate::Result;
 ///   skipped it. With no such entry, step 2 found it out of the inbox, and
 ///   the person moved it to the inbox later. This move stays.
 ///
-/// If the undo was taken back, the entry keeps its state.
+/// Each undo of the entry counts, not only the last one: the undo of some
+/// messages could leave one, and the undo of the others then made the entry
+/// `undone`. If the step 1 of the message was taken back, the entry keeps its
+/// state.
 ///
 /// A state of the ledger only moves forward (the triggers `ledger_change` and
 /// `action_state`). This is the one exception, so the function removes the two
@@ -30,7 +33,8 @@ pub(crate) fn reopen_ended_too_early(tx: &Connection) -> Result<()> {
     let entries: Vec<i64> = tx
         .prepare(
             "SELECT DISTINCT o.id FROM ledger o
-             JOIN ledger l1 ON l1.id = o.undone_by AND l1.state = 'applied'
+             JOIN ledger_undo u1 ON u1.ledger_id = o.id AND u1.step = 1
+             JOIN ledger l1 ON l1.action_id = u1.action_id
              JOIN changeset_action a1 ON a1.id = l1.action_id
              JOIN changeset_action a2 ON a2.changeset_id = a1.changeset_id
              JOIN ledger_undo u2 ON u2.action_id = a2.id AND u2.ledger_id = o.id AND u2.step = 2
@@ -41,6 +45,11 @@ pub(crate) fn reopen_ended_too_early(tx: &Connection) -> Result<()> {
                AND k.back = 0
              JOIN message m ON m.id = x.message_id AND m.gone_at IS NULL
              WHERE o.state = 'undone'
+               AND NOT EXISTS (SELECT 1 FROM ledger_undo n
+                               JOIN ledger ln ON ln.action_id = n.action_id
+                               JOIN ledger_message z ON z.ledger_id = ln.id AND z.done = 1
+                                 AND z.message_id = x.message_id
+                               WHERE n.ledger_id = l1.id)
                AND EXISTS (
                  SELECT 1 FROM message_label ml JOIN label b ON b.id = ml.label_id
                  WHERE ml.message_id = x.message_id

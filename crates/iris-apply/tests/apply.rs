@@ -3381,6 +3381,77 @@ fn an_old_undo_that_ended_too_early_can_go_on() {
     }
 }
 
+/// Migration 83 with two part undos: the first one left its message in the
+/// inbox, and the second one made the entry `undone`. The first message gets
+/// its undo again.
+#[test]
+fn an_old_part_undo_that_left_a_mail_can_go_on() {
+    let b = setup("step2-early-part", 60, Some(APPLY_POLICY));
+    let ms = b.messages(IN_INBOX, 2);
+    for &m in &ms {
+        b.fake
+            .modify_labels(&b.provider_id(m), &["UNREAD"], &["INBOX"]);
+    }
+    let a = b.approved("trash", &ms, PERSON);
+    applied(b.apply(a));
+    let entry = b.entry(a);
+    let first = b.undo_part(entry, &ms[..1]).unwrap();
+    applied(b.apply(first[0]));
+    let read = b.approved("read", &ms[..1], PERSON);
+    applied(b.apply(read));
+    applied(b.apply(first[1]));
+    let second = b.undo_part(entry, &ms[1..]).unwrap();
+    for &step in &second {
+        applied(b.apply(step));
+    }
+    assert_eq!(b.back(entry), [(ms[0], false), (ms[1], true)]);
+
+    // The state that version 82 left.
+    b.store
+        .write(|tx| {
+            tx.execute(
+                "UPDATE ledger SET state = 'undone', undone_by = ?2 WHERE id = ?1",
+                [entry, b.entry(second[0])],
+            )?;
+            tx.execute_batch("DROP TABLE ledger_undo_in_place; PRAGMA user_version = 82;")?;
+            Ok(())
+        })
+        .unwrap();
+    let store = iris_store::Store::open(b.store.dir()).unwrap();
+    assert_eq!(b.entry_state(entry), ("applied".into(), None));
+    assert_eq!(b.back(entry), [(ms[0], false), (ms[1], true)]);
+    b.undo(read);
+    for step in iris_apply::undo(&store, entry, now()).unwrap() {
+        applied(b.apply(step));
+    }
+    assert!(!b.has(ms[0], "INBOX") && !b.has(ms[0], "TRASH"));
+    assert_eq!(b.entry_state(entry).0, "undone");
+}
+
+/// The person archives the message by hand after step 2 skipped it. The next
+/// undo has nothing to change, and it ends the undo of the entry.
+#[test]
+fn a_retry_that_finds_the_mail_in_place_ends_the_undo() {
+    let b = setup("step2-retry", 60, Some(APPLY_POLICY));
+    let ms = b.messages(IN_INBOX, 1);
+    let id = b.provider_id(ms[0]);
+    b.fake.modify_labels(&id, &["UNREAD"], &["INBOX"]);
+    let a = b.approved("trash", &ms, PERSON);
+    applied(b.apply(a));
+    let entry = b.entry(a);
+    let steps = iris_apply::undo(&b.store, entry, now()).unwrap();
+    applied(b.apply(steps[0]));
+    applied(b.apply(b.approved("read", &ms, PERSON)));
+    applied(b.apply(steps[1]));
+    assert_eq!(b.entry_state(entry).0, "applied");
+    b.fake.modify_labels(&id, &[], &["INBOX"]);
+    for step in iris_apply::undo(&b.store, entry, now()).unwrap() {
+        assert_eq!(applied(b.apply(step)).changed, 0);
+    }
+    assert_eq!(b.back(entry), [(ms[0], true)]);
+    assert_eq!(b.entry_state(entry).0, "undone");
+}
+
 /// Migration 83: an old step 2 with no saved read counts as back only if the
 /// mirror has the message in place.
 #[test]
