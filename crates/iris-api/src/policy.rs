@@ -81,9 +81,14 @@ pub fn discard(store: &Store, seen: &str) -> Result<Value> {
     Ok(v)
 }
 
-/// Changes the mode, or removes a rule, if the active version is `seen`.
+/// Makes a change, if the active version is `seen`.
 pub fn change(store: &Store, seen: Option<i64>, change: Change, now: i64) -> Result<Value> {
-    match iris_policy::change(store, seen, change, now)? {
+    let edited = iris_policy::change(store, seen, change, now)?;
+    answer(store, edited)
+}
+
+fn answer(store: &Store, edited: Edited) -> Result<Value> {
+    match edited {
         Edited::Done { .. } => policy(store),
         Edited::Stale => Err(conflict(
             "The policy changed after you saw it. Look at it again.",
@@ -95,7 +100,27 @@ pub fn change(store: &Store, seen: Option<i64>, change: Change, now: i64) -> Res
             "The policy has no such rule, or the proposal is not open any more.",
         )),
         Edited::Invalid(e) => Err(conflict(&e.to_string())),
+        Edited::Refused(why) => Err(Error::Query(why)),
+        Edited::Same(id) => Err(conflict(&the_same(id))),
     }
+}
+
+/// Adds or edits a rule. The answer to a rule that is there already (`Err`)
+/// has its ID in `rule`, so that the page can show it.
+pub fn write(
+    store: &Store,
+    seen: Option<i64>,
+    change: Change,
+    now: i64,
+) -> Result<std::result::Result<Value, Value>> {
+    Ok(match iris_policy::change(store, seen, change, now)? {
+        Edited::Same(id) => Err(json!({ "error": the_same(id), "rule": id })),
+        edited => Ok(answer(store, edited)?),
+    })
+}
+
+fn the_same(id: u32) -> String {
+    format!("Rule {id} does the same already.")
 }
 
 /// The open proposals (spec 2, section 6.6), each with the rule that an

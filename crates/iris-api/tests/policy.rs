@@ -300,6 +300,8 @@ async fn a_change_with_no_version_field_is_refused() {
     for (what, body) in [
         ("mode", json!({ "mode": "apply" })),
         ("remove", json!({ "id": 1 })),
+        ("add", json!({ "rule": hide("a", "@b.example") })),
+        ("edit", json!({ "id": 1, "rule": hide("a", "@b.example") })),
         ("accept", json!({ "id": 1 })),
         ("grant", json!({ "job": "j-1", "verbs": ["archive"] })),
     ] {
@@ -316,6 +318,79 @@ async fn a_change_with_no_version_field_is_refused() {
     assert_eq!(v["version"], 1);
 }
 
+fn hide(name: &str, sender: &str) -> Value {
+    json!({ "name": name, "effect": "hide", "when": { "sender": sender } })
+}
+
+/// `docs/specs/2026-12-27-write-a-rule-in-the-page.md`, sections 1 and 5.
+#[tokio::test]
+async fn a_rule_of_the_page_goes_into_the_file() {
+    let d = open("write");
+    let add =
+        |rule: Value, version: Value| d.post("add", json!({ "version": version, "rule": rule }));
+    // The checks of the file. Nothing is written.
+    let allow = |verbs: Value| json!({ "name": "a", "effect": "allow", "verbs": verbs, "when": { "form": "feed" } });
+    let with = |key: &str, v: Value| {
+        let mut r = hide("a", "@b.example");
+        r[key] = v;
+        r
+    };
+    for bad in [
+        with("id", json!(4)),
+        with("job", json!("j-1")),
+        with("by", json!("person")),
+        with("added", json!("2026-11-10")),
+        with("when", json!({})),
+        with("when", json!({ "sendr": "@b.example" })),
+        with("when", json!({ "sender": "b.example" })),
+        with("when", json!({ "author": "agent" })),
+        with("name", json!("two\nlines")),
+        with("verbs", json!(["archive"])),
+        allow(json!([])),
+        allow(json!(["send"])),
+        allow(json!(null)),
+    ] {
+        let (code, e) = add(bad.clone(), json!(null)).await;
+        assert_eq!(code, StatusCode::BAD_REQUEST, "{bad}: {e}");
+    }
+    let (_, e) = add(allow(json!(["send"])), json!(null)).await;
+    assert!(
+        e["error"]
+            .as_str()
+            .unwrap()
+            .contains("a person approves each send"),
+        "{e}"
+    );
+    assert!(!d.0.join(iris_policy::FILE).exists());
+
+    let (code, v) = add(hide("Hide Acme", "@Acme.example"), json!(null)).await;
+    assert_eq!(code, StatusCode::OK, "{v}");
+    let rule = &v["rules"][0];
+    assert_eq!(rule["when"], json!({ "sender": "@acme.example" }));
+    assert_eq!(
+        (&rule["id"], &rule["by"], &rule["job"]),
+        (&json!(1), &json!("person"), &json!(null))
+    );
+    assert_eq!(v["file"], json!({ "state": "same" }));
+
+    let (code, e) = add(hide("Again", "@acme.example"), v["version"].clone()).await;
+    assert_eq!((code, &e["rule"]), (StatusCode::CONFLICT, &json!(1)), "{e}");
+
+    let edit = |id: u32, rule: &Value, version: &Value| json!({ "version": version, "id": id, "rule": rule });
+    let next = json!({ "name": "Acme", "effect": "deny", "verbs": ["trash"], "when": { "sender": "@acme.example" } });
+    let b = edit(1, &next, &v["version"]);
+    let (code, v) = d.post("edit", b.clone()).await;
+    assert_eq!(code, StatusCode::OK, "{v}");
+    assert_eq!(v["rules"][0]["verbs"], json!(["trash"]));
+    // The person saw an older version.
+    let (code, e) = d.post("edit", b).await;
+    assert_eq!(code, StatusCode::CONFLICT, "{e}");
+    // The rule went away in another window.
+    let (code, e) = d.post("edit", edit(9, &next, &v["version"])).await;
+    assert_eq!(code, StatusCode::CONFLICT, "{e}");
+    assert_eq!(d.get().await["rules"], v["rules"]);
+}
+
 #[tokio::test]
 async fn each_policy_endpoint_needs_the_sign_in() {
     let d = open("auth");
@@ -325,6 +400,8 @@ async fn each_policy_endpoint_needs_the_sign_in() {
         ("POST", "/api/policy/discard"),
         ("POST", "/api/policy/mode"),
         ("POST", "/api/policy/remove"),
+        ("POST", "/api/policy/add"),
+        ("POST", "/api/policy/edit"),
         ("POST", "/api/policy/accept"),
         ("POST", "/api/policy/dismiss"),
     ] {
