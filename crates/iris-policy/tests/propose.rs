@@ -274,6 +274,14 @@ fn a_dismiss_that_is_taken_back_opens_the_proposal() {
     // The same second: the second dismiss has a number of its own.
     assert!(propose::dismiss(&store, id, NOW).unwrap());
     assert!(!propose::reopen(&store, id, first, NOW).unwrap());
+    // Also when the count of the approvals changed while it was dismissed.
+    let second = at();
+    decided(&store, "read", &[message(&store, from, false)], "approved");
+    assert!(propose::reopen(&store, id, second, NOW).unwrap());
+    assert!(propose::dismiss(&store, id, NOW).unwrap());
+    for old in [first, second] {
+        assert!(!propose::reopen(&store, id, old, NOW).unwrap());
+    }
     decided(&store, "read", &[message(&store, from, false)], "denied");
     assert!(propose::reopen(&store, id, at(), NOW).unwrap());
     assert!(find(&store.read(propose::open).unwrap(), from).is_none());

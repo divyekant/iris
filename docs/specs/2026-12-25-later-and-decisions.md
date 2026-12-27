@@ -29,9 +29,8 @@ in different places, or have no record.
 - Later on a feed item, a bundle, a notice, a signal, or a mail that Iris suggests for a
   topic. Issues record these limits before the merge of the build. A security code is a
   signal, and "Iris is stopped" is no thing with an ID, so neither can go away.
-- A way back from a "no" to a change or to a suggestion, and from an accepted topic. The
-  store holds these decisions as final (migrations 7, 16, 30 and 46). `undo` is `null`.
-  Changed by [the ways back](2026-12-27-ways-back.md), which also adds the withdraw.
+- A way back from a "no" to a change or to a suggestion, and from an accepted topic.
+  [The ways back](2026-12-27-ways-back.md) adds them, and it adds the withdraw to the list.
 - A verb of `iris`, of a session or of a rule. Only the local API sets a thing aside.
 
 ## Design
@@ -251,9 +250,10 @@ that takes the decision back now.
 |---|---|---|---|
 | `item` | the state verb | `ledger.at` of an applied or undone entry that the person decided | `/api/ledger/{id}/undo`, while `ledger_can_undo` has the entry |
 | `sender` | `accept`, `decline`, `trust`, `reopen` | the new table `sender_decision` | `/api/senders/{id}/reopen`, for the newest decision of a sender if it is not `reopen` |
-| `change` | `deny` | `changeset_action.decided_at` of the actions in `denied` with `decided_by = 'person'`, by change and time. An action that the engine denied is not in the list and not in `count` | `null` |
-| `topic` | `accept`, `decline` | the new table `matter_decision`: the answer to a matter that Iris or an agent proposed | `null` |
-| `rule` | `accept`, `dismiss` | `rule_proposal.updated_at` | `/api/policy/remove` for an accepted rule that the active policy has, while `policy.toml` is the active policy |
+| `change` | `deny` | `changeset_action.decided_at` of the actions in `denied` with `decided_by = 'person'`, by change and time. An action that the engine denied is not in the list and not in `count` | `/api/changesets/{id}/reopen` ([the ways back](2026-12-27-ways-back.md)) |
+| `change` | `withdraw` of the person | `changeset_withdrawal.at`. `count` is the count of the cancelled actions, 1 or more | `null` |
+| `topic` | `accept`, `decline` | the new table `matter_decision`: the answer to a matter that Iris or an agent proposed | `/api/matters/{id}/reopen` |
+| `rule` | `accept`, `dismiss` | `rule_proposal.updated_at` | `/api/policy/remove` for an accepted rule that the active policy has, while `policy.toml` is the active policy. For a dismissed proposal, the way back of [the ways back](2026-12-27-ways-back.md) |
 | `watch` | `close` | the new column `watch.removed_at` | `/api/watches/{id}/restore` |
 | `later` | `later`, or `done` for a conversation that is done until a new mail comes (`until` is `null`) | `later.since` | `/api/later/remove` with the `record` of this decision, while it hides the thing |
 

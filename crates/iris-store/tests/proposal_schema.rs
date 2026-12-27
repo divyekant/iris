@@ -119,7 +119,8 @@ fn an_old_store_keeps_each_proposal_and_no_id_comes_again() {
         // The triggers of migration 15 came back. A dismissed proposal can open
         // again (migration 84), and an accepted one cannot.
         let set = |state: &str| {
-            let sql = "UPDATE rule_proposal SET state = ?1 WHERE id = 2";
+            let sql = "UPDATE rule_proposal SET state = ?1,
+                         rule = CASE ?1 WHEN 'accepted' THEN 1 END WHERE id = 2";
             tx.execute(sql, [state])
         };
         assert!(set("accepted").is_err());

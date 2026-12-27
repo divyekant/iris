@@ -335,7 +335,8 @@ fn write(tx: &Connection, found: &Found, now: i64) -> Result<usize> {
             "INSERT INTO rule_proposal (verb, cond, value, form, approvals, created_at, updated_at)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6)
              ON CONFLICT (verb, cond, value, form) DO UPDATE
-             SET approvals = excluded.approvals, updated_at = excluded.updated_at
+             SET approvals = excluded.approvals,
+               updated_at = max(excluded.updated_at, rule_proposal.updated_at + 1)
              WHERE state = 'open' AND approvals <> excluded.approvals",
             params![verb, cond, value, form, approvals, now],
         )?;
