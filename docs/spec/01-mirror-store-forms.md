@@ -95,7 +95,7 @@ copy, and the sender axis uses the spam label.
 5. When each known message is fetched, gone or failed (section 4.7), run one
    incremental sync from `H0` (section 4.3). Then mark the account as "mirror
    ready". A failed message stays "known, not fetched" in a ready mirror, until
-   verify (section 4.8) fetches it.
+   a later sync (section 4.7) or verify (section 4.8) fetches it.
 
 At the quota of the assumptions, the engine fetches about 100 raw messages
 each minute. So the first brief covers the messages that the engine fetched
@@ -233,7 +233,12 @@ gets its saved status again.
 - A message that gives an error that a new try does not fix (a bad answer,
   or HTTP 400) does not stop the sync. The engine records the message in the
   sync log with the kind `fetch`, keeps it as "known, not fetched", and
-  continues. Verify (section 4.8) finds the message and fetches it again.
+  continues. A later sync tries each such message again, after its
+  incremental part, at most one time in an hour (table `missing_try`). A new
+  failure adds no row to the log. Verify (section 4.8) also finds the message
+  and fetches it again. `GET /api/status` counts these messages for each
+  account (`missing`), so the client never says "Up to date" while one is
+  missing.
 - The engine never parses a message body in the sync. The sync stores bytes.
   The understanding step reads them later (section 7). A defect in a parser
   cannot stop the mirror.
@@ -269,7 +274,8 @@ content:
    labels of the mirror.
 8. For each message that is not gone, read its content file and compute the
    SHA-256 hash. A missing file, or a hash that is not `content_sha256`, is a
-   difference. Fetch the message again to repair the file. If a fetch gets
+   difference. Fetch the message again to repair the file. If that fails, the
+   message is "known, not fetched" again (section 4.7). If a fetch gets
    an error that stops each fetch (for example HTTP 401), start no more
    fetches. Save the result, then give the error to the caller.
 9. Print each difference, and the total. Save the result in the sync log.
@@ -512,6 +518,7 @@ Times are integers: milliseconds since the Unix epoch, UTC.
 |---|---|---|
 | `account` | `id` INTEGER PK, `provider` TEXT, `address` TEXT UNIQUE, `history_id` TEXT, `state` TEXT, `token` BLOB (encrypted), `mirror_ready_at` INTEGER, `sync_kind` TEXT, `sync_start` TEXT, `sync_step` INTEGER | One row for each mailbox. The `sync_` columns hold the state of an unfinished first sync or full resync (section 4.2). |
 | `sync_seen` | `account_id`, `message_id`, `labels` TEXT (JSON), PK(`account_id`, `message_id`) | The messages that the lists of a full resync or a verify name, with their label sets. A sync of a folder provider also keeps here the IDs of the pages of a full list and of the messages that left a folder (`left:<id>`), until its last write. The engine clears it when a new run starts, not when an unfinished run continues after a crash. |
+| `missing_try` | `account_id` PK, `tried_at` | The time of the last try to fetch the messages that are known and not fetched (section 4.7). |
 | `label` | `id` INTEGER PK, `account_id`, `provider_id` TEXT, `name` TEXT, `kind` TEXT (`system` or `user`), UNIQUE(`account_id`, `provider_id`) | Labels of the provider. |
 | `thread` | `id` INTEGER PK, `account_id`, `provider_id` TEXT, `viewed_at` INTEGER, UNIQUE(`account_id`, `provider_id`) | Threads of the provider. Gives the `t-` IDs. `viewed_at` is the last view of the thread in Iris. |
 | `message` | `id` INTEGER PK, `account_id`, `thread_id`, `provider_id` TEXT, `content_sha256` TEXT, `size` INTEGER, `internal_date` INTEGER, `fetched_at` INTEGER, `gone_at` INTEGER, `understood_at` INTEGER, `hostile` TEXT (JSON), `tries` INTEGER, `retry_at` INTEGER, UNIQUE(`account_id`, `provider_id`) | One row for each message. Gives the `m-` IDs. `hostile` is the list of the hostile marks of the message (section 6.7). `tries` and `retry_at` hold the failed tries of the model (section 7.4). `fixed_rules` TEXT (migration 58) records how the last understanding completed the message, for the fixed check: NULL when the model made an item, a JSON array of the rule of each rule item when the fixed rules completed it (a rule item that a pinned item holds counts too), or `unknown` after the backfill of a store that could not show it; the fixed check runs such a message again. `released` TEXT (migration 64): the hostile marks that the person released for the current content (a JSON array of `dmarc`, `spoof` and `link`), or NULL (section 6.7). A trigger sets it to NULL when the content hash changes, and a trigger queues the fixed check at each change of it. The store clears `understood_at` when the content hash changes, when a gone message comes back, and when the message gets or loses the label `SENT`, `DRAFT`, `UNSENT`, `SENT_COPY` or `SPAM` (store migration 65). Each such change also sets `tries` to 0 and `retry_at` to NULL, also for a message that failed the model 3 times, so the message gets a new try budget (issue #110). A message with `DRAFT`, `UNSENT` or `SENT_COPY` that is not gone keeps no item that a new understanding replaces: the triggers of store migration 42 delete such items when the label comes and when the message comes back. |

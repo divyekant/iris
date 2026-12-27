@@ -29,6 +29,13 @@ fn sha_of(store: &Store, id: &str) -> Option<String> {
         .unwrap()
 }
 
+fn missing(store: &Store) -> i64 {
+    count(
+        store,
+        "SELECT count(*) FROM message WHERE fetched_at IS NULL AND gone_at IS NULL",
+    )
+}
+
 #[test]
 fn a_mirror_in_sync_has_no_difference() {
     let (fake, store, account) = synced("v-clean", 21, 200);
@@ -202,8 +209,19 @@ fn a_repair_fetch_that_fails_is_reported_as_not_repaired() {
     }));
 
     let r = verify(&store, &gmail, account, TOKEN).unwrap();
-    assert_eq!(r.differences, vec![Difference::Unrepaired(id)]);
+    assert_eq!(r.differences, vec![Difference::Unrepaired(id.clone())]);
     assert_eq!(std::fs::read(&path).unwrap(), b"bad");
+
+    // Issue #1350: the mirror does not have this message, and it says so
+    // until a sync gets it.
+    assert_eq!(missing(&store), 1);
+    let gmail = client(fake.base_url());
+    assert_eq!(sync(&store, &gmail, account, TOKEN).unwrap().fetched, 1);
+    assert_eq!(missing(&store), 0);
+    assert_eq!(
+        verify(&store, &gmail, account, TOKEN).unwrap().differences,
+        vec![]
+    );
 }
 
 #[test]
@@ -250,11 +268,17 @@ fn a_repair_that_stops_keeps_each_difference_and_the_resync() {
     assert!(logged.starts_with("2 differences"), "{logged}");
     assert!(logged.contains(&bad), "{logged}");
     assert_eq!(sync_state(&store).0.as_deref(), Some(KIND_RESYNC));
+    // The mirror says that it does not have the message.
+    assert_eq!(missing(&store), 1);
     // With a new token, the next verify runs the resync, which repairs the
-    // labels, and repairs the content file.
+    // labels and fetches the missing message.
     let r = verify(&store, &client(fake.base_url()), account, TOKEN).unwrap();
-    assert_eq!(r.differences, vec![Difference::Content(bad)]);
+    assert_eq!(r.differences, vec![]);
     assert!(!r.resync);
+    assert_eq!(missing(&store), 0);
+    let sha = sha_of(&store, &bad).unwrap();
+    let bytes = std::fs::read(store.content_path(&sha).unwrap()).unwrap();
+    assert_ne!(bytes, b"bad");
 }
 
 #[test]

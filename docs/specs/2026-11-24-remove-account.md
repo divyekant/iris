@@ -214,7 +214,7 @@ for each batch:
    each thread of the account, also of a thread that stays (issue 478: a
    summary and the key of a try hold mail data). Each label. A thread that
    a draft refers to stays as a bare row (an ID and a provider ID, no mail).
-4. **Sync rows**: `sync_log` and `sync_seen` of the account.
+4. **Sync rows**: `sync_log`, `sync_seen` and `missing_try` of the account.
 5. **Senders**: a sender kind comes from the evidence in the store
    (spec 1 section 6.7): the mail from the address (`header.from_addr`) and
    the evidence rows (`sender_evidence`, for example a recipient of sent

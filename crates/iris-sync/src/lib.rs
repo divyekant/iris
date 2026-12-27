@@ -12,8 +12,8 @@
 //!
 //! A message that gives an error that is not retried (for example a bad
 //! answer) does not stop the sync. The sync records the message as failed in
-//! `sync_log`, keeps it as "known, not fetched", and continues. The verify
-//! step finds such a message and fetches it again.
+//! `sync_log`, keeps it as "known, not fetched", and continues. A later
+//! sync tries such a message again ([`fetch_missing`]), and so does verify.
 
 use std::collections::BTreeSet;
 use std::fmt;
@@ -181,11 +181,18 @@ fn lock_path(store: &Store, account: i64) -> std::path::PathBuf {
 /// while it runs, and writes the result at its end.
 pub fn sync(store: &Store, mail: &dyn Provider, account: i64, token: &str) -> Result<Synced> {
     let _lock = lock(store, account)?;
-    sync_locked(store, mail, account, token)
+    sync_locked(store, mail, account, token, true)
 }
 
-/// [`sync`] for a caller that holds the sync lock.
-fn sync_locked(store: &Store, mail: &dyn Provider, account: i64, token: &str) -> Result<Synced> {
+/// [`sync`] for a caller that holds the sync lock. `missing` is false for
+/// verify, which fetches a missing message by itself and reports it.
+fn sync_locked(
+    store: &Store,
+    mail: &dyn Provider,
+    account: i64,
+    token: &str,
+    missing: bool,
+) -> Result<Synced> {
     let s = state(store, account)?;
     let kind = match (s.kind.as_deref(), &s.history_id) {
         (Some(KIND_RESYNC), _) => KIND_RESYNC,
@@ -197,7 +204,7 @@ fn sync_locked(store: &Store, mail: &dyn Provider, account: i64, token: &str) ->
     // a token that ran out) as the state of this call.
     let (row, live) = log_start(store, account, kind, now_ms())?;
     let mut log = Running { row, kind };
-    let result = run(store, mail, account, token, &mut log);
+    let result = run(store, mail, account, token, missing, &mut log);
     let text = match &result {
         Ok(s) => format!(
             "ok: history {}, fetched {}, gone {}, failed {}",
@@ -222,6 +229,7 @@ fn run(
     mail: &dyn Provider,
     account: i64,
     token: &str,
+    missing: bool,
     log: &mut Running,
 ) -> Result<Synced> {
     // On each call: history of another mailbox would change the mirror of this one.
@@ -268,13 +276,18 @@ fn run(
                 }
             }
             r => {
+                let history_id = r?;
+                // A call that just failed on a message does not ask again.
+                if missing && done.failed == 0 {
+                    fetch_missing(store, mail, account, token, now_ms(), &mut done)?;
+                }
                 return Ok(Synced {
-                    history_id: r?,
+                    history_id,
                     fetched: done.fetched,
                     gone: done.gone,
                     failed: done.failed,
                     resync,
-                })
+                });
             }
         }
     }
@@ -347,7 +360,7 @@ fn first_steps(
         step = STEP_FETCH;
     }
     if step == STEP_FETCH {
-        fetch(store, mail, account, token, done)?;
+        fetch(store, mail, account, token, true, done)?;
         set_step(store, account, STEP_INCREMENTAL)?;
     }
     Ok(start)
@@ -388,7 +401,7 @@ fn resync_steps(
     if step == RESYNC_FETCH {
         come_back(store, account)?;
         // Step 4. A 404 marks the new row gone: the row stays as a tombstone.
-        fetch(store, mail, account, token, done)?;
+        fetch(store, mail, account, token, true, done)?;
         set_step(store, account, RESYNC_GONE)?;
         step = RESYNC_GONE;
     }
@@ -1283,14 +1296,59 @@ enum Fetched {
     Failed(String, Error),
 }
 
+/// The time between two tries of [`fetch_missing`].
+const MISSING_EVERY_MS: i64 = 60 * 60 * 1000;
+
+/// Try the messages that are "known, not fetched" again (section 4.7), at
+/// most one time in an hour, after the incremental sync saved its history
+/// ID. So a message that failed once does not stay missing until a person
+/// runs verify, and an error here never keeps new mail away. The log has the
+/// first failure of each message already.
+fn fetch_missing(
+    store: &Store,
+    mail: &dyn Provider,
+    account: i64,
+    token: &str,
+    now: i64,
+    done: &mut Done,
+) -> Result<()> {
+    let due: bool = store.read(|c| {
+        Ok(c.query_row(
+            "SELECT EXISTS (SELECT 1 FROM message
+                WHERE account_id = ?1 AND fetched_at IS NULL AND gone_at IS NULL)
+               -- A time after now (the clock went back) does not stop the tries.
+               AND NOT EXISTS (SELECT 1 FROM missing_try
+                WHERE account_id = ?1 AND tried_at BETWEEN ?2 - ?3 AND ?2)",
+            params![account, now, MISSING_EVERY_MS],
+            |r| r.get(0),
+        )?)
+    })?;
+    if !due {
+        return Ok(());
+    }
+    // Before the fetch: a message that stops each fetch gives one failed
+    // sync in an hour, not one in each minute.
+    store.write(|tx| {
+        tx.execute(
+            "INSERT INTO missing_try(account_id, tried_at) VALUES (?1, ?2)
+             ON CONFLICT(account_id) DO UPDATE SET tried_at = excluded.tried_at",
+            params![account, now],
+        )?;
+        Ok(())
+    })?;
+    fetch(store, mail, account, token, false, done)
+}
+
 /// Step 4: fetch by thread, newest thread first. The thread row IDs keep
 /// the order in which the newest-first list named each thread first. A
 /// message that fails stays "known, not fetched": the loop goes on after it.
+/// `first` is false for a new try: then a failure adds no row to the log.
 fn fetch(
     store: &Store,
     mail: &dyn Provider,
     account: i64,
     token: &str,
+    first: bool,
     done: &mut Done,
 ) -> Result<()> {
     let mut after = (0i64, 0i64);
@@ -1327,8 +1385,10 @@ fn fetch(
         }
         save(store, mail, token, account, messages, done)?;
         done.gone += mark_gone(store, account, &gone)?;
-        for (id, e) in &failed {
-            record_failure(store, account, id, e)?;
+        if first {
+            for (id, e) in &failed {
+                record_failure(store, account, id, e)?;
+            }
         }
         done.failed += failed.len() as u64;
         if let Some(e) = error {

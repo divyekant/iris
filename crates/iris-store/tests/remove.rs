@@ -684,6 +684,7 @@ fn each_table_with_mail_of_an_account_is_in_the_delete_or_the_record() {
         "matter_item",
         "message",
         "message_label",
+        "missing_try",
         "notice",
         "nudge_try",
         "reply_draft",

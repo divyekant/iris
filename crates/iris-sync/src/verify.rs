@@ -128,7 +128,7 @@ pub fn verify_held(
 ) -> Result<Report> {
     let _ = held;
     // Step 1.
-    let v = sync_locked(store, mail, account, token)?.history_id;
+    let v = sync_locked(store, mail, account, token, false)?.history_id;
     let started = now_ms();
     let mut report = Report {
         history_id: v.clone(),
@@ -385,6 +385,7 @@ fn compare(
             report.push(if fixed {
                 Difference::Content(id)
             } else {
+                forget_content(store, account, &id)?;
                 Difference::Unrepaired(id)
             });
             Ok(())
@@ -445,6 +446,21 @@ fn repair(
         Fetched::Failed(id, e) => record_failure(store, account, &id, &e)?,
     }
     Ok(counts.fetched == 1)
+}
+
+/// The mirror does not have the bytes of this message: it is "known, not
+/// fetched" again, as in step 6 of the resync. So the status counts it as
+/// missing, and the sync tries it again. Its clean text stays until then.
+fn forget_content(store: &Store, account: i64, id: &str) -> Result<()> {
+    store.write(|tx| {
+        tx.execute(
+            "UPDATE message SET fetched_at = NULL, content_sha256 = NULL
+             WHERE account_id = ?1 AND provider_id = ?2 AND gone_at IS NULL",
+            params![account, id],
+        )?;
+        Ok(())
+    })?;
+    Ok(())
 }
 
 /// Up to 8 other messages (not gone) with the content file `sha`.
