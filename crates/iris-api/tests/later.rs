@@ -387,6 +387,16 @@ fn a_decision_that_is_taken_back_shows_the_thing() {
         answer(s, id, back, NOW).unwrap().unwrap();
         assert_eq!(shown(&l.brief(NOW)), ALL, "{there}");
     }
+    // The way back of an answer to a topic and to a rule (issue 1298).
+    l.set(G, TOMORROW).unwrap().unwrap();
+    iris_matters::decline(s, 1, NOW).unwrap();
+    let decision = l.one("SELECT max(id) FROM matter_decision");
+    iris_matters::reopen(s, 1, decision, NOW).unwrap();
+    assert_eq!(shown(&l.brief(NOW)), ALL);
+    l.set(RP, TOMORROW).unwrap().unwrap();
+    l.exec("UPDATE rule_proposal SET state = 'dismissed'");
+    l.exec("UPDATE rule_proposal SET state = 'open'");
+    assert_eq!(shown(&l.brief(NOW)), ALL);
     l.set(V, TOMORROW).unwrap().unwrap();
     let mute = iris_api::VerbBody::default();
     iris_api::apply_verb(s, V, "mute", &mute, NOW).unwrap();
@@ -399,7 +409,7 @@ fn a_decision_that_is_taken_back_shows_the_thing() {
     assert_eq!(shown(&l.brief(NOW)), ALL);
     // The person did not bring back the days: the decisions ended them.
     assert_eq!(l.one::<i64>("SELECT sum(back) FROM later"), 0);
-    assert_eq!(l.one::<i64>("SELECT count(ended_at) FROM later"), 3);
+    assert_eq!(l.one::<i64>("SELECT count(ended_at) FROM later"), 5);
 }
 
 /// An approved action can go back to review with no new revision, when the

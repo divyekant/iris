@@ -228,20 +228,40 @@ pub(crate) fn accepted(tx: &Connection, policy: &Policy, now: i64) -> Result<()>
 }
 
 /// Dismisses the open proposal `id`. Iris does not propose the same rule
-/// again. Gives `false` when there is no open proposal `id`.
+/// again. Gives `false` when there is no open proposal `id`. The time of the
+/// dismiss is later than each earlier change of the row, so it names this
+/// dismiss for [`reopen`].
 pub fn dismiss(store: &Store, id: i64, now: i64) -> Result<bool> {
     store.write(|tx| {
         Ok(tx.execute(
-            "UPDATE rule_proposal SET state = 'dismissed', updated_at = ?2
+            "UPDATE rule_proposal SET state = 'dismissed', updated_at = max(?2, updated_at + 1)
              WHERE id = ?1 AND state = 'open'",
             params![id, now],
         )? == 1)
     })
 }
 
+/// The person takes back the dismiss of the time `at` (`updated_at` of the
+/// row). Iris can propose the rule again: the proposal is open while the
+/// decisions of now still give it, else its row goes, as in [`refresh`].
+/// Gives `false` when that dismiss does not stand.
+pub fn reopen(store: &Store, id: i64, at: i64, now: i64) -> Result<bool> {
+    store.write(|tx| {
+        let changed = tx.execute(
+            "UPDATE rule_proposal SET state = 'open', updated_at = max(?3, updated_at + 1)
+             WHERE id = ?1 AND state = 'dismissed' AND updated_at = ?2",
+            params![id, at, now],
+        )?;
+        if changed == 1 {
+            reconcile(tx, now)?;
+        }
+        Ok(changed == 1)
+    })
+}
+
 /// What a pass read last. A pass runs again only when it changes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Mark([i64; 9]);
+pub struct Mark([i64; 10]);
 
 /// Writes the open proposals again from the decided actions, if the
 /// decisions, the active policy or the hour changed since `last`. Gives the
@@ -315,7 +335,8 @@ fn write(tx: &Connection, found: &Found, now: i64) -> Result<usize> {
             "INSERT INTO rule_proposal (verb, cond, value, form, approvals, created_at, updated_at)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6)
              ON CONFLICT (verb, cond, value, form) DO UPDATE
-             SET approvals = excluded.approvals, updated_at = excluded.updated_at
+             SET approvals = excluded.approvals,
+               updated_at = max(excluded.updated_at, rule_proposal.updated_at + 1)
              WHERE state = 'open' AND approvals <> excluded.approvals",
             params![verb, cond, value, form, approvals, now],
         )?;
@@ -365,11 +386,12 @@ fn mark(tx: &Connection, now: i64) -> Result<Mark> {
     // A new open of a source mail (decision D12). A row never goes.
     let opens: i64 = tx.query_row("SELECT count(*) FROM use_open", [], |r| r.get(0))?;
     // A dismiss: a dismissed proposal is never proposed again, and a
-    // dismissed domain gives its address proposals back.
-    let closed: i64 = tx.query_row(
-        "SELECT count(*) FROM rule_proposal WHERE state <> 'open'",
+    // dismissed domain gives its address proposals back. The time finds a
+    // dismiss after a `reopen`, which leaves the count as it was.
+    let (closed, closed_at): (i64, i64) = tx.query_row(
+        "SELECT count(*), coalesce(max(updated_at), 0) FROM rule_proposal WHERE state <> 'open'",
         [],
-        |r| r.get(0),
+        |r| Ok((r.get(0)?, r.get(1)?)),
     )?;
     // Each hour too, for a change of a fact that a rule reads (a sender kind).
     Ok(Mark([
@@ -381,6 +403,7 @@ fn mark(tx: &Connection, now: i64) -> Result<Mark> {
         version,
         opens,
         closed,
+        closed_at,
         now.div_euclid(3600),
     ]))
 }
@@ -409,6 +432,16 @@ pub(crate) struct Found {
     pub(crate) held: usize,
 }
 
+/// The SQL condition "the mail `b` is not as the state of its entry `l` says":
+/// it is back although the entry stands, or it stands again although the entry
+/// is `undone`, because the person took its undo back (issue 1465). `b` is a row
+/// of `ledger_message_back`. A mail that no undo changed did not move.
+const MOVED: &str = "CASE l.state WHEN 'undone' THEN b.back = 0 AND EXISTS (
+     SELECT 1 FROM ledger_undo u JOIN ledger n ON n.action_id = u.action_id
+     JOIN ledger_message x ON x.ledger_id = n.id
+     WHERE u.ledger_id = l.id AND u.step = 1 AND x.message_id = b.message_id AND x.done = 1)
+   ELSE b.back = 1 END";
+
 /// One pass over the newest [`MAX_ACTIONS`] actions of another author with
 /// a verb of [`VERBS`] that the person approved, refused (`denied` by the
 /// person) or that was undone. The undo of some mails (issue 1231) is a
@@ -428,27 +461,25 @@ pub(crate) fn pass(conn: &Connection, now: i64) -> Result<Found> {
     }
     let mut policy = active.policy;
     policy.mode = crate::Mode::Apply;
-    let mut st = conn.prepare(
+    let mut st = conn.prepare(&format!(
         // The window holds the bulk actions too (section 6.6): the loop
         // skips them after the LIMIT, so that they use up the window.
         "WITH part(id) AS (
-           SELECT l.action_id FROM ledger l
-           WHERE l.id IN (SELECT u.ledger_id FROM ledger_undo u
-                          JOIN ledger_message_back b ON b.ledger_id = u.ledger_id
-                          WHERE b.back = 1))
+           SELECT l.action_id FROM ledger l JOIN ledger_message_back b ON b.ledger_id = l.id
+           WHERE l.id IN (SELECT ledger_id FROM ledger_undo) AND {MOVED})
          SELECT a.id, a.verb, a.state, c.author_kind, c.author_job,
            EXISTS (SELECT 1 FROM json_each(a.flags) WHERE value = 'bulk'),
            a.decided_by = 'person',
-           a.state IN ('applied', 'failed') AND a.id IN (SELECT id FROM part)
+           a.id IN (SELECT id FROM part)
          FROM changeset_action a JOIN changeset c ON c.id = a.changeset_id
          WHERE a.verb IN ('archive', 'read', 'unread', 'inbox', 'trash')
            AND c.author_kind <> 'person'
            AND ((a.decided_by = 'person'
                  AND a.state IN ('approved', 'held', 'applied', 'failed', 'denied'))
                 OR a.state = 'undone'
-                OR (a.state IN ('applied', 'failed') AND a.id IN (SELECT id FROM part)))
+                OR a.id IN (SELECT id FROM part))
          ORDER BY a.id DESC LIMIT ?1",
-    )?;
+    ))?;
     type Row = (
         i64,
         String,
@@ -895,12 +926,16 @@ enum Which {
 fn read(conn: &Connection, id: i64, which: Which, now: i64) -> Result<Option<Vec<Facts>>> {
     let mut header = conn.prepare_cached("SELECT 1 FROM header WHERE message_id = ?1")?;
     let ids: Vec<i64> = conn
-        .prepare_cached(
+        .prepare_cached(&format!(
+            // In an `undone` entry the mails that moved are those that stand.
             "SELECT message_id FROM action_message WHERE action_id = ?1
-               AND (?2 IS NULL OR ?2 = (message_id IN (
+               AND (?2 IS NULL
+                    OR (?2 <> EXISTS (SELECT 1 FROM ledger
+                                      WHERE action_id = ?1 AND state = 'undone'))
+                       = (message_id IN (
                  SELECT b.message_id FROM ledger l JOIN ledger_message_back b ON b.ledger_id = l.id
-                 WHERE l.action_id = ?1 AND b.back = 1)))",
-        )?
+                 WHERE l.action_id = ?1 AND {MOVED})))",
+        ))?
         .query_map(
             params![
                 id,
