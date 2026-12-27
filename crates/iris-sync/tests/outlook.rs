@@ -494,3 +494,33 @@ fn a_second_sync_with_no_change_changes_nothing() {
     assert_eq!((s.fetched, s.gone, s.failed, s.resync), (0, 0, 0, false));
     assert_eq!(mirror_state(&store), before);
 }
+
+/// Issue #1350: the cursor after a full list holds the delta links, so a
+/// sync with no change names no missing message. Only the try of each hour
+/// asks for it.
+#[test]
+fn a_missing_message_is_asked_for_at_most_one_time_in_an_hour() {
+    let (fake, store, account) = synced("o-missing", 35, 30);
+    let id = one_in(&fake, "F-inbox", 0);
+    let miss = || {
+        store
+            .write(|tx| {
+                tx.execute(
+                    "UPDATE message SET fetched_at = NULL WHERE provider_id = ?1",
+                    [&id],
+                )?;
+                Ok(())
+            })
+            .unwrap()
+    };
+    let asked = || {
+        let before = fake.requests().len();
+        sync(&store, &outlook(&fake), account, TOKEN).unwrap();
+        let all = fake.requests();
+        all[before..].iter().filter(|r| r.contains(&id)).count()
+    };
+    miss();
+    assert!(asked() > 0, "the first try");
+    miss();
+    assert_eq!((asked(), asked()), (0, 0), "within the hour");
+}
