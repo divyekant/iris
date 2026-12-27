@@ -21,20 +21,27 @@ pub struct Watch {
     /// The first new message that matched. `None` while the watch waits, and
     /// after the sync marked the message gone.
     pub message: Option<MessageSummary>,
+    /// The day until which the person set the watch aside, while it is away
+    /// (`crate::later`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub away: Option<String>,
 }
 
 /// Each watch, newest first.
 pub fn watches(store: &Store) -> Result<Vec<Watch>> {
     let rows = store.watches()?;
     Ok(store.read(|c| {
+        let away = crate::later::away(c, "'w'", crate::now_ms())?;
         let mut out = Vec::with_capacity(rows.len());
         for w in rows {
             let message = match w.message {
                 Some(m) => summaries(c, &[m])?.pop(),
                 None => None,
             };
+            let id = format_id(Kind::Watch, w.id);
             out.push(Watch {
-                id: format_id(Kind::Watch, w.id),
+                away: away.get(&id).and_then(|d| d.as_str()).map(String::from),
+                id,
                 text: w.text,
                 created: rfc3339(w.created_at),
                 state: if w.message.is_some() {

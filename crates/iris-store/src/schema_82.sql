@@ -1,10 +1,35 @@
--- Migration 82: the sync tries the mails that it could not get again
--- (specification 1, section 4.7).
--- The time (ms) of the last such try of each account.
-CREATE TABLE IF NOT EXISTS missing_try (
-  account_id INTEGER PRIMARY KEY REFERENCES account(id) ON DELETE CASCADE,
-  tried_at INTEGER NOT NULL
-);
--- The live mails that Iris does not have. This index is empty in most stores,
--- so the question "is a mail missing?" reads no message row.
-CREATE INDEX IF NOT EXISTS message_missing ON message(account_id) WHERE fetched_at IS NULL AND gone_at IS NULL;
+-- Migration 82: the agent of each revision of a changeset (issue 1329), and
+-- the order of the jobs that ended (issue 1270).
+
+-- The agent that submitted the revision. The author of the changeset is the
+-- agent that made it, and a later session of the same job can submit a new
+-- revision. A revision of the person or of a rule has no row. A revision
+-- before this migration has none too: the store does not know its agent.
+CREATE TABLE IF NOT EXISTS changeset_revision_agent (
+  changeset_id INTEGER NOT NULL,
+  revision INTEGER NOT NULL,
+  agent TEXT NOT NULL,
+  PRIMARY KEY (changeset_id, revision),
+  FOREIGN KEY (changeset_id, revision) REFERENCES changeset_revision(changeset_id, revision)
+) WITHOUT ROWID;
+-- INSERT OR REPLACE runs no DELETE trigger, so the insert has its own check.
+CREATE TRIGGER IF NOT EXISTS changeset_revision_agent_insert
+BEFORE INSERT ON changeset_revision_agent
+WHEN EXISTS (SELECT 1 FROM changeset_revision_agent
+             WHERE changeset_id = new.changeset_id AND revision = new.revision)
+BEGIN
+  SELECT RAISE(ABORT, 'iris: a submitted revision does not change');
+END;
+CREATE TRIGGER IF NOT EXISTS changeset_revision_agent_update
+BEFORE UPDATE ON changeset_revision_agent
+BEGIN
+  SELECT RAISE(ABORT, 'iris: a submitted revision does not change');
+END;
+CREATE TRIGGER IF NOT EXISTS changeset_revision_agent_delete
+BEFORE DELETE ON changeset_revision_agent
+BEGIN
+  SELECT RAISE(ABORT, 'iris: a submitted revision does not change');
+END;
+
+-- The jobs that ended, by the time of their end.
+CREATE INDEX IF NOT EXISTS job_ended ON job(updated_at, id) WHERE state = 'done';

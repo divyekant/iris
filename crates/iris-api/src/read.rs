@@ -85,6 +85,11 @@ pub struct Status {
     /// true after the wait (`model_retry_at`). A call that works, a new key
     /// or a new model ends it, so `false` does not prove that a call worked.
     pub model_fails: bool,
+    /// The part of an `iris` command that names the data folder of this engine,
+    /// `--data '/srv/my mail'`, or `None` for the folder that a command uses
+    /// by itself. A client keeps it for the commands that it shows while the
+    /// engine does not answer (issue 1273).
+    pub data: Option<String>,
 }
 
 #[derive(Debug, Serialize, PartialEq)]
@@ -379,6 +384,10 @@ pub struct Brief {
     pub review: crate::review::Review,
     /// The things that the person set aside until a day (card R6-41).
     pub later: crate::later::Later,
+    /// The count of the rows that `you_owe`, `gate`, `conversations`, the open
+    /// notices and the arrived watches make together, with one row for each
+    /// mail thread ([`waits`], issue 1257).
+    pub waits: i64,
 }
 
 /// The items of one `bundle` rule: the count, and the newest
@@ -429,6 +438,29 @@ pub struct Filter<'a> {
     /// Order conversations by the date of their latest message. Only for the
     /// form `conversation`.
     pub latest: bool,
+}
+
+/// [`Status::data`] of the folder `dir`. `usual`: the folder that a command in a
+/// new terminal uses. The variable `IRIS_DATA` of the engine is not there.
+/// `None` also for a folder that a command line cannot name: a path that
+/// is not Unicode, or one with a control character.
+fn data_part(dir: &std::path::Path, usual: Option<std::path::PathBuf>) -> Option<String> {
+    let real = |p: &std::path::Path| {
+        p.canonicalize()
+            .or_else(|_| std::path::absolute(p))
+            .unwrap_or_else(|_| p.to_path_buf())
+    };
+    if usual.is_some_and(|u| real(&u) == real(dir)) {
+        return None;
+    }
+    let path = std::path::absolute(dir).ok()?;
+    let path = path.to_str().filter(|p| !p.chars().any(char::is_control))?;
+    let plain = |c: char| c.is_ascii_alphanumeric() || "/._-+@".contains(c);
+    Some(match path.chars().all(plain) {
+        true => format!("--data {path}"),
+        // In single quotes, a shell takes each character as it is.
+        false => format!("--data '{}'", path.replace('\'', r"'\''")),
+    })
 }
 
 pub fn status(store: &Store) -> Result<Status> {
@@ -494,6 +526,7 @@ pub fn status(store: &Store) -> Result<Status> {
             time_zone_set,
             model_retry_at,
             model_fails,
+            data: data_part(store.dir(), iris_store::system_data_dir()),
         })
     })?;
     settle_runs(store, &mut status.accounts)?;
@@ -1549,15 +1582,19 @@ pub fn brief(store: &Store, now: i64) -> Result<Brief> {
             });
         }
         let by_rule = verb_counts(c, BY_RULE)?;
+        let talks = not_later(c, now, conversations)?;
+        let owe = section(&you_owe)?;
+        let gate = crate::gate::read_gate(c, now, false, crate::gate::GATE_IN_BRIEF, None)?;
         Ok(Brief {
-            you_owe: section(&you_owe)?,
+            waits: waits(c, now, (owe.count, gate.count), (&you_owe.0, &talks.0))?,
+            you_owe: owe,
             owed_to_you: section(&owed)?,
-            conversations: section(&not_later(c, now, conversations)?)?,
+            conversations: section(&talks)?,
             records,
             feed: section(&feed)?,
             signals: section(&signals)?,
             strangers: section(&strangers)?,
-            gate: crate::gate::read_gate(c, now, false, crate::gate::GATE_IN_BRIEF, None)?,
+            gate,
             declined: crate::gate::count_gate(c, now, true)?,
             hostile,
             not_understood,
@@ -1582,6 +1619,63 @@ pub fn brief(store: &Store, now: i64) -> Result<Brief> {
         })
     })?;
     Ok(brief)
+}
+
+/// How many rows the brief of a client has for the things that a mail brings:
+/// each item of `you_owe`, each sender at the gate, and each conversation, notice
+/// and arrived watch whose mail thread has no row yet. A client reads at most 200
+/// of each, so it cannot count the others itself: two of them can be about one
+/// thread. A thread has a row when it is the origin of an item of `you_owe` or of
+/// one of the [`crate::gate::GATE_ITEMS`] items that the gate gives for a sender,
+/// or when it has a conversation. A mail of another thread can change an item, and
+/// that thread keeps its own row. After that, two notices or
+/// watches of one mail are one row. Of a mail that is gone, each one is a row: the
+/// lists give no mail for them, so a client cannot know that two had the same one.
+/// `promised` and `senders` are the counts of the first two, `owe` and `talks`
+/// the filters of the sections.
+fn waits(
+    c: &Connection,
+    now: i64,
+    (promised, senders): (i64, i64),
+    (owe, talks): (&str, &str),
+) -> iris_store::Result<i64> {
+    let today = iris_store::today(c, now)?;
+    let gate = crate::gate::given_items_sql(c, now)?;
+    let watch = format!(
+        "{} AND {}",
+        iris_store::ARRIVED,
+        crate::later::not_away("w", "watch.id", &today)
+    );
+    let notice = iris_policy::notice::OPEN;
+    let others: i64 = c.query_row(
+        &format!(
+            "WITH {gate},
+             taken(thread) AS MATERIALIZED (
+               SELECT json_extract(s.value, '$.thread')
+                 FROM (SELECT doc FROM item WHERE {owe} UNION ALL SELECT doc FROM given) i,
+                      json_each(i.doc, '$.sources') s
+                WHERE json_extract(s.value, '$.role') = 'origin'),
+             talk(thread) AS MATERIALIZED (
+               SELECT DISTINCT coalesce(json_extract(doc, '$.thread'), 'v-' || id)
+                 FROM item WHERE {talks}),
+             came(message) AS (
+               SELECT message_id FROM notice WHERE {notice} AND message_id IS NOT NULL
+               UNION SELECT message_id FROM watch WHERE {watch}),
+             gone(message) AS (
+               SELECT message_id FROM notice WHERE {notice} AND job_event_id IS NULL
+               UNION ALL SELECT message_id FROM watch WHERE {watch})
+             SELECT (SELECT count(*) FROM talk WHERE NOT EXISTS (SELECT 1 FROM taken t WHERE t.thread = talk.thread))
+                  + (SELECT count(*) FROM came JOIN message m ON m.id = came.message
+                      WHERE m.gone_at IS NULL
+                        AND NOT EXISTS (SELECT 1 FROM taken t WHERE t.thread = 't-' || m.thread_id)
+                        AND NOT EXISTS (SELECT 1 FROM talk t WHERE t.thread = 't-' || m.thread_id))
+                  + (SELECT count(*) FROM gone LEFT JOIN message m ON m.id = gone.message
+                      WHERE m.id IS NULL OR m.gone_at IS NOT NULL)"
+        ),
+        [],
+        |r| r.get(0),
+    )?;
+    Ok(promised + senders + others)
 }
 
 /// The section `sql` of the conversations with no conversation that the
@@ -2093,6 +2187,22 @@ pub fn zone(store: &Store) -> Result<serde_json::Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_command_names_a_folder_that_is_not_the_usual_one() {
+        let part = |dir: &str| data_part(dir.as_ref(), Some("/home/a/.local/share/iris".into()));
+        assert_eq!(part("/home/a/.local/share/iris"), None);
+        assert_eq!(part("/home/a/.local/share/iris/"), None);
+        assert_eq!(part("/srv/iris").unwrap(), "--data /srv/iris");
+        assert_eq!(part("/srv/my mail").unwrap(), "--data '/srv/my mail'");
+        assert_eq!(part("/a/$(id)`x`").unwrap(), "--data '/a/$(id)`x`'");
+        assert_eq!(part("/a/it's").unwrap(), r"--data '/a/it'\''s'");
+        assert_eq!(part("/a/b\nc"), None);
+        assert_eq!(
+            data_part("/srv/iris".as_ref(), None).unwrap(),
+            "--data /srv/iris"
+        );
+    }
 
     /// A running sync says if the sync row before it failed or stopped, for
     /// each outcome of that row (issue #716). A `fetch` row never counts.

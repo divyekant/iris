@@ -487,6 +487,8 @@ fn a_question_keeps_its_short_answers() {
         vec!["Pay\u{200b}"],
         vec!["Pay", " Pay "],
         vec!["Pay now", "Pay \u{a0} now"],
+        // One word in the two forms of Unicode (issue #1333).
+        vec!["Caf\u{e9}", "Cafe\u{301}"],
         vec!["Pay", "Pa\u{34f}y"],
         vec!["\u{2800}"],
     ] {
