@@ -26,6 +26,20 @@ const MORNING = Object.entries({
   mañana: "la|esta|una|cada|media|misma|próxima",
 }).map(([word, before]) => `(?<!(?<!\\p{L})(?:${before})\\s+)${word}`).join("|");
 
+/**
+ * The Hungarian "ma" is today. In Polish it is "has", in Italian "but", in French "my", in Estonian "I", and it is a name. So it
+ * counts only in a text with a sign that none of these has: "ő" or "ű", a short "ö" or "ü" in the end of a verb ("küldöm",
+ * "jövök", "küldünk"), or a whole word of this list. Do not add an end such as "-ek" or "-om": the Polish "domek" has it too.
+ */
+const HUNGARIAN = new RegExp(
+  "[őű]|\\p{L}[^\\P{L}aeiouyáéíóúäõöü](?:ö[mk]|ünk)(?!\\p{L})|(?<!\\p{L})(?:" +
+    "és|hogy|egy|az|nem|még|már|csak|mert|kérem|köszi|köszönöm|szia|sziasztok|üdv|üdvözlettel|kedves|reggel|délelőtt|délben|délután|holnap|tegnap|vagyok|lesz|jó|talál\\p{L}+" +
+    "|(?:meg|el|át|fel|le|be|ki|vissza)?(?:megyek|leszek|tudok|tudom|kérek|írok|írom|hívlak|hívom|adok|adom|nézem|várok|várom|hozom|viszem|teszem|érek|érkezem|indulok|utazom|maradok|fizetek" +
+    "|csinálom|olvasom|válaszolok|beszélek|dolgozom|dolgozok|dolgozunk|fejezem)" +
+    ")(?!\\p{L})",
+  "iu",
+);
+
 /** A word as the text can write it, in one form. */
 const plain = (word: string) => word.toLowerCase().replace(/i\u0307/g, "i").normalize("NFC").replace(/[’ʼ]/g, "'").replace(/\s+/g, " ");
 
@@ -33,7 +47,7 @@ const plain = (word: string) => word.toLowerCase().replace(/i\u0307/g, "i").norm
 function names(): { months: Map<string, string>; days: Map<string, string> } {
   const months = new Map<string, string>();
   const days = new Map([["tonight", "tonight"], ["this weekend", "weekend 0"], ["next weekend", "weekend 1"]]);
-  // Two letters are also another word: the Hungarian "ma" is today.
+  // Two letters are also another word. `HUNGARIAN` has the one of these that counts.
   const put = (to: Map<string, string>, word: string, means: string) => {
     if ((word.length > 2 || JOINED.test(word)) && !to.has(word)) to.set(word, means);
   };
@@ -63,6 +77,7 @@ function names(): { months: Map<string, string>; days: Map<string, string> } {
     for (const [, stem, ends] of words.matchAll(/(\S+)\((.+?)\)/g))
       for (const end of ends.split(" ")) for (const word of [stem + end, (stem + end).toLocaleUpperCase("tr")]) put(days, plain(word), `weekday ${d}`);
   });
+  days.set("ma", "day 0");
   return { months, days };
 }
 
@@ -103,6 +118,8 @@ const known = () => (made ??= make());
 function form(day: string): { day: string; year: string; n?: string } {
   const far = /^(?:(\d{4})\s?[年년]\s?)?(\d{1,2})\s?[月월]\s?(\d{1,2})/.exec(day);
   if (far) return { day: `${Number(far[2])} ${Number(far[3])}`, year: far[1] ?? "" };
+  const iso = /^(\d{4})-(\d{2})-(\d{2})$/.exec(day);
+  if (iso) return { day: `${Number(iso[2])} ${Number(iso[3])}`, year: iso[1] };
   const word = plain(day);
   const alone = /^the (\d+)/.exec(word);
   if (alone) return { day: word, year: "", n: alone[1] };
@@ -121,7 +138,10 @@ function form(day: string): { day: string; year: string; n?: string } {
  * `mails` gives makes another day. "The 20th" is the 20th of each month that `mails` names.
  */
 export function newDays(text: string, mails: readonly string[]): string[] {
-  const all = (t: string): string[] => t.normalize("NFC").match(known().day) ?? [];
+  const all = (t: string): string[] => {
+    const found: string[] = t.normalize("NFC").match(known().day) ?? [];
+    return found.some((d) => plain(d) === "ma") && !HUNGARIAN.test(t.normalize("NFC")) ? found.filter((d) => plain(d) !== "ma") : found;
+  };
   const seen = mails.flatMap(all).map(form);
   return all(text).filter((name) => {
     const now = form(name);

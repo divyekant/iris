@@ -1944,8 +1944,9 @@ async fn post_attachment(State(s): State<Arc<Store>>, body: Bytes) -> Result<Res
 
 /// The press of Send in the write view (docs/specs/2026-11-17-write.md,
 /// section 2): 201 for a new write, 200 for an earlier try of the same
-/// press, 409 with `flags` for warnings that the person did not see, and with
-/// `new_recipients`, the addresses that the person never wrote to.
+/// press, 409 with `flags` for warnings that the person did not see, with
+/// `new_recipients`, the addresses that the person never wrote to, and with
+/// `alike`, each address with the one that it looks like (`like`).
 async fn post_write(
     State(s): State<Arc<Store>>,
     b: std::result::Result<Json<write::WriteBody>, JsonRejection>,
@@ -1963,11 +1964,19 @@ async fn post_write(
             Json(serde_json::json!({ "error": write::STALE, "stale": true })),
         )
             .into_response(),
-        write::Pressed::Conflict(text, flags, new) => (
-            StatusCode::CONFLICT,
-            Json(serde_json::json!({ "error": text, "flags": flags, "new_recipients": new })),
-        )
-            .into_response(),
+        write::Pressed::Conflict(text, flags, new, alike) => {
+            let alike: Vec<_> = alike
+                .iter()
+                .map(|a| serde_json::json!({ "address": a.address, "like": a.like }))
+                .collect();
+            (
+                StatusCode::CONFLICT,
+                Json(serde_json::json!({
+                    "error": text, "flags": flags, "new_recipients": new, "alike": alike
+                })),
+            )
+                .into_response()
+        }
     })
 }
 
