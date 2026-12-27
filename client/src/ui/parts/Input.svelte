@@ -32,7 +32,8 @@
 <div class="field">
   <label class="fine muted" for={id}>{label}</label>
   {#if choices}
-    <select {...same} bind:value>{#each choices as [key, words] (key)}<option value={key}>{words}</option>{/each}</select>
+    <!-- A list has no "readonly". -->
+    <select {...same} disabled={still} bind:value>{#each choices as [key, words] (key)}<option value={key}>{words}</option>{/each}</select>
   {:else if kind === "area"}
     <textarea {...same} style:min-height="{rows * 24 + 24}px" placeholder={hint} bind:value></textarea>
   {:else if kind === "secret"}
@@ -106,6 +107,10 @@
     background-repeat: no-repeat;
     background-size: 8px 8px;
     text-overflow: ellipsis;
+  }
+  select:disabled {
+    color: inherit;
+    opacity: 1;
   }
   option {
     background: var(--color-page);

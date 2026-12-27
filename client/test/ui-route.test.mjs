@@ -19,6 +19,8 @@ test("an address says the place, the list and the page", () => {
     ["#/find/c-4", "find", "", "c-4"],
     ["#/activity/outbox/s-7", "activity", "outbox", "s-7"],
     ["#/settings/rule/3", "settings", "", "rule/3"],
+    ["#/settings/rule/3/edit", "settings", "", "rule/3/edit"],
+    ["#/settings/rule/new", "settings", "", "rule/new"],
   ]) {
     assert.deepEqual(parse(hash), { place, list, page }, hash);
     assert.equal(address(parse(hash)), hash);
@@ -46,7 +48,7 @@ test("a text that is no address opens the nearest list and never a page", () => 
     ["#/%", "#/brief"], ["#/nothing", "#/brief"], ["#/constructor", "#/brief"], ["#/__proto__/x", "#/brief"], ["#/brief/constructor", "#/brief"],
     ["#/find/toString", "#/find"], ["#/find/todo/%3Cscript%3E", "#/find/todo"], ["#/brief/c-0", "#/brief"], [`#/brief/${long}`, "#/brief"],
     ["#/item/c-4/job/x", "#/brief/give/c-4"], ["#/jobs/j-1/x", "#/activity/jobs"], ["#/brief/c-4/x", "#/brief"], ["#/brief/c-4%2Fx", "#/brief"],
-    ["#/settings/rule/0", "#/settings"], ["#/settings/rule/new", "#/settings"], ["#code=abc", "#/brief"],
+    ["#/settings/rule/0", "#/settings"], ["#/settings/rule/new/edit", "#/settings"], ["#code=abc", "#/brief"],
   ]) assert.equal(address(parse(hash)), to, hash);
 });
 
