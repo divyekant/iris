@@ -1475,16 +1475,13 @@ fn fetch_chunk(
 }
 
 /// True if `e`, the error of a raw read, is of this message and not of the
-/// provider or the network: the provider still answers another call. A
-/// refused token, a missing permission (HTTP 403), a rate limit, a server
-/// error (HTTP 5xx) and an error of the local disk are never of one message.
+/// provider: a refusal (HTTP 4xx) while the provider still answers another
+/// call. Another error is never of one message: a refused token, a missing
+/// permission (HTTP 403), a rate limit, a server error (HTTP 5xx), the network
+/// and the local disk.
 fn of_one_message(mail: &dyn Provider, token: &str, e: &iris_provider::Error) -> bool {
-    use iris_provider::Error as E;
-    let can_be = match e {
-        E::Api { status, .. } => (400..500).contains(status) && ![403, 429].contains(status),
-        E::Transport(_) => true,
-        _ => false,
-    };
+    let can_be = matches!(e, iris_provider::Error::Api { status, .. }
+        if (400..500).contains(status) && ![403, 429].contains(status));
     can_be && mail.profile(token).is_ok()
 }
 
@@ -1499,20 +1496,15 @@ fn fetch_one(
     id: &str,
     thread: &str,
 ) -> Result<Fetched> {
-    let failed = |e: iris_provider::Error| Ok(Fetched::Failed(id.to_string(), e.into()));
-    let mut again = false;
-    let (w, raw) = loop {
-        // If the fetch fails, the writer drops and deletes its temporary file.
-        let mut w = store.content_writer()?;
-        match mail.raw(token, id, &mut w) {
-            Ok(raw) => break (w, raw),
-            Err(iris_provider::Error::NotFound) => return Ok(Fetched::Gone(id.to_string())),
-            Err(e) if per_message(&e) => return failed(e),
-            Err(e) if !of_one_message(mail, token, &e) => return Err(e.into()),
-            // The connection can have stopped for a moment: one more try.
-            Err(iris_provider::Error::Transport(_)) if !again => again = true,
-            Err(e) => return failed(e),
+    // If the fetch fails, the writer drops and deletes its temporary file.
+    let mut w = store.content_writer()?;
+    let raw = match mail.raw(token, id, &mut w) {
+        Ok(raw) => raw,
+        Err(iris_provider::Error::NotFound) => return Ok(Fetched::Gone(id.to_string())),
+        Err(e) if per_message(&e) || of_one_message(mail, token, &e) => {
+            return Ok(Fetched::Failed(id.to_string(), e.into()))
         }
+        Err(e) => return Err(e.into()),
     };
     let sha = w.finish()?;
     Ok(Fetched::Message(Box::new(NewMessage {
@@ -1775,13 +1767,8 @@ mod tests {
             (vec![E::Decode(String::new())], false, "failed"),
             (vec![api(410, "")], true, "failed"),
             (vec![api(410, "")], false, "stop"),
-            // A short stop of the network costs one more try, and not an hour.
-            (vec![cut()], true, "message"),
-            (vec![cut(), cut()], true, "failed"),
-            (vec![cut(), api(410, "")], true, "failed"),
-            (vec![cut()], false, "stop"),
+            (vec![cut()], true, "stop"),
             (vec![E::Unauthorized], true, "stop"),
-            (vec![cut(), E::Unauthorized], true, "stop"),
             (vec![api(429, "")], true, "stop"),
             (vec![api(503, "")], true, "stop"),
             // Mail access can go away while the profile still answers.
@@ -1795,7 +1782,6 @@ mod tests {
             };
             let got = match fetch_one(&store, &mail, "token", "m", "t") {
                 Ok(Fetched::Message(m)) => {
-                    // Only the bytes of the last try.
                     assert_eq!(m.content_sha256.as_deref(), Some(SHA_X), "{case}");
                     "message"
                 }

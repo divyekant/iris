@@ -230,14 +230,13 @@ gets its saved status again.
   keeps the state: the next sync tries again. A refusal changes the state only
   while the stored sign-in is the one that failed, so a new sign-in in the
   meantime keeps its state.
-- One message never stops the sync. A failed read is of the message when a new
-  try does not fix it (a bad answer, or HTTP 400), and also when the provider
-  still answers another call after the error (for example HTTP 410). After a
-  network error, the engine first tries the message one more time. The engine
-  records the message in the sync log with the kind `fetch`, keeps it as
-  "known, not fetched", and continues. An error of the provider (HTTP 403, a
-  rate limit, HTTP 5xx), of the network or of the local disk stops the sync,
-  and the next sync starts at the same place.
+- A refusal of one message does not stop the sync. A failed read is of the
+  message when a new try does not fix it (a bad answer, or HTTP 400), and also
+  when the provider refuses it (another HTTP 4xx, for example 410) and still
+  answers another call. The engine records the message in the sync log with the
+  kind `fetch`, keeps it as "known, not fetched", and continues. An error of the
+  provider (HTTP 403, a rate limit, HTTP 5xx), of the network or of the local
+  disk stops the sync, and the next sync starts at the same place.
 - A later sync tries each such message again, after its incremental part. No
   part of a sync tries one message more than one time in an hour, also not
   after a change of its labels (table `missing_try`). An error that stops the
@@ -285,7 +284,7 @@ content:
    message is "known, not fetched" again (section 4.7), and no reader
    opens the damaged file until a new fetch: the API gives no source and no
    file of the message, understanding and its checks wait, and the export has
-   no file for it. If a fetch gets
+   no file for it. A backup copies the file if it is there. If a fetch gets
    an error that stops each fetch (for example HTTP 401), start no more
    fetches. Save the result, then give the error to the caller.
 9. Print each difference, and the total. Save the result in the sync log.
