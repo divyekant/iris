@@ -656,16 +656,22 @@ export const UNREACHABLE = "Iris cannot reach its engine. Start it with iris ser
  * a model and a download have no limit here: each of them can take longer.
  */
 export const LIMIT = 20_000;
-/** `work` with this limit. It ends all requests that have the signal. `late` says if the time is over. */
-async function within<T>(work: (signal: AbortSignal, late: () => boolean) => Promise<T>): Promise<T> {
+/** `work` with this limit. It ends all requests that have the signal. */
+async function within<T>(work: (signal: AbortSignal) => Promise<T>): Promise<T> {
   const stop = new AbortController();
   const timer = setTimeout(() => stop.abort(), LIMIT);
   try {
-    return await work(stop.signal, () => stop.signal.aborted);
+    return await work(stop.signal);
   } finally {
     clearTimeout(timer);
   }
 }
+
+/**
+ * The JSON of an answer, or null when it is no JSON. The first part of an answer can come, and the rest never: the time
+ * is over, or the connection breaks. That is no answer.
+ */
+const whole = (response: Response): Promise<any> => response.json().catch((e) => (e instanceof SyntaxError ? null : fail(UNREACHABLE)));
 
 /** The text that a view shows for an error: "" when App.svelte shows it already as the access state. */
 export function own(error: unknown): string {
@@ -756,9 +762,10 @@ export function signIn(
     }).catch(() => fail(UNREACHABLE));
     // The engine answered: it used the code or refused it. After a server error, keep it for a reload.
     if (response.status >= 500) fail(SIGN_IN_RETRY);
+    // An answer that stops before its end keeps the code too: only the next try can say if the engine used it.
+    const body = response.ok ? await whole(response) : null;
     quiet(() => store?.removeItem(CODE));
-    const body = await response.json().catch(() => null);
-    if (!response.ok || typeof body?.token !== "string") fail(SIGN_IN_FAILED);
+    if (typeof body?.token !== "string") fail(SIGN_IN_FAILED);
     token = body.token;
     access.problem = "";
     // With no storage, the token works until the page closes.
@@ -833,10 +840,9 @@ export async function get<T>(path: string): Promise<T> {
 }
 
 async function getJson<T>(path: string): Promise<T> {
-  const [response, body] = await within(async (signal, late) => {
+  const [response, body] = await within(async (signal) => {
     const response = await call(path, "application/json", undefined, signal);
-    // The first part of an answer can come, and the rest never.
-    return [response, await response.json().catch(() => (late() ? fail(UNREACHABLE) : null))];
+    return [response, await whole(response)];
   });
   // The status goes with the error, so that a caller can tell a 404 from other failures.
   if (!response.ok) throw Object.assign(new Error(body?.error ?? `The engine answered ${response.status}.`), { status: response.status });
