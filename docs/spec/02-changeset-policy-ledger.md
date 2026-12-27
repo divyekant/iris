@@ -730,8 +730,10 @@ changes:
   mails of an `applied` or `failed` action, these mails are a refusal, and the
   others stay as they were. Each mail that went back is a refusal of its own, so
   mails of different senders are a refusal for each of these senders. When the
-  person takes the undo of a mail back, the mail stands again and is an approval,
-  also if its action stays `undone`. `label` and `unlabel` are not in the list, because a
+  person takes the undo of a mail back, the mail counts again as it did before the
+  undo, also if its action stays `undone`: an approval if the person approved the
+  action, and nothing if a rule approved it, because the rule already covers that
+  mail. `label` and `unlabel` are not in the list, because a
   rule cannot name the label. The state verbs change items, not mail.
 - A candidate is one verb and one condition: the `sender` address, the
   `sender` domain (`@` and the domain of the address) or the `sender_kind`
