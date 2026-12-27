@@ -3381,6 +3381,41 @@ fn an_old_undo_that_ended_too_early_can_go_on() {
     }
 }
 
+/// A retry brings back one message, and a message that an earlier undo left in
+/// the inbox is still not back. The entry keeps its undo for that message.
+#[test]
+fn a_retry_does_not_end_the_undo_of_a_mail_that_an_earlier_undo_left() {
+    let b = setup("step2-two-left", 60, Some(APPLY_POLICY));
+    let ms = b.messages(IN_INBOX, 2);
+    for &m in &ms {
+        b.fake
+            .modify_labels(&b.provider_id(m), &["UNREAD"], &["INBOX"]);
+    }
+    let a = b.approved("trash", &ms, PERSON);
+    applied(b.apply(a));
+    let entry = b.entry(a);
+    let undo = || iris_apply::undo(&b.store, entry, now()).unwrap();
+    let steps = undo();
+    applied(b.apply(steps[0]));
+    let read = b.approved("read", &ms[..1], PERSON);
+    applied(b.apply(read));
+    b.fake
+        .modify_labels(&b.provider_id(ms[1]), &["TRASH"], &["INBOX"]);
+    applied(b.apply(steps[1]));
+    assert_eq!(b.back(entry), [(ms[0], false), (ms[1], false)]);
+    for step in undo() {
+        applied(b.apply(step));
+    }
+    assert_eq!(b.back(entry), [(ms[0], false), (ms[1], true)]);
+    assert_eq!(b.entry_state(entry), ("applied".into(), None));
+    b.undo(read);
+    for step in undo() {
+        applied(b.apply(step));
+    }
+    assert_eq!(b.back(entry), [(ms[0], true), (ms[1], true)]);
+    assert_eq!(b.entry_state(entry).0, "undone");
+}
+
 /// Migration 83 with two part undos: the first one left its message in the
 /// inbox, and the second one made the entry `undone`. The first message gets
 /// its undo again.

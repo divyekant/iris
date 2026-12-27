@@ -1220,8 +1220,10 @@ impl<'a, 'b> Run<'a, 'b> {
                          JOIN ledger lx ON lx.action_id = x.id
                          JOIN ledger_message lm ON lm.ledger_id = lx.id AND lm.done = 1
                          WHERE n.id = ?1))
-                         -- A message out of the trash that step 2 left in
-                         -- the inbox keeps the undo (issue 1251).
+                         -- A message that step 1 of this undo or of an
+                         -- earlier undo took out of the trash, and that is not
+                         -- back, keeps the undo (issue 1251). `u1` is each
+                         -- undo of the entry, not only the one of `u2`.
                          AND NOT EXISTS (
                            SELECT 1 FROM ledger_undo u2
                            JOIN ledger_undo u1 ON u1.ledger_id = u2.ledger_id AND u1.step = 1
