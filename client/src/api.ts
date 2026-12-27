@@ -614,7 +614,7 @@ export type Job = {
  */
 export type JobPage = { jobs: Job[]; next: string | null; sessions?: Record<string, JobSession | null> };
 /** A submitted changeset of a job: `actions` counts the actions of its newest revision in each state. */
-export type JobChangeset = { id: string; at: string; /** The agent that wrote it. */ agent?: string | null; state: string; why: string | null; actions: Record<string, number> };
+export type JobChangeset = { id: string; at: string; /** The agent that submitted its newest version. Null when the engine does not know it. */ agent?: string | null; state: string; why: string | null; actions: Record<string, number> };
 /** One job (GET /api/jobs/{id}): the job with its events, its changesets, and the newest mail of each wait thread. */
 /** The newest session of a job (issue #742). */
 export type JobSession = {

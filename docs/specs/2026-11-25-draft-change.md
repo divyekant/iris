@@ -267,7 +267,7 @@ A ledger row of a change in `writing` after a crash or a lost answer:
   400.
 - If the account of the draft is not a Gmail account, the press makes a new
   draft (section "Not in scope"), and the engine records that this mail took
-  the words of `draft` (table `write_from`, migration 82, issue 1342). The
+  the words of `draft` (table `write_from`, migration 83, issue 1342). The
   checks of the table below apply to `draft`: if its `change` is null, the
   answer is a 400 with the reason, and nothing is written.
 - The send mark, the flags check and the key work as in the write spec.
@@ -327,7 +327,7 @@ engine then answers for the two (issue 1342):
 The newest words of a draft are the words of the newest press on it, or the
 words of the draft row. The order of the two does not come from the clock of
 the computer, because a clock can go back (issue 1343). The table
-`draft_press` (migration 82) keeps the newest press at the time of the last
+`draft_press` (migration 83) keeps the newest press at the time of the last
 change of each draft row: its action ID only grows. Triggers of the store
 write it, so each change of a draft row counts. A press has the newer words
 if its action ID is larger and its action did not apply.

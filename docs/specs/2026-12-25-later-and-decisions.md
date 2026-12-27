@@ -222,9 +222,12 @@ in Later or in the brief as before.
   `away`: a map from the ID to the day of each `cs-`, `j-`, `p-`, `g-`, `rp-` and `w-` that
   is away. The client reads five of these kinds from endpoints that other places show too
   (`/api/changesets`, `/api/jobs`, `/api/matters`, `/api/policy`, `/api/watches`), so
-  those answers do not change, and the client leaves the IDs of `away` out of the brief.
-  `/api/gate` leaves out a sender that is away. But the client reads it at another moment
-  than the brief, so its answer can be older, and `away` has the `p-` too.
+  those answers keep each entry, and the client leaves the IDs of `away` out of the brief.
+  Each of these answers also says itself what is away (issue 1345). The client uses that
+  only while it has no brief.
+- `gate` has the first 200 senders, and the client reads the senders and their count only
+  there (issue 1348). One answer has the senders, their count and what is away, so they
+  always agree.
 - The section `strangers` lists items, not senders, and does not change. The new look
   reads `gate`.
 - An answer to a sender checks the gate with the senders that are away. So the person can

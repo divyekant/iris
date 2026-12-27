@@ -7,6 +7,8 @@ const { browser, base } = await serve("ui-activity-page");
 const NOW = new Date("2026-11-17T10:00:00Z");
 const send = (n, more = {}) => ({ draft: `d-${n}`, state: "held", approved: NOW.toISOString(), leaves: "2026-11-17T10:00:42Z", flags: [], readable: true, to: ["sam@ortiz.example"], cc: [], subject: `Mail ${n}`, ...more });
 const box = (...sends) => ({ sending: { on: true, since: null }, count: sends.length, sends, next: null });
+/** No job. */
+const NONE = { jobs: [], next: null };
 const step = (n, more = {}) => ({
   id: `l-${n}`, verb: "archive", args: {}, state: "applied", at: "2026-11-17T09:00:00Z", error: null, messages: 1, changed: 1, items: 0, title: null, changeset: "cs-1",
   author: { kind: "person", name: null, job: null, goal: null }, decided_by: "person", rule: null, policy: null, reason: null, why: null, can_undo: true, undo_open: false, undone_by: null, undo_of: null, skipped: 0, tried: 0, retry: false, ...more,
@@ -52,7 +54,7 @@ test("Activity shows what waits, what leaves, the jobs and what happened, and ea
   for (const options of [DESKTOP, PHONE]) {
     const page = await start(options, "#/activity");
     await title(page, "Four jobs wait for you. Two mails leave soon.");
-    assert.deepEqual(await groups(page), ["Waits for you", "Outbox", "Jobs", "What happened", "Yesterday", "Sun, Nov 15", "Sat, Nov 14"]);
+    assert.deepEqual(await groups(page), ["Waits for you", "Outbox", "Jobs", "What happened", "Yesterday", "Sun, Nov 15", "Sat, Nov 14", "Fri, Nov 13"]);
     assert.deepEqual((await rows(page)).slice(0, 9), ["j-16", "j-14", "cs-77", "cs-79", "d-14", "d-15", "j-15", "j-12", "l-31"]);
     // The clock of the page also runs while the test reads.
     const left = async () => Number(/0:(\d\d)/.exec(await row(page, "d-14").innerText())[1]);
@@ -113,6 +115,7 @@ test("the history comes in parts, only after a press, and new steps leave the ol
   const at = (n) => new Date(NOW.getTime() - (121 - n) * 3_600_000).toISOString();
   const answers = {
     "brief/hidden": { count: 0, items: [], next: null },
+    jobs: NONE,
     ledger: (q) => {
       const from = Math.min(newest, Number(q.get("after") ?? 1000) - 1);
       const entries = Array.from({ length: Math.min(Number(q.get("limit")), from) }, (_, i) => step(from - i, { at: at(from - i) }));
@@ -143,6 +146,37 @@ test("the history comes in parts, only after a press, and new steps leave the ol
   await page.close();
 });
 
+test("a job that ended is in What happened, both lists come with one press, and a row opens the job", async () => {
+  const hours = (n) => new Date(NOW.getTime() - n * 3_600_000).toISOString();
+  // A job ended each hour, and Iris changed something each second hour.
+  const ends = Array.from({ length: 80 }, (_, n) => ({ id: `j-${200 + n}`, goal: `Goal ${n}`, created: hours(200), updated: hours(n + 0.5), state: "done", end: "complete" }));
+  const part = (all, id) => (q) => {
+    const from = q.get("after") ? all.findIndex((t) => t.id === q.get("after")) + 1 : 0;
+    const some = all.slice(from, from + Number(q.get("limit")));
+    return { [id]: some, next: from + some.length < all.length ? some.at(-1).id : null };
+  };
+  const list = part(ends, "jobs");
+  const page = await start(PHONE, "#/activity/history", {
+    "brief/hidden": { count: 0, items: [], next: null },
+    jobs: (q) => (q.get("state") === "done" ? list(q) : { jobs: [], next: null }),
+    ledger: part(Array.from({ length: 60 }, (_, n) => step(60 - n, { at: hours(2 * n) })), "entries"),
+  });
+  await row(page, "j-200").waitFor();
+  // 50 jobs of 50 hours, and the 25 changes of these hours. The older changes wait, because older jobs are not there yet.
+  assert.deepEqual((await rows(page)).slice(0, 4), ["l-60", "j-200", "j-201", "l-59"]);
+  assert.equal((await rows(page)).length, 75);
+  assert.match(await row(page, "j-200").innerText(), /Goal 0\s+Job done, 9:30 AM/);
+  assert.deepEqual(await misfits(page), []);
+  await button(page, "Show older").click();
+  await row(page, "l-1").waitFor();
+  assert.equal((await rows(page)).length, 140);
+  assert.equal(await button(page, "Show older").count(), 0);
+  await row(page, "j-200").click();
+  await page.waitForFunction(() => location.hash.endsWith("/j-200"));
+  assert.deepEqual(page.errors, []);
+  await page.close();
+});
+
 test("Activity shows 12 steps and 12 rows of a group, and a button to the rest", async () => {
   const jobs = Array.from({ length: 14 }, (_, n) => ({ id: `j-${n + 1}`, goal: `Goal ${n}`, created: "2026-11-16T09:00:00Z", updated: "2026-11-16T09:00:00Z", state: "needs_you", question: "Go on?" }));
   const page = await start(DESKTOP, "#/activity", {
@@ -170,7 +204,7 @@ test("a part that Iris cannot read says so, the others stay, and Try again reads
   delete answers.jobs;
   await button(page, "Try again").click();
   await page.getByRole("alert").waitFor({ state: "detached" });
-  await button(page, "4 new things came in. Show them").click();
+  await button(page, "5 new things came in. Show them").click();
   await row(page, "j-14").waitFor();
   await title(page, "Four jobs wait for you. Two mails leave soon.");
   await page.close();
@@ -185,10 +219,15 @@ test("the hidden things have their row also when Iris cannot read what happened"
   answers["brief/hidden"] = { count: 0, items: [], next: null };
   await page.close();
   // With nothing hidden, the group stays away: Iris does not know what happened.
-  const none = await start(PHONE, "#/activity", answers);
+  const none = await start(PHONE, "#/activity", { ...answers, jobs: NONE });
   await none.getByRole("alert").waitFor();
   assert.equal((await groups(none)).includes("What happened"), false);
   await none.close();
+  // A job that ended is there, and the list does not say that today has nothing: it does not know.
+  const some = await start(PHONE, "#/activity", answers);
+  await row(some, "j-9").getByText("Job done").waitFor();
+  assert.equal(await some.getByText("Nothing yet today.").count(), 0);
+  await some.close();
 });
 
 test("with nothing to show, Activity says what stands here", async () => {
@@ -199,7 +238,7 @@ test("with nothing to show, Activity says what stands here", async () => {
   await button(page, "New job").click();
   await page.waitForFunction(() => location.hash === "#/activity/job/new");
   await page.goto(`${base}#/activity/history`);
-  await page.getByText("Iris did not change anything yet.").waitFor();
+  await page.getByText("Iris did not change anything yet, and no job ended.").waitFor();
   await page.goto(`${base}#/activity/outbox`);
   await page.getByText("No mail waits to leave.").waitFor();
   await page.close();
@@ -592,7 +631,7 @@ test("a job or a request of the list that Iris does not have any more: Next goes
 });
 
 test("at midnight of the owner each day has its new title, and nothing else moved before", async () => {
-  const page = await start(DESKTOP, "#/activity/history", { ledger: { entries: [step(3, { at: "2026-11-17T09:00:00Z" }), step(2, { at: "2026-11-16T09:00:00Z" })], next: null }, "brief/hidden": { count: 0, items: [], next: null } });
+  const page = await start(DESKTOP, "#/activity/history", { ledger: { entries: [step(3, { at: "2026-11-17T09:00:00Z" }), step(2, { at: "2026-11-16T09:00:00Z" })], next: null }, jobs: NONE, "brief/hidden": { count: 0, items: [], next: null } });
   await row(page, "l-3").waitFor();
   assert.deepEqual(await groups(page), ["Today", "Yesterday"]);
   const zone = await page.evaluate(async () => (await (await fetch("/api/status")).json()).zone ?? Intl.DateTimeFormat().resolvedOptions().timeZone);

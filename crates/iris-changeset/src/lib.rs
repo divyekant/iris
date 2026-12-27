@@ -753,6 +753,14 @@ pub fn submit_in(
         "UPDATE changeset SET why = ?2, submitted_at = ?3 WHERE id = ?1",
         params![changeset, why, now_ms],
     )?;
+    // A later session of a job can submit a revision for another agent than
+    // the author of the changeset (issue #1329).
+    if let (AuthorKind::Agent, Some(agent)) = (author.kind, &author.name) {
+        c.execute(
+            "INSERT INTO changeset_revision_agent(changeset_id, revision, agent) VALUES (?1, ?2, ?3)",
+            params![changeset, revision, agent],
+        )?;
+    }
     for (id, why) in denials {
         c.execute(
             "UPDATE changeset_action SET state = 'denied', decided_by = 'engine',

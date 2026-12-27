@@ -796,7 +796,7 @@ accepts the sender (issue #370).
 The web client shows the gate in the brief: one row for each sender, with
 the newest 3 items, "Ignore" and "Accept". After an answer, the row keeps
 its place and shows one line with "Undo" (reopen, or decline again after a
-reopen from the list of declined senders). The brief shows the first 20
+reopen from the list of declined senders). The brief gives the first 200
 senders and links all of them. The list of declined senders has "Ask again"
 (reopen) and "Accept". An API without the gate gives no `gate` in the
 brief, and the web client then shows the strangers section as a list of
