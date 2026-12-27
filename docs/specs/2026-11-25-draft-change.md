@@ -265,8 +265,11 @@ A ledger row of a change in `writing` after a crash or a lost answer:
   the values of the draft, so the parent check of the write spec (step 4)
   still runs for a reply. A value that is not the value of the draft is a
   400.
-- If the account of the draft is not a Gmail account, the engine ignores
-  `draft` and makes a new draft, as today (section "Not in scope").
+- If the account of the draft is not a Gmail account, the press makes a new
+  draft (section "Not in scope"), and the engine records that this mail took
+  the words of `draft` (table `write_from`, migration 82, issue 1342). The
+  checks of the table below apply to `draft`: if its `change` is null, the
+  answer is a 400 with the reason, and nothing is written.
 - The send mark, the flags check and the key work as in the write spec.
   The request hash includes `draft`.
 - The optional field `version` is the `version` of `GET /api/drafts/{d-N}`
@@ -298,8 +301,8 @@ A ledger row of a change in `writing` after a crash or a lost answer:
 | Value | When | Next press of Send |
 |---|---|---|
 | `"update"` | A Gmail account, each check of section 1 passes for the draft now, and for a reply, the newest eligible message of the thread is still the parent of the draft (its `Message-ID` is the `In-Reply-To` of the draft row) | Sends `draft`: the same draft changes |
-| `"new"` | An Outlook or IMAP account, each check of section 1 passes for the draft now but the provider check and the attachment check, and for a reply, the newest eligible message of the thread is still the parent of the draft. The create of a new draft does not read the files of the old draft, so a missing file does not stop it: the form shows the attachment, and the person can remove it | No `draft`: a new draft, as today |
-| `null` | All other cases (sent, `foreign_at`, a send waits, a missing file of a Gmail draft, or a reply whose thread has a newer eligible message) | No "Change and send". For a reply with a newer message, the state also has `newer_mail: true` (issue #1077), and the view says "A new mail came into this thread. Write a new reply." A newer message sorts after the parent by internal date and row ID. |
+| `"new"` | An Outlook or IMAP account, each check of section 1 passes for the draft now but the provider check and the attachment check, and for a reply, the newest eligible message of the thread is still the parent of the draft. The create of a new draft does not read the files of the old draft, so a missing file does not stop it: the form shows the attachment, and the person can remove it | Sends `draft`: a new draft, which takes the place of the old one |
+| `null` | All other cases (sent, `foreign_at`, a send waits, a newer draft has the words, a missing file of a Gmail draft, or a reply whose thread has a newer eligible message) | No "Change and send". For a reply with a newer message, the state also has `newer_mail: true` (issue #1077), and the view says "A new mail came into this thread. Write a new reply." A newer message sorts after the parent by internal date and row ID. |
 
 The client reads the content of the draft from `GET /api/drafts/{d-N}`
 (a new read route: `to`, `cc`, `bcc`, `subject`, `body`, `attachments`,
@@ -309,6 +312,25 @@ each change of the draft and each new action on it), and `newer_mail` as in the
 stopped state (only when it is true). The engine computes these values
 with one function, so the draft answer and the
 write state never disagree (issue 941).
+
+Where a press makes a new draft, the old draft stays in the mailbox. The
+engine then answers for the two (issue 1342):
+
+- Until the new draft exists, the press is a press of the old draft: `send`,
+  the words and `version` of `GET /api/drafts/{d-N}` are the ones of the press.
+- When the new draft exists, `change` of the old one is `null`, and `next` is
+  the ID of the newest draft that has the words. A new draft can get a newer
+  one too: `next` always names the last one. The state `stopped` of an older
+  write has the same field. So each window goes to the newest draft, and no
+  window sends the older words again.
+
+The newest words of a draft are the words of the newest press on it, or the
+words of the draft row. The order of the two does not come from the clock of
+the computer, because a clock can go back (issue 1343). The table
+`draft_press` (migration 82) keeps the newest press at the time of the last
+change of each draft row: its action ID only grows. Triggers of the store
+write it, so each change of a draft row counts. A press has the newer words
+if its action ID is larger and its action did not apply.
 
 A cancel in the Outbox makes a stopped mail too. After a cancel, the
 Outbox reads `GET /api/drafts/{d-N}`. If `change` is not `null`, the
@@ -441,6 +463,8 @@ This is the same class of risk that spec 2 accepts for a label change
 | An undo after the person changed the draft in Gmail | Denied, the text of the person stays | Fake server test |
 | An undo while an attachment file of the old content is gone | Denied, no call | Apply test |
 | A `drafts` target on an Outlook or IMAP account | Submit denies it. `POST /api/write` makes a new draft in place of a change | Changeset test, API test |
+| A second window sends the older words of an Outlook or IMAP draft, before or after the new draft exists | 409 with `stale` or 400, nothing written | API test |
+| The clock of the computer goes back between a change of the draft and a press | The words of the press are the newest ones | API test |
 | A `draft` field of `POST /api/write` with another account, thread or parent | 400, nothing written | API test |
 | All other input | Denied at submit with a reason, no provider call | Changeset test |
 

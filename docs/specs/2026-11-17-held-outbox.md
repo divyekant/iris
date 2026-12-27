@@ -182,6 +182,24 @@ button. A banner says when the switch is off: "Sending is off. Sends wait
 here." The owner picks the layout from a before/after page before the
 client PR merges.
 
+Each send of `GET /api/outbox` names its account: `account.address`, and
+`account.state`, which is `read_only` or `needs_sign_in` while no mail of
+the account leaves (issue 1369).
+
+`GET /api/outbox/ended?state=stopped|sent&limit=&after=` gives the mails that
+no longer wait (issue 1271), the newest end first, in pages. `next` is the
+`after` of the next page.
+
+- `stopped`: each draft whose newest send or press on Send stopped, with
+  `reason`, and `left: "maybe"` when Iris does not know if the mail left. The
+  row and `GET /api/drafts/{d-N}` read the state with one function, so they
+  agree. The time is the last decision or the last provider call.
+- `sent`: each draft that left, with the time that the provider confirmed.
+- A draft that has a newer one, a draft in a form that Iris does not write, and
+  a draft of an account that the person removed are in no list. A press that
+  stopped before its draft existed has no draft page, so it is in no list: the
+  form that made it keeps the words.
+
 ## External writes
 
 | Call | Success | Definite rejection | Unknown result | Retry |
