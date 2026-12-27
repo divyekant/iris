@@ -661,6 +661,56 @@ fn a_wait_for_one_account_does_not_hold_up_another() {
     assert_eq!(state(&store, a).as_deref(), Some(STATE_REMOVED));
 }
 
+/// The two saves of the page (docs/specs/2026-12-27-sign-in-from-the-page.md,
+/// section 5): a new account never changes an account that is there, and a
+/// sign-in again never brings a removed account back.
+#[test]
+fn a_new_account_and_a_sign_in_again_keep_to_their_own_row() {
+    let dir = TempDir::new("page-save");
+    let store = Store::open(&dir.0).unwrap();
+    let token = |id: i64| -> Option<Vec<u8>> {
+        store
+            .read(|c| {
+                Ok(
+                    c.query_row("SELECT token FROM account WHERE id = ?1", [id], |r| {
+                        r.get(0)
+                    })?,
+                )
+            })
+            .unwrap()
+    };
+    let add = |address: &str, sealed: &[u8]| {
+        store.add_account_secret("gmail", address, None, sealed, "ok")
+    };
+    let a = add("a@example.org", b"one").unwrap().unwrap();
+    assert_eq!(add("A@Example.org", b"two").unwrap(), Err(a));
+    assert_eq!(token(a).as_deref(), Some(&b"one"[..]));
+    assert!(store.renew_account_secret(a, b"three", "ok").unwrap());
+    assert_eq!(token(a).as_deref(), Some(&b"three"[..]));
+    assert!(!store.renew_account_secret(a + 1, b"x", "ok").unwrap());
+
+    for removed in ["removing", "removed"] {
+        store
+            .write(|tx| {
+                tx.execute(
+                    "UPDATE account SET state = ?2, token = NULL WHERE id = ?1",
+                    rusqlite::params![a, removed],
+                )?;
+                Ok(())
+            })
+            .unwrap();
+        assert!(!store.renew_account_secret(a, b"four", "ok").unwrap());
+        assert_eq!(state(&store, a).as_deref(), Some(removed));
+        assert_eq!(token(a), None);
+        let again = add("a@example.org", b"five");
+        if removed == "removing" {
+            assert!(again.is_err(), "the mail of the account goes away first");
+        } else {
+            assert!(again.unwrap().is_ok_and(|id| id != a));
+        }
+    }
+}
+
 /// Each table with a column that names a message, a thread, an item or an
 /// account is in one of the two lists of the spec: the delete handles it,
 /// or it is a part of the record of actions that stays. A new table fails

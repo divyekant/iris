@@ -488,6 +488,26 @@ pub struct Store {
     spools: std::sync::atomic::AtomicUsize,
 }
 
+/// A removed account (a tombstone) keeps its ID and mailbox for the record
+/// of actions, and never signs in again. This frees its address for a new
+/// row (docs/specs/2026-11-24-remove-account.md). False for an account that
+/// is not removed.
+fn retire(tx: &rusqlite::Transaction, id: i64, state: Option<&str>) -> Result<bool> {
+    match state {
+        Some(STATE_REMOVING) => Err(Error::Account(
+            "Iris still deletes the mail of this account; try again in a minute",
+        )),
+        Some(STATE_REMOVED) => {
+            tx.execute(
+                "UPDATE account SET address = 'removed:' || id || ':' || address WHERE id = ?1",
+                [id],
+            )?;
+            Ok(true)
+        }
+        _ => Ok(false),
+    }
+}
+
 impl Store {
     /// Open the data folder `dir`. Make the folder (mode 0700), the key, the
     /// content folder and the database if they do not exist, and apply the
@@ -755,23 +775,9 @@ impl Store {
                     |r| Ok(((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?), r.get(5)?)),
                 )
                 .optional()?;
-            // A removed account (a tombstone) keeps its ID and mailbox for
-            // the record of actions, and never signs in again. The address
-            // gets a new row (docs/specs/2026-11-24-remove-account.md).
             let old = match old {
-                Some((_, Some(s))) if s == STATE_REMOVING => {
-                    return Err(Error::Account(
-                        "Iris still deletes the mail of this account; try again in a minute",
-                    ))
-                }
-                Some(((id, ..), Some(s))) if s == STATE_REMOVED => {
-                    tx.execute(
-                        "UPDATE account SET address = 'removed:' || id || ':' || address WHERE id = ?1",
-                        [id],
-                    )?;
-                    None
-                }
-                o => o.map(|(row, _)| row),
+                Some((row, state)) if !retire(tx, row.0, state.as_deref())? => Some(row),
+                _ => None,
             };
             let id = match old {
                 None => tx.query_row(
@@ -799,6 +805,52 @@ impl Store {
                 params![id, sealed, state],
             )?;
             Ok(id)
+        })
+    }
+
+    /// [`Store::save_account_secret`] for a new account only, in one
+    /// transaction with the check: `Err` has the ID of the account that has
+    /// the address, in any case of its letters, and then nothing changes.
+    pub fn add_account_secret(
+        &self,
+        provider: &str,
+        address: &str,
+        imap: Option<(&str, u16, &str)>,
+        sealed: &[u8],
+        state: &str,
+    ) -> Result<std::result::Result<i64, i64>> {
+        let (host, port, user) = match imap {
+            Some((h, p, u)) => (Some(h), Some(p), Some(u)),
+            None => (None, None, None),
+        };
+        self.write(|tx| {
+            let old: Vec<(i64, Option<String>)> = tx
+                .prepare("SELECT id, state FROM account WHERE address = ?1 COLLATE NOCASE")?
+                .query_map([address], |r| Ok((r.get(0)?, r.get(1)?)))?
+                .collect::<rusqlite::Result<_>>()?;
+            for (id, state) in old {
+                if !retire(tx, id, state.as_deref())? {
+                    return Ok(Err(id));
+                }
+            }
+            Ok(Ok(tx.query_row(
+                "INSERT INTO account(provider, address, imap_host, imap_port, imap_user, token, state)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7) RETURNING id",
+                params![provider, address, host, port, user, sealed, state],
+                |r| r.get(0),
+            )?))
+        })
+    }
+
+    /// Save a new sealed secret and the state of the account `id`. False, with
+    /// no change, if there is no such account or the person removed it.
+    pub fn renew_account_secret(&self, id: i64, sealed: &[u8], state: &str) -> Result<bool> {
+        self.write(|tx| {
+            Ok(tx.execute(
+                "UPDATE account SET token = ?2, state = ?3
+                 WHERE id = ?1 AND (state IS NULL OR state NOT IN (?4, ?5))",
+                params![id, sealed, state, STATE_REMOVING, STATE_REMOVED],
+            )? > 0)
         })
     }
 
