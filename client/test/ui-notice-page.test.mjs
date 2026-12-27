@@ -319,6 +319,9 @@ test("Iris finds a danger in the mail while its page is open: its links go away,
   let is = "good";
   let reads = 0;
   const page = await at(DESKTOP, {
+    // The row shows what the page found only until the next list. A list that comes in the same minute would hide it here,
+    // because this list, unlike the engine, still has a mail that Iris holds. So no list comes before Iris lets the mail in.
+    notices: (a) => (is === "good" ? a : 500),
     messages: (a) => ({ messages: a.messages.map((m) => ({ ...m, held: is !== "good" })) }),
     "messages/m-1": (m) => (reads++, is === "good" ? m : { ...m, holds: [is], hostile: is === "link" ? [is] : [] }),
   }, NOTICE);
@@ -326,20 +329,32 @@ test("Iris finds a danger in the mail while its page is open: its links go away,
   await page.clock.runFor(61_000);
   await page.clock.runFor(61_000);
   assert.equal(reads, 1);
-  // New content waits for its link check first.
+  assert.match(await row(page, "n-4").innerText(), /Harbor Clinic/);
+  // New content waits for its link check first. The row says the same as the page at once: only the address.
   is = "check";
   await page.clock.runFor(61_000);
   await page.getByText("Iris checks this mail").waitFor();
+  await row(page, "n-4").getByText("results@clinic.example").waitFor();
+  assert.doesNotMatch(await row(page, "n-4").innerText(), /Harbor Clinic|Dangerous/);
   assert.equal(await page.locator(".mail a[href]").count(), 0);
   is = "link";
   await page.clock.runFor(61_000);
   await page.getByText("Do not trust this mail").waitFor();
+  await row(page, "n-4").getByText("Dangerous").waitFor();
+  assert.doesNotMatch(await row(page, "n-4").innerText(), /Harbor Clinic/);
   assert.equal(await button(page, "Open the page").count(), 0);
   assert.equal(await page.locator(".mail a[href]").count(), 0);
   // While the check waits, each read of the page can ask again. Then the mail is read no more.
   const had = reads;
   await page.clock.runFor(61_000);
   assert.equal(reads, had);
+  // The page closes, and another window lets the mail in. The next list has the mail, so the row has its name again.
+  await row(page, "s-901").click();
+  await row(page, "n-4").getByText("Dangerous").waitFor();
+  is = "good";
+  await page.clock.runFor(61_000);
+  await row(page, "n-4").getByText("Harbor Clinic").waitFor();
+  assert.equal(await row(page, "n-4").getByText("Dangerous").count(), 0);
   assert.deepEqual(page.errors, []);
   await page.close();
 });

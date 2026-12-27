@@ -15,7 +15,7 @@ use crate::{
 /// The verbs that the step applies with [`apply`]. A `send` leaves only
 /// through [`release`].
 const GMAIL_VERBS: &str =
-    "'archive', 'inbox', 'read', 'unread', 'trash', 'label', 'unlabel', 'draft'";
+    "'archive', 'inbox', 'read', 'unread', 'trash', 'untrash', 'label', 'unlabel', 'draft'";
 
 /// What one apply step did.
 #[derive(Debug, Default)]
@@ -192,4 +192,22 @@ fn held(store: &Store, account: i64) -> Result<Vec<(i64, i64)>> {
         let rows = st.query_map(params![account], |r| Ok((r.get(0)?, r.get(1)?)))?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     })?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::GMAIL_VERBS;
+    use iris_changeset::{Verb, STATE_VERBS};
+
+    /// Each verb has one way to its apply. A verb with none stays `approved`
+    /// with no error (issue #1437).
+    #[test]
+    fn the_step_takes_each_verb_that_no_other_way_applies() {
+        for v in Verb::ALL.iter().map(|v| v.as_str()) {
+            // A send leaves with `release`. A state verb and `restore`
+            // change only the store (`apply_state`).
+            let other = v == "send" || v == "restore" || STATE_VERBS.contains(&v);
+            assert_eq!(GMAIL_VERBS.contains(&format!("'{v}'")), !other, "{v}");
+        }
+    }
 }

@@ -947,6 +947,23 @@ fn a_job_answer_of_the_engine_is_a_result() {
     job_command(&d, &["stop", "j-1"]).unwrap();
 }
 
+/// With no `--agent`, the command names the agent `iris`, never a program.
+#[test]
+fn a_run_with_no_agent_is_a_run_of_iris() {
+    use clap::Parser;
+    let agent = |args: &[&str]| {
+        let all = ["iris", "job", "run", "j-1"].iter().chain(args);
+        match iris::Cli::parse_from(all).command {
+            iris::Command::Job {
+                command: iris::JobCommand::Run { agent, .. },
+            } => agent,
+            _ => panic!("not a run"),
+        }
+    };
+    assert_eq!(agent(&[]), "iris");
+    assert_eq!(agent(&["--agent", "claude-code"]), "claude-code");
+}
+
 #[test]
 fn a_stop_that_waits_too_long_gives_the_reason() {
     let d = one_answer(
@@ -1206,8 +1223,16 @@ fn a_session_cannot_sign_in_or_read_the_notices_of_the_app() {
     }
 }
 
+/// The engine keeps the last call of the Mac app for the whole process, so
+/// only one test at a time can be the app.
+fn one_app() -> std::sync::MutexGuard<'static, ()> {
+    static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    ONE.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 #[test]
 fn app_notices_give_only_the_new_notices_oldest_first() {
+    let _one = one_app();
     let d = dir("app-notices");
     let store = Store::open(&d).unwrap();
     let ask = |args: Value| {
@@ -1468,6 +1493,7 @@ fn the_end_of_a_wait_is_a_day_or_an_rfc3339_time() {
 /// `Job question` row in `open` with no system notice for it.
 #[test]
 fn app_notices_give_due_jobs_and_count_questions() {
+    let _one = one_app();
     let d = dir("app-job-notices");
     let store = Store::open(&d).unwrap();
     let now = iris::engine::now_ms();

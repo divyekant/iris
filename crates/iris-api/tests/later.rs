@@ -3,7 +3,8 @@
 
 use iris_api::gate::{answer, gate_page};
 use iris_api::{
-    brief_section, later, remove_later, rest, set_later, set_later_if, take_back, Brief, Error,
+    brief_section, later, notices, remove_later, rest, set_later, set_later_if, take_back, watches,
+    Brief, Error, Notice,
 };
 use iris_changeset::{ActionId, Verb};
 use serde_json::{json, Map, Value};
@@ -1200,4 +1201,143 @@ fn a_new_mail_after_the_answer_brings_the_conversation_back() {
         .unwrap()
         .unwrap();
     assert!(shown(&l.brief(NOW)).contains(&V));
+}
+
+/// Each list with a kind of Later says itself what is set aside, so a client knows it
+/// also when it has no answer of the brief (issue 1345). The notice of a job says it too.
+#[tokio::test]
+async fn each_list_says_what_is_set_aside() {
+    const DAY: &str = "2100-01-20";
+    let l = Later::new("lists");
+    let marks = || async {
+        let get = |uri: &'static str| {
+            let s = l.store.clone();
+            async move { call(&s, "GET", uri, "").await.1 }
+        };
+        let jobs = get("/api/jobs?state=needs_you").await;
+        let notices = get("/api/notices").await;
+        [
+            (G, get("/api/matters").await["away"][G].clone()),
+            (CS, get("/api/changesets").await["away"][CS].clone()),
+            (J, jobs["away"][J].clone()),
+            (J, notices["notices"][0]["away"].clone()),
+            (RP, get("/api/policy").await["proposals"][0]["away"].clone()),
+            (W, get("/api/watches").await[0]["away"].clone()),
+        ]
+    };
+    assert!(marks().await.iter().all(|(_, day)| day.is_null()));
+    for id in [G, CS, J, RP, W] {
+        let body = json!({ "id": id, "until": DAY }).to_string();
+        assert_eq!(
+            call(&l.store, "POST", "/api/later", &body).await.0,
+            200,
+            "{id}"
+        );
+        for (of, day) in marks().await {
+            assert_eq!(day == DAY, of == id, "{id} in the list of {of}");
+        }
+        let body = json!({ "id": id }).to_string();
+        assert_eq!(
+            call(&l.store, "POST", "/api/later/remove", &body).await.0,
+            200
+        );
+    }
+    assert!(marks().await.iter().all(|(_, day)| day.is_null()));
+}
+
+/// The notice of a job has the question that the job asks now, also after a newer one.
+#[tokio::test]
+async fn the_notice_of_a_job_has_its_question() {
+    let l = Later::new("asks");
+    let asks = || async { call(&l.store, "GET", "/api/notices", "").await.1["notices"].clone() };
+    let first = asks().await;
+    assert_eq!(first.as_array().unwrap().len(), 1, "{first}");
+    assert_eq!(first[0]["asks"]["question"], "Which hotel?");
+    let jobs = call(&l.store, "GET", "/api/jobs?state=needs_you", "")
+        .await
+        .1;
+    assert_eq!(first[0]["asks"], jobs["jobs"][0], "the same document");
+    iris_job::answer(&l.store, 1, "The first.", None, NOW).unwrap();
+    assert_eq!(asks().await, json!([]));
+    iris_job::ask(&l.store, 1, "And the flight?", None, NOW + 1).unwrap();
+    let next = asks().await;
+    assert_eq!(next.as_array().unwrap().len(), 1);
+    assert_eq!(next[0]["asks"]["question"], "And the flight?");
+    assert_ne!(next[0]["asks"]["updated"], first[0]["asks"]["updated"]);
+}
+
+/// `waits` of the brief counts each row one time (issue 1257): a conversation, a notice or a
+/// watch adds a row only when its thread has none.
+#[test]
+fn the_brief_counts_one_row_for_each_thread() {
+    let l = Later::new("waits");
+    let waits = || l.brief(NOW).waits;
+    // The documents of `things` name the thread of one mail for all of them.
+    l.exec("UPDATE item SET doc = json_set(doc, '$.sources[0].thread', 't-' || (
+              SELECT m.thread_id FROM item_source s JOIN message m ON m.id = s.message_id WHERE s.item_id = item.id))");
+    let notice = |message: i64| {
+        l.exec(&format!(
+            "INSERT INTO notice(message_id, rule, rule_name, policy_version, title, text, created_at)
+             VALUES ({message}, 7, 'Clinic', 1, 'Dr Lee', 'Results', 0)"
+        ))
+    };
+    // The task, the new sender and the conversation. The watch found the mail of the task.
+    assert_eq!(waits(), 3);
+    // A mail of the conversation changed the task and the item of the new sender. Their
+    // threads are the ones that made them, so the conversation keeps its row.
+    for made_by in [2, 3] {
+        l.exec(&format!(
+            "UPDATE item SET doc = json_insert(doc, '$.sources[#]',
+                 json('{{\"message\":\"m-1\",\"thread\":\"t-1\",\"role\":\"update\",\"quote\":\"q\"}}'))
+              WHERE form = 'commitment' AND id IN
+                (SELECT item_id FROM item_source WHERE message_id = {made_by} AND role = 'origin')"
+        ));
+        assert_eq!(waits(), 3, "the item of mail {made_by} changed");
+    }
+    for (message, row) in [(1, "conversation"), (2, "new sender"), (3, "task")] {
+        notice(message);
+        assert_eq!(waits(), 3, "a notice of the mail of the {row}");
+    }
+    // A mail of its own is a new row, and a watch that finds the same mail is none.
+    l.mail(4, "dee@contoso.example");
+    notice(4);
+    assert_eq!(waits(), 4);
+    l.store.add_watch("four", NOW).unwrap();
+    l.exec("UPDATE watch SET message_id = 4, arrived_at = 5 WHERE id = 2");
+    assert_eq!(waits(), 4);
+    // Another mail of that thread is one more row, because no conversation holds the two.
+    l.mail(4, "dee@contoso.example");
+    notice(5);
+    assert_eq!(waits(), 5);
+    // A task in the thread of the conversation takes its row.
+    l.exec("UPDATE item SET doc = json_set(doc, '$.sources[0].thread', 't-1') WHERE id = 2");
+    assert_eq!(
+        waits(),
+        4 + 1,
+        "the mail of the watch and the notice 3 stands alone now"
+    );
+    // The mail of a notice that left the mailbox has its own row.
+    l.exec("UPDATE message SET gone_at = 1 WHERE id = 5");
+    assert_eq!(waits(), 5);
+    // What the person did or set aside has no row.
+    l.exec("UPDATE notice SET done_at = 1 WHERE message_id = 5");
+    assert_eq!(waits(), 4);
+    // The answers of the notice and of the watch name no mail when it is gone, so
+    // a client cannot know that both had the same one: each is a row.
+    l.exec("UPDATE message SET gone_at = 1 WHERE id = 4");
+    assert_eq!(waits(), 5);
+    let watches = watches(&l.store).unwrap();
+    assert_eq!(watches.iter().filter(|w| w.message.is_none()).count(), 1);
+    let news = notices(&l.store, 9, None).unwrap().notices;
+    let gone = |n: &&Notice| n.job.is_none() && n.message.is_none();
+    assert_eq!(news.iter().filter(gone).count(), 1);
+    l.exec("UPDATE message SET gone_at = NULL WHERE id = 4");
+    l.set(P, TOMORROW).unwrap().unwrap();
+    assert_eq!(waits(), 4, "the notice of the mail of the sender stays");
+    l.exec("UPDATE notice SET done_at = 1 WHERE message_id IS NOT NULL");
+    assert_eq!(waits(), 3, "the task, and a watch for each of two mails");
+    for watch in ["w-1", "w-2"] {
+        l.set(watch, TOMORROW).unwrap().unwrap();
+    }
+    assert_eq!(waits(), 1);
 }

@@ -408,8 +408,9 @@ pub enum JobCommand {
     /// what happened next.
     Run {
         id: String,
-        /// The agent: `claude-code`, `codex`, or an agent of `agents.toml`.
-        #[arg(long)]
+        /// The agent: `iris` (it needs your Anthropic API key),
+        /// `claude-code`, `codex`, or an agent of `agents.toml`.
+        #[arg(long, default_value = iris_agent::AGENT)]
         agent: String,
     },
     /// Stop the session of the job, and wait up to 15 seconds until each

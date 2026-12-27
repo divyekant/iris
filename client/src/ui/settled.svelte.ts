@@ -85,9 +85,12 @@ $effect.root(() => {
     for (const [page, { told, at, version, aside }] of Object.entries(answers)) {
       if (!at) continue;
       const old = known(at);
+      // With a brief, nobody reads or shows the list of the new senders.
+      if (known().brief) delete old.gate;
       // Only a list from after the answer can have a new question. An old list can have an older one than the page had.
       const fresh = Object.fromEntries(Object.entries(known()).filter(([name]) => !old[name as keyof typeof old]));
-      // A notice of a job has no version. The engine closes it with the answer, so one that is still there is about a new question.
+      // The notice of a job has its question too, so the row asks again also when the list of the questions does not load.
+      // The notice of an older engine has no version. The engine closes it with the answer, so it is about a new question.
       const next = version ? find(fresh, [page]) : undefined;
       const over = nav.page !== page && !(aside && old.brief) && !find(old, [page, ...told]);
       if ((next && next.version !== version) || over) delete answers[page];
