@@ -140,7 +140,11 @@ pages of the rules use. So the person reads the same words before and after.
   meanwhile, the page takes the new version and asks the person to look at the rule
   again. If the rule itself changed, the form shows what is different, and keeps the
   text of the person.
-- After the save, the page of the rule opens with "Iris follows it from now on".
+- After the save, the page of the rule opens and says when Iris follows it. It uses the
+  words of an accepted suggestion (`starts` in `rules.ts`): "Iris follows it from now
+  on", or, for a rule about a change while Iris only looks or is stopped, "Iris follows
+  it after you let Iris follow your rules" or "after you press Resume". A rule about the
+  brief counts at once in each case.
 
 ## Options not chosen
 
@@ -176,6 +180,7 @@ specification 2, section 6.2 allows. All other input gets a 400, and nothing cha
 | The answer is lost | The page reads the policy: for an edit, the rule has the new values; for an add, a new ID has them. Then it is saved. A second press with the old version gets a 409. | page test |
 | A crash during the write | As in specification 2, section 6.3: the old or the new policy, never a mix. | test of today |
 | Two presses | The button waits for the answer. | page test |
+| Iris only looks, is stopped, or does not know it | No text before or after the save says that a rule about a change counts now. | page test for each state |
 
 ## Impact
 
