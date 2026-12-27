@@ -100,6 +100,8 @@ async function follow(page) {
     page[name] = async (...how) => {
       // An empty page has no request of its own.
       if (how[0] === "about:blank") loads = true;
+      // The browser can tell of a request of the old page only after the new page came, and never of its end.
+      await page.still();
       const answer = await load(...how);
       await page.still();
       return answer;
