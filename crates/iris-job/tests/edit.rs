@@ -206,3 +206,25 @@ fn a_due_edit_after_an_answer_counts_also_when_the_clock_goes_back() {
     assert_eq!(iris_job::move_due(s, NOW + 116).unwrap().moved.len(), 1);
     assert!(iris_job::move_due(s, NOW + 117).unwrap().moved.is_empty());
 }
+
+/// Find reads the goal as it is now, also after an edit and for each job that the edit did not touch.
+#[test]
+fn a_search_finds_the_goal_that_the_person_last_wrote() {
+    let f = fixture("find");
+    let s = &f.store;
+    let find = |words: &str| -> Vec<i64> {
+        let query = iris_store::Query::parse(words).unwrap().words().unwrap();
+        let found = s.read(|c| Ok(iris_job::find_in(c, &query, 9).unwrap()));
+        found.unwrap().into_iter().map(|j| j.id).collect()
+    };
+    let job = create(s, "Book the dentist.", None, NOW).unwrap();
+    let other = create(s, "Pay the dentist.", None, NOW).unwrap();
+    assert_eq!(find("dentist"), [other, job]);
+    edit(s, job, "Book the plumber.", None, NOW + 1).unwrap();
+    assert_eq!(find("dentist"), [other]);
+    assert_eq!(find("plumber"), [job]);
+    assert_eq!(find("book"), [job]);
+    // A new due date with the same goal keeps the words.
+    edit(s, job, "Book the plumber.", Some(NOW + DAY), NOW + 2).unwrap();
+    assert_eq!(find("plumber"), [job]);
+}
