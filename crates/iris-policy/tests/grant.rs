@@ -170,6 +170,26 @@ fn the_grants_of_an_ended_job_go() {
         NOW,
     )
     .unwrap();
+    // The rules of the ended job are still in the policy. An edit changes
+    // only the rule of the job that works.
+    let rename = |rule: &Rule| {
+        let body = RuleBody {
+            name: "Another name".into(),
+            effect: rule.effect,
+            verbs: rule.verbs.clone(),
+            when: rule.when.clone(),
+        };
+        change(&store, version(&store), Change::Edit(rule.id, body), NOW).unwrap()
+    };
+    let all = store.read(active).unwrap().policy.rules;
+    for rule in &all {
+        let edited = rename(rule);
+        if rule.job == Some(id(ended)) {
+            assert_eq!(edited, Edited::Ended);
+        } else {
+            assert!(matches!(edited, Edited::Done { .. }), "{edited:?}");
+        }
+    }
     // A backup holds the lock: nothing goes now, no wait.
     let lock = store.backup_lock().unwrap();
     assert_eq!(end_grants(&store, NOW).unwrap(), 0);
