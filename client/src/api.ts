@@ -299,8 +299,11 @@ export type Action = {
 
 /** A part of a draft text, with the draft flags that its words gave (card R4-07). `source` is the mail of copied text. */
 export type Part = { text: string; flags?: string[]; source?: string };
-/** A recipient of a draft, with the flag `new_recipient` if the owner never wrote to the address. */
-export type Recipient = { address: string; flags?: string[] };
+/**
+ * A recipient of a draft, with the flag `new_recipient` if the owner never wrote to the address. `like`: the address that it can stand
+ * for by mistake, next to a flag only.
+ */
+export type Recipient = { address: string; flags?: string[]; like?: string };
 /** A file of a draft, as the review and the outbox show it. */
 export type FileView = { name: string; type: string; size: number };
 /** A file in the attachment folder of the engine (POST /api/attachments), with its name and type for a draft. */

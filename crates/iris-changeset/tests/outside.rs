@@ -770,3 +770,117 @@ fn property_random_thread_headers_give_the_model_flag() {
         }
     }
 }
+
+/// [`iris_changeset::alikes`] of a draft of the person: each recipient with
+/// the address that it looks like, and if it is new.
+fn alike(s: &Store, target: &str, to: &[&str], cc: &[&str]) -> Vec<(String, String, bool)> {
+    let (a, flags) = draft(s, &author(AuthorKind::Person, None), target, to, cc);
+    let found = s
+        .read(|c| {
+            let (account, content) = iris_changeset::action_content(c, a).unwrap().unwrap();
+            Ok(iris_changeset::alikes(c, a, &account, &content).unwrap())
+        })
+        .unwrap();
+    assert_eq!(
+        flags.iter().any(|f| f == "outside_thread"),
+        found.iter().any(|a| !a.new),
+        "{flags:?}"
+    );
+    if found.iter().any(|a| a.new) {
+        assert!(flags.iter().any(|f| f == "new_recipient"), "{flags:?}");
+    }
+    found
+        .into_iter()
+        .map(|a| (a.address, a.like, a.new))
+        .collect()
+}
+
+/// Issue 1261. The store of [`store`], and one more thread with your mail to
+/// these addresses, each with the name of its sender row.
+#[test]
+fn a_recipient_that_stands_for_another_address_says_which_one() {
+    let dir = TempDir::new("alike");
+    let s = store(&dir);
+    let known = [
+        ("priya@other.example", "Priya Shah"),
+        ("p.rao@example.org", "Priya Rao"),
+        ("sam@example.org", "Sam Stone"),
+        ("info@example.org", "Priya"),
+    ];
+    let to: Vec<&str> = known.iter().map(|(a, _)| *a).collect();
+    s.put_messages(
+        1,
+        &[NewMessage {
+            provider_id: "g5".into(),
+            labels: vec!["SENT".into()],
+            thread_provider_id: "gt5".into(),
+            internal_date: Some(2),
+            header: Header {
+                from_addr: Some(OWNER.into()),
+                to_addrs: Some(to.join(",")),
+                message_id_hdr: Some("<g5@x.org>".into()),
+                ..Default::default()
+            },
+            ..Default::default()
+        }],
+    )
+    .unwrap();
+    s.write(|tx| {
+        let mut all = known.to_vec();
+        all.extend([
+            ("priya@example.com", "Priya Shah"),
+            ("dan@example.com", "Dan"),
+        ]);
+        for (a, n) in all {
+            tx.execute(
+                "INSERT INTO sender(address, name, kind) VALUES (?1, ?2, 'person')
+                 ON CONFLICT(address) DO UPDATE SET name = excluded.name, kind = 'person'",
+                [a, n],
+            )?;
+            tx.execute(
+                "INSERT OR IGNORE INTO sender_evidence(message_id, address, rule, content_sha256)
+                 SELECT m.id, ?1, 'sent', m.content_sha256 FROM message m
+                 JOIN header h ON h.message_id = m.id
+                 WHERE instr(h.to_addrs, ?1) AND h.from_addr = ?2 AND m.provider_id <> 'g4'",
+                [a, OWNER],
+            )?;
+        }
+        Ok(())
+    })
+    .unwrap();
+    let hit = |a: &str, l: &str, new| vec![(a.to_string(), l.to_string(), new)];
+    let thread = "priya@example.com";
+    // An address that you never wrote to, in a reply and in a new mail.
+    assert_eq!(
+        alike(&s, "t-1", &["Pryia@example.com"], &[]),
+        hit("pryia@example.com", thread, true)
+    );
+    assert_eq!(
+        alike(&s, "a-1", &["dan@example.co"], &[]),
+        hit("dan@example.co", "dan@example.com", true)
+    );
+    assert_eq!(alike(&s, "a-1", &["x@nobody.example"], &[]), []);
+    // You wrote to it before, and it is the wrong one here: the same local
+    // part, or the same first name.
+    for wrong in ["priya@other.example", "p.rao@example.org"] {
+        assert_eq!(alike(&s, "t-1", &[wrong], &[]), hit(wrong, thread, false));
+        // The right one gets the mail too, so the other one is an addition.
+        assert_eq!(alike(&s, "t-1", &[thread], &[wrong]), []);
+        // A new mail has no conversation.
+        assert_eq!(alike(&s, "a-1", &[wrong], &[]), []);
+    }
+    // Another person, a role, a person of the conversation, and you.
+    for right in [
+        "sam@example.org",
+        "info@example.org",
+        "cara@example.net",
+        CC_ONLY,
+        OWNER,
+    ] {
+        let got = alike(&s, "t-1", &[right], &[]);
+        assert!(
+            got.iter().all(|(_, _, new)| *new && right == CC_ONLY),
+            "{right} {got:?}"
+        );
+    }
+}

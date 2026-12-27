@@ -171,6 +171,26 @@ test("a warning about a new address names and marks the address that the engine 
   page.destroy();
 });
 
+test("a warning says which address the person can have meant, for a new address and for a known one", async () => {
+  engine.start = { ...START, cc: ["lena@acme.example", "dana@acme.exampel"] };
+  const page = await open();
+  page.words("Hi Dana");
+  const answer = (body) => (engine.write = () => [409, { error: "Look at the warnings.", ...body }]);
+  const marked = () => [...page.target.querySelectorAll(".look")].map((x) => x.title);
+  answer({ flags: ["new_recipient"], new_recipients: ["lena@acme.example", "dana@acme.exampel"], alike: [{ address: "dana@acme.exampel", like: "dana@acme.example" }] });
+  await page.press("Send");
+  await page.says("You never wrote to dana@acme.exampel and lena@acme.example. dana@acme.exampel looks like dana@acme.example. If this is right, press Send again.");
+  await page.press("Add people");
+  assert.deepEqual(marked().sort(), ["dana@acme.exampel", "lena@acme.example"]);
+  // The person wrote to Lena before, and the Lena of the conversation has another address.
+  answer({ flags: ["outside_thread"], new_recipients: [], alike: [{ address: "lena@acme.example", like: "lena@ortiz.example" }] });
+  page.words("Hi Dana and Lena");
+  await page.press("Send");
+  await page.says("lena@acme.example is not in this conversation, but lena@ortiz.example is. If this is right, press Send again.");
+  assert.deepEqual(marked(), ["lena@acme.example"]);
+  page.destroy();
+});
+
 test("the warnings of the engine stand over the words, and only the next press sends them", async () => {
   const page = await open();
   page.words("The offer is 400 EUR.");

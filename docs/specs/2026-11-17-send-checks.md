@@ -24,8 +24,9 @@ its flag before the send.
 
 ## Not in scope
 
-- `outside_thread`: it needs the session of release 4 ("after the session
-  read external mail"). No action gets it in this card.
+- `outside_thread` for an agent that read external mail:
+  `docs/specs/2026-11-17-hostile-input-limits.md`. Section 5 gives the flag for
+  a recipient that can stand for another one.
 - A new screen, a new flag name or a reason text for each flag. The flag
   names exist (schema `$defs/flag`). Only the words of `money` and `date`
   change (section 2).
@@ -112,8 +113,65 @@ warnings of the draft changed after the approval.", and no call goes out.
 the new flags. A flag that went away (for example, the owner wrote to the
 address in the meantime) does not deny the send.
 
+### 5. A recipient that stands for another one
+
+A person can choose the wrong address: a typing error, a second address of the
+same person, or another person with the same first name (issue #1261). The engine
+then names the address that the person can have meant.
+`iris_changeset::alikes` gives each such recipient. The other address gets no
+copy of the mail, and it is not an address of yours. Two cases:
+
+| Recipient | Other address | Flag |
+|---|---|---|
+| You never wrote to it | One that you wrote to, or one of the conversation, that it **looks like** | `new_recipient`, as in section 2. The other address is only more information. |
+| You wrote to it, and it is not in the conversation | One of the conversation that it looks like, or that has the same local part, or a name with the same first word | `outside_thread`, also for a person and for an agent with a job |
+
+Two addresses **look like** each other (`iris_senders::looks_like`) when one of
+these is true:
+
+- The local parts are equal, and the domains have the same name (`acme.co` and
+  `acme.com`), are near copies (`near_copy`), or have names of 4 characters or
+  more that differ by one edit. One edit is one character more, less or other,
+  or two characters that change places.
+- The domains are equal, and the local parts differ only by a dot, a hyphen, an
+  underscore or look-alike characters, or by one edit when they have 5
+  characters or more. A difference only in the digits is a series (`team1`,
+  `team2`) and does not count.
+
+The local part of a role (`info`, `sales`, `support` and others) never counts as
+equal, because many domains have it. The first word of a name counts only for a
+sender of the kind `person`.
+
+The **conversation** is each address in From, To and Cc of a live message of the
+threads of the action. It is wider than the thread addresses of the hostile
+input spec, because the person sees all of them. A new mail has no conversation,
+so it gets only the first case.
+
+The check of the write view gives the pairs with the 409 (write spec, section
+2). `GET /api/changesets/{id}/drafts` gives `like` on a recipient with a flag.
+
+The rule was measured on the synthetic mailbox before it was turned on
+(`crates/iris-changeset/tests/alike.rs`):
+
+| Recipient | Warnings |
+|---|---|
+| 935 addresses of other mailboxes that you never wrote to, each one right | 0 |
+| 645 addresses with one typing error or another end of the domain | 645 |
+| 3,210 pairs of a conversation and a known person who is not in it | 5 (0.2 %): each pair has the same first name |
+
+The test fails if more than 1 % of the first row or 2 % of the third row get the
+warning, or less than 99 % of the second row.
+
+The names of this mailbox are invented. In a real mailbox, more people have the
+same first name, so the third row can be higher there. A wrong warning costs one
+more press.
+
 ## Options not chosen
 
+- A new flag for these recipients: it needs a new version of the open model and
+  a migration, and the two flags say the same thing already.
+- A warning for each known person who is not in the conversation: a person adds
+  people to a conversation on purpose, so most of these warnings are wrong.
 - The model for `money` and `date`: it costs a call for each draft, needs a
   budget, and gives a different answer for the same text. Fixed rules are
   the same each time and cost nothing. A false flag costs the person one
@@ -146,6 +204,10 @@ at most 256 KiB, at most 50 addresses).
 | A reply to a parent with no subject in the mirror (not understood), whose subject at Gmail adds a flag | The apply denies the draft; no `drafts.create` | `a_reply_subject_with_a_new_warning_denies_the_draft` |
 | A `draft` row whose JSON `content` differs from its raw bytes, or whose raw bytes do not hash to the row hash | Flags from the raw bytes; submit denies a send with no checked content | `submit_flags_a_draft_and_its_send` |
 | The full-text query fails (a store error) | Submit fails with the error; no action changes | the store error path of submit |
+
+| A recipient that looks like two addresses | The first one in the conversation, newest mail first, else one that you wrote to | `a_recipient_that_stands_for_another_address_says_which_one` |
+| The person adds a second address, and the one that it looks like gets the mail too | No warning | same test |
+| An address that is not valid, or has no `@` | `looks_like` is false | `an_address_that_a_person_takes_for_another_one_looks_like_it` |
 
 ## Impact
 

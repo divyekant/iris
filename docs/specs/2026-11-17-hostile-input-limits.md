@@ -108,7 +108,9 @@ stored raw bytes of the draft of a `send`.
 Submit (`iris_changeset::submit_in`) adds `outside_thread` to a `draft` or a
 `send` action when the changeset author is marked
 (`iris_changeset::marked_in`) and the content has an outside address
-(`iris_changeset::outside_marks` is not empty). An address is in the
+(`iris_changeset::outside_marks` is not empty). An author with no mark gets the
+flag only for a recipient that can stand for another one (send checks spec,
+section 5). An address is in the
 thread only if it is the From of a live thread message, or it is in To or
 Cc of a live thread message that you sent (label `SENT`, and not a draft or a copy:
 `iris_store::draft_or_copy!`).
