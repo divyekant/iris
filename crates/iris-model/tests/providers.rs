@@ -116,10 +116,7 @@ fn setup(p: Provider, answers: Vec<Answer>) -> (Client, Arc<Fake>) {
         api_key: Some(ApiKey::new(KEY)),
         max_tokens: 1000,
         timeout: Duration::from_secs(10),
-        price: Some(Price {
-            input_micro_usd_per_mtok: 4_000_000,
-            output_micro_usd_per_mtok: 20_000_000,
-        }),
+        price: Some(Price::new("model-from-config", 4_000_000, 20_000_000)),
     });
     (client, fake)
 }
@@ -639,10 +636,7 @@ fn the_model_check_asks_for_that_model_only() {
 fn a_price_is_known_for_an_exact_id_only() {
     assert_eq!(
         known_price("claude-opus-5-6"),
-        Some(Price {
-            input_micro_usd_per_mtok: 4_000_000,
-            output_micro_usd_per_mtok: 20_000_000,
-        })
+        Some(Price::new("claude-opus-5-6", 4_000_000, 20_000_000))
     );
     for other in ["", "claude-opus-5", "claude-opus-5-6-fast", "opus"] {
         assert_eq!(known_price(other), None, "{other}");
