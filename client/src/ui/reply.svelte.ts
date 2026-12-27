@@ -263,8 +263,9 @@ export class Reply implements Mailed {
     if (this.#theirs) return "This draft has other words in another place. If you press Send, your words here take their place.";
     if (this.#newer) return `A new mail came into this conversation. Read it${same(this.people.to.list, this.start?.to ?? []) ? "" : ", and look who gets yours,"} before you send.`;
     if (this.#part) return "Iris has only To and the words of this mail. If it had Cc, Bcc or files, add them again.";
-    const mails = (this.start?.conversation ?? []).map((m) => m.text ?? "");
     const { text, was } = this.#wrote ?? { text: "", was: "" };
+    if (!text) return "";
+    const mails = (this.start?.conversation ?? []).map((m) => m.text ?? "");
     // The person can write such a day in another way. It is still a day of Iris.
     const days = newDays(this.#body, [...mails, was]).filter((day) => !newDays(day, [text]).length);
     if (!days.length) return "";
