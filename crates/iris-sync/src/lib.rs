@@ -920,13 +920,14 @@ fn apply(
         // `read_left` reads it after the last page.
         Change::Left(_) => return Ok(()),
     };
-    // The row of a message that the mirror has. `wait` is true for one that it
-    // does not have, with a try in the last hour.
+    // The row of a message whose labels the mirror has: it is fetched, or it was
+    // and verify could not repair its file. `wait` is true for a message that
+    // the mirror does not have, with a try in the last hour.
     let (row, wait): (Option<i64>, bool) = store.read(|c| {
         Ok(c.query_row(
             &format!(
-                "SELECT iif(m.fetched_at IS NULL, NULL, m.id),
-                   m.fetched_at IS NULL AND NOT {NOT_TRIED}
+                "SELECT iif(m.fetched_at IS NULL AND (m.content_sha256 IS NULL OR {NOT_TRIED}),
+                   NULL, m.id), NOT {NOT_TRIED}
                  FROM message m WHERE m.account_id = ?3 AND m.provider_id = ?4"
             ),
             params![now_ms(), MISSING_EVERY_MS, account, m.id],
@@ -935,11 +936,11 @@ fn apply(
         .optional()?
         .unwrap_or_default())
     })?;
-    if wait {
-        // The next try gets the labels of its time.
-        return Ok(());
-    }
     let Some(row) = row else {
+        if wait {
+            // The next try gets the labels of its time.
+            return Ok(());
+        }
         // The mirror does not have the message: fetch it, with the labels of now.
         return match fetch_one(store, mail, token, &m.id, &m.thread_id)? {
             Fetched::Message(msg) => {
@@ -1475,14 +1476,12 @@ fn fetch_chunk(
 
 /// True if `e`, the error of a raw read, is of this message and not of the
 /// provider or the network: the provider still answers another call. A
-/// refused token, a missing permission, a rate limit, a server error (HTTP
-/// 5xx) and an error of the local disk are never of one message.
+/// refused token, a missing permission (HTTP 403), a rate limit, a server
+/// error (HTTP 5xx) and an error of the local disk are never of one message.
 fn of_one_message(mail: &dyn Provider, token: &str, e: &iris_provider::Error) -> bool {
     use iris_provider::Error as E;
     let can_be = match e {
-        E::Api { status, .. } => {
-            (400..500).contains(status) && *status != 429 && !e.is_scope_refusal()
-        }
+        E::Api { status, .. } => (400..500).contains(status) && ![403, 429].contains(status),
         E::Transport(_) => true,
         _ => false,
     };
@@ -1775,7 +1774,6 @@ mod tests {
             (vec![api(400, "")], false, "failed"),
             (vec![E::Decode(String::new())], false, "failed"),
             (vec![api(410, "")], true, "failed"),
-            (vec![api(403, "ErrorAccessDenied")], true, "failed"),
             (vec![api(410, "")], false, "stop"),
             // A short stop of the network costs one more try, and not an hour.
             (vec![cut()], true, "message"),
@@ -1786,7 +1784,8 @@ mod tests {
             (vec![cut(), E::Unauthorized], true, "stop"),
             (vec![api(429, "")], true, "stop"),
             (vec![api(503, "")], true, "stop"),
-            (vec![api(403, "insufficientPermissions")], true, "stop"),
+            // Mail access can go away while the profile still answers.
+            (vec![api(403, "ErrorAccessDenied")], true, "stop"),
             (vec![full()], true, "stop"),
         ] {
             let case = format!("{raw:?} {up}");

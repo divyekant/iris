@@ -232,8 +232,12 @@ fn a_repair_fetch_that_fails_is_reported_as_not_repaired() {
     // until a sync gets it.
     assert_eq!((missing(&store), released(&store)), (1, 1));
     let gmail = client(fake.base_url());
-    // The repair was a try, so the next one comes after an hour.
+    // The repair was a try, so the next one comes after an hour. The mirror
+    // still follows the labels of the message.
+    assert!(fake.modify_labels(&id, &["STARRED"], &["INBOX"]));
     assert_eq!(sync(&store, &gmail, account, TOKEN).unwrap().fetched, 0);
+    assert_eq!(missing(&store), 1);
+    assert_eq!(mirror_state(&store), fake_state(&fake));
     store
         .write(|tx| {
             tx.execute("UPDATE missing_try SET tried_at = tried_at - 3600001", [])?;
