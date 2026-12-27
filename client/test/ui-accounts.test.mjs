@@ -390,15 +390,22 @@ test("an Outlook account starts when the ID is complete, and one directory has i
     ["sign-ins", { provider: "outlook", client_id: app, tenant: directory }],
   ];
   assert.deepEqual(page.sent, all);
-  // The command has all that you typed.
-  await pane(page, "Use a command instead").click();
-  await page.getByText(`iris account add-outlook --tenant=${directory} ${app}`).waitFor();
-  await pane(page, "Do it in this page instead").click();
   // A look at another page starts nothing again.
   await row(page, /^Time zone/).click();
   await row(page, /^Add an account/).click();
   await link(page, "Sign in at Microsoft").waitFor();
   assert.deepEqual(page.sent, all);
+  // The command has all that you typed. It has its own sign-in, so the one of the page ends, and none starts beside it.
+  await pane(page, "Use a command instead").click();
+  await page.getByText(`iris account add-outlook --tenant=${directory} ${app}`).waitFor();
+  all.push(["sign-ins/s2/cancel", {}]);
+  await page.getByLabel("The ID from Microsoft").fill(app.slice(0, -1));
+  await page.getByLabel("The ID from Microsoft").fill(app);
+  await page.still();
+  assert.deepEqual(page.sent, all);
+  await pane(page, "Do it in this page instead").click();
+  await link(page, "Sign in at Microsoft").waitFor();
+  assert.deepEqual(page.sent, [...all, all[2]]);
   await page.close();
 });
 
