@@ -45,11 +45,13 @@
     void google.start(text.then((client) => ({ provider: "gmail", client })));
   }
 
-  // The sign-in starts when the ID is complete, so that the button has its address before the press.
+  // The sign-in starts when the ID is complete, so that the button has its address before the press. The command has its own
+  // sign-in, so there is none in the page beside it.
   const tenant = $derived(typed.tenant?.trim() ?? "");
-  const ready = $derived(isId(typed.id) && (!tenant || isId(tenant)) ? `${typed.id?.trim()} ${tenant}` : "");
+  const ready = $derived(!terminal && isId(typed.id) && (!tenant || isId(tenant)) ? `${typed.id?.trim()} ${tenant}` : "");
   let one = $state(!!untrack(() => tenant));
-  let sent = untrack(() => (microsoft.at ? ready : ""));
+  // `undefined`: a sign-in of before waits, and nothing here needs it.
+  let sent = untrack(() => (microsoft.at ? ready || undefined : ""));
   const register = () => void microsoft.start({ provider: "outlook", client_id: typed.id.trim(), ...(tenant && { tenant }) });
   $effect(() => {
     if (value !== "outlook" || ready === sent) return;
