@@ -396,6 +396,8 @@ fn end(c: &Connection, account: i64) -> Result<()> {
         "DELETE FROM label WHERE account_id = ?1",
         "DELETE FROM sync_log WHERE account_id = ?1",
         "DELETE FROM sync_seen WHERE account_id = ?1",
+        "DELETE FROM first_copy WHERE account_id = ?1",
+        "DELETE FROM message_past WHERE account_id = ?1",
     ] {
         c.execute(sql, [account])?;
     }

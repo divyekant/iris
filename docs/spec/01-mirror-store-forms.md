@@ -184,7 +184,9 @@ When Gmail deletes a message for good, the mirror must follow. The engine:
    (section 5.3), and deletes its `header`, `body` and search text. The
    message row stays as a tombstone (`gone_at` set, `content_sha256` empty)
    while an item cites it in `item_source`. The engine deletes the tombstone
-   when no item cites it.
+   when no item cites it. The table `message_past` then keeps the row ID, the
+   provider ID, the thread and the date, so a message that comes back gets its
+   old row ID. It keeps no content, and no row for a draft.
 
 An item keeps each of its sources when a source message is gone. A source
 that cites a tombstone is still a valid source, so the origin source of an
@@ -540,6 +542,8 @@ Times are integers: milliseconds since the Unix epoch, UTC.
 | `thing_fts`, `job_fts` | FTS5 tables with no content (`content = ''`): `thing_fts(title, who)` with the row ID of the `item`, `job_fts(goal)` with the row ID of the `job` | Migration 86 (issue 1293): the words of the things and the jobs, for the search of Find (section 5.6). Triggers on `item` and `job` keep them current. |
 | `changeset_withdrawal` | `changeset_id` INTEGER PK, `at` INTEGER | Migration 87 (`docs/specs/2026-12-27-ways-back.md`): the time of each withdraw. The trigger `changeset_withdrawal_add` writes it. |
 | `matter_answer` | `decision` INTEGER PK, `members` TEXT | Migration 87 (`docs/specs/2026-12-27-ways-back.md`): the members of a proposal (a JSON array of item IDs) at the answer of the person. The trigger `matter_answer_add` writes it. It goes with its `matter_decision` row. |
+| `first_copy` | `account_id` INTEGER PK, `last_row` INTEGER | Migration 88 (`docs/specs/2026-11-17-write.md`, section 5): the largest `message.id` when the first copy of the mailbox ended (`account.mirror_ready_at`), or 0 for an empty mailbox. For a mailbox from before the migration, it is the largest ID at the migration. A trigger writes it, and no later sync changes it. A mail with a larger ID came after the first copy. |
+| `message_past` | `id` INTEGER PK, `account_id` INTEGER, `thread_id` INTEGER, `provider_id` TEXT, `internal_date` INTEGER | Migration 88 (`docs/specs/2026-11-17-write.md`, section 5): the place of a mail whose row the cleanup deleted. The order of the row IDs is the order in which the mails came the first time. When the mail comes back, it gets its old ID, and this row stays. A draft has no row here. The rows go with the account. |
 | `model_setting` | `id` INTEGER PK (one row), `version` INTEGER, `provider` TEXT, `base_url` TEXT, `model` TEXT, `price_in`, `price_out`, `api_key` BLOB (encrypted), `max_tokens`, `timeout_s`, `budget_micro_usd` | The model of understanding, and the budget that the person approved for paid runs (`docs/specs/2026-11-16-cost-control.md`). |
 
 The `message`, `thread`, `sender` and `item` tables use `INTEGER PRIMARY KEY

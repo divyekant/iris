@@ -2165,9 +2165,18 @@ async fn get_draft(State(s): State<Arc<Store>>, Path(id): Path<String>) -> Resul
     })
 }
 
+#[derive(Deserialize)]
+struct ReplyQuery {
+    since: Option<String>,
+}
+
 /// The start values of a reply in a thread (`t-N`), section 5.
-async fn get_reply(State(s): State<Arc<Store>>, Path(id): Path<String>) -> Result<Response> {
-    Ok(match write::reply(&s, &id)? {
+async fn get_reply(
+    State(s): State<Arc<Store>>,
+    Path(id): Path<String>,
+    q: std::result::Result<Query<ReplyQuery>, QueryRejection>,
+) -> Result<Response> {
+    Ok(match write::reply(&s, &id, query(q)?.since.as_deref())? {
         Some(v) => Json(v).into_response(),
         None => not_found(),
     })

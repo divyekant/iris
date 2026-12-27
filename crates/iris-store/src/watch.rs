@@ -173,16 +173,20 @@ fn with_room<T>(tx: &rusqlite::Connection, step: impl FnOnce() -> Result<T>) -> 
 const DONE_ELSEWHERE: &str = "EXISTS (SELECT 1 FROM mail_done d
     WHERE d.message_id = watch.message_id AND d.at IS NOT watch.removed_at)";
 
-/// True if [`Store::restore_watch`] can bring the watch back now: it did not
-/// wait and does not wait after it, or fewer than [`WAIT_MAX`] watches wait. `None` if there is no such
-/// watch.
+/// True if [`Store::restore_watch`] can bring the watch back now: no more than [`WAIT_MAX`] watches
+/// wait after it. It counts each watch that comes back with this one ([`reopen_mail`]): these
+/// wait when their mail is not safe now. `None` if there is no such watch.
 pub fn can_restore_watch(c: &rusqlite::Connection, id: i64) -> Result<Option<bool>> {
     Ok(c.query_row(
         &format!(
-            "SELECT removed_at IS NULL OR ({} AND NOT {DONE_ELSEWHERE})
-                 OR (SELECT count(*) FROM watch WHERE {WAITS}) < ?2
-               FROM watch WHERE id = ?1",
-            safe_match!()
+            "SELECT removed_at IS NULL OR more = 0
+                 OR (SELECT count(*) FROM watch WHERE {WAITS}) + more <= ?2
+               FROM (SELECT removed_at, CASE WHEN {safe} THEN {DONE_ELSEWHERE}
+                       ELSE 1 + (SELECT count(*) FROM watch w WHERE w.id != watch.id
+                          AND w.message_id = watch.message_id AND w.removed_at = watch.removed_at)
+                       END AS more
+                       FROM watch WHERE id = ?1)",
+            safe = safe_match!()
         ),
         [id, WAIT_MAX],
         |r| r.get(0),
@@ -273,9 +277,12 @@ impl Store {
                 return Ok(id);
             }
             check_room(tx)?;
+            // The largest row ID that a message had until now. The cleanup can delete that
+            // message, and it gets the same ID when it comes back (`message_past`).
             tx.execute(
                 "INSERT INTO watch(text, created_at, after_message, search)
-                 VALUES (?1, ?2, (SELECT coalesce(max(id), 0) FROM message), ?3)",
+                 VALUES (?1, ?2,
+                   coalesce((SELECT seq FROM sqlite_sequence WHERE name = 'message'), 0), ?3)",
                 params![text, now_ms, number],
             )?;
             let id = tx.last_insert_rowid();

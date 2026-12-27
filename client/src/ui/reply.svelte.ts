@@ -886,7 +886,15 @@ const around = () => ({ outbox: live<Outbox>("outbox", 30_000), status: live<Sta
  * person who is late. `draft`: a draft of a reply that the person opens.
  */
 export function replyTo(thread: string, { remind = false, every = 2000, draft }: { remind?: boolean; every?: number; draft?: DraftContent } = {}): Reply {
-  const start = live<ReplyStart>(`threads/${thread}/reply`);
+  const path = `threads/${thread}/reply`;
+  // A mail that came late stays on this page, also after the person answered the conversation here. So each read after the
+  // first one asks for the mails since the page opened. A page that opens later starts at that answer.
+  let since: string | undefined;
+  const start = live<ReplyStart>(path, 0, async () => {
+    const got = await get<ReplyStart>(path + (since ? `?since=${since}` : ""));
+    since ??= got?.since;
+    return got;
+  });
   return seat(draft ? writePlace(draft.draft) : placeOf(thread, remind), every, { start, ...around() }, () => new Reply(thread, remind, draft), () => start.data);
 }
 

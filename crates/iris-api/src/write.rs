@@ -620,6 +620,10 @@ pub const PARENT_TEXT: usize = 600;
 /// of the older mails.
 pub const CONVERSATION: usize = 20;
 
+/// The most late mails that the conversation has more than these. Each person can send mail
+/// with an old date, so the answer needs a limit.
+pub const LATE: usize = 100;
+
 /// The most characters of the text of one mail of the conversation. The
 /// mail view shows the full text.
 pub const MAIL_TEXT: usize = 4000;
@@ -684,33 +688,93 @@ pub(crate) fn unseen_mail(c: &Connection, item: i64, seen: &[i64]) -> iris_store
     )?)
 }
 
+/// The mail that the person had when they last answered the conversation of the
+/// thread: the mark of their last Done or Later. Their own mail is no such answer: they can
+/// write it in another program that shows no late mail. With no answer, the first mail that
+/// came, also when it is gone or its row is deleted: then each late mail shows, because nothing says that the person saw it.
+/// The rows of the store only grow, so a mail with a larger one came later,
+/// with any date.
+fn last_seen(c: &Connection, thread: i64) -> rusqlite::Result<i64> {
+    c.query_row(
+        "SELECT coalesce(
+           (SELECT max(l.mark) FROM later l
+              JOIN item_source s ON s.item_id = l.row_id AND s.role = 'origin'
+              JOIN message o ON o.id = s.message_id AND o.thread_id = ?1
+             WHERE l.kind = 'v'),
+           (SELECT min(id) FROM (SELECT id FROM message WHERE thread_id = ?1
+              UNION ALL SELECT id FROM message_past WHERE thread_id = ?1)), 0)",
+        [thread],
+        |r| r.get(0),
+    )
+}
+
+/// The mail `m` has the label `SENT`: the person wrote it.
+const SENT: &str = "EXISTS (SELECT 1 FROM message_label ml JOIN label l ON l.id = ml.label_id
+     WHERE ml.message_id = m.id AND l.provider_id = 'SENT')";
+
 /// The conversation above the reply form: the newest [`CONVERSATION`]
-/// answerable mails of the thread, oldest first, and the count of the older
-/// ones. The last mail is the parent. Mail text is data: the client shows it
-/// as text.
-fn conversation(c: &Connection, thread: i64) -> rusqlite::Result<(Vec<Value>, i64)> {
+/// answerable mails of the thread by their date, oldest first, and the count of the
+/// ones that it leaves out. The last mail is the parent. Mail text is data: the client
+/// shows it as text.
+///
+/// A mail can come late, with a date before mails that are here already (issue #1367).
+/// Then it is not one of the newest. So the conversation also has the late mails
+/// that came after the row `since`, with `late`: the [`LATE`] that came last. The first
+/// copy of a mailbox brings old mails after new ones, and none of these is late: each one has
+/// a row up to `first_copy.last_row`. The order of the rows is the order in
+/// which the mails came the first time. So a mail that Iris loads again, or that was gone and
+/// comes back, is not late. And a late mail stays late when the newer one that came before it
+/// goes away, also after the cleanup deleted its row (`message_past`). A mail that another program
+/// moved in an IMAP mailbox gets a new row, so a mail with the `Message-ID` of an earlier row is
+/// not late.
+fn conversation(c: &Connection, thread: i64, since: i64) -> rusqlite::Result<(Vec<Value>, i64)> {
     let answerable = answerable();
     let total: i64 = c.query_row(&format!("SELECT count(*) {answerable}"), [thread], |r| {
         r.get(0)
     })?;
     let mut st = c.prepare(&format!(
-        "SELECT m.id, EXISTS (SELECT 1 FROM message_label ml JOIN label l ON l.id = ml.label_id
-                              WHERE ml.message_id = m.id AND l.provider_id = 'SENT'),
-                {}
-         {answerable} ORDER BY m.internal_date DESC, m.id DESC LIMIT ?2",
+        "WITH came AS (
+           SELECT m.id, m.internal_date AS at,
+                  (SELECT h.message_id_hdr FROM header h WHERE h.message_id = m.id) AS name
+             FROM message m WHERE m.thread_id = ?1 AND NOT {}
+           UNION ALL SELECT p.id, p.internal_date, NULL FROM message_past p
+            WHERE p.thread_id = ?1 AND NOT EXISTS (SELECT 1 FROM message o WHERE o.id = p.id)),
+         -- One pass over the thread: the newest date before each mail, and the copies of a mail.
+         came_late AS MATERIALIZED (
+           SELECT id FROM (
+             SELECT id, at, name, row_number() OVER (PARTITION BY name ORDER BY id) AS copy,
+                    max(at) OVER (ORDER BY id ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING)
+                      AS newest FROM came)
+            WHERE newest > at AND (name IS NULL OR copy = 1)),
+         mail AS MATERIALIZED (
+           SELECT m.id, m.internal_date AS at, {SENT} AS sent,
+                  m.id > ?3 AND NOT {SENT}
+                  AND EXISTS (SELECT 1 FROM first_copy f
+                    WHERE f.account_id = m.account_id AND f.last_row < m.id)
+                  AND m.id IN (SELECT id FROM came_late) AS late
+           {answerable})
+         SELECT m.id, mail.sent, {}, mail.late FROM mail JOIN message m ON m.id = mail.id
+          WHERE m.id IN (SELECT id FROM mail ORDER BY at DESC, id DESC LIMIT ?2)
+             OR m.id IN (SELECT id FROM mail WHERE late ORDER BY id DESC LIMIT ?4)
+          ORDER BY mail.at, m.id",
+        iris_store::draft_or_copy!("m"),
         iris_store::may_be_hostile!()
     ))?;
     let rows = st
-        .query_map(rusqlite::params![thread, CONVERSATION as i64], |r| {
-            Ok((
-                r.get::<_, i64>(0)?,
-                r.get::<_, bool>(1)?,
-                r.get::<_, bool>(2)?,
-            ))
-        })?
+        .query_map(
+            rusqlite::params![thread, CONVERSATION as i64, since, LATE as i64],
+            |r| {
+                Ok((
+                    r.get::<_, i64>(0)?,
+                    r.get::<_, bool>(1)?,
+                    r.get::<_, bool>(2)?,
+                    r.get::<_, bool>(3)?,
+                ))
+            },
+        )?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     let mut out = Vec::with_capacity(rows.len());
-    for (row, you, marked) in rows.into_iter().rev() {
+    for (row, you, marked, late) in rows {
         let Some(m) = message_in(c, row)? else {
             continue;
         };
@@ -729,21 +793,31 @@ fn conversation(c: &Connection, thread: i64) -> rusqlite::Result<(Vec<Value>, i6
             "text": text.map(|t| cut(t, MAIL_TEXT)),
             "cut": text.is_some_and(|t| t.chars().nth(MAIL_TEXT).is_some()),
         }));
+        if late {
+            out.last_mut().expect("the mail of now")["late"] = json!(true);
+        }
     }
     let earlier = total - out.len() as i64;
     Ok((out, earlier.max(0)))
 }
 
 /// The start values of a reply in the thread `t-N` (section 5). `None` if
-/// the thread does not exist. [`Error::Conflict`] if it has no parent.
-pub fn reply(store: &Store, thread: &str) -> Result<Option<Value>> {
+/// the thread does not exist. [`Error::Conflict`] if it has no parent. `since` is the
+/// `since` of the first answer that the page got: a mail that came late after it is in
+/// each answer, also when the person answered the conversation in between.
+pub fn reply(store: &Store, thread: &str, since: Option<&str>) -> Result<Option<Value>> {
     let Some((Kind::Thread, row)) = parse_id(thread) else {
         return Ok(None);
+    };
+    let since = match since.map(|id| (id, parse_id(id))) {
+        None => None,
+        Some((_, Some((Kind::Message, row)))) => Some(row),
+        Some((id, _)) => return Err(Error::Query(format!("since {id} is not a message"))),
     };
     store
         .read(|conn| {
             let tx = conn.unchecked_transaction()?;
-            let v = reply_in(store, &tx, row);
+            let v = reply_in(store, &tx, row, since);
             tx.finish()?;
             Ok(v)
         })
@@ -766,7 +840,12 @@ fn head_reply_to(store: &Store, sha: &str) -> std::io::Result<Option<String>> {
     Ok((!h.reply_to.is_empty()).then(|| h.reply_to.join(",")))
 }
 
-fn reply_in(store: &Store, c: &Connection, thread: i64) -> Result<Option<Value>> {
+fn reply_in(
+    store: &Store,
+    c: &Connection,
+    thread: i64,
+    since: Option<i64>,
+) -> Result<Option<Value>> {
     let exists: bool = c
         .query_row(
             "SELECT EXISTS (SELECT 1 FROM thread WHERE id = ?1)",
@@ -883,7 +962,11 @@ fn reply_in(store: &Store, c: &Connection, thread: i64) -> Result<Option<Value>>
         .filter(|a| seen.insert(a.to_lowercase()))
         .collect();
     let text = m.text.as_deref().map(|t| cut(t, PARENT_TEXT));
-    let (mails, earlier) = conversation(c, thread).map_err(iris_store::Error::from)?;
+    let since = match since {
+        Some(row) => row,
+        None => last_seen(c, thread).map_err(iris_store::Error::from)?,
+    };
+    let (mails, earlier) = conversation(c, thread, since).map_err(iris_store::Error::from)?;
     Ok(Some(json!({
         "account": format_id(Kind::Account, account),
         "parent": {
@@ -899,6 +982,7 @@ fn reply_in(store: &Store, c: &Connection, thread: i64) -> Result<Option<Value>>
         "topic": subject.unwrap_or_default(),
         "conversation": mails,
         "earlier": earlier,
+        "since": format_id(Kind::Message, since),
     })))
 }
 

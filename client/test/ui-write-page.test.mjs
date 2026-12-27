@@ -107,3 +107,25 @@ for (const [name, options] of [["desktop", DESKTOP], ["phone", PHONE]]) {
     await page.close();
   });
 }
+
+test("a mail that came late with an old date is open on the page of a reply too, and says why", async () => {
+  const page = await start(DESKTOP, "#/settings");
+  let danger = false;
+  await page.route("**/api/threads/t-8841/reply*", async (route) => {
+    const body = await (await route.fetch()).json();
+    const mail = { ...body.conversation[0], hostile: false, you: false };
+    const conversation = [{ ...mail, id: "m-300", text: "The late words", late: true, hostile: danger }, ...Array.from({ length: 9 }, (_, i) => ({ ...mail, id: `m-${200 + i}`, text: `Mail ${i + 1}` }))];
+    await route.fulfill({ json: { ...body, conversation } });
+  });
+  const why = page.getByText("This mail came later than its date says.");
+  await page.evaluate(() => (location.hash = "#/brief/write/t-8841"));
+  await button(page, "Show 6 older mails").waitFor();
+  await page.locator('[data-mail="m-300"]').getByText("The late words").waitFor();
+  assert.equal(await why.count(), 1);
+  // A dangerous mail does not open by itself.
+  danger = true;
+  await page.reload();
+  await button(page, "Show 7 older mails").waitFor();
+  assert.equal(await why.count(), 0);
+  await page.close();
+});
