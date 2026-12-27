@@ -484,6 +484,46 @@ const itemPage = (list: Item[], next: string | null = null) => ({
   })),
 });
 
+/** GET /api/lists/{name}: the shelves of a full list, by the rules of the engine (`crates/iris-api/src/lists.rs`). */
+function fullList(name: string, rows: number[]) {
+  const all = [...items, alexNotes, aside, ...earlier];
+  const { mailed } = itemPage(all);
+  const bundles = briefNow().bundles ?? [];
+  const now = Date.now();
+  const of = (form: string, ...status: string[]) => all.filter((i) => i.form === form && status.includes(i.status));
+  const at = (day?: string | null) => (day ? Date.parse(day) : Infinity);
+  const newest = (a: Item, b: Item) => at(b.latest?.at ?? mailed[b.id]) - at(a.latest?.at ?? mailed[a.id]);
+  const first = (day: (i: Item) => number) => (a: Item, b: Item) => (day(a) === day(b) ? newest(a, b) : day(a) - day(b));
+  const due = first((i) => at(i.due?.at ?? i.due?.date));
+  const over = (i: Item) => at(i.expires) <= now;
+  const week = (i: Item) => at(mailed[i.id]) > now - 7 * 86_400_000;
+  const grouped = (i: Item) => i.attention?.state === "bundled" && bundles.some((b) => b.rule === i.attention?.rule);
+  const shelves: Record<string, [string, Item[], ((a: Item, b: Item) => number)?][]> = {
+    todo: [
+      ["you_owe", of("commitment", "open").filter((i) => i.direction === "you_owe"), due],
+      ["owed_to_you", of("commitment", "open").filter((i) => i.direction !== "you_owe"), due],
+      ["later", of("commitment", "deferred"), first((i) => at(i.deferred_until))],
+      ["done", of("commitment", "done", "declined", "cancelled")],
+    ],
+    conversations: [
+      ["your_turn", of("conversation", "active", "quiet").filter((i) => i.your_turn)],
+      ["quiet", of("conversation", "active", "quiet").filter((i) => !i.your_turn)],
+      ["muted", of("conversation", "muted")],
+    ],
+    alerts: [
+      ["week", of("signal", "active").filter((i) => !over(i) && week(i))],
+      ["earlier", of("signal", "active").filter((i) => !over(i) && !week(i))],
+      ["over", [...of("signal", "used", "dismissed", "expired"), ...of("signal", "active").filter(over)]],
+    ],
+    reading: [
+      ["new", of("feed", "new").filter((i) => !grouped(i))],
+      ["read", of("feed", "read", "skipped")],
+    ],
+  };
+  if (!Object.hasOwn(shelves, name)) return undefined;
+  return { shelves: shelves[name].map(([name, items, order = newest], n) => ({ name, items: [...items].sort(order).slice(0, rows[n]) })), mailed, ...(name === "reading" && { bundles }) };
+}
+
 /** A summary for each fixture message ID. The triage IDs get a newsletter head. */
 function summaryOf(id: string): Target {
   const num = Number(id.slice(2));
@@ -977,6 +1017,7 @@ function reply(path: string): unknown {
     const page = all.slice(from, from + Number(q.get("limit") ?? 50));
     return itemPage(page, from + page.length < all.length ? page.at(-1)!.id : null);
   }
+  if (name === "lists" && id) return fullList(id, (q.get("rows") ?? "").split(",").map(Number));
   if (name === "messages" && id && url.pathname.endsWith("/files")) return files(id);
   if (name === "messages" && id) return message(id);
   if (name === "messages" && q.get("ids")) return { messages: q.get("ids")!.split(",").map(summaryOf) };
