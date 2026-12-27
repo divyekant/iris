@@ -1,4 +1,4 @@
-<!-- The changes that Iris could not confirm: the mails to look at, the way to them at Gmail, and "I looked at it". -->
+<!-- The changes that Iris could not confirm: the mails to look at, the way to them in the mailbox, and "I looked at it". -->
 <script lang="ts">
   import { untrack } from "svelte";
   import { SvelteSet } from "svelte/reactivity";
@@ -70,8 +70,8 @@
   /** The mails that wait, as the brief counts them, without those that the person looked at since that read. */
   const looks = $derived((unsure?.entries ?? []).filter((id) => seen.has(id)).reduce((all, id) => all + (parts[id]?.entry.unknown ?? 0), 0));
   const count = $derived(waiting + older + (ids.length ? Math.max(ids.length, (unsure?.messages ?? 0) - looks) : 0));
-  // One mail: its way to Gmail is the next step of the page.
-  const only = $derived(count === 1 && ids.length === 1 ? parts[ids[0]]?.mails.messages.map((m) => unsureRow(m))[0]?.href : undefined);
+  // One mail: its way to the mailbox is the next step of the page.
+  const only = $derived(count === 1 && ids.length === 1 ? parts[ids[0]]?.mails.messages.map((m) => unsureRow(m))[0]?.at : undefined);
 
   let busy = $state(false);
   let failed = $state("");
@@ -110,7 +110,7 @@
     return part.some((p) => p.mails.next) ? `I looked at all ${n}` : `I looked at ${count === 1 ? "it" : "them"}`;
   });
   const ok = $derived({ label, act: () => void looked(), busy: busy ? "Storing" : "" });
-  const bar = $derived(!ids.some((id) => parts[id]) ? undefined : { ...(only ? { no: ok, main: { label: "Open it in Gmail", act: () => {}, href: only, tone: "go" as const } } : { main: { ...ok, tone: "go" as const } }), tell: failed });
+  const bar = $derived(!ids.some((id) => parts[id]) ? undefined : { ...(only ? { no: ok, main: { label: `Open it in ${only.name}`, act: () => {}, href: only.href, tone: "go" as const } } : { main: { ...ok, tone: "go" as const } }), tell: failed });
 </script>
 
 {#if count}
@@ -119,8 +119,8 @@
       {@const part = parts[id]}
       {#if part}
         <section>
-          <p class="lead">{doubt(part.entry, part.mails.messages.some((m) => m.gmail))}</p>
-          <Mails rows={part.mails.messages.map((m) => ({ ...unsureRow(m), ...(only && { href: undefined }) }))} act={(m) => open(m)} />
+          <p class="lead">{doubt(part.entry, part.mails.messages)}</p>
+          <Mails rows={part.mails.messages.map((m) => ({ ...unsureRow(m), ...(only && { at: undefined }) }))} act={(m) => open(m)} />
           <p class="more">
             {#if part.mails.next}<Btn label="Show more" tiny busy={reads === id ? "Reading" : ""} act={() => void next(id)} />{/if}
             <Way label="See the change" act={() => open(id)} />

@@ -551,6 +551,7 @@ impl Gmail {
             label_ids: f.label_ids,
             internal_date: f.internal_date,
             size,
+            web_link: None,
         })
     }
 

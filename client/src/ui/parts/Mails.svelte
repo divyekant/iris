@@ -10,8 +10,8 @@
     chip?: ChipLook;
     /** It has no page, for example a mail that is not in the mailbox any more. */
     shut?: boolean;
-    /** The mail at Gmail. */
-    href?: string;
+    /** The mail in the mailbox on the web, such as Gmail. */
+    at?: { name: string; href: string };
   };
 </script>
 
@@ -37,7 +37,7 @@
 </script>
 
 <ul class="parts">
-  {#each rows as { id, name, sub, face, when, chip, shut, href } (id)}
+  {#each rows as { id, name, sub, face, when, chip, shut, at } (id)}
     {@const off = picked ? !can(id) : shut}
     <li data-k="m:{id}">
       <button type="button" disabled={off} role={picked ? "checkbox" : undefined} aria-checked={picked ? picked.has(id) : undefined} onclick={() => change(() => act(id))}>
@@ -45,7 +45,7 @@
         <span class="words"><strong>{name.slice(0, cut(name))}<span>{name.slice(cut(name))}{#if !off && !picked}<Icon name="ahead" size={12} line={2.4} />{/if}</span></strong><small class="fine muted">{sub}</small></span>
         {#if chip}<Chip {...chip} />{:else if when}<small class="fine muted">{when}</small>{/if}
       </button>
-      {#if href}<Btn label="Gmail" {href} tiny />{/if}
+      {#if at}<Btn label={at.name} href={at.href} tiny />{/if}
     </li>
   {/each}
 </ul>

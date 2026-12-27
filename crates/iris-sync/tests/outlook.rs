@@ -444,6 +444,8 @@ fn a_new_category_of_an_unlisted_message_reaches_the_mirror() {
         labels.contains(&"category:Other app".to_string()),
         "{labels:?}"
     );
+    // The address is the one of the new folder too (issue 1313).
+    assert_eq!(web_links(&store), addresses(&fake));
     assert_same(&fake, &store, account);
 }
 
@@ -483,6 +485,7 @@ fn an_expired_link_starts_a_full_resync() {
     assert!(s.resync, "a full resync");
     assert!(row(&store, &deleted).1.is_some(), "the delete");
     assert!(row(&store, &moved).1.is_none(), "the move");
+    assert_eq!(web_links(&store), addresses(&fake));
     assert_same(&fake, &store, account);
 }
 
@@ -493,6 +496,70 @@ fn a_second_sync_with_no_change_changes_nothing() {
     let s = sync(&store, &outlook(&fake), account, TOKEN).unwrap();
     assert_eq!((s.fetched, s.gone, s.failed, s.resync), (0, 0, 0, false));
     assert_eq!(mirror_state(&store), before);
+}
+
+/// The address that Outlook gives for each message now.
+fn addresses(fake: &FakeGraph) -> BTreeMap<String, Option<String>> {
+    let at = |(id, folder)| {
+        let link = format!("https://outlook.example/owa/?ItemID={id}-{folder}");
+        (id, Some(link))
+    };
+    fake.messages().into_iter().map(at).collect()
+}
+
+/// The address of each message that the mailbox has, in the mirror.
+fn web_links(store: &Store) -> BTreeMap<String, Option<String>> {
+    store
+        .read(|c| {
+            let mut st =
+                c.prepare("SELECT provider_id, web_link FROM message WHERE gone_at IS NULL")?;
+            let rows = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
+            Ok(rows.collect::<Result<_, _>>()?)
+        })
+        .unwrap()
+}
+
+/// Issue 1313: each mail has the address that Outlook gives now, also after a move, and also
+/// a mail that an older Iris stored with no address (migration 90 empties the cursor).
+#[test]
+fn each_mail_has_its_address_in_outlook() {
+    let (fake, store, account) = synced("o-address", 35, 120);
+    let truth = || addresses(&fake);
+    assert_eq!(web_links(&store), truth(), "the first sync");
+
+    let moved = one_in(&fake, "F-inbox", 0);
+    assert!(fake.move_message(&moved, "F-archive"));
+    sync(&store, &outlook(&fake), account, TOKEN).unwrap();
+    assert_eq!(web_links(&store), truth(), "after a move");
+    // Graph gives no address of the new folder: the old one is wrong.
+    fake.hide_web_links(true);
+    assert!(fake.move_message(&moved, "F-inbox"));
+    sync(&store, &outlook(&fake), account, TOKEN).unwrap();
+    assert_eq!(web_links(&store)[&moved], None);
+    fake.hide_web_links(false);
+    assert!(fake.move_message(&moved, "F-archive"));
+    sync(&store, &outlook(&fake), account, TOKEN).unwrap();
+    assert_eq!(web_links(&store), truth(), "after the next move");
+
+    // A store of an older Iris: no column, and the delta links that do not ask for the address.
+    store
+        .write(|tx| {
+            Ok(tx.execute_batch(
+                "ALTER TABLE message DROP COLUMN web_link; PRAGMA user_version = 89;",
+            )?)
+        })
+        .unwrap();
+    let dir = store.dir().to_path_buf();
+    drop(store);
+    let store = Store::open(&dir).unwrap();
+    assert!(web_links(&store).values().all(Option::is_none));
+    let asked = fake.requests().len();
+    let s = sync(&store, &outlook(&fake), account, TOKEN).unwrap();
+    assert_eq!((s.fetched, s.gone, s.failed, s.resync), (0, 0, 0, false));
+    assert_eq!(web_links(&store), truth(), "after the migration");
+    let raw = |r: &&String| r.contains("$value");
+    assert_eq!(fake.requests()[asked..].iter().filter(raw).count(), 0);
+    assert_same(&fake, &store, account);
 }
 
 /// Issue #1350: the cursor after a full list holds the delta links, so a
@@ -559,6 +626,7 @@ fn a_moved_message_that_the_provider_refuses_stops_no_sync() {
     refuse_the_read_of(&fake, &id, "o-left-refused-twin", moved);
     let s = sync(&store, &outlook(&fake), account, TOKEN).unwrap();
     assert_eq!((s.failed, count(&store, missing)), (1, 1));
+    assert_eq!(web_links(&store)[&id], None, "the old address is wrong");
 
     let new = fake.add_message(b"Subject: later\r\n\r\nx\r\n", "F-inbox");
     assert!(fake.move_message(&id, "F-archive"));
@@ -576,6 +644,7 @@ fn a_moved_message_that_the_provider_refuses_stops_no_sync() {
         .unwrap();
     sync(&store, &outlook(&fake), account, TOKEN).unwrap();
     assert_eq!(count(&store, missing), 0);
+    assert_eq!(web_links(&store), addresses(&fake));
     assert_same(&fake, &store, account);
 }
 

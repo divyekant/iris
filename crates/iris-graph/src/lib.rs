@@ -38,7 +38,7 @@ pub const RAW_LIMIT: u64 = 150 * 1024 * 1024;
 const ANSWER_LIMIT: u64 = 16 * 1024 * 1024;
 /// The fields of a message that a delta query gives.
 const SELECT: &str =
-    "id,conversationId,parentFolderId,categories,isRead,flag,isDraft,receivedDateTime,createdDateTime,internetMessageId";
+    "id,conversationId,parentFolderId,categories,isRead,flag,isDraft,receivedDateTime,createdDateTime,internetMessageId,webLink";
 /// The well-known folders that the mirror maps (spec section 6).
 pub const WELL_KNOWN: [&str; 7] = [
     "inbox",
@@ -192,6 +192,14 @@ pub struct Flag {
     pub flag_status: String,
 }
 
+/// A text, and none for each other value: a wrong address costs only the link, not the message.
+fn text_or_none<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> std::result::Result<Option<String>, D::Error> {
+    let value = serde_json::Value::deserialize(d)?;
+    Ok(value.as_str().map(str::to_string))
+}
+
 /// The fields of a message in a delta page.
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -209,6 +217,9 @@ pub struct Message {
     #[serde(default)]
     pub created_date_time: Option<String>,
     pub internet_message_id: Option<String>,
+    /// The address that opens the message in Outlook on the web.
+    #[serde(default, deserialize_with = "text_or_none")]
+    pub web_link: Option<String>,
     /// The version of the message. A category write sends it in `If-Match`.
     #[serde(rename = "@odata.etag")]
     pub etag: Option<String>,
@@ -260,7 +271,7 @@ impl Message {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Change {
     /// The message is in the folder now.
-    Message(Message),
+    Message(Box<Message>),
     /// The message left the folder: a delete or a move (spec section 3).
     Removed(String),
 }
@@ -876,7 +887,7 @@ fn change(mut item: serde_json::Value) -> Result<Change> {
         .ok_or_else(|| bad("not an object".into()))?;
     let Some(removed) = obj.remove("@removed") else {
         return serde_json::from_value(item)
-            .map(Change::Message)
+            .map(|m| Change::Message(Box::new(m)))
             .map_err(|e| bad(e.to_string()));
     };
     if !matches!(removed["reason"].as_str(), Some("deleted" | "changed")) {

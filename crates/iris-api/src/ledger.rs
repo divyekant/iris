@@ -498,7 +498,8 @@ pub fn dismiss_unconfirmed(store: &Store, ids: &[String], now: i64) -> Result<us
 /// `m-<n>` ID): a keyset on the message row ID, so a page does not repeat
 /// or skip a message. `gmail` is the account and the Gmail ID of the
 /// thread, because Gmail opens a mail in its thread. It is null for another
-/// provider. Gives `None` when no entry has the ID.
+/// provider. `outlook` is the address of the mail in Outlook on the web, or null: IMAP
+/// has no such address, and the address of a mail that is gone finds nothing. Gives `None` when no entry has the ID.
 pub fn unknown_messages(
     store: &Store,
     id: &str,
@@ -556,20 +557,23 @@ pub fn unknown_messages(
     };
     store.read(|c| {
         let mut st = c.prepare(
-            "SELECT a.address, t.provider_id FROM message m
+            "SELECT a.provider = 'gmail', a.address, t.provider_id, iif(m.gone_at IS NULL, m.web_link, NULL) FROM message m
              JOIN account a ON a.id = m.account_id JOIN thread t ON t.id = m.thread_id
-             WHERE m.id = ?1 AND a.provider = 'gmail'",
+             WHERE m.id = ?1",
         )?;
         for (message, row) in messages.iter_mut().zip(&rows) {
-            message["gmail"] = st
+            let (gmail, link) = st
                 .query_row([row], |r| {
-                    Ok(serde_json::json!({
-                        "account": r.get::<_, String>(0)?,
-                        "thread": r.get::<_, String>(1)?,
-                    }))
+                    let gmail = r.get::<_, bool>(0)?.then_some(serde_json::json!({
+                        "account": r.get::<_, String>(1)?,
+                        "thread": r.get::<_, String>(2)?,
+                    }));
+                    Ok((gmail, r.get::<_, Option<String>>(3)?))
                 })
                 .optional()?
-                .into();
+                .unwrap_or_default();
+            message["gmail"] = gmail.into();
+            message["outlook"] = link.into();
         }
         Ok(())
     })?;
