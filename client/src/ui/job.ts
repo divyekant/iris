@@ -1,5 +1,6 @@
 // The words of a job (`j-`): what it does now, what it asks, and what happened. Pure functions, so the tests need
 // no page. Words of an agent and of a mail are data: the page shows them as text.
+import { iris } from "../access.svelte.ts";
 import type { JobChangeset, JobDetail, JobEvent, JobWait, ModelSetting } from "../api";
 import { daysFrom } from "../format";
 import { asks } from "./brief";
@@ -246,4 +247,4 @@ export const programs = (d: JobDetail, chosen = ""): string[] => {
   return one && one !== "iris" ? [one] : ["claude-code", "codex"];
 };
 /** The command that starts `program` on this job, for the Terminal of the computer that runs Iris. */
-export const command = (d: JobDetail, program: string): string => `iris job run --agent ${program} ${d.job.id}`;
+export const command = (d: JobDetail, program: string): string => iris(`job run --agent ${program} ${d.job.id}`);

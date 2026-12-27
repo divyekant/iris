@@ -80,7 +80,7 @@ The submit denies a change, with the reason, when one of these is true:
 | The account of the draft has another provider than `gmail` | "Iris cannot change a draft of this account." |
 | The draft is sent (`sent_at` is set) | "The draft is sent." |
 | The draft has `foreign_at` | "The draft has a form that Iris does not write. Change it in Gmail." |
-| An attachment of the content of the draft row has no file in the attachment folder with its SHA-256 and size (for example, a file that the person added in Gmail, send content spec) | "A file of the draft is not in Iris. Change it in Gmail." |
+| An attachment of the content of the draft row has no file with its SHA-256 and size, not in the attachment folder and not in the `raw` of a draft row (`docs/specs/2026-12-27-delete-a-draft.md`, section 6). A file that the person added in Gmail is in `raw`, so a change can keep it | "A file of the draft is not in Iris. Change it in Gmail." |
 | A `send` action of the draft is `proposed`, `in_review`, `approved` or `held`, or a `ledger_send` row claims it | "The draft waits to send. Cancel it first." |
 | A send mark of another write (write spec, section 3) whose `draft` action made or names this draft has no send action yet, and that write is not `stopped`. The mark of the action that runs the check (its own write) does not count | "The draft waits to send. Cancel it first." |
 | Another `draft` action that names the same draft is `approved` or `held`, or has a ledger row in `writing` | "Iris changes this draft now. Try again in a minute." |
@@ -208,8 +208,10 @@ A `draft` action with a `ledger` target and no link is denied, as an
 differences:
 
 - Step 2 composes the message from `pre`, with the `Date` of `pre`. The
-  attachment files must still be in the attachment folder. If one is
-  missing, the undo is denied with "A file of the old draft is gone.".
+  attachment files must still be in the attachment folder, or in the
+  `raw` of a draft row. The apply of the change wrote each of them to the
+  folder. If one is missing, the undo is denied with "A file of the old
+  draft is gone.".
 - Step 3 compares the hash at Gmail with the `hash` of the `post` of the
   entry. If the person changed the draft after the change, the hash is
   different, and the undo is denied. The text of the person stays.
@@ -268,7 +270,7 @@ A ledger row of a change in `writing` after a crash or a lost answer:
   400.
 - If the account of the draft is not a Gmail account, the press makes a new
   draft (section "Not in scope"), and the engine records that this mail took
-  the words of `draft` (table `write_from`, migration 84, issue 1342). The
+  the words of `draft` (table `write_from`, migration 85, issue 1342). The
   checks of the table below apply to `draft`: if its `change` is null, the
   answer is a 400 with the reason, and nothing is written.
 - The send mark, the flags check and the key work as in the write spec.
@@ -328,7 +330,7 @@ engine then answers for the two (issue 1342):
 The newest words of a draft are the words of the newest press on it, or the
 words of the draft row. The order of the two does not come from the clock of
 the computer, because a clock can go back (issue 1343). The table
-`draft_press` (migration 84) keeps the newest press at the time of the last
+`draft_press` (migration 85) keeps the newest press at the time of the last
 change of each draft row: its action ID only grows. Triggers of the store
 write it, so each change of a draft row counts. A press has the newer words
 if its action ID is larger and its action did not apply.
@@ -462,7 +464,8 @@ This is the same class of risk that spec 2 accepts for a label change
 | A lost answer after the call applied | Recovery finds the new hash and completes | Crash test |
 | A lost answer, then the person changes the draft in Gmail | Recovery finds another hash: `failed`, no call | Crash test |
 | An undo after the person changed the draft in Gmail | Denied, the text of the person stays | Fake server test |
-| An undo while an attachment file of the old content is gone | Denied, no call | Apply test |
+| An undo while an attachment file of the old content is gone, in the folder and in each draft row | Denied, no call | Apply test |
+| A change of a draft that got a file in Gmail | The change keeps the file, or drops it and the undo brings it back | Apply test |
 | A `drafts` target on an Outlook or IMAP account | Submit denies it. `POST /api/write` makes a new draft in place of a change | Changeset test, API test |
 | A second window sends the older words of an Outlook or IMAP draft, before or after the new draft exists | 409 with `stale` or 400, nothing written | API test |
 | The clock of the computer goes back between a change of the draft and a press | The words of the press are the newest ones | API test |

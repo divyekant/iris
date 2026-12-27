@@ -6,10 +6,12 @@
 //! action. After an unknown result, the recovery searches at Gmail by the
 //! `Message-ID` that the claim saved, and never calls again.
 
+use std::path::PathBuf;
+
 use iris_changeset::IN_TRASH;
-use iris_compose::{Content, Reply};
+use iris_compose::{Attachment, Content, Reply};
 use iris_provider::Error as GmailError;
-use rusqlite::{params, OptionalExtension};
+use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 
 use super::{
@@ -301,45 +303,94 @@ fn compose_as(
 /// True if the attachment folder has the file of each attachment of
 /// `content`, with the SHA-256 and the size of its entry. The write view
 /// and the draft answer offer a change of a draft only then (draft change
-/// spec, section 5). It reads each file in parts
-/// ([`iris_compose::FILE_CHUNK`]): the memory holds one part, not the files.
-pub fn has_files(store: &Store, content: &Content) -> Result<bool> {
+/// spec, section 5). It writes nothing: a file that only a draft row has
+/// counts, and the apply writes it to the folder ([`files`]).
+pub fn has_files(store: &Store, c: &Connection, content: &Content) -> Result<bool> {
     for a in &content.attachments {
-        let Some(path) = store.attachment_path(&a.sha256) else {
-            return Ok(false);
-        };
-        let file = match std::fs::File::open(&path) {
-            Ok(f) => f,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
-            Err(e) => return Err(Error::Store(iris_store::Error::Io(e))),
-        };
-        if !a
-            .is_file_in(file)
-            .map_err(|e| Error::Store(iris_store::Error::Io(e)))?
-        {
+        if in_folder(store, a)?.is_none() && in_draft(c, a)?.is_none() {
             return Ok(false);
         }
     }
     Ok(true)
 }
 
+/// The path of the file of `a` in the attachment folder, with the SHA-256 and
+/// the size of the entry. `None` if the folder does not have it. This is the
+/// only reader of the folder. It reads the file in parts
+/// ([`iris_compose::FILE_CHUNK`]): the memory holds one part, not the file.
+fn in_folder(store: &Store, a: &Attachment) -> Result<Option<PathBuf>> {
+    let io = |e| Error::Store(iris_store::Error::Io(e));
+    let Some(path) = store.attachment_path(&a.sha256) else {
+        return Ok(None);
+    };
+    let file = match std::fs::File::open(&path) {
+        Ok(f) => f,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(io(e)),
+    };
+    Ok(a.is_file_in(file).map_err(io)?.then_some(path))
+}
+
+/// The file of `a` from the message of a draft row that names it. The
+/// attachment cleanup deletes the file of a draft that the mirror does not
+/// have, and the mirror can be wrong
+/// (docs/specs/2026-12-27-delete-a-draft.md, section 6). `None` if no draft
+/// row has these bytes.
+fn in_draft(c: &Connection, a: &Attachment) -> Result<Option<Vec<u8>>> {
+    let sql = |e: rusqlite::Error| Error::Store(e.into());
+    let mut st = c
+        .prepare_cached(
+            "SELECT d.raw, o.address FROM draft d JOIN account o ON o.id = d.account_id
+             WHERE EXISTS (
+               SELECT 1 FROM json_each(CASE WHEN json_valid(d.content) THEN d.content END,
+                                       '$.content.attachments') j
+               WHERE j.type = 'object' AND json_extract(j.value, '$.sha256') = ?1)
+             ORDER BY d.id DESC",
+        )
+        .map_err(sql)?;
+    let mut rows = st.query([&a.sha256]).map_err(sql)?;
+    while let Some(row) = rows.next().map_err(sql)? {
+        let (raw, address): (Vec<u8>, String) =
+            (row.get(0).map_err(sql)?, row.get(1).map_err(sql)?);
+        let files = iris_compose::read_sent(&raw, &address, &[]).map(|r| r.files);
+        if let Some(file) = files.into_iter().flatten().find(|f| a.is_file(f)) {
+            return Ok(Some(file));
+        }
+    }
+    Ok(None)
+}
+
 /// The file of each attachment of `content`, from the attachment folder
-/// (send content spec, section 2). `None` if a file is missing, or its
-/// SHA-256 or its size is not the value of its entry.
+/// (send content spec, section 2). A file that only a draft row has goes to the
+/// folder again, so an undo of the change that the apply makes now has it too.
+/// `None` if a file is missing, or its SHA-256 or its size is not the value of
+/// its entry.
 fn files(store: &Store, content: &Content) -> Result<Option<Vec<Vec<u8>>>> {
     let mut out = Vec::with_capacity(content.attachments.len());
     for a in &content.attachments {
-        let Some(path) = store.attachment_path(&a.sha256) else {
-            return Ok(None);
+        let bytes = match in_folder(store, a)? {
+            Some(path) => match std::fs::read(&path) {
+                Ok(b) => Some(b).filter(|b| a.is_file(b)),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+                Err(e) => return Err(Error::Store(iris_store::Error::Io(e))),
+            },
+            None => None,
         };
-        let bytes = match std::fs::read(&path) {
-            Ok(b) => b,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-            Err(e) => return Err(Error::Store(iris_store::Error::Io(e))),
+        let bytes = match bytes {
+            Some(b) => b,
+            None => {
+                let mut found = None;
+                store.read(|c| {
+                    found = Some(in_draft(c, a));
+                    Ok(())
+                })?;
+                let Some(b) = found.expect("the read ran")? else {
+                    return Ok(None);
+                };
+                store.put_attachment(&b)?;
+                b
+            }
         };
-        if !a.is_file(&bytes) {
-            return Ok(None);
-        }
         out.push(bytes);
     }
     Ok(Some(out))
@@ -499,8 +550,8 @@ fn created(
         None
     };
     let message_id = gmail_id.as_ref().unwrap_or(message_id);
-    // Nothing deletes an attachment file, and the apply read each file
-    // before the claim (send content spec, section 2).
+    // The cleanup keeps the files of an entry in `writing`, and the apply read
+    // each file before the claim (send content spec, section 2).
     let files = files(run.store, &post.content)?.ok_or_else(|| {
         Error::Store(iris_store::Error::Query(
             "an attachment file of a created draft is missing or changed".into(),

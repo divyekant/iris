@@ -1,6 +1,7 @@
 <!-- Each mail that you approved waits here for one minute before it leaves. Below stand the mails that stopped, and the ones that left. -->
 <script lang="ts">
   import { untrack } from "svelte";
+  import { iris } from "../../access.svelte.ts";
   import { below, closed, once, outbox, SENT, STOPPED } from "../activity";
   import { box, clock, ended, FEW, Steady } from "../activity.svelte.ts";
   import { halted, HELD, SOON } from "../leaving.svelte";
@@ -41,7 +42,7 @@
 {#if sends.data && !sends.data.sending.on}
   <div class="off">
     <p>Sending is off, so no mail leaves. To turn it on, use this command on the machine that runs Iris.</p>
-    <Command text="iris sending on" />
+    <Command text={iris("sending on")} />
   </div>
 {/if}
 {#each waits as { name, things }, n (name)}

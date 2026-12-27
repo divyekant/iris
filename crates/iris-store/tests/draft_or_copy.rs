@@ -21,7 +21,7 @@ const READS: [&str; 6] = [
 ];
 
 /// Each place that may name them, the count of matches of [`READS`], and why.
-const ALLOWED: [(&str, usize, &str); 17] = [
+const ALLOWED: [(&str, usize, &str); 18] = [
     (
         "iris-store/src/lib.rs",
         6,
@@ -69,6 +69,11 @@ const ALLOWED: [(&str, usize, &str); 17] = [
     ),
     (
         "iris-changeset/src/trash.rs",
+        1,
+        "the message of a draft of Iris: Iris writes drafts to Gmail and Outlook only, and both give DRAFT",
+    ),
+    (
+        "iris-store/src/backup.rs",
         1,
         "the message of a draft of Iris: Iris writes drafts to Gmail and Outlook only, and both give DRAFT",
     ),
