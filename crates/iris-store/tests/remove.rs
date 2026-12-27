@@ -145,6 +145,10 @@ fn the_delete_removes_the_mail_of_one_account_and_keeps_the_other() {
     // A sender with no header of the removed account is not a candidate.
     store
         .write(|tx| {
+            tx.execute(
+                "INSERT INTO mail_done(message_id, at) SELECT id, 1 FROM message",
+                [],
+            )?;
             Ok(tx.execute(
                 "INSERT INTO sender(address, kind, basis, decided_by, decided_at)
                  VALUES ('kiwi@example.com', 'stranger', 'test', 'engine', 0)",
@@ -185,6 +189,12 @@ fn the_delete_removes_the_mail_of_one_account_and_keeps_the_other() {
     );
     assert_eq!(state(&store, a).as_deref(), Some(STATE_REMOVED));
     assert_eq!(rows(&store, a), 0);
+    let done_with = "SELECT count(*) = (SELECT count(*) FROM message) FROM mail_done WHERE ?1";
+    assert_eq!(
+        n(&store, done_with, 1),
+        1,
+        "mail_done keeps only the mail that stays"
+    );
     // The tombstone keeps only its ID, provider, address and state.
     let kept: Vec<String> = store
         .read(|c| {
@@ -678,6 +688,7 @@ fn each_table_with_mail_of_an_account_is_in_the_delete_or_the_record() {
         "label",
         "link_check",
         "link_recheck",
+        "mail_done",
         "model_declined",
         "fixed_due",
         "matter_add",

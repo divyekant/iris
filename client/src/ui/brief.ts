@@ -343,8 +343,14 @@ export function groups(sources: Sources, now = new Date()): Group[] {
   const fresh = new Map<Thing, number>();
   const byMail = new Map<string, Thing>();
   let alone = 0;
-  const arrive = (told: string, message: { id: string; thread: string; received: string | null } | null, at: string | null, make: () => Thing) => {
-    const thing = (message && (byThread.get(message.thread)?.thing ?? byMail.get(message.id))) || (alone++, make());
+  const arrive = (told: string, message: Summary | null, at: string | null, bad: Suspects | undefined, make: () => Thing) => {
+    const had = message && (byThread.get(message.thread)?.thing ?? byMail.get(message.id));
+    const thing = had || (alone++, make());
+    // A row that was there before says it too: the name in it can be the false one of this mail. The name of a new sender is its title.
+    if (had && bad?.has(message.id)) {
+      const { sub, ...look } = came(message, now, bad);
+      Object.assign(thing, look, thing.of === "senders" ? { title: message.from.address } : { sub });
+    }
     thing.told = [...(thing.told ?? []), told];
     thing.holds = [...(thing.holds ?? []), told];
     fresh.set(thing, Math.max(fresh.get(thing) ?? 0, time(message?.received ?? at)));
@@ -353,14 +359,14 @@ export function groups(sources: Sources, now = new Date()): Group[] {
   for (const w of s.watches ?? []) {
     if (w.state !== "arrived") continue;
     const m = w.message;
-    arrive(w.id, m, w.arrived, () => (m ? { id: w.id, title: m.subject || "(no subject)", ...came(m, now, s.suspects?.watches) } : { id: w.id, title: `A mail with “${w.text}” came`, sub: "It is not in your mailbox any more", face: { icon: "bell", square: true } }));
+    arrive(w.id, m, w.arrived, s.suspects?.watches, () => (m ? { id: w.id, title: m.subject || "(no subject)", ...came(m, now, s.suspects?.watches) } : { id: w.id, title: `A mail with “${w.text}” came`, sub: "It is not in your mailbox any more", face: { icon: "bell", square: true } }));
   }
   for (const n of s.notices?.notices ?? []) {
     if (n.job) continue; // `jobRows` has it.
     const m = n.message;
     // A mail that is gone does not say who sent it.
     const gone = from({ name: n.title });
-    arrive(n.id, m, n.created, () => ({ id: n.id, title: (n.checked === false ? n.title : n.text) || "(no subject)", ...(m ? came(m, now, s.suspects?.notices) : { sub: parts(party(gone), ago(n.created, now)), face: face(gone, true) }), of: "notices" }));
+    arrive(n.id, m, n.created, s.suspects?.notices, () => ({ id: n.id, title: (n.checked === false ? n.title : n.text) || "(no subject)", ...(m ? came(m, now, s.suspects?.notices) : { sub: parts(party(gone), ago(n.created, now)), face: face(gone, true) }), of: "notices" }));
   }
 
   // A code or an alert that is over is not there, also when the engine did not say it yet.

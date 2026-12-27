@@ -24,6 +24,10 @@ export async function loadWatches(): Promise<Watch[]> {
 }
 
 export const addWatch = (text: string) => post<Watch>("watches", { text });
-export const removeWatch = (id: string) => post<{ removed: string }>(`watches/${encodeURIComponent(id)}/remove`, {});
-/** Take the removal back. The same call again changes nothing. */
+/**
+ * `mail`: the mail of the watch that the person saw. The engine refuses the step when the watch has another one now.
+ * `ended`: what this call ended. When the mail of the watch came, that is each watch that has it, and its notice.
+ */
+export const removeWatch = (id: string, mail?: string) => post<{ removed: string; ended: string[] }>(`watches/${encodeURIComponent(id)}/remove${mail ? `?mail=${mail}` : ""}`, {});
+/** Take the removal back, with all that ended in it. The same call again changes nothing. */
 export const restoreWatch = (id: string) => post<{ restored: string }>(`watches/${encodeURIComponent(id)}/restore`, {});

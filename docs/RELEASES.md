@@ -22,7 +22,9 @@ gets no `ci` check and the merge to `main` starts no deploy.
    commits that `main` does not have, it pushes `release/v<YYYY.MM.DD.N>` and
    opens the release PR into `main`. If a release PR is open, it moves the release
    branch to the newest `develop` and updates the notes.
-2. `ci.yml` runs every area on the release PR. Its check is `ci`.
+2. `ci.yml` runs every area on the release PR. Its check is `ci`. Beside it, the
+   job `other-font` runs the client tests with a font that is not Inter
+   (`scripts/ci/other-font.sh`). The release needs both.
 3. `release.py check` (at the end of each `ci` run, and on the schedule): if the
    `ci` check is green, it merges the release PR with a merge commit. Then it
    makes the tag and the GitHub Release at that merge commit.

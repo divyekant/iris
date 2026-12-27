@@ -1,6 +1,7 @@
-# Full CI: every area of starter.json, on each release PR into main and by hand.
+# Full CI: every area of starter.json, and the client tests with a second font. It runs on
+# each release PR into main and by hand.
 # Feature PRs do not run this job: local CI ran their tests (see proof-check.yml).
-# release.yml merges a release PR only when the check `ci` is green.
+# release.yml merges a release PR only when each job of this workflow is green.
 name: ci
 on:
   pull_request:
@@ -51,3 +52,17 @@ jobs:
       # manager (issue #80).
       - name: The service on a real systemd
         run: bash scripts/ci/systemd-service.sh target/debug/iris
+  # Iris does not contain Inter, so a computer without it shows wider letters
+  # (issue #1401). This job runs beside `ci`, so it makes the run no longer.
+  # release.yml looks at the result of the whole run, so it needs this job too.
+  other-font:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install a font that is not Inter
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq fontconfig fonts-dejavu-core
+      - name: Set up the client
+        run: bash -c "$(python3 -c 'import json; print(json.load(open("starter.json"))["areas"]["client"]["setup"])')"
+      - name: The client tests with the other font
+        run: bash scripts/ci/other-font.sh
