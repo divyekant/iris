@@ -783,7 +783,7 @@ test("a delete whose answer is lost keeps its way back", async () => {
     sent = [];
     await page.press("Delete draft");
     if (n === 2) {
-      await page.says("This draft is in the trash of your mailbox.");
+      await page.says("This draft is in the trash of your mailbox. Iris does not know if this page did it.");
       await page.press("Delete draft");
     }
     await until(() => notice()?.text === "The draft is in the trash of your mailbox");

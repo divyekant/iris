@@ -100,7 +100,7 @@
     {:else if reply.start && reply.shut}
       <Mine title="Your {reply.kind} to {reply.who}" text={reply.body} />
     {:else if reply.start}
-      <div class="letter" bind:this={form} inert={busy || reply.deleting}>
+      <div class="letter" bind:this={form} inert={busy}>
         {#if words?.by}<p class="by fine muted" role="status">{words.by}</p>{/if}
         <Entry label="From" why={reply.orphan ? "The account of this mail is not in Iris any more. Choose another one." : ""}>
           {#if reply.accounts.length > 1 || reply.orphan}
