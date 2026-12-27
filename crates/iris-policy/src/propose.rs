@@ -432,6 +432,16 @@ pub(crate) struct Found {
     pub(crate) held: usize,
 }
 
+/// The SQL condition "the mail `b` is not as the state of its entry `l` says":
+/// it is back although the entry stands, or it stands again although the entry
+/// is `undone`, because the person took its undo back (issue 1465). `b` is a row
+/// of `ledger_message_back`. A mail that no undo changed did not move.
+const MOVED: &str = "CASE l.state WHEN 'undone' THEN b.back = 0 AND EXISTS (
+     SELECT 1 FROM ledger_undo u JOIN ledger n ON n.action_id = u.action_id
+     JOIN ledger_message x ON x.ledger_id = n.id
+     WHERE u.ledger_id = l.id AND u.step = 1 AND x.message_id = b.message_id AND x.done = 1)
+   ELSE b.back = 1 END";
+
 /// One pass over the newest [`MAX_ACTIONS`] actions of another author with
 /// a verb of [`VERBS`] that the person approved, refused (`denied` by the
 /// person) or that was undone. The undo of some mails (issue 1231) is a
@@ -451,27 +461,25 @@ pub(crate) fn pass(conn: &Connection, now: i64) -> Result<Found> {
     }
     let mut policy = active.policy;
     policy.mode = crate::Mode::Apply;
-    let mut st = conn.prepare(
+    let mut st = conn.prepare(&format!(
         // The window holds the bulk actions too (section 6.6): the loop
         // skips them after the LIMIT, so that they use up the window.
         "WITH part(id) AS (
-           SELECT l.action_id FROM ledger l
-           WHERE l.id IN (SELECT u.ledger_id FROM ledger_undo u
-                          JOIN ledger_message_back b ON b.ledger_id = u.ledger_id
-                          WHERE b.back = 1))
+           SELECT l.action_id FROM ledger l JOIN ledger_message_back b ON b.ledger_id = l.id
+           WHERE l.id IN (SELECT ledger_id FROM ledger_undo) AND {MOVED})
          SELECT a.id, a.verb, a.state, c.author_kind, c.author_job,
            EXISTS (SELECT 1 FROM json_each(a.flags) WHERE value = 'bulk'),
            a.decided_by = 'person',
-           a.state IN ('applied', 'failed') AND a.id IN (SELECT id FROM part)
+           a.id IN (SELECT id FROM part)
          FROM changeset_action a JOIN changeset c ON c.id = a.changeset_id
          WHERE a.verb IN ('archive', 'read', 'unread', 'inbox', 'trash')
            AND c.author_kind <> 'person'
            AND ((a.decided_by = 'person'
                  AND a.state IN ('approved', 'held', 'applied', 'failed', 'denied'))
                 OR a.state = 'undone'
-                OR (a.state IN ('applied', 'failed') AND a.id IN (SELECT id FROM part)))
+                OR a.id IN (SELECT id FROM part))
          ORDER BY a.id DESC LIMIT ?1",
-    )?;
+    ))?;
     type Row = (
         i64,
         String,
@@ -918,12 +926,16 @@ enum Which {
 fn read(conn: &Connection, id: i64, which: Which, now: i64) -> Result<Option<Vec<Facts>>> {
     let mut header = conn.prepare_cached("SELECT 1 FROM header WHERE message_id = ?1")?;
     let ids: Vec<i64> = conn
-        .prepare_cached(
+        .prepare_cached(&format!(
+            // In an `undone` entry the mails that moved are those that stand.
             "SELECT message_id FROM action_message WHERE action_id = ?1
-               AND (?2 IS NULL OR ?2 = (message_id IN (
+               AND (?2 IS NULL
+                    OR (?2 <> EXISTS (SELECT 1 FROM ledger
+                                      WHERE action_id = ?1 AND state = 'undone'))
+                       = (message_id IN (
                  SELECT b.message_id FROM ledger l JOIN ledger_message_back b ON b.ledger_id = l.id
-                 WHERE l.action_id = ?1 AND b.back = 1)))",
-        )?
+                 WHERE l.action_id = ?1 AND {MOVED})))",
+        ))?
         .query_map(
             params![
                 id,
