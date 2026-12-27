@@ -40,14 +40,13 @@ pub fn model_row(c: &Connection) -> rusqlite::Result<Option<ModelRow>> {
             // Only a local model is free. A missing price of another model
             // (the schema refuses it) gives the largest price, so the
             // budget refuses each call.
-            let price = (provider != "local").then(|| Price {
-                input_micro_usd_per_mtok: pin.map_or(u64::MAX, |p| p.max(0) as u64),
-                output_micro_usd_per_mtok: pout.map_or(u64::MAX, |p| p.max(0) as u64),
-            });
+            let model: String = r.get(2)?;
+            let of = |p: Option<i64>| p.map_or(u64::MAX, |p| p.max(0) as u64);
+            let price = (provider != "local").then(|| Price::new(&model, of(pin), of(pout)));
             Ok(ModelRow {
                 provider,
                 base_url: r.get(1)?,
-                model: r.get(2)?,
+                model,
                 version: r.get(3)?,
                 price,
                 api_key: r.get(6)?,
