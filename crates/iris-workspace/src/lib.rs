@@ -791,7 +791,11 @@ fn attachment_text(c: &Connection, id: i64, content: Content) -> Result<Vec<(Str
     use std::io::Read;
     let sha: Option<String> = c
         .query_row(
-            "SELECT content_sha256 FROM message WHERE id = ?1",
+            concat!(
+                "SELECT ",
+                iris_store::content_sha!("m"),
+                " FROM message m WHERE m.id = ?1"
+            ),
             [id],
             |r| r.get(0),
         )

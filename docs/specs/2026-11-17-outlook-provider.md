@@ -124,7 +124,7 @@ parent changes in the mirror.
   and `Prefer: odata.maxpagesize=200`.
 - With a link: the stored `nextLink` or `deltaLink`, as it is. Such a link
   keeps the `$select` of its first request, so a new field needs a new
-  round. Migration 89 empties the cursor for `webLink`: the next sync lists
+  round. Migration 90 empties the cursor for `webLink`: the next sync lists
   each folder one time, and downloads no mail again.
 
 `webLink` is the address that opens the message in Outlook on the web. The
@@ -623,7 +623,8 @@ categories are not moves, and work in each folder. R6-10 keeps the same rule for
   account does not start.
 - PKCE with S256 and a random `state`.
 - Redirect: `http://localhost:<port>/oauth/callback`. Microsoft ignores the
-  port of a `localhost` redirect (A9). The listener binds `127.0.0.1`.
+  port of a `localhost` redirect, and compares the path (A9). The listener
+  binds `127.0.0.1`.
 - A refresh gives a new refresh token (A11). The refresh returns it, and
   the caller seals it with the store secret box in place of the old one.
   Microsoft does not revoke the old token, so a crash between the refresh
@@ -756,8 +757,8 @@ Each assumption has the evidence of a Microsoft Learn page, read on
   Evidence: <https://learn.microsoft.com/en-us/graph/api/resources/mailfolder>.
 - A8. Error body `{"error":{"code","message"}}`. Evidence:
   <https://learn.microsoft.com/en-us/graph/errors>.
-- A9. A desktop app registers `http://localhost`; the port is ignored for a
-  `localhost` redirect. Evidence:
+- A9. A desktop app registers `http://localhost/oauth/callback`; the port is
+  ignored for a `localhost` redirect, and the path must match. Evidence:
   <https://learn.microsoft.com/en-us/entra/identity-platform/reply-url>.
 - A10. The token answer has `scope`; the app compares it with the request.
   Evidence: <https://learn.microsoft.com/en-us/entra/identity-platform/scopes-oidc>.

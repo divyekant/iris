@@ -1,6 +1,6 @@
 // Answers of the local API, made from the examples of docs/spec/schema/examples.
 // The dev server (`pnpm dev --mode fixtures`) and the tests use them. They are not in the build.
-import type { Address, DraftContent, EndedMail, EndedPage, Outbox, Action, AskAnswer, DraftView, Brief, GateAnswer, GatePage, GateSender, Changeset, HandledPage, Item, ItemSummary, LedgerEntry, LedgerMessage, LedgerPage, LaterThing, Decided, Job, JobDetail, Matter, MatterList, MatterView, Message, Policy, ReplyStart, Rule, Status, Summary, Target, WriteState, Mode } from "../src/api";
+import type { Address, DraftContent, EndedMail, EndedPage, Outbox, Action, AskAnswer, DraftView, Brief, GateAnswer, GatePage, GateSender, Changeset, HandledPage, Item, ItemSummary, LedgerEntry, LedgerMessage, LedgerPage, LaterThing, Job, JobDetail, Matter, MatterList, MatterView, Message, Policy, ReplyStart, Rule, Status, Summary, Target, WriteState, Mode } from "../src/api";
 import { laterOf, type Seen } from "./later.ts";
 import type { Hits } from "../src/ui/find";
 import type { MailFiles, OneSender } from "../src/api";
@@ -42,6 +42,7 @@ export const status: Status = {
       mirror_ready_at: "2026-11-16T08:00:00Z",
       sync: null,
       last_sync: { kind: "incremental", started: "2026-11-16T09:00:00Z", ended: "2026-11-16T09:00:02Z", result: "ok: history 9120, fetched 3, gone 0, failed 0" },
+      messages: { total: 60112, fetched: 60112, understood: 60112, gone: 0, missing: 0 },
     },
     {
       id: 2,
@@ -51,9 +52,10 @@ export const status: Status = {
       mirror_ready_at: "2026-11-16T08:30:00Z",
       sync: null,
       last_sync: { kind: "incremental", started: "2026-11-16T09:00:00Z", ended: "2026-11-16T09:00:01Z", result: "ok: history 4410, fetched 1, gone 0, failed 0" },
+      messages: { total: 24100, fetched: 24100, understood: 24100, gone: 0, missing: 0 },
     },
   ],
-  messages: { total: 84212, fetched: 84212, understood: 84212, gone: 0 },
+  messages: { total: 84212, fetched: 84212, understood: 84212, gone: 0, missing: 0 },
 };
 
 const stranger = (id: string, name: string | null, address: string) => ({ kind: "sender" as const, sender: id, ...(name ? { name } : {}), address });
@@ -743,7 +745,7 @@ export function act(id: string, verb: string, body: { date?: string; seen?: stri
   ledger.entries.unshift(made);
   verbs.push({ item, entry: made, before });
   later.end(id);
-  later.record(() => ({ kind: "item", decision: verb, id, title: item.title ?? null, count: 1, until: until ?? null, undone: made.state === "undone", undo: made.can_undo ? { path: `/api/ledger/${made.id}/undo`, body: null } : null }), made.at);
+  later.record(() => ({ kind: "item", decision: verb, id, title: item.title ?? null, entry: made.id, count: 1, until: until ?? null, undone: made.state === "undone", undo: made.can_undo ? { path: `/api/ledger/${made.id}/undo`, body: null } : null }), made.at);
   // The brief shows a commitment that you owe and the conversation of its mail as one row, so both end with the last one.
   if (body.seen && item.form === "commitment" && item.direction === "you_owe") {
     const waits = everyItem().filter((x) => x !== item && x.form === "commitment" && x.direction === "you_owe" && x.status === "open").flatMap((x) => x.sources.map((s) => s.thread));
@@ -1172,8 +1174,8 @@ const page = (want: string): GatePage => {
   return { count: list.length, senders: list, next: null };
 };
 /** What the person decided before this session (R6-41), newest first. */
-const decidedBefore: Decided[] = [
-  { kind: "item", decision: "close", id: "c-300", title: "Send the Q4 numbers to Priya", at: "2026-11-16T17:05:00Z", count: 1, until: null, undone: false, undo: null },
+const decidedBefore: Parameters<typeof laterOf>[1] = [
+  { kind: "item", decision: "close", id: "c-300", title: "Send the Q4 numbers to Priya", entry: "l-9", at: "2026-11-16T17:05:00Z", count: 1, until: null, undone: false, undo: null },
   { kind: "change", decision: "deny", id: "cs-71", title: "Archive 12 newsletters", at: "2026-11-16T09:30:00Z", count: 12, until: null, undone: false, undo: null },
   { kind: "sender", decision: "decline", id: "p-77", title: "Growth Partners", at: "2026-11-15T17:12:00Z", count: 1, until: null, undone: true, undo: null },
   { kind: "topic", decision: "accept", id: "g-4", title: "Kitchen renovation", at: "2026-11-15T08:40:00Z", count: 1, until: null, undone: false, undo: null },
@@ -1454,7 +1456,7 @@ export function policyPost(path: string, body: { job?: string; verbs?: string[];
     const made = { ...suggested.rule, id: policy.next_id++ };
     policy.rules = [...policy.rules, made];
     const there = () => policy.rules.some((r) => r.id === made.id);
-    later.record(() => ({ kind: "rule", decision: "accept", id, title, count: 1, until: null, undone: !there(), undo: there() && policy.file.state === "same" ? { path: "/api/policy/remove", body: { version: policy.version, id: made.id } } : null }));
+    later.record(() => ({ kind: "rule", decision: "accept", id, title, rule: there() ? made.id : null, count: 1, until: null, undone: !there(), undo: there() && policy.file.state === "same" ? { path: "/api/policy/remove", body: { version: policy.version, id: made.id } } : null }));
   } else if (path === "/policy/reopen") {
     const no = dismissed.find((x) => x.proposal.id === body.id && x.n === body.decision && !x.back);
     if (!no) return [409, { error: "You decided about this rule again since then." }];

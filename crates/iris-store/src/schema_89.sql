@@ -1,10 +1,16 @@
--- Migration 89: the address of a mail on the web (issue 1313). Microsoft Graph gives one
--- (`webLink`), and it changes when the mail moves. Gmail needs only the ID of the thread, and
--- IMAP has no such address: there it stays NULL.
-ALTER TABLE message ADD COLUMN web_link TEXT;
-
--- A delta link of Graph keeps the fields of its first request, so an old one never gives the
--- address. With no link, the next sync lists each folder one time, with no new download
--- of a mail that the store has.
-UPDATE account SET history_id = '{"v":1,"links":{}}'
- WHERE provider = 'outlook' AND history_id IS NOT NULL;
+-- Migration 89: the sync tries the mails that it could not get again
+-- (specification 1, section 4.7).
+-- The time (ms) of the last such try of each mail.
+CREATE TABLE IF NOT EXISTS missing_try (
+  message_id INTEGER PRIMARY KEY REFERENCES message(id) ON DELETE CASCADE,
+  tried_at INTEGER NOT NULL
+);
+-- A mail that comes needs no new try. If it goes missing later, its hour is new.
+CREATE TRIGGER IF NOT EXISTS missing_try_end AFTER UPDATE OF fetched_at ON message
+  WHEN NEW.fetched_at IS NOT NULL
+BEGIN
+  DELETE FROM missing_try WHERE message_id = NEW.id;
+END;
+-- The live mails that Iris does not have. This index is empty in most stores,
+-- so the question "is a mail missing?" reads no message row.
+CREATE INDEX IF NOT EXISTS message_missing ON message(account_id) WHERE fetched_at IS NULL AND gone_at IS NULL;

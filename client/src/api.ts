@@ -122,12 +122,17 @@ export type Brief = {
   waits?: number;
 };
 
-/** One decision of the person (R6-41, GET /api/decisions). `undo` is the POST that takes it back now. */
+/**
+ * One decision of the person (R6-41, GET /api/decisions). `undo` is the POST that takes it back now. `entry`: the ledger entry of an
+ * `item`. `rule`: the rule that an accept made, while it is active.
+ */
 export type Decided = {
   kind: "item" | "sender" | "change" | "topic" | "rule" | "watch" | "later";
   decision: string;
   id: string | null;
   title: string | null;
+  entry: string | null;
+  rule: number | null;
   at: string;
   count: number;
   until: string | null;
@@ -164,13 +169,19 @@ export type Account = {
   sync: { kind: string; step: number | null } | null;
   /** `after_failure`: the sync before this one failed or stopped. An older engine leaves it out. */
   last_sync: { kind: string; started: string; ended: string | null; result: string | null; after_failure?: boolean } | null;
+  /** The mails of this account. An older engine leaves it out. */
+  messages?: Counts;
 };
+
+/** `missing`: the mails that are at the provider and that Iris does not have. In a first copy, the ones to come. */
+export type Counts = { total: number; fetched: number; understood: number; gone: number; missing?: number };
 
 export type Status = {
   /** "observe" in release 1: Iris applies nothing. */
   mode?: string;
   accounts: Account[];
-  messages: { total: number; fetched: number; understood: number; gone: number };
+  /** The mails of all accounts together. */
+  messages: Counts;
   /** False when no model is set: only the fixed rules read the mail. An older engine leaves it out. */
   model?: boolean;
   /** The live messages that wait for a model or a budget. Drafts and gone mail never count. An older engine leaves it out. */

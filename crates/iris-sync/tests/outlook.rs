@@ -520,7 +520,7 @@ fn web_links(store: &Store) -> BTreeMap<String, Option<String>> {
 }
 
 /// Issue 1313: each mail has the address that Outlook gives now, also after a move, and also
-/// a mail that an older Iris stored with no address (migration 89 empties the cursor).
+/// a mail that an older Iris stored with no address (migration 90 empties the cursor).
 #[test]
 fn each_mail_has_its_address_in_outlook() {
     let (fake, store, account) = synced("o-address", 35, 120);
@@ -545,7 +545,7 @@ fn each_mail_has_its_address_in_outlook() {
     store
         .write(|tx| {
             Ok(tx.execute_batch(
-                "ALTER TABLE message DROP COLUMN web_link; PRAGMA user_version = 88;",
+                "ALTER TABLE message DROP COLUMN web_link; PRAGMA user_version = 89;",
             )?)
         })
         .unwrap();
@@ -560,4 +560,41 @@ fn each_mail_has_its_address_in_outlook() {
     let raw = |r: &&String| r.contains("$value");
     assert_eq!(fake.requests()[asked..].iter().filter(raw).count(), 0);
     assert_same(&fake, &store, account);
+}
+
+/// Issue #1350: the cursor after a full list holds the delta links, so a
+/// sync with no change names no missing message. Only the try of each hour
+/// asks for it.
+#[test]
+fn a_missing_message_is_asked_for_at_most_one_time_in_an_hour() {
+    let (fake, store, account) = synced("o-missing", 35, 30);
+    let id = one_in(&fake, "F-inbox", 0);
+    let now = std::time::UNIX_EPOCH.elapsed().unwrap().as_millis() as i64;
+    let tried = |ago: i64| {
+        store
+            .write(|tx| {
+                tx.execute(
+                    "UPDATE message SET fetched_at = NULL WHERE provider_id = ?1",
+                    [&id],
+                )?;
+                tx.execute(
+                    "INSERT INTO missing_try(message_id, tried_at)
+                     SELECT id, ?2 FROM message WHERE provider_id = ?1
+                     ON CONFLICT DO UPDATE SET tried_at = excluded.tried_at",
+                    (&id, now - ago),
+                )?;
+                Ok(())
+            })
+            .unwrap()
+    };
+    let asked = || {
+        let before = fake.requests().len();
+        sync(&store, &outlook(&fake), account, TOKEN).unwrap();
+        let all = fake.requests();
+        all[before..].iter().filter(|r| r.contains(&id)).count()
+    };
+    tried(0);
+    assert_eq!((asked(), asked()), (0, 0), "within the hour");
+    tried(3_600_001);
+    assert!(asked() > 0, "after the hour");
 }

@@ -5,10 +5,10 @@ import { day, things, type Row } from "./activity";
 import type { FaceLook } from "./parts/types";
 import { clockTime, shortDay } from "./say";
 
-/** The number that the engine gives the decision in its way back. A rule that you accepted and a watch have none: each has one entry only, so two of them never have the same words. */
+/** The number that the engine gives the decision: its ledger entry, or else the number in its way back. A rule that you accepted and a watch have none: each has one entry only, so two of them never have the same words. */
 function numberOf(d: Decided): string {
   const { decision, record } = (d.undo?.body ?? {}) as { decision?: number; record?: number };
-  return entryOf(d) || /\?decision=(\d+)$/.exec(d.undo?.path ?? "")?.[1] || `${decision ?? record ?? ""}`;
+  return d.entry || /\?decision=(\d+)$/.exec(d.undo?.path ?? "")?.[1] || `${decision ?? record ?? ""}`;
 }
 /** What the list says of a decision for good. The time has only seconds, so two decisions about one thing can have the same words. */
 export const words = (d: Decided): string => [d.kind, d.decision, d.id ?? "", d.at].join(" ");
@@ -42,7 +42,7 @@ export function names(list: Decided[], known: Map<string, string[]>): string[] {
 export function outcome(d: Decided, list: Decided[]): "can" | "done" | "gone" | "no" {
   if (list.some((x) => x.undo && nameOf(x) === nameOf(d))) return "can";
   // One with another number is another decision. One with no way back can be `d`.
-  const rest = list.filter((x) => !numberOf(x));
+  const rest = list.filter((x) => !numberOf(x) || nameOf(x) === nameOf(d));
   if (!rest.length) return "gone";
   return rest.every((x) => x.undone) ? "done" : "no";
 }
@@ -57,21 +57,17 @@ export const wayOf = (d: Decided): string => (d.undo ? JSON.stringify(d.undo) : 
  */
 export type Press = { state: "goes" | "runs" | "done" | "no" | "lost" | "gone"; way: string; why: string; since: number };
 
-/** The step of Iris that made the change of a thing, such as `l-12`, while you can take it back. */
-export const entryOf = (d: Decided): string => /^\/api\/ledger\/(l-\d+)\/undo$/.exec(d.undo?.path ?? "")?.[1] ?? "";
 /** The page of the thing, or "" when it has none. `back`: the decision is taken back, so a suggestion and a watch are there again. */
 export function pageOf(d: Decided, back = d.undone): string {
   const id = d.id ?? "";
   const number = id.slice(id.indexOf("-") + 1);
   switch (d.kind) {
-    // More things have no page of their own. The change that you can take back has one.
-    case "item": return d.count === 1 ? id : entryOf(d);
-    case "rule": {
+    // More things have no page of their own, and one can be gone. The change of them has a page.
+    case "item": return (d.count === 1 && id) || (d.entry ?? "");
+    case "rule":
       if (d.decision === "dismiss") return back ? `suggested/${number}` : "";
-      const rule = (d.undo?.body as { id?: number } | null | undefined)?.id;
-      // With no way back, the engine does not say which rule it is. Your rules has it, and says there what is wrong with the file.
-      return back ? "" : rule ? `rule/${rule}` : "rules";
-    }
+      // While Iris cannot read its rules, the engine does not name the rule. Your rules says what is wrong with them.
+      return back ? "" : d.rule ? `rule/${d.rule}` : "rules";
     // A watch that you stopped has no page.
     case "watch": return back ? id : "";
     case "later": return id.startsWith("rp-") ? `suggested/${number}` : id;

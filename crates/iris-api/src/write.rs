@@ -905,7 +905,8 @@ fn reply_in(
             "SELECT m.account_id, h.subject, h.to_addrs, h.cc_addrs, h.reply_to, a.address,
                     EXISTS (SELECT 1 FROM message_label ml JOIN label l ON l.id = ml.label_id
                             WHERE ml.message_id = m.id AND l.provider_id = 'SENT'),
-                    coalesce(m.content_sha256 IS NOT NULL AND h.content_sha256 = m.content_sha256, 0),
+                    -- Also not current: a mail that waits for a new fetch (`iris_store::content_sha`).
+                    coalesce(m.fetched_at IS NOT NULL AND h.content_sha256 = m.content_sha256, 0),
                     m.content_sha256
              FROM message m JOIN account a ON a.id = m.account_id
              LEFT JOIN header h ON h.message_id = m.id WHERE m.id = ?1",

@@ -95,7 +95,7 @@ copy, and the sender axis uses the spam label.
 5. When each known message is fetched, gone or failed (section 4.7), run one
    incremental sync from `H0` (section 4.3). Then mark the account as "mirror
    ready". A failed message stays "known, not fetched" in a ready mirror, until
-   verify (section 4.8) fetches it.
+   a later sync (section 4.7) or verify (section 4.8) fetches it.
 
 At the quota of the assumptions, the engine fetches about 100 raw messages
 each minute. So the first brief covers the messages that the engine fetched
@@ -158,7 +158,8 @@ HTTP 404 for the saved history ID, do a full resync:
 5. For each message that the mirror has and the list does not have, call
    `messages.get` with `format=minimal`. Mark the message as gone only if
    Gmail returns HTTP 404. Else, keep it, and correct its labels from the
-   answer.
+   answer. If Gmail refuses the answer, the state of the message is not known: it
+   is missing (section 4.7), and the next try says if it is gone.
 6. If a message that the mirror marked as gone is in the list, clear its
    `gone_at`. If its content file is deleted, fetch the message again. Then
    run understanding again on the message (section 7.1).
@@ -238,13 +239,53 @@ gets its saved status again.
   keeps the state: the next sync tries again. A refusal changes the state only
   while the stored sign-in is the one that failed, so a new sign-in in the
   meantime keeps its state.
-- A message that gives an error that a new try does not fix (a bad answer,
-  or HTTP 400) does not stop the sync. The engine records the message in the
-  sync log with the kind `fetch`, keeps it as "known, not fetched", and
-  continues. Verify (section 4.8) finds the message and fetches it again.
+- A refusal of one message does not stop the sync. A failed read is of the
+  message when a new try does not fix it (a bad answer, or HTTP 400), and also
+  when the provider refuses it (another HTTP 4xx, for example 410) and still
+  answers another call. The engine records the message in the sync log with the
+  kind `fetch`, keeps it as "known, not fetched" (also if it had older content),
+  and continues. An error of the provider (HTTP 401 or 403, a rate limit, HTTP
+  5xx), of the network or of the local disk stops the sync. The failure list below
+  says where the next sync starts.
+- A later sync tries each such message again, after its incremental part, at
+  most one time in an hour, also after a change of its labels (table
+  `missing_try`). An error that stops the sync does not count as a try. The hour
+  is not for the one case where the cleanup deletes the file of a fetch before
+  the write of its row: then the engine fetches the message again at once. A new
+  failure adds no row to the log. Verify (section 4.8) also finds the message
+  and fetches it again. `GET /api/status` counts these messages for each
+  account (`missing`), so the client never says "Up to date" while one is
+  missing.
 - The engine never parses a message body in the sync. The sync stores bytes.
   The understanding step reads them later (section 7). A defect in a parser
   cannot stop the mirror.
+
+#### Failure list of a fetch and its new try
+
+Supported input: the raw bytes of one message, and an error of the provider with
+its HTTP status.
+
+| Input or moment | Result |
+|---|---|
+| The raw bytes | The content file, then the row with `fetched_at`. The row of `missing_try` goes. |
+| HTTP 404 | The message is gone (section 4.5). |
+| A bad answer, or HTTP 400 | The message is missing: `fetched_at` is empty, `missing_try` has the time of the try, and the first failure is in the log. The sync continues. |
+| Another HTTP 4xx, and another call gets an answer | The same. |
+| Another HTTP 4xx, and no other call gets an answer | The sync stops. |
+| HTTP 401, 403, 429 or 5xx, after the new tries above | The sync stops. |
+| An error of the network, or a part of the bytes only | The sync stops. The part is deleted. |
+| An error of the local disk or of the store | The sync stops. |
+| The program stops before the file is complete | A temporary file stays, and no row names it. The next sync starts at the same place. |
+| The program stops between the file and the row | The file stays, and no row names it. The next sync fetches the message again and uses the file if the bytes are the same. The delete of an account deletes such old files. |
+| The program stops between the failure and its record | The next sync starts at the same place and tries the message again. The record is one write. |
+| The cleanup deletes the file before the write of the row | The engine fetches the message one more time. If that fails, the message is missing, as above. |
+| The clock goes back | A try with a time later than now does not count. |
+
+The incremental part saves the history ID at its end. A sync that stops before
+that starts at the same place the next time. A sync that stops later, in the new
+tries of the missing messages, keeps the new history ID. Its message stays missing
+with no new time of a try, so the next sync tries it at once. All other input: the
+sync stops with the error, and the message does not count as fetched.
 
 ### 4.8 Verify
 
@@ -276,10 +317,14 @@ content:
    message (`format=minimal`). Report it only if those labels are not the
    labels of the mirror.
 8. For each message that is not gone, read its content file and compute the
-   SHA-256 hash. A missing file, or a hash that is not `content_sha256`, is a
-   difference. Fetch the message again to repair the file. If a fetch gets
-   an error that stops each fetch (for example HTTP 401), start no more
-   fetches. Save the result, then give the error to the caller.
+   SHA-256 hash. A message that is not fetched, a missing file, or a hash that is
+   not `content_sha256`, is a difference. Fetch the message again to repair the file. While the file stays
+   damaged, each message with it (also of another account, or gone) is "known, not
+   fetched" again (section 4.7), and no reader opens the file until a new
+   fetch: the API gives no source and no file of the message, understanding and
+   its checks wait, and the export has no file for it. A backup copies the file
+   if it is there. If a fetch gets an error that stops each fetch (for example
+   HTTP 401), start no more fetches. Save the result, then give the error to the caller.
 9. Print each difference, and the total. Save the result in the sync log.
 
 If an error ends the compare, save the differences found before the error,
@@ -324,7 +369,10 @@ The exit criterion of release 1 is 0 differences each day for 7 days.
 ### 4.9 Account and credentials
 
 - The person signs in with OAuth 2.0 in the browser. The engine uses the
-  loopback redirect (`http://127.0.0.1:<port>/oauth/callback`) and PKCE.
+  loopback redirect (`http://127.0.0.1:<port>/oauth/callback`) and PKCE. The
+  command listens on a free port. A sign-in from the page uses the port of the
+  engine, and a page of the client never gets a token
+  (`docs/specs/2026-12-27-sign-in-from-the-page.md`).
 - `iris account add` asks only for the scope
   `https://www.googleapis.com/auth/gmail.readonly`.
 - `iris account add --write` asks only for
@@ -396,7 +444,10 @@ makes a copy while the engine runs:
 2. Copy `iris.db` with `VACUUM INTO`. It reads one snapshot in one read
    transaction. The SQLite online backup starts again after each write of
    another connection, so it can fail to end while the engine writes.
-3. Copy each content file that the copy of `iris.db` refers to.
+3. Copy each content file that the copy of `iris.db` refers to. If the file of a
+   fetched message is not there, the backup fails. The file of a message that is
+   "known, not fetched" (section 4.7) can be absent: the message is not fetched in
+   the copy too, and a sync of the copy gets it.
 4. Copy `key` with mode `0600`, and copy `policy.toml`. Without `key`, the
    backup cannot decrypt the secrets.
 5. Release the lock.
@@ -520,9 +571,10 @@ Times are integers: milliseconds since the Unix epoch, UTC.
 |---|---|---|
 | `account` | `id` INTEGER PK, `provider` TEXT, `address` TEXT UNIQUE, `history_id` TEXT, `state` TEXT, `token` BLOB (encrypted), `mirror_ready_at` INTEGER, `sync_kind` TEXT, `sync_start` TEXT, `sync_step` INTEGER | One row for each mailbox. The `sync_` columns hold the state of an unfinished first sync or full resync (section 4.2). |
 | `sync_seen` | `account_id`, `message_id`, `labels` TEXT (JSON), PK(`account_id`, `message_id`) | The messages that the lists of a full resync or a verify name, with their label sets. A sync of a folder provider also keeps here the IDs of the pages of a full list and of the messages that left a folder (`left:<id>`), until its last write. The engine clears it when a new run starts, not when an unfinished run continues after a crash. |
+| `missing_try` | `message_id` PK, `tried_at` | The time of the last new try to fetch a message that is known and not fetched (section 4.7). |
 | `label` | `id` INTEGER PK, `account_id`, `provider_id` TEXT, `name` TEXT, `kind` TEXT (`system` or `user`), UNIQUE(`account_id`, `provider_id`) | Labels of the provider. |
 | `thread` | `id` INTEGER PK, `account_id`, `provider_id` TEXT, `viewed_at` INTEGER, UNIQUE(`account_id`, `provider_id`) | Threads of the provider. Gives the `t-` IDs. `viewed_at` is the last view of the thread in Iris. |
-| `message` | `id` INTEGER PK, `account_id`, `thread_id`, `provider_id` TEXT, `content_sha256` TEXT, `size` INTEGER, `internal_date` INTEGER, `fetched_at` INTEGER, `gone_at` INTEGER, `understood_at` INTEGER, `hostile` TEXT (JSON), `tries` INTEGER, `retry_at` INTEGER, `web_link` TEXT, UNIQUE(`account_id`, `provider_id`) | One row for each message. Gives the `m-` IDs. `hostile` is the list of the hostile marks of the message (section 6.7). `tries` and `retry_at` hold the failed tries of the model (section 7.4). `fixed_rules` TEXT (migration 58) records how the last understanding completed the message, for the fixed check: NULL when the model made an item, a JSON array of the rule of each rule item when the fixed rules completed it (a rule item that a pinned item holds counts too), or `unknown` after the backfill of a store that could not show it; the fixed check runs such a message again. `released` TEXT (migration 64): the hostile marks that the person released for the current content (a JSON array of `dmarc`, `spoof` and `link`), or NULL (section 6.7). A trigger sets it to NULL when the content hash changes, and a trigger queues the fixed check at each change of it. The store clears `understood_at` when the content hash changes, when a gone message comes back, and when the message gets or loses the label `SENT`, `DRAFT`, `UNSENT`, `SENT_COPY` or `SPAM` (store migration 65). Each such change also sets `tries` to 0 and `retry_at` to NULL, also for a message that failed the model 3 times, so the message gets a new try budget (issue #110). `web_link` (migration 89) is the address of the message in Outlook on the web, or NULL: after a move that Iris could not read again, until the next sync. Gmail needs only the thread ID, and IMAP has no address. A message with `DRAFT`, `UNSENT` or `SENT_COPY` that is not gone keeps no item that a new understanding replaces: the triggers of store migration 42 delete such items when the label comes and when the message comes back. |
+| `message` | `id` INTEGER PK, `account_id`, `thread_id`, `provider_id` TEXT, `content_sha256` TEXT, `size` INTEGER, `internal_date` INTEGER, `fetched_at` INTEGER, `gone_at` INTEGER, `understood_at` INTEGER, `hostile` TEXT (JSON), `tries` INTEGER, `retry_at` INTEGER, `web_link` TEXT, UNIQUE(`account_id`, `provider_id`) | One row for each message. Gives the `m-` IDs. `hostile` is the list of the hostile marks of the message (section 6.7). `tries` and `retry_at` hold the failed tries of the model (section 7.4). `fixed_rules` TEXT (migration 58) records how the last understanding completed the message, for the fixed check: NULL when the model made an item, a JSON array of the rule of each rule item when the fixed rules completed it (a rule item that a pinned item holds counts too), or `unknown` after the backfill of a store that could not show it; the fixed check runs such a message again. `released` TEXT (migration 64): the hostile marks that the person released for the current content (a JSON array of `dmarc`, `spoof` and `link`), or NULL (section 6.7). A trigger sets it to NULL when the content hash changes, and a trigger queues the fixed check at each change of it. The store clears `understood_at` when the content hash changes, when a gone message comes back, and when the message gets or loses the label `SENT`, `DRAFT`, `UNSENT`, `SENT_COPY` or `SPAM` (store migration 65). Each such change also sets `tries` to 0 and `retry_at` to NULL, also for a message that failed the model 3 times, so the message gets a new try budget (issue #110). `web_link` (migration 90) is the address of the message in Outlook on the web, or NULL: after a move that Iris could not read again, until the next sync. Gmail needs only the thread ID, and IMAP has no address. A message with `DRAFT`, `UNSENT` or `SENT_COPY` that is not gone keeps no item that a new understanding replaces: the triggers of store migration 42 delete such items when the label comes and when the message comes back. |
 | `message_label` | `message_id`, `label_id`, PK(`message_id`, `label_id`) | The label set of each message. |
 | `header` | `message_id` PK, `date` INTEGER, `from_addr` TEXT, `from_name` TEXT, `to_addrs` TEXT, `cc_addrs` TEXT, `subject` TEXT, `message_id_hdr` TEXT, `in_reply_to` TEXT, `list_id` TEXT, `auth` TEXT | Parsed headers that queries need. `auth` holds the SPF, DKIM and DMARC results from `Authentication-Results`. `to_addrs` and `cc_addrs` hold bare lowercase addresses joined by `,`. `from_addr` is ASCII lowercase: the triggers of store migration 39 keep this form for each write. |
 | `body` | `message_id` INTEGER PK, `subject` TEXT, `sender` TEXT, `text` TEXT | The clean text of the message (section 7.2), with the subject and the sender name and address. `message_id` is the row ID. |
@@ -1469,7 +1521,9 @@ A change that adds a cache must say its size in the pull request.
 - A test drops the connection in the middle of the first sync and checks that
   the next start fetches only the rest.
 - A test runs the content cleanup during a live backup, and checks that each
-  message row with a `content_sha256` in the backup has its content file.
+  fetched message in the backup has its content file. A second test deletes the
+  file of a message, and checks that the backup fails while the message counts as
+  fetched, and ends when it does not.
 - A test changes one byte of a content file, and checks that verify reports 1
   difference and fetches the message again.
 - A test adds and then deletes a message at the fake server before an

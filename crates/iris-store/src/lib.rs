@@ -68,6 +68,24 @@ macro_rules! model_read {
     };
 }
 
+/// The SQL value "the hash of the content of message `$m` that a reader may
+/// open", or NULL. A message with a hash and no `fetched_at` has a damaged
+/// file that verify could not repair (specification 1, section 4.8). Iris
+/// does not have that mail until a sync gets it again, so each reader of a
+/// content file asks with this value.
+#[macro_export]
+macro_rules! content_sha {
+    ($m:literal) => {
+        concat!(
+            "iif(",
+            $m,
+            ".fetched_at IS NULL, NULL, ",
+            $m,
+            ".content_sha256)"
+        )
+    };
+}
+
 /// The SQL condition "message `m` is hostile mail": a hostile mark, the
 /// label `SPAM`, or a `hostile` sender (specification 1, section 6.7).
 /// Understanding deletes the unpinned items of such a message. Each read
@@ -310,6 +328,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("schema_87.sql"),
     include_str!("schema_88.sql"),
     include_str!("schema_89.sql"),
+    include_str!("schema_90.sql"),
 ];
 
 /// The SQLite settings of specification 1, section 5.2, for each connection,
@@ -440,6 +459,8 @@ pub struct NewMessage {
     pub content_sha256: Option<String>,
     pub size: Option<i64>,
     pub internal_date: Option<i64>,
+    /// The time of the fetch (ms). With content and no time, it is now: Iris
+    /// has the content of a message only with a time ([`content_sha`]).
     pub fetched_at: Option<i64>,
     /// The address of the message on the web, from a provider that gives one. `None` takes
     /// the one of the store away: it can be wrong after a move.
@@ -994,7 +1015,7 @@ impl Store {
                 "INSERT INTO message(id, account_id, thread_id, provider_id, content_sha256, size, internal_date, fetched_at, web_link)
                  VALUES (",
                 past_id!("?1", "?3"),
-                ", ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+                ", ?1, ?2, ?3, ?4, ?5, ?6, coalesce(?7, iif(?4 IS NULL, NULL, unixepoch() * 1000)), ?8)
                  ON CONFLICT(account_id, provider_id) DO UPDATE SET
                    thread_id = excluded.thread_id, content_sha256 = excluded.content_sha256,
                    size = excluded.size, internal_date = excluded.internal_date,

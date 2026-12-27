@@ -31,7 +31,7 @@ UTC. IDs have the format of specification 1, section 5.7 (`m-42`).
 
 | Endpoint | Gives |
 |---|---|
-| `/api/status` | `{"mode": "observe", "accounts": [...], "messages": {"total", "fetched", "understood", "gone"}, "model": false, "waits_model": 0}`. `model` is `true` when a model is set (`iris model set`). `waits_model` counts the live messages that the understanding step marked as waiting for a model or a budget. A draft, a copy, gone mail and understood mail never count. `model_retry_at` is the end of the wait after model errors, or null when no wait runs. `model_fails` is `true` from a failed model call until a call works, or until a new key or a new model, so it stays `true` after the wait and after "Try now". `false` does not prove that a call worked. Each account has `id`, `address`, `provider`, `state`, `mirror_ready_at`, `sync` (`{"kind", "step"}` of an unfinished first sync or resync, or `null`) and `last_sync` (`{"kind", "started", "ended", "result", "after_failure"}` or `null`). `after_failure` is `true` when the sync before this one failed or stopped. With no account, `accounts` is `[]`. `time_zone` is the IANA name of the time zone of the owner (decision D1), or null when the time zone of the computer has no IANA name. `time_zone_set` is `true` when the owner set it (`iris zone <name>` or `POST /api/zone`), and `false` when it is the time zone of the computer. `data` is the part of a command that names the data folder of this engine, for example `--data '/srv/my mail'`, as text for a shell. It is null for the folder that a command in a new terminal uses, and for a path that a command line cannot name (not Unicode, or with a control character). |
+| `/api/status` | `{"mode": "observe", "accounts": [...], "messages": {"total", "fetched", "understood", "gone", "missing"}, "model": false, "waits_model": 0}`. `model` is `true` when a model is set (`iris model set`). `waits_model` counts the live messages that the understanding step marked as waiting for a model or a budget. A draft, a copy, gone mail and understood mail never count. `model_retry_at` is the end of the wait after model errors, or null when no wait runs. `model_fails` is `true` from a failed model call until a call works, or until a new key or a new model, so it stays `true` after the wait and after "Try now". `false` does not prove that a call worked. Each account has `id`, `address`, `provider`, `state`, `mirror_ready_at`, `sync` (`{"kind", "step"}` of an unfinished first sync or resync, or `null`) and `last_sync` (`{"kind", "started", "ended", "result", "after_failure"}` or `null`). `after_failure` is `true` when the sync before this one failed or stopped. Each account also has its own `messages`, with the same counts, and `messages` beside `accounts` counts all accounts together. `missing` counts the live messages that Iris does not have: in a first sync the ones to come, and after it the ones that Iris could not get. The sync tries these again each hour (specification 1, section 4.7). With no account, `accounts` is `[]`. `time_zone` is the IANA name of the time zone of the owner (decision D1), or null when the time zone of the computer has no IANA name. `time_zone_set` is `true` when the owner set it (`iris zone <name>` or `POST /api/zone`), and `false` when it is the time zone of the computer. `data` is the part of a command that names the data folder of this engine, for example `--data '/srv/my mail'`, as text for a shell. It is null for the folder that a command in a new terminal uses, and for a path that a command line cannot name (not Unicode, or with a control character). |
 | `POST /api/zone` | Body `{"zone"}`: the person sets the time zone of the owner, as `iris zone` does (issue 891). `zone` is an IANA name (`Europe/Berlin`), or null for the time zone of the computer. The answer is `{"time_zone", "time_zone_set"}`, as in the status. A name that the computer does not know, a missing `zone` or another key is a 400, and nothing is written. |
 | `/api/brief` | The first brief of specification 1, section 8. See [Brief](#brief). The first brief with content writes the time of the first brief (see [Measures](#measures)). |
 | `/api/brief/{section}?limit=&after=` | One page of a list section of the brief (`you_owe`, `owed_to_you`, `conversations`, `feed`, `signals` or `strangers`), of the bundle of rule N (`bundle-N`, newest first), or of the items that a `hide` rule leaves out (`hidden`, newest first; each item has the rule and the reason in `attention`): `{"count", "items", "next"}`, in the same order and with the same filter as the brief. The page has `duplicates` only when an item of the page has a duplicate, and `mailed` only when an item is a signal, as in the brief. `limit` is 1 to 200, default 50. `after` is the `next` value of the page before. With no `after`, the page starts at the first item. `next` is a text value that holds the section name and the sort keys of the last item of the page. Do not make or change it. The API does not sign it, so a made cursor gives the items after its keys. The next page starts after these keys in the order of the section. An item that leaves the section, or that changes its sort key behind these keys, moves no other item. An item whose sort key moves across these keys between two pages can show twice or not show. For a new view, read the section again from the start. An empty `after`, or an `after` that is not a cursor of the same section, is a 400. An unknown section is a 404. `bundle-N` is a 404 when the active policy has no `bundle` rule N and no item of the brief is in its bundle. A page of a bundle also has `"bundle": {"name", "undo", "takes"}`: the name of the rule, `takes` as in `bundles` of the brief, and the changeset (`cs-3`) of the last skip of the bundle (`POST /api/brief/bundle-N/skip`) while it can go back, or null. |
@@ -463,7 +463,7 @@ there is a 404. A thing that does not wait for the person now is a 409.
 
 `GET /api/decisions?limit=&after=` gives what the person decided, newest first (card
 R6-41): `{"decisions", "next"}`. `limit` is 1 to 200, default 50. A decision is `{"kind",
-"decision", "id", "title", "at", "count", "until", "undone", "undo"}`:
+"decision", "id", "title", "entry", "rule", "at", "count", "until", "undone", "undo"}`:
 
 | `kind` | `decision` | `undo` |
 |---|---|---|
@@ -477,6 +477,9 @@ R6-41): `{"decisions", "next"}`. `limit` is 1 to 200, default 50. A decision is 
 
 - `undo` is `{"path", "body"}`: the POST that takes the decision back now. A `body` of
   `null` is a request with no body. `null` for the full field: there is no way back.
+- `entry` is the ID of the ledger entry of an `item`, such as `l-7`. `rule` is the number of
+  the rule that an `accept` made, while the active policy has it. Each stays when `undo` is
+  `null`. Each is `null` for the other decisions.
 - `undone` says that the person took the decision back. A watch that came back leaves the
   list. So does a "no" to a change, an answer to a topic and a dismissed rule.
 - `count` is the count of the items of a verb, or of the denied or cancelled actions: 0 for
@@ -613,18 +616,26 @@ too: fetch it, then save the blob. For a new code, run `iris open`.
 
 ## Sign in to a mailbox
 
-These calls add an account, or give it a new password
+These calls add an account, or sign in to it again
 (`docs/specs/2026-12-27-sign-in-from-the-page.md`). The engine answers them
 (`crates/iris/src/sign_in.rs`), and they need the token as each other call. No
-answer holds a password.
+answer holds a token, a password or the client secret.
 
 | Endpoint | Does |
 |---|---|
+| `POST /api/sign-ins` | Starts a sign-in. The body has one of these forms: `{"provider": "gmail", "client", "write"}`, where `client` is the text of the client file; `{"provider": "outlook", "client_id", "tenant"}`; `{"account", "write"}` for an account that is there; `{"again"}` with the ID of a sign-in that failed. `write` and `tenant` can be absent. The answer is `{"id", "url", "ends"}`: open `url` in a browser. The list has at most 8 sign-ins, each for 1 hour, in memory only. A second start for the same account and access gives the sign-in that waits. |
+| `GET /api/sign-ins/{id}` | `{"state", "provider", "account", "address", "testing", "why"}`. `state` is `waits`, `checks`, `done` or `failed`. `account` is the row ID when it is known: also that of the account that has the address already. `testing` is true when Google ends the sign-in after 7 days. 404 for a sign-in that ended. |
+| `POST /api/sign-ins/{id}/answer` | Body `{"address"}`: the address of a browser that cannot reach Iris. The answer is that of the `GET`, after the check. |
+| `POST /api/sign-ins/{id}/cancel` | Ends a sign-in that waits. |
 | `POST /api/accounts/imap` | Body `{"address", "host", "port", "user", "password"}`. `port` (993) and `user` (the address) can be absent. Signs in one time, then saves the account. Gives `{"account", "address"}`. |
 | `POST /api/accounts/{id}/password` | Body `{"password"}`: a new password for an IMAP account. The answer is that of the call above. |
 
 A refusal of these calls is `{"error", "account"}`. `account` is the account that
 has the address already, or null.
+
+`GET /oauth/callback` is the redirect of the provider. It is outside `/api` and
+needs no token: its proof is the OAuth `state`, which works one time. It answers
+with a page that has no script.
 
 ## Bound address only
 

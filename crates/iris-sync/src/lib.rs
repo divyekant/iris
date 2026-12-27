@@ -12,8 +12,8 @@
 //!
 //! A message that gives an error that is not retried (for example a bad
 //! answer) does not stop the sync. The sync records the message as failed in
-//! `sync_log`, keeps it as "known, not fetched", and continues. The verify
-//! step finds such a message and fetches it again.
+//! `sync_log`, keeps it as "known, not fetched", and continues. A later
+//! sync tries such a message again ([`fetch_missing`]), and so does verify.
 
 use std::collections::BTreeSet;
 use std::fmt;
@@ -121,7 +121,7 @@ pub struct Done {
     /// The messages that Gmail deleted after the list (HTTP 404), in this call.
     pub gone: u64,
     /// The messages that gave an error that is not retried, in this call.
-    /// Each one is in `sync_log` with the kind `fetch`.
+    /// The first failure of each one is in `sync_log` with the kind `fetch`.
     pub failed: u64,
 }
 
@@ -181,11 +181,18 @@ fn lock_path(store: &Store, account: i64) -> std::path::PathBuf {
 /// while it runs, and writes the result at its end.
 pub fn sync(store: &Store, mail: &dyn Provider, account: i64, token: &str) -> Result<Synced> {
     let _lock = lock(store, account)?;
-    sync_locked(store, mail, account, token)
+    sync_locked(store, mail, account, token, true)
 }
 
-/// [`sync`] for a caller that holds the sync lock.
-fn sync_locked(store: &Store, mail: &dyn Provider, account: i64, token: &str) -> Result<Synced> {
+/// [`sync`] for a caller that holds the sync lock. `missing` is false for
+/// verify, which fetches a missing message by itself and reports it.
+fn sync_locked(
+    store: &Store,
+    mail: &dyn Provider,
+    account: i64,
+    token: &str,
+    missing: bool,
+) -> Result<Synced> {
     let s = state(store, account)?;
     let kind = match (s.kind.as_deref(), &s.history_id) {
         (Some(KIND_RESYNC), _) => KIND_RESYNC,
@@ -197,7 +204,7 @@ fn sync_locked(store: &Store, mail: &dyn Provider, account: i64, token: &str) ->
     // a token that ran out) as the state of this call.
     let (row, live) = log_start(store, account, kind, now_ms())?;
     let mut log = Running { row, kind };
-    let result = run(store, mail, account, token, &mut log);
+    let result = run(store, mail, account, token, missing, &mut log);
     let text = match &result {
         Ok(s) => format!(
             "ok: history {}, fetched {}, gone {}, failed {}",
@@ -222,6 +229,7 @@ fn run(
     mail: &dyn Provider,
     account: i64,
     token: &str,
+    missing: bool,
     log: &mut Running,
 ) -> Result<Synced> {
     // On each call: history of another mailbox would change the mirror of this one.
@@ -268,13 +276,17 @@ fn run(
                 }
             }
             r => {
+                let history_id = r?;
+                if missing {
+                    fetch_missing(store, mail, account, token, &mut done)?;
+                }
                 return Ok(Synced {
-                    history_id: r?,
+                    history_id,
                     fetched: done.fetched,
                     gone: done.gone,
                     failed: done.failed,
                     resync,
-                })
+                });
             }
         }
     }
@@ -496,7 +508,9 @@ fn come_back(store: &Store, account: i64) -> Result<()> {
 
 /// Step 5 of the full resync, and the end of a [`Provider::lists_all`] sync:
 /// a message of the mirror that the list does not have is gone only if the
-/// provider gives HTTP 404 for it. Else its labels come from the answer.
+/// provider gives HTTP 404 for it. Else its labels come from the answer. If the
+/// provider refuses the answer, the mirror cannot know the state of the message:
+/// it is missing until a new fetch ([`fetch_missing`]) says it.
 fn check_unlisted(
     store: &Store,
     mail: &dyn Provider,
@@ -505,18 +519,20 @@ fn check_unlisted(
     done: &mut Done,
 ) -> Result<()> {
     let mut after = 0i64;
+    let now = now_ms();
     loop {
         let rows: Vec<(i64, String)> = store.read(|c| {
-            let mut st = c.prepare_cached(
+            let mut st = c.prepare_cached(&format!(
                 "SELECT m.id, m.provider_id FROM message m
-                 WHERE m.account_id = ?1 AND m.gone_at IS NULL AND m.id > ?2
+                 WHERE m.account_id = ?3 AND m.gone_at IS NULL AND m.id > ?4 AND {NOT_TRIED}
                    AND NOT EXISTS (SELECT 1 FROM sync_seen s
                      WHERE s.account_id = m.account_id AND s.message_id = m.provider_id)
-                 ORDER BY m.id LIMIT ?3",
+                 ORDER BY m.id LIMIT ?5",
+            ))?;
+            let rows = st.query_map(
+                params![now, MISSING_EVERY_MS, account, after, CHUNK as i64],
+                |r| Ok((r.get(0)?, r.get(1)?)),
             )?;
-            let rows = st.query_map(params![account, after, CHUNK as i64], |r| {
-                Ok((r.get(0)?, r.get(1)?))
-            })?;
             Ok(rows.collect::<rusqlite::Result<_>>()?)
         })?;
         let Some(last) = rows.last() else {
@@ -537,8 +553,8 @@ fn check_unlisted(
                 Err(iris_provider::Error::NotFound) => {
                     done.gone += mark_gone(store, account, &[provider_id])?;
                 }
-                Err(e) if per_message(&e) => {
-                    record_failure(store, account, &provider_id, &e.into())?;
+                Err(e) if of_one_message(mail, token, &e) => {
+                    fetch_failed(store, account, &provider_id, &e.into())?;
                     done.failed += 1;
                 }
                 Err(e) => return Err(e.into()),
@@ -908,16 +924,27 @@ fn apply(
         // `read_left` reads it after the last page.
         Change::Left(_) => return Ok(()),
     };
-    let row: Option<i64> = store.read(|c| {
+    // The row of a message whose labels the mirror has: it is fetched, or it was
+    // and verify could not repair its file. `wait` is true for a message that
+    // the mirror does not have, with a try in the last hour.
+    let (row, wait): (Option<i64>, bool) = store.read(|c| {
         Ok(c.query_row(
-            "SELECT id FROM message WHERE account_id = ?1 AND provider_id = ?2
-               AND fetched_at IS NOT NULL",
-            params![account, m.id],
-            |r| r.get(0),
+            &format!(
+                "SELECT iif(m.fetched_at IS NULL AND (m.content_sha256 IS NULL OR {NOT_TRIED}),
+                   NULL, m.id), NOT {NOT_TRIED}
+                 FROM message m WHERE m.account_id = ?3 AND m.provider_id = ?4"
+            ),
+            params![now_ms(), MISSING_EVERY_MS, account, m.id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
         )
-        .optional()?)
+        .optional()?
+        .unwrap_or_default())
     })?;
     let Some(row) = row else {
+        if wait {
+            // The next try gets the labels of its time.
+            return Ok(());
+        }
         // The mirror does not have the message: fetch it, with the labels of now.
         return match fetch_one(store, mail, token, &m.id, &m.thread_id)? {
             Fetched::Message(msg) => {
@@ -932,7 +959,7 @@ fn apply(
             }
             Fetched::Failed(id, e) => {
                 store.write(|tx| insert_known(tx, account, &id, &m.thread_id))?;
-                record_failure(store, account, &id, &e)?;
+                fetch_failed(store, account, &id, &e)?;
                 done.failed += 1;
                 Ok(())
             }
@@ -1054,32 +1081,55 @@ fn insert_known(tx: &Transaction, account: i64, id: &str, thread: &str) -> iris_
     Ok(())
 }
 
-/// True for an error of one message that a new try of the same call does
-/// not fix: a bad answer, or a refusal of the request (HTTP 400). Other
-/// errors (network, sign-in, quota, the local disk) stop the sync.
-fn per_message(e: &iris_provider::Error) -> bool {
-    match e {
-        iris_provider::Error::Decode(_) => true,
-        iris_provider::Error::Api { status, .. } => *status == 400,
-        _ => false,
-    }
+fn failure(id: &str, e: &Error) -> String {
+    format!("failed {id}: {e}")
 }
 
-fn record_failure(store: &Store, account: i64, id: &str, e: &Error) -> Result<()> {
+/// The one place for a message whose fetch failed: it is "known, not fetched",
+/// also if it had an older content, it keeps the time of the try
+/// ([`fetch_missing`]), and the log gets the first failure only. All of this is
+/// one write, so a stop loses no failure. The message has a row.
+fn fetch_failed(store: &Store, account: i64, id: &str, e: &Error) -> Result<()> {
     let now = now_ms();
-    log(store, account, "fetch", now, &format!("failed {id}: {e}"))
+    store.write(|tx| {
+        let (row, first): (i64, bool) = tx.query_row(
+            "SELECT id, NOT EXISTS (SELECT 1 FROM missing_try t WHERE t.message_id = message.id)
+             FROM message WHERE account_id = ?1 AND provider_id = ?2",
+            params![account, id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?;
+        tx.execute(
+            "INSERT INTO missing_try(message_id, tried_at) VALUES (?1, ?2)
+             ON CONFLICT(message_id) DO UPDATE SET tried_at = excluded.tried_at",
+            params![row, now],
+        )?;
+        tx.execute("UPDATE message SET fetched_at = NULL WHERE id = ?1", [row])?;
+        if first {
+            log_row(tx, account, "fetch", now, &failure(id, e))?;
+        }
+        Ok(())
+    })?;
+    Ok(())
 }
 
 /// Add one row to `sync_log`.
 fn log(store: &Store, account: i64, kind: &str, started: i64, result: &str) -> Result<()> {
-    store.write(|tx| {
-        tx.execute(
-            "INSERT INTO sync_log(account_id, kind, started_at, ended_at, result)
-             VALUES (?1, ?2, ?3, ?4, ?5)",
-            params![account, kind, started, now_ms(), result],
-        )?;
-        Ok(())
-    })?;
+    Ok(store.write(|tx| Ok(log_row(tx, account, kind, started, result)?))?)
+}
+
+/// [`log`] in the write of the caller.
+fn log_row(
+    c: &rusqlite::Connection,
+    account: i64,
+    kind: &str,
+    started: i64,
+    result: &str,
+) -> rusqlite::Result<()> {
+    c.execute(
+        "INSERT INTO sync_log(account_id, kind, started_at, ended_at, result)
+         VALUES (?1, ?2, ?3, ?4, ?5)",
+        params![account, kind, started, now_ms(), result],
+    )?;
     Ok(())
 }
 
@@ -1301,6 +1351,44 @@ enum Fetched {
     Failed(String, Error),
 }
 
+/// The time between two tries to fetch one message that the mirror does not
+/// have. Each part of a sync keeps it. Verify does not: a person starts it.
+const MISSING_EVERY_MS: i64 = 60 * 60 * 1000;
+
+/// True for a message `m` with no try in the hour before `?1` (`?2` is
+/// [`MISSING_EVERY_MS`]). A time after now (the clock went back) does not stop
+/// a try. A trigger of the store deletes the time when the message comes.
+const NOT_TRIED: &str = "NOT EXISTS (SELECT 1 FROM missing_try t
+     WHERE t.message_id = m.id AND t.tried_at BETWEEN ?1 - ?2 AND ?1)";
+
+/// Try the messages that are "known, not fetched" again (section 4.7), each
+/// one at most one time in an hour, after the incremental sync saved its
+/// history ID. So a message that failed once does not stay missing until a
+/// person runs verify, and an error here never keeps new mail away.
+fn fetch_missing(
+    store: &Store,
+    mail: &dyn Provider,
+    account: i64,
+    token: &str,
+    done: &mut Done,
+) -> Result<()> {
+    // The index of the missing messages answers this at once.
+    let due: bool = store.read(|c| {
+        Ok(c.query_row(
+            &format!(
+                "SELECT EXISTS (SELECT 1 FROM message m WHERE m.account_id = ?3
+                   AND m.fetched_at IS NULL AND m.gone_at IS NULL AND {NOT_TRIED})"
+            ),
+            params![now_ms(), MISSING_EVERY_MS, account],
+            |r| r.get(0),
+        )?)
+    })?;
+    match due {
+        true => fetch(store, mail, account, token, done),
+        false => Ok(()),
+    }
+}
+
 /// Step 4: fetch by thread, newest thread first. The thread row IDs keep
 /// the order in which the newest-first list named each thread first. A
 /// message that fails stays "known, not fetched": the loop goes on after it.
@@ -1312,18 +1400,27 @@ fn fetch(
     done: &mut Done,
 ) -> Result<()> {
     let mut after = (0i64, 0i64);
+    let now = now_ms();
     loop {
         let ids: Vec<(i64, i64, String, String)> = store.read(|c| {
-            let mut st = c.prepare_cached(
-                "SELECT m.thread_id, m.id, m.provider_id, t.provider_id
-                 FROM message m JOIN thread t ON t.id = m.thread_id
-                 WHERE m.account_id = ?1 AND m.fetched_at IS NULL AND m.gone_at IS NULL
-                   AND (m.thread_id, m.id) > (?3, ?4)
-                 ORDER BY m.thread_id, m.id LIMIT ?2",
+            let mut st = c.prepare_cached(&format!(
+                "SELECT m.thread_id, m.id, m.provider_id, p.provider_id
+                 FROM message m JOIN thread p ON p.id = m.thread_id
+                 WHERE m.account_id = ?3 AND m.fetched_at IS NULL AND m.gone_at IS NULL
+                   AND (m.thread_id, m.id) > (?5, ?6) AND {NOT_TRIED}
+                 ORDER BY m.thread_id, m.id LIMIT ?4",
+            ))?;
+            let rows = st.query_map(
+                params![
+                    now,
+                    MISSING_EVERY_MS,
+                    account,
+                    CHUNK as i64,
+                    after.0,
+                    after.1
+                ],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
             )?;
-            let rows = st.query_map(params![account, CHUNK as i64, after.0, after.1], |r| {
-                Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
-            })?;
             Ok(rows.collect::<rusqlite::Result<_>>()?)
         })?;
         let Some(last) = ids.last() else {
@@ -1343,12 +1440,12 @@ fn fetch(
                 Fetched::Failed(id, e) => failed.push((id, e)),
             }
         }
+        for (id, e) in &failed {
+            fetch_failed(store, account, id, e)?;
+            done.failed += 1;
+        }
         save(store, mail, token, account, messages, done)?;
         done.gone += mark_gone(store, account, &gone)?;
-        for (id, e) in &failed {
-            record_failure(store, account, id, e)?;
-        }
-        done.failed += failed.len() as u64;
         if let Some(e) = error {
             return Err(e);
         }
@@ -1396,8 +1493,29 @@ fn fetch_chunk(
     )
 }
 
+/// True if `e`, the error of a read of one message, is of this message and not
+/// of the provider: a bad answer, or a refusal of the request (HTTP 400), which
+/// a new try of the same call does not fix, and another refusal (HTTP 4xx)
+/// while the provider still answers another call. Another error is never of one
+/// message: a refused token, a missing permission (HTTP 403), a rate limit, a
+/// server error (HTTP 5xx), the network and the local disk.
+fn of_one_message(mail: &dyn Provider, token: &str, e: &iris_provider::Error) -> bool {
+    match e {
+        iris_provider::Error::Decode(_) => true,
+        iris_provider::Error::Api { status, .. } => match status {
+            400 => true,
+            401 | 403 | 429 => false,
+            402..=499 => mail.profile(token).is_ok(),
+            _ => false,
+        },
+        _ => false,
+    }
+}
+
 /// Stream one raw message to the content folder. The sync stores bytes and
-/// never parses them (specification 1, section 4.7).
+/// never parses them (specification 1, section 4.7). An error stops the sync
+/// only when it is not of this message ([`of_one_message`]). So one message
+/// that the provider never gives cannot stop each sync at the same place.
 fn fetch_one(
     store: &Store,
     mail: &dyn Provider,
@@ -1410,7 +1528,9 @@ fn fetch_one(
     let raw = match mail.raw(token, id, &mut w) {
         Ok(raw) => raw,
         Err(iris_provider::Error::NotFound) => return Ok(Fetched::Gone(id.to_string())),
-        Err(e) if per_message(&e) => return Ok(Fetched::Failed(id.to_string(), e.into())),
+        Err(e) if of_one_message(mail, token, &e) => {
+            return Ok(Fetched::Failed(id.to_string(), e.into()))
+        }
         Err(e) => return Err(e.into()),
     };
     let sha = w.finish()?;
@@ -1469,7 +1589,7 @@ fn save(
                 Fetched::Gone(id) => done.gone += mark_gone(store, account, &[id])?,
                 Fetched::Failed(id, e) => {
                     store.write(|tx| insert_known(tx, account, &id, &m.thread_provider_id))?;
-                    record_failure(store, account, &id, &e)?;
+                    fetch_failed(store, account, &id, &e)?;
                     done.failed += 1;
                 }
             }
@@ -1489,6 +1609,225 @@ mod tests {
     use iris_fakegmail::FakeGmail;
     use iris_gmail::Gmail;
     use iris_synth::Mailbox;
+
+    /// The file of a fetch can go away before its row, and then the second
+    /// fetch can fail. That is a try too, and the log has the first failure only.
+    #[test]
+    fn a_failed_second_fetch_is_a_try() {
+        let fake = FakeGmail::start(Mailbox::new(1, 3)).unwrap();
+        let gmail = Gmail::new(iris_gmail::Config {
+            base_url: fake.base_url(),
+            ..iris_gmail::Config::default()
+        });
+        let dir = std::env::temp_dir().join(format!("iris-sync-again-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let store = Store::open(&dir).unwrap();
+        let account = store.add_account("gmail", iris_synth::OWNER).unwrap();
+        let count = |sql: &str| -> i64 {
+            store
+                .read(|c| Ok(c.query_row(sql, [], |r| r.get(0))?))
+                .unwrap()
+        };
+        let lost = || NewMessage {
+            provider_id: FakeGmail::id_of(0),
+            thread_provider_id: "t".into(),
+            content_sha256: Some("0".repeat(64)),
+            fetched_at: Some(1),
+            ..NewMessage::default()
+        };
+        let mut done = Done::default();
+        for n in 1..=2 {
+            fake.fail_next_matching("format=raw", 400);
+            save(&store, &gmail, "token", account, vec![lost()], &mut done).unwrap();
+            assert_eq!(done.failed, n);
+            assert_eq!(count("SELECT count(*) FROM missing_try"), 1);
+            let logged = count("SELECT count(*) FROM sync_log WHERE kind = 'fetch'");
+            assert_eq!(logged, 1, "the first failure only");
+        }
+        // The message comes, and its time goes.
+        save(&store, &gmail, "token", account, vec![lost()], &mut done).unwrap();
+        assert_eq!((done.fetched, done.failed), (1, 2));
+        assert_eq!(count("SELECT count(*) FROM missing_try"), 0);
+        // Its new content does not come: a later sync tries it again.
+        fake.fail_next_matching("format=raw", 400);
+        save(&store, &gmail, "token", account, vec![lost()], &mut done).unwrap();
+        let missing = "SELECT count(*) FROM message JOIN missing_try ON message_id = id
+                       WHERE fetched_at IS NULL";
+        assert_eq!((done.failed, count(missing)), (3, 1));
+    }
+
+    /// The SHA-256 of the message of [`Answers`].
+    const SHA_X: &str = "d4637ae71525a8a07a95495b6015587da3e5cca794a75018df884a75c2457364";
+
+    /// A provider whose raw reads give `raw`, one after the other, then a
+    /// message. `up`: another call gets an answer.
+    struct Answers {
+        raw: Mutex<Vec<iris_provider::Error>>,
+        up: bool,
+    }
+
+    impl Provider for Answers {
+        fn name(&self) -> &'static str {
+            "gmail"
+        }
+        fn profile(&self, _: &str) -> iris_provider::Result<iris_provider::Profile> {
+            match self.up {
+                true => Ok(iris_provider::Profile {
+                    email_address: "me@example.com".into(),
+                    messages_total: 0,
+                    threads_total: 0,
+                    cursor: "1".into(),
+                }),
+                false => Err(iris_provider::Error::Transport("no network".into())),
+            }
+        }
+        fn raw(
+            &self,
+            _: &str,
+            id: &str,
+            sink: &mut dyn std::io::Write,
+        ) -> iris_provider::Result<iris_provider::RawMessage> {
+            // A part of the answer comes also before an error.
+            sink.write_all(b"Subject: x\r\n\r\n").unwrap();
+            let mut left = self.raw.lock().unwrap();
+            match left.is_empty() {
+                false => Err(left.remove(0)),
+                true => Ok(iris_provider::RawMessage {
+                    id: id.into(),
+                    thread_id: "t".into(),
+                    label_ids: Vec::new(),
+                    internal_date: 1,
+                    size: 14,
+                    web_link: None,
+                }),
+            }
+        }
+        fn labels(&self, _: &str) -> iris_provider::Result<Vec<iris_provider::Label>> {
+            unimplemented!()
+        }
+        fn messages(
+            &self,
+            _: &str,
+            _: Option<&str>,
+            _: Option<&str>,
+        ) -> iris_provider::Result<iris_provider::MessagePage> {
+            unimplemented!()
+        }
+        fn changes(
+            &self,
+            _: &str,
+            _: &str,
+            _: Option<&str>,
+        ) -> iris_provider::Result<iris_provider::HistoryPage> {
+            unimplemented!()
+        }
+        fn minimal(&self, _: &str, _: &str) -> iris_provider::Result<iris_provider::Minimal> {
+            unimplemented!()
+        }
+        fn metadata(
+            &self,
+            _: &str,
+            _: &str,
+            _: &[&str],
+        ) -> iris_provider::Result<iris_provider::Metadata> {
+            unimplemented!()
+        }
+        fn messages_with_id(
+            &self,
+            _: &str,
+            _: &str,
+        ) -> iris_provider::Result<Vec<iris_provider::MessageRef>> {
+            unimplemented!()
+        }
+        fn modify(&self, _: &str, _: &[&str], _: &[&str], _: &[&str]) -> iris_provider::Result<()> {
+            unimplemented!()
+        }
+        fn trash(&self, _: &str, _: &str) -> iris_provider::Result<iris_provider::Minimal> {
+            unimplemented!()
+        }
+        fn untrash(&self, _: &str, _: &str) -> iris_provider::Result<iris_provider::Minimal> {
+            unimplemented!()
+        }
+        fn create_label(&self, _: &str, _: &str) -> iris_provider::Result<iris_provider::Label> {
+            unimplemented!()
+        }
+        fn drafts_with_id(
+            &self,
+            _: &str,
+            _: &str,
+        ) -> iris_provider::Result<Vec<iris_provider::Draft>> {
+            unimplemented!()
+        }
+        fn draft_raw(&self, _: &str, _: &str) -> iris_provider::Result<iris_provider::DraftRaw> {
+            unimplemented!()
+        }
+        fn create_draft(
+            &self,
+            _: &str,
+            _: &[u8],
+            _: Option<&str>,
+        ) -> iris_provider::Result<iris_provider::Draft> {
+            unimplemented!()
+        }
+        fn send_draft(
+            &self,
+            _: &str,
+            _: &str,
+            _: &[u8],
+            _: Option<&str>,
+        ) -> iris_provider::Result<iris_provider::Sent> {
+            unimplemented!()
+        }
+    }
+
+    /// An error stops the sync only when it is not of the one message: the
+    /// provider gives no other answer, or the error says it.
+    #[test]
+    fn an_error_of_one_message_stops_no_sync() {
+        use iris_provider::Error as E;
+        let api = |status: u16, reason: &str| E::Api {
+            status,
+            reason: reason.into(),
+            message: String::new(),
+        };
+        let cut = || E::Transport("the answer stopped".into());
+        let full = || E::Sink(std::io::Error::other("the disk is full"));
+        let dir = std::env::temp_dir().join(format!("iris-sync-one-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let store = Store::open(&dir).unwrap();
+        for (raw, up, want) in [
+            (vec![], true, "message"),
+            (vec![E::NotFound], true, "gone"),
+            (vec![api(400, "")], false, "failed"),
+            (vec![E::Decode(String::new())], false, "failed"),
+            (vec![api(410, "")], true, "failed"),
+            (vec![api(410, "")], false, "stop"),
+            (vec![cut()], true, "stop"),
+            (vec![E::Unauthorized], true, "stop"),
+            (vec![api(401, "")], true, "stop"),
+            (vec![api(429, "")], true, "stop"),
+            (vec![api(503, "")], true, "stop"),
+            // Mail access can go away while the profile still answers.
+            (vec![api(403, "ErrorAccessDenied")], true, "stop"),
+            (vec![full()], true, "stop"),
+        ] {
+            let case = format!("{raw:?} {up}");
+            let mail = Answers {
+                raw: Mutex::new(raw),
+                up,
+            };
+            let got = match fetch_one(&store, &mail, "token", "m", "t") {
+                Ok(Fetched::Message(m)) => {
+                    assert_eq!(m.content_sha256.as_deref(), Some(SHA_X), "{case}");
+                    "message"
+                }
+                Ok(Fetched::Gone(_)) => "gone",
+                Ok(Fetched::Failed(..)) => "failed",
+                Err(_) => "stop",
+            };
+            assert_eq!(got, want, "{case}");
+        }
+    }
 
     #[test]
     fn a_missing_content_file_makes_a_new_fetch() {

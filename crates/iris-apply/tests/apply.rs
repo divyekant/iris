@@ -3554,7 +3554,7 @@ fn an_old_undo_that_ended_too_early_can_go_on() {
                 .write(|tx| Ok(tx.execute_batch("DROP TABLE ledger_undo_in_place;")?))
                 .unwrap();
         }
-        // The store of the version before the table. The column of migration 89 goes with a
+        // The store of the version before the table. The column of migration 90 goes with a
         // table in place, because a view reads the table.
         b.store
             .write(|tx| {
