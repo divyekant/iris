@@ -809,6 +809,37 @@ test("words of yours stay with a draft in the trash, and they can leave when the
   await page.press("Discard");
 });
 
+test("another account is a change, also while the draft goes to the trash and after a lost answer", async () => {
+  engine.accounts[0].state = null;
+  for (const id of ["d-97", "d-98"]) engine.drafts[id] = [200, { ...DRAFT, draft: id }];
+  // Two lost answers, and the draft is not in the trash.
+  let page = await open("write/d-97");
+  engine.drop = () => Promise.reject(new TypeError("Failed to fetch"));
+  await page.press("Delete draft");
+  await page.says("Iris does not know if the draft is in the trash.");
+  assert.ok(page.button("Delete draft"));
+  page.type("from", "a-1");
+  assert.ok(page.button("Discard") && !page.button("Delete draft"));
+  await page.press("Discard");
+  page.destroy();
+  // The choice of the person stays when the answer comes.
+  page = await open("write/d-98");
+  let answer;
+  trash("d-98");
+  const drop = engine.drop;
+  engine.drop = async (...a) => (a[0] === "delete" && (await new Promise((r) => (answer = r))), drop(...a));
+  await page.press("Delete draft");
+  await until(() => answer);
+  page.type("from", "a-1");
+  answer();
+  await until(() => notice()?.text === "The draft is in the trash of your mailbox");
+  assert.equal(store("d-98").account, "a-1");
+  undo();
+  await until(() => (page.flushSync(), page.field("from")?.value === "a-1"));
+  assert.ok(page.field("body").value === "Hi Sam" && page.button("Discard") && !page.button("Delete draft"));
+  await page.press("Discard");
+});
+
 test("a file that is on its way is a change, so the draft has no delete then", async () => {
   engine.drafts["d-91"] = [200, { ...DRAFT, draft: "d-91", attachments: [] }];
   const page = await open("write/d-91");

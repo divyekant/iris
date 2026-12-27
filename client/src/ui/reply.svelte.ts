@@ -711,7 +711,8 @@ export class Reply implements Mailed {
   }
   /** The person changed nothing in the draft that this form shows. */
   get #asDraft(): boolean {
-    return !!this.opened && !this.#free && this.#says(this.#form()) === this.#base;
+    // From another account, it is another mail.
+    return !!this.opened && !this.#free && this.#target() === this.opened.draft && this.#says(this.#form()) === this.#base;
   }
   /** The person throws the words away. The notice has the way back. */
   discard(): void {
@@ -738,7 +739,7 @@ export class Reply implements Mailed {
     tell({ text: "Your words are gone", about: this.opened && "The draft stays as it was", undo });
   }
   /** The person sees the draft as it is, so the page can delete it. With words of the person here, "Discard" takes only these away. */
-  readonly whole = $derived.by(() => (this.#unsure || (!!this.words && this.#target() === this.opened?.draft))
+  readonly whole = $derived.by(() => (this.#unsure || !!this.words)
     && !this.#busy && !this.adding && this.#asDraft && !FIELDS.some((f) => this.people[f].text));
   /** No answer came to a delete. The step stays, also when the draft is in the trash now: the same delete again gives the way back. */
   #unsure = $state(false);
