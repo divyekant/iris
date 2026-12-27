@@ -1,7 +1,7 @@
 // "Take it back": the way back of a decision, for the list "What you decided" and for the page of the thing (issue 1476).
 // The engine says for each decision if there is a way back, and gives the call. So nothing here guesses.
 import { untrack } from "svelte";
-import { barred, get, own, post, silence, type Decided, type DecisionPage, type LedgerEntry } from "../api";
+import { barred, get, own, quick, silence, type Decided, type DecisionPage, type LedgerEntry } from "../api";
 import { before, entryOf, nameOf, pageOf, refusal, wayOf, type Press } from "./decided";
 import { forgo } from "./hold.svelte.ts";
 import { BACK, live, moment, wake } from "./load.svelte.ts";
@@ -10,7 +10,7 @@ import type { Step } from "./parts/types";
 import { unsettle } from "./settled.svelte.ts";
 import { patient } from "./sources";
 
-/** The last press on each decision, by the name of its row. It stays when the list or the page closes. */
+/** The last press on each decision, by its name (`nameOf`). It stays when the list or the page closes. */
 export const presses: Record<string, Press> = $state({});
 
 const wait = (ms: number) => new Promise((done) => setTimeout(done, ms));
@@ -41,7 +41,7 @@ async function applied(d: Decided): Promise<boolean> {
 async function send(d: Decided, press: Press): Promise<void> {
   const ends = (state: Press["state"], why = "") => change(() => void Object.assign(press, { state, why, since: moment() }));
   try {
-    await post(d.undo!.path.replace(/^\/api\//, ""), d.undo!.body ?? {});
+    await quick(d.undo!.path.replace(/^\/api\//, ""), d.undo!.body ?? {});
   } catch (e) {
     const { status = 500 } = e as { status?: number };
     if (status < 500 && !barred(e)) {
@@ -49,8 +49,8 @@ async function send(d: Decided, press: Press): Promise<void> {
       throw e;
     }
     // The engine can have it. Only its list says that.
-    const now = await decisions((x) => nameOf(x) === nameOf(d), d.at).catch(() => undefined);
-    if (!now || now.some((x) => wayOf(x) === press.way)) {
+    const now = await decisions((x) => !!x.undo && nameOf(x) === nameOf(d), d.at).catch(() => undefined);
+    if (!now || now.length) {
       // The frame says that Iris does not answer.
       ends("lost", now ? "Iris got no answer from its engine, and did not take this back. Try again." : silence(e) || status >= 500 ? "Iris does not know if it took this back. Try again." : "");
       throw e;
@@ -64,10 +64,11 @@ async function send(d: Decided, press: Press): Promise<void> {
 }
 
 /**
- * Take back the decision `d`. `row`: the name of its row. Gives true when the engine has it. It never throws: `presses` says why it failed.
+ * Take back the decision `d`. Gives true when the engine has it. It never throws: `presses` says why it failed.
  * The thing is at its place in the brief again, and each step of this window that ended with the decision can run again.
  */
-export async function takeBack(d: Decided, row = nameOf(d)): Promise<boolean> {
+export async function takeBack(d: Decided): Promise<boolean> {
+  const row = nameOf(d);
   if (!d.undo || presses[row]?.state === "goes") return false;
   change(() => void (presses[row] = { state: "goes", way: wayOf(d), why: "", since: 0 }));
   const page = pageOf(d, true);
@@ -98,9 +99,14 @@ export function wayBack(id: string, fits: (d: Decided) => boolean, since: () => 
   const all = $derived(since() ? (list.data ?? []).filter((d) => !before(d, since())) : []);
   const can = $derived(all.filter((d) => d.undo && !(["no", "done", "runs"].includes(presses[nameOf(d)]?.state) && presses[nameOf(d)].way === wayOf(d))));
   const busy = $derived(all.some((d) => presses[nameOf(d)]?.state === "goes"));
+  // The last decision that this page took back. The list of now can be without it, or without its way back.
+  let last = $state("");
   async function act() {
     // Each decision has its own call. After a refusal, the others stay, and the page says why.
-    for (const d of can) if (!(await takeBack(d))) break;
+    for (const d of can) {
+      last = nameOf(d);
+      if (!(await takeBack(d))) break;
+    }
     await Promise.all([list.again(), then()]);
   }
   return {
@@ -108,7 +114,7 @@ export function wayBack(id: string, fits: (d: Decided) => boolean, since: () => 
       return can.length ? { label: "Take it back", busy: busy ? "One moment" : "", act: () => void act() } : undefined;
     },
     get why() {
-      return all.map((d) => presses[nameOf(d)]).find((p) => p && p.why && ["no", "lost"].includes(p.state))?.why ?? "";
+      return presses[last]?.why ?? "";
     },
   };
 }

@@ -5,8 +5,35 @@ import { day, things, type Row } from "./activity";
 import type { FaceLook } from "./parts/types";
 import { clockTime, shortDay } from "./say";
 
-/** Names one decision. The engine gives a decision no number, and its time has only seconds. */
-export const nameOf = (d: Decided): string => [d.kind, d.decision, d.id ?? "", d.at].join(" ");
+/** The number that the engine gives the decision in its way back. A rule that you accepted and a watch have none: each has one entry only, so two of them never have the same words. */
+function numberOf(d: Decided): string {
+  const { decision, record } = (d.undo?.body ?? {}) as { decision?: number; record?: number };
+  return entryOf(d) || /\?decision=(\d+)$/.exec(d.undo?.path ?? "")?.[1] || `${decision ?? record ?? ""}`;
+}
+/** What the list says of a decision for good. The time has only seconds, so two decisions about one thing can have the same words. */
+const words = (d: Decided): string => [d.kind, d.decision, d.id ?? "", d.at].join(" ");
+/** The name of one decision that has a way back. No other decision has it, so a press always takes back the decision that you saw. */
+export const nameOf = (d: Decided): string => `${words(d)} ${numberOf(d)}`.trim();
+/**
+ * The name of each decision in `list`. `known` has the names of the reads before this one. A decision with no way back has no number, so
+ * it gets the name that it had when it had one: never the name of another decision that is in the list too.
+ */
+export function names(list: Decided[], known: Map<string, string[]>): string[] {
+  const out = list.map((d) => (numberOf(d) ? nameOf(d) : ""));
+  const taken = new Set(out);
+  // The oldest first, as the numbers.
+  for (let i = list.length - 1; i >= 0; i--) {
+    const base = words(list[i]);
+    const had = known.get(base) ?? [];
+    if (!out[i]) {
+      out[i] = had.find((name) => !taken.has(name)) ?? base;
+      for (let n = 2; taken.has(out[i]); n++) out[i] = `${base} #${n}`;
+      taken.add(out[i]);
+    }
+    if (!had.includes(out[i])) known.set(base, [...had, out[i]]);
+  }
+  return out;
+}
 /** The call that takes it back, as one text. Another call is about another state of the thing. */
 export const wayOf = (d: Decided): string => (d.undo ? JSON.stringify(d.undo) : "");
 
@@ -75,22 +102,21 @@ const FACES: Record<Decided["kind"], FaceLook> = {
 /** A row of the list. `d`: its decision. */
 export type Told = Row & { d: Decided };
 /** One decision. It has only the time of day, because the day stands above it. */
-export const told = (d: Decided, id = nameOf(d)): Told => ({ id, d, title: about(d), sub: `${said(d)}, ${clockTime(d.at)}`, face: FACES[d.kind] ?? FACES.item, said: true });
+export const told = (d: Decided, id: string): Told => ({ id, d, title: about(d), sub: `${said(d)}, ${clockTime(d.at)}`, face: FACES[d.kind] ?? FACES.item, said: true });
 
 /**
  * The decisions day by day, as the engine gives them: the newest first. The answer "ask me again" about a sender has no row:
  * it takes an older answer back, and the row of that one says so, as for each other way back.
+ * `known`: see `names`.
  */
-export function decided(list: Decided[] = [], now = new Date()): { name: string; things: Told[] }[] {
+export function decided(list: Decided[] = [], now = new Date(), known = new Map<string, string[]>()): { name: string; things: Told[] }[] {
   const out: { name: string; things: Told[] }[] = [];
-  const seen = new Map<string, number>();
-  for (const d of list) {
+  const ids = names(list, known);
+  for (const [i, d] of list.entries()) {
     if (d.kind === "sender" && d.decision === "reopen") continue;
-    const n = (seen.get(nameOf(d)) ?? 0) + 1;
-    seen.set(nameOf(d), n);
     const name = day(d.at, now);
     if (out.at(-1)?.name !== name) out.push({ name, things: [] });
-    out.at(-1)!.things.push(told(d, n > 1 ? `${nameOf(d)} ${n}` : nameOf(d)));
+    out.at(-1)!.things.push(told(d, ids[i]));
   }
   return out;
 }
@@ -100,8 +126,7 @@ export type Stand = Told & { page: string; back: "" | "can" | "busy"; note?: str
 /** `press`: your last press on this row. `gone`: the engine does not have the decision in its list any more. */
 export function stand(row: Told, press?: Press, gone = false): Stand {
   const { d } = row;
-  // With another call, it is another decision of the same second.
-  if (d.undone || (press?.state === "done" && (gone || !d.undo || press.way === wayOf(d)))) return { ...row, page: pageOf(d, true), back: "", chip: { text: "Taken back", tone: "plain" } };
+  if (d.undone || press?.state === "done") return { ...row, page: pageOf(d, true), back: "", chip: { text: "Taken back", tone: "plain" } };
   const page = pageOf(d);
   if (press?.state === "goes") return { ...row, page, back: "busy" };
   if (press?.state === "runs") return { ...row, page, back: "", sub: "Iris takes this back now" };

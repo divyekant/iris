@@ -119,6 +119,28 @@ test("with no sure answer, only the list of the engine says how it ended", async
   await end(page);
 });
 
+test("an answer that starts and never ends has a limit, and then the list of the engine says how it ended", async () => {
+  let took = false;
+  const page = await at(DESKTOP, { decisions: () => ({ decisions: took ? [] : [one(1)], next: null }) }, LIST);
+  await page.evaluate(() => {
+    const real = window.fetch;
+    window.fetch = (url, init) => {
+      if (!String(url).includes("matters/g-1/reopen")) return real(url, init);
+      // The first bytes come, and the rest never.
+      const body = new ReadableStream({ start: (c) => (c.enqueue(new TextEncoder().encode('{"mat')), init.signal?.addEventListener("abort", () => c.error(init.signal.reason))) });
+      return Promise.resolve(new Response(body));
+    };
+  });
+  for (const [done, words] of [[false, "did not take this back. Try again."], [true, "Taken back"]]) {
+    took = done;
+    await back(page, "Topic 1").click();
+    await row(page, "Topic 1").getByText("One moment").waitFor();
+    await page.clock.runFor(21_000);
+    await row(page, "Topic 1").getByText(words).waitFor();
+  }
+  await end(page);
+});
+
 test("a second press sends nothing, and the button says that the first one is on its way", async () => {
   let free;
   const gate = held(new Promise((done) => (free = done)));

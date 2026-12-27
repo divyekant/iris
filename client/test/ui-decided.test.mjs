@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { load } from "./render.mjs";
 
-const { about, before, decided, nameOf, pageOf, refusal, said, stand, told, wayOf } = await load("/src/ui/decided.ts");
+const { about, before, decided, nameOf, names, pageOf, refusal, said, stand, told, wayOf } = await load("/src/ui/decided.ts");
 const { PAGES } = await load("/src/ui/places.ts");
 const { parse } = await load("/src/ui/route.ts");
 const { access } = await load("/src/access.svelte.ts");
@@ -58,7 +58,7 @@ test("a thing with no name, more things, and a decision that this page does not 
   assert.deepEqual([about(many), pageOf(many), pageOf({ ...many, undo: null })], ["12 things", "l-7", ""]);
   assert.equal(pageOf(one("topic", "decline", { id: null })), "");
   const strange = one("moon", "howl");
-  assert.deepEqual([about(strange), said(strange), !!told(strange).face], ["Lisbon", "You decided “howl”", true]);
+  assert.deepEqual([about(strange), said(strange), !!told(strange, "x").face], ["Lisbon", "You decided “howl”", true]);
 });
 
 test("the list has a group for each day, a name for each row, and no row for the way back of a sender", () => {
@@ -73,26 +73,26 @@ test("the list has a group for each day, a name for each row, and no row for the
 });
 
 test("a row has its button exactly while the engine has a way back that it did not refuse", () => {
+  const tell = (d) => told(d, "row");
   const undo = post("matters/g-3/reopen", { decision: 4 });
-  const row = told(one("topic", "decline", { id: "g-3", undo }));
+  const row = tell(one("topic", "decline", { id: "g-3", undo }));
   const press = (state, why = "", way = wayOf(row.d)) => ({ state, why, way, since: 1 });
   const see = (...how) => (({ back, chip, note, sub, calm }) => [back, chip?.text ?? note ?? sub, !!calm])(stand(...how));
   const words = "You said no to this topic, 9:30 AM";
   assert.deepEqual(see(row), ["can", words, false]);
-  assert.deepEqual(see(told({ ...row.d, undo: null })), ["", words, false]);
+  assert.deepEqual(see(tell({ ...row.d, undo: null })), ["", words, false]);
   assert.deepEqual(see(row, press("goes")), ["busy", words, false]);
   assert.deepEqual(see(row, press("runs")), ["", "Iris takes this back now", false]);
   assert.deepEqual(see(row, press("done")), ["", "Taken back", false]);
   assert.deepEqual(see(row, press("done"), true), ["", "Taken back", false]);
   assert.deepEqual(see(row, press("no", "It changed.")), ["", "It changed.", false]);
   assert.deepEqual(see(row, press("lost", "No answer.")), ["can", "No answer.", false]);
-  // The engine gives another call now, so the refusal is old. This is also so for another decision in the same second.
+  // The engine gives another call now, so the refusal is old.
   assert.deepEqual(see(row, press("no", "It changed.", "old")), ["can", words, false]);
-  assert.deepEqual(see(row, press("done", "", "old")), ["can", words, false]);
   // Somebody else took it back, or the thing is gone. Nobody knows which.
   assert.deepEqual(see(row, undefined, true), ["", "This changed since then, 9:30 AM", true]);
   assert.deepEqual(see(row, press("no", "It changed."), true), ["", "It changed.", true]);
-  assert.deepEqual(see(told({ ...row.d, undone: true, undo: null })), ["", "Taken back", false]);
+  assert.deepEqual(see(tell({ ...row.d, undone: true, undo: null })), ["", "Taken back", false]);
 });
 
 test("a refusal is a sentence, and the search in the list goes past the second of the decision", () => {
@@ -102,4 +102,36 @@ test("a refusal is a sentence, and the search in the list goes past the second o
   assert.equal(before(d, "2026-11-17T09:30:00.999Z"), false);
   assert.equal(before(d, "2026-11-17T09:30:02Z"), true);
   assert.notEqual(nameOf(d), nameOf({ ...d, decision: "accept" }));
+});
+
+test("a name belongs to one decision, also when more decisions about one thing have the same second", () => {
+  // Property: over any reads, a name never goes from one decision to another. So a press takes back the decision that the person saw.
+  const WAYS = {
+    item: (n) => post(`ledger/l-${n}/undo`), sender: (n) => post(`senders/p-1/reopen?decision=${n}`), change: (n) => post("changesets/cs-1/reopen", { decision: n }),
+    topic: (n) => post("matters/g-1/reopen", { decision: n }), later: (n) => post("later/remove", { id: "p-1", record: n }),
+  };
+  let seed = 11;
+  const any = (n) => (seed = (seed * 48271) % 2147483647) % n;
+  for (const [kind, way] of Object.entries(WAYS))
+    for (let round = 0; round < 40; round++) {
+      const known = new Map();
+      const owner = new Map();
+      let all = [];
+      for (let n = 1; n <= 6; n++) {
+        // A new decision ends the way back of each one before it, and can come before the next read.
+        all = [{ n, d: one(kind, "x", { undo: way(n) }) }, ...all.map(({ n, d }) => ({ n, d: { ...d, undo: null, undone: !any(2) } }))];
+        if (n > 1 && any(3) === 0) continue;
+        const ids = names(all.map((x) => x.d), known);
+        assert.equal(new Set(ids).size, ids.length);
+        assert.equal(ids[0], nameOf(all[0].d));
+        // One that was in no read with its way back has no number, and nobody could press it.
+        all.forEach(({ n, d }, i) => d.undo && (assert.equal(owner.get(ids[i]) ?? n, n), owner.set(ids[i], n)));
+        assert.deepEqual(names(all.map((x) => x.d), known), ids, "The same list has the same names.");
+      }
+    }
+  // The row that you look at keeps its name when it loses its way back to a newer one.
+  const [old, now] = [1, 2].map((n) => one("topic", "decline", { undo: WAYS.topic(n) }));
+  const known = new Map();
+  const [name] = names([old], known);
+  assert.deepEqual(names([now, { ...old, undo: null }], known), [nameOf(now), name]);
 });

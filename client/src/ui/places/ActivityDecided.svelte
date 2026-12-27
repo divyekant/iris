@@ -2,6 +2,11 @@
   What you decided, day by day, the newest first (issue 1476). A row opens the page of the thing, if it still has one. "Take it
   back" stands on a row only while the engine can go back. Older ones come after a press.
 -->
+<script lang="ts" module>
+  // The names of the rows stay when the list closes, as the presses on them.
+  const known = new Map<string, string[]>();
+</script>
+
 <script lang="ts">
   import { tick } from "svelte";
   import { clock, decisions, Steady } from "../activity.svelte.ts";
@@ -18,7 +23,7 @@
 
   const list = decisions(() => (works ? 2000 : 10_000));
   const time = clock(() => 30_000);
-  const now = $derived(decided(list.data?.decisions, time.now));
+  const now = $derived(decided(list.data?.decisions, time.now, known));
   // While the engine takes a decision back, the list asks more often.
   const works: boolean = $derived(now.some((g) => g.things.some((t) => presses[t.id]?.state === "runs" && !t.d.undone)));
   const board = new Steady([list], time, () => now, () => true);
@@ -53,7 +58,7 @@
   let rolls: HTMLElement;
   async function back(t: Stand) {
     heard = t.id;
-    await takeBack(t.d, t.id);
+    await takeBack(t.d);
     await tick();
     // The button is gone, so the keyboard stays with the row.
     if (document.activeElement === document.body) rolls.querySelector<HTMLElement>(`[data-k="r:${CSS.escape(t.id)}"] .row`)?.focus({ preventScroll: true });
