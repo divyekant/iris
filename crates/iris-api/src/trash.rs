@@ -78,11 +78,14 @@ pub fn delete(store: &Store, id: &str, b: &DeleteBody, now_ms: i64) -> Result<Op
         };
         let message = iris_changeset::draft_message(c, draft)?;
         if let Some(m) = message {
+            // An undo has two steps. After the first one the draft is not in the
+            // trash, and the second one can still wait.
+            let first = earlier(c, m.message)?;
+            if matches!(first, Some((_, true))) {
+                return Err(refuse(COMES_BACK));
+            }
             if iris_changeset::draft_trashed(c, draft)? {
-                return match earlier(c, m.message)? {
-                    Some((_, true)) => Err(refuse(COMES_BACK)),
-                    first => Ok(answer(first.and_then(|(cs, _)| cs))),
-                };
+                return Ok(answer(first.and_then(|(cs, _)| cs)));
             }
         }
         if iris_changeset::draft_version(c, draft)?.as_deref() != Some(b.version.as_str()) {
@@ -134,7 +137,8 @@ fn earlier(c: &Connection, message: i64) -> rusqlite::Result<Option<(Option<i64>
 }
 
 /// Take back the delete `changeset` of the draft `id`. Gives the answer of the
-/// delete again. `None` if the changeset is no delete of this draft.
+/// delete again, and `back`: `false` while the undo waits for the engine, as the
+/// provider can still refuse it. `None` if the changeset is no delete of this draft.
 pub fn restore(store: &Store, id: &str, b: &RestoreBody, now_ms: i64) -> Result<Option<Value>> {
     let (Some((Kind::Draft, draft)), Some(cs)) = (parse_id(id), parse_changeset_id(&b.changeset))
     else {
@@ -143,7 +147,9 @@ pub fn restore(store: &Store, id: &str, b: &RestoreBody, now_ms: i64) -> Result<
     let no = |why: &str| Err(Error::Conflict(why.into()));
     match iris_apply::restore_draft(store, draft, cs, now_ms) {
         Ok(None) => Ok(None),
-        Ok(Some(Restored::Done)) => Ok(Some(json!({"draft": id, "changeset": b.changeset}))),
+        Ok(Some(done @ (Restored::Done | Restored::Starts))) => Ok(Some(
+            json!({"draft": id, "changeset": b.changeset, "back": done == Restored::Done}),
+        )),
         Ok(Some(Restored::Writing)) => no(GOES_NOW),
         Ok(Some(Restored::Elsewhere)) => no(ELSEWHERE),
         Ok(Some(Restored::Newer)) => no(NEWER),

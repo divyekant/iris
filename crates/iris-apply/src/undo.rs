@@ -88,24 +88,28 @@ pub fn undo_messages(
 /// The result of [`restore_draft`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Restored {
-    /// The delete is taken back, or it left nothing in the trash.
+    /// The draft is not in the trash, and the delete does not go out.
     Done,
+    /// The undo waits for the engine. The provider can still have no such draft:
+    /// the entry of the undo then moved nothing.
+    Starts,
     /// The provider call of the delete goes out now.
     Writing,
-    /// The delete moved nothing: the draft was in the trash before.
+    /// The draft is in the trash, and this delete did not move it there.
     Elsewhere,
     /// The person deleted the draft again after this delete.
     Newer,
-    /// The delete moved the draft to the trash, and it is not there any more.
+    /// The message of the delete is gone, and so is the draft.
     Gone,
 }
 
 /// Take back the delete of the draft `draft` that the changeset `changeset`
 /// made (docs/specs/2026-12-27-delete-a-draft.md, section 3), in one
-/// transaction: the withdraw of a delete that did not go out, or the undo of
-/// its ledger entry. The same call again changes nothing. `None` if the
-/// changeset is no delete by the person of this draft alone
-/// ([`iris_changeset::ONLY_ONE`]), so no other mail comes back with it.
+/// transaction. The state of the draft in the mirror decides: a draft that is
+/// not in the trash needs only the withdraw of a delete that waits. The same
+/// call again changes nothing. `None` if the changeset is no delete by the
+/// person of this draft alone ([`iris_changeset::ONLY_ONE`]), so no other mail
+/// comes back with it.
 pub fn restore_draft(
     store: &Store,
     draft: i64,
@@ -136,11 +140,13 @@ pub fn restore_draft(
             return Ok(None);
         };
         // Another mail can have the same `Message-ID`: its delete is not the
-        // one of the draft.
-        let now = iris_changeset::draft_message(c, draft)?;
-        if !gone && now.is_none_or(|n| n.message != message) {
-            return Ok(None);
-        }
+        // one of the draft. With both gone, the mirror cannot tell. Nothing is
+        // written then.
+        let now = match iris_changeset::draft_message(c, draft)? {
+            Some(n) if n.message == message => n,
+            None if gone => return Ok(Some(Restored::Gone)),
+            _ => return Ok(None),
+        };
         let newer: bool = c.query_row(
             "SELECT EXISTS (SELECT 1 FROM action_message am
                JOIN changeset_action a ON a.id = am.action_id
@@ -152,33 +158,29 @@ pub fn restore_draft(
         if newer {
             return Ok(Some(Restored::Newer));
         }
-        let Some(ledger) = ledger else {
-            if state.as_deref() == Some("approved") {
-                iris_changeset::withdraw_in(c, changeset, None)?;
-            }
-            return Ok(Some(Restored::Done));
-        };
         if entry.as_deref() == Some("writing") {
             return Ok(Some(Restored::Writing));
         }
-        if free(c, ledger)? {
-            make(c, ledger, None, now_ms)?;
+        if state.as_deref() == Some("approved") {
+            iris_changeset::withdraw_in(c, changeset, None)?;
+        }
+        let open: bool = c.query_row(
+            "SELECT EXISTS (SELECT 1 FROM ledger_message_back WHERE ledger_id = ?1 AND open)",
+            [ledger],
+            |r| r.get(0),
+        )?;
+        if open {
+            return Ok(Some(Restored::Starts));
+        }
+        if !now.trashed {
             return Ok(Some(Restored::Done));
         }
-        // No undo can start. The delete moved the mail and it did not come
-        // back, or it is back or on its way, or the delete moved nothing.
-        let moved: Option<bool> = c
-            .query_row(
-                "SELECT back OR open FROM ledger_message_back WHERE ledger_id = ?1 AND done = 1",
-                [ledger],
-                |r| r.get(0),
-            )
-            .optional()?;
-        Ok(Some(match moved {
-            Some(true) => Restored::Done,
-            Some(false) => Restored::Gone,
-            None if now.is_some_and(|n| n.trashed) => Restored::Elsewhere,
-            None => Restored::Done,
+        Ok(Some(match ledger {
+            Some(l) if free(c, l)? => {
+                make(c, l, None, now_ms)?;
+                Restored::Starts
+            }
+            _ => Restored::Elsewhere,
         }))
     })
 }
