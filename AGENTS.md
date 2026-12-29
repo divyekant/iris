@@ -54,10 +54,18 @@ a screen and each product choice (decision D41 in `docs/decisions.md`). Do not
 wait for the owner to pick. Do these steps:
 
 1. For a change to a screen, publish the before/after page all the same, with
-   your recommended option.
+   your recommended option. A choice with no screen needs no page.
 2. Build the recommended option.
-3. In the PR, link the page, name the option, and write "Standing approval, D41".
-4. After the merge, tell the owner which option you chose, with the link.
+3. In the PR, name the option and write "Standing approval, D41". For a change
+   to a screen, link the page. For a choice with no screen, name the other
+   options and the reason for your choice.
+4. After the merge, tell the owner which option you chose. Give the link of the
+   page, or of the PR if there is no page.
+
+This section replaces each older text that says that the owner picks a layout,
+a look or words before the merge. Examples are the specs in `docs/specs/` from
+before 2026-12-29. These specs stay as they are, because they record how the
+work was done. A new spec does not ask for a pick, except in the cases below.
 
 Ask the owner, and wait, in these cases:
 

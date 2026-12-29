@@ -1,7 +1,8 @@
 ## Summary
 
 <!-- What the change does and why. For a UI change, link the before/after page
-and name the option that the owner chose. -->
+and name the chosen option. If the owner did not pick, write
+"Standing approval, D41" (AGENTS.md). -->
 
 Card: <ID of the Iris tracker card, for example R0-09>
 
