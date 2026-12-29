@@ -79,7 +79,11 @@ Ask the owner, and wait, in these cases:
 - The step is one of the other cases of the table above, sends real mail, costs
   money, or needs an account or a device of the owner.
 
-A later word of the owner on a choice always wins.
+A later word of the owner on a choice always wins. After the merge, no agent
+reads the page, so a pick that is only on the page starts nothing. Say so in the
+message of step 5, and ask the owner to write another choice as a reply in the
+project thread. The reply wakes the thread. The agent of the thread then makes a
+new card and a new PR with the option that the owner picked.
 
 ## Set up
 
