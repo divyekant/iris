@@ -139,7 +139,8 @@ Each change to a screen has a page with screenshots of before and after. The
 owner approved the recommended option in advance (`AGENTS.md`, "Standing
 approval of the recommended option"). So steps 6 to 8 apply only when that
 section says to wait for the owner. In all other cases, go from step 5 to
-step 9 with the recommended option. Do these steps:
+step 9 with the recommended option, and do step 8 directly before the merge: if
+the owner picked another option in the meantime, build that one. Do these steps:
 
 1. Read `PRODUCT.md` and `docs/DESIGN.md`.
 2. Take screenshots of the screen as it is on `develop`: one at phone size

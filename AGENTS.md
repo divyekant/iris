@@ -59,7 +59,9 @@ wait for the owner to pick. Do these steps:
 3. In the PR, name the option and write "Standing approval, D41". For a change
    to a screen, link the page. For a choice with no screen, name the other
    options and the reason for your choice.
-4. After the merge, tell the owner which option you chose. Give the link of the
+4. Directly before the merge, read the answer on the page and in the thread, if
+   there is one. If the owner picked another option, build that option first.
+5. After the merge, tell the owner which option you chose. Give the link of the
    page, or of the PR if there is no page.
 
 This section replaces each older text that says that the owner picks a layout,
