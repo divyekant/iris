@@ -79,7 +79,10 @@ Ask the owner, and wait, in these cases:
 - The step is one of the other cases of the table above, sends real mail, costs
   money, or needs an account or a device of the owner.
 
-A later word of the owner on a choice always wins.
+A later word of the owner on a choice always wins. No agent reads the page after
+the merge. So say in the message of step 5 that the owner can answer there to
+get another option. That answer starts a new change: a new card and a new PR,
+with the option that the owner picked.
 
 ## Set up
 
