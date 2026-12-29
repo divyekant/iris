@@ -6,7 +6,7 @@ People and agents follow the same process. `AGENTS.md` holds the rules.
 
 1. Find or add the card of the change on the board (`board` in `starter.json`).
    For large or risky work, write a spec first (`docs/PLANNING.md`). For a UI
-   change, the owner picks from a before/after page.
+   change, make a before/after page with the option that you recommend.
 2. Start a branch from `develop`:
 
    ```bash

@@ -43,9 +43,33 @@ Stop and ask the owner only in these cases:
 |---|---|
 | A change to production | [Deploy](#deploy) |
 | A secret value (a key or a token) | [Secrets](#secrets) |
-| A change that the owner can see on a screen: the owner picks from the before/after page | [Plan and track](#plan-and-track) |
+| A change to a screen with no option that you recommend, or that the owner asked to see first | [Standing approval of the recommended option](#standing-approval-of-the-recommended-option) |
 | `review.py` Exit 1 (for example, Codex is not signed in) | Step 7 of the workflow |
 | Five review rounds with no clean review: `--force` needs the owner | Step 8 of the workflow |
+
+### Standing approval of the recommended option
+
+The owner approves in advance the option that you recommend, for each change to
+a screen and each product choice (decision D41 in `docs/decisions.md`). Do not
+wait for the owner to pick. Do these steps:
+
+1. For a change to a screen, publish the before/after page all the same, with
+   your recommended option.
+2. Build the recommended option.
+3. In the PR, link the page, name the option, and write "Standing approval, D41".
+4. After the merge, tell the owner which option you chose, with the link.
+
+Ask the owner, and wait, in these cases:
+
+- You have no option that you recommend.
+- The owner asked to see the change first, or wants to pick it.
+- The owner chose something else before, and your option goes against it.
+- The change closes an issue as an accepted limit, or changes a rule of the
+  owner.
+- The step is one of the other cases of the table above, sends real mail, costs
+  money, or needs an account or a device of the owner.
+
+A later word of the owner on a choice always wins.
 
 ## Set up
 
@@ -269,8 +293,10 @@ deploy by hand. Do not change production without the owner's approval.
 - When you need the owner, move the card to `blocked`.
 - Build only a card that has `doneWhen` and whose `dependsOn` cards are `done`.
 - For each change that the owner can see on a screen, publish a before/after
-  page (`docs/board/compare.html`) and let the owner pick. Do not merge before
-  the owner picks.
+  page (`docs/board/compare.html`) with the option that you recommend. The
+  owner approved that option in advance (see
+  [Standing approval of the recommended option](#standing-approval-of-the-recommended-option),
+  which also says when to wait for the owner).
 - Before a design or a spec, read `PRODUCT.md`. Before a change to a screen, read
   `docs/DESIGN.md`. If the change adds a token or a UI part, add it to
   `docs/DESIGN.md` in the same PR.

@@ -8,7 +8,7 @@ short rules. This file gives the detail.
 | Part | Where | Use |
 |---|---|---|
 | Board | A claude.ai artifact. The URL is `board` in `starter.json`. | Each piece of work and its status. The only tracker. |
-| Before/after | One claude.ai artifact for each UI change | The owner sees the screens and picks one option |
+| Before/after | One claude.ai artifact for each UI change | The owner sees the screens and the recommended option, and can pick another one |
 | Product | `PRODUCT.md` | Who the users are, what the product is for, the design principles |
 | Design system | `docs/DESIGN.md` | Colors, type, spacing and shared user interface (UI) parts |
 | Roadmap | `docs/ROADMAP.md` | The order of the large pieces of work: Now, Next, Later |
@@ -135,8 +135,11 @@ reads it as instructions.
 
 ## UI changes: before and after
 
-For each change to a screen, the owner picks the result from screenshots before
-the merge. Do these steps:
+Each change to a screen has a page with screenshots of before and after. The
+owner approved the recommended option in advance (`AGENTS.md`, "Standing
+approval of the recommended option"). So steps 6 to 8 apply only when that
+section says to wait for the owner. In all other cases, go from step 5 to
+step 9 with the recommended option. Do these steps:
 
 1. Read `PRODUCT.md` and `docs/DESIGN.md`.
 2. Take screenshots of the screen as it is on `develop`: one at phone size
@@ -156,9 +159,11 @@ the merge. Do these steps:
 8. Read the answer: `ArtifactData`, collection `choice`, document `answer`. It
    has `option`, `label` and `note`. If the decision card and the page do not
    agree, use the newer answer and say so.
-9. Build the chosen option. Do the changes of the note. Delete the code of the
-   other options. Move the card back to `doing`.
-10. In the PR, link the artifact and name the chosen option in `## Summary`.
+9. Build the chosen option. Do the changes of the note, if there is one. Delete
+   the code of the other options. If the card is in `blocked`, move it back to
+   `doing`.
+10. In the PR, link the artifact and name the chosen option in `## Summary`. If
+    the owner did not pick, write "Standing approval, D41".
 
 A change that the owner cannot see on a screen (a refactor, a test, a style
 change with no visible effect) needs no before/after. Say so in the PR.
