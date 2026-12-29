@@ -19,9 +19,9 @@ edit an old entry. If a decision changes, add a new entry that names the old one
 
 - Decided by: dk ("gtg on all recos going forward", 2026-11-25, and "Yes for
   1394", 2026-12-29)
-- Why: Threads waited for hours for a pick, and the pick was the recommended
-  option. The approval was not in the rules, so a review could report that a
-  pick was missing.
+- Why: A change that waits for a pick can stand still for hours. The approval
+  of 2026-11-25 was not in the rules, so a review could report that a pick was
+  missing.
 - Effect: An agent builds the option that it recommends, for a change to a screen
   and for a product choice. The before/after page stays, so the owner can see
   each change and ask for another option. `AGENTS.md` ("Standing approval of the
