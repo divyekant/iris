@@ -1008,8 +1008,10 @@ pub fn outside_marks(
                AND EXISTS (SELECT 1 FROM message_label ml JOIN label l ON l.id = ml.label_id
                            WHERE ml.message_id = t.id AND l.provider_id = 'SENT')
                AND NOT {copy}
-             WHERE a.id = ?1 AND t.gone_at IS NULL AND t.thread_id IN ({ACTION_THREADS})",
-            copy = iris_store::draft_or_copy!("t")
+             WHERE a.id = ?1 AND t.gone_at IS NULL AND t.thread_id IN ({ACTION_THREADS})
+               AND {checked}",
+            copy = iris_store::draft_or_copy!("t"),
+            checked = iris_store::checked_header!("h", "t")
         ))?;
         let mut rows = st.query([action])?;
         while let (false, Some(r)) = (open.is_empty(), rows.next()?) {

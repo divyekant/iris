@@ -19,7 +19,8 @@ pub mod gate;
 /// same headers with it, so both crates agree on each value.
 /// SQL that is true when the message with the alias `$m` is received mail:
 /// no label `SENT`, and not a draft or a sent copy
-/// (`iris_store::draft_or_copy!`). A copy is no evidence of a sender.
+/// (`iris_store::draft_or_copy!`). A copy is no evidence of a sender, and
+/// neither is a header that Iris did not check (`iris_store::checked_header!`).
 macro_rules! received {
     ($m:literal) => {
         concat!(
@@ -27,7 +28,12 @@ macro_rules! received {
                       WHERE ml.message_id = ",
             $m,
             ".id AND l.provider_id = 'SENT') AND NOT ",
-            iris_store::draft_or_copy!($m)
+            iris_store::draft_or_copy!($m),
+            " AND EXISTS (SELECT 1 FROM header ch WHERE ch.message_id = ",
+            $m,
+            ".id AND ",
+            iris_store::checked_header!("ch", $m),
+            ")"
         )
     };
 }

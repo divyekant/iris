@@ -885,6 +885,71 @@ fn a_recipient_that_stands_for_another_address_says_which_one() {
     }
 }
 
+/// Issue 1496: the draft is in the mirror with its own header. Its wrong
+/// address is no address of the conversation, so the hint stays. The same is
+/// true for a mail that Iris did not check, and for the flag of an agent.
+#[test]
+fn a_draft_or_unchecked_mail_gives_no_thread_address() {
+    let wrong = "priya@other.example";
+    for label in ["DRAFT", "INBOX"] {
+        let dir = TempDir::new(&format!("alike-own-{label}"));
+        let s = store(&dir);
+        s.put_labels(1, &[(label, label, "system")]).unwrap();
+        sent_mail(&s, wrong);
+        s.write(|tx| {
+            for a in ["priya@example.com", wrong] {
+                tx.execute(
+                    "INSERT INTO sender(address, name, kind) VALUES (?1, 'Priya Shah', 'person')
+                     ON CONFLICT(address) DO UPDATE SET name = excluded.name, kind = 'person'",
+                    [a],
+                )?;
+            }
+            Ok(())
+        })
+        .unwrap();
+        s.put_messages(
+            1,
+            &[NewMessage {
+                provider_id: "g7".into(),
+                labels: vec![label.into()],
+                thread_provider_id: "gt1".into(),
+                internal_date: Some(7),
+                header: Header {
+                    from_addr: Some("eve@evil.example".into()),
+                    to_addrs: Some(wrong.into()),
+                    message_id_hdr: Some("<g7@x.org>".into()),
+                    ..Default::default()
+                },
+                ..Default::default()
+            }],
+        )
+        .unwrap();
+        if label == "INBOX" {
+            let sha = s.put_content(b"Subject: x\r\n\r\nx").unwrap();
+            s.write(|tx| {
+                Ok(tx.execute(
+                    "UPDATE message SET content_sha256 = ?1 WHERE provider_id = 'g7'",
+                    [sha],
+                )?)
+            })
+            .unwrap();
+        }
+        let hint = (wrong.to_string(), "priya@example.com".to_string(), false);
+        assert_eq!(alike(&s, "t-1", &[wrong], &[]), [hint], "{label}");
+        if label == "INBOX" {
+            let me = author(AuthorKind::Person, None);
+            let (a, _) = draft(&s, &me, "t-1", &["eve@evil.example"], &[]);
+            let marks = s
+                .read(|c| {
+                    let (_, content) = iris_changeset::action_content(c, a).unwrap().unwrap();
+                    Ok(iris_changeset::outside_marks(c, a, &content).unwrap())
+                })
+                .unwrap();
+            assert_eq!(marks.len(), 1);
+        }
+    }
+}
+
 /// Your sent mail to `to`, with its evidence, in the thread `gt9`.
 fn sent_mail(s: &Store, to: &str) {
     s.put_messages(
