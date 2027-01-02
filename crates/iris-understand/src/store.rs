@@ -1818,8 +1818,12 @@ pub fn fill_headers(store: &Store, drafts: bool) -> Result<bool> {
             if file.take(limit).read_to_end(&mut raw).is_err() {
                 continue;
             }
-            let (head, subject) = crate::head::alone(&raw);
-            heads.push((id, sha, head, subject));
+            heads.push((
+                id,
+                sha,
+                crate::Head::parse(&raw, None),
+                iris_clean::subject(&raw),
+            ));
         }
         store.write(|tx| {
             let mut st = tx.prepare_cached(

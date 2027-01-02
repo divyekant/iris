@@ -91,7 +91,10 @@ message of these threads that you sent (label `SENT`, and not a draft or a
 copy). A `To` or `Cc` of a received message does not count (decision D13,
 issue #435). The parse is `iris_senders::head::addresses`. The mirror keeps the
 header of a gone message for 30 days, but the read skips it: a gone message
-gives no thread address. A new mail (target
+gives no thread address. The same is true for a message whose headers Iris did
+not check yet (`iris_store::checked_header!`, issue #1496): a draft, or a mail
+that waits for understanding. So an agent gets the flag for its sender. A new
+mail (target
 `accounts`) has no thread, so it has no thread addresses.
 
 **Your addresses** are `iris_talk::your_addresses`: each account address and
@@ -111,8 +114,8 @@ Submit (`iris_changeset::submit_in`) adds `outside_thread` to a `draft` or a
 (`iris_changeset::outside_marks` is not empty). An author with no mark gets the
 flag only for a recipient that can stand for another one (send checks spec,
 section 5). An address is in the
-thread only if it is the From of a live thread message, or it is in To or
-Cc of a live thread message that you sent (label `SENT`, and not a draft or a copy:
+thread only if it is the From of a live thread message with checked headers, or
+it is in To or Cc of such a message that you sent (label `SENT`, and not a draft or a copy:
 `iris_store::draft_or_copy!`).
 Your own addresses are never outside. An address that a stranger put in
 To or Cc of its own message is not in the thread (decision D13, issue
@@ -173,6 +176,7 @@ the thread messages in the store, the scope rows of the job.
 | A thread message with no header row, or a gone message | It gives no thread address, so more addresses are outside. | `outside.rs`, gone thread message |
 | A `From` header in the thread, or a `To` or `Cc` header of your sent mail in the thread, with display names, quoted pairs, comments and groups (RFC 5322) | The parser gives the address of each entry and no address of a name or a comment. The flag agrees with a model of the entries. | property test (`property_random_thread_headers_give_the_model_flag`) |
 | A malformed `From` header in the thread, or a malformed `To` or `Cc` header of your sent mail (a stray `"`, `<`, `>`, `(`, `)`, `\`, `:`, `;` or `,`) | No list is the right one. An address that the header text does not name is always outside. A stray sign in a `From` can make an address of a name or a comment a thread address. This gives a sender little power: one `From` header gives the addresses of its text only. The `To` and `Cc` of a received message never count (decision D13). | property test (same test) |
+| The sender of a thread message whose headers Iris did not check yet | It is not a thread address, so it is outside (fail closed). | `outside.rs`, `a_draft_or_unchecked_mail_gives_no_thread_address` |
 | An address in another case (`Ana@X.org`) | Same address after ASCII lowercase. | property test |
 | An IDN domain in Unicode and in punycode | Two addresses: outside (fail closed). | Known limit issue |
 | A scope message that is not in the store | The job is marked. | `outside.rs` |

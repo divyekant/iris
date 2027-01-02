@@ -121,12 +121,12 @@ fn both_address_parsers_give_the_same_decoded_name() {
     }
 }
 
-/// [`iris_understand::head::alone`] reads only the header block (issue 1496).
-/// For any bytes it gives the headers and the subject that the full parsers
-/// give for the whole mail, also when the mail is cut at the limit.
+/// `iris_clean::subject` reads only the header block (issue 1496). For any
+/// bytes it gives the subject that the full parser gives for the whole mail,
+/// also when the mail is cut at the limit.
 #[test]
-fn the_header_block_alone_gives_the_same_headers() {
-    use iris_understand::head::{alone, HEAD_LIMIT};
+fn the_header_block_gives_the_subject_of_the_mail() {
+    use iris_understand::head::HEAD_LIMIT;
     let mut subjects = 0;
     for seed in 0..4_000 {
         let mut r = Rng::new(seed);
@@ -157,12 +157,7 @@ fn the_header_block_alone_gives_the_same_headers() {
         for _ in 0..r.below(12) {
             raw.extend_from_slice(r.pick(PIECES).as_bytes());
         }
-        let (head, subject) = alone(&raw);
-        assert_eq!(
-            head,
-            Head::parse(&raw[..raw.len().min(HEAD_LIMIT)], None),
-            "{seed}"
-        );
+        let subject = iris_clean::subject(&raw[..raw.len().min(HEAD_LIMIT)]);
         assert_eq!(subject, iris_clean::clean(&raw).subject, "{seed}");
         subjects += usize::from(!subject.is_empty());
     }

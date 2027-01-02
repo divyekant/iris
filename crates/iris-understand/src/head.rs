@@ -136,18 +136,6 @@ impl Head {
     }
 }
 
-/// The headers and the subject of a mail from its first bytes, without a parse
-/// of its body: the same values as [`Head::parse`] with no provider and as
-/// `iris_clean::clean` give for the mail. `raw` can be the whole mail, or its
-/// first [`HEAD_LIMIT`] bytes.
-pub fn alone(raw: &[u8]) -> (Head, String) {
-    let raw = &raw[..raw.len().min(HEAD_LIMIT)];
-    let end = |gap: &[u8]| raw.windows(gap.len()).position(|w| w == gap);
-    let end = end(b"\n\r\n").into_iter().chain(end(b"\n\n")).min();
-    let block = &raw[..end.map_or(raw.len(), |i| i + 1)];
-    (Head::parse(raw, None), iris_clean::clean(block).subject)
-}
-
 /// The unfolded header fields of the top entity: `(name, value)`, in order,
 /// and true if the empty line that ends the header block is in the first
 /// [`HEAD_LIMIT`] bytes.
