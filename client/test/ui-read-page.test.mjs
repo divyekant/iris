@@ -203,7 +203,10 @@ test("a rule puts an older thing in the bundle after the page: Done leaves it, a
   await page.getByText("What is below still waits for you.").waitFor();
   await page.getByText("Letter 7").waitFor();
   assert.deepEqual(items.map((i) => i.status), ["skipped", "skipped", "skipped", "new"]);
+  // The words come at the press, before the engine has the write.
+  const answer = page.waitForResponse((r) => r.request().method() === "POST");
   await button(page, "Done").click();
+  await answer;
   await page.getByText("You find them in Activity.").waitFor();
   assert.ok(items.every((i) => i.status === "skipped"));
   await page.close();
