@@ -190,4 +190,11 @@
   .quiet {
     margin: 4px 0 0 -12px;
   }
+  /* With wide letters, the words go past a small phone: they take a second line. */
+  .quiet :global(.btn) {
+    height: auto;
+    min-height: 32px;
+    text-align: left;
+    white-space: normal;
+  }
 </style>
