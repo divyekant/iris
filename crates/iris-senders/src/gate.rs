@@ -21,7 +21,7 @@
 
 use rusqlite::{params, Connection, OptionalExtension};
 
-use crate::{domain_of, recheck, rules, sweep, Changes, Kind};
+use crate::{domain_of, recheck, rules, sweep, Changes, Kind, Seen};
 
 /// The `basis` of a sender that the person accepted at the gate.
 pub const ACCEPTED: &str = "accepted at the gate";
@@ -114,7 +114,7 @@ fn refuse(conn: &Connection, row: &Row) -> rusqlite::Result<Option<Answer>> {
         // A person set the kind: the engine rules do not apply.
         return Ok(None);
     }
-    let (now, _) = rules(conn, &row.addr)?;
+    let (now, _) = rules(conn, &row.addr, &mut Seen::default())?;
     Ok((now != Kind::Stranger).then_some(Answer::NotStranger(Some(now))))
 }
 

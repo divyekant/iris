@@ -97,6 +97,7 @@ pub struct Decision {
 struct Changes {
     rerun: Vec<i64>,
     domains: Vec<String>,
+    seen: Seen,
 }
 
 /// Decide the sender kind of the stored message `message`, with its raw
@@ -193,11 +194,10 @@ fn sweep(conn: &Connection, now_ms: i64, ch: &mut Changes) -> rusqlite::Result<(
             .prepare_cached("SELECT address FROM sender WHERE decided_by IS NOT 'person'")?
             .query_map([], |r| r.get(0))?
             .collect::<rusqlite::Result<_>>()?;
-        for a in rows
-            .iter()
-            .filter(|a| domains.iter().any(|d| near_copy(domain_of(a), d)))
-        {
-            recheck(conn, a, now_ms, ch)?;
+        for a in &rows {
+            if near(a, &domains, &mut ch.seen).is_some() {
+                recheck(conn, a, now_ms, ch)?;
+            }
         }
     }
     Ok(())
@@ -284,7 +284,7 @@ fn decide_message(
                  VALUES (?1, ?2, 'sent', ?3)",
             )?
             .execute(params![message, to, sha])?;
-            match near(to, &known) {
+            match near(to, &known, &mut ch.seen) {
                 Some(k) => upsert(
                     ch,
                     conn,
@@ -397,7 +397,7 @@ fn decide_message(
         }
     }
 
-    let (kind, basis) = rules(conn, &addr)?;
+    let (kind, basis) = rules(conn, &addr, &mut ch.seen)?;
     let id = upsert(
         ch,
         conn,
@@ -544,7 +544,7 @@ fn own(basis: &str) -> Decision {
 /// Decide the address `addr` again with no message from it, from the
 /// evidence in the store.
 fn recheck(conn: &Connection, addr: &str, now_ms: i64, ch: &mut Changes) -> rusqlite::Result<()> {
-    let (kind, basis) = rules(conn, addr)?;
+    let (kind, basis) = rules(conn, addr, &mut ch.seen)?;
     upsert(ch, conn, addr, None, false, kind, &basis, now_ms)?;
     Ok(())
 }
@@ -552,8 +552,8 @@ fn recheck(conn: &Connection, addr: &str, now_ms: i64, ch: &mut Changes) -> rusq
 /// The engine rules in the order of spec 1 section 6.7: `hostile`, then
 /// `person`, then `service`, else `stranger`. They read only the store, so
 /// [`refresh`] gives the same result as [`decide`].
-fn rules(conn: &Connection, addr: &str) -> rusqlite::Result<(Kind, String)> {
-    if let Some(k) = near(addr, &known_domains(conn, addr)?) {
+fn rules(conn: &Connection, addr: &str, seen: &mut Seen) -> rusqlite::Result<(Kind, String)> {
+    if let Some(k) = near(addr, &known_domains(conn, addr)?, seen) {
         return Ok((Kind::Hostile, format!("near copy of {k}")));
     }
 
@@ -691,8 +691,9 @@ fn known_domains(conn: &Connection, but: &str) -> rusqlite::Result<Vec<String>> 
 }
 
 /// The known domain that the domain of `addr` is a near copy of.
-fn near<'a>(addr: &str, known: &'a [String]) -> Option<&'a String> {
-    known.iter().find(|k| near_copy(domain_of(addr), k))
+fn near<'a>(addr: &str, known: &'a [String], seen: &mut Seen) -> Option<&'a String> {
+    let mine = seen.parts(domain_of(addr));
+    known.iter().find(|k| mine.near_copy(&seen.parts(k)))
 }
 
 fn domain_of(addr: &str) -> &str {
@@ -721,24 +722,68 @@ const COMMON: [&str; 26] = [
 /// has a registrable domain for each name under it. Equal labels under
 /// another top-level domain are not near copies (`shop.de` and `shop.com`).
 pub fn near_copy(domain: &str, known: &str) -> bool {
-    if domain == known || base(domain) == base(known) {
-        return false;
-    }
-    let (mine, theirs) = (names(domain), names(known));
-    let telling: Vec<&String> = theirs
-        .iter()
-        .filter(|l| l.len() >= 3 && !COMMON.contains(&l.as_str()))
-        .collect();
-    for l in &mine {
-        if l.contains('-') && l.split('-').any(|part| telling.iter().any(|t| *t == part)) {
-            return true;
+    Parts::of(domain).near_copy(&Parts::of(known))
+}
+
+/// A domain, read one time for many comparisons.
+struct Parts {
+    base: String,
+    names: Vec<String>,
+    /// The name label with one form for look-alike characters.
+    folded: Option<String>,
+}
+
+impl Parts {
+    fn of(domain: &str) -> Parts {
+        #[cfg(test)]
+        tests::READS.with(|n| n.set(n.get() + 1));
+        let names = names(domain);
+        Parts {
+            base: registrable(domain),
+            folded: names.last().map(|n| fold(n)),
+            names,
         }
     }
-    match (mine.last(), theirs.last()) {
-        // Look-alike characters count at each length (`dh1` from `dhl`).
-        (Some(a), Some(b)) if a != b && fold(a) == fold(b) => true,
-        (Some(a), Some(b)) if a != b && a.len() >= 6 && b.len() >= 6 => one_edit(a, b),
-        _ => false,
+
+    /// The rules of [`near_copy`].
+    fn near_copy(&self, known: &Parts) -> bool {
+        if self.base == known.base {
+            return false;
+        }
+        let telling = |part: &str| {
+            part.len() >= 3 && !COMMON.contains(&part) && known.names.iter().any(|l| l == part)
+        };
+        if self
+            .names
+            .iter()
+            .any(|l| l.contains('-') && l.split('-').any(telling))
+        {
+            return true;
+        }
+        match (self.names.last(), known.names.last()) {
+            (Some(a), Some(b)) if a == b => false,
+            // Look-alike characters count at each length (`dh1` from `dhl`).
+            (Some(_), Some(_)) if self.folded == known.folded => true,
+            (Some(a), Some(b)) if a.len() >= 6 && b.len() >= 6 => one_edit(a, b),
+            _ => false,
+        }
+    }
+}
+
+/// The parts of each domain that one decision or one refresh compared. A
+/// refresh compares each sender with each known domain, so it must not read a
+/// domain again for each pair.
+#[derive(Default)]
+struct Seen(std::collections::HashMap<String, std::rc::Rc<Parts>>);
+
+impl Seen {
+    fn parts(&mut self, domain: &str) -> std::rc::Rc<Parts> {
+        if let Some(p) = self.0.get(domain) {
+            return p.clone();
+        }
+        let p = std::rc::Rc::new(Parts::of(domain));
+        self.0.insert(domain.to_string(), p.clone());
+        p
     }
 }
 
@@ -903,6 +948,41 @@ fn one_edit(a: &str, b: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+    thread_local! {
+        /// How many domains [`super::Parts::of`] read on this thread.
+        pub(super) static READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    }
+
+    /// The engine refreshes each few seconds. So the work on domains grows with
+    /// the count of domains, not with each pair of a sender and a known domain.
+    #[test]
+    fn a_refresh_reads_each_domain_one_time() {
+        let dir = std::env::temp_dir().join(format!("iris-senders-reads-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let store = iris_store::Store::open(&dir).unwrap();
+        store
+            .write(|tx| {
+                // No evidence: each service becomes a stranger, so the sweep
+                // compares each row with each domain too.
+                tx.execute_batch(
+                    "WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < 79)
+                     INSERT INTO sender(address, kind, basis, decided_by, decided_at)
+                     SELECT 'a@shop' || (i / 2) || 'x.example', 'service', 'x', 'engine', 1 FROM n
+                      WHERE i % 2 = 0
+                     UNION ALL
+                     SELECT 'b@shop' || (i / 2) || 'x.example', 'person', 'x', 'person', 1 FROM n
+                      WHERE i % 2 = 1;",
+                )?;
+                READS.with(|n| n.set(0));
+                super::refresh(tx, 7)?;
+                Ok(())
+            })
+            .unwrap();
+        assert_eq!(READS.with(|n| n.get()), 40);
+        drop(store);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
     /// The names come from mail, so they can hold any letter. For 20,000 made
     /// names: `starts` agrees with a plain model on lists of letters, and each
     /// start of each word of a name finds that name.
