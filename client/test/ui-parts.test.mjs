@@ -139,7 +139,8 @@ test("a field for people over your words takes its own press", async () => {
     else await page.getByRole("textbox", { name: "Reply to Dana" }).click();
     const to = page.getByRole("textbox", { name: "To", exact: true });
     await to.click();
-    await page.keyboard.press("End");
+    // The key End does not move the cursor on a Mac.
+    await to.evaluate((e) => e.setSelectionRange(e.value.length, e.value.length));
     await page.keyboard.type(", Priya Rao");
     assert.equal(await to.inputValue(), "Dana Whitfield, Priya Rao");
     await button(page, "Send").waitFor();
