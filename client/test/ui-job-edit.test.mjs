@@ -4,7 +4,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { until } from "./ui-change-engine.mjs";
 import { engine, GOAL, job, MAIL, session } from "./ui-job-engine.mjs";
-import { DESKTOP, misfits, PHONE, serve } from "./ui-page.mjs";
+import { DESKTOP, misfits, NOW, PHONE, serve } from "./ui-page.mjs";
 
 const { browser, base } = await serve("ui-job-edit");
 
@@ -16,6 +16,7 @@ async function edit(page) {
 }
 async function start(options, rules, mail = false) {
   const page = await browser.newPage(options);
+  await page.clock.install({ time: new Date(NOW) });
   page.errors = [];
   page.on("pageerror", (e) => page.errors.push(String(e)));
   const at = await engine(page, rules);
@@ -322,6 +323,7 @@ test("the job gets a mail that it cannot read yet, and an ended job cannot chang
   assert.equal(at.calls.length, 1);
   await end(page);
   const other = await browser.newPage(DESKTOP);
+  await other.clock.install({ time: new Date(NOW) });
   await engine(other, { doc: job("done") });
   await other.goto(base + "#/brief/edit/j-150");
   await other.getByText("This job ended, so you cannot edit it.").waitFor();
@@ -414,6 +416,7 @@ test("the sender chooses the date of a mail, so the pages say when it came", asy
 
 test("what your rules allow each job is there, and only the rules change it", async () => {
   const page = await browser.newPage(DESKTOP);
+  await page.clock.install({ time: new Date(NOW) });
   const at = await engine(page, {});
   at.policy.rules = [{ id: 3, effect: "allow", verbs: ["archive"], when: { author: "agent", label: "News" }, name: "News" }];
   await page.goto(base + "#/brief/j-150");

@@ -2,13 +2,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { load } from "./mount.mjs";
-import { DESKTOP, misfits, PHONE, serve } from "./ui-page.mjs";
+import { DESKTOP, misfits, NOW, PHONE, serve } from "./ui-page.mjs";
 
 const { cell, facts, heading, kindOf, main, short } = await load("/src/ui/records.ts");
 const { access } = await load("/src/access.svelte.ts");
 const now = new Date("2026-11-17T10:00:00Z");
 const issuer = { kind: "sender", address: "trips@air.example" };
-const lines = (item) => Object.fromEntries(facts(item).map(({ name, lines: all }) => [name, all.join(" | ")]));
+const lines = (item) => Object.fromEntries(facts(item, now).map(({ name, lines: all }) => [name, all.join(" | ")]));
 
 test("a time shows on the clock of its place, and a time with no place on the clock of the person", () => {
   access.zone = "Europe/Amsterdam";
@@ -92,7 +92,7 @@ test("property: a real time shows its day and its clock, and any other text stay
 });
 
 const { start: opens } = await serve("ui-records");
-const start = (options, page = "") => opens(options, `#/find/records${page && `/${page}`}`);
+const start = (options, page = "") => opens({ ...options, now: NOW }, `#/find/records${page && `/${page}`}`);
 const button = (page, name) => page.getByRole("button", { name, exact: true });
 const json = (body, code = 200) => ({ status: code, contentType: "application/json", body: JSON.stringify(body) });
 const notice = (page, text) => page.locator(".notice", { hasText: text });
