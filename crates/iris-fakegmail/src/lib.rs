@@ -150,6 +150,8 @@ struct Store {
     edit_after_get: Option<(String, Vec<u8>)>,
     /// True: the sent copy of `drafts.send` has no `Bcc` header.
     drop_sent_bcc: bool,
+    /// True: `messages.untrash` also adds `INBOX`.
+    untrash_to_inbox: bool,
     /// Each request: method, path and query.
     log: Vec<String>,
     /// The drafts: (draft id, message index). A sent or deleted draft
@@ -222,6 +224,7 @@ impl Store {
             page_limit: usize::MAX,
             edit_after_get: None,
             drop_sent_bcc: false,
+            untrash_to_inbox: false,
             log: Vec::new(),
             drafts: Vec::new(),
             next_draft: 1,
@@ -551,6 +554,13 @@ impl FakeGmail {
         let mut s = self.store.lock().unwrap();
         s.write_failures
             .extend(statuses.iter().map(|&c| (c, applied)));
+    }
+
+    /// From now on, `messages.untrash` also adds `INBOX`. Gmail does not do
+    /// this. Outlook does: its untrash is a move to the inbox. So a test uses
+    /// it for step 2 of the undo of a `trash`.
+    pub fn untrash_to_inbox(&self) {
+        self.store.lock().unwrap().untrash_to_inbox = true;
     }
 
     /// Give at most `n` items on each page of `messages.list` and
@@ -1174,9 +1184,8 @@ async fn trash(
     Json(s.with_labels(i)).into_response()
 }
 
-/// shortcut: the fake untrash removes `TRASH` and adds `INBOX`, the
-/// inverse of the fake trash; check the real label effect at Gmail before a
-/// test depends on `INBOX` after it (issue #172).
+/// The untrash removes `TRASH` and does not add `INBOX`, as at Gmail (a check
+/// with one mail on the owner's Mac, 2027-01-02, issues #172 and #1495).
 async fn untrash(
     State(s): State<Shared>,
     Path((user, id)): Path<(String, String)>,
@@ -1189,7 +1198,11 @@ async fn untrash(
     let Some(i) = s.index(&id) else {
         return error(StatusCode::NOT_FOUND, "Requested entity was not found.");
     };
-    change_labels(&mut s, i, &["INBOX".into()], &["TRASH".into()]);
+    let add: &[String] = match s.untrash_to_inbox {
+        true => &["INBOX".into()],
+        false => &[],
+    };
+    change_labels(&mut s, i, add, &["TRASH".into()]);
     Json(s.with_labels(i)).into_response()
 }
 

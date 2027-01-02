@@ -1532,33 +1532,57 @@ fn each_undo_returns_gmail_and_the_mirror() {
     }
 }
 
-/// The undo of `trash`: `untrash`, then `archive` of each message that had
-/// no `INBOX` before the trash (section 7.4, step 4).
+/// The undo of `trash` gives each message its labels back (section 7.4, step
+/// 4), also when the untrash of the provider puts each message in the inbox.
+/// Gmail does not: then step 2 has nothing to change (issue #1495).
 #[test]
-fn the_undo_of_trash_archives_what_was_archived() {
-    let b = setup("undo-trash", 80, Some(APPLY_POLICY));
-    let ms = b.messages(IN_INBOX, 3);
-    b.fake.modify_labels(&b.provider_id(ms[0]), &[], &["INBOX"]);
-    let before: Vec<Vec<String>> = ms.iter().map(|&m| b.gmail_labels(m)).collect();
+fn the_undo_of_trash_returns_each_mail_to_its_place() {
+    for to_inbox in [false, true] {
+        let b = setup(&format!("undo-trash-{to_inbox}"), 80, Some(APPLY_POLICY));
+        if to_inbox {
+            b.fake.untrash_to_inbox();
+        }
+        let ms = b.messages(IN_INBOX, 3);
+        b.fake.modify_labels(&b.provider_id(ms[0]), &[], &["INBOX"]);
+        let before: Vec<Vec<String>> = ms.iter().map(|&m| b.gmail_labels(m)).collect();
+        let a = b.approved("trash", &ms, PERSON);
+        applied(b.apply(a));
+        let actions = iris_apply::undo(&b.store, b.entry(a), now()).unwrap();
+        assert_eq!(actions.len(), 2);
+        // Step 2 waits for step 1.
+        assert_eq!(b.apply(actions[1]).unwrap(), Outcome::Waiting);
+        let c = applied(b.apply(actions[0]));
+        assert_eq!(c.changed, 3);
+        // The undo is not complete before step 2.
+        assert_eq!(b.state(a).0, "applied");
+        let c = applied(b.apply(actions[1]));
+        let moved = u64::from(to_inbox);
+        assert_eq!((c.changed, c.unchanged), (moved, 1 - moved));
+        for (i, &m) in ms.iter().enumerate() {
+            assert_eq!(b.gmail_labels(m), before[i], "{to_inbox}");
+            assert_eq!(b.mirror_labels(m), before[i], "{to_inbox}");
+        }
+        assert_eq!(b.state(a).0, "undone");
+        b.check_document(actions[0]);
+    }
+}
+
+/// The answer of the untrash is lost after Gmail made the change: the read of
+/// the recovery finds the mail in the inbox, and no call goes out again.
+#[test]
+fn a_lost_answer_of_the_untrash_leaves_the_mail_in_the_inbox() {
+    let b = setup("undo-trash-lost", 60, Some(APPLY_POLICY));
+    let ms = b.messages(IN_INBOX, 1);
+    let before = b.gmail_labels(ms[0]);
     let a = b.approved("trash", &ms, PERSON);
     applied(b.apply(a));
     let actions = iris_apply::undo(&b.store, b.entry(a), now()).unwrap();
-    assert_eq!(actions.len(), 2);
-    // Step 2 waits for step 1.
-    assert_eq!(b.apply(actions[1]).unwrap(), Outcome::Waiting);
-    let c = applied(b.apply(actions[0]));
-    assert_eq!(c.changed, 3);
-    // The undo is not complete before step 2.
-    assert_eq!(b.state(a).0, "applied");
-    let c = applied(b.apply(actions[1]));
-    assert_eq!((c.changed, c.unchanged), (1, 0));
-    for (i, &m) in ms.iter().enumerate() {
-        assert_eq!(b.gmail_labels(m), before[i]);
-        assert_eq!(b.mirror_labels(m), before[i]);
-    }
+    let calls = b.calls("batchModify");
+    b.fake.fail_next_write(&[503], true);
+    assert_eq!(applied(b.apply(actions[0])).changed, 1);
+    assert_eq!(b.calls("batchModify") - calls, 1);
+    assert_eq!(b.gmail_labels(ms[0]), before);
     assert_eq!(b.state(a).0, "undone");
-    assert_eq!(b.calls("untrash"), 3);
-    b.check_document(actions[0]);
 }
 
 /// The engine applies an undo only through its step (issue #1437): one step
@@ -1702,6 +1726,7 @@ fn an_old_undo_keeps_a_later_change() {
 #[test]
 fn a_failed_second_step_keeps_the_trash_entry() {
     let b = setup("undo-step2", 60, Some(APPLY_POLICY));
+    b.fake.untrash_to_inbox();
     let ms = b.messages(IN_INBOX, 2);
     b.fake.modify_labels(&b.provider_id(ms[0]), &[], &["INBOX"]);
     let before: Vec<Vec<String>> = ms.iter().map(|&m| b.gmail_labels(m)).collect();
@@ -1931,6 +1956,7 @@ fn the_undo_of_label_follows_the_label_id() {
 #[test]
 fn an_undo_does_not_expire() {
     let b = setup("undo-expiry", 60, Some(APPLY_POLICY));
+    b.fake.untrash_to_inbox();
     let ms = b.messages(IN_INBOX, 1);
     b.fake.modify_labels(&b.provider_id(ms[0]), &[], &["INBOX"]);
     let a = b.approved("trash", &ms, PERSON);
@@ -3362,6 +3388,7 @@ fn a_skipped_second_step_does_not_count_the_mail_as_back() {
     {
         let case = format!("part: {part}, between: {between}");
         let b = setup(&format!("step2-skip-{i}"), 60, Some(APPLY_POLICY));
+        b.fake.untrash_to_inbox();
         let ms = b.messages(IN_INBOX, 2);
         let m = ms[0];
         b.fake
@@ -3426,6 +3453,7 @@ fn a_recovered_second_step_does_not_count_a_mail_in_the_trash_as_back() {
     {
         let case = format!("call: {call}, trashed: {trashed}");
         let b = setup(&format!("step2-recover-{i}"), 60, Some(APPLY_POLICY));
+        b.fake.untrash_to_inbox();
         let ms = b.messages(IN_INBOX, 1);
         let id = b.provider_id(ms[0]);
         b.fake.modify_labels(&id, &[], &["INBOX"]);
@@ -3460,6 +3488,7 @@ fn a_second_step_with_nothing_to_change_counts_the_mail_as_back() {
     // change in both cases.
     for (name, add) in [("archive", &[][..]), ("spam", &["SPAM"][..])] {
         let b = setup(&format!("step2-in-place-{name}"), 60, Some(APPLY_POLICY));
+        b.fake.untrash_to_inbox();
         let ms = b.messages(IN_INBOX, 1);
         b.fake.modify_labels(&b.provider_id(ms[0]), &[], &["INBOX"]);
         let a = b.approved("trash", &ms, PERSON);
@@ -3493,6 +3522,7 @@ fn an_old_undo_that_ended_too_early_can_go_on() {
     for case in cases {
         let name = format!("step2-early-{}", case.replace(' ', "-"));
         let b = setup(&name, 60, Some(APPLY_POLICY));
+        b.fake.untrash_to_inbox();
         let ms = b.messages(IN_INBOX, 1);
         let id = b.provider_id(ms[0]);
         b.fake.modify_labels(&id, &["UNREAD"], &["INBOX"]);
@@ -3597,6 +3627,7 @@ fn an_old_undo_that_ended_too_early_can_go_on() {
 #[test]
 fn a_retry_does_not_end_the_undo_of_a_mail_that_an_earlier_undo_left() {
     let b = setup("step2-two-left", 60, Some(APPLY_POLICY));
+    b.fake.untrash_to_inbox();
     let ms = b.messages(IN_INBOX, 2);
     for &m in &ms {
         b.fake
@@ -3633,6 +3664,7 @@ fn a_retry_does_not_end_the_undo_of_a_mail_that_an_earlier_undo_left() {
 #[test]
 fn an_old_part_undo_that_left_a_mail_can_go_on() {
     let b = setup("step2-early-part", 60, Some(APPLY_POLICY));
+    b.fake.untrash_to_inbox();
     let ms = b.messages(IN_INBOX, 2);
     for &m in &ms {
         b.fake
@@ -3679,6 +3711,7 @@ fn an_old_part_undo_that_left_a_mail_can_go_on() {
 #[test]
 fn a_retry_that_finds_the_mail_in_place_ends_the_undo() {
     let b = setup("step2-retry", 60, Some(APPLY_POLICY));
+    b.fake.untrash_to_inbox();
     let ms = b.messages(IN_INBOX, 1);
     let id = b.provider_id(ms[0]);
     b.fake.modify_labels(&id, &["UNREAD"], &["INBOX"]);
@@ -3709,6 +3742,7 @@ fn an_old_second_step_keeps_its_message_back() {
             60,
             Some(APPLY_POLICY),
         );
+        b.fake.untrash_to_inbox();
         let ms = b.messages(IN_INBOX, 1);
         b.fake
             .modify_labels(&b.provider_id(ms[0]), &["UNREAD"], &["INBOX"]);
@@ -3742,6 +3776,7 @@ fn an_old_second_step_keeps_its_message_back() {
 #[test]
 fn a_failed_second_step_keeps_the_mail_undoable() {
     let b = setup("part-step2", 60, Some(APPLY_POLICY));
+    b.fake.untrash_to_inbox();
     let ms = b.messages(IN_INBOX, 3);
     for &m in &ms[..2] {
         b.fake.modify_labels(&b.provider_id(m), &[], &["INBOX"]);

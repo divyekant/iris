@@ -296,7 +296,7 @@ fn a_draft_goes_to_the_trash_and_back_to_drafts() {
         assert_eq!(outlook.trash(TOKEN, &id).unwrap().id, id);
         assert_eq!(at(&id), "F-deleted");
         assert!(outlook.draft_raw(TOKEN, &id).unwrap().trashed);
-        assert_eq!(outlook.untrash(TOKEN, &id).unwrap().id, id);
+        assert_eq!(outlook.untrash(TOKEN, &id, true).unwrap().id, id);
         assert_eq!(at(&id), "F-drafts");
     }
     // A mail that the person moved to Drafts is no draft.
@@ -304,7 +304,7 @@ fn a_draft_goes_to_the_trash_and_back_to_drafts() {
     assert!(outlook.trash(TOKEN, &a).is_err());
     assert_eq!(at(&a), "F-drafts");
     fake.move_message(&a, "F-deleted");
-    outlook.untrash(TOKEN, &a).unwrap();
+    outlook.untrash(TOKEN, &a, true).unwrap();
     assert_eq!(at(&a), "F-inbox");
 }
 
