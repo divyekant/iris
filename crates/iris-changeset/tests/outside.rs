@@ -936,17 +936,15 @@ fn a_draft_or_unchecked_mail_gives_no_thread_address() {
         }
         let hint = (wrong.to_string(), "priya@example.com".to_string(), false);
         assert_eq!(alike(&s, "t-1", &[wrong], &[]), [hint], "{label}");
-        if label == "INBOX" {
-            let me = author(AuthorKind::Person, None);
-            let (a, _) = draft(&s, &me, "t-1", &["eve@evil.example"], &[]);
-            let marks = s
-                .read(|c| {
-                    let (_, content) = iris_changeset::action_content(c, a).unwrap().unwrap();
-                    Ok(iris_changeset::outside_marks(c, a, &content).unwrap())
-                })
-                .unwrap();
-            assert_eq!(marks.len(), 1);
-        }
+        let me = author(AuthorKind::Person, None);
+        let (a, _) = draft(&s, &me, "t-1", &["eve@evil.example"], &[]);
+        let marks = s
+            .read(|c| {
+                let (_, content) = iris_changeset::action_content(c, a).unwrap().unwrap();
+                Ok(iris_changeset::outside_marks(c, a, &content).unwrap())
+            })
+            .unwrap();
+        assert_eq!(marks.len(), 1, "{label}");
     }
 }
 

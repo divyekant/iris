@@ -93,7 +93,8 @@ issue #435). The parse is `iris_senders::head::addresses`. The mirror keeps the
 header of a gone message for 30 days, but the read skips it: a gone message
 gives no thread address. The same is true for a message whose headers Iris did
 not check yet (`iris_store::checked_header!`, issue #1496): a draft, or a mail
-that waits for understanding. So an agent gets the flag for its sender. A new
+that waits for understanding. So an agent gets the flag for its sender. A draft
+or a copy gives no address, also with checked headers. A new
 mail (target
 `accounts`) has no thread, so it has no thread addresses.
 

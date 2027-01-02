@@ -145,6 +145,12 @@ fn the_header_block_gives_the_subject_of_the_mail() {
             }
             raw.extend_from_slice(eol.as_bytes());
         }
+        if seed % 40 == 0 {
+            // A MIME field near its limit (16 KiB).
+            let name = r.pick(&["Content-Type", "Content-Disposition"]);
+            let n = 16 * 1024 - 40 + r.below(80) as usize;
+            raw.extend_from_slice(format!("{name}: {}{eol}", "x".repeat(n)).as_bytes());
+        }
         if seed % 50 == 0 {
             // A field that goes to the limit, and sometimes past it.
             let n = HEAD_LIMIT - 20 + r.below(40) as usize;

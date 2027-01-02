@@ -1007,9 +1007,8 @@ pub fn outside_marks(
              LEFT JOIN header s ON s.message_id = t.id
                AND EXISTS (SELECT 1 FROM message_label ml JOIN label l ON l.id = ml.label_id
                            WHERE ml.message_id = t.id AND l.provider_id = 'SENT')
-               AND NOT {copy}
              WHERE a.id = ?1 AND t.gone_at IS NULL AND t.thread_id IN ({ACTION_THREADS})
-               AND {checked}",
+               AND NOT {copy} AND {checked}",
             copy = iris_store::draft_or_copy!("t"),
             checked = iris_store::checked_header!("h", "t")
         ))?;

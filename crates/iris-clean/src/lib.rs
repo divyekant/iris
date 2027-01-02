@@ -517,8 +517,13 @@ fn subject_of(root: MessagePart) -> String {
     })
 }
 
-/// The subject that [`clean`] gives, with no parse of the body.
+/// The subject that [`clean`] gives, with no parse of the body. `raw` can be
+/// the first bytes of a message. Then a MIME field past the limit after these
+/// bytes does not count.
 pub fn subject(raw: &[u8]) -> String {
+    if !mime_fields_fit(raw) {
+        return String::new();
+    }
     parser()
         .parse_headers(raw)
         .map_or(String::new(), |m| subject_of(m.root().root_part()))
