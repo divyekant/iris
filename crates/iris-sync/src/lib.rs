@@ -1826,7 +1826,12 @@ mod tests {
         fn trash(&self, _: &str, _: &str) -> iris_provider::Result<iris_provider::Minimal> {
             unimplemented!()
         }
-        fn untrash(&self, _: &str, _: &str) -> iris_provider::Result<iris_provider::Minimal> {
+        fn untrash(
+            &self,
+            _: &str,
+            _: &str,
+            _: bool,
+        ) -> iris_provider::Result<iris_provider::Minimal> {
             unimplemented!()
         }
         fn create_label(&self, _: &str, _: &str) -> iris_provider::Result<iris_provider::Label> {

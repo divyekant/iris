@@ -86,6 +86,19 @@ macro_rules! content_sha {
     };
 }
 
+/// The SQL condition "the header row `$h` is of message `$m` as understanding
+/// checked it". A row that `iris_understand::store::fill_headers` wrote has an
+/// empty hash, which no message has, also not one that lost its content:
+/// Iris copied it from the mail and looked for no hostile mark. It is there to
+/// show the mail and to find a draft. So each rule that takes a header as
+/// evidence about a person reads this condition.
+#[macro_export]
+macro_rules! checked_header {
+    ($h:literal, $m:literal) => {
+        concat!($h, ".content_sha256 IS ", $m, ".content_sha256")
+    };
+}
+
 /// The SQL condition "message `m` is hostile mail": a hostile mark, the
 /// label `SPAM`, or a `hostile` sender (specification 1, section 6.7).
 /// Understanding deletes the unpinned items of such a message. Each read

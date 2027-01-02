@@ -695,10 +695,12 @@ export const UNREACHABLE = "Iris did not answer.";
  * a model and a download have no limit here: each of them can take longer. Only a write through `quick` has this limit.
  */
 export const LIMIT = 20_000;
+/** The most time for a change for which the engine asks a mail provider first. The engine waits 30 to 60 seconds for each answer of it. */
+export const FAR = 180_000;
 /** `work` with this limit. It ends all requests that have the signal. */
-async function within<T>(work: (signal: AbortSignal) => Promise<T>): Promise<T> {
+async function within<T>(work: (signal: AbortSignal) => Promise<T>, limit = LIMIT): Promise<T> {
   const stop = new AbortController();
-  const timer = setTimeout(() => stop.abort(), LIMIT);
+  const timer = setTimeout(() => stop.abort(), limit);
   try {
     return await work(stop.signal);
   } finally {
@@ -963,14 +965,14 @@ export async function post<T>(path: string, body: unknown): Promise<T> {
 }
 
 /**
- * A change that the engine only writes to its store, with the time limit of a read. After the limit, or with a cut answer, it
- * throws UNREACHABLE (`silence`): the engine can have the change.
+ * A change with a time limit: that of a read, for a change that the engine only writes to its store. After the limit, or with
+ * a cut answer, it throws UNREACHABLE (`silence`): the engine can have the change.
  */
-export async function quick<T>(path: string, body: unknown): Promise<T> {
+export async function quick<T>(path: string, body: unknown, limit = LIMIT): Promise<T> {
   const [response, answer] = await within(async (signal) => {
     const response = await call(path, "application/json", body, signal);
     return [response, await whole(response)];
-  });
+  }, limit);
   if (!response.ok) throw Object.assign(new Error(answer?.error ?? `The engine answered ${response.status}.`), { status: response.status, body: answer });
   return answer as T;
 }

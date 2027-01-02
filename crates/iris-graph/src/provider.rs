@@ -1099,7 +1099,7 @@ impl iris_provider::Provider for Outlook {
 
     /// A move from Deleted Items to the inbox, or of a draft to Drafts. The
     /// apply then archives a message that had no `INBOX` before the trash.
-    fn untrash(&self, token: &str, id: &str) -> iris_provider::Result<Minimal> {
+    fn untrash(&self, token: &str, id: &str, _: bool) -> iris_provider::Result<Minimal> {
         self.move_between(token, id, |m| {
             let to = if m.is_draft { "drafts" } else { "inbox" };
             (&["deleteditems"], to)

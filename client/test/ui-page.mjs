@@ -128,7 +128,8 @@ async function follow(page) {
 
 /**
  * Start a browser and a dev server for the test file `name`. `start` opens `path` in a new page (`mode` "apply": Iris
- * follows the rules, where the fixtures only look). `at` opens it with a fixed clock and an engine that the test can change.
+ * follows the rules, where the fixtures only look). Its clock is the one of the computer, as in the engine of the fixtures. A
+ * test that reads a date gives `now` in the options: else the date gets its year when the year of the computer changes. `at` opens it with a fixed clock and an engine that the test can change.
  * A page puts together the answers of more than one request, so `page.goto` and `page.reload` end when the page has no open
  * request (`follow`).
  * To find a test that reads the page too early, run it with IRIS_LATE=400: each answer then comes up to 400 ms late.
@@ -170,8 +171,9 @@ export async function serve(name) {
   await first.goto(`${base}`, { timeout: 60_000 });
   await first.locator("main").first().waitFor({ timeout: 60_000 });
   await first.close();
-  async function start(options, hash = "", path = "", mode = "") {
+  async function start({ now, ...options }, hash = "", path = "", mode = "") {
     const page = await browser.newPage(options);
+    if (now) await page.clock.install({ time: new Date(now) });
     page.errors = [];
     page.on("pageerror", (e) => page.errors.push(String(e)));
     if (mode) await page.route("**/api/status", async (route) => route.fulfill({ json: { ...(await (await route.fetch()).json()), mode } }));

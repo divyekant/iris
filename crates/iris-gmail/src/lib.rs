@@ -926,8 +926,17 @@ impl Provider for Gmail {
     fn trash(&self, token: &str, id: &str) -> Result<Minimal> {
         Gmail::trash(self, token, id)
     }
-    fn untrash(&self, token: &str, id: &str) -> Result<Minimal> {
-        Gmail::untrash(self, token, id)
+    /// `messages.untrash` of Gmail does not add `INBOX` (issue #1495). So with
+    /// `inbox`, one `batchModify` changes both labels: no state between them,
+    /// and a read after a lost answer shows both or none.
+    fn untrash(&self, token: &str, id: &str, inbox: bool) -> Result<Minimal> {
+        if !inbox {
+            return Gmail::untrash(self, token, id);
+        }
+        Gmail::batch_modify(self, token, &[id], &["INBOX"], &["TRASH"])?;
+        // The change is made, so a failed read leaves the result unknown.
+        Gmail::minimal(self, token, id)
+            .map_err(|e| Error::Transport(format!("read after an accepted untrash: {e}")))
     }
     fn create_label(&self, token: &str, name: &str) -> Result<Label> {
         Gmail::create_label(self, token, name)

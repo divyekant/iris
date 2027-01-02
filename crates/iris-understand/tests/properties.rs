@@ -120,3 +120,52 @@ fn both_address_parsers_give_the_same_decoded_name() {
         }
     }
 }
+
+/// `iris_clean::subject` reads only the header block (issue 1496). For any
+/// bytes it gives the subject that the full parser gives for the whole mail,
+/// also when the mail is cut at the limit.
+#[test]
+fn the_header_block_gives_the_subject_of_the_mail() {
+    use iris_understand::head::HEAD_LIMIT;
+    let mut subjects = 0;
+    for seed in 0..4_000 {
+        let mut r = Rng::new(seed);
+        let eol = *r.pick(&["\r\n", "\n"]);
+        let mut raw = Vec::new();
+        for _ in 0..r.below(8) {
+            raw.extend_from_slice(
+                r.pick(&["From: ", "To: ", "Subject: ", "Date: "])
+                    .as_bytes(),
+            );
+            for _ in 0..r.below(6) {
+                raw.extend_from_slice(r.pick(PIECES).as_bytes());
+                if r.below(6) == 0 {
+                    raw.extend_from_slice(format!("{eol} ").as_bytes());
+                }
+            }
+            raw.extend_from_slice(eol.as_bytes());
+        }
+        if seed % 40 == 0 {
+            // A MIME field near its limit (16 KiB).
+            let name = r.pick(&["Content-Type", "Content-Disposition"]);
+            let n = 16 * 1024 - 40 + r.below(80) as usize;
+            raw.extend_from_slice(format!("{name}: {}{eol}", "x".repeat(n)).as_bytes());
+        }
+        if seed % 50 == 0 {
+            // A field that goes to the limit, and sometimes past it.
+            let n = HEAD_LIMIT - 20 + r.below(40) as usize;
+            let fill = n.saturating_sub(raw.len() + 3);
+            raw.extend_from_slice(b"X: ");
+            raw.extend(std::iter::repeat_n(b'x', fill));
+            raw.extend_from_slice(eol.as_bytes());
+        }
+        raw.extend_from_slice(eol.as_bytes());
+        for _ in 0..r.below(12) {
+            raw.extend_from_slice(r.pick(PIECES).as_bytes());
+        }
+        let subject = iris_clean::subject(&raw[..raw.len().min(HEAD_LIMIT)]);
+        assert_eq!(subject, iris_clean::clean(&raw).subject, "{seed}");
+        subjects += usize::from(!subject.is_empty());
+    }
+    assert!(subjects > 1_000, "{subjects}");
+}

@@ -649,9 +649,12 @@ The engine adds indexes for the queries of the brief: `item(form, status)`,
   has none.
 - The sync stores bytes only (section 4.7). The `header` and `body` rows,
   and so the words and the `from:` and `to:` filters, come from step 8 of
-  understanding (section 7.1). Until understanding reads a message, only
-  `label:`, `after:` and `before:` find it. The engine runs understanding
-  after each sync (tracker item R1-28, after R1-10).
+  understanding (section 7.1). The engine runs understanding after each sync
+  (tracker item R1-28, after R1-10). That run also fills the header row of each
+  message that it does not read, as a draft or a mail that waits for the model
+  (issue #1496). So `from:` and `to:` find such a message after the run, as
+  `label:`, `after:` and `before:` do after the sync. Its words find it only
+  after understanding reads it, because it has no `body` row.
 
 #### Failure list of a search text
 

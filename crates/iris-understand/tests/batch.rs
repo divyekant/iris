@@ -903,6 +903,94 @@ fn drafts_and_sent_copies_are_not_pending() {
     assert!(b.understood(last));
 }
 
+/// Issue 1496: a draft, a sent copy and a mail behind an older one that waits
+/// for the model get their sender, subject and `Message-ID`, but no mark that
+/// Iris checked them, and no call.
+#[test]
+fn mail_that_no_run_reads_has_its_header() {
+    let header = |b: &Box_, m: i64| -> (Option<String>, Option<String>, Option<String>, bool) {
+        b.store
+            .read(|c| {
+                Ok(c.query_row(
+                    "SELECT h.from_addr, h.subject, h.message_id_hdr,
+                       h.content_sha256 IS m.content_sha256
+                     FROM header h JOIN message m ON m.id = h.message_id WHERE m.id = ?1",
+                    [m],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+                )?)
+            })
+            .unwrap()
+    };
+    let of = |n: &str, checked| {
+        (
+            Some("ana@example.org".to_string()),
+            Some(format!("Note {n}")),
+            Some(format!("<{n}@example.org>")),
+            checked,
+        )
+    };
+    for model in [false, true] {
+        let b = store(&format!("headers-{model}"));
+        if model {
+            // No budget: each call is refused.
+            b.model(true, None);
+        }
+        let draft = b.add("1", "a", 4, &["DRAFT"]);
+        let copy = b.add("2", "a", 3, &["UNSENT"]);
+        let first = b.add("3", "a", 2, &["INBOX"]);
+        let held = b.add("4", "a", 1, &["INBOX"]);
+        b.run(&Limits::default()).unwrap();
+        assert_eq!(header(&b, draft), of("1", false));
+        assert_eq!(header(&b, copy), of("2", false));
+        assert_eq!(header(&b, first), of("3", true));
+        assert_eq!(header(&b, held), of("4", false));
+        assert!(!b.understood(held));
+        assert_eq!(b.script.calls(), 0);
+        // The mail comes back with no content file: still not checked.
+        let lost = format!("UPDATE message SET content_sha256 = NULL WHERE id = {held}");
+        b.store.write(|tx| Ok(tx.execute(&lost, [])?)).unwrap();
+        assert_eq!(header(&b, held), of("4", false));
+        // New content of the draft: the row follows it.
+        let new = raw("5");
+        let sha = b.store.put_content(new.as_bytes()).unwrap();
+        b.store
+            .put_messages(
+                b.account,
+                &[NewMessage {
+                    provider_id: "1".into(),
+                    thread_provider_id: "a".into(),
+                    content_sha256: Some(sha),
+                    internal_date: Some(NOW - 4 * DAY),
+                    labels: vec!["DRAFT".into()],
+                    ..NewMessage::default()
+                }],
+            )
+            .unwrap();
+        assert_eq!(header(&b, draft), (None, None, None, false));
+        b.run(&Limits::default()).unwrap();
+        assert_eq!(header(&b, draft), of("5", false));
+    }
+}
+
+/// A model that Iris cannot make does not hold back the headers.
+#[test]
+fn a_model_error_does_not_hold_back_the_headers() {
+    let b = store("headers-error");
+    b.model(false, None);
+    let m = b.add("1", "a", 1, &["INBOX"]);
+    let none = |_: &ModelRow| -> Result<Box<dyn Model>, String> { Err("no key".into()) };
+    assert!(matches!(
+        batch::run(&b.store, &none, &Limits::default(), NOW),
+        Err(Error::Connect(_))
+    ));
+    assert_eq!(
+        b.col(&format!(
+            "SELECT count(*) FROM header WHERE message_id = {m} AND subject = 'Note 1'"
+        )),
+        Some(1)
+    );
+}
+
 /// The state after verify finds a damaged content file and cannot fetch the
 /// mail again (spec 1 section 4.8): no run and no check reads the file, and
 /// no queue forgets the mail. After the new fetch, the run reads it.

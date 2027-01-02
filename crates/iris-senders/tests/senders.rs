@@ -346,6 +346,30 @@ fn drafts_and_sent_copies_are_no_sender_evidence() {
     assert_eq!(c.put("t5", &[], &service_mail()).kind, Kind::Service);
 }
 
+/// A header that Iris did not check (issue 1496) is no evidence: a reply after
+/// such a mail does not make its sender a person.
+#[test]
+fn an_unchecked_header_is_no_sender_evidence() {
+    for checked in [true, false] {
+        let mut c = Case::new(&format!("unchecked-{checked}"));
+        let head = "From: Cy <cy@example.net>\r\nTo: owner@example.com";
+        c.put("t1", &["INBOX"], head);
+        if !checked {
+            let sha = c.store.put_content(head.as_bytes()).unwrap();
+            c.store
+                .write(|tx| Ok(tx.execute("UPDATE message SET content_sha256 = ?1", [sha])?))
+                .unwrap();
+        }
+        c.put("t1", &["SENT"], &format!("From: {OWNER}"));
+        let want = if checked {
+            Kind::Person
+        } else {
+            Kind::Stranger
+        };
+        assert_eq!(c.put("t9", &["INBOX"], head).kind, want);
+    }
+}
+
 #[test]
 fn a_sent_message_before_a_new_participant_does_not_make_it_a_person() {
     let mut c = Case::new("later");

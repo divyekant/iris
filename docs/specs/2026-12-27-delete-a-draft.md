@@ -297,7 +297,7 @@ No library applies.
 | Undo after the person emptied the trash, before the next sync | 200 with `"back": false`. The entry of the undo moved nothing | API test |
 | Undo of a draft that the person took out of the trash in the mail program | 200 with `"back": true`, and no provider call | API test |
 | An old Undo after a second delete | 409, and the second delete stays | API test |
-| A `Message-ID` with angle brackets in the header row and without them in the draft row | The same ID | API test, with the header row as understanding writes it |
+| A `Message-ID` with angle brackets in the header row and without them in the draft row | The same ID | API test, with the header row as the run after the sync writes it |
 | A newer message in the trash with the `Message-ID` of a live draft | The message with `DRAFT` is the message of the draft | changeset test |
 | Two messages with `DRAFT`, or two with `TRASH`, and this `Message-ID` | No answer: the delete is refused, and the files stay | changeset and store test |
 | A message of another sender with the same `Message-ID` | It is not from the address of the account, so it does not match | changeset test |
@@ -325,11 +325,11 @@ No library applies.
 
 | Assumption | Evidence |
 |---|---|
-| The mirror has the drafts of Gmail and Outlook with the label `DRAFT` and the `Message-ID` | `crates/iris-understand/src/store.rs` writes the header row before it stops at a draft. `label_ids` in `crates/iris-graph/src/provider.rs` gives `DRAFT`. |
+| The mirror has the drafts of Gmail and Outlook with the label `DRAFT` and the `Message-ID` | `store::fill_headers` of `crates/iris-understand` writes the header row of each draft in the run after a sync, with no model (issue #1496). Before, no step did this, because the pending rule leaves out drafts, so the delete found no draft. `label_ids` in `crates/iris-graph/src/provider.rs` gives `DRAFT`. |
 | The row `draft` has the `Message-ID` that Gmail gave | `crates/iris-apply/src/send.rs` reads the new draft back and keeps the ID. If that read fails, the row has the ID of Iris, and section 3 step 5 refuses the delete. |
-| `messages.trash` of Gmail works on the message of a draft, and the message then has `DRAFT` and `TRASH` | Pending on a real account. A report of another program says so: https://github.com/bulwarkmail/legacy-proxy/issues/86. If Gmail refuses, the entry is `failed` with the reason and the draft stays. If Gmail removes `DRAFT`, `TRASH` alone still marks the draft. |
+| `messages.trash` of Gmail works on the message of a draft, and the message then has `DRAFT` and `TRASH` | One draft on the owner's Mac, 2027-01-02: the message had `DRAFT` and `TRASH`. |
 | `users.drafts.get` gives the `labelIds` of the message, also with `format=raw` | The Gmail reference of `Format`: `RAW` gives "the full email message data" and leaves out only `payload`. Pending on a real account. If it is missing, the apply writes nothing (section 2). |
-| `messages.untrash` brings the draft back as a draft | Pending on a real account. If Gmail does not make it a draft again, the next change or send reads the draft, gets "not found", and is denied. The words stay in the mail and in Iris. |
+| `messages.untrash` brings the draft back as a draft | The same draft, 2027-01-02: `DRAFT` came back with the same draft ID, and the draft then sent. |
 | Outlook keeps `isDraft` in Deleted Items | Pending on a real account. If not, `untrash` puts the message in the inbox, and the apply archives it, as for each mail. |
 
 ## External writes

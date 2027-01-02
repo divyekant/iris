@@ -15,6 +15,21 @@ edit an old entry. If a decision changes, add a new entry that names the old one
 - Links: <card, spec, PR, before/after page>
 ```
 
+## D41 (2026-12-29): The owner approves the recommended option in advance
+
+- Decided by: dk ("gtg on all recos going forward", 2026-11-25, and "Yes for
+  1394", 2026-12-29)
+- Why: A change that waits for a pick can stand still for hours. The approval
+  of 2026-11-25 was not in the rules, so a review could report that a pick was
+  missing.
+- Effect: An agent builds the option that it recommends, for a change to a screen
+  and for a product choice. The before/after page stays, so the owner can see
+  each change and ask for another option. `AGENTS.md` ("Standing approval of the
+  recommended option") lists the cases that still wait for the owner.
+- Options not chosen: End the approval with the new look. Then each change to a
+  screen waits for the owner again.
+- Links: issue #1394, `docs/PLANNING.md` ("UI changes: before and after")
+
 ## D40 (2026-12-27): A job runs through the API of the model by default
 
 - Decided by: dk, who asked for the API key approach and not the Claude Code
