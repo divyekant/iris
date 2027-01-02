@@ -18,14 +18,15 @@
     sub?: string | Snippet;
     face: FaceLook;
     chip?: ChipLook;
-    act: () => void;
+    /** What a press does. Without it, the row opens nothing: its thing has no page. */
+    act?: () => void;
     /** The page of this row is open. */
     on?: boolean;
     /** You answered it, or it is done. The row keeps its place until you go on. */
     calm?: boolean;
     /** The second line is a sentence of a mail: it can take two lines. */
     said?: boolean;
-    /** What Iris says about the row itself, on a line of its own under the others. */
+    /** What Iris says about the row itself, on a line of its own under the others. In a search: the sentence of the mail, in quotes. It takes the lines that it needs. */
     note?: string;
     /** A button of its own at the end of the row, 120px wide, such as the copy of a code. */
     quick?: Snippet;
@@ -75,19 +76,25 @@
   }
 </script>
 
+{#snippet all()}
+  <Face {...face} />
+  <span class="words">
+    <strong><Name text={title} /></strong>
+    {#if sub}<small class="fine" class:said>{#if typeof sub === "string"}{sub}{:else}{@render sub()}{/if}</small>{/if}
+    {#if note}<small class="fine note">{note}</small>{/if}
+  </span>
+  {#if quick}<span class="room"></span>{:else if chip && !calm}<Chip {...chip} />{/if}
+{/snippet}
+
 <div class="slide" class:swipes class:far={!!out || (!!step && Math.abs(by) >= FAR)} data-lane={lane} data-k="r:{id}" {@attach swipes && hand({ can, move: (_, x) => (by = x), end })}>
   {#if lane}<span class="lane" aria-hidden="true">{lane === "done" ? "Done" : lane === "later" ? "Later" : "Needs your answer"}</span>{/if}
   <!-- The light behind the open row. It is under the words of all rows, so it can go from one row to the next. -->
   {#if on}<i class="here"></i>{/if}
-  <button type="button" class="row" class:on class:calm style:transform={at} bind:this={row} aria-current={on ? "true" : undefined} onclick={() => change(act)}>
-    <Face {...face} />
-    <span class="words">
-      <strong><Name text={title} /></strong>
-      {#if sub}<small class="fine" class:said>{#if typeof sub === "string"}{sub}{:else}{@render sub()}{/if}</small>{/if}
-      {#if note}<small class="fine">{note}</small>{/if}
-    </span>
-    {#if quick}<span class="room"></span>{:else if chip && !calm}<Chip {...chip} />{/if}
-  </button>
+  {#if act}
+    <button type="button" class="row" class:on class:calm style:transform={at} bind:this={row} aria-current={on ? "true" : undefined} onclick={() => change(act)}>{@render all()}</button>
+  {:else}
+    <div class="row" class:calm tabindex="-1">{@render all()}</div>
+  {/if}
   {#if quick}<span class="quick">{@render quick()}</span>{/if}
 </div>
 
@@ -109,7 +116,7 @@
     border-radius: var(--radius-lg) 0 0 var(--radius-lg);
     transition: background var(--time-fast) var(--ease);
   }
-  .row:not(.on):hover {
+  button.row:not(.on):hover {
     background: var(--tint-text);
   }
   .row:focus-visible {
@@ -169,6 +176,12 @@
     white-space: nowrap;
   }
   .said {
+    white-space: normal;
+  }
+  /* All of it shows: the word that the person looks for can be the last one. */
+  .note {
+    display: block;
+    overflow-wrap: anywhere;
     white-space: normal;
   }
   .calm strong {
@@ -233,10 +246,10 @@
     .here {
       display: none;
     }
-    .row:not(.on):hover {
+    button.row:not(.on):hover {
       background: var(--color-list);
     }
-    .row:not(.on):active {
+    button.row:not(.on):active {
       background: color-mix(in srgb, var(--color-list) 88%, var(--color-text));
     }
     small {
@@ -245,6 +258,9 @@
       -webkit-box-orient: vertical;
       -webkit-line-clamp: 2;
       line-clamp: 2;
+    }
+    .note {
+      display: block;
     }
   }
 </style>

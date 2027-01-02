@@ -106,6 +106,8 @@ struct Store {
     sent: Vec<Vec<u8>>,
     /// True: a `sendMail` copy waits in `late` until `deliver_copies`.
     hold_copies: bool,
+    /// True: Graph gives no `webLink`.
+    no_web_links: bool,
     late: Vec<Vec<u8>>,
     /// The categories that are not in the master list.
     unlisted: Vec<String>,
@@ -158,6 +160,7 @@ impl Store {
             bodies: VecDeque::new(),
             sent: Vec::new(),
             hold_copies: false,
+            no_web_links: false,
             late: Vec::new(),
             unlisted: Vec::new(),
             requests: Vec::new(),
@@ -247,6 +250,9 @@ impl Store {
             "receivedDateTime": date,
             "createdDateTime": date,
             "internetMessageId": format!("<{}>", m.mid),
+            // The address of Outlook names the folder item, so a move changes it.
+            "webLink": (!self.no_web_links)
+                .then(|| format!("https://outlook.example/owa/?ItemID={}-{}", message_id(i), m.folder)),
         })
     }
 
@@ -479,6 +485,11 @@ impl FakeGraph {
     pub fn answer_next_status(&self, status: u16, body: &str) {
         let mut s = self.store.lock().unwrap();
         s.bodies.push_back((status, body.to_string()));
+    }
+
+    /// Give no `webLink` for a message from now on, or give it again.
+    pub fn hide_web_links(&self, hide: bool) {
+        self.store.lock().unwrap().no_web_links = hide;
     }
 
     /// The `displayName` of the owner in `GET /me`.

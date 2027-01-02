@@ -11,6 +11,7 @@
 //! Mail text is data: this crate only compares header bytes.
 
 use rusqlite::{params, Connection, OptionalExtension};
+use unicode_normalization::UnicodeNormalization;
 
 /// The answers of the person at the stranger gate.
 pub mod gate;
@@ -422,7 +423,7 @@ pub fn sent_to(conn: &Connection, addr: &str) -> rusqlite::Result<bool> {
 }
 
 /// The people that you know whose name or address has a word that starts with
-/// `text`: `(address, name)`, at most `limit`, the one that you wrote to last
+/// `text`, in any letter case and with or without the accents: `(address, name)`, at most `limit`, the one that you wrote to last
 /// first, by the date of your mail. A person that you never wrote to comes at
 /// the end. An address that is also in the table in other letter cases gives
 /// nobody if one of these rows is no person: the reads of a mail take the most
@@ -437,7 +438,7 @@ pub fn find(
     without: &[&str],
     limit: usize,
 ) -> rusqlite::Result<Vec<(String, Option<String>)>> {
-    let text = lower(text.trim());
+    let text = bare(text.trim());
     let mut found: Vec<(i64, String, Option<String>)> = Vec::new();
     if text.is_empty() {
         return Ok(Vec::new());
@@ -466,16 +467,29 @@ pub fn find(
     Ok(found.into_iter().map(|(_, a, n)| (a, n)).collect())
 }
 
-/// Lower case, letter by letter. `str::to_lowercase` writes a Greek sigma at
-/// the end of a word in another way, so the start of a word would not be the
-/// start of the whole word.
-fn lower(text: &str) -> String {
-    text.chars().flat_map(char::to_lowercase).collect()
+/// A text as the search of a person reads it: lower case, with no accents
+/// (issue 1303), so `oberg` finds `Öberg` and `öberg` finds `Oberg`. The mail
+/// search ignores the same marks (`remove_diacritics`). A letter that is not a
+/// letter with a mark in Unicode, such as `ø` or `ł`, stays as it is.
+///
+/// The case changes letter by letter. A Greek sigma at the end of a word has a
+/// form of its own (`ς`), and the capital letter is the same for both, so each
+/// one reads as `σ`. Only the marks of U+0300 to U+036F go: in some
+/// other scripts a mark is a vowel. The rest is composed again, so a Korean
+/// syllable stays one letter.
+fn bare(text: &str) -> String {
+    text.chars()
+        .flat_map(char::to_lowercase)
+        .map(|c| if c == 'ς' { 'σ' } else { c })
+        .nfd()
+        .filter(|c| !('\u{300}'..='\u{36f}').contains(c))
+        .nfc()
+        .collect()
 }
 
-/// True when `text` (of `lower`) starts at a word of `of`.
+/// True when `text` (of `bare`) starts at a word of `of`.
 fn starts(of: &str, text: &str) -> bool {
-    let of = lower(of);
+    let of = bare(of);
     let mut before = None;
     of.char_indices().any(|(i, c)| {
         let word = before.is_none_or(|b: char| !b.is_alphanumeric());
@@ -722,6 +736,55 @@ pub fn near_copy(domain: &str, known: &str) -> bool {
     }
 }
 
+/// Local parts that many domains have, so an equal one proves nothing.
+const ROLES: [&str; 14] = [
+    "admin", "billing", "contact", "hello", "help", "hi", "hr", "info", "mail", "office", "sales",
+    "service", "support", "team",
+];
+
+/// True when the local part of `addr` names a role (`info@`), not a person.
+pub fn is_role(addr: &str) -> bool {
+    addr.split_once('@')
+        .is_some_and(|(local, _)| ROLES.contains(&local))
+}
+
+/// True when a person can take `addr` for `known`: two addresses in lower
+/// case that are not equal (issue 1261). Two rules:
+/// - The same local part (no role), and domains with the same name label
+///   (`acme.co`, `acme.com` and `mail.acme.com`), that are near copies
+///   ([`near_copy`]), or whose name labels of 4 characters or more differ by
+///   one edit.
+/// - The same domain, and local parts that differ only by a dot, a hyphen, an
+///   underscore or look-alike characters, or, at 5 characters or more, by one
+///   edit. A difference only in the digits is a series (`team1`, `team2`).
+///
+/// This rule only says more about an address that has a warning already. It
+/// is wider than [`near_copy`], which decides that mail is hostile.
+pub fn looks_like(addr: &str, known: &str) -> bool {
+    let (Some((a, da)), Some((b, db))) = (addr.rsplit_once('@'), known.rsplit_once('@')) else {
+        return false;
+    };
+    if da != db {
+        let (x, y) = (names(da), names(db));
+        let (x, y) = (x.last(), y.last());
+        return a == b
+            && !is_role(addr)
+            && (near_copy(da, db)
+                || x.zip(y).is_some_and(|(x, y)| {
+                    x == y || (x.len().min(y.len()) >= 4 && one_edit(x, y))
+                }));
+    }
+    let plain = |s: &str| s.replace(['.', '-', '_'], "");
+    let (p, q) = (plain(a), plain(b));
+    let letters = |s: &str| s.replace(|c: char| c.is_ascii_digit(), "");
+    a != b
+        && (p == q
+            || (fold(&p) == fold(&q) && letters(&p) != letters(&q))
+            || (p.chars().count().min(q.chars().count()) >= 5
+                && one_edit(&p, &q)
+                && letters(&p) != letters(&q)))
+}
+
 /// Hosting suffixes under which each name has another owner, so each one
 /// is a public suffix (as in the public suffix list).
 const HOSTED: [&str; 34] = [
@@ -856,9 +919,9 @@ mod tests {
                 .collect::<String>()
         };
         for _ in 0..20_000 {
-            let (name, asked) = (made(12), super::lower(&made(4)));
+            let (name, asked) = (made(12), super::bare(&made(4)));
             let (of, text): (Vec<char>, Vec<char>) = (
-                super::lower(&name).chars().collect(),
+                super::bare(&name).chars().collect(),
                 asked.chars().collect(),
             );
             let model = (0..of.len())
@@ -868,7 +931,7 @@ mod tests {
                 for (end, c) in word.char_indices() {
                     let start = &word[..end + c.len_utf8()];
                     assert!(
-                        super::starts(&name, &super::lower(start)),
+                        super::starts(&name, &super::bare(start)),
                         "{name:?} {start:?}"
                     );
                 }
@@ -926,6 +989,38 @@ mod tests {
         ];
         for (d, k) in no {
             assert!(!near_copy(d, k), "{d} {k}");
+        }
+    }
+
+    #[test]
+    fn an_address_that_a_person_takes_for_another_one_looks_like_it() {
+        for (a, b) in [
+            ("dana@acme.co", "dana@acme.com"),
+            ("dana@mail.acme.com", "dana@acme.com"),
+            ("dana@acne.com", "dana@acme.com"),
+            ("dana@acme-pay.com", "dana@acme.com"),
+            ("dana@gmial.com", "dana@gmail.com"),
+            ("dana.lee@acme.com", "danalee@acme.com"),
+            ("dana.1ee@acme.com", "dana.lee@acme.com"),
+            ("priay@acme.com", "priya@acme.com"),
+            ("jörgen@acme.com", "jorgen@acme.com"),
+        ] {
+            assert!(looks_like(a, b), "{a} {b}");
+            assert!(looks_like(b, a) || a.contains("-pay"), "{b} {a}");
+        }
+        for (a, b) in [
+            ("dana@acme.com", "dana@acme.com"),
+            ("dana@acme.com", "dana@example.org"),
+            ("info@acme.co", "info@acme.com"),
+            ("team1@acme.com", "team2@acme.com"),
+            ("dan@acme.com", "ian@acme.com"),
+            ("dana@abc.com", "dana@abd.com"),
+            ("dana@acme.com", "priya@acme.com"),
+            ("dana", "dana@acme.com"),
+            ("dana@acme.github.io", "lee@acme.github.io"),
+        ] {
+            assert!(!looks_like(a, b), "{a} {b}");
+            assert!(!looks_like(b, a), "{b} {a}");
         }
     }
 }

@@ -9,21 +9,31 @@
   import Head from "../parts/Head.svelte";
   import Rows from "../parts/Rows.svelte";
   import { NAMES } from "../route";
-  import { FIRST, groups, grown, LISTS, MOST, read, type Answer, type Group as Shelf } from "../shelves";
+  import { FIRST, further, groups, grown, LISTS, read, short, type Answer, type Group as Shelf } from "../shelves";
   import { grows, opened, rows } from "../shelves.svelte.ts";
   import { onward, walks } from "../walk.svelte.ts";
 
   // The frame draws this component new for each list.
   const name = nav.list;
+  /** The next read only fills the shelves that lost a thing at its time. All other rows stay as they are. */
+  let fill = false;
   const list: Live<Answer> = live<Answer>(`list:${name}`, BACK, async () => {
     // A press on "Show more" while this read waits is for the next read, so this one keeps its own numbers.
-    const [old, shelf, most] = [list.data, grows[name], { ...rows[name] }];
-    const fresh = await read(name, most, new Date(), shelf ? old : undefined);
-    return old && shelf ? grown(old, fresh, shelf) : fresh;
+    const [old, shelf, most, fills] = [list.data, grows[name], { ...rows[name] }, fill];
+    fill = false;
+    const fresh = await read(name, most);
+    if (!old || !(shelf || fills)) return fresh;
+    const now = new Date();
+    return grown(old, fresh, [...(shelf ? [shelf] : []), ...short(old, now)], now);
   });
 
   // A code is over at its minute, also while the list is open.
   const time = ticking(() => list.data?.shelves.flatMap((s) => s.items) ?? []);
+  $effect(() => {
+    if (!list.data || !short(list.data, time.now).length) return;
+    fill = true;
+    void list.again();
+  });
   const all = $derived(list.data ? groups(list.data, time.now) : []);
   const open = (g: Shelf) => !g.fold || !!opened[`${name}/${g.title}`];
   walks(() => ({ pages: all.filter(open).flatMap((g) => g.things.map((t) => t.id)) }));
@@ -48,7 +58,7 @@
     const old = new Set(things().map((t) => t.id));
     const mine = (rows[name] ??= {});
     const before = mine[shelf];
-    mine[shelf] = (before ?? FIRST) * 4;
+    mine[shelf] = further(before ?? FIRST);
     grows[name] = shelf;
     await list.again();
     delete grows[name];
@@ -72,13 +82,9 @@
     {#if list.error}
       <p class="fine">{list.data ? "Iris could not read this list again, so it can be old." : "Iris could not read this list."} {list.error}</p>
       <Btn label="Try again" tiny act={() => (failed ? more(failed) : void list.again())} />
-    {:else if list.data?.moving}
-      <p class="fine">Much mail comes in now, so a row can be missing here.</p>
-      <Btn label="Read again" tiny act={() => void list.again()} />
     {:else if list.data && !all.length}
       <p class="muted">{LISTS[name].none}</p>
     {/if}
-    {#if list.data?.many}<p class="fine muted">This list has the newest {MOST.toLocaleString("en-US")} of each kind. To find an older one, search for its mail.</p>{/if}
   </div>
 </div>
 

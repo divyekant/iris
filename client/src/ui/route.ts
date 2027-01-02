@@ -19,12 +19,13 @@ export const NAMES: Record<string, string> = {
   jobs: "Jobs",
   outbox: "Outbox",
   history: "What happened",
+  decided: "What you decided",
 };
 
 const LISTS: Record<Place, readonly string[]> = {
   brief: [],
   find: ["topics", "todo", "conversations", "records", "reading", "alerts"],
-  activity: ["jobs", "outbox", "history"],
+  activity: ["jobs", "outbox", "decided", "history"],
   settings: [],
 };
 
@@ -36,7 +37,7 @@ const THING = "(?:c|cs|d|f|g|j|l|m|n|p|r|s|v|w)-[1-9]\\d{0,17}";
 // A page is a thing, or a word for a page of Iris. Each other text opens no page.
 const PAGE = new RegExp(
   `^(?:${THING}|write(?:/[td]-[1-9]\\d{0,17})?|give/[cv]-[1-9]\\d{0,17}|(?:bundle|suggested)/[1-9]\\d{0,9}|job/new|(?:edit|reads)/j-[1-9]\\d{0,17}|check|slow|ignored|held|handled|hidden|ask|setup` +
-    `|mode|rules|rule/[1-9]\\d{0,9}|accounts|account/(?:new|[1-9]\\d{0,9})|zone|model|measures|type/[a-z_]+)$`,
+    `|mode|rules|rule/(?:new|[1-9]\\d{0,9}(?:/edit)?)|accounts|account/(?:new|[1-9]\\d{0,9})|zone|model|measures|type/[a-z_]+)$`,
 );
 
 const isPlace = (name: string): name is Place => (PLACES as readonly string[]).includes(name);

@@ -8,6 +8,7 @@
   import Way from "../../parts/Way.svelte";
   import Connect from "./Connect.svelte";
   import Lost from "./Lost.svelte";
+  import Short from "./Short.svelte";
 
   const status = live<Status>("status", 5_000);
   // The accounts that were there before. The first answer can be from an earlier page, so the page waits for the one of
@@ -27,6 +28,7 @@
     <Result title="{address} is connected" text="Iris copies its mail now.">
       <Way label="Look at the account" act={() => open(`account/${id}`)} />
     </Result>
+    <Short {id} />
   {/each}
-  {#if before}<Connect />{:else if asked}<Lost of={status} what="your accounts" after={opened} />{/if}
+  {#if before}<Connect done={() => void status.again()} />{:else if asked}<Lost of={status} what="your accounts" after={opened} />{/if}
 </Page>

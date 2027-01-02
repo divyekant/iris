@@ -373,9 +373,16 @@ impl Gmail {
     /// `None` when the message is larger than [`DRAFT_LIMIT`].
     pub fn draft_raw(&self, token: &str, id: &str) -> Result<DraftRaw> {
         #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Labelled {
+            #[serde(flatten)]
+            message: MessageRef,
+            label_ids: Option<Vec<String>>,
+        }
+        #[derive(Deserialize)]
         struct Answer {
             id: String,
-            message: MessageRef,
+            message: Labelled,
         }
         let response = self.call(
             token,
@@ -393,10 +400,15 @@ impl Gmail {
             },
         )?;
         let a: Answer = parse(&rest)?;
+        // A draft always has the label `DRAFT`, so no list is no answer.
+        let Some(labels) = a.message.label_ids else {
+            return Err(Error::Decode(format!("the draft {id} has no labelIds")));
+        };
         Ok(DraftRaw {
             id: a.id,
-            message: a.message,
+            message: a.message.message,
             raw: (!sink.over).then_some(sink.bytes),
+            trashed: labels.iter().any(|l| l == "TRASH"),
         })
     }
 
@@ -539,6 +551,7 @@ impl Gmail {
             label_ids: f.label_ids,
             internal_date: f.internal_date,
             size,
+            web_link: None,
         })
     }
 

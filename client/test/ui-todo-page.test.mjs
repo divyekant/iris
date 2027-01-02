@@ -415,6 +415,81 @@ test("a conversation of more than 20 mails shows the newest 20, and counts its f
   await end(page);
 });
 
+test("a mail with an old date comes to a conversation of more than 20 mails: it is open, and says why", async () => {
+  const world = things();
+  const item = world.items.find((i) => i.id === "v-88");
+  const [mail] = world.mails["t-11"];
+  const all = Array.from({ length: 20 }, (_, i) => ({ ...mail, id: `m-${200 + i}`, text: `Mail ${i + 1}` }));
+  item.sources = [mail, ...all].map(({ id }, i) => ({ message: id, thread: "t-11", role: i ? "update" : "origin" }));
+  const answers = engine(world);
+  const reply = answers["threads/t-11/reply"];
+  const asked = [];
+  let [came, since] = [[], "m-219"];
+  const page = await at(DESKTOP, { ...answers, "threads/t-11/reply": (_, query) => (asked.push(query.get("since")), { ...reply(), earlier: 1, since, conversation: [...came, ...all].map((m) => ({ ...reply().conversation[0], ...m, hostile: false })) }) }, "#/brief/v-88");
+  await page.getByText("1 more mail is not shown here.").waitFor();
+  came = [{ id: "m-220", text: "The late words", late: true }];
+  item.sources.push({ message: "m-220", thread: "t-11", role: "update" });
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  const late = page.locator('[data-mail="m-220"]');
+  await late.getByText("The late words").waitFor();
+  await late.getByText("This mail came later than its date says.").waitFor();
+  assert.equal(await page.getByText("This mail came later than its date says.").count(), 1);
+  // Each read after the first one asks for the mails that came since the page opened.
+  assert.deepEqual([asked[0], asked.at(-1)], [null, "m-219"]);
+  await button(page, "Done").click();
+  await page.getByText("You marked this as done").waitFor();
+  await wrote(page, 1);
+  assert.ok(page.sent[0][1].seen.includes("m-220"));
+  // A page that opens after Done starts at that answer: its first read asks for no older mail, and the next ones ask from there.
+  const reads = asked.length;
+  since = "m-220";
+  await page.evaluate(() => (location.hash = "#/settings"));
+  await late.waitFor({ state: "detached" });
+  came = [];
+  await page.evaluate(() => (location.hash = "#/brief/v-88"));
+  await page.locator('[data-mail="m-219"]').waitFor();
+  await late.waitFor({ state: "detached" });
+  item.sources.push({ message: "m-221", thread: "t-11", role: "update" });
+  came = [{ id: "m-221", text: "A second late mail", late: true }];
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await page.locator('[data-mail="m-221"]').waitFor();
+  assert.deepEqual([asked[reads], asked.at(-1)], [null, "m-220"]);
+  await end(page);
+});
+
+test("a mail whose text is not here yet is not a mail that the person saw: Done does not name it", async () => {
+  for (const [id, thread, did] of [["v-88", "t-11", "done"], ["c-311", "t-10", "close"]]) {
+    const world = things();
+    const [mail] = world.mails[thread];
+    const item = world.items.find((i) => i.id === (id === "v-88" ? id : "v-87"));
+    world.mails[thread].unshift({ ...mail, id: "m-190", text: null });
+    // The conversation names it too, because Iris reads it at this moment.
+    item.sources = [...item.sources, { message: "m-190", thread, role: "update" }];
+    const answers = engine(world);
+    const reply = answers[`threads/${thread}/reply`];
+    let here = false;
+    const talk = () => ({ ...reply(), conversation: reply().conversation.map((m) => (m.id !== "m-190" ? m : { ...m, late: true, ...(here ? { text: "The late words" } : { reading: true }) })) });
+    const page = await at(DESKTOP, { ...answers, [`threads/${thread}/reply`]: talk }, `#/brief/${id}`);
+    await page.locator('[data-mail="m-190"]').getByText("Iris does not have the text of this mail now.").waitFor();
+    // The text comes, but the page did not show it at the press.
+    here = true;
+    await button(page, "Done").click();
+    await wrote(page, 1);
+    assert.equal(page.sent[0][0], `items/${id}/${did}`);
+    assert.ok(!page.sent[0][1].seen.includes("m-190"));
+    assert.equal(item.status, "active");
+    if (id === "v-88") {
+      // The engine refused it, so the page reads again and shows the words.
+      await page.getByText("The late words").waitFor();
+      await button(page, "Done").click();
+      await page.getByText("You marked this as done").waitFor();
+      await wrote(page, 2);
+      assert.ok(page.sent[1][1].seen.includes("m-190"));
+    } else await page.getByText("The conversation of this mail still waits in your brief.").waitFor();
+    await end(page);
+  }
+});
+
 test("another window marked the conversation as done first: this page can bring it back all the same", async () => {
   const world = things();
   const page = await start(DESKTOP, "v-88", world);

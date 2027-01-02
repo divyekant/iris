@@ -91,6 +91,9 @@ To use a phone, see "Open Iris on a phone".
 
 ## Connect a Gmail account
 
+In the web client, open Settings, then "Add an account", and follow the steps.
+You can do the same in a terminal, as this section tells.
+
 You need the JSON file of your own Google OAuth client of the type "Desktop
 app". The decision record `docs/decisions/2026-11-google-sign-in.md` tells how
 to make one.
@@ -134,9 +137,13 @@ time: the account keeps its copy of the mail.
    with the error "another engine runs on this data folder".
 
 The engine syncs the mailbox at once, then each 60 seconds. If Google refuses
-the stored sign-in, run `iris account add` again.
+the stored sign-in, open the account in Settings and sign in again, or run
+`iris account add` again.
 
 ## Connect an Outlook account
+
+In the web client, open Settings, then "Add an account", then "Outlook". In a
+terminal, do the steps below.
 
 You need an app registration of your own in Microsoft Entra. The decision
 record `docs/decisions/2026-11-microsoft-sign-in.md` tells how to make one.
@@ -159,7 +166,9 @@ token in place of the old one. If Microsoft refuses the stored sign-in, run
 
 ## Connect an IMAP account
 
-Iris reads an IMAP mailbox over TLS. The server must support `CONDSTORE`.
+Iris reads an IMAP mailbox over TLS. The server must support `CONDSTORE`. In
+the web client, open Settings, then "Add an account", then "Other". In a
+terminal, run this command:
 
 ```bash
 iris account add-imap <address> --host <server>

@@ -1198,7 +1198,7 @@ fn a_granted_message_shows_its_attachment_text_and_other_mail_does_not() {
         store
             .write(|tx| {
                 tx.execute(
-                    "UPDATE message SET content_sha256 = ?1 WHERE id = ?2",
+                    "UPDATE message SET content_sha256 = ?1, fetched_at = 1 WHERE id = ?2",
                     rusqlite::params![sha, id],
                 )?;
                 // New content waits for understanding and the link check:
@@ -1222,4 +1222,15 @@ fn a_granted_message_shows_its_attachment_text_and_other_mail_does_not() {
     // The text has a run of three backticks, so its block has a fence of
     // four: no line of the text can close it.
     assert!(t1.contains("````mail\nTotal due"), "{t1}");
+
+    // The file is damaged (spec 1 section 4.8): nobody reads it until a new
+    // fetch.
+    for (fetched, shown) in [("NULL", false), ("1", true)] {
+        let sql = format!("UPDATE message SET fetched_at = {fetched} WHERE id = 1");
+        store.write(|tx| Ok(tx.execute_batch(&sql)?)).unwrap();
+        let ws = tmp.0.join(format!("ws-{fetched}"));
+        build(&store, job, &ws).unwrap();
+        let t1 = fs::read_to_string(ws.join("threads/t-1.md")).unwrap();
+        assert_eq!(t1.contains("INVOICE-TEXT"), shown, "{t1}");
+    }
 }

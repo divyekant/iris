@@ -34,6 +34,9 @@ async function start(options, engine = {}, { kept = "", hash = "", still = false
     await route.fulfill({ json: { model: it.model, jobs: JOBS, unchecked: null } });
   });
   await post("model/list", ({ provider }) => ({ models: provider === "local" ? [{ id: "small", name: "small", price_in: null, price_out: null }] : [{ id: "claude-small", name: "Claude Small", price_in: "1.00", price_out: "5.00" }] }));
+  // A sign-in waits until the person comes back from Google.
+  await post("sign-ins", () => ({ id: "s1", url: "https://provider.example/1", ends: READY }));
+  await page.route("**/api/sign-ins/s1", (route) => route.fulfill({ json: { state: "waits", provider: "gmail", account: null, address: null, testing: false, why: null } }));
   await post("model/estimate", () => it.estimate);
   await post("model/budget", ({ budget }) => ({ model: (it.model = { ...it.model, budget_left: budget }), jobs: JOBS }));
   if (kept) await page.addInitScript((word) => localStorage.getItem("iris.first") ?? localStorage.setItem("iris.first", word), kept);
@@ -179,8 +182,9 @@ test("a copy that stopped is yellow at its step, and the page goes on after the 
   const page = await start(DESKTOP, { say: ended }, { kept: "begun" });
   await title(page, "The copy stopped.");
   assert.match(await page.locator("main .lead").innerText(), /^Google stopped the sign-in of you@example\.com\. Iris copied 12,480 of 38,204 mails\.$/);
-  assert.equal(await page.locator("main .command code").innerText(), "iris account add client.json");
-  assert.deepEqual([await page.locator(".stage li").nth(1).innerText().then((t) => t.replace(/\s+/g, " ").trim()), await page.locator(".eye .petal").count(), await page.locator(".btn.go").count()], ["Copy Stopped", 1, 0]);
+  // The sign-in is the next step, and its link has its address before the press.
+  assert.equal(await page.getByRole("link", { name: "Sign in at Google" }).getAttribute("href"), "https://provider.example/1");
+  assert.deepEqual([await page.locator(".stage li").nth(1).innerText().then((t) => t.replace(/\s+/g, " ").trim()), await page.locator(".eye .petal").count(), await page.locator(".btn.go").count()], ["Copy Stopped", 1, 1]);
   // The yellow petal stands where the copy stopped, also after its motion: at the end of the last part that is there, from the top.
   const turn = () => page.locator(".eye .petal").evaluate(async (e) => (await Promise.all(e.getAnimations().map((a) => a.finished)), ((m) => Math.round((Math.atan2(m.b, m.a) * 180) / Math.PI))(e.getScreenCTM())));
   assert.equal(await turn(), Math.round((8 / 25) * 360 - 90));
@@ -210,7 +214,8 @@ test("one mailbox copies and one stopped: the page shows the copy, and the way t
     const page = await start(PHONE, { say: { ...connected.say, accounts } }, { kept: "begun" });
     await title(page, "Iris copies your mail.");
     await page.getByText("Google stopped the sign-in of work@example.com.").waitFor();
-    assert.equal(await page.locator("main .command code").innerText(), "iris account add client.json");
+    await page.getByRole("link", { name: "Sign in at Google" }).waitFor();
+    assert.deepEqual(page.sent, [["sign-ins", { account: 2 }]]);
     await press(page, "Go on");
     await title(page, "Choose what reads your mail.");
     await page.getByText("One copy stopped").waitFor();

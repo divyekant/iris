@@ -30,6 +30,8 @@ specification 2, and then confirms the file in the page (issue #1357). The page
   such a rule, and the job of it stays.
   The form never makes a rule without a job out of a rule with a job. To give an open
   job a permission, the person uses the page of that job.
+  An edit never lets a job write drafts to people outside its conversation: the engine
+  refuses it with 400, as the page of the job does.
 - A verb of the `iris` command that changes the policy. Only the person changes it.
 
 ## Design
@@ -58,7 +60,7 @@ can go another way.
 |---|---|
 | 200 | The new policy. It is active, and the file has it. |
 | 400 | The rule is not valid. The text is the one of the file check. |
-| 409 | The policy changed since `version`, the file on disk is not the active policy, the ID names no rule, another rule does the same, or the file would be too large. |
+| 409 | The policy changed since `version`, the file on disk is not the active policy, the ID names no rule, the rule is for a job that ended, another rule does the same, or the file would be too large. |
 
 ### 2. Add
 
@@ -108,6 +110,10 @@ If another rule does the same (`Rule::does_the_same`), the engine refuses, and t
 answer has the ID of that rule. The page says "You have this rule already", with a way
 to it.
 
+A file of the person can have the same rule two times already. An edit that changes only
+the name of such a rule makes no new twin, so the engine takes it. To refuse it would
+stop a harmless edit, and it would not remove the twin.
+
 ### 6. The page
 
 "Your rules" has the button "Add a rule" in its bar. The page of a rule has "Edit this
@@ -118,7 +124,7 @@ The form is one page, and the same for both:
 
 | Part | Content |
 |---|---|
-| Mail from | A field for an address or a domain, or empty for each sender. "acme.example" becomes "@acme.example". Under it, the kinds of senders as small choices: people that you know, companies, senders that you do not know. |
+| Mail from | One choice: everybody, one sender, people that you know, companies and services, senders that you do not know. "One sender" opens a field for an address or a domain. "acme.example" becomes "@acme.example". |
 | What it is | One choice: any mail, to-dos, conversations, news, alerts, receipts and files. A second choice for the types of to-dos and of receipts. |
 | Older than | A number of days, or empty. |
 | What Iris does | Choices: Show it as one line. Hide it in the brief. Tell you at once. Do it by itself. Ask first. Never do it. |
@@ -134,8 +140,10 @@ pages of the rules use. So the person reads the same words before and after.
   only the change "write a draft".
 - "Do it by itself" says what is true: the rule allows a change that Iris or a job
   proposes, and it starts none by itself. Iris itself proposes only to archive.
-- For a rule with no sender and no kind that allows a change, the page says "This rule
-  is about all your mail" in the sentence, before the press.
+- For a rule that allows a change and names no sender, no kind and no label, the page
+  says "This rule is about all your mail" below the sentence, before the press.
+- A new rule must say which mail it is about. "Who asks for the change" alone is not
+  enough. The permission of a job has only that, and the person can edit it.
 - While Iris only looks or is stopped, the page says when the rule starts to count, as
   the page of a suggestion does.
 - What the person typed stays when the engine refuses. When the policy changed
@@ -168,7 +176,7 @@ specification 2, section 6.2 allows. All other input gets a 400, and nothing cha
 
 | Input or event | Result | Test |
 |---|---|---|
-| A field with a typo, `id` or `job` in the body, `send` as a verb, no condition | 400 | API test |
+| A field with a typo, `id` or `job` in the body, `send` as a verb, no condition, a null in place of a value | 400 | API test |
 | A name with a line break, `"""`, `#` or `]]` | Refused (line break), or written as a TOML text that reads back the same. | property test |
 | A label or a sender with quotes or other alphabets | As above. | property test |
 | Each form of the file: `[[rule]]`, inline array, `[rule.when]`, dotted keys, comments at each place | The new policy is the expected one. Each comment outside the changed fields stays, in order. | property test on edits |
@@ -214,7 +222,10 @@ None. `policy.toml` is a file of Iris in the data folder.
 
 ## Open questions
 
-- Which of the 15 verbs come first in the form, and which stay behind "More"?
+- Which of the 15 verbs come first in the form, and which stay behind "More"? Answer of
+  the build: archive, mark as read, move to the trash, add a label and write a draft come
+  first. The other ones are one press away ("More changes"). A verb that the rule has
+  already is always in view.
 
 ## Acceptance criteria
 

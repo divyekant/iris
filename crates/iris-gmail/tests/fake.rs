@@ -222,6 +222,43 @@ fn a_send_with_a_bad_answer_has_an_unknown_result() {
     assert!(e.write_result_unknown(), "{e}");
 }
 
+/// A draft says if it is in the trash. An answer with no labels is no answer:
+/// Iris would send a draft that the person deleted.
+#[test]
+fn a_draft_says_if_it_is_in_the_trash() {
+    use std::io::{Read, Write};
+    for (labels, trashed) in [
+        (r#","labelIds":["DRAFT"]"#, Some(false)),
+        (r#","labelIds":["DRAFT","TRASH"]"#, Some(true)),
+        ("", None),
+    ] {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        std::thread::spawn(move || {
+            let (mut s, _) = listener.accept().unwrap();
+            let mut buf = [0u8; 4096];
+            let _ = s.read(&mut buf);
+            let body = format!(
+                r#"{{"id":"r1","message":{{"id":"m1","threadId":"t1"{labels},"raw":"YQ"}}}}"#
+            );
+            let head = format!(
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                body.len()
+            );
+            s.write_all((head + &body).as_bytes()).unwrap();
+        });
+        let gmail = Gmail::new(Config {
+            base_url: format!("http://{addr}/gmail/v1"),
+            ..Config::default()
+        });
+        match (gmail.draft_raw(TOKEN, "r1"), trashed) {
+            (Ok(d), Some(t)) => assert_eq!((d.trashed, d.message.id.as_str()), (t, "m1")),
+            (Err(Error::Decode(why)), None) => assert!(why.contains("labelIds"), "{why}"),
+            (other, _) => panic!("{labels}: {other:?}"),
+        }
+    }
+}
+
 #[test]
 fn errors_that_do_not_try_again() {
     let fake = FakeGmail::start(Mailbox::new(3, 5)).unwrap();

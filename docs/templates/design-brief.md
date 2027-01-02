@@ -31,4 +31,4 @@
 Put the handoff files in `docs/design/<YYYY-MM-DD>-<name>/`, with a `README.md`
 that says what each file shows and which parts are final. A handoff file is a
 reference for the look and the behavior. It is not code to copy. After the
-build, the owner picks the result from a before/after page (`docs/PLANNING.md`).
+build, publish a before/after page with the recommended option (`docs/PLANNING.md`).

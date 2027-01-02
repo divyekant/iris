@@ -59,7 +59,8 @@ impl Store {
         self.dir().join(format!("sync-{account}.lock"))
     }
 
-    /// Remove the account with `address`, in one transaction: end its
+    /// Remove the account with `address` (in any case of its letters; one that
+    /// is not removed comes first, then the same letters), in one transaction: end its
     /// sign-in and sync state, deny its open actions, delete its items, and
     /// set the state [`STATE_REMOVING`]. The mail stays until
     /// [`Store::delete_removed`] deletes it. Refuses an account that is not
@@ -95,8 +96,10 @@ impl Store {
             let tx = &tx;
             let row: Option<(i64, Option<String>)> = tx
                 .query_row(
-                    "SELECT id, state FROM account WHERE address = ?1 AND (?2 IS NULL OR id = ?2)",
-                    rusqlite::params![address, only],
+                    "SELECT id, state FROM account
+                     WHERE address = ?1 COLLATE NOCASE AND (?2 IS NULL OR id = ?2)
+                     ORDER BY coalesce(state IN (?3, ?4), 0), address = ?1 DESC, id",
+                    rusqlite::params![address, only, STATE_REMOVING, STATE_REMOVED],
                     |r| Ok((r.get(0)?, r.get(1)?)),
                 )
                 .optional()?;
@@ -302,7 +305,7 @@ impl Store {
                     "DELETE FROM use_open WHERE message_id = ?1",
                     "DELETE FROM notice WHERE message_id = ?1",
                     // The cascades delete attention_due, fixed_due, link_check, link_recheck,
-                    // model_declined, sender_evidence and reply_draft.
+                    // mail_done, missing_try, model_declined, sender_evidence and reply_draft.
                     "DELETE FROM message WHERE id = ?1",
                 ] {
                     tx.execute(sql, [id])?;
@@ -396,6 +399,8 @@ fn end(c: &Connection, account: i64) -> Result<()> {
         "DELETE FROM label WHERE account_id = ?1",
         "DELETE FROM sync_log WHERE account_id = ?1",
         "DELETE FROM sync_seen WHERE account_id = ?1",
+        "DELETE FROM first_copy WHERE account_id = ?1",
+        "DELETE FROM message_past WHERE account_id = ?1",
     ] {
         c.execute(sql, [account])?;
     }
@@ -415,10 +420,13 @@ fn end(c: &Connection, account: i64) -> Result<()> {
         "DELETE FROM removed_sender WHERE account_id = ?1",
         [account],
     )?;
-    c.execute(
+    // The index of a deleted row keeps its words until a merge.
+    for sql in [
         "INSERT INTO message_fts(message_fts) VALUES ('optimize')",
-        [],
-    )?;
+        "INSERT INTO thing_fts(thing_fts) VALUES ('optimize')",
+    ] {
+        c.execute(sql, [])?;
+    }
     Ok(())
 }
 

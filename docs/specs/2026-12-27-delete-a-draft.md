@@ -37,7 +37,9 @@ Nothing tells the attachment cleanup that the draft is gone (issue #1094).
 ### 1. A delete is the verb `trash`
 
 The mirror has the message of a draft, with the label `DRAFT` and the header
-`Message-ID`. The row `draft` has the same ID in `message_id_hdr`. The delete is
+`Message-ID`. The row `draft` has the same ID in `message_id_hdr`. One of the two
+can have the angle brackets and the other one not, so the comparison leaves them
+out. The delete is
 the verb `trash` (specification 2, section 4) on this message. So the ledger,
 the recovery, the undo, the mode and the emergency stop are the ones of `trash`,
 and the mailbox keeps the draft in its trash.
@@ -54,8 +56,8 @@ uses it. Its rule:
 3. No match, or two or more matches in one step: no answer. Iris then does not
    know the message. It deletes nothing, and it keeps the files.
 
-The function starts from the labels `DRAFT` and `TRASH` of the account, so it
-needs no new index.
+The function starts from the mail with `From` as the address of the account
+(index `header_from_addr`), so it needs no new index.
 
 ### 2. A draft in the trash
 
@@ -118,19 +120,42 @@ person saw (`GET /api/drafts/{d-N}`). In one write transaction:
    the message, submits it and approves it. The answer is
    `{"draft": "d-N", "changeset": "cs-N"}`.
 
-`POST /api/drafts/{d-N}/restore` takes the delete back:
+`GET /api/drafts/{d-N}` gives `"trashed": true` for a draft in the trash, and its
+`change` is then `null`.
 
-1. An action that is still `approved` with no ledger entry: the engine
-   withdraws the changeset. Nothing went out.
-2. An entry in `writing`: 409, "Iris deletes the draft now. Try again in a
-   minute."
-3. An applied entry: the undo of the entry (`iris_apply::undo`), as
-   `POST /api/ledger/{l-N}/undo` does.
-4. A draft that is not in the trash: the answer is the same, and nothing
-   changes.
-5. A draft that the person moved to the trash in the mail program: 409, "Take
-   the draft out of the trash in your mail program." Iris undoes only what
-   Iris did.
+`POST /api/drafts/{d-N}/restore` with `{"changeset": "cs-N"}`, the changeset that
+the delete gave, takes that delete back. A changeset that is no delete by the
+person of this draft alone gives 404: a changeset with other mail in it, or a
+delete of another mail with the same `Message-ID`. So no other mail comes back
+with the draft. Activity has the undo of such a changeset, and a delete of a
+draft that it moved to the trash gives `"changeset": null`.
+
+The state of the draft in the mirror decides. The first row that applies gives
+the answer:
+
+| State | Result |
+|---|---|
+| The message of the delete is gone, and so is the draft | 409, "The draft is not in the trash of your mailbox any more." Nothing changes. With both gone, the mirror cannot tell which mail it was |
+| The person deleted the draft again in Iris after this delete | 409, and nothing changes: an old Undo never touches a newer delete |
+| The provider call of the delete goes out now | 409, "Iris deletes the draft now. Try again in a minute." |
+| An undo of this delete is open | 200 with `"back": false`. Nothing changes |
+| The draft is not in the trash | 200 with `"back": true`. A delete that waits is withdrawn |
+| The draft is in the trash, and the ledger entry of the delete moved it | The undo of the entry starts (`iris_apply::undo`), as `POST /api/ledger/{l-N}/undo` does. 200 with `"back": false` |
+| The draft is in the trash, and the delete did not move it there | 409, "Take the draft out of the trash in your mail program." A delete that waits is withdrawn |
+
+`back` is `false` until the engine did the undo, because the provider can have
+another state than the mirror. For example, the person emptied the trash a moment
+ago. The entry of the undo then moved nothing, and the draft stays "in the trash"
+in Iris until the next sync says that it is gone.
+
+The mirror has the labels of now and not their history. So if the person takes
+the draft out of the trash in the mail program and moves it there again, the Undo
+of the delete still brings it back. This is the meaning of the Undo: the draft
+that Iris deleted comes out of the trash. The undo in Activity has the same rule.
+
+A delete while the undo of the last one is open gives 409, "Iris brings the draft
+back now. Try again in a minute." The undo has two steps, and the draft is out of
+the trash after the first one. The answer is the same until the second one ends.
 
 ### 4. Outlook
 
@@ -141,8 +166,8 @@ moves to the inbox. Two changes in `crates/iris-graph`:
 - `untrash` moves a message with `isDraft` to Drafts, and each other message to
   the inbox.
 
-Outlook gives a moved message a new ID. The apply handles this for each move
-already (`Minimal`).
+Iris reads Outlook with immutable IDs, so a moved draft keeps its ID, and the row
+`draft` stays correct.
 
 ### 5. The undo
 
@@ -156,20 +181,22 @@ has nothing to do.
 The attachment cleanup (`docs/specs/2026-11-25-attachment-cleanup.md`) keeps
 each file of a draft row that is not sent and not foreign. New rule: the content
 of the draft row keeps no file when the draft is **gone** in the mirror: no live
-message of the account has its `Message-ID` and the label `DRAFT` or `TRASH`.
-Two matches are not "no message". A file is deleted only when it is 30 days old,
+message of the account, from its address, has its `Message-ID` and the label
+`DRAFT` or `TRASH`. Two matches are not "no message". A file is deleted only when it is 30 days old,
 as today.
 
 The mirror is no proof that the provider has no draft: a changed draft can get a
 new ID (issue #1001), and a mirror can be behind. So a wrong answer must cost
 nothing. The row `draft` has the exact bytes of the message in `raw`, with each
 file, so the folder is only a copy of these files. One function in `iris-apply`
-gives the file of an entry, and it is the only caller of `attachment_path`. When
-the folder does not have the file, it takes the file from the `raw` of a draft
-row whose content names the SHA-256, checks the SHA-256 and the size, and writes
-the file to the folder again (`put_attachment`). Two parts read files today, and
-both call it: `has_files`, with which the API decides if it offers a change, and
-`files`, with which each apply builds a mail. So the page, the press and the
+gives the file of the folder, and it is the only caller of `attachment_path`. When
+the folder does not have the file, a second function takes it from the `raw` of a
+draft row whose content names the SHA-256, and checks the SHA-256 and the size.
+Two parts read files today, and both use the two functions in this order:
+`has_files`, with which the API decides if it offers a change, and `files`, with
+which each apply builds a mail. `files` also writes the file to the folder again
+(`put_attachment`), so the undo of the change has it. `has_files` writes nothing,
+because it runs in a read. So the page, the press and the
 apply always agree. With no valid copy, the page offers no change and the apply
 denies the action, as today.
 
@@ -182,14 +209,58 @@ The page of a draft (`write/d-N`) has the small action "Delete draft" while the
 person changed nothing. After a change, the action is "Discard", and it drops
 only the new words, as today. So one press never does both.
 
+A draft that cannot change now, but that nothing sends, has "Delete draft" too.
+Examples: a new mail came into its conversation, or the mail that it answers is
+in the trash. The page shows the words of the draft and "Make a new reply" or
+"Make a new mail", which takes these words. The page does not guess if the engine
+takes the delete: a refusal shows its reason there, and nothing changes. A draft
+that is sent, that waits to send or that a newer draft replaced has no "Delete
+draft".
+
+While Iris has only read access to the account, or needs a new sign-in there,
+the page has no "Delete draft". It says why, and what to do. Iris cannot move a
+draft in that mailbox now, so the action would promise too much. "Discard"
+changes only this window. The page has it, as today, where it shows new words of
+the person that cannot leave because the draft cannot change any more. While
+only the account stops the form, the page has no action, as today: the words stay
+until Iris can write there again.
+
 A draft that the person moved to the trash in the mail program (`changeset` is
 `null`): the page closes, and the notice says "The draft is in the trash
 already", with no Undo.
 
-After "Delete draft" the page closes, and the notice says "The draft is in the
+After "Delete draft" the page closes, and with it the page of the mail in the
+Outbox (`d-N`) if the draft opened from there. Words that the person writes
+before the answer comes stay, and with the answer the page says that the draft is
+in the trash. If the draft changed in another place, the page shows its new words
+first, and deletes nothing.
+
+After the page closed, the notice says "The draft is in the
 trash of your mailbox", with Undo. While Iris only looks or is stopped, the
 notice says "The draft goes to the trash when Iris works again". A refusal stays
 on the page as a line, with the reason of the engine.
+
+After Undo, the notice says "The draft is back" for `"back": true`. Else it says
+"The draft comes back", because the engine must still take the draft out of the
+trash of the mailbox.
+
+If the answer of the delete is lost, or does not come in 20 seconds, the page
+asks again by itself, one time, with the version of the press. The first answer
+comes back (section 2). If that answer is lost too, the page reads the draft
+again, says that Iris does not know if the draft is in the trash, and "Delete
+draft" stays while nothing sends the draft.
+
+A new press is a new decision of the person about the draft that the page shows
+at that time. So it names the version of that draft, not the version of the
+press before it. If the draft is in the trash now, the version does not count
+(section 2): the page says that the draft is in the trash, and that "Delete
+draft" gives the Undo. So the way back is not lost.
+
+A file that is on its way to Iris is a change of the person, so the page then
+has no "Delete draft".
+
+A page that says "It is in the trash of your mailbox" reads the draft again
+while a person looks at it. It shows the draft when it is out of the trash.
 
 ## Options not chosen
 
@@ -218,12 +289,21 @@ No library applies.
 | The draft changed at the provider between the press and the apply: its message has a new ID | The apply gets "not found" for the message. The entry is `failed`, and the draft stays | apply test |
 | Restore before the apply | The changeset is withdrawn, no provider call | API test |
 | Restore while the apply writes | 409, and a later try works | API test |
+| Undo after the person emptied the trash | 409 with the reason, no action | API test |
+| Undo of a changeset that also has other mail | 404, and the other delete stays | API test |
+| The person moves the draft to the trash in the mail program between the press and the apply, then presses Undo | The changeset is withdrawn, and 409: "Take the draft out of the trash in your mail program." | API test |
+| A delete between the two steps of an undo | 409, and no new changeset | API test |
+| Undo of the delete of another mail with the same `Message-ID`, and that mail is gone | 404, and the other delete stays | API test |
+| Undo after the person emptied the trash, before the next sync | 200 with `"back": false`. The entry of the undo moved nothing | API test |
+| Undo of a draft that the person took out of the trash in the mail program | 200 with `"back": true`, and no provider call | API test |
+| An old Undo after a second delete | 409, and the second delete stays | API test |
+| A `Message-ID` with angle brackets in the header row and without them in the draft row | The same ID | API test, with the header row as understanding writes it |
 | A newer message in the trash with the `Message-ID` of a live draft | The message with `DRAFT` is the message of the draft | changeset test |
 | Two messages with `DRAFT`, or two with `TRASH`, and this `Message-ID` | No answer: the delete is refused, and the files stay | changeset and store test |
 | A message of another sender with the same `Message-ID` | It is not from the address of the account, so it does not match | changeset test |
-| A cleanup while another mail program gave a live draft a new ID, or while the mirror is behind | `GET /api/drafts/{d-N}` still offers a change, and the change has the files | API and apply test |
+| A cleanup while another mail program gave a live draft a new ID, or while the mirror is behind | `GET /api/drafts/{d-N}` still offers a change, and the change has the files | apply test |
 | The undo of a change that removed a file, after such a cleanup | The file is still in the folder, and the undo works | store and apply test |
-| `raw` does not parse, or a file has another SHA-256 | No change is offered, and an apply is denied | API and apply test |
+| `raw` does not parse, or a file has another SHA-256 | No change is offered, and an apply is denied | apply test |
 
 ## Impact
 
@@ -256,8 +336,8 @@ No library applies.
 
 | Call | Success | Definite rejection | Unknown result | Retry |
 |---|---|---|---|---|
-| `messages.trash` (Gmail) or the move to Deleted Items (Outlook), for one message | The entry is `applied`, and the mirror has `TRASH` | The entry is `failed` with the reason. The draft is not in the trash, and takes changes and sends again | The recovery of specification 2, section 7.3: it reads the message and does not make the call again | A new press of the person makes a new changeset |
-| `messages.untrash` (Gmail) or the move to Drafts (Outlook), for one message | The undo is `applied`, and the draft can change again | The undo is `failed`. The draft stays in the trash | The same recovery | A new press on Undo, or the undo in Activity |
+| `messages.trash` (Gmail) or the move to Deleted Items (Outlook), for one message | The entry is `applied`, and the mirror has `TRASH` | The entry is `failed` with the reason. Iris moved nothing, but this does not say where the draft is: the person can have moved it to the trash in the mail program. If the provider or the mirror says that it is in the trash, it takes no change and no send (section 2). Else it takes them again | The recovery of specification 2, section 7.3: it reads the message and does not make the call again | A new press of the person starts from the state of now: a draft in the trash gives 200 with `"changeset": null`, and each other one gets a new changeset |
+| `messages.untrash` (Gmail) or the move to Drafts (Outlook), for one message | The undo is `applied`, and the draft can change again | The undo is `failed`. Iris moved nothing, and the next read of the provider or the mirror says where the draft is | The same recovery | A new press on Undo, or the undo in Activity |
 
 ## Open questions
 

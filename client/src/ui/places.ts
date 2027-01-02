@@ -1,6 +1,7 @@
 // Which component draws which list and which page. A view adds its lines here.
 import type { Component } from "svelte";
 import Activity from "./places/Activity.svelte";
+import ActivityDecided from "./places/ActivityDecided.svelte";
 import ActivityHistory from "./places/ActivityHistory.svelte";
 import ActivityJobs from "./places/ActivityJobs.svelte";
 import ActivityOutbox from "./places/ActivityOutbox.svelte";
@@ -38,6 +39,7 @@ import Signal from "./places/Signal.svelte";
 import Settings from "./places/Settings.svelte";
 import Mode from "./places/settings/Mode.svelte";
 import Model from "./places/settings/Model.svelte";
+import EditRule from "./places/settings/EditRule.svelte";
 import Rule from "./places/settings/Rule.svelte";
 import Rules from "./places/settings/Rules.svelte";
 import Suggested from "./places/settings/Suggested.svelte";
@@ -59,6 +61,7 @@ export const LISTS: Record<string, Component | undefined> = {
   activity: Activity,
   "activity/jobs": ActivityJobs,
   "activity/outbox": ActivityOutbox,
+  "activity/decided": ActivityDecided,
   "activity/history": ActivityHistory,
   "find/topics": Topics,
   "find/records": Records,
@@ -100,6 +103,7 @@ export const PAGES: [RegExp, Component<{ id: string }> | Component][] = [
   [/^mode$/, Mode],
   [/^rules$/, Rules],
   [/^rule\/\d+$/, Rule],
+  [/^rule\/(?:new|\d+\/edit)$/, EditRule],
   [/^suggested\/\d+$/, Suggested],
   [/^zone$/, Zone],
   [/^ignored$/, Ignored],

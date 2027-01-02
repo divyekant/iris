@@ -13,7 +13,7 @@
   import { tell } from "../notice.svelte.ts";
   import { screen } from "../screen.svelte.ts";
   import { patient } from "../sources";
-  import { leave, trouble, type Fix, type Trouble } from "../trouble";
+  import { leave, parts, trouble, type Fix, type Trouble } from "../trouble";
   import Btn from "./Btn.svelte";
 
   // The mails that leave after Resume. A view that changes the Outbox reads the same thing. This reads all its pages,
@@ -44,7 +44,7 @@
   onMount(() => void check());
   // Iris was away, so the page can be old: it reads all again. The band stays until that ended, and as long as a thing of
   // the page got no answer. One read can fail each time while the others work, so there are 5 seconds between two looks.
-  // A read with no answer is not sent again while it is open (issue 1272).
+  // A read with no answer is not sent again while it is open. It ends after a time (`LIMIT` in api.ts).
   let nth = 0;
   let rest = 0;
   async function look() {
@@ -125,7 +125,7 @@
   };
   // Nobody types a command on the phone, so it has no button for it.
   const fixes = $derived(shown?.fixes.filter((f) => f !== "copy" || !screen.small) ?? []);
-  const words = $derived(((screen.small && shown?.short) || shown?.text || "").split("`"));
+  const words = $derived(parts((screen.small && shown?.short) || shown?.text || ""));
 </script>
 
 <svelte:window onfocus={seen} />

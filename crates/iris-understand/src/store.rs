@@ -32,7 +32,7 @@ pub enum Error {
     /// [`Seen`] is what the call read: the state of the message, the
     /// sender kind and the other inputs.
     Model(iris_model::Error, Vec<i64>, Box<Seen>),
-    /// The message is not in the store, or it has no content file.
+    /// The message is not in the store, or Iris does not have its content.
     NoMessage(i64),
     /// A finished item is not valid: a defect of the engine. Nothing of
     /// step 8 is written.
@@ -109,6 +109,7 @@ struct Row {
     account: i64,
     thread: i64,
     sha: Option<String>,
+    fetched_at: Option<i64>,
     internal_date: Option<i64>,
     gone: bool,
     me: String,
@@ -495,6 +496,8 @@ fn fixed_rules(d: &crate::Decision) -> Option<String> {
 pub struct LinkRead {
     pub mark: bool,
     sha: Option<String>,
+    /// The time of the fetch of the content. It goes when the file is damaged.
+    fetched_at: Option<i64>,
     released: String,
 }
 
@@ -511,6 +514,7 @@ pub fn link_read(store: &Store, id: i64) -> Option<LinkRead> {
         return Some(LinkRead {
             mark: false,
             sha: row.sha,
+            fetched_at: row.fetched_at,
             released,
         });
     }
@@ -528,6 +532,7 @@ pub fn link_read(store: &Store, id: i64) -> Option<LinkRead> {
     Some(LinkRead {
         mark,
         sha: row.sha,
+        fetched_at: row.fetched_at,
         released,
     })
 }
@@ -548,12 +553,12 @@ pub fn link_check_done(
     let n = tx.execute(
         "DELETE FROM link_check WHERE id = ?1 AND EXISTS (
            SELECT 1 FROM message m WHERE m.id = ?2
-             AND (m.gone_at IS NOT NULL OR (m.content_sha256 IS ?3
+             AND (m.gone_at IS NOT NULL OR (m.content_sha256 IS ?3 AND m.fetched_at IS ?6
                   AND coalesce(m.released, '[]') = ?5))
              AND (NOT ?4 OR EXISTS (
                SELECT 1 FROM json_each(coalesce(m.hostile, '[]'))
                WHERE value = 'link')))",
-        params![row, id, read.sha, read.mark, read.released],
+        params![row, id, read.sha, read.mark, read.released, read.fetched_at],
     )?;
     if n > 0 && !read.mark {
         // A mark of earlier content goes: the check of this content found
@@ -562,11 +567,12 @@ pub fn link_check_done(
             "UPDATE message SET hostile = (
                SELECT json_group_array(value) FROM json_each(hostile)
                WHERE value <> 'link')
-             WHERE id = ?1 AND content_sha256 IS ?2 AND coalesce(released, '[]') = ?3
+             WHERE id = ?1 AND content_sha256 IS ?2 AND fetched_at IS ?4
+               AND coalesce(released, '[]') = ?3
                AND EXISTS (
                SELECT 1 FROM json_each(coalesce(hostile, '[]'))
                WHERE value = 'link')",
-            params![id, read.sha, read.released],
+            params![id, read.sha, read.released, read.fetched_at],
         )?;
     }
     Ok(n > 0)
@@ -984,7 +990,8 @@ pub fn mark_waiting(
 
 fn state(c: &rusqlite::Connection, message: i64, full: bool) -> rusqlite::Result<Option<String>> {
     c.query_row(
-        "SELECT coalesce(m.content_sha256, '') || '|' || (m.gone_at IS NOT NULL) || '|' ||
+        "SELECT coalesce(m.content_sha256, '') || '|' || coalesce(m.fetched_at, '') || '|' ||
+           (m.gone_at IS NOT NULL) || '|' ||
            m.thread_id || '|' || coalesce(m.internal_date, '') || '|' ||
            coalesce((SELECT group_concat(provider_id, ',') FROM (
               SELECT l.provider_id FROM message_label ml JOIN label l ON l.id = ml.label_id
@@ -1028,12 +1035,12 @@ fn read_raw(path: &std::path::Path) -> Result<(Vec<u8>, bool, bool)> {
 
 fn read_row(store: &Store, message: i64) -> Result<Row> {
     let row = store.read(|c| {
-        let r = c
+        let r: Option<Row> = c
             .query_row(
                 "SELECT m.account_id, m.thread_id, m.content_sha256, m.internal_date,
                         m.gone_at IS NOT NULL, a.address, m.tries, m.retry_at,
                         EXISTS (SELECT 1 FROM json_each(coalesce(m.hostile, '[]')) WHERE value = 'phishing'),
-                        a.provider, m.released
+                        a.provider, m.released, m.fetched_at
                  FROM message m JOIN account a ON a.id = m.account_id WHERE m.id = ?1",
                 [message],
                 |r| {
@@ -1053,11 +1060,17 @@ fn read_row(store: &Store, message: i64) -> Result<Row> {
                             .get::<_, Option<String>>(10)?
                             .and_then(|j| serde_json::from_str(&j).ok())
                             .unwrap_or_default(),
+                        fetched_at: r.get(11)?,
                     })
                 },
             )
             .optional()?;
-        let Some(mut row) = r else { return Ok(None) };
+        // A damaged file that waits for a new fetch is no content
+        // (`iris_store::content_sha`): each run and each check waits too.
+        let Some(mut row) = r.filter(|r| r.gone || r.sha.is_none() || r.fetched_at.is_some())
+        else {
+            return Ok(None);
+        };
         let mut st = c.prepare_cached(
             "SELECT l.provider_id FROM message_label ml JOIN label l ON l.id = ml.label_id
              WHERE ml.message_id = ?1",

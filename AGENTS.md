@@ -43,9 +43,47 @@ Stop and ask the owner only in these cases:
 |---|---|
 | A change to production | [Deploy](#deploy) |
 | A secret value (a key or a token) | [Secrets](#secrets) |
-| A change that the owner can see on a screen: the owner picks from the before/after page | [Plan and track](#plan-and-track) |
+| A change to a screen with no option that you recommend, or that the owner asked to see first | [Standing approval of the recommended option](#standing-approval-of-the-recommended-option) |
 | `review.py` Exit 1 (for example, Codex is not signed in) | Step 7 of the workflow |
 | Five review rounds with no clean review: `--force` needs the owner | Step 8 of the workflow |
+
+### Standing approval of the recommended option
+
+The owner approves in advance the option that you recommend, for each change to
+a screen and each product choice (decision D41 in `docs/decisions.md`). Do not
+wait for the owner to pick. Do these steps:
+
+1. For a change to a screen, publish the before/after page all the same, with
+   your recommended option. A choice with no screen needs no page.
+2. Build the recommended option.
+3. In the PR, name the option and write "Standing approval, D41". For a change
+   to a screen, link the page. For a choice with no screen, name the other
+   options and the reason for your choice.
+4. Directly before the merge, read the answer on the page and in the thread, if
+   there is one. If the owner picked another option, build that option first.
+5. After the merge, tell the owner which option you chose. Give the link of the
+   page, or of the PR if there is no page.
+
+This section replaces each older text that says that the owner picks a layout,
+a look or words before the merge. Examples are the specs in `docs/specs/` from
+before 2026-12-29. These specs stay as they are, because they record how the
+work was done. A new spec does not ask for a pick, except in the cases below.
+
+Ask the owner, and wait, in these cases:
+
+- You have no option that you recommend.
+- The owner asked to see the change first, or wants to pick it.
+- The owner chose something else before, and your option goes against it.
+- The change closes an issue as an accepted limit, or changes a rule of the
+  owner.
+- The step is one of the other cases of the table above, sends real mail, costs
+  money, or needs an account or a device of the owner.
+
+A later word of the owner on a choice always wins. After the merge, no agent
+reads the page, so a pick that is only on the page starts nothing. Say so in the
+message of step 5, and ask the owner to write another choice as a reply in the
+project thread. The reply wakes the thread. The agent of the thread then makes a
+new card and a new PR with the option that the owner picked.
 
 ## Set up
 
@@ -241,7 +279,7 @@ The GitHub Release is the release record. `CHANGELOG.md` is optional.
 | Workflow | Starts on | Does | Time |
 |---|---|---|---|
 | `proof-check.yml` | Each push to a PR into `develop` | Checks that the head is a local CI proof commit. Runs no tests. | Seconds |
-| `ci.yml` | Each push to a PR into `main`, and by hand | Runs every area of `starter.json` | The full suite |
+| `ci.yml` | Each push to a PR into `main`, and by hand | Runs every area of `starter.json`, and the client tests a second time with a font that is not Inter | The full suite |
 | `release.yml` | Schedule, the end of a `ci` run, and by hand | Opens, moves and merges the release PR. Makes the tag and the Release. | About 1 minute |
 | `deploy.yml` | Each push to `main`, and by hand | The deploy steps of the product | Depends on the product |
 
@@ -269,8 +307,10 @@ deploy by hand. Do not change production without the owner's approval.
 - When you need the owner, move the card to `blocked`.
 - Build only a card that has `doneWhen` and whose `dependsOn` cards are `done`.
 - For each change that the owner can see on a screen, publish a before/after
-  page (`docs/board/compare.html`) and let the owner pick. Do not merge before
-  the owner picks.
+  page (`docs/board/compare.html`) with the option that you recommend. The
+  owner approved that option in advance (see
+  [Standing approval of the recommended option](#standing-approval-of-the-recommended-option),
+  which also says when to wait for the owner).
 - Before a design or a spec, read `PRODUCT.md`. Before a change to a screen, read
   `docs/DESIGN.md`. If the change adds a token or a UI part, add it to
   `docs/DESIGN.md` in the same PR.
@@ -315,7 +355,7 @@ Write the name as "Iris", not "IRIS". The program and the command are `iris`.
 | `crates/iris-graph/` | A thin Microsoft Graph mail client for the Outlook mirror: folders, message delta, read by ID, a streamed raw fetch and the write calls. `Outlook` maps Graph to the label model of the mirror for the sync (the `Provider` trait). | `engine` |
 | `crates/iris-model/` | The model provider layer: one call sends mail text as data to a hosted model (Anthropic) or a local OpenAI-compatible server, and gives JSON, tokens and cost. `turn` sends one step of a conversation with tools (jobs, `docs/specs/2026-12-22-jobs-through-the-api.md`), with the four token counts and the worst-case cost. | `engine` |
 | `crates/iris-setting/` | The model setting: the provider, the model, the sealed key and the price, the check of a key and a model with the provider, the model list, and the estimate and approval of a budget. `iris model` and the local API use it. | `engine` |
-| `crates/iris-auth/` | Google and Microsoft sign-in: the Google client file or the Microsoft app (client) ID and tenant of the user, the loopback redirect with PKCE, the token exchange and the token refresh (Microsoft gives a new refresh token at each refresh). The access token stays in memory. | `engine` |
+| `crates/iris-auth/` | Google and Microsoft sign-in: the Google client file or the Microsoft app (client) ID and tenant of the user, the loopback redirect with PKCE, the token exchange and the token refresh (Microsoft gives a new refresh token at each refresh). The access token stays in memory. `Pending` and `Reply` are a sign-in with no listener: `crates/iris/src/sign_in.rs` runs these for the web client in the engine. | `engine` |
 | `crates/iris-eval/` | Test set: scores an understanding function against the truth of the synthetic mailbox (precision and recall). | `engine` |
 | `crates/iris-senders/` | The sender axis of spec 1 section 6.7: decides if the sender of a message is you, a known person, a known service, a stranger or hostile, and keeps the `sender` rows current. Fixed rules, no model. | `engine` |
 | `crates/iris-store/` | The store: the data folder, SQLite with full-text search, raw message files and encrypted secrets. | `engine` |

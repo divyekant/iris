@@ -93,8 +93,8 @@ impl Store {
 
     /// Copy the data folder to `dest` while the engine runs (section 5.1).
     /// `dest` must not exist, or must be an empty folder. Gives the number
-    /// of content files in the copy. A content file that the database refers to and that is not
-    /// there is an error: the copy is not complete.
+    /// of content files in the copy. A content file of a fetched message that
+    /// is not there is an error: the copy is not complete.
     pub fn backup(&self, dest: &Path) -> Result<Backup> {
         let _lock = self.backup_lock()?;
         // The copy holds the key and the mail.
@@ -125,12 +125,13 @@ impl Store {
         copy.execute_batch("PRAGMA cache_size = -2048; PRAGMA temp_store = FILE;")?;
         let src_content = self.dir.join("content");
         let mut st = copy.prepare(
-            "SELECT DISTINCT content_sha256 FROM message WHERE content_sha256 IS NOT NULL",
+            "SELECT content_sha256, max(fetched_at IS NOT NULL) FROM message
+             WHERE content_sha256 IS NOT NULL GROUP BY content_sha256",
         )?;
         let mut rows = st.query([])?;
         let mut files = 0;
         while let Some(r) = rows.next()? {
-            let sha: String = r.get(0)?;
+            let (sha, fetched): (String, bool) = (r.get(0)?, r.get(1)?);
             let (Some(from), Some(to)) = (
                 content::path(&src_content, &sha),
                 content::path(&dest_content, &sha),
@@ -141,7 +142,12 @@ impl Store {
             };
             let dir = to.parent().expect("the path has a folder");
             make_private_dir(dir)?;
-            fs::copy(&from, &to)?;
+            match fs::copy(&from, &to) {
+                // Iris does not have this mail (section 4.8): the copy says so
+                // too, and a sync of the copy gets the mail.
+                Err(e) if e.kind() == io::ErrorKind::NotFound && !fetched => continue,
+                r => r?,
+            };
             sync_file(&to)?;
             sync_dir(dir)?;
             files += 1;
@@ -461,7 +467,11 @@ fn is_old(path: &Path, cutoff: i64) -> Result<bool> {
 /// section 1): an open action (a draft revision, `proposed`, `in_review`,
 /// `approved` or `held`), a ledger claim in `writing`, the content before
 /// each draft change of a draft that is not sent and not foreign, and a
-/// draft row that is not sent and not foreign. A draft of an account in
+/// draft row that is not sent, not foreign and not gone in the mirror. A draft
+/// is gone when no live message of its account has its `Message-ID` and the
+/// label `DRAFT` or `TRASH` (spec `docs/specs/2026-12-27-delete-a-draft.md`,
+/// section 6). The mirror can be wrong: `iris-apply` then takes the file from
+/// the `raw` of the draft row. A draft of an account in
 /// `removing` or `removed` is not live: no new action can name it
 /// (iris-changeset refuses it) and the account never signs in again (remove
 /// account spec), so no apply or undo reads its files. An open action of
@@ -477,7 +487,16 @@ fn is_old(path: &Path, cutoff: i64) -> Result<bool> {
 /// object with a text `sha256`. Any other value names no file and does not
 /// stop the cleanup.
 const LIVE_ATTACHMENTS: &str = "
-WITH refs(doc, path) AS (
+WITH seen(account_id, id) AS MATERIALIZED (
+  SELECT m.account_id, lower(trim(h.message_id_hdr, ' <>'))
+  FROM account a
+  CROSS JOIN header h ON h.from_addr IN (a.address, lower(a.address))
+  CROSS JOIN message m ON m.id = h.message_id
+  WHERE m.account_id = a.id AND m.gone_at IS NULL AND h.message_id_hdr IS NOT NULL
+    AND EXISTS (SELECT 1 FROM message_label ml JOIN label l ON l.id = ml.label_id
+                WHERE ml.message_id = m.id AND l.provider_id IN ('DRAFT', 'TRASH'))
+),
+refs(doc, path) AS (
   SELECT a.args, '$.attachments' FROM changeset_action a
   WHERE a.state IS NULL OR a.state IN ('proposed', 'in_review', 'approved', 'held')
   UNION ALL
@@ -492,6 +511,7 @@ WITH refs(doc, path) AS (
   UNION ALL
   SELECT d.content, '$.content.attachments' FROM draft d
   WHERE d.sent_at IS NULL AND d.foreign_at IS NULL
+    AND (d.account_id, lower(trim(d.message_id_hdr, ' <>'))) IN (SELECT account_id, id FROM seen)
     AND d.account_id NOT IN (SELECT id FROM account WHERE state IN ('removing', 'removed'))
 ),
 arrays(doc, path) AS (

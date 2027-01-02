@@ -15,7 +15,7 @@ use crate::read::{check_limit, message_row, rfc3339};
 use crate::{Error, Result};
 
 /// One page of jobs, newest first.
-#[derive(Debug, Serialize)]
+#[derive(Debug, Default, Serialize)]
 pub struct JobPage {
     /// The job documents without `events`.
     pub jobs: Vec<Value>,
@@ -99,11 +99,30 @@ fn page_and_sessions(
     limit: u32,
     from: From,
 ) -> Result<JobPage> {
-    let mut jobs = match from {
+    let jobs = match from {
         From::Id(before) => iris_job::page_in(c, states, limit + 1, before),
         From::End(after) => iris_job::ended_in(c, limit + 1, after),
     }
     .map_err(job_error)?;
+    page_of(c, jobs, limit, from)
+}
+
+/// The jobs whose goal has the words of the FTS5 query `words`, newest first,
+/// in the transaction `c` of the caller. `next` only says that there are more:
+/// a search has no second page.
+pub(crate) fn matching(c: &Connection, words: &str, limit: u32) -> Result<JobPage> {
+    let jobs = iris_job::find_in(c, words, limit + 1).map_err(job_error)?;
+    page_of(c, jobs, limit, From::Id(None))
+}
+
+/// The page of `jobs`, which has one job more than `limit` when there are more. `from` says
+/// how `next` names the last job.
+fn page_of(
+    c: &Connection,
+    mut jobs: Vec<iris_job::Job>,
+    limit: u32,
+    from: From,
+) -> Result<JobPage> {
     let next = if jobs.len() > limit as usize {
         jobs.truncate(limit as usize);
         jobs.last().map(|j| match from {

@@ -120,9 +120,26 @@ parent changes in the mirror.
 `delta(token, folder, link)`:
 
 - With no link: `GET /me/mailFolders/{id}/messages/delta` with
-  `$select=id,conversationId,parentFolderId,categories,isRead,flag,isDraft,receivedDateTime,internetMessageId`
+  `$select=id,conversationId,parentFolderId,categories,isRead,flag,isDraft,receivedDateTime,createdDateTime,internetMessageId,webLink`
   and `Prefer: odata.maxpagesize=200`.
-- With a link: the stored `nextLink` or `deltaLink`, as it is.
+- With a link: the stored `nextLink` or `deltaLink`, as it is. Such a link
+  keeps the `$select` of its first request, so a new field needs a new
+  round. Migration 90 empties the cursor for `webLink`: the next sync lists
+  each folder one time, and downloads no mail again.
+
+`webLink` is the address that opens the message in Outlook on the web. The
+mirror keeps it in `message.web_link`, only when it starts with `https://`. A
+move can change it. So when Iris moves a mail, the old address goes before the
+call, in the transaction that starts it. The mirror gets the address of the answer
+or of the read after the move. If that read fails or Iris stops, the mirror has no
+address until the next sync. After a clear refusal, a new read of the mail gives
+the address of now, because another program can have moved the mail. If that read
+fails, the mirror has no address until Iris reads the mail again: after a change of
+the mail, or after the next move by Iris. The page then says to look in the mail
+app. An address that is no text counts as none. The page of the changes to check shows it
+(issue #1313). If Graph gives a message with no
+`webLink`, the mirror has no address, because the old one can be wrong after a
+move.
 
 A page gives a list of changes and one of two links:
 
@@ -198,7 +215,11 @@ rules:
   small. After the last page, the sync calls `after_left` for each ID, 64
   for each write: a message gives `Change::Added` with its labels now (a
   move), 404 gives `Change::Deleted`. This is the last state of the
-  message. The last page gives the new cursor. The sync stores all links
+  message. If Graph refuses the read of one message, the message is missing (spec 1
+  section 4.7), and its next try gives its state. In the hour before that try, the
+  sync does not read it here. A refused message that the mirror does not have is only
+  in the log: no round listed it, so it is gone or in a new folder, and the next
+  sync lists that folder. The last page gives the new cursor. The sync stores all links
   in one transaction after these reads.
 - `messages` with no label lists all mail of all folders, newest first:
   `GET /me/messages` with `$orderby=receivedDateTime desc`, so that the
@@ -424,7 +445,8 @@ section 4 on these rules:
   the apply reads the labels and never calls again (provider spec
   section 6). An error of the first write is the error of that write.
 - `trash` moves the message to `deleteditems`, only from the inbox or the
-  archive. `untrash` moves it to the inbox, only from `deleteditems`.
+  archive, and a draft also from `drafts`. `untrash` moves it to the inbox, or a
+  draft to `drafts`, only from `deleteditems`.
   Each move has `If-Match` on the etag of the check read (A17).
 - `create_label` gives a definite refusal: Iris makes no category,
   because a write of the master list needs `MailboxSettings.ReadWrite`,
@@ -550,7 +572,8 @@ not a label, and Iris moves messages only with `archive`, `inbox` and
 (with no `Categories/` prefix).
 
 Archive in Iris is a move to the well-known `archive` folder. Inbox is a
-move to `inbox`. Trash is a move to `deleteditems`.
+move to `inbox`. Trash is a move to `deleteditems`. The undo of the trash of a
+draft is a move to `drafts` (section 5.1).
 
 The system labels keep their fixed provider IDs (`INBOX`, `DRAFT`,
 `TRASH`, `SPAM`), so each caller that reads `provider_id = 'INBOX'` or
@@ -563,13 +586,16 @@ well-known folder (`INBOX` is `inbox`, `DRAFT` is `drafts`, `TRASH` is
 folder. The move guard reads this, not the label name.
 Iris moves a message with `archive`, `inbox` or `trash` only from
 `inbox` or `archive`. Such a verb on a message in any other folder
-(`deleteditems`, a user folder, `junkemail`, `sentitems`) gets a definite
+(`deleteditems`, a user folder, `junkemail`, `sentitems`, `drafts`) gets a definite
 refusal before any write. The undo of a `trash` (spec 2) is the only move
 out of `deleteditems`, and it goes back to the folder that the ledger
 `pre` labels name (`INBOX` for `inbox`, no `INBOX` for `archive`). Thus
 the mirror labels of spec 2 stay inverse pairs: the undo of `archive` is
 `inbox` and the reverse, both between the two folders, and a trash of an
-archived message goes back to `archive`. The read state, the flag and the
+archived message goes back to `archive`. A draft (`isDraft`) is the exception:
+`trash` moves it also from `drafts`, and its undo moves it back to `drafts`,
+whichever folder it was in (`docs/specs/2026-12-27-delete-a-draft.md`, section
+4). The read state, the flag and the
 categories are not moves, and work in each folder. R6-10 keeps the same rule for each folder provider.
 
 ### 7. Sign-in
@@ -602,7 +628,8 @@ categories are not moves, and work in each folder. R6-10 keeps the same rule for
   account does not start.
 - PKCE with S256 and a random `state`.
 - Redirect: `http://localhost:<port>/oauth/callback`. Microsoft ignores the
-  port of a `localhost` redirect (A9). The listener binds `127.0.0.1`.
+  port of a `localhost` redirect, and compares the path (A9). The listener
+  binds `127.0.0.1`.
 - A refresh gives a new refresh token (A11). The refresh returns it, and
   the caller seals it with the store secret box in place of the old one.
   Microsoft does not revoke the old token, so a crash between the refresh
@@ -735,8 +762,8 @@ Each assumption has the evidence of a Microsoft Learn page, read on
   Evidence: <https://learn.microsoft.com/en-us/graph/api/resources/mailfolder>.
 - A8. Error body `{"error":{"code","message"}}`. Evidence:
   <https://learn.microsoft.com/en-us/graph/errors>.
-- A9. A desktop app registers `http://localhost`; the port is ignored for a
-  `localhost` redirect. Evidence:
+- A9. A desktop app registers `http://localhost/oauth/callback`; the port is
+  ignored for a `localhost` redirect, and the path must match. Evidence:
   <https://learn.microsoft.com/en-us/entra/identity-platform/reply-url>.
 - A10. The token answer has `scope`; the app compares it with the request.
   Evidence: <https://learn.microsoft.com/en-us/entra/identity-platform/scopes-oidc>.

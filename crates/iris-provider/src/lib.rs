@@ -205,13 +205,16 @@ pub struct LabelledPage {
     pub next_page_token: Option<String>,
 }
 
-/// Only the ID and the labels of a message.
+/// Only the ID, the labels and the address of a message.
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct Minimal {
     pub id: String,
     #[serde(default)]
     pub label_ids: Vec<String>,
+    /// As in [`HistoryMessage`].
+    #[serde(default)]
+    pub web_link: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
@@ -238,6 +241,8 @@ pub struct RawMessage {
     pub internal_date: i64,
     /// The count of decoded bytes that went to the sink.
     pub size: u64,
+    /// As in [`HistoryMessage`].
+    pub web_link: Option<String>,
 }
 
 /// A message in a change record.
@@ -248,6 +253,10 @@ pub struct HistoryMessage {
     pub thread_id: String,
     #[serde(default)]
     pub label_ids: Vec<String>,
+    /// The address of the message on the web, from a provider that gives one (Outlook).
+    /// It can change when the message moves.
+    #[serde(default)]
+    pub web_link: Option<String>,
 }
 
 /// One change in a change record.
@@ -302,6 +311,9 @@ pub struct DraftRaw {
     pub message: MessageRef,
     /// The message, or `None` if it is larger than the limit of the provider.
     pub raw: Option<Vec<u8>>,
+    /// The draft is in the trash of the mailbox. The provider says so in the
+    /// same answer. If it does not say it, the read is an error.
+    pub trashed: bool,
 }
 
 /// One mail provider. `token` is the secret of the call: the provider does

@@ -50,7 +50,9 @@ fn content(store: &Store, id: &str) -> Result<Option<(String, Option<&'static st
     let found: Option<(Option<String>, bool, bool)> = store.read(|c| {
         Ok(c.query_row(
             concat!(
-                "SELECT m.content_sha256, ",
+                "SELECT ",
+                iris_store::content_sha!("m"),
+                ", ",
                 iris_store::hostile_mail!(),
                 ", ",
                 iris_store::may_be_hostile!(),

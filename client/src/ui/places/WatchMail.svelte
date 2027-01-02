@@ -16,7 +16,7 @@
   import type { Step } from "../parts/types";
   import { learn } from "../suspect.svelte.ts";
 
-  let { watch, message, done }: { watch: Watch; message: Summary; done: Step } = $props();
+  let { watch, others, message, done }: { watch: Watch; /** The other watches that this mail came for. */ others: Watch[]; message: Summary; done: Step } = $props();
   // svelte-ignore state_referenced_locally -- a page starts new for each watch, and its mail never changes.
   const mail = live<Message>(`messages/${message.id}`);
   // The mail was safe when it came. The person, the mail provider or a later check can say something else. So the page
@@ -47,7 +47,7 @@
     <p class="retry"><Btn label="Try again" act={() => void mail.again()} /></p>
   {/if}
   <p class="retry"><Way label="Open the mail" act={() => open(message.id)} /></p>
-  {#snippet aside()}<Facts facts={[{ name: "Watched for", value: watch.text }]} />{/snippet}
+  {#snippet aside()}<Facts facts={[{ name: "Watched for", value: watch.text }, ...(others.length ? [{ name: "And for", value: others.map((w) => w.text).join(", ") }] : [])]} />{/snippet}
 </Page>
 
 <style>

@@ -170,6 +170,9 @@ The steps after the exchange are those of the command, in this order:
    - A sign-in of an account that is there updates the row by its ID, and only while
      the account is not `removing` or `removed`. So a removal at the same time wins,
      and no account comes back.
+   - A sign-in with read access only never replaces one of Gmail that lets Iris change
+     mail. An older sign-in in another tab can end last, and then the entry fails with
+     that reason.
    - A new account makes a row only if no account has this address (a `removed` one
      does not count). If there is one, the entry fails with the ID of that account,
      and the page has a way to it. So "Add an account" never changes the access of an
@@ -186,6 +189,16 @@ account is saved. No answer and no error holds the password. The engine signs in
 time to check it, and then saves the account. Only one IMAP check runs at a time: a
 second one gets 409. The checks of the address, the server and the port are those of
 the command, and the connection has TLS always.
+
+A new sign-in of an account (each provider) ends the sync thread of the account, and
+the engine starts a new one with the new sign-in and a new connection. So a thread that
+waits for its next turn never uses the old connection again. A thread gets its secret
+from one function, and that function refuses the secret of another sign-in. So no step
+uses a new password on an old connection. A sync that runs at that
+moment ends first, on its old connection. The first copy of a mailbox can take hours,
+and it is the same mailbox, so a stop would only cost time. A server that does not
+answer ends the sync at the time-out of the connection (60 seconds for IMAP, 5 minutes
+for Google and Microsoft). The new sync starts a second or two after that end.
 
 ### 7. The page
 
@@ -250,10 +263,11 @@ Supported input of the callback: a query of at most 8 KiB with `state`, and `cod
 | The engine stops after the save and before the answer | The account is there. The page sees it in `GET /api/status`, and says that it is connected. | client test |
 | The person closes the page in the middle | The entry ends after 1 hour. A callback before that still saves the account, because the person said yes at the provider. | engine test |
 | More than 8 sign-ins | The oldest one that does not check goes away. | engine test |
+| Two sign-ins for one account, and the one with read access only ends last | Section 5, step 3. The one with write access stays. | engine test |
 | `iris account add` saves the same new mailbox while a new account of the page is at the provider | The page fails with the ID of the account, as for each other account that is there. The sign-in of the command stays. | engine test |
 | `iris account add` for an account that is there, while the page signs in to that account again | The last complete save counts: each write has a client and its token. | engine test |
 | A wrong password, a server that does not answer | A fixed text. Nothing saved. | engine test |
-| The answer of the IMAP call is lost | The page looks at the status: the account is there, or it is not. A second press is safe: it fails with the ID of the account, and the page shows that account. | client test |
+| The answer of the IMAP call is lost | The page looks at the status: the account is there, or it is not. A second press is safe: it fails with the ID of the account, also when the server does not answer now, and the page shows that account. | engine test, client test |
 
 ## Impact
 
@@ -344,8 +358,15 @@ check of issue #651 (Outlook), and of the next new sign-in at Google.
 
 ## Plan
 
-1. R6-72, engine: `Pending`, the list, the save, the calls and the callback.
-2. R6-72, client: the pages.
+Four PRs, in this order. Each one works alone, and the pages of today with their
+commands stay until the last one.
+
+1. R6-72, engine: the save (`iris-store`), the two IMAP calls, and the first sync at
+   once after a sign-in.
+2. R6-72, engine: `Pending` and `Reply` (`iris-auth`), and the base that the calls
+   need.
+3. R6-72, engine: the list, the calls under `/api/sign-ins` and the callback.
+4. R6-72, client: the pages for the three providers.
 
 ## Test plan
 

@@ -1,4 +1,4 @@
-import { access } from "./access.svelte.ts";
+import { access, folder } from "./access.svelte.ts";
 import { accountNames, addPage } from "./format";
 import { active, localDay } from "./measures";
 // The client reads the local API of the engine (crates/iris-api/README.md).
@@ -118,16 +118,21 @@ export type Brief = {
   declined?: number;
   /** What you set aside until a day (R6-41): the first 20 things, and the day of each change, job, new person, topic proposal, rule proposal and watch that is away, by ID. */
   later?: LaterPage & { away: Record<string, string> };
-  /** How many rows `you_owe`, `gate`, `conversations`, the notices of mails and the watches make together, with one row for each mail thread (issue 1257). An older engine leaves it out. */
+  /** How many rows `you_owe`, `gate`, `conversations`, the notices of mails and the watches make together. No thing about the thread of another row counts again (issue 1257). An older engine leaves it out. */
   waits?: number;
 };
 
-/** One decision of the person (R6-41, GET /api/decisions). `undo` is the POST that takes it back now. */
+/**
+ * One decision of the person (R6-41, GET /api/decisions). `undo` is the POST that takes it back now. `entry`: the ledger entry of an
+ * `item`. `rule`: the rule that an accept made, while it is active.
+ */
 export type Decided = {
   kind: "item" | "sender" | "change" | "topic" | "rule" | "watch" | "later";
   decision: string;
   id: string | null;
   title: string | null;
+  entry: string | null;
+  rule: number | null;
   at: string;
   count: number;
   until: string | null;
@@ -144,13 +149,13 @@ export type LaterPage = { count: number; things: LaterThing[]; next: string | nu
 export type Bundle = Section & { rule: number; name: string; takes: string };
 
 /** One sender at the stranger gate (spec 1 section 6.7): its count of items, and the newest 3. */
-/** A sender at the gate. `known_as`: the address of a person you know with the same name (issue #370). `latest`: the date of its newest mail (R6-41). `newest`: the mail that came last, for `seen` of Later. */
-export type GateSender = { id: string; address: string; name: string | null; known_as?: string | null; count: number; latest?: string | null; newest?: string | null; items: Item[] };
+/** A sender at the gate. `known_as`: the address of a person you know with the same name (issue #370). `latest`: the date of its newest mail (R6-41). `newest`: the mail that came last, for `seen` of Later. `decision`: the number of your newest answer. */
+export type GateSender = { id: string; address: string; name: string | null; known_as?: string | null; count: number; latest?: string | null; newest?: string | null; decision?: number | null; items: Item[] };
 export type GatePage = { count: number; senders: GateSender[]; next: string | null };
 /** GET /api/brief/bundle-{rule}: a part of a bundle. `takes`: as in `Bundle`, also for the letters after this part. `undo`: the changeset of its last Done, while the engine can take it back. */
 export type BundlePage = Page & { count: number; bundle: { name: string; takes: string; undo: string | null } };
-/** The sender row after an answer at the gate. `changed` is false when the sender had this answer already, for example from another window. */
-export type GateAnswer = { id: string; address: string; name: string | null; kind: string; decided_by: string | null; declined: boolean; changed?: boolean };
+/** The sender row after an answer at the gate. `decision`: the number of the newest answer, for `answerSender`. `changed` is false when the sender had this answer already, for example from another window. */
+export type GateAnswer = { id: string; address: string; name: string | null; kind: string; decided_by: string | null; declined: boolean; decision?: number | null; changed?: boolean };
 
 /** GET /api/senders/{id}: one sender for its page (R6-26). `answer` is null when the person has nothing to answer. `away`: it waits until this day. `mails`: the newest 5, oldest first. `newest`: the one that came last. `items`: the newest 3 of all forms. `letters`: the newest 4 things to read, also from a bundle. */
 export type OneSender = GateAnswer & { answer: "waiting" | "accepted" | "declined" | "trusted" | null; away?: { until: string | null; record: number } | null; known_as: string | null; count: number; first: string | null; mails: string[]; newest: string | null; items: Item[]; letters: Item[] };
@@ -164,13 +169,19 @@ export type Account = {
   sync: { kind: string; step: number | null } | null;
   /** `after_failure`: the sync before this one failed or stopped. An older engine leaves it out. */
   last_sync: { kind: string; started: string; ended: string | null; result: string | null; after_failure?: boolean } | null;
+  /** The mails of this account. An older engine leaves it out. */
+  messages?: Counts;
 };
+
+/** `missing`: the mails that are at the provider and that Iris does not have. In a first copy, the ones to come. */
+export type Counts = { total: number; fetched: number; understood: number; gone: number; missing?: number };
 
 export type Status = {
   /** "observe" in release 1: Iris applies nothing. */
   mode?: string;
   accounts: Account[];
-  messages: { total: number; fetched: number; understood: number; gone: number };
+  /** The mails of all accounts together. */
+  messages: Counts;
   /** False when no model is set: only the fixed rules read the mail. An older engine leaves it out. */
   model?: boolean;
   /** The live messages that wait for a model or a budget. Drafts and gone mail never count. An older engine leaves it out. */
@@ -183,6 +194,8 @@ export type Status = {
   model_retry_at?: string;
   /** True from a failed call of the model until a call works, or until a new key or a new model, also after the wait. */
   model_fails?: boolean;
+  /** The part of a command that names the data folder of this engine: `--data /srv/iris`. Null for the usual folder. */
+  data?: string | null;
 };
 
 /** A rule of policy.toml (spec 2 section 6.2). `when` holds only the conditions that the rule sets. */
@@ -225,6 +238,8 @@ export type Policy = {
 };
 
 // `next` goes back unchanged as `before=` (a form list) or `after=` (a brief section, an opaque cursor). Null on the last page.
+/** GET /api/lists/{name}: a full list of Find. `shelves`: the first things of each shelf, in their order. `bundles` and `grouped`: only of `reading`, the bundles of the brief, and a text that changes when a letter goes into one or leaves it. */
+export type FullList = Omit<Page, "items" | "next" | "mailed"> & { shelves: { name: string; items: Item[] }[]; mailed: Record<string, string>; bundles?: Bundle[]; grouped?: string };
 export type Page = { items: Item[]; next: string | null; duplicates?: Record<string, string[]>; mailed?: Record<string, string> };
 
 export type Address = { name?: string | null; address?: string | null };
@@ -303,8 +318,11 @@ export type Action = {
 
 /** A part of a draft text, with the draft flags that its words gave (card R4-07). `source` is the mail of copied text. */
 export type Part = { text: string; flags?: string[]; source?: string };
-/** A recipient of a draft, with the flag `new_recipient` if the owner never wrote to the address. */
-export type Recipient = { address: string; flags?: string[] };
+/**
+ * A recipient of a draft, with the flag `new_recipient` if the owner never wrote to the address. `like`: the address that it can stand
+ * for by mistake, next to a flag only.
+ */
+export type Recipient = { address: string; flags?: string[]; like?: string };
 /** A file of a draft, as the review and the outbox show it. */
 export type FileView = { name: string; type: string; size: number };
 /** A file in the attachment folder of the engine (POST /api/attachments), with its name and type for a draft. */
@@ -434,14 +452,16 @@ export type LedgerMessage = ListedMail & {
   can_undo: boolean;
 };
 
-/** GET /api/ledger/{id}/unknown: a message that Iris could not confirm. `gmail` is the way to it at Gmail, or null for another provider. */
-export type LedgerUnknown = { messages: (ListedMail & { gmail: { account: string; thread: string } | null })[]; next: string | null };
+/** GET /api/ledger/{id}/unknown: a message that Iris could not confirm. `gmail` is the way to it at Gmail, and `outlook` its address at Outlook, or null for another provider. IMAP has none. */
+export type LedgerUnknown = { messages: (ListedMail & { gmail: { account: string; thread: string } | null; outlook?: string | null })[]; next: string | null };
 
 export type LedgerMessages = { messages: LedgerMessage[]; next: string | null };
 
 /** `count` is the count of all such actions, not only of this page. */
 export type HandledPage = { count: number; actions: HandledAction[]; next: string | null };
 
+/** The account of a mail that waits. `state`: why no mail leaves from it now, or null. */
+export type MailAccount = { address: string; state: "read_only" | "needs_sign_in" | null };
 /** One send in the outbox (GET /api/outbox): approved or held, with the words of its draft. */
 export type OutboxSend = {
   draft: string;
@@ -458,9 +478,14 @@ export type OutboxSend = {
   subject?: string;
   /** The provider ("gmail" or "outlook") whose Bcc check keeps the send held, or null. An older engine leaves it out. */
   bcc_check?: string | null;
+  account?: MailAccount | null;
 };
 /** GET /api/outbox: the send switch and each send that waits. Only `iris sending on|off` changes the switch. */
 export type Outbox = { sending: { on: boolean; since: string | null }; count: number; sends: OutboxSend[]; next: string | null };
+
+/** A mail that stopped or left (GET /api/outbox/ended). `at`: when. `reason` and `left` are the ones of a stopped write. */
+export type EndedMail = { draft: string; at: string; readable: boolean; to?: string[]; cc?: string[]; bcc?: string[]; subject?: string; attachments?: FileView[]; reason?: string; left?: "yes" | "maybe" };
+export type EndedPage = { mails: EndedMail[]; next: string | null };
 
 /** GET /api/people: a person that you know. The name can be missing. */
 export type Known = { address: string; name: string | null };
@@ -470,21 +495,25 @@ export const NO_ANSWER = "Iris began to send it and got no answer. Look for it i
 
 /**
  * Why no press can change this draft now, or undefined while one can. No argument: the engine does not have the draft
- * (404). `see`: its mail is on its way or can have left, so no new mail starts from its words.
+ * (404). `see`: its mail is on its way or can have left, so no new mail starts from its words. `next`: the draft that took
+ * its place. `soon`: this can end by itself, so a page looks again. `idle`: nothing sends this draft, so the page
+ * offers to delete it, and the engine decides. `trashed`: it is in the trash.
  */
-export function shutBy(draft?: Pick<DraftContent, "change" | "send" | "newer_mail">): { why: string; see: "" | WriteState["state"] } | undefined {
+export function shutBy(draft?: Pick<DraftContent, "change" | "send" | "newer_mail" | "next" | "trashed">): { why: string; see: "" | WriteState["state"]; next?: string; soon?: boolean; idle?: boolean; trashed?: boolean } | undefined {
   if (!draft) return { why: "Iris does not have this draft any more. It changed in your mail program, or its account is not in Iris any more.", see: "" };
   if (draft.change) return undefined;
-  if (draft.newer_mail) return { why: "A new mail came into this conversation, so Iris cannot send this draft.", see: "" };
+  if (draft.trashed) return { why: "This draft is in the trash of your mailbox.", see: "", soon: true, trashed: true };
+  if (draft.next) return { why: "A newer mail has the words of this draft, so Iris does not send this one.", see: "", next: draft.next };
+  if (draft.newer_mail) return { why: "A new mail came into this conversation, so Iris cannot send this draft.", see: "", idle: true };
   const { send } = draft;
   if (send?.state === "sent") return { why: "This draft left already, from another place.", see: "sent" };
   // The person sent it from Gmail, so Iris has no record of a send.
   if (send?.state === "stopped" && send.left === "yes") return { why: "This draft left already. Look for it in your sent mail.", see: "stopped" };
   if (send?.state === "stopped" && send.left) return { why: "Iris does not know if this draft left. Look for it in your sent mail.", see: "stopped" };
-  if (send?.state === "saving") return { why: "Iris saves this draft now, from another place. In a moment it waits in the Outbox.", see: "saving" };
+  if (send?.state === "saving") return { why: "Iris saves this draft now, from another place. In a moment it waits in the Outbox.", see: "saving", soon: true };
   if (send?.state === "review") return { why: "This draft waits for your yes.", see: "review" };
   if (send?.state === "waiting") return { why: "This draft is on its way, from another place.", see: "waiting" };
-  return { why: "Iris cannot change this draft now.", see: "" };
+  return { why: "Iris cannot change this draft now.", see: "", idle: true };
 }
 
 /** The session storage place of a form of the write view: a draft link (`d-N`), a reply (`t-N`) or `new`. */
@@ -530,20 +559,26 @@ export type ReplyStart = {
     to: string | null;
     you: boolean;
     hostile: boolean;
+    /** It came after newer mails, and since the last Done or Later of this conversation (issue 1367). It can be older than the newest 20. */
+    late?: true;
+    /** Iris does not have its text yet, and gets it later. */
+    reading?: true;
     text: string | null;
     cut: boolean;
   }[];
-  /** The count of the older mails that `conversation` leaves out. */
+  /** The count of the mails that `conversation` leaves out. */
   earlier: number;
+  /** The last mail before the ones that can be `late`. The page gives it back when it reads again. */
+  since?: string;
 };
 
 /** GET /api/write/{cs}: the state of one press of Send (write spec, section 4). */
 export type WriteState =
   | { state: "saving"; /** The changeset to withdraw, in the answer of `drafts/d-N`. */ write?: string }
-  | { state: "waiting"; draft: string; sending: boolean; bcc_check?: string | null; leaves_at: string | null }
+  | { state: "waiting"; draft: string; sending: boolean; bcc_check?: string | null; account?: MailAccount | null; leaves_at: string | null }
   | { state: "review"; draft: string; reason: string | null }
   | { state: "sent"; draft: string }
-  | { state: "stopped"; reason: string; draft: string | null; change?: "update" | "new" | null; newer_mail?: boolean; left?: "yes" | "maybe" };
+  | { state: "stopped"; reason: string; draft: string | null; change?: "update" | "new" | null; newer_mail?: boolean; next?: string; left?: "yes" | "maybe" };
 
 /**
  * GET /api/drafts/{id}: the content of a draft, for the form of "Change and
@@ -563,6 +598,10 @@ export type DraftContent = {
   change: "update" | "new" | null;
   /** Present (true) only when a newer mail in the thread of a reply stops the change. */
   newer_mail?: boolean;
+  /** The newest draft that has these words now. This one does not change any more. */
+  next?: string;
+  /** Present (true) only while the draft is in the trash of the mailbox, or on its way there. */
+  trashed?: boolean;
   /** The state of the newest send of this draft, or null. */
   send?: WriteState | null;
   /** The version of these words. A press on Send names it, and the engine takes the press only while the draft has this version. */
@@ -642,11 +681,38 @@ export type JobDetail = {
 /** What reads the mail (GET /api/model), and what the jobs of Iris use. */
 export type ModelSetting = { model: { provider: "anthropic" | "local"; has_key: boolean } | null; jobs: { model: string; limit_usd: string } };
 
-export const SIGN_IN = "Sign in: run iris open in Terminal.";
-export const SIGN_IN_FAILED = "This sign-in address was used, ended or is not valid. Run iris open in Terminal for a new address.";
+// Why Iris cannot answer. The band has the command for each of them (`ui/trouble.ts`). A page can show these words after another
+// read worked, so no command is in them: it would not have the folder of this engine.
+export const SIGN_IN = "This browser is not signed in to Iris.";
+export const SIGN_IN_FAILED = "This sign-in address was used, ended or is not valid.";
 export const NOT_COPIED = "Iris has not copied the original of this mail yet. Try again after the copy of the mailbox.";
 export const SIGN_IN_RETRY = "The engine of Iris could not sign you in. Load this page again to try again.";
-export const UNREACHABLE = "Iris cannot reach its engine. Start it with iris service install, then run iris open.";
+export const UNREACHABLE = "Iris did not answer.";
+
+/**
+ * The most time for the sign-in and for a read of JSON. The engine reads it from its store, and no model works for it, so
+ * mostly it is there in less than a second. After this time the engine does not answer (issue 1272). A write, a question to
+ * a model and a download have no limit here: each of them can take longer. Only a write through `quick` has this limit.
+ */
+export const LIMIT = 20_000;
+/** The most time for a change for which the engine asks a mail provider first. The engine waits 30 to 60 seconds for each answer of it. */
+export const FAR = 180_000;
+/** `work` with this limit. It ends all requests that have the signal. */
+async function within<T>(work: (signal: AbortSignal) => Promise<T>, limit = LIMIT): Promise<T> {
+  const stop = new AbortController();
+  const timer = setTimeout(() => stop.abort(), limit);
+  try {
+    return await work(stop.signal);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * The JSON of an answer. The first part of an answer can come, and the rest never: the time is over, the connection
+ * breaks, or the text ends too early. That is no answer. An error whose text came, but is no JSON, gives null: its status says enough.
+ */
+const whole = (response: Response): Promise<any> => response.json().catch((e) => (response.ok || !(e instanceof SyntaxError) ? fail(UNREACHABLE) : null));
 
 /** The text that a view shows for an error: "" when App.svelte shows it already as the access state. */
 export function own(error: unknown): string {
@@ -727,23 +793,25 @@ export function signIn(
   const code = fromAddress ?? quiet(() => store?.getItem(CODE));
   if (!loc || !code) return Promise.resolve();
   if (fromAddress) quiet(() => store?.setItem(CODE, fromAddress));
-  ready = (async () => {
+  ready = within(async (signal) => {
     // No answer keeps the code for the next try (a reload).
     const response = await fetch("/api/session", {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ code }),
+      signal,
     }).catch(() => fail(UNREACHABLE));
     // The engine answered: it used the code or refused it. After a server error, keep it for a reload.
     if (response.status >= 500) fail(SIGN_IN_RETRY);
+    // An answer that stops before its end keeps the code too: only the next try can say if the engine used it.
+    const body = response.ok ? await whole(response) : null;
     quiet(() => store?.removeItem(CODE));
-    const body = await response.json().catch(() => null);
-    if (!response.ok || typeof body?.token !== "string") fail(SIGN_IN_FAILED);
+    if (typeof body?.token !== "string") fail(SIGN_IN_FAILED);
     token = body.token;
     access.problem = "";
     // With no storage, the token works until the page closes.
     quiet(() => store?.setItem(KEY, body.token));
-  })();
+  });
   return ready;
 }
 /**
@@ -771,7 +839,7 @@ const KEEPALIVE_MAX = 60 * 1024;
 const keepable = (json: string) => new TextEncoder().encode(json).length <= KEEPALIVE_MAX;
 
 // Each request of each view goes through here, so the access state covers every path.
-async function call(path: string, accept: string, body?: unknown): Promise<Response> {
+async function call(path: string, accept: string, body?: unknown, signal?: AbortSignal): Promise<Response> {
   // A failed sign-in does not stop a token that this page has from an earlier sign-in.
   const signInError = await ready.then(() => null, (e: Error) => e);
   const headers: Record<string, string> = { accept };
@@ -787,10 +855,10 @@ async function call(path: string, accept: string, body?: unknown): Promise<Respo
     file
       ? { method: "POST", headers: { ...headers, "content-type": "application/octet-stream" }, body: file }
       : json === undefined
-        ? { headers }
+        ? { headers, signal }
         : // keepalive: a POST that starts as the page closes still reaches the engine.
           // A browser refuses a keepalive body over 64 KiB, so a larger body (a long mail) goes without it.
-          { method: "POST", keepalive: keepable(json), headers: { ...headers, "content-type": "application/json" }, body: json };
+          { method: "POST", signal, keepalive: keepable(json), headers: { ...headers, "content-type": "application/json" }, body: json };
   const response = await fetch(`/api/${path}`, init).catch(() => fail(UNREACHABLE));
   if (response.status === 401) {
     // The engine does not know the token (for example after a restart of iris serve).
@@ -799,7 +867,7 @@ async function call(path: string, accept: string, body?: unknown): Promise<Respo
       token = null;
       quiet(() => session()?.removeItem(KEY));
     }
-    if (token) return call(path, accept, body);
+    if (token) return call(path, accept, body, signal);
     fail(signInError?.message ?? SIGN_IN, 401);
   }
   access.problem = "";
@@ -813,8 +881,10 @@ export async function get<T>(path: string): Promise<T> {
 }
 
 async function getJson<T>(path: string): Promise<T> {
-  const response = await call(path, "application/json");
-  const body = await response.json().catch(() => null);
+  const [response, body] = await within(async (signal) => {
+    const response = await call(path, "application/json", undefined, signal);
+    return [response, await whole(response)];
+  });
   // The status goes with the error, so that a caller can tell a 404 from other failures.
   if (!response.ok) throw Object.assign(new Error(body?.error ?? `The engine answered ${response.status}.`), { status: response.status });
   return body as T;
@@ -837,6 +907,7 @@ function takeStatus(n: number, s: Status): boolean {
   access.accounts = accountNames(accounts);
   access.zone = s.time_zone ?? null;
   access.looks = s.mode === "observe";
+  folder(s.data ?? "");
   return true;
 }
 
@@ -889,6 +960,19 @@ export async function post<T>(path: string, body: unknown): Promise<T> {
   const response = await call(path, "application/json", body);
   const answer = await response.json().catch(() => null);
   // The body goes with the error too: a 409 of a start names the open job.
+  if (!response.ok) throw Object.assign(new Error(answer?.error ?? `The engine answered ${response.status}.`), { status: response.status, body: answer });
+  return answer as T;
+}
+
+/**
+ * A change with a time limit: that of a read, for a change that the engine only writes to its store. After the limit, or with
+ * a cut answer, it throws UNREACHABLE (`silence`): the engine can have the change.
+ */
+export async function quick<T>(path: string, body: unknown, limit = LIMIT): Promise<T> {
+  const [response, answer] = await within(async (signal) => {
+    const response = await call(path, "application/json", body, signal);
+    return [response, await whole(response)];
+  }, limit);
   if (!response.ok) throw Object.assign(new Error(answer?.error ?? `The engine answered ${response.status}.`), { status: response.status, body: answer });
   return answer as T;
 }
@@ -970,7 +1054,8 @@ export function releaseMessage(id: string, verb: "release" | "unrelease"): Promi
   return post<Message>(`messages/${encodeURIComponent(id)}/${verb}`, {});
 }
 
-/** `was`: the answer that the person saw. The engine refuses this one when the sender has another answer since then, for example from another window. */
-export function answerSender(id: string, answer: "accept" | "decline" | "reopen" | "trust", was?: "waiting" | "accepted" | "declined" | "trusted"): Promise<GateAnswer> {
-  return post<GateAnswer>(`senders/${encodeURIComponent(id)}/${answer}${was ? `?was=${was}` : ""}`, {});
+/** `was`: the answer that the person saw. The engine refuses this one when the sender has another answer since then, for example from another window. `decision`: the number of the answer that the person takes back, so that Undo never takes back the same answer of another window. */
+export function answerSender(id: string, answer: "accept" | "decline" | "reopen" | "trust", was?: "waiting" | "accepted" | "declined" | "trusted", decision?: number | null): Promise<GateAnswer> {
+  const saw = [was && `was=${was}`, decision && `decision=${decision}`].filter(Boolean).join("&");
+  return post<GateAnswer>(`senders/${encodeURIComponent(id)}/${answer}${saw && `?${saw}`}`, {});
 }

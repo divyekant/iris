@@ -179,8 +179,10 @@ pub fn notice(store: &Store, id: &str) -> Result<Option<OneNotice>> {
 }
 
 /// Takes back [`notice_done`]. Gives the notice, or `None` as [`notice`] does.
+/// [`Error::Conflict`] when its watches would wait again and 100 watches wait already.
 pub fn notice_reopen(store: &Store, id: &str) -> Result<Option<OneNotice>> {
-    if !iris_policy::notice::reopen(store, row(id)?)? {
+    let there = iris_policy::notice::reopen(store, row(id)?);
+    if !there.map_err(crate::watch::refused)? {
         return Ok(None);
     }
     notice(store, id)
@@ -193,7 +195,14 @@ fn row(id: &str) -> Result<i64> {
     }
 }
 
-/// Marks a notice done by its `n-` ID. Gives false if there is no such notice.
-pub fn notice_done(store: &Store, id: &str, now_ms: i64) -> Result<Option<bool>> {
-    Ok(iris_policy::notice::done(store, row(id)?, now_ms)?)
+/// Marks a notice done by its `n-` ID, with each watch of its mail. Gives the IDs of what
+/// this call ended, or `None` if there is no such notice.
+pub fn notice_done(store: &Store, id: &str, now_ms: i64) -> Result<Option<Vec<String>>> {
+    Ok(iris_policy::notice::done(store, row(id)?, now_ms)?.map(ids))
+}
+
+/// The ID of each thing that an answer of the person ended.
+pub(crate) fn ids(ended: Vec<(Kind, i64)>) -> Vec<String> {
+    let id = |(kind, row)| format_id(kind, row);
+    ended.into_iter().map(id).collect()
 }

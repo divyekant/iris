@@ -9,7 +9,6 @@
   import Mine from "../parts/Mine.svelte";
   import Page from "../parts/Page.svelte";
   import type { Bar } from "../parts/types";
-  import { nextOf } from "../reply.svelte.ts";
   import { Sending, whereabouts } from "../sending.svelte.ts";
   import Stopped from "./Stopped.svelte";
 
@@ -28,12 +27,10 @@
   let bar = $state.raw<Bar>();
   let again = $state("");
   /** Another mail has these words now. A press on Send here would send them a second time. */
-  // svelte-ignore state_referenced_locally
-  const went = nextOf(id);
-  const later = $derived(mail.going || mail.left ? "" : went);
+  const later = $derived(mail.going || mail.left || data?.trashed ? "" : (data?.next ?? ""));
   // From the press on, the mail of `Stopped` is the one that shows. The Outbox knows it a moment later.
   const own = $derived((!!data?.change && !later) || !!again);
-  const line = $derived(again || (!data ? "" : later ? "A newer mail has these words" : data.send ? whereabouts(mail, halt.why) : "This mail is a draft"));
+  const line = $derived(again || (!data ? "" : data.trashed ? "This draft is in the trash of your mailbox" : later ? "A newer mail has these words" : data.send ? whereabouts(mail, halt.why) : "This mail is a draft"));
   const closed = $derived(data && !data.change && (!data.send || (mail.state.state === "stopped" && !mail.left)) && !again);
   /** The engine does not have it, or not any more: an older answer says nothing about the mail of now. */
   const lost = $derived(!!kept.error && (!data || kept.status === 404) && !again);
@@ -53,11 +50,11 @@
   <Page title="Iris cannot open this mail." voice line={kept.status === 404 ? "It changed in your mail program, or its account is not in Iris any more." : kept.error} bar={next} />
 {:else if data}
   <Page title={data.subject || "No subject"} face={{ text: "Y" }} {line} bar={next}>
-    {#if own}<Stopped draft={data} {every} bind:bar bind:line={again} />{:else if data.send && !later}
+    {#if own}<Stopped draft={data} {every} bind:bar bind:line={again} />{:else if data.send && !later && !data.trashed}
       {#each flags as flag (flag)}<p class="box look">{FLAGS[flag] ?? flag}</p>{/each}
       <Leaves reply={mail} />
     {:else}
-      <Mine title="Your {mail.kind} to {mail.names(data.to)}" note={later ? "This one does not leave." : data.newer_mail ? "A new mail came into its conversation, so Iris cannot send this one." : "Iris cannot send this draft now."} text={data.body} />
+      <Mine title="Your {mail.kind} to {mail.names(data.to)}" note={later || data.trashed ? "This one does not leave." : data.newer_mail ? "A new mail came into its conversation, so Iris cannot send this one." : "Iris cannot send this draft now."} text={data.body} />
     {/if}
   </Page>
 {/if}

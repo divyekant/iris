@@ -77,7 +77,7 @@ fn set(s: &Store, raw: &[u8]) {
     let sha = s.put_content(raw).unwrap();
     sql(
         s,
-        &format!("UPDATE message SET content_sha256 = '{sha}' WHERE id = 1"),
+        &format!("UPDATE message SET content_sha256 = '{sha}', fetched_at = 1 WHERE id = 1"),
     );
 }
 
@@ -157,6 +157,34 @@ async fn lists_and_downloads_each_file() {
         let (code, _, _) = get(&s, &format!("/api/messages/{path}")).await;
         assert_eq!(code.as_u16(), want, "{path}");
     }
+}
+
+/// The state after verify finds a damaged content file and cannot fetch the
+/// mail again (spec 1 section 4.8): the mail is not fetched, and it keeps its
+/// hash. No read gives a byte of the damaged file. A new fetch ends this.
+#[tokio::test]
+async fn a_mail_that_is_not_fetched_gives_no_byte_of_its_old_file() {
+    let (_dir, s) = store("missing");
+    let l = list(&s).await;
+    let paths = [
+        "/api/messages/m-1/raw".to_string(),
+        "/api/messages/m-1/files".to_string(),
+        uri(&l, "0"),
+    ];
+    let codes = async |s: &Arc<Store>| {
+        let mut codes = Vec::new();
+        for p in &paths {
+            codes.push(get(s, p).await.0.as_u16());
+        }
+        codes
+    };
+    assert_eq!(codes(&s).await, [200, 200, 200]);
+
+    sql(&s, "UPDATE message SET fetched_at = NULL WHERE id = 1");
+    assert_eq!(codes(&s).await, [404, 409, 409]);
+
+    set(&s, mail().as_bytes());
+    assert_eq!(codes(&s).await, [200, 200, 200]);
 }
 
 /// Hostile mail, in each way that Iris knows, gives no byte of a file. After

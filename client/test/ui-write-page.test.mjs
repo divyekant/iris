@@ -1,7 +1,7 @@
 // The page "Write" of Iris in headless Chromium, on the phone and the desktop.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { DESKTOP, misfits, PHONE, serve } from "./ui-page.mjs";
+import { DESKTOP, held, misfits, PHONE, serve } from "./ui-page.mjs";
 
 const { start } = await serve("ui-write");
 const button = (page, name) => page.getByRole("button", { name, exact: true });
@@ -51,7 +51,7 @@ for (const [name, options] of [["desktop", DESKTOP], ["phone", PHONE], ["small p
     assert.equal(mails.length, 0);
     await button(page, "Remove dana@").click();
     await button(page, "Send").click();
-    const check = page.getByText("You never wrote to sam@new.example and a-very-long-name-of-a-person.and-more@a-long-name.of-a-company.example. If this is right, press Send again.");
+    const check = page.getByText("You never wrote to sam@new.example and a-very-long-name-of-a-person.and-more@a-long-name.of-a-company.example. sam@new.example looks like sam@northwind.example. If this is right, press Send again.");
     await check.waitFor();
     const bar = async () => (await page.locator(small ? ".dock" : ".answers").boundingBox()).y;
     const { y, height } = await check.boundingBox();
@@ -107,3 +107,67 @@ for (const [name, options] of [["desktop", DESKTOP], ["phone", PHONE]]) {
     await page.close();
   });
 }
+
+test("a mail that came late with an old date is open on the page of a reply too, and says why", async () => {
+  const page = await start(DESKTOP, "#/settings");
+  let danger = false;
+  await page.route("**/api/threads/t-8841/reply*", async (route) => {
+    const body = await (await route.fetch()).json();
+    const mail = { ...body.conversation[0], hostile: false, you: false };
+    const conversation = [{ ...mail, id: "m-300", text: "The late words", late: true, hostile: danger }, ...Array.from({ length: 9 }, (_, i) => ({ ...mail, id: `m-${200 + i}`, text: `Mail ${i + 1}` }))];
+    await route.fulfill({ json: { ...body, conversation } });
+  });
+  const why = page.getByText("This mail came later than its date says.");
+  await page.evaluate(() => (location.hash = "#/brief/write/t-8841"));
+  await button(page, "Show 6 older mails").waitFor();
+  await page.locator('[data-mail="m-300"]').getByText("The late words").waitFor();
+  assert.equal(await why.count(), 1);
+  // A dangerous mail does not open by itself.
+  danger = true;
+  await page.reload();
+  await button(page, "Show 7 older mails").waitFor();
+  assert.equal(await why.count(), 0);
+  await page.close();
+});
+
+for (const [name, options] of [["desktop", DESKTOP], ["phone", PHONE], ["small phone", SMALL]]) {
+  test(`${name}: Delete draft closes the page, and Undo brings the draft back`, async () => {
+    const page = await start(options, "#/activity/outbox", undefined, "apply");
+    const row = page.getByText("To lena@northwnd.example");
+    await row.click();
+    // The page of the mail in the Outbox is under the draft. Both close with the delete.
+    await button(page, "Edit").first().click();
+    await line(page, "body").waitFor();
+    assert.deepEqual(await misfits(page), []);
+    await button(page, "Delete draft").click();
+    await page.getByText("The draft is in the trash of your mailbox").waitFor();
+    await page.waitForFunction(() => location.hash === "#/activity/outbox");
+    await row.waitFor({ state: "detached" });
+    assert.deepEqual(await misfits(page), []);
+    await button(page, "Undo").click();
+    await page.getByText("The draft comes back").waitFor();
+    await row.waitFor();
+    assert.deepEqual(page.errors, []);
+    await page.close();
+  });
+}
+
+test("the person can write while the draft goes to the trash, and these words stay", async () => {
+  const page = await start(DESKTOP, "#/activity/outbox", undefined, "apply");
+  await page.getByText("To lena@northwnd.example").click();
+  await button(page, "Edit").first().click();
+  await line(page, "body").waitFor();
+  let answer;
+  const waits = new Promise((done) => (answer = done));
+  await page.route("**/api/drafts/*/delete", async (route) => (await held(waits), route.continue()));
+  const asked = page.waitForRequest("**/api/drafts/*/delete");
+  await button(page, "Delete draft").click();
+  await asked;
+  await line(page, "body").click();
+  await page.keyboard.type("My own words. ");
+  answer();
+  await page.getByText("This draft is in the trash of your mailbox. Your words here did not leave.").waitFor();
+  assert.equal(await page.getByText(/My own words\. /).count(), 1);
+  assert.deepEqual(page.errors, []);
+  await page.close();
+});

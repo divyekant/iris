@@ -444,6 +444,8 @@ fn a_new_category_of_an_unlisted_message_reaches_the_mirror() {
         labels.contains(&"category:Other app".to_string()),
         "{labels:?}"
     );
+    // The address is the one of the new folder too (issue 1313).
+    assert_eq!(web_links(&store), addresses(&fake));
     assert_same(&fake, &store, account);
 }
 
@@ -483,6 +485,7 @@ fn an_expired_link_starts_a_full_resync() {
     assert!(s.resync, "a full resync");
     assert!(row(&store, &deleted).1.is_some(), "the delete");
     assert!(row(&store, &moved).1.is_none(), "the move");
+    assert_eq!(web_links(&store), addresses(&fake));
     assert_same(&fake, &store, account);
 }
 
@@ -493,4 +496,173 @@ fn a_second_sync_with_no_change_changes_nothing() {
     let s = sync(&store, &outlook(&fake), account, TOKEN).unwrap();
     assert_eq!((s.fetched, s.gone, s.failed, s.resync), (0, 0, 0, false));
     assert_eq!(mirror_state(&store), before);
+}
+
+/// The address that Outlook gives for each message now.
+fn addresses(fake: &FakeGraph) -> BTreeMap<String, Option<String>> {
+    let at = |(id, folder)| {
+        let link = format!("https://outlook.example/owa/?ItemID={id}-{folder}");
+        (id, Some(link))
+    };
+    fake.messages().into_iter().map(at).collect()
+}
+
+/// The address of each message that the mailbox has, in the mirror.
+fn web_links(store: &Store) -> BTreeMap<String, Option<String>> {
+    store
+        .read(|c| {
+            let mut st =
+                c.prepare("SELECT provider_id, web_link FROM message WHERE gone_at IS NULL")?;
+            let rows = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
+            Ok(rows.collect::<Result<_, _>>()?)
+        })
+        .unwrap()
+}
+
+/// Issue 1313: each mail has the address that Outlook gives now, also after a move, and also
+/// a mail that an older Iris stored with no address (migration 90 empties the cursor).
+#[test]
+fn each_mail_has_its_address_in_outlook() {
+    let (fake, store, account) = synced("o-address", 35, 120);
+    let truth = || addresses(&fake);
+    assert_eq!(web_links(&store), truth(), "the first sync");
+
+    let moved = one_in(&fake, "F-inbox", 0);
+    assert!(fake.move_message(&moved, "F-archive"));
+    sync(&store, &outlook(&fake), account, TOKEN).unwrap();
+    assert_eq!(web_links(&store), truth(), "after a move");
+    // Graph gives no address of the new folder: the old one is wrong.
+    fake.hide_web_links(true);
+    assert!(fake.move_message(&moved, "F-inbox"));
+    sync(&store, &outlook(&fake), account, TOKEN).unwrap();
+    assert_eq!(web_links(&store)[&moved], None);
+    fake.hide_web_links(false);
+    assert!(fake.move_message(&moved, "F-archive"));
+    sync(&store, &outlook(&fake), account, TOKEN).unwrap();
+    assert_eq!(web_links(&store), truth(), "after the next move");
+
+    // A store of an older Iris: no column, and the delta links that do not ask for the address.
+    store
+        .write(|tx| {
+            Ok(tx.execute_batch(
+                "ALTER TABLE message DROP COLUMN web_link; PRAGMA user_version = 89;",
+            )?)
+        })
+        .unwrap();
+    let dir = store.dir().to_path_buf();
+    drop(store);
+    let store = Store::open(&dir).unwrap();
+    assert!(web_links(&store).values().all(Option::is_none));
+    let asked = fake.requests().len();
+    let s = sync(&store, &outlook(&fake), account, TOKEN).unwrap();
+    assert_eq!((s.fetched, s.gone, s.failed, s.resync), (0, 0, 0, false));
+    assert_eq!(web_links(&store), truth(), "after the migration");
+    let raw = |r: &&String| r.contains("$value");
+    assert_eq!(fake.requests()[asked..].iter().filter(raw).count(), 0);
+    assert_same(&fake, &store, account);
+}
+
+/// Issue #1350: the cursor after a full list holds the delta links, so a
+/// sync with no change names no missing message. Only the try of each hour
+/// asks for it.
+#[test]
+fn a_missing_message_is_asked_for_at_most_one_time_in_an_hour() {
+    let (fake, store, account) = synced("o-missing", 35, 30);
+    let id = one_in(&fake, "F-inbox", 0);
+    let now = std::time::UNIX_EPOCH.elapsed().unwrap().as_millis() as i64;
+    let tried = |ago: i64| {
+        store
+            .write(|tx| {
+                tx.execute(
+                    "UPDATE message SET fetched_at = NULL WHERE provider_id = ?1",
+                    [&id],
+                )?;
+                tx.execute(
+                    "INSERT INTO missing_try(message_id, tried_at)
+                     SELECT id, ?2 FROM message WHERE provider_id = ?1
+                     ON CONFLICT DO UPDATE SET tried_at = excluded.tried_at",
+                    (&id, now - ago),
+                )?;
+                Ok(())
+            })
+            .unwrap()
+    };
+    let asked = || {
+        let before = fake.requests().len();
+        sync(&store, &outlook(&fake), account, TOKEN).unwrap();
+        let all = fake.requests();
+        all[before..].iter().filter(|r| r.contains(&id)).count()
+    };
+    tried(0);
+    assert_eq!((asked(), asked()), (0, 0), "within the hour");
+    tried(3_600_001);
+    assert!(asked() > 0, "after the hour");
+}
+
+/// HTTP 410 for the first read of the message `id` by its ID in the next sync of
+/// `fake`, which is `synced(_, 35, 30)` after `change`. A twin mailbox says which
+/// request this is.
+fn refuse_the_read_of(fake: &FakeGraph, id: &str, twin: &str, change: impl Fn(&FakeGraph)) {
+    let (twin, store, account) = synced(twin, 35, 30);
+    change(&twin);
+    let before = twin.requests().len();
+    sync(&store, &outlook(&twin), account, TOKEN).unwrap();
+    let requests = twin.requests().split_off(before);
+    let read = format!("/me/messages/{id}?");
+    let nth = requests.iter().position(|r| r.contains(&read)).unwrap();
+    fake.fail_next(&[vec![(0, None); nth], vec![(410, None)]].concat());
+}
+
+/// The sync reads a message that left a folder by its ID. A refusal of this
+/// read (HTTP 410) stops no sync: the message is missing, and in its hour no
+/// sync asks for it, also when it moves again. Its next try gives its folder.
+#[test]
+fn a_moved_message_that_the_provider_refuses_stops_no_sync() {
+    let (fake, store, account) = synced("o-left-refused", 35, 30);
+    let missing = "SELECT count(*) FROM message WHERE fetched_at IS NULL AND gone_at IS NULL";
+    let id = one_in(&fake, "F-inbox", 0);
+    let moved = |fake: &FakeGraph| assert!(fake.move_message(&id, "F-old"));
+    moved(&fake);
+    refuse_the_read_of(&fake, &id, "o-left-refused-twin", moved);
+    let s = sync(&store, &outlook(&fake), account, TOKEN).unwrap();
+    assert_eq!((s.failed, count(&store, missing)), (1, 1));
+    assert_eq!(web_links(&store)[&id], None, "the old address is wrong");
+
+    let new = fake.add_message(b"Subject: later\r\n\r\nx\r\n", "F-inbox");
+    assert!(fake.move_message(&id, "F-archive"));
+    let before = fake.requests().len();
+    let s = sync(&store, &outlook(&fake), account, TOKEN).unwrap();
+    assert_eq!((s.failed, count(&store, missing)), (0, 1));
+    assert!(row(&store, &new).1.is_none(), "the later mail is here");
+    assert!(!fake.requests()[before..].iter().any(|r| r.contains(&id)));
+
+    store
+        .write(|tx| {
+            tx.execute("UPDATE missing_try SET tried_at = tried_at - 3600001", [])?;
+            Ok(())
+        })
+        .unwrap();
+    sync(&store, &outlook(&fake), account, TOKEN).unwrap();
+    assert_eq!(count(&store, missing), 0);
+    assert_eq!(web_links(&store), addresses(&fake));
+    assert_same(&fake, &store, account);
+}
+
+/// The same for a message that the mirror does not have. It is in no folder, so
+/// it is not missing.
+#[test]
+fn a_refused_message_that_the_mirror_does_not_have_stops_no_sync() {
+    let (fake, store, account) = synced("o-left-unknown", 35, 30);
+    let id = one_in(&fake, "F-inbox", 0);
+    store
+        .write(|tx| Ok(tx.execute("DELETE FROM message WHERE provider_id = ?1", [&id])?))
+        .unwrap();
+    let deleted = |fake: &FakeGraph| assert!(fake.delete_message(&id));
+    deleted(&fake);
+    refuse_the_read_of(&fake, &id, "o-left-unknown-twin", deleted);
+    let before = fake.requests().len();
+    let s = sync(&store, &outlook(&fake), account, TOKEN).unwrap();
+    assert_eq!(s.failed, 1);
+    assert!(fake.requests()[before..].iter().any(|r| r.contains(&id)));
+    assert_same(&fake, &store, account);
 }

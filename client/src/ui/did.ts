@@ -106,13 +106,21 @@ function line(m: ListedMail, now: Date): MailRow {
 
 /** The thread of the mail at Gmail, in the mailbox that has it. */
 const atGmail = ({ account, thread }: { account: string; thread: string }) => `https://mail.google.com/mail/?authuser=${encodeURIComponent(account)}#all/${encodeURIComponent(thread)}`;
-/** A mail to check, with the way to it at Gmail. */
-export const unsureRow = (m: LedgerUnknown["messages"][number], now = new Date()): MailRow => ({ ...line(m, now), ...(m.gone && { sub: "Look for it in your mailbox" }), ...(m.gmail && { href: atGmail(m.gmail) }) });
-/** What the person has to know before they look. */
-export function doubt(e: LedgerEntry, gmail: boolean): string {
+type Unsure = LedgerUnknown["messages"][number];
+/** Where the mail is on the web, and its address there. A mailbox at IMAP has none. */
+const web = (m: Unsure): MailRow["at"] => (m.gmail ? { name: "Gmail", href: atGmail(m.gmail) } : m.outlook ? { name: "Outlook", href: m.outlook } : undefined);
+/** A mail to check, with the way to it in the mailbox. */
+export const unsureRow = (m: Unsure, now = new Date()): MailRow => ({ ...line(m, now), ...(m.gone && { sub: "Look for it in your mailbox" }), at: web(m) });
+/** What the person has to know before they look at these mails of one change. */
+export function doubt(e: LedgerEntry, mails: Unsure[]): string {
   const n = e.unknown ?? 0;
   const wish = did({ ...e, state: "writing" });
-  return `${gmail ? "Gmail" : "Your mailbox"} did not answer when Iris wanted to ${wish[0].toLowerCase()}${wish.slice(1)}. Look if ${n > 1 ? "these" : e.messages > 1 ? "this one" : "it"} changed.`;
+  const at = mails.map(web);
+  const it = n > 1 ? "these" : e.messages > 1 ? "this one" : "it";
+  // Outlook can give an address for one mail and none for another. So only the full list says that all have one, or none has.
+  const all = at.length >= n;
+  const way = all && at.every(Boolean) ? "" : !all || at.some(Boolean) ? " If a mail has no link here, look for it in your mail app." : ` Iris has no link to ${n > 1 ? "them" : "it"}, so look in your mail app.`;
+  return `${at.find(Boolean)?.name ?? "Your mailbox"} did not answer when Iris wanted to ${wish[0].toLowerCase()}${wish.slice(1)}. Look if ${it} changed.${way}`;
 }
 
 // What Iris did without the person.

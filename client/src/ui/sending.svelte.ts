@@ -31,14 +31,14 @@ export interface Mailed {
 export const leftOf = (state: WriteState): "yes" | "maybe" | undefined => (state.state === "sent" ? "yes" : state.state === "stopped" ? state.left : undefined);
 
 /** The person stopped it. The engine says so only in the words of its reason. */
-export const byYou = (state: WriteState): boolean => state.state === "stopped" && /^(You stopped|Cancelled in the outbox)/.test(state.reason);
+export const byYou = (reason = ""): boolean => /^(You stopped|Cancelled in the outbox)/.test(reason);
 
 /** One line of words above the title: where the mail is now. */
 export function whereabouts({ state, left }: Mailed, halt = ""): string {
   if (left) return left === "yes" ? "You sent this mail" : "Iris does not know if this mail left";
-  if (state.state === "stopped") return byYou(state) ? "You stopped this mail" : "This mail did not leave";
+  if (state.state === "stopped") return byYou(state.reason) ? "You stopped this mail" : "This mail did not leave";
   if (state.state === "review") return "This mail waits for your yes";
-  return halt || (state.state === "waiting" && (!state.sending || state.bcc_check)) ? "This mail waits" : "This mail leaves soon";
+  return halt || (state.state === "waiting" && (!state.sending || state.account?.state || state.bcc_check)) ? "This mail waits" : "This mail leaves soon";
 }
 
 export class Sending implements Mailed {

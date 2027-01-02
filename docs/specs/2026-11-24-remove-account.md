@@ -204,7 +204,7 @@ for each batch:
    `item_source`, `matter_item`, `matter_add` (a pending addition of
    migration 46) and the rows that hang on them.
 2. **Messages**: for each message: `header`, `body` (the trigger deletes the
-   search text), `message_label`, `attention_due`, `fixed_due`, `link_check`, `link_recheck`, `model_declined`,
+   search text), `message_label`, `attention_due`, `fixed_due`, `link_check`, `link_recheck`, `mail_done`, `missing_try`, `model_declined`,
    `sender_evidence`, `reply_draft`, `use_open`, and the `notice` rows of the
    message. Then the message row. Each raw message file that no message of
    another account uses is deleted, with the order of `clean_gone`: the file
@@ -214,7 +214,8 @@ for each batch:
    each thread of the account, also of a thread that stays (issue 478: a
    summary and the key of a try hold mail data). Each label. A thread that
    a draft refers to stays as a bare row (an ID and a provider ID, no mail).
-4. **Sync rows**: `sync_log` and `sync_seen` of the account.
+4. **Sync rows**: `sync_log`, `sync_seen`, `first_copy` and `message_past` of
+   the account.
 5. **Senders**: a sender kind comes from the evidence in the store
    (spec 1 section 6.7): the mail from the address (`header.from_addr`) and
    the evidence rows (`sender_evidence`, for example a recipient of sent

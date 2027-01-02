@@ -68,6 +68,24 @@ macro_rules! model_read {
     };
 }
 
+/// The SQL value "the hash of the content of message `$m` that a reader may
+/// open", or NULL. A message with a hash and no `fetched_at` has a damaged
+/// file that verify could not repair (specification 1, section 4.8). Iris
+/// does not have that mail until a sync gets it again, so each reader of a
+/// content file asks with this value.
+#[macro_export]
+macro_rules! content_sha {
+    ($m:literal) => {
+        concat!(
+            "iif(",
+            $m,
+            ".fetched_at IS NULL, NULL, ",
+            $m,
+            ".content_sha256)"
+        )
+    };
+}
+
 /// The SQL condition "message `m` is hostile mail": a hostile mark, the
 /// label `SPAM`, or a `hostile` sender (specification 1, section 6.7).
 /// Understanding deletes the unpinned items of such a message. Each read
@@ -122,6 +140,23 @@ macro_rules! draft_or_copy {
     };
 }
 
+/// SQL: the row ID that a message had before the cleanup deleted its row, or NULL
+/// (`message_past`). `$a` is the account and `$p` the provider ID. Each insert of a message takes
+/// it, so the order of the row IDs is the order in which the mails came the first time. A
+/// message that has a row, also one with a new provider ID ([`rebind`]), keeps that row.
+#[macro_export]
+macro_rules! past_id {
+    ($a:literal, $p:literal) => {
+        concat!(
+            "(SELECT p.id FROM message_past p WHERE p.account_id = ",
+            $a,
+            " AND p.provider_id = ",
+            $p,
+            " AND NOT EXISTS (SELECT 1 FROM message o WHERE o.id = p.id))"
+        )
+    };
+}
+
 /// SQL: the message `$m` is of an account in state `removing` or
 /// `removed` (docs/specs/2026-11-24-remove-account.md). Its mail goes, so no
 /// reader passes it on: understanding and the workspace of a job skip it.
@@ -166,6 +201,7 @@ mod id;
 mod remove;
 mod search;
 mod secret;
+mod sentence;
 mod tokens;
 mod undo_back;
 pub mod verify_log;
@@ -196,7 +232,8 @@ pub use id::{format_id, parse_id, Kind};
 pub use search::{day_ms, Query};
 pub use tokens::{index_tokens, Token};
 pub use watch::{
-    can_restore_watch, waiting_watch, Watch, ARRIVED, SINCE_MARGIN_MS, TEXT_MAX, WAIT_MAX,
+    can_restore_watch, end_mail, reopen_mail, waiting_watch, Watch, ARRIVED, SINCE_MARGIN_MS,
+    TEXT_MAX, WAIT_MAX,
 };
 
 /// The schema migrations, in order. Item `n` makes `PRAGMA user_version` `n + 1`.
@@ -285,6 +322,13 @@ const MIGRATIONS: &[&str] = &[
     include_str!("schema_81.sql"),
     include_str!("schema_82.sql"),
     include_str!("schema_83.sql"),
+    include_str!("schema_84.sql"),
+    include_str!("schema_85.sql"),
+    include_str!("schema_86.sql"),
+    include_str!("schema_87.sql"),
+    include_str!("schema_88.sql"),
+    include_str!("schema_89.sql"),
+    include_str!("schema_90.sql"),
 ];
 
 /// The SQLite settings of specification 1, section 5.2, for each connection,
@@ -415,7 +459,12 @@ pub struct NewMessage {
     pub content_sha256: Option<String>,
     pub size: Option<i64>,
     pub internal_date: Option<i64>,
+    /// The time of the fetch (ms). With content and no time, it is now: Iris
+    /// has the content of a message only with a time ([`content_sha`]).
     pub fetched_at: Option<i64>,
+    /// The address of the message on the web, from a provider that gives one. `None` takes
+    /// the one of the store away: it can be wrong after a move.
+    pub web_link: Option<String>,
     /// Provider IDs of the labels. A label that the store does not have is
     /// skipped (specification 1, section 4.3).
     pub labels: Vec<String>,
@@ -495,6 +544,63 @@ pub struct Store {
     readers: [Mutex<Connection>; 2],
     /// The streamed answers that hold a spool file now.
     spools: std::sync::atomic::AtomicUsize,
+}
+
+/// A removed account (a tombstone) keeps its ID and mailbox for the record
+/// of actions, and never signs in again. This frees its address for a new
+/// row (docs/specs/2026-11-24-remove-account.md). False for an account that
+/// is not removed.
+fn retire(tx: &rusqlite::Transaction, id: i64, state: Option<&str>) -> Result<bool> {
+    match state {
+        Some(STATE_REMOVING) => Err(Error::Account(
+            "Iris still deletes the mail of this account; try again in a minute",
+        )),
+        Some(STATE_REMOVED) => {
+            tx.execute(
+                "UPDATE account SET address = 'removed:' || id || ':' || address WHERE id = ?1",
+                [id],
+            )?;
+            Ok(true)
+        }
+        _ => Ok(false),
+    }
+}
+
+/// An account of an address: the ID, the state, and the provider with the host,
+/// the port and the user of an IMAP account.
+type AccountAt = (
+    i64,
+    Option<String>,
+    (String, Option<String>, Option<u16>, Option<String>),
+);
+
+/// The account that has `address`, in any case of its letters, or `None` when
+/// its address is free for a new row. Each save asks here, in its own write
+/// transaction, so one mailbox never gets two accounts. An older Iris could make
+/// two rows: the one with the same letters comes first. It changes nothing if an
+/// account is there. Else it retires each removed one.
+fn account_at(tx: &rusqlite::Transaction, address: &str) -> Result<Option<AccountAt>> {
+    let old: Vec<AccountAt> = tx
+        .prepare(
+            "SELECT id, state, provider, imap_host, imap_port, imap_user FROM account
+             WHERE address = ?1 COLLATE NOCASE ORDER BY address = ?1 DESC, id",
+        )?
+        .query_map([address], |r| {
+            Ok((
+                r.get(0)?,
+                r.get(1)?,
+                (r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?),
+            ))
+        })?
+        .collect::<rusqlite::Result<_>>()?;
+    let gone = |s: &Option<String>| matches!(s.as_deref(), Some(STATE_REMOVING | STATE_REMOVED));
+    let (gone, there): (Vec<_>, Vec<_>) = old.into_iter().partition(|(_, state, _)| gone(state));
+    if there.is_empty() {
+        for (id, state, _) in gone {
+            retire(tx, id, state.as_deref())?;
+        }
+    }
+    Ok(there.into_iter().next())
 }
 
 impl Store {
@@ -735,7 +841,8 @@ impl Store {
         })
     }
 
-    /// Save the sealed secret (`sealed`) of the account with `address`, and
+    /// Save the sealed secret (`sealed`) of the account with `address`, in any
+    /// case of its letters, and
     /// set its state to `state`, in one transaction. A new address gets a new
     /// account of `provider`. `imap` is the `(host, port, user)` of an
     /// `imap` account, and `None` for another provider. An address with an
@@ -755,33 +862,7 @@ impl Store {
             None => (None, None, None),
         };
         self.write(|tx| {
-            type Row = (i64, String, Option<String>, Option<u16>, Option<String>);
-            let old: Option<(Row, Option<String>)> = tx
-                .query_row(
-                    "SELECT id, provider, imap_host, imap_port, imap_user, state FROM account
-                     WHERE address = ?1",
-                    [address],
-                    |r| Ok(((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?), r.get(5)?)),
-                )
-                .optional()?;
-            // A removed account (a tombstone) keeps its ID and mailbox for
-            // the record of actions, and never signs in again. The address
-            // gets a new row (docs/specs/2026-11-24-remove-account.md).
-            let old = match old {
-                Some((_, Some(s))) if s == STATE_REMOVING => {
-                    return Err(Error::Account(
-                        "Iris still deletes the mail of this account; try again in a minute",
-                    ))
-                }
-                Some(((id, ..), Some(s))) if s == STATE_REMOVED => {
-                    tx.execute(
-                        "UPDATE account SET address = 'removed:' || id || ':' || address WHERE id = ?1",
-                        [id],
-                    )?;
-                    None
-                }
-                o => o.map(|(row, _)| row),
-            };
+            let old = account_at(tx, address)?;
             let id = match old {
                 None => tx.query_row(
                     "INSERT INTO account(provider, address, imap_host, imap_port, imap_user)
@@ -789,12 +870,12 @@ impl Store {
                     params![provider, address, host, port, user],
                     |r| r.get(0),
                 )?,
-                Some((_, p, ..)) if p != provider => {
+                Some((_, _, (p, ..))) if p != provider => {
                     return Err(Error::Account(
                         "the address has an account of another provider; remove that account first",
                     ))
                 }
-                Some((_, _, h, p, u))
+                Some((_, _, (_, h, p, u)))
                     if h.as_deref() != host || p != port || u.as_deref() != user =>
                 {
                     return Err(Error::Account(
@@ -808,6 +889,83 @@ impl Store {
                 params![id, sealed, state],
             )?;
             Ok(id)
+        })
+    }
+
+    /// The ID of the account that has `address`, in any case of its letters.
+    /// A removed account does not have it. A save checks this again in its own
+    /// transaction ([`Store::add_account_secret`]).
+    pub fn account_with(&self, address: &str) -> Result<Option<i64>> {
+        self.read(|c| {
+            Ok(c.query_row(
+                "SELECT id FROM account
+                 WHERE address = ?1 COLLATE NOCASE AND (state IS NULL OR state NOT IN (?2, ?3))
+                 ORDER BY address = ?1 DESC, id",
+                params![address, STATE_REMOVING, STATE_REMOVED],
+                |r| r.get(0),
+            )
+            .optional()?)
+        })
+    }
+
+    /// [`Store::save_account_secret`] for a new account only, in one
+    /// transaction with the check: `Err` has the ID of the account that has
+    /// the address, in any case of its letters, and then nothing changes.
+    pub fn add_account_secret(
+        &self,
+        provider: &str,
+        address: &str,
+        imap: Option<(&str, u16, &str)>,
+        sealed: &[u8],
+        state: &str,
+    ) -> Result<std::result::Result<i64, i64>> {
+        let (host, port, user) = match imap {
+            Some((h, p, u)) => (Some(h), Some(p), Some(u)),
+            None => (None, None, None),
+        };
+        self.write(|tx| {
+            // `Err` in `Ok` keeps the writes, and there are none before it.
+            if let Some((id, ..)) = account_at(tx, address)? {
+                return Ok(Err(id));
+            }
+            Ok(Ok(tx.query_row(
+                "INSERT INTO account(provider, address, imap_host, imap_port, imap_user, token, state)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7) RETURNING id",
+                params![provider, address, host, port, user, sealed, state],
+                |r| r.get(0),
+            )?))
+        })
+    }
+
+    /// Save a new sealed secret and the state of the account `id`. False, with
+    /// no change, if there is no such account or the person removed it.
+    pub fn renew_account_secret(&self, id: i64, sealed: &[u8], state: &str) -> Result<bool> {
+        self.renew_account_secret_if(id, sealed, state, |_| true)
+    }
+
+    /// [`Store::renew_account_secret`], if `may` accepts the sealed secret that
+    /// the account has now. Both are in one transaction. False if it does not.
+    pub fn renew_account_secret_if(
+        &self,
+        id: i64,
+        sealed: &[u8],
+        state: &str,
+        may: impl FnOnce(&[u8]) -> bool,
+    ) -> Result<bool> {
+        self.write(|tx| {
+            let now: Option<Option<Vec<u8>>> = tx
+                .query_row("SELECT token FROM account WHERE id = ?1", [id], |r| {
+                    r.get(0)
+                })
+                .optional()?;
+            if now.flatten().is_some_and(|now| !may(&now)) {
+                return Ok(false);
+            }
+            Ok(tx.execute(
+                "UPDATE account SET token = ?2, state = ?3
+                 WHERE id = ?1 AND (state IS NULL OR state NOT IN (?4, ?5))",
+                params![id, sealed, state, STATE_REMOVING, STATE_REMOVED],
+            )? > 0)
         })
     }
 
@@ -830,7 +988,8 @@ impl Store {
     /// labels, headers and clean text. A message that the store has gets the
     /// new values and keeps its ID. A message that was gone comes back, and
     /// its `understood_at` is cleared, so understanding runs on it again
-    /// (specification 1, section 4.4). A message with a new `content_sha256`
+    /// (specification 1, section 4.4). A message whose row the cleanup deleted
+    /// gets its old ID (`message_past`). A message with a new `content_sha256`
     /// loses its old clean text and its `understood_at`, and so does a
     /// message that gets or loses the label `SENT` or `DRAFT`. A message with the
     /// same content and an empty header keeps its saved header. Gives the row
@@ -852,18 +1011,21 @@ impl Store {
                 "DELETE FROM body WHERE message_id = (SELECT id FROM message
                    WHERE account_id = ?1 AND provider_id = ?2 AND content_sha256 IS NOT ?3)",
             )?;
-            let mut message = tx.prepare_cached(
-                "INSERT INTO message(account_id, thread_id, provider_id, content_sha256, size, internal_date, fetched_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+            let mut message = tx.prepare_cached(concat!(
+                "INSERT INTO message(id, account_id, thread_id, provider_id, content_sha256, size, internal_date, fetched_at, web_link)
+                 VALUES (",
+                past_id!("?1", "?3"),
+                ", ?1, ?2, ?3, ?4, ?5, ?6, coalesce(?7, iif(?4 IS NULL, NULL, unixepoch() * 1000)), ?8)
                  ON CONFLICT(account_id, provider_id) DO UPDATE SET
                    thread_id = excluded.thread_id, content_sha256 = excluded.content_sha256,
                    size = excluded.size, internal_date = excluded.internal_date,
                    fetched_at = excluded.fetched_at,
+                   web_link = excluded.web_link,
                    understood_at = CASE WHEN gone_at IS NULL
                      AND content_sha256 IS excluded.content_sha256 THEN understood_at END,
                    gone_at = NULL
                  RETURNING id",
-            )?;
+            ))?;
             // Only the rows that differ change, so the triggers on
             // message_label (SENT and DRAFT clear `understood_at`) see only
             // real changes.
@@ -909,7 +1071,8 @@ impl Store {
                         m.content_sha256,
                         m.size,
                         m.internal_date,
-                        m.fetched_at
+                        m.fetched_at,
+                        m.web_link
                     ],
                     |r| r.get(0),
                 )?;

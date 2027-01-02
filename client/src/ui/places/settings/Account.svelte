@@ -17,7 +17,6 @@
   import { live, moment } from "../../load.svelte.ts";
   import { open } from "../../nav.svelte.ts";
   import Btn from "../../parts/Btn.svelte";
-  import Command from "../../parts/Command.svelte";
   import Facts, { type Fact } from "../../parts/Facts.svelte";
   import Page from "../../parts/Page.svelte";
   import Result from "../../parts/Result.svelte";
@@ -26,6 +25,8 @@
   import { agoAt } from "../../say";
   import { copies } from "../../settings";
   import Lost from "./Lost.svelte";
+  import Repair from "./Repair.svelte";
+  import Short from "./Short.svelte";
 
   let { id }: { id: string } = $props();
   const status = live<Status>("status", 10_000);
@@ -49,10 +50,11 @@
   // a second removal goes on where the first one is.
   const unsure = $derived(blind || !!doubt?.lost);
   const needs = $derived(!phase && now ? todo(now) : undefined);
-  // The engine counts the mails of all accounts together.
-  const mails = $derived(accounts.length === 1 && status.data && !phase ? status.data.messages : undefined);
+  // An older engine counts only the mails of all accounts together.
+  const mails = $derived(phase ? undefined : (now?.messages ?? (accounts.length === 1 ? status.data?.messages : undefined)));
+  const n = (count: number) => count.toLocaleString("en-US");
   const facts = $derived<Fact[]>([
-    ...(mails ? [{ name: "Mails that Iris copied", value: mails.fetched.toLocaleString("en-US") }] : []),
+    ...(mails ? [{ name: "Mails that Iris copied", value: now && copies(now) === "first" && mails.total ? `${n(mails.fetched)} of ${n(mails.total)}` : n(mails.fetched) }] : []),
     ...(!phase && now?.last_sync?.ended && copies(now) !== "first" ? [{ name: copies(now) === "failed" ? "Last try" : "Last copy", value: agoAt(now.last_sync.ended) }] : []),
   ]);
 
@@ -121,15 +123,13 @@
         <div class="box look"><b>{signIn(account).who} stopped the sign-in</b><span>Iris copies no new mail from this account until you sign in again.</span></div>
       {:else}
         <p class="lead">{lead(account)}</p>
-        {#if mails && copies(account) === "first"}<Track part={mails.fetched / mails.total} label="How much of the mailbox Iris copied" />{/if}
+        {#if mails?.total && copies(account) === "first"}<Track part={mails.fetched / mails.total} label="How much of the mailbox Iris copied" />{/if}
         {#if account.state === "read_only"}<p>Iris can only read this mailbox. The changes that you approve wait.</p>{/if}
       {/if}
       {#if needs}
-        <h2 class="voice">{needs.title}</h2>
-        <p class="note">{needs.how}</p>
-        <Command text={needs.command} />
-        <p class="note">This page goes on by itself.</p>
+        <Repair of={account} done={() => void status.again()} />
       {/if}
+      <Short id={number} />
     {/if}
   </Page>
 {:else}

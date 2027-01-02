@@ -24,7 +24,7 @@ export async function engine(page, { mode = "apply", stopped = false, author = {
   const now = Date.now();
   const time = (ms) => new Date(ms).toISOString();
   // The page has a clock of its own. `skip` moves the clock of the engine.
-  const at = { skip: 0, mode, stopped, sending, bcc, drafts, calls: [], ledger: [], revisions: [{ revision: 1, why, submitted: time(now - 3 * HOUR) }], doc: { id: "cs-90", revision: 1, author, why, created: time(now - 3 * HOUR), submitted: time(now - 3 * HOUR), state: "open", actions } };
+  const at = { skip: 0, mode, stopped, sending, bcc, drafts, calls: [], ledger: [], noes: [], revisions: [{ revision: 1, why, submitted: time(now - 3 * HOUR) }], doc: { id: "cs-90", revision: 1, author, why, created: time(now - 3 * HOUR), submitted: time(now - 3 * HOUR), state: "open", actions } };
   const { doc } = at;
   const HOLD = 60_000;
   /** Each mail that waits to leave, with the time that it leaves. */
@@ -53,6 +53,9 @@ export async function engine(page, { mode = "apply", stopped = false, author = {
     at.revisions.push({ revision: doc.revision, why: reason, submitted: time(Date.now() + at.skip) });
     doc.actions.push(...next.map((a) => ({ ...a, revision: doc.revision, hash: `${doc.revision}${a.n}`.repeat(32) })));
   };
+  /** Each "no" that still stands has its way back, as in the list of the decisions. */
+  const stands = (no) => doc.state !== "withdrawn" && no.actions.every((a) => a.revision === doc.revision && a.verb !== "send" && a.decision.state === "denied");
+  const decisions = () => at.noes.filter((no) => no.actions.some((a) => a.decision.state === "denied")).map((no) => ({ kind: "change", decision: "deny", id: "cs-90", title: doc.why, at: no.at, count: no.actions.length, until: null, undone: false, undo: stands(no) ? { path: "/api/changesets/cs-90/reopen", body: { decision: no.n } } : null }));
   const post = (path, body) => {
     const refuse = (error) => [409, { error }];
     if (path === "changesets/cs-90/decide") {
@@ -60,6 +63,15 @@ export async function engine(page, { mode = "apply", stopped = false, author = {
       const list = body.actions.map((d) => [d, doc.actions.find((a) => a.n === d.n && a.revision === d.revision)]);
       if (doc.state !== "open" || list.some(([d, a]) => !["proposed", "in_review"].includes(a?.decision?.state) || (d.approve && d.hash !== a.hash))) return refuse("the action changed");
       for (const [d, a] of list) a.decision = d.approve ? by("approved") : by("denied");
+      const no = list.flatMap(([d, a]) => (d.approve ? [] : [a]));
+      if (no.length) at.noes.unshift({ n: at.noes.length + 1, at: no[0].decision.at, actions: no });
+      return [200, doc];
+    }
+    if (path === "changesets/cs-90/reopen") {
+      const no = at.noes.find((x) => x.n === body.decision && stands(x));
+      if (!no) return refuse("this is not a decision that stands now");
+      for (const a of no.actions) a.decision = { state: "in_review", by: "engine" };
+      doc.state = "open";
       return [200, doc];
     }
     if (path === "changesets/cs-90/withdraw") {
@@ -101,6 +113,7 @@ export async function engine(page, { mode = "apply", stopped = false, author = {
       const [status, json] = post(path, body);
       return wrong === "lost" ? route.abort() : route.fulfill({ status, json });
     }
+    if (path === "decisions") return route.fulfill({ json: { decisions: decisions(), next: null } });
     if (path === "stop") return route.fulfill({ json: { stopped: at.stopped } });
     if (path === "ledger") {
       const [most, below] = ["limit", "after"].map((k) => Number(url.searchParams.get(k)));

@@ -5,7 +5,7 @@ import { load } from "./render.mjs";
 
 const { checks, fromDraft, fromView, named, plain, whom, writes } = await load("/src/ui/letter.ts");
 const { answer, became, nothing, title } = await load("/src/ui/change.ts");
-const { left } = await load("/src/ui/leaving.svelte.ts");
+const { also, left } = await load("/src/ui/leaving.svelte.ts");
 (await load("/src/access.svelte.ts")).access.zone = "UTC";
 
 const NOW = new Date("2026-11-17T12:00:00Z");
@@ -50,6 +50,13 @@ test("each flag of a mail is in the box, with the words that gave it", () => {
   assert.equal(said.length, flags.length);
 });
 
+test("a warning about an address says which one it can stand for", () => {
+  const said = (flags, like) => checks(act("send", { flags }), fromView(view({ cc: [{ address: "dana@acme.co", flags, like }] }))).map((c) => c.text);
+  assert.deepEqual(said(["new_recipient"], "dana@acme.example"), ["You never wrote to dana@acme.co before. It looks like dana@acme.example."]);
+  assert.deepEqual(said(["outside_thread"], "dana@acme.example"), ["dana@acme.co is not in this conversation. But dana@acme.example is."]);
+  assert.deepEqual(said(["outside_thread"]), ["dana@acme.co is not in this conversation."]);
+});
+
 test("what became of an approved mail: Iris never says that it did not leave when it does not know", () => {
   const as = (state, rest = {}) => act("send", { decision: { state, by: "person", ...rest } });
   assert.equal(became(as("held"), request([])), "");
@@ -85,8 +92,14 @@ test("the time that is left, and each thing that holds a mail", () => {
   assert.equal(left(box(), "d-22", at(0)), null);
   assert.deepEqual(left(box({ leaves: null }, false), "d-21", at(0)), { note: "Waits, because sending is off", command: "iris sending on" });
   assert.deepEqual(left(box({ bcc_check: "gmail" }), "d-21", at(0)), { note: "Waits, because Iris did not check yet that Gmail hides Bcc", command: "iris sending bcc-test" });
+  // An account that cannot send comes first: with it, no check of Bcc can run.
+  const from = (state, more) => left(box({ account: { address: "you@example.com", state }, ...more }), "d-21", at(0)).note;
+  assert.deepEqual([from("read_only", { bcc_check: "gmail" }), from("needs_sign_in"), from(null)], ["Waits, because Iris can only read its account", "Waits until you sign in again to its account", "Leaves in 0:42"]);
   // Stopped or observe mode holds each mail, also with sending on.
   assert.deepEqual(["stopped", "looks"].map((halt) => left(box(), "d-21", at(0), halt).note), ["Waits until you press Resume", "Waits until you choose “Follow my rules”"]);
+  // What stays when Iris goes on: the page says it below, with the command.
+  const more = (b) => left(b, "d-21", at(0), "stopped");
+  assert.deepEqual([box(), box({ bcc_check: "gmail" }), box({ leaves: null }, false)].map((b) => [also(more(b)), more(b).also?.command]), [["", undefined], ["It also waits, because Iris did not check yet that Gmail hides Bcc.", "iris sending bcc-test"], ["It also waits, because sending is off.", "iris sending on"]]);
 });
 
 test("the words of a no and of “Take it all back” fit a request with a mail, a change and a rule", () => {

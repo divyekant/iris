@@ -1,18 +1,19 @@
 // What stands in Activity: the jobs, the mails that leave, and what Iris did (card R6-39). Pure
 // functions: from the answers of the engine to the rows of the lists.
-import type { HandledAction, Item, Job, JobPage, JobState, LedgerEntry, LedgerPage, Outbox, OutboxSend } from "../api";
+import type { HandledAction, Item, Job, JobPage, JobState, LedgerEntry, LedgerPage, EndedMail, Outbox, OutboxSend } from "../api";
 import { capital, daysFrom } from "../format";
 import { idle } from "../jobs";
 import { FLAGS } from "../review";
 import { change, question, stalled, type Change, type Thing } from "./brief";
 import { SOON, wait } from "./leaving.svelte";
+import { byYou } from "./sending.svelte.ts";
 import { agentName, ago, clockTime, dueChip, number, shortDay } from "./say";
 import type { FaceLook } from "./parts/types";
 
 /** A row. `job`: the job that asks, because one job can have two requests. `did`: the action of a rule that it shows. `item`: what a rule hides. `why`: why this mail does not leave now. */
 export type Row = Thing & { job?: string; did?: HandledAction; item?: Item; why?: string };
-/** The rows under one title. `asks`: each row of it waits for the person. */
-export type Group = { name: string; things: Row[]; asks?: boolean };
+/** The rows under one title. `asks`: each row of it waits for the person. `over`: its things do not wait any more. */
+export type Group = { name: string; things: Row[]; asks?: boolean; over?: boolean };
 
 /** The one row of what the rules keep out of the brief. */
 export const keptRow = (n: number): Row => ({ id: "hidden", title: `${things(n, "thing")} hidden from your brief`, sub: "By your rules", face: { icon: "mail", square: true } });
@@ -70,7 +71,7 @@ export function jobs(open?: JobPage, done?: JobPage, changes: Change[] = [], now
 
 /** Why a mail does not leave by itself now, or "". Its page says the same words. `halt`: why no mail shows a time (`halted`). */
 function waits(send: OutboxSend, box: Outbox, now: Date, halt = ""): string {
-  const it = wait({ sending: box.sending.on, bcc_check: send.bcc_check, leaves: send.leaves }, now.getTime(), halt);
+  const it = wait({ ...send, sending: box.sending.on }, now.getTime(), halt);
   return it.part === undefined && it.note !== SOON ? it.note : "";
 }
 /** The time until a mail leaves: "0:42". */
@@ -83,15 +84,20 @@ function warning(flags: string[]): string {
   const [first] = [...Object.keys(FLAGS).filter((f) => flags.includes(f)), ...flags];
   return first ? `. ${FLAGS[first] ?? first}${flags.length > 1 ? `, and ${things(flags.length - 1, "more warning")}` : ""}` : "";
 }
-function send(s: OutboxSend, now: Date, why: string, halt: string): Row {
+/** What a mail is about, and who gets it. */
+function mail(s: Pick<OutboxSend, "draft" | "readable" | "to" | "cc" | "bcc" | "subject">): Row {
   // The first address says how it gets the mail: nobody else sees a Bcc address.
   const [first, ...more] = (["to", "cc", "bcc"] as const).flatMap((how) => (s[how] ?? []).map((address) => `${capital(how)} ${address}`));
-  const to = (!s.readable ? "Iris cannot read this draft" : first ? `${first}${more.length ? ` and ${more.length} more` : ""}` : "To nobody") + warning(s.flags);
+  const to = !s.readable ? "Iris cannot read this draft" : first ? `${first}${more.length ? ` and ${more.length} more` : ""}` : "To nobody";
+  return { id: s.draft, title: s.readable ? s.subject?.trim() || "(no subject)" : "A mail", sub: to, face: you };
+}
+function send(s: OutboxSend, now: Date, why: string, halt: string): Row {
+  const row = mail(s);
+  // While Iris is stopped, one title says so for all mails. A mail that waits also after that says why. The words above the list say that sending is off.
+  const { also } = wait({ ...s, sending: true }, now.getTime(), halt);
   return {
-    id: s.draft,
-    title: s.readable ? s.subject?.trim() || "(no subject)" : "A mail",
-    sub: to,
-    face: you,
+    ...row,
+    sub: (also ? `${also.note}. ` : "") + row.sub + warning(s.flags),
     ...(why ? { why } : halt === "again" ? { chip: { text: "Soon", tone: "soon" as const } } : s.leaves && { chip: Date.parse(s.leaves) > now.getTime() ? { text: left(s.leaves, now.getTime()), tone: "soon" as const } : { text: "Leaves now" } }),
   };
 }
@@ -106,6 +112,27 @@ export function outbox(box: Outbox, now = new Date(), halt = ""): Group[] {
     out.set(own, [...(out.get(own) ?? []), send(s, now, waits(s, box, now, halt), halt)]);
   }
   return [...out].filter(([, rows]) => rows.length).map(([own, rows]) => ({ name: own || SOON, things: rows }));
+}
+/** The titles of the mails that do not wait any more. */
+export const [STOPPED, SENT] = ["Stopped", "Sent"];
+/** The mails that stopped and the ones that left. Each row says what happened first, also at its place among the mails that wait. One that Iris could not send says why. */
+export function closed(stopped: EndedMail[] = [], sent: EndedMail[] = [], now = new Date()): Group[] {
+  const how = (m: EndedMail) => (m.left === "yes" ? "It left" : m.left ? "Iris does not know if it left" : byYou(m.reason) ? "You stopped it" : "It did not leave");
+  const cause = (m: EndedMail) => (m.reason && !m.left && !byYou(m.reason) ? ` ${capital(m.reason.trim().replace(/\.$/, ""))}.` : "");
+  const rows = (mails: EndedMail[], say: (m: EndedMail) => string) => mails.map((m) => ((row) => ({ ...row, sub: `${say(m)}, ${ago(m.at, now)}.${cause(m)} ${row.sub}` }))(mail(m)));
+  return [{ name: STOPPED, things: rows(stopped, how), over: true }, { name: SENT, things: rows(sent, () => "Sent"), over: true }];
+}
+/**
+ * The groups of the Outbox with each mail in one group. The three answers come one after the other, so one of them can be old. A mail
+ * that left stays gone. A mail that stopped can wait again, so the answer with the mails that wait has the word before the one with
+ * the mails that stopped.
+ */
+export function once(waits: Group[], over: Group[]): Group[] {
+  const of = (groups: Group[]) => new Set(groups.flatMap((g) => g.things.map((t) => t.id)));
+  const sent = of(over.filter((g) => g.name === SENT));
+  const left = (g: Group, ...before: Set<string>[]) => ({ ...g, things: g.things.filter((t) => !before.some((ids) => ids.has(t.id))) });
+  const still = waits.map((g) => left(g, sent)).filter((g) => g.things.length);
+  return [...still, ...over.map((g) => (g.name === SENT ? g : left(g, sent, of(still))))];
 }
 /** The same mails in one list. */
 export const leaving = (box: Outbox, now = new Date(), halt = ""): Row[] => outbox(box, now, halt).flatMap((g) => g.things);

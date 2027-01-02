@@ -171,6 +171,46 @@ test("a warning about a new address names and marks the address that the engine 
   page.destroy();
 });
 
+test("a warning says which address the person can have meant, for a new address and for a known one", async () => {
+  engine.start = { ...START, cc: ["lena@acme.example", "dana@acme.exampel"] };
+  const page = await open();
+  page.words("Hi Dana");
+  const answer = (body) => (engine.write = () => [409, { error: "Look at the warnings.", ...body }]);
+  const marked = () => [...page.target.querySelectorAll(".look")].map((x) => x.title);
+  answer({ flags: ["new_recipient"], new_recipients: ["lena@acme.example", "dana@acme.exampel"], alike: [{ address: "dana@acme.exampel", like: "dana@acme.example" }] });
+  await page.press("Send");
+  await page.says("You never wrote to dana@acme.exampel and lena@acme.example. dana@acme.exampel looks like dana@acme.example. If this is right, press Send again.");
+  await page.press("Add people");
+  assert.deepEqual(marked().sort(), ["dana@acme.exampel", "lena@acme.example"]);
+  // The person wrote to Lena before, and the Lena of the conversation has another address.
+  answer({ flags: ["outside_thread"], new_recipients: [], alike: [{ address: "lena@acme.example", like: "lena@ortiz.example" }] });
+  page.words("Hi Dana and Lena");
+  await page.press("Send");
+  await page.says("lena@acme.example is not in this conversation, but lena@ortiz.example is. If this is right, press Send again.");
+  assert.deepEqual(marked(), ["lena@acme.example"]);
+  // More than one pair: the person sees each one.
+  const both = (flag, fresh) => answer({ flags: [flag], new_recipients: fresh, alike: [{ address: "lena@acme.example", like: "lena@ortiz.example" }, { address: "dana@acme.exampel", like: "dana@acme.example" }] });
+  both("new_recipient", ["lena@acme.example", "dana@acme.exampel"]);
+  page.words("Hi both");
+  await page.press("Send");
+  for (const pair of ["lena@acme.example looks like lena@ortiz.example.", "dana@acme.exampel looks like dana@acme.example."]) await page.says(pair);
+  both("outside_thread", []);
+  page.words("Hi you two");
+  await page.press("Send");
+  for (const pair of ["lena@acme.example is not in this conversation, but lena@ortiz.example is.", "dana@acme.exampel is not in this conversation, but dana@acme.example is."]) await page.says(pair);
+  // Each answer decides again who is new: Dana was new before, and the sync found your mail to Dana.
+  answer({ flags: ["new_recipient"], new_recipients: ["lena@acme.example", "dana@acme.exampel"], alike: [] });
+  page.words("Hi all");
+  await page.press("Send");
+  await page.says("You never wrote to ");
+  answer({ flags: ["new_recipient", "outside_thread"], new_recipients: ["lena@acme.example"], alike: [{ address: "dana@acme.exampel", like: "dana@acme.example" }] });
+  page.words("Hi everyone");
+  await page.press("Send");
+  await page.says("You never wrote to lena@acme.example.");
+  await page.says("dana@acme.exampel is not in this conversation, but dana@acme.example is.");
+  page.destroy();
+});
+
 test("the warnings of the engine stand over the words, and only the next press sends them", async () => {
   const page = await open();
   page.words("The offer is 400 EUR.");
@@ -653,4 +693,28 @@ test("the days of a text: weeks, the 20th, and the names of other languages (iss
       }
     }
   }
+});
+
+test("the days of a text: the Hungarian today, and one date in two scripts (issues 1430, 1431)", () => {
+  const is = (text, days, mails = []) => assert.deepEqual(newDays(text, mails), days, text);
+  is("Ma találkozunk.", ["Ma"]);
+  is("Kedves Anna, ma küldöm el.", ["ma"]);
+  is("Ma küldöm el, köszönöm.", [], ["Kérem, még ma."]);
+  // Another language, and a name.
+  // An ordinary reply has no other word that shows its language.
+  for (const own of ["Ma küldöm.", "Ma megyek.", "Ma hívlak.", "Ma nem tudok.", "Ma is dolgozunk.", "Ma este jövök.", "Rendben, ma elküldjük, köszi.", "Ma írok.", "Ma elintézzük az ügyet.", "Ma befejezem."]) is(own, [own.includes("ma ") ? "ma" : "Ma"]);
+  for (const other of ["Ma anche io ho un problema.", "Ma il film è bello.", "Ma sœur vient.", "C'est ma faute.", "Firma ma problem.", "Pan ma rok.", "Jack Ma took it.", "Jack Ma is right.", "Ma Müller ha scritto.", "Ma küsin homme.", "Ma söök on valmis.", "Nu ma simt bine, este greu."]) is(other, []);
+  // Each word that Polish letters can make after "ma", with the ends of its nouns: "Anna ma domek."
+  const starts = ["", "b", "d", "dr", "g", "k", "kr", "l", "m", "p", "r", "s", "st", "sz", "t", "w", "z", "ż"];
+  const middles = ["ad", "an", "ar", "as", "at", "el", "em", "es", "ił", "in", "ob", "om", "or", "ot", "ow", "ół", "uch", "ur", "ys"];
+  const words = starts.flatMap((a) => middles.flatMap((b) => ["", "a", "ak", "ek", "em", "ik", "ok", "om", "unek", "y", "ę", "ów"].map((c) => a + b + c)));
+  // These two are words of the Hungarian list, and no Polish words.
+  assert.deepEqual(words.filter((word) => newDays(`Anna ma ${word}.`, []).length), ["adok", "adom"]);
+  // Each verb with a short "ö" or "ü" in its end.
+  for (const stem of ["küld", "elküld", "jöv", "köt", "töröl", "gyűjt", "tölt"]) for (const end of ["öm", "ök", "ünk"]) is(`Ma ${stem}${end}.`, ["Ma"]);
+  for (const other of ["Ma non posso.", "Voici ma réponse.", "Anna ma czas.", "Thank Ma for me.", "Ask Jack Ma."]) is(other, []);
+  const same = ["2026-11-20", "2026年11月20日", "2026년 11월 20일", "20 November 2026"];
+  for (const one of same) for (const two of same) is(`(${one})`, [], [`(${two})`]);
+  is("2026-11-20", ["2026-11-20"], ["2025年11月20日, 2026-11-21"]);
+  is("11月20日", [], ["2026-11-20"]);
 });

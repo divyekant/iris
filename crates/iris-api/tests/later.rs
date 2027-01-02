@@ -312,7 +312,7 @@ fn a_decided_thing_leaves_later() {
     iris_api::withdraw(s, 1).unwrap();
     iris_api::finish_job(s, 1, iris_job::End::Cancel, NOW).unwrap();
     assert!(iris_policy::propose::dismiss(s, 1, NOW / 1000).unwrap());
-    assert!(iris_api::remove_watch(s, W, Some(NOW)).unwrap());
+    assert!(!iris_api::remove_watch(s, W, Some(NOW)).unwrap().is_empty());
     let open: i64 = l.one("SELECT count(*) FROM later WHERE kind = 'w' AND ended_at IS NULL");
     assert_eq!(open, 0, "the removal of a watch ends its row at once");
     l.exec("UPDATE item SET status = 'quiet' WHERE id = 1");
@@ -387,6 +387,16 @@ fn a_decision_that_is_taken_back_shows_the_thing() {
         answer(s, id, back, NOW).unwrap().unwrap();
         assert_eq!(shown(&l.brief(NOW)), ALL, "{there}");
     }
+    // The way back of an answer to a topic and to a rule (issue 1298).
+    l.set(G, TOMORROW).unwrap().unwrap();
+    iris_matters::decline(s, 1, NOW).unwrap();
+    let decision = l.one("SELECT max(id) FROM matter_decision");
+    iris_matters::reopen(s, 1, decision, NOW).unwrap();
+    assert_eq!(shown(&l.brief(NOW)), ALL);
+    l.set(RP, TOMORROW).unwrap().unwrap();
+    l.exec("UPDATE rule_proposal SET state = 'dismissed'");
+    l.exec("UPDATE rule_proposal SET state = 'open'");
+    assert_eq!(shown(&l.brief(NOW)), ALL);
     l.set(V, TOMORROW).unwrap().unwrap();
     let mute = iris_api::VerbBody::default();
     iris_api::apply_verb(s, V, "mute", &mute, NOW).unwrap();
@@ -399,7 +409,7 @@ fn a_decision_that_is_taken_back_shows_the_thing() {
     assert_eq!(shown(&l.brief(NOW)), ALL);
     // The person did not bring back the days: the decisions ended them.
     assert_eq!(l.one::<i64>("SELECT sum(back) FROM later"), 0);
-    assert_eq!(l.one::<i64>("SELECT count(ended_at) FROM later"), 3);
+    assert_eq!(l.one::<i64>("SELECT count(ended_at) FROM later"), 5);
 }
 
 /// An approved action can go back to review with no new revision, when the
@@ -793,6 +803,10 @@ fn done_refuses_what_the_person_did_not_see() {
                 "UPDATE message SET internal_date = CAST({date} AS INTEGER) WHERE id = 4"
             ));
             l.exec("UPDATE message SET understood_at = NULL, tries = 2 WHERE id = 4");
+            // The page showed its text. It waits for the model only.
+            l.exec(
+                "INSERT INTO body(message_id, subject, sender, text) VALUES (4, '', '', 'Hello.')",
+            );
             if read {
                 l.exec("UPDATE message SET understood_at = 1 WHERE id = 4");
                 l.exec(
@@ -810,6 +824,59 @@ fn done_refuses_what_the_person_did_not_see() {
             assert_eq!(done(&l, V, &["m-4", "m-1"]).unwrap(), Some(true));
         }
     }
+}
+
+/// The invariant: a mail whose text is not here is a mail that the person did not see, also
+/// when the page showed it and names it. Its words can come after "Done".
+#[test]
+fn done_and_later_wait_for_the_text_of_each_mail() {
+    let l = Later::new("done-no-text");
+    let task = task_of_talk(&l);
+    let set = |seen: &[&str]| {
+        let seen: Vec<String> = seen.iter().map(|m| m.to_string()).collect();
+        set_later_if(&l.store, V, TOMORROW, Some(&seen), NOW)
+    };
+    let why = |e: Error| match e {
+        Error::Conflict(why) => why,
+        e => panic!("{e:?}"),
+    };
+    let all = &["m-1", "m-4"];
+    // A mail with an old date, so it is not the newest one.
+    l.mail(1, "dee@contoso.example");
+    l.exec("UPDATE message SET internal_date = 1, understood_at = NULL, tries = 0 WHERE id = 4");
+    for why in [
+        why(done(&l, V, all).unwrap_err()),
+        why(set(all).map(|_| ()).unwrap_err()),
+        why(done(&l, V, &["m-1"]).unwrap_err()),
+    ] {
+        assert!(why.starts_with("Iris does not have the text"), "{why}");
+    }
+    // The task ends, and the conversation stays.
+    answered(&l, task, "close", all);
+    assert_eq!(l.one::<i64>("SELECT count(*) FROM later"), 0);
+    // The text is here now. A page from before does not name the mail.
+    l.exec("INSERT INTO body(message_id, subject, sender, text) VALUES (4, '', '', 'Hello.')");
+    let e = why(done(&l, V, &["m-1"]).unwrap_err());
+    assert!(e.contains("did not see"), "{e}");
+    assert_eq!(done(&l, V, all).unwrap(), Some(true));
+    // A source of the conversation counts in the bin too, because its words are in the brief.
+    let b = Later::new("done-no-text-bin");
+    b.mail(1, "dee@contoso.example");
+    b.exec("UPDATE message SET understood_at = NULL, tries = 0 WHERE id = 4");
+    b.exec("INSERT INTO label(id, account_id, provider_id, name, kind) VALUES (98, 1, 'TRASH', 'TRASH', 'system')");
+    b.exec("INSERT INTO message_label(message_id, label_id) VALUES (4, 98)");
+    b.exec("INSERT INTO item_source(item_id, message_id, role) VALUES (1, 4, 'update')");
+    let seen: Vec<String> = all.iter().map(|m| m.to_string()).collect();
+    let later = || set_later_if(&b.store, V, TOMORROW, Some(&seen), NOW).map(|_| ());
+    assert!(why(done(&b, V, all).unwrap_err()).starts_with("Iris does not have the text"));
+    assert!(why(later().unwrap_err()).starts_with("Iris does not have the text"));
+    b.exec("UPDATE message SET tries = 3 WHERE id = 4");
+    later().unwrap();
+    // Dangerous mail stops nothing, with no text too.
+    let h = Later::new("done-no-text-hostile");
+    h.mail(1, "dee@contoso.example");
+    h.exec("UPDATE message SET understood_at = NULL, tries = 0, hostile = '[\"phishing\"]' WHERE id = 4");
+    assert_eq!(done(&h, V, &["m-1"]).unwrap(), Some(true));
 }
 
 /// What the conversation never shows does not stop "Done".
@@ -856,6 +923,7 @@ fn done_needs_no_look_at_what_the_conversation_does_not_show() {
     assert_eq!(done(&b, V, &["m-1"]).unwrap(), Some(true));
     b.exec("DELETE FROM later");
     b.exec(source);
+    b.exec("INSERT INTO body(message_id, subject, sender, text) VALUES (4, '', '', 'Hello.')");
     assert_eq!(done(&b, V, &["m-1", "m-4"]).unwrap(), Some(true));
     // The person knows their own mail.
     let o = Later::new("done-own");
@@ -932,6 +1000,7 @@ fn later_refuses_what_the_person_did_not_see() {
     l.mail(1, "dee@contoso.example");
     l.mail(9, "ana@paypal.com");
     l.exec("UPDATE message SET understood_at = NULL, tries = 0 WHERE id IN (4, 5)");
+    l.exec("INSERT INTO body(message_id, subject, sender, text) VALUES (4, '', '', 'Hello.')");
     assert!(refused(set(V, &["m-1"])));
     assert!(refused(set(P, &[&saw])));
     assert!(refused(set(P, &[])));
