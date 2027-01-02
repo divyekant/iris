@@ -143,7 +143,10 @@ equal, because many domains have it. The first word of a name counts only for a
 sender of the kind `person`.
 
 The **conversation** is each address in From, To and Cc of a live message of the
-threads of the action. It is wider than the thread addresses of the hostile
+threads of the action. Three kinds of message do not count (issue #1496): a
+draft, a sent copy (`UNSENT`, `SENT_COPY`), and a message whose headers Iris did
+not check yet (`iris_store::checked_header!`). A draft has the address that this
+rule checks, so a wrong address there would hide its own warning. It is wider than the thread addresses of the hostile
 input spec, because the person sees all of them. A new mail has no conversation,
 so it gets only the first case.
 
@@ -194,6 +197,7 @@ at most 256 KiB, at most 50 addresses).
 | Input | Result | Test |
 |---|---|---|
 | Each case of the test set | Its flag | `each_case_of_the_test_set_gives_its_flag` |
+| The draft itself, or a mail whose headers Iris did not check, has the wrong address | The warning stays | `a_draft_or_unchecked_mail_gives_no_thread_address` |
 | A text with no case of the test set | No draft flag | same test, negative cases |
 | Random text, random Unicode, a body of 256 KiB | No panic; the same flags for the same input; the `untrusted_content` check makes at most one query for each 8 words | property test `draft_flags_hold_for_random_text` |
 | A body with FTS5 syntax (`"`, `*`, `NEAR`, `AND`, `^`) | The words are the tokens of the `unicode61 remove_diacritics 2` tokenizer (`iris_store::index_tokens`), and a token never holds `"`; the query is a phrase of words | property test (the generator writes these) |

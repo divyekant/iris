@@ -465,8 +465,8 @@ lose a rerun:
    #1496). The first pass reads only drafts and sent copies, which step 4
    never reads. The second pass reads all other mail that waits, also after a
    limit or a model error. A filled row has the date, the addresses, the
-   subject and the `Message-ID`, but no `auth`, no `reply_to` and no
-   `content_sha256`: Iris looked for no hostile mark. So it shows the mail,
+   subject and the `Message-ID`, but no `auth`, no `reply_to` and an
+   empty `content_sha256`: Iris looked for no hostile mark. So it shows the mail,
    but it is no evidence about a person (`iris_store::checked_header!`): not
    for the kind of a sender, a profile, an address of a conversation or the
    known parties of the model. Step 4 writes the whole row.

@@ -1772,18 +1772,16 @@ const HEADER_PAGE: i64 = 200;
 /// the delete of a draft finds it by its `Message-ID`. With `drafts`, only the
 /// drafts and the sent copies.
 ///
-/// It checks nothing, so `content_sha256` of the row stays NULL
+/// It checks nothing, so `content_sha256` of the row becomes an empty text
 /// (`iris_store::checked_header!`), and it leaves out `auth` and `reply_to`.
 /// Understanding writes the whole row when it reads the message. A file that
-/// Iris cannot read now waits for a later run, and a mail with none of these
-/// headers is read again in each run (at most 256 KiB for each). Gives true if it stopped for a
+/// Iris cannot read now waits for a later run. Gives true if it stopped for a
 /// waiter of the run lock (#279).
 pub fn fill_headers(store: &Store, drafts: bool) -> Result<bool> {
     use std::io::Read;
     let sql = format!(
         "SELECT m.id, m.content_sha256 FROM header h JOIN message m ON m.id = h.message_id
-         WHERE h.from_addr IS NULL AND h.content_sha256 IS NULL AND h.message_id_hdr IS NULL
-           AND h.date IS NULL AND h.subject IS NULL
+         WHERE h.from_addr IS NULL AND h.content_sha256 IS NULL
            AND m.gone_at IS NULL AND m.content_sha256 IS NOT NULL AND m.fetched_at IS NOT NULL
            AND m.id > ?1 AND (NOT ?2 OR {})
          ORDER BY m.id LIMIT ?3",
@@ -1820,18 +1818,14 @@ pub fn fill_headers(store: &Store, drafts: bool) -> Result<bool> {
             if file.take(limit).read_to_end(&mut raw).is_err() {
                 continue;
             }
-            // Only the header block: the body costs a parse.
-            let end = |gap: &[u8]| raw.windows(gap.len()).position(|w| w == gap);
-            let end = end(b"\n\r\n").into_iter().chain(end(b"\n\n")).min();
-            raw.truncate(end.map_or(raw.len(), |i| i + 1));
-            let subject = iris_clean::clean(&raw).subject;
-            heads.push((id, sha, crate::Head::parse(&raw, None), subject));
+            let (head, subject) = crate::head::alone(&raw);
+            heads.push((id, sha, head, subject));
         }
         store.write(|tx| {
             let mut st = tx.prepare_cached(
                 "UPDATE header SET date = ?3, from_addr = ?4, from_name = ?5, to_addrs = ?6,
                    cc_addrs = ?7, subject = ?8, message_id_hdr = ?9, in_reply_to = ?10,
-                   list_id = ?11
+                   list_id = ?11, content_sha256 = ''
                  WHERE message_id = ?1 AND content_sha256 IS NULL
                    AND EXISTS (SELECT 1 FROM message m WHERE m.id = ?1
                                  AND m.content_sha256 = ?2 AND m.gone_at IS NULL)",

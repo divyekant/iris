@@ -912,8 +912,9 @@ fn mail_that_no_run_reads_has_its_header() {
         b.store
             .read(|c| {
                 Ok(c.query_row(
-                    "SELECT from_addr, subject, message_id_hdr, content_sha256 IS NOT NULL
-                     FROM header WHERE message_id = ?1",
+                    "SELECT h.from_addr, h.subject, h.message_id_hdr,
+                       h.content_sha256 IS m.content_sha256
+                     FROM header h JOIN message m ON m.id = h.message_id WHERE m.id = ?1",
                     [m],
                     |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
                 )?)
@@ -945,6 +946,10 @@ fn mail_that_no_run_reads_has_its_header() {
         assert_eq!(header(&b, held), of("4", false));
         assert!(!b.understood(held));
         assert_eq!(b.script.calls(), 0);
+        // The mail comes back with no content file: still not checked.
+        let lost = format!("UPDATE message SET content_sha256 = NULL WHERE id = {held}");
+        b.store.write(|tx| Ok(tx.execute(&lost, [])?)).unwrap();
+        assert_eq!(header(&b, held), of("4", false));
         // New content of the draft: the row follows it.
         let new = raw("5");
         let sha = b.store.put_content(new.as_bytes()).unwrap();
