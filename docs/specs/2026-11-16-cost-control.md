@@ -460,6 +460,16 @@ lose a rerun:
    The check stops before the limit. The rest of the queue waits for a
    later check. This step comes before step 3, so a model that cannot be
    made does not hold it back.
+   Before the recheck of step 1, and again after the last message of the run,
+   `store::fill_headers` fills the empty header rows with no model (issue
+   #1496). The first pass reads only drafts and sent copies, which step 4
+   never reads. The second pass reads all other mail that waits, also after a
+   limit or a model error. A filled row has the date, the addresses, the
+   subject and the `Message-ID`, but no `auth`, no `reply_to` and an
+   empty `content_sha256`: Iris looked for no hostile mark. So it shows the mail,
+   but it is no evidence about a person (`iris_store::checked_header!`): not
+   for the kind of a sender, a profile, an address of a conversation or the
+   known parties of the model. Step 4 writes the whole row.
 3. Read `model_setting` and make the `Budgeted` model.
 4. For each thread in order, and for each pending message of it: check the
    stop conditions, then call `store::understand`.

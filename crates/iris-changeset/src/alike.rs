@@ -125,7 +125,11 @@ pub fn alikes(c: &Connection, action: i64, account: &str, content: &Content) -> 
         "SELECT h.from_addr, h.to_addrs, h.cc_addrs
          FROM changeset_action a, message t JOIN header h ON h.message_id = t.id
          WHERE a.id = ?1 AND t.gone_at IS NULL AND t.thread_id IN ({ACTION_THREADS})
-         ORDER BY t.internal_date DESC, t.id DESC"
+           -- The draft itself has the address that this checks.
+           AND NOT {copy} AND {checked}
+         ORDER BY t.internal_date DESC, t.id DESC",
+        copy = iris_store::draft_or_copy!("t"),
+        checked = iris_store::checked_header!("h", "t"),
     ))?;
     let mut rows = st.query([action])?;
     while let Some(r) = rows.next()? {

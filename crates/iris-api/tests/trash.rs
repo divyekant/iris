@@ -115,15 +115,12 @@ fn setup(name: &str, provider: &str, fake: Fake, mail: std::boxed::Box<dyn Provi
 }
 
 impl Box {
-    /// The sync, and the header of each draft as understanding writes it.
+    /// The sync, and the run of the engine after it, with no model.
     fn sync(&self) {
         iris_sync::sync(&self.store, &*self.mail, 1, TOKEN).unwrap();
-        for id in self.ids(
-            "SELECT DISTINCT m.id FROM message m JOIN message_label ml ON ml.message_id = m.id
-             JOIN label l ON l.id = ml.label_id WHERE l.provider_id = 'DRAFT'",
-        ) {
-            iris_understand::store::understand(&self.store, id, &NoModel, now()).unwrap();
-        }
+        let limits = iris_understand::batch::Limits::default();
+        let connect = |_: &_| panic!("no model is set");
+        iris_understand::batch::run(&self.store, &connect, &limits, now()).unwrap();
     }
 
     fn ids(&self, sql: &str) -> Vec<i64> {
@@ -274,18 +271,6 @@ async fn call(store: &Arc<Store>, method: &str, uri: &str, body: Value) -> (Stat
     let code = res.status();
     let body = to_bytes(res.into_body(), 1 << 20).await.unwrap();
     (code, serde_json::from_slice(&body).unwrap_or(Value::Null))
-}
-
-/// Understanding stops at a draft before the model.
-struct NoModel;
-
-impl iris_understand::Model for NoModel {
-    fn name(&self) -> &str {
-        "none"
-    }
-    fn ask(&self, _: &str, _: &str) -> Result<iris_model::Reply, iris_model::Error> {
-        panic!("a draft needs no model");
-    }
 }
 
 /// The whole way: the draft goes to the trash, takes no change and no send,

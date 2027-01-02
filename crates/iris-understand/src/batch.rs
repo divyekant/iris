@@ -376,7 +376,13 @@ pub fn run(store: &Store, connect: Connect, limits: &Limits, now_ms: i64) -> Res
         )?;
         Ok((row, calls, tx.last_insert_rowid()))
     })?;
-    let result = run_messages(store, connect, row.as_ref(), calls, run, limits, now_ms)
+    let result = run_messages(store, connect, row.as_ref(), calls, run, limits, now_ms);
+    // The mail that this run did not read, after the mail that it read: so the
+    // first run after a sync reads no file two times. The stop of the run stays:
+    // a step that stopped for a waiter goes on in the next run.
+    let headers = store::fill_headers(store, false).map_err(Error::Understand);
+    let result = result
+        .and_then(|stop| headers.map(|_| stop))
         // Each stop, also a limit: a kind change of the last messages marks
         // talks after the last sender refresh (issue 106).
         .and_then(|stop| Ok(store::update_due_talks(store, now_ms).map(|_| stop)?));
@@ -423,6 +429,11 @@ fn run_messages(
     // Issue 1049: the context of the understood messages from before
     // migration 69, before a step below changes one.
     store::record_unknown_contexts(store)?;
+    // Issue 1496: the headers of the drafts, which no step below reads. First,
+    // because a run with a model can take hours.
+    if store::fill_headers(store, true).map_err(Error::Understand)? {
+        return Ok(Stop::Yield);
+    }
     // Step 1: the link check of each new or old content (migration 20),
     // with no model, so a model error cannot hold it back. Each message
     // that it understands counts toward the run limit.

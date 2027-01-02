@@ -1620,19 +1620,21 @@ fn known_parties(
         // Only the messages up to the current one in the order of the runs
         // (date, then row ID; issue 1049): later mail does not change the
         // data of an earlier run.
-        let mut st = c.prepare_cached(
+        let mut st = c.prepare_cached(concat!(
             "SELECT DISTINCT s.name, s.address FROM message m
              JOIN header h ON h.message_id = m.id
              JOIN sender s ON s.kind = 'person' AND (s.address = h.from_addr
                OR instr(',' || coalesce(h.to_addrs, '') || ',', ',' || s.address || ',') > 0
                OR instr(',' || coalesce(h.cc_addrs, '') || ',', ',' || s.address || ',') > 0)
-             WHERE m.thread_id = ?1 AND m.gone_at IS NULL
+             WHERE m.thread_id = ?1 AND m.gone_at IS NULL AND ",
+            iris_store::checked_header!("h", "m"),
+            "
                -- The order of the runs: mail with no date first.
                AND ((m.internal_date IS NULL AND (?3 IS NOT NULL OR m.id <= ?4))
                     OR m.internal_date < ?3
                     OR (m.internal_date = ?3 AND m.id <= ?4))
-             ORDER BY s.address LIMIT ?2",
-        )?;
+             ORDER BY s.address LIMIT ?2"
+        ))?;
         let v = st
             .query_map(params![thread, KNOWN_PARTIES, date, message], |r| {
                 let (name, addr): (Option<String>, String) = (r.get(0)?, r.get(1)?);
@@ -1759,6 +1761,98 @@ fn put_header(tx: &Transaction, message: i64, a: &Analysis) -> rusqlite::Result<
         list(&h.reply_to),
     ])?;
     Ok(())
+}
+
+/// Rows in one read and one write of [`fill_headers`].
+const HEADER_PAGE: i64 = 200;
+
+/// Issue 1496: fills the empty header row of each live message with content,
+/// with no model. The pending rule of the runner never reads a draft, and it
+/// holds a mail behind an older one of its thread, but a screen shows both, and
+/// the delete of a draft finds it by its `Message-ID`. With `drafts`, only the
+/// drafts and the sent copies.
+///
+/// It checks nothing, so `content_sha256` of the row becomes an empty text
+/// (`iris_store::checked_header!`), and it leaves out `auth` and `reply_to`.
+/// Understanding writes the whole row when it reads the message. A file that
+/// Iris cannot read now waits for a later run. Gives true if it stopped for a
+/// waiter of the run lock (#279).
+pub fn fill_headers(store: &Store, drafts: bool) -> Result<bool> {
+    use std::io::Read;
+    let sql = format!(
+        "SELECT m.id, m.content_sha256 FROM header h JOIN message m ON m.id = h.message_id
+         WHERE h.from_addr IS NULL AND h.content_sha256 IS NULL
+           AND m.gone_at IS NULL AND m.content_sha256 IS NOT NULL AND m.fetched_at IS NOT NULL
+           AND m.id > ?1 AND (NOT ?2 OR {})
+         ORDER BY m.id LIMIT ?3",
+        iris_store::draft_or_copy!("m")
+    );
+    let mut after = 0;
+    loop {
+        if crate::batch::wanted(store) {
+            return Ok(true);
+        }
+        let page: Vec<(i64, String)> = store.read(|c| {
+            let v = c
+                .prepare_cached(&sql)?
+                .query_map(params![after, drafts, HEADER_PAGE], |r| {
+                    Ok((r.get(0)?, r.get(1)?))
+                })?
+                .collect::<rusqlite::Result<_>>()?;
+            Ok(v)
+        })?;
+        let Some(&(last, _)) = page.last() else {
+            return Ok(false);
+        };
+        after = last;
+        let mut heads = Vec::with_capacity(page.len());
+        for (id, sha) in page {
+            let Some(file) = store
+                .content_path(&sha)
+                .and_then(|p| std::fs::File::open(p).ok())
+            else {
+                continue;
+            };
+            let mut raw = Vec::new();
+            let limit = crate::head::HEAD_LIMIT as u64;
+            if file.take(limit).read_to_end(&mut raw).is_err() {
+                continue;
+            }
+            heads.push((
+                id,
+                sha,
+                crate::Head::parse(&raw, None),
+                iris_clean::subject(&raw),
+            ));
+        }
+        store.write(|tx| {
+            let mut st = tx.prepare_cached(
+                "UPDATE header SET date = ?3, from_addr = ?4, from_name = ?5, to_addrs = ?6,
+                   cc_addrs = ?7, subject = ?8, message_id_hdr = ?9, in_reply_to = ?10,
+                   list_id = ?11, content_sha256 = ''
+                 WHERE message_id = ?1 AND content_sha256 IS NULL
+                   AND EXISTS (SELECT 1 FROM message m WHERE m.id = ?1
+                                 AND m.content_sha256 = ?2 AND m.gone_at IS NULL)",
+            )?;
+            let list = |v: &[String]| (!v.is_empty()).then(|| v.join(","));
+            for (id, sha, h, subject) in &heads {
+                st.execute(params![
+                    id,
+                    sha,
+                    h.date,
+                    h.from_addr,
+                    h.from_name,
+                    list(&h.to),
+                    list(&h.cc),
+                    Some(subject).filter(|s| !s.is_empty()),
+                    h.message_id,
+                    h.in_reply_to,
+                    h.list_id,
+                ])?;
+            }
+            Ok(())
+        })?;
+    }
 }
 
 /// Before understanding runs again: delete the items whose origin is this

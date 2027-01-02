@@ -63,14 +63,16 @@ fn fill_headers(store: &Store) {
                 let raw = std::fs::read(store.content_path(sha).unwrap()).unwrap();
                 let from = header(&raw, "From").unwrap_or_default();
                 tx.execute(
-                    "UPDATE header SET from_addr = ?2, from_name = ?3, to_addrs = ?4, cc_addrs = ?5
+                    "UPDATE header SET from_addr = ?2, from_name = ?3, to_addrs = ?4, cc_addrs = ?5,
+                       content_sha256 = ?6
                      WHERE message_id = ?1",
                     rusqlite::params![
                         id,
                         addresses(&from).first(),
                         display_name(&from),
                         header(&raw, "To"),
-                        header(&raw, "Cc")
+                        header(&raw, "Cc"),
+                        sha
                     ],
                 )?;
             }
@@ -250,6 +252,31 @@ fn drafts_and_sent_copies_are_no_history() {
     let all = h.people();
     let found: BTreeSet<&str> = all.iter().flat_map(addrs).collect();
     assert_eq!(found, BTreeSet::from(["bo@example.org"]));
+}
+
+/// A header that Iris did not check (issue 1496) is no history, also in a
+/// thread where you replied after it.
+#[test]
+fn an_unchecked_header_is_no_history() {
+    let mut h = Hand::new("unchecked");
+    h.add("t1", "INBOX", "bo@example.org", "Bo Hart", "me@example.com");
+    let fay = h.add("t1", "INBOX", "fay@example.org", "Fay", "me@example.com");
+    h.add("t1", "SENT", "me@example.com", "Me", "bo@example.org");
+    let found = |h: &Hand| -> BTreeSet<String> {
+        let all = h.people();
+        all.iter().flat_map(addrs).map(String::from).collect()
+    };
+    assert!(found(&h).contains("fay@example.org"));
+    let sha = h.store.put_content(b"Subject: x\r\n\r\nx").unwrap();
+    h.store
+        .write(|tx| {
+            Ok(tx.execute(
+                "UPDATE message SET content_sha256 = ?2 WHERE id = ?1",
+                rusqlite::params![fay, sha],
+            )?)
+        })
+        .unwrap();
+    assert_eq!(found(&h), BTreeSet::from(["bo@example.org".to_string()]));
 }
 
 #[test]

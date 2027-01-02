@@ -509,6 +509,26 @@ fn field<'m>(part: MessagePart<'m>, name: HeaderName) -> Option<&'m [u8]> {
         })
 }
 
+fn subject_of(root: MessagePart) -> String {
+    field(root, HeaderName::Subject).map_or(String::new(), |raw| {
+        let parsed = HeaderForm::Text.parse(raw);
+        let text = parsed.value().as_text().unwrap_or("").trim().to_string();
+        text
+    })
+}
+
+/// The subject that [`clean`] gives, with no parse of the body. `raw` can be
+/// the first bytes of a message. Then a MIME field past the limit after these
+/// bytes does not count.
+pub fn subject(raw: &[u8]) -> String {
+    if !mime_fields_fit(raw) {
+        return String::new();
+    }
+    parser()
+        .parse_headers(raw)
+        .map_or(String::new(), |m| subject_of(m.root().root_part()))
+}
+
 /// Step 1 for one message: the top message, or an attached
 /// `message/rfc822` part. Return the subject, the text (with [`CUT_MARK`]
 /// if it was cut), the cut flag and the attachments, not read yet. `parts`
@@ -520,11 +540,7 @@ fn message<'a>(
     at_end: Option<usize>,
 ) -> (String, String, bool, Vec<File<'a>>, Links) {
     let root = m.root_part();
-    let subject = field(root, HeaderName::Subject).map_or(String::new(), |raw| {
-        let parsed = HeaderForm::Text.parse(raw);
-        let text = parsed.value().as_text().unwrap_or("").trim().to_string();
-        text
-    });
+    let subject = subject_of(root);
     // Some clients send a reply without reply headers: the subject shows it.
     let re = subject
         .split_once(':')

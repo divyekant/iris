@@ -128,7 +128,8 @@ pub fn people(store: &Store, account: i64) -> Result<Vec<Person>> {
                (m.hostile IS NOT NULL AND m.hostile NOT IN ('', '[]')) OR {spam},
                {content}
              FROM message m JOIN header h ON h.message_id = m.id
-             WHERE m.account_id = ?1 AND m.gone_at IS NULL",
+             WHERE m.account_id = ?1 AND m.gone_at IS NULL AND {checked}",
+            checked = iris_store::checked_header!("h", "m"),
             sent = flag("SENT"),
             // A draft or a sent copy is no history (IMAP spec section 4).
             draft = iris_store::draft_or_copy!("m"),
