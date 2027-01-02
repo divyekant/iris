@@ -480,7 +480,12 @@ pub trait Provider: Send + Sync {
     fn modify(&self, token: &str, ids: &[&str], add: &[&str], remove: &[&str]) -> Result<()>;
     /// Gives the labels of the message after the call.
     fn trash(&self, token: &str, id: &str) -> Result<Minimal>;
-    fn untrash(&self, token: &str, id: &str) -> Result<Minimal>;
+    /// Takes the message out of the trash, and gives its labels after the
+    /// call. `inbox`: the message was in the inbox before the trash, so this
+    /// one call also puts it back there. With `inbox` false, a provider whose
+    /// untrash is a move to the inbox can still put it there: step 2 of the
+    /// undo then archives it.
+    fn untrash(&self, token: &str, id: &str, inbox: bool) -> Result<Minimal>;
     fn create_label(&self, token: &str, name: &str) -> Result<Label>;
     /// Each draft whose `Message-ID` header is `message_id`.
     fn drafts_with_id(&self, token: &str, message_id: &str) -> Result<Vec<Draft>>;

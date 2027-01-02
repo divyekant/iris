@@ -335,6 +335,20 @@ fn in_place(labels: &[String]) -> bool {
     !labels.iter().any(|l| l == "INBOX" || l == "TRASH")
 }
 
+/// True if the message had `INBOX` before the entry that the undo entry
+/// `ledger` reverses (`pre` of a `trash`, section 7.1).
+fn was_in_inbox(c: &Connection, ledger: i64, message: i64) -> rusqlite::Result<bool> {
+    c.query_row(
+        "SELECT EXISTS (
+           SELECT 1 FROM ledger n JOIN ledger_undo u ON u.action_id = n.action_id
+           JOIN ledger_message o ON o.ledger_id = u.ledger_id AND o.message_id = ?2
+           JOIN json_each(o.pre) l
+           WHERE n.id = ?1 AND l.value = 'INBOX')",
+        [ledger, message],
+        |r| r.get(0),
+    )
+}
+
 /// The user label of the name `name` in `labels` (the labels of Gmail).
 /// Gmail refuses two labels whose names differ only in case, so the match
 /// has no regard to case, with the Unicode case folding of submit
@@ -1094,13 +1108,14 @@ impl<'a, 'b> Run<'a, 'b> {
             }
             let result = if change.single() {
                 let (id, p) = &live[0];
-                let untrash = change.call == "untrash";
-                self.call(|g, t| {
-                    if untrash {
-                        g.untrash(t, p)
-                    } else {
-                        g.trash(t, p)
-                    }
+                // Only an undo makes an `untrash`: the entry of the trash says
+                // if the message was in the inbox.
+                let inbox = (change.call == "untrash")
+                    .then(|| self.store.read(|c| Ok(was_in_inbox(c, ledger, *id)?)))
+                    .transpose()?;
+                self.call(|g, t| match inbox {
+                    Some(inbox) => g.untrash(t, p, inbox),
+                    None => g.trash(t, p),
                 })
                 .map(|m| vec![(*id, m)])
             } else {

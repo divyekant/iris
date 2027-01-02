@@ -65,7 +65,7 @@ not have the label `SPAM` or `TRASH`.
 | `unlabel` | threads or messages | user label name | `batchModify`, remove the label | add the label | 2 |
 | `read` | threads or messages | none | `batchModify`, remove `UNREAD` | add `UNREAD` | 2 |
 | `unread` | threads or messages | none | `batchModify`, add `UNREAD` | remove `UNREAD` | 2 |
-| `trash` | threads or messages | none | `messages.trash` for each message | `messages.untrash`, then `archive` if `messages.untrash` added `INBOX` (section 7.4) | 2 |
+| `trash` | threads or messages | none | `messages.trash` for each message | Out of the trash, and back to the inbox if the message was there (section 7.4) | 2 |
 | `close` | commitment | reason | none (Iris state) | set the old value (below) | 2 |
 | `defer` | commitment | date | none (Iris state) | set the old value (below) | 2 |
 | `decline` | commitment | reason | none (Iris state) | set the old value (below) | 2 |
@@ -830,7 +830,7 @@ or with a change of Iris state:
 | `id` | `l-` and a number. |
 | `action` | The action that the entry applies. One entry for each action. The changeset, the revision, the verb, the author and the decision (`rule` with its ID and the policy version of section 6.3, or `person`) come from the action row. That row does not change after the submit, and an applied action keeps the decision that approved it. |
 | `account` | The mailbox of the provider calls. None for a state verb. |
-| `ops` | The provider operations, as JSON: the call (`batchModify` for each 1,000 messages, or `trash` or `untrash` for each message), the labels to add and remove, and the number of calls. Only an undo of `trash` writes `untrash` (section 7.4). For a state verb, the fields and the IDs of the correction rows of the entry. For `draft` and `send` (release 3): the call (`drafts.create`, `drafts.update` or `drafts.send`), the `Message-ID`, the `Date`, the content hash and, for a send and a change, the Gmail draft ID (`docs/specs/2026-11-16-send.md`). A change also has the content hash before the change (`pre_hash`). A no-op change (the same content again) has no call (`docs/specs/2026-11-25-draft-change.md`, section 2). |
+| `ops` | The provider operations, as JSON: the call (`batchModify` for each 1,000 messages, or `trash` or `untrash` for each message), the labels to add and remove, and the number of calls. Only an undo of `trash` writes `untrash` (section 7.4). `ops` records the call that the apply asks of the provider client, not the HTTP request. `untrash` always has `TRASH` in the labels to remove and no label to add, because one entry can have mail from the inbox and other mail. For each message, `pre` of the undone entry says if the client also put `INBOX` back, and with which Gmail request (section 7.4, step 4). For a state verb, the fields and the IDs of the correction rows of the entry. For `draft` and `send` (release 3): the call (`drafts.create`, `drafts.update` or `drafts.send`), the `Message-ID`, the `Date`, the content hash and, for a send and a change, the Gmail draft ID (`docs/specs/2026-11-16-send.md`). A change also has the content hash before the change (`pre_hash`). A no-op change (the same content again) has no call (`docs/specs/2026-11-25-draft-change.md`, section 2). |
 | `pre`, `post` | For a state verb: the old and the new values. For a `draft` create and a no-op change: `post` only, the content with its reply headers. For a `draft` change and its undo: `pre`, the stored content and the `Date` before the change, and `post`, the new content. |
 | `call` | The number of the last provider call that the engine started, from 1. 0 before the first call. |
 | `state` | `writing`, `applied`, `failed` or `undone`. The trigger `ledger_state` moves the action to the same state. |
@@ -1043,11 +1043,15 @@ applies it.
    an ordinary action with its own ledger entry and recovery. Action 2
    exists only if one or more messages of action 1 had no `INBOX` in `pre`
    of the entry:
-   1. `messages.untrash` for each message that still has `TRASH`. Only an
+   1. `untrash` for each message that still has `TRASH`. Only an
       undo makes this action, with the verb `untrash`: submit denies
       `untrash` with no link. Its `post` is "no `TRASH`".
+      `messages.untrash` of Gmail does not add `INBOX` (issue #1495). So for
+      a message with `INBOX` in `pre` of the entry, the call is one
+      `batchModify` that removes `TRASH` and adds `INBOX`. For each other
+      message, the call is `messages.untrash`.
    2. `archive` of each message whose `pre` in the entry has no `INBOX`
-      (for example an archived message that `messages.untrash` put in the
+      (for example an archived message that the untrash of Outlook put in the
       inbox). It changes only the messages that an `untrash` of an undo of
       the entry changed (`done`), and that have `INBOX` now. Until action 1
       ends, the apply of action 2 waits. After action 1 ends, `applied` or
@@ -1585,9 +1589,13 @@ another OS user, if it must not approve. The documentation must say this.
 - `labels.create` for a name that exists returns an error (HTTP 409). Verify
   before the apply code is written. Step 1 of section 7.2 calls `labels.list`
   for each error, so the design does not depend on the code.
-- `messages.trash` and `messages.untrash` change only `TRASH` and `INBOX`.
-  Verify on the owner's Mac before the apply code is written. If they change
-  another label, the undo of section 7.4 changes.
+- `messages.trash` adds `TRASH` and removes `INBOX`. `messages.untrash` removes
+  `TRASH` and adds nothing (one mail on the owner's Mac, 2027-01-02, issues
+  #172 and #1495).
+- `batchModify` can remove `TRASH` and add `INBOX`: a user can apply both labels
+  (Gmail label guide, checked on 2027-01-02). The two changes in one call on a
+  real mailbox: `pending`. If Gmail refuses the call, the undo fails with its
+  reason, and the entry keeps its undo.
 - Gmail deletes a message in the trash for good after 30 days (Gmail Help
   Center).
 - The scope `gmail.modify` allows label changes, `messages.trash`,

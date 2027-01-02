@@ -1257,7 +1257,7 @@ impl<S: Read + Write + Send> Provider for Imap<S> {
         Err(not_supported())
     }
 
-    fn untrash(&self, _: &str, _: &str) -> Result<Minimal> {
+    fn untrash(&self, _: &str, _: &str, _: bool) -> Result<Minimal> {
         Err(not_supported())
     }
 
